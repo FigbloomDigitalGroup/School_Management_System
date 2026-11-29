@@ -1,11 +1,19 @@
 import { apiFetchOwnTimetable } from "./api/studentApi";
-import { apiAddClassPeriod, apiFetchClassPeriods, type ClassPeriod, type NewClassPeriod } from "./api/timetableApi";
+import {
+  apiAddClassPeriod,
+  apiArchiveClassPeriod,
+  apiFetchClassPeriods,
+  apiUpdateClassPeriod,
+  type ClassPeriod,
+  type NewClassPeriod,
+  type UpdateClassPeriod,
+} from "./api/timetableApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
 import type { TimetableSlot, Weekday } from "./types";
 
-export type { ClassPeriod, NewClassPeriod };
+export type { ClassPeriod, NewClassPeriod, UpdateClassPeriod };
 
 export const WEEKDAYS: Weekday[] = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 
@@ -55,16 +63,28 @@ export async function fetchClassTimetable(classId: string): Promise<Record<Weekd
   return byDay;
 }
 
-/** API build only: a class's periods (Monday to Friday, with start and end times) for the read-only Timetable window. */
+/** API build only: a class's periods (Monday to Friday, with start and end times) for the Timetable window. */
 export async function fetchClassPeriods(classId: string): Promise<ClassPeriod[]> {
   if (!onApi()) throw new Error("A class's periods are listed on the new system only; the Supabase screens use the week grid.");
   return apiFetchClassPeriods(classId);
 }
 
-/** API build only: adds one period to a class's timetable (the API cannot edit or remove one yet). */
+/** API build only: adds one period to a class's timetable. */
 export async function addClassPeriod(period: NewClassPeriod): Promise<void> {
   if (!onApi()) throw new Error("Adding a single period is on the new system only; the Supabase screens save the whole week.");
   return apiAddClassPeriod(period);
+}
+
+/** API build only: edits one active period on a class's timetable. */
+export async function updateClassPeriod(slotId: string, period: UpdateClassPeriod): Promise<void> {
+  if (!onApi()) throw new Error("Editing a single period is on the new system only; the Supabase screens save the whole week.");
+  return apiUpdateClassPeriod(slotId, period);
+}
+
+/** API build only: archives one active period on a class's timetable. */
+export async function archiveClassPeriod(slotId: string): Promise<void> {
+  if (!onApi()) throw new Error("Archiving a single period is on the new system only; the Supabase screens save the whole week.");
+  return apiArchiveClassPeriod(slotId);
 }
 
 /** Today's timetable key, or null on a weekend when there's no school day to show. */

@@ -20,8 +20,10 @@ periods and classes are theirs, a period's subject shows as "Lesson", and My cla
   from the class's timetable slots.
 - **My classes (teacher):** the classes, the person's role in each (class teacher or subject teacher), the subjects they teach
   there, the roll size.
-- **Classes > Timetable (admin):** the class's periods, Monday to Friday, with start and end times, subject, teacher and room; add a
-  period (day, start, end, subject, room). An overlapping period is refused by the API and the window says so.
+- **Classes > Timetable (admin):** the class's periods, Monday to Friday, with start and end times, subject, teacher and room; add,
+  edit (`PATCH /timetable-slots/{slotId}`), and archive (`POST /timetable-slots/{slotId}/archive`) periods (W1.9, `Setup.classTimetable`
+  is now `true` on the API build). An overlapping period on add or edit is refused by the API (`409`) and the window says so. Archiving
+  keeps the record in history, removes it from active lists, and frees the time window (no restore).
 - **Courses (admin, higher-education schools):** semesters (= academic terms: list, add, set as current), the course catalogue (list,
   add), sections of a semester (list, add, with the instructor named or changed), a section's roster (list, enrol learners).
 
@@ -55,7 +57,7 @@ who was never added to the directory) has no periods of their own.
 
 | Hidden on the API build | Missing in the API |
 |---|---|
-| The week-grid editor of a class's timetable (replaces the whole week; CSV import) | a slot can be made and listed, not changed or removed; so there is a list and an "Add a period" form instead |
+| Whole-week grid replacement and CSV import | the API manages one period at a time (`ClassPeriods`: add, edit, archive) rather than replacing the entire week in one call |
 | A free-text period label ("Games", "Library", "Break") | a slot is a subject's period, with no label |
 | "Needs cover" and "Covered by" on a teacher's timetable | `/attendance-coverage` is attendance cover by class and day, not cover for a period, and a plain teacher cannot read others' leave |
 | The "Live classes" panel on the teacher Timetable | calls and live classes are not in the API |

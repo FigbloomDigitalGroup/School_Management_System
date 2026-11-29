@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
 import { isNotOnApiError } from "../capabilities";
-import { addClassPeriod, fetchClassPeriods, saveClassTimetable } from "../timetable";
+import { addClassPeriod, archiveClassPeriod, fetchClassPeriods, saveClassTimetable, updateClassPeriod } from "../timetable";
 import { fetchTeacherClassTimetable } from "../teacherData";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
@@ -203,19 +203,71 @@ describe("a class's periods for the administrator", () => {
     const err = await addClassPeriod({ classId: C1, day: "Mon", startsAt: "08:20", endsAt: "09:00", subjectId: MATH, room: null }).catch((e) => e);
     expect(isApiError(err) && err.code === "conflict").toBe(true);
   });
+
+  it("edits a period: sends PATCH with the new subject's teaching assignment and trimmed room", async () => {
+    const SLOT_ID = "50000001-1111-4111-8111-111111111111";
+    boot({
+      ...fullRoutes(null),
+      [`PATCH ${P}/timetable-slots/${SLOT_ID}`]: { status: 200, body: { slot: slot(SLOT_ID, ENG, 3, "09:00:00", "09:40:00", { room: "Room 7" }) } },
+    });
+    await updateClassPeriod(SLOT_ID, { classId: C1, day: "Wed", startsAt: "09:00", endsAt: "09:40", subjectId: ENG, room: " Room 7 " });
+
+    expect(api.callsTo(`PATCH ${P}/timetable-slots/${SLOT_ID}`)[0]?.body).toEqual({
+      subject_id: ENG,
+      teaching_assignment_id: "a-other",
+      day_of_week: 3,
+      starts_at: "09:00",
+      ends_at: "09:40",
+      room: "Room 7",
+    });
+  });
+
+  it("edits a period: clears teaching_assignment_id and room when absent, and passes on 409 conflict", async () => {
+    const SLOT_ID = "50000002-1111-4111-8111-111111111111";
+    const GAMES = "40000009-1111-4111-8111-111111111111";
+    boot({
+      ...fullRoutes(null),
+      [`PATCH ${P}/timetable-slots/${SLOT_ID}`]: { status: 200, body: { slot: slot(SLOT_ID, GAMES, 4, "11:00:00", "11:40:00") } },
+    });
+    await updateClassPeriod(SLOT_ID, { classId: C1, day: "Thu", startsAt: "11:00", endsAt: "11:40", subjectId: GAMES, room: "  " });
+    expect(api.callsTo(`PATCH ${P}/timetable-slots/${SLOT_ID}`)[0]?.body).toMatchObject({
+      teaching_assignment_id: null,
+      room: null,
+      day_of_week: 4,
+    });
+
+    boot({
+      ...fullRoutes(null),
+      [`PATCH ${P}/timetable-slots/${SLOT_ID}`]: refused("conflict", 409, "Timetable slot overlaps another slot"),
+    });
+    const err = await updateClassPeriod(SLOT_ID, { classId: C1, day: "Mon", startsAt: "08:20", endsAt: "09:00", subjectId: MATH, room: null }).catch((e) => e);
+    expect(isApiError(err) && err.code === "conflict").toBe(true);
+  });
+
+  it("archives a period via POST .../archive", async () => {
+    const SLOT_ID = "50000003-1111-4111-8111-111111111111";
+    boot({
+      ...fullRoutes(null),
+      [`POST ${P}/timetable-slots/${SLOT_ID}/archive`]: { status: 200, body: { slot: { ...slot(SLOT_ID, MATH, 1, "08:00:00", "08:40:00"), active: false } } },
+    });
+    await archiveClassPeriod(SLOT_ID);
+    expect(api.callsTo(`POST ${P}/timetable-slots/${SLOT_ID}/archive`)).toHaveLength(1);
+  });
 });
 
 describe("what the API cannot do", () => {
-  it("refuses to save a whole week (the API makes one period at a time and cannot change or remove one)", async () => {
+  it("refuses to save a whole week (the API manages one period at a time)", async () => {
     boot({});
     const err = await saveClassTimetable(T, C1, []).catch((e) => e);
     expect(isNotOnApiError(err)).toBe(true);
     expect(api.calls).toHaveLength(0);
   });
 
-  it("lists and adds single periods on the API build only", async () => {
+  it("lists, adds, edits and archives single periods on the API build only", async () => {
     initBackend({ kind: "supabase" });
     await expect(fetchClassPeriods(C1)).rejects.toThrow(/new system only/);
     await expect(addClassPeriod({ classId: C1, day: "Mon", startsAt: "08:00", endsAt: "08:40", subjectId: MATH, room: null })).rejects.toThrow(/new system only/);
+    await expect(updateClassPeriod("s1", { classId: C1, day: "Mon", startsAt: "08:00", endsAt: "08:40", subjectId: MATH, room: null })).rejects.toThrow(/new system only/);
+    await expect(archiveClassPeriod("s1")).rejects.toThrow(/new system only/);
   });
 });

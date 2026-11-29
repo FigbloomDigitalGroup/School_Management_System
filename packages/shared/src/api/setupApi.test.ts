@@ -574,12 +574,12 @@ describe("setupCapabilities", () => {
   it("offers on the API what the API does, and nothing it cannot", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     const caps = setupCapabilities();
-    // Backed by migration 101 (docs/web-on-api/api-gap-fixes.md).
-    for (const name of ["changeClassTeacher", "classRoom", "editClassRoom", "deleteClass", "editSubject", "subjectDetails", "editSubjectLevelAndCore", "changeSubjectTeacher"] as const) {
+    // Backed by migration 101 (docs/web-on-api/api-gap-fixes.md) and W1.9 (timetable slot edit/archive).
+    for (const name of ["changeClassTeacher", "classRoom", "editClassRoom", "deleteClass", "classTimetable", "editSubject", "subjectDetails", "editSubjectLevelAndCore", "changeSubjectTeacher"] as const) {
       expect(caps[name], name).toBe(true);
     }
     // Not backed, each for its own slice: the KICD catalogue needs a subject-to-learning-area link; the rest are other slices.
-    for (const name of ["kicdCatalogue", "promoteClass", "classTimetable", "feeSetup", "schoolCrest", "aiSettings"] as const) {
+    for (const name of ["kicdCatalogue", "promoteClass", "feeSetup", "schoolCrest", "aiSettings"] as const) {
       expect(caps[name], name).toBe(false);
     }
   });
