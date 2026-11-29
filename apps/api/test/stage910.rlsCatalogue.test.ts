@@ -170,6 +170,11 @@ describe("Stage 9/10 RLS catalogue", () => {
       "transport_notifications",
       "notifications",
     ]);
+    // Owner decision on PR #451 (W1.4, hidden-controls roadmap: "DELETE a patron / DELETE a member"): these two link tables may grant
+    // table-level DELETE to figbloom_app, so removing a patron or a member deletes the link row (audited). Migration 060 had taken DELETE
+    // away from them; migration 126 gives it back for these two tables only. Activities themselves never get a delete privilege.
+    // Do not add tables here without the owner's say-so.
+    const DELETE_ALLOWED_TABLES = new Set(["activity_patrons", "activity_members"]);
     const bad: string[] = [];
     for (const table of STAGE910_TABLES) {
       const policies = await ctx.pool.query<{
@@ -213,7 +218,11 @@ describe("Stage 9/10 RLS catalogue", () => {
             AND privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE')`,
         [table],
       );
-      for (const g of grants.rows) bad.push(`${table}: table-level ${g.privilege_type} granted`);
+      for (const g of grants.rows) {
+        // The one exception, and only for DELETE: see DELETE_ALLOWED_TABLES. UPDATE and TRUNCATE on these two tables still fail here.
+        if (g.privilege_type === "DELETE" && DELETE_ALLOWED_TABLES.has(table)) continue;
+        bad.push(`${table}: table-level ${g.privilege_type} granted`);
+      }
     }
     expect(bad).toEqual([]);
   });
