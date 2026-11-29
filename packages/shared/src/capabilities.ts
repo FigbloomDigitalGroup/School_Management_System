@@ -813,9 +813,19 @@ export interface ExamPapersCapabilities {
    * higherEd.ts`; "Online exams" in `apps/api/docs/STUDENT-ACCOUNTS.md`).
    */
   unpublishPaper: boolean;
-  /** Editing a paper or its questions after creation (no PATCH /online-exam-papers/{id} endpoint). */
+  /**
+   * Editing a saved paper. On the API build (`PATCH /online-exam-papers/{id}`, W1.3) that is the title, the total marks and a
+   * replacement set of questions, never the class or subject. The total marks and the questions lock once a learner has started the
+   * paper (409); the title stays editable. The API does not send a saved paper's questions to staff, so the editor cannot show the
+   * current ones: it replaces them all or leaves them alone.
+   */
   editPaper: boolean;
-  /** Deleting a paper (no DELETE /online-exam-papers/{id} endpoint). */
+  /**
+   * Removing a paper. On the API build the control is "Archive" (`POST /online-exam-papers/{id}/archive`, owner decision N10): the
+   * row is kept, the paper leaves the school, teacher and learner lists, and it can no longer be published, changed or started
+   * (a learner already part-way through can finish). It is allowed at any time, with or without attempts, and there is no restore.
+   * Supabase still deletes, and only a paper nobody has started.
+   */
   deletePaper: boolean;
   /** Short and long written questions with model answers (API accepts mcq and true_false only). */
   writtenQuestions: boolean;
@@ -826,8 +836,9 @@ export interface ExamPapersCapabilities {
   /**
    * API only: the paper editor makes a paper in one call (`POST /online-exam-papers` carries the title, total marks and the
    * multiple-choice questions), then publishes it if asked (so it needs `draftWorkflow`). The Supabase editor saves a paper in
-   * steps (details, typed text, file, questions) and can reopen it. Turn this off when the API can edit a paper and takes the
-   * full paper form.
+   * steps (details, typed text, file, questions) and can reopen it. Stays on after W1.3 because the API edits only the title, total
+   * marks and questions: it still takes no instructions, window, duration or mode, so there is no full paper form to save in steps.
+   * (Create is Save draft / Save and publish; opening a saved paper is the smaller edit form.)
    */
   oneStepCreate: boolean;
 }
@@ -839,7 +850,7 @@ const EXAM_PAPERS_ON_SUPABASE: ExamPapersCapabilities = {
 
 const EXAM_PAPERS_ON_API: ExamPapersCapabilities = {
   readMode: false, scheduling: false, fileAttachments: false, examLink: false, draftWorkflow: true, unpublishPaper: false,
-  editPaper: false, deletePaper: false, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
+  editPaper: true, deletePaper: true, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
 };
 
 export function examPapersCapabilities(): ExamPapersCapabilities {
