@@ -45,7 +45,6 @@ All of them need `resource.academics.write`. The error sentences come from the A
 |---|---|
 | `kicdCatalogue` ("Add from KICD") | a subject on the API has no link to a KICD learning area (needs the subject-to-learning-area link and owner decision D6). It was part of `subjectDetails` and is now its own flag, false here. `createSubject` refuses a call that carries a learning area (NotOnApiError) instead of dropping the link. |
 | `promoteClass` | no bulk move or promote endpoint (end memberships, place learners in the next year's class) |
-| `classTimetable` | the week-grid editor needs edit and remove on timetable slots; the list and "Add a period" window is on (`Timetable.classPeriods`) |
 | `feeSetup` | no payment-method fields on the school profile; the fee step stays hidden (so `fetchTermSetup`'s fixed `feeItemsCount` of 0 does not show) |
 | `schoolCrest` | needs file storage |
 | `aiSettings` | the API has no explicit Bloom on/off setting |
