@@ -10,27 +10,55 @@ function behind each hidden control throws `NotOnApiError`. Both pages are **par
 
 ## Activities
 
-**Works:** the list of activities with a member count each; add an activity (name, kind, when it meets, about) and pick its patrons when
-it is made; open one to see its members (name, class, role) and add members from the learner list.
+**Works** (slice W1.4 turned on edit, close and reopen, archive, patrons and member changes; every item below was checked on a real API):
+
+- The list of activities with a member count each, **closed ones included** (badged *Closed*; archived ones are not listed), and a **Patrons** column.
+- Add an activity (name, kind, when it meets, about) and pick its patrons when it is made.
+- Open one (**Manage**) to change its name, kind, meeting times and description (`PATCH`; a name that is taken says "There's already an
+  activity with that name"), to **close** or **reopen** it (`PATCH` with `active`), and to **archive** it.
+- **Archive** is the API's "delete" (owner decision N10). The button says Archive and the dialog says that nothing is deleted, that
+  the activity leaves the lists and the pages families see, and that it cannot be brought back from here (there is no unarchive route).
+  Its members and patrons stay on record. The Supabase build still says Delete.
+- Patrons: the picker shows who is a patron (read from `GET .../patrons`), and ticking or unticking adds (`POST`) or takes away
+  (`DELETE .../patrons/{teacherUserId}`). A patron who is not in the teacher list (a teacher who has since left, a school administrator)
+  is still listed, so that they can be taken away. A save that goes part of the way says how many changes went through, and a second
+  try finishes the rest.
+- Members: see them (name, class, role), add members from the learner list, **change a role** (type in the box, blank clears it) and
+  **take a member out**. Taking a member out deletes the membership row (the owner approved it): the join date and role are not kept.
 
 | Hidden on the API build | Missing in the API |
 |---|---|
-| Change an activity's details; close or reopen it; delete it | no `PATCH` or `DELETE` on an activity; the list holds open activities only |
-| The Patrons column; changing or taking away a patron after the activity is made | no read of an activity's patrons and no way to remove one (`POST .../patrons` only adds) |
-| Remove a member; change a member's role | no `PATCH` or `DELETE` on a member (B11). A role can be given only when the learner is added, and the screen does not ask for one |
-| Fixtures, competitions, trips and performances; who is taking part; results; "Tell families" | no event endpoints at all |
-| "My activities" (the ones a teacher is patron of) | no read of who the patrons are, so a teacher page shows every activity to someone who holds the Activities area |
+| Fixtures, competitions, trips and performances; who is taking part; results; "Tell families" (`events`) | no event endpoints at all: slice W2.22 |
+| Un-archiving an activity | no unarchive route (decision N10: archive keeps the record, nothing brings it back) |
+| Adding a member or a patron to a **closed** activity (the button is disabled, with the reason) | the API answers 404 "Activity not found" for a closed activity; reopen it first (am-8) |
+| A member's role box and **Remove** on a row whose name is not shown | the members read has no name; without the People area every row reads "Learner (name not shown)", so rows cannot be told apart (am-9) |
 
 How the model is mapped (`activitiesApi.ts`):
 
 - A member has a learner id and nothing else. Names come from the learner list (an archived member is read by id), classes from the
-  class memberships. Without the People or Academics area the member shows as "Learner (name not shown)" and the learner picker says
-  it needs the People area.
+  class memberships. Without the People or Academics area the member shows as "Learner (name not shown)" (`nameHidden`), the learner
+  picker says it needs the People area, and the row offers no role box or Remove.
 - A patron is a sign-in (user id) of an active teacher or school administrator, so the picker lists teaching staff that have a sign-in.
-  A patron list that goes wrong half way says how many were added; the activity itself is already made.
-- Counts: there is no count endpoint, so each activity's members are read, four at a time.
-- Only school administrators and holders of the Activities area may read or change activities. **A plain teacher cannot open the
-  page**: it says "Activities are not open to teachers yet" and what to ask for (finding am-3).
+- Patrons and counts: there is no count or patron on the activity row, so each activity's patrons and members are read, four at a
+  time (am-10). The teacher page asks for the activities and for "mine" in the same turn and they share one set of patron reads.
+- "The activities I am patron of" (the teacher page) is worked out from the patron lists. A closed activity you are patron of still shows.
+- The learner card on People (`admin/people`) reads activities and their members only (no patrons), and now also lists **closed**
+  activities, marked closed; archived ones leave it. The parent and learner pages read the family endpoint, which leaves out archived
+  activities and shows closed ones as "closed".
+- Only school administrators and holders of the Activities area may read or change activities (`resource.activity.read` and `.write`).
+  **A plain teacher cannot open the page**: it says "Activities are not open to teachers yet" and what to ask for (finding am-3).
+
+**What each role can do** (the API's rule, then what the screen offers):
+
+- **School administrator:** everything above, on every activity.
+- **Teacher who holds the Activities area:** the API lets them do everything an administrator can (it does not tell a patron from any
+  other holder of the area, finding am-7). The teacher page keeps the Supabase rule: it lists only **the activities they are patron
+  of**, and offers the description, the meeting times and the members; the name, the kind, the patrons, Close, Reopen and Archive are
+  the office's (the administrator page). With only the Activities area they see members without names and so cannot change a role or
+  take one out; with the People area as well they can add, change and take out members.
+- **Plain teacher (no area):** nothing. Every route answers 403; the page says so.
+- **Parent and learner:** read only. Their pages show the clubs and teams their child is in; an archived activity, or one the child was
+  taken out of, is gone from them, and a patron who was taken away is gone from the "Patron:" line.
 
 ## Sick bay
 
@@ -74,12 +102,12 @@ How the model is mapped (`medicalApi.ts`):
 
 ## Checked on a real API, by role
 
-| | School administrator | Teacher with only the Medical area | Plain teacher |
-|---|---|---|---|
-| Sports & activities | all of the above | no page (it needs the Activities area) | cannot open it: the page says why |
-| Sick bay | all of the above | board, visits and settings; no names, no learner search, no health records | no page |
+| | School administrator | Teacher with only the Medical area | Teacher with the Activities area | Plain teacher |
+|---|---|---|---|---|
+| Sports & activities | all of the above | no page (it needs the Activities area) | the activities they are patron of; description, meeting times, members (names need the People area too) | cannot open it: the page says why |
+| Sick bay | all of the above | board, visits and settings; no names, no learner search, no health records | no page | no page |
 
-## API findings: activities and medical (numbered am-1 to am-6 so that no other slice shares a number)
+## API findings: activities and medical (numbered am-1 to am-11 so that no other slice shares a number)
 
 - **am-1. The Medical area is not enough to run a sick bay.** `resource.medical.read` and `.write` open the board, visits and settings,
   but the learner list needs `resource.learner.read` and the health record and dose records need `resource.medication.read`
@@ -90,13 +118,15 @@ How the model is mapped (`medicalApi.ts`):
   notes when sent `null` (a `COALESCE` in `upsertLearnerHealthProfile`). The web sends `""` (and `"unknown"` for the blood group)
   to clear them. A `PATCH`, or treating `null` as "clear", would be clearer. The record also has no field for medicines taken,
   support needs, the family doctor or an emergency contact.
-- **am-3. A patron cannot see their own activities.** Activities are readable only by school administrators and the Activities area
-  (`resource.activity.read`); a plain teacher, even the patron, gets a 403, and there is no read of an activity's patrons. A
-  teacher read scoped to the activities they are patron of (as classes are for teachers), with patrons in the activity record,
-  would fix the teacher page.
-- **am-4. Activities cannot be changed once made, and have no events.** No `PATCH` or `DELETE` on an activity, patron or member (B11),
-  and `GET /activities` lists open activities only, so a closed one could not be found again. Re-adding a member with a role does
-  nothing (`ON CONFLICT DO NOTHING`). Fixtures, competitions, trips, results and the family notice have no endpoints.
+- **am-3. A patron who is a plain teacher still cannot see their own activities.** Activities are readable only by school administrators
+  and the Activities area (`resource.activity.read`); a plain teacher, even the patron, gets a 403. Since W1.4 patrons can be read
+  (`GET .../patrons`), so a teacher who holds the area gets "my activities" on the web, worked out from the patron lists (one read per
+  activity). A teacher read scoped to the activities they are patron of (as classes are for teachers), with the patrons in the
+  activity record, would fix it for a plain teacher and save the reads.
+- **am-4. (Resolved by W1.4 for activities, patrons and members; events remain.)** `PATCH` and `DELETE` (archive) on an activity,
+  `GET` and `DELETE` on patrons, and `PATCH` and `DELETE` on a member exist, and `GET /activities` lists closed activities. Still true:
+  re-adding a member with a role does nothing (`ON CONFLICT DO NOTHING`; the web changes a role with `PATCH` instead), and fixtures,
+  competitions, trips, results and the family notice have no endpoints (slice W2.22).
 - **am-5. The sick bay has no history and no register link.** The board is open visits only, `time_in` cannot be set (a visit logged
   late gets the wrong time), a visit's outcome fields cannot be sent when it is created (so the web makes two calls and can
   fail between them), and `attendance_mark` has columns and a grant but no endpoint.
@@ -104,3 +134,23 @@ How the model is mapped (`medicalApi.ts`):
   the requests, the overdue banner and the reports have nothing to show. The flow (the nurse asks, the family consents, the office
   approves, a schedule) is also not the one the Supabase screens have (the family asks, the nurse approves). Reading a health
   record or dose records writes no audit event, though the screen used to promise one.
+- **am-7. A patron has no more right than anyone else who holds the Activities area.** `resource.activity.write` is area-wide: any holder
+  can rename, close, archive and change the patrons of any activity, and add or take out any member. The teacher page limits a teacher
+  to the activities they are patron of, and to the description, the meeting times and the members, but that is the screen's rule and
+  nothing on the server enforces it (on Supabase the database did). A write that checks the caller is a patron (or holds `.write` for
+  the whole school) would put the rule where it belongs.
+- **am-8. Adding to a closed activity says "Activity not found".** `POST .../members` and `POST .../patrons` answer 404 for an activity that
+  exists but is closed, while `PATCH`, role changes and removals work on it. `apps/api/docs/ACTIVITIES.md` says "changes require an
+  open, unarchived activity", which is not true of those routes. The web disables adding on a closed activity and says why; a 409 or 400
+  with "Reopen the activity first" would let any client say it.
+- **am-9. The members read has no name.** A member is a learner id, a role and a join date; names need `resource.learner.read` (People
+  area). An Activities-area holder without it sees identical rows and cannot tell whom a role change or a removal would hit, so the web
+  hides both for such rows and says why (it cannot offer them safely). `full_name` and `admission_no` on the member (as a patron has
+  `full_name`) would fix this and the picker's People-area dependency for reading.
+- **am-10. Patrons and member counts cost one read per activity.** The activity row has neither, so a page of ten activities makes about
+  twenty reads (four at a time) and a teacher's page reads the patron lists once more (shared when asked in the same turn). `patrons`
+  (names) and `member_count` on `GET /activities` would make it one read.
+- **am-11. Removing a patron or member that is already gone is a 404, and so is a gone activity.** `DELETE .../patrons/{id}` answers
+  "Activity patron not found" both when the patron was already removed and when the activity is archived. The web reads the patron
+  list after such a 404 to tell the two apart, so a second try of a save that went part of the way can finish; an idempotent
+  `DELETE` (204 when already absent) would remove the extra read.

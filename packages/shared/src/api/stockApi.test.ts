@@ -72,9 +72,9 @@ afterEach(() => {
 const input = (o: Partial<MovementInput> = {}): MovementInput => ({ tenantId: T, itemId: RICE, kind: "used", quantity: 5, occurredOn: "2026-11-24", ...o });
 
 describe("capabilities on the API build", () => {
-  it("turns stock movements on and keeps the AI briefing, item edit and the 366-day report limit visible as flags", () => {
+  it("turns stock movements on and keeps the AI briefing and the 366-day report limit visible as flags", () => {
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(inventoryCapabilities()).toMatchObject({ stockMovements: true, stockInsights: false, sickBayUsesStock: false, editItem: false, reportMaxDays: 366, termDatesNeedAcademics: true });
+    expect(inventoryCapabilities()).toMatchObject({ stockMovements: true, stockInsights: false, sickBayUsesStock: false, editItem: true, reportMaxDays: 366, termDatesNeedAcademics: true });
     initBackend({ kind: "supabase" });
     expect(inventoryCapabilities()).toMatchObject({ stockMovements: true, stockInsights: true, sickBayUsesStock: true, editItem: true, reportMaxDays: null, termDatesNeedAcademics: false });
   });

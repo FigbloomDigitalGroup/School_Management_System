@@ -140,9 +140,7 @@ How the model is mapped (`packages/shared/src/api/leaveApi.ts`):
 
 | Hidden on the API build | Missing in the API |
 |---|---|
-| Edit an inventory item | no `PATCH /v1/tenants/{tenantId}/inventory/items/{itemId}` endpoint |
-| Restore a written-off item ("Put back on the register") | no unretire endpoint, and `GET /inventory/items` returns active items only |
-| Purchase date, unit cost, and item notes | not stored on the API's `InventoryItem` schema |
+| Listing written-off items (they leave the register; after **Write off** the item's window stays open to put it back, and an item's `?item=` link still opens it) | `GET /inventory/items` returns active items only (no `include_retired`; `docs/web-on-api/inventory.md`, inventory-13) |
 | History tab and Lost counter | `GET /inventory/issues` returns open (`status = 'out'`) issues only |
 | Hand-out note when issuing an item | `POST /inventory/issues` has no `note` field (`POST .../close` does) |
 | Charge lost or damaged items to fees | waits on closed-issue history and charge-by-issue lookup |
@@ -281,4 +279,4 @@ inside the same 30 seconds needs the next code.
     Including `staff_name` on `LeaveRequest` would remove the extra call and fix Leave-only reviewers.
 13. **Inventory read and lifecycle gaps.** `GET /v1/tenants/{tenantId}/inventory/issues` returns open (`status = 'out'`) issues
     only and requires `resource.inventory.read` (so regular teachers get 403 on `teacher/items`, and admins cannot view closed
-    issue history or Lost totals). Items also lack `PATCH` (edit), unretire, and `purchased_on`/`unit_cost_cents`/`notes`.
+    issue history or Lost totals). Item edit, unretire and `purchased_on`/`unit_cost_cents`/`notes` arrived with W1.6; written-off items still cannot be listed (inventory-13).

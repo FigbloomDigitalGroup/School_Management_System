@@ -311,13 +311,19 @@ export function coursesCapabilities(): CoursesCapabilities {
 /** The admin Inventory screen (admin/inventory). */
 export interface InventoryCapabilities {
   /**
-   * Editing an existing inventory item, including a stock line's unit, consumable flag and reorder level (no PATCH
-   * /inventory/items/{itemId} endpoint on API: these can be set when the item is added, and not changed afterwards).
+   * Editing an existing inventory item: its name, category, tag, condition, place, purchase date, cost and notes, and a stock line's
+   * unit, consumable flag and reorder level (`PATCH /inventory/items/{itemId}`, apps/api/docs/INVENTORY-STOCK.md "Item edits").
+   * A written-off item cannot be edited until it is put back. On the API an edit never changes the count or the tracking type (the
+   * screen shows both read-only; a count moves with Receive and Stock-take, which are stock movements).
    */
   editItem: boolean;
-  /** Putting a written-off item back on the register (no unretire endpoint; GET /inventory/items lists active items only). */
+  /**
+   * Putting a written-off item back on the register (`POST /inventory/items/{itemId}/unretire`). `GET /inventory/items` still lists
+   * active items only, so on the API a written-off item leaves the register list: its window stays open after Write off, to put it
+   * back, and it can be opened later only by its `?item=` link.
+   */
   unretireItem: boolean;
-  /** Purchase date, unit cost, and item notes (not stored on the API's InventoryItem schema). */
+  /** Purchase date, unit cost (whole cents) and item notes: the API takes and returns all three since W1.6. */
   itemCostAndNotes: boolean;
   /** Closed-issue history tab and Lost counter (GET /inventory/issues lists open issues only). */
   issueHistory: boolean;
@@ -365,9 +371,9 @@ const INVENTORY_ON_SUPABASE: InventoryCapabilities = {
 };
 
 const INVENTORY_ON_API: InventoryCapabilities = {
-  editItem: false,
-  unretireItem: false,
-  itemCostAndNotes: false,
+  editItem: true,
+  unretireItem: true,
+  itemCostAndNotes: true,
   issueHistory: false,
   issueNote: false,
   chargeToFees: false,
@@ -431,11 +437,15 @@ export function canMessageClasses(adminAreas: readonly string[]): boolean {
 
 /** Exams and marks: the admin Exams page, the teacher Gradebook, Performance and Reports. */
 export interface GradesCapabilities {
-  /** Rename an exam (the API has no change for an assessment's title). */
+  /** Rename an exam. On the API build every paper of the exam is renamed, one `PATCH /assessments/{id}` each (W1.5, migration 129). */
   renameExam: boolean;
-  /** Delete an exam (the API has no delete for an assessment). */
+  /**
+   * Remove an exam. Supabase deletes it (refused once any mark is entered). On the API build the control is "Archive" (owner
+   * decision N10): `POST /assessments/{id}/archive` on every paper keeps the marks and published report cards, takes the exam off the
+   * lists and families' results, and refuses new marks. There is no DELETE and no restore (W1.5).
+   */
   deleteExam: boolean;
-  /** "Marks entered" on each exam of the Exams page (an assessment carries no mark count). */
+  /** "Marks entered" on each exam of the Exams page. On the API build it is the sum of the papers' `marks_entered` (W1.5). */
   examMarkCounts: boolean;
   /** Take published marks back to draft (on the API a publication is final). */
   withdrawResults: boolean;
@@ -462,7 +472,7 @@ const GRADES_ON_SUPABASE: GradesCapabilities = {
 };
 
 const GRADES_ON_API: GradesCapabilities = {
-  renameExam: false, deleteExam: false, examMarkCounts: false, withdrawResults: false, editPublishedMarks: true,
+  renameExam: true, deleteExam: true, examMarkCounts: true, withdrawResults: false, editPublishedMarks: true,
   recordPublishedMarkCorrections: true,
   cbeGradebook: false, gpaGradebook: false, cbeReports: true, examPapers: true, fractionalMarks: true,
 };
@@ -552,17 +562,17 @@ export function parentCapabilities(): ParentCapabilities {
 
 /** Sports and co-curricular activities (admin/activities and teacher/activities). */
 export interface ActivitiesCapabilities {
-  /** Edit, close or reopen an activity (no PATCH /activities/{activityId} endpoint). */
+  /** Edit, close or reopen an activity (PATCH /activities/{activityId}, W1.4). */
   editActivity: boolean;
-  /** Delete an activity (no DELETE /activities/{activityId} endpoint). */
+  /** Delete an activity. On the API this archives it (DELETE /activities/{activityId}, owner decision N10): the control says Archive. */
   deleteActivity: boolean;
-  /** List existing patrons or remove a patron (API only has POST /activities/{activityId}/patrons). */
+  /** List an activity's patrons and take one away (GET and DELETE /activities/{activityId}/patrons, W1.4). */
   listPatrons: boolean;
-  /** Change a member's role after they are added (no PATCH /activities/{activityId}/members/{learnerId}, B11). */
+  /** Change a member's role after they are added (PATCH /activities/{activityId}/members/{learnerId}, W1.4). */
   editMemberRole: boolean;
-  /** Remove a member from an activity (no DELETE /activities/{activityId}/members/{learnerId}, B11). */
+  /** Remove a member from an activity (DELETE /activities/{activityId}/members/{learnerId}, W1.4). */
   removeMember: boolean;
-  /** Fixtures, competitions, trips, performances, participants, results and telling families (no /activity-events endpoints). */
+  /** Fixtures, competitions, trips, performances, participants, results and telling families (no /activity-events endpoints yet: slice W2.22). */
   events: boolean;
 }
 
@@ -571,7 +581,7 @@ const ACTIVITIES_ON_SUPABASE: ActivitiesCapabilities = {
 };
 
 const ACTIVITIES_ON_API: ActivitiesCapabilities = {
-  editActivity: false, deleteActivity: false, listPatrons: false, editMemberRole: false, removeMember: false, events: false,
+  editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: false,
 };
 
 export function activitiesCapabilities(): ActivitiesCapabilities {
@@ -809,9 +819,19 @@ export interface ExamPapersCapabilities {
    * higherEd.ts`; "Online exams" in `apps/api/docs/STUDENT-ACCOUNTS.md`).
    */
   unpublishPaper: boolean;
-  /** Editing a paper or its questions after creation (no PATCH /online-exam-papers/{id} endpoint). */
+  /**
+   * Editing a saved paper. On the API build (`PATCH /online-exam-papers/{id}`, W1.3) that is the title, the total marks and a
+   * replacement set of questions, never the class or subject. The total marks and the questions lock once a learner has started the
+   * paper (409); the title stays editable. The API does not send a saved paper's questions to staff, so the editor cannot show the
+   * current ones: it replaces them all or leaves them alone.
+   */
   editPaper: boolean;
-  /** Deleting a paper (no DELETE /online-exam-papers/{id} endpoint). */
+  /**
+   * Removing a paper. On the API build the control is "Archive" (`POST /online-exam-papers/{id}/archive`, owner decision N10): the
+   * row is kept, the paper leaves the school, teacher and learner lists, and it can no longer be published, changed or started
+   * (a learner already part-way through can finish). It is allowed at any time, with or without attempts, and there is no restore.
+   * Supabase still deletes, and only a paper nobody has started.
+   */
   deletePaper: boolean;
   /** Short and long written questions with model answers (API accepts mcq and true_false only). */
   writtenQuestions: boolean;
@@ -822,8 +842,9 @@ export interface ExamPapersCapabilities {
   /**
    * API only: the paper editor makes a paper in one call (`POST /online-exam-papers` carries the title, total marks and the
    * multiple-choice questions), then publishes it if asked (so it needs `draftWorkflow`). The Supabase editor saves a paper in
-   * steps (details, typed text, file, questions) and can reopen it. Turn this off when the API can edit a paper and takes the
-   * full paper form.
+   * steps (details, typed text, file, questions) and can reopen it. Stays on after W1.3 because the API edits only the title, total
+   * marks and questions: it still takes no instructions, window, duration or mode, so there is no full paper form to save in steps.
+   * (Create is Save draft / Save and publish; opening a saved paper is the smaller edit form.)
    */
   oneStepCreate: boolean;
 }
@@ -835,7 +856,7 @@ const EXAM_PAPERS_ON_SUPABASE: ExamPapersCapabilities = {
 
 const EXAM_PAPERS_ON_API: ExamPapersCapabilities = {
   readMode: false, scheduling: false, fileAttachments: false, examLink: false, draftWorkflow: true, unpublishPaper: false,
-  editPaper: false, deletePaper: false, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
+  editPaper: true, deletePaper: true, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
 };
 
 export function examPapersCapabilities(): ExamPapersCapabilities {
@@ -850,15 +871,26 @@ export function canManageExamPapers(adminAreas: readonly string[], role?: string
   return !onApi() || role === "school_admin" || adminAreas.includes("academics");
 }
 
-/** Learning materials (admin/materials, later teacher/materials). */
+/** Learning materials (admin/materials and teacher/materials). */
 export interface MaterialsCapabilities {
-  /** Uploading files to object storage or attaching external links (API stores title/description metadata only). */
+  /**
+   * Uploading files to object storage or attaching external links. Off on the API build: the API stores no file bytes (no bucket yet,
+   * roadmap F3). Migration 127 did add an optional HTTPS `url` column, but the web has no link field for it yet (a possible
+   * follow-up that would split a `links` flag from this one).
+   */
   filesAndLinks: boolean;
-  /** Draft / publish / unpublish workflow (POST /learning-materials creates live entries immediately). */
+  /**
+   * Draft / publish / unpublish workflow. On the API build a new material is a draft (migration 127) and families read only
+   * published rows, so the screens offer Save draft, Save and publish, and Publish / Unpublish
+   * (`POST /learning-materials/{id}/publish` and `/unpublish`).
+   */
   draftWorkflow: boolean;
-  /** Editing a material after creation (no PATCH /learning-materials/{id} endpoint). */
+  /** Editing a material's title, description, class and subject after creation (`PATCH /learning-materials/{id}`). */
   editMaterial: boolean;
-  /** Deleting a material (no DELETE /learning-materials/{id} endpoint). */
+  /**
+   * Removing a material. On the API build the control is "Archive" (`POST /learning-materials/{id}/archive`, owner decision N10):
+   * the record is kept, leaves every list, and there is no restore.
+   */
   deleteMaterial: boolean;
 }
 
@@ -867,7 +899,7 @@ const MATERIALS_ON_SUPABASE: MaterialsCapabilities = {
 };
 
 const MATERIALS_ON_API: MaterialsCapabilities = {
-  filesAndLinks: false, draftWorkflow: false, editMaterial: false, deleteMaterial: false,
+  filesAndLinks: false, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
 };
 
 export function materialsCapabilities(): MaterialsCapabilities {
@@ -875,8 +907,9 @@ export function materialsCapabilities(): MaterialsCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and add learning materials on `teacher/materials` (`GET/POST /learning-materials`
- * require `resource.academics.read` / `resource.academics.write`, held by school admins and holders of the Academics area).
+ * Whether the signed-in person may read and manage learning materials on `teacher/materials` (`GET /learning-materials` needs
+ * `resource.academics.read`; create, edit, publish, unpublish and archive need `resource.academics.write`; both are held by
+ * school admins and holders of the Academics area).
  */
 export function canManageMaterials(adminAreas: readonly string[], role?: string): boolean {
   return !onApi() || role === "school_admin" || adminAreas.includes("academics");

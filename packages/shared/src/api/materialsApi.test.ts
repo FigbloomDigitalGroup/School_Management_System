@@ -103,23 +103,134 @@ describe("fetchMaterials and createLearningMaterial on API", () => {
   });
 });
 
+describe("draft, publish, edit and archive on API", () => {
+  const material = (o: Record<string, unknown> = {}) => ({
+    id: "m1", tenantId: T, title: "Cell Biology", description: null, class_id: C1, subject_id: S1, url: null, storage_status: "metadata_only",
+    published_at: null, archived_at: null, created_at: "2026-05-02T08:00:00Z", ...o,
+  });
+  const KEY = /^[A-Za-z0-9._-]{8,64}$/;
+
+  it("reads a draft as unpublished and a row with a link as a link", async () => {
+    boot({
+      [`GET ${P}/learning-materials`]: list("materials", [
+        material({ id: "draft" }),
+        material({ id: "live", published_at: "2026-05-03T08:00:00Z", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }),
+      ]),
+      [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+      [`GET ${P}/classes`]: list("classes", [clsRow()]),
+      [`GET ${P}/subjects`]: list("subjects", [subRow()]),
+    });
+    const rows = await fetchMaterials(T);
+    expect(rows.map((r) => ({ id: r.id, publishedAt: r.publishedAt, kind: r.kind, url: r.url }))).toEqual([
+      { id: "draft", publishedAt: null, kind: "document", url: null },
+      { id: "live", publishedAt: "2026-05-03T08:00:00Z", kind: "link", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+    ]);
+  });
+
+  it("creates a draft and does not publish it until asked", async () => {
+    const server = boot({
+      [`POST ${P}/learning-materials`]: { status: 201, body: { material: material({ id: "new-m1" }) } },
+      [`POST ${P}/learning-materials/new-m1/publish`]: { body: { material: material({ id: "new-m1", published_at: "2026-05-02T09:00:00Z" }) } },
+    });
+
+    const id = await createLearningMaterial(T, { classId: C1, subjectId: S1, title: "Cell Biology", description: "" });
+    expect(id).toBe("new-m1");
+    expect(server.callsTo(`POST ${P}/learning-materials/new-m1/publish`)).toHaveLength(0);
+
+    await setMaterialPublished(id, true);
+    expect(server.callsTo(`POST ${P}/learning-materials/new-m1/publish`)).toHaveLength(1);
+  });
+
+  it("publishes and unpublishes through their own routes, each with a fresh idempotency key", async () => {
+    const server = boot({
+      [`POST ${P}/learning-materials/m1/publish`]: { body: { material: material({ published_at: "2026-05-02T09:00:00Z" }) } },
+      [`POST ${P}/learning-materials/m1/unpublish`]: { body: { material: material() } },
+    });
+
+    await setMaterialPublished("m1", true);
+    await setMaterialPublished("m1", false);
+    await setMaterialPublished("m1", true);
+
+    expect(server.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      `POST ${P}/learning-materials/m1/publish`,
+      `POST ${P}/learning-materials/m1/unpublish`,
+      `POST ${P}/learning-materials/m1/publish`,
+    ]);
+    const keys = server.calls.map((c) => c.headers["idempotency-key"] ?? "");
+    expect(keys.every((k) => KEY.test(k))).toBe(true);
+    expect(new Set(keys).size).toBe(3);
+    expect(server.calls.every((c) => c.headers["x-tenant-id"] === T)).toBe(true);
+  });
+
+  it("edits title, description, class and subject with PATCH, and never sends the link", async () => {
+    const server = boot({ [`PATCH ${P}/learning-materials/m1`]: { body: { material: material() } } });
+
+    await updateMaterial("m1", { classId: C1, subjectId: S1, title: "  Cell   Biology 2  ", description: "  Read ch 2  " });
+    await updateMaterial("m1", { classId: C1, subjectId: S1, title: "Cell Biology 3", description: "   " });
+
+    const bodies = server.callsTo(`PATCH ${P}/learning-materials/m1`).map((c) => c.body);
+    expect(bodies).toEqual([
+      { title: "Cell Biology 2", description: "Read ch 2", class_id: C1, subject_id: S1 },
+      { title: "Cell Biology 3", description: null, class_id: C1, subject_id: S1 },
+    ]);
+    expect(bodies.every((b) => !("url" in (b as object)))).toBe(true);
+  });
+
+  it("refuses a blank title, class or subject before any request", async () => {
+    const server = boot({});
+    await expect(updateMaterial("m1", { classId: C1, subjectId: S1, title: "   ", description: "" })).rejects.toThrow(/title/i);
+    await expect(updateMaterial("m1", { classId: "", subjectId: S1, title: "T", description: "" })).rejects.toThrow("Pick the class.");
+    await expect(updateMaterial("m1", { classId: C1, subjectId: "", title: "T", description: "" })).rejects.toThrow("Pick the subject.");
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("archives with POST archive (never DELETE), keeping the record, with an idempotency key", async () => {
+    const server = boot({
+      [`POST ${P}/learning-materials/m1/archive`]: { body: { material: material({ archived_at: "2026-05-04T08:00:00Z" }) } },
+    });
+
+    await deleteMaterial({ id: "m1", filePath: null });
+    await deleteMaterial({ id: "m1", filePath: null });
+
+    expect(server.calls.map((c) => c.method)).toEqual(["POST", "POST"]);
+    expect(server.calls.every((c) => c.path === `${P}/learning-materials/m1/archive`)).toBe(true);
+    expect(server.calls[0]!.headers["idempotency-key"]).toMatch(KEY);
+    expect(server.calls[0]!.headers["idempotency-key"]).not.toBe(server.calls[1]!.headers["idempotency-key"]);
+  });
+
+  it("passes the API's refusal of an archived material through", async () => {
+    boot({
+      [`PATCH ${P}/learning-materials/m1`]: refused("conflict", 409, "Archived learning material cannot be changed"),
+      [`POST ${P}/learning-materials/m1/publish`]: refused("conflict", 409, "Archived learning material cannot be published"),
+      [`POST ${P}/learning-materials/m1/archive`]: refused("forbidden", 403, "no"),
+    });
+    await expect(updateMaterial("m1", { classId: C1, subjectId: S1, title: "T", description: "" })).rejects.toThrow("Archived learning material cannot be changed");
+    await expect(setMaterialPublished("m1", true)).rejects.toThrow("Archived learning material cannot be published");
+    await expect(deleteMaterial({ id: "m1", filePath: null })).rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("needs an open school for the calls that do not carry one", async () => {
+    boot({});
+    setApiActiveTenant(null);
+    await expect(updateMaterial("m1", { classId: C1, subjectId: S1, title: "T", description: "" })).rejects.toThrow("No school is open.");
+    await expect(setMaterialPublished("m1", true)).rejects.toThrow("No school is open.");
+    await expect(deleteMaterial({ id: "m1", filePath: null })).rejects.toThrow("No school is open.");
+  });
+});
+
 describe("materialsCapabilities and NotOnApiError guards", () => {
-  it("reports Supabase vs API capabilities and guards Supabase-only mutations", async () => {
+  it("reports Supabase vs API capabilities and still guards the Supabase-only file and link create", async () => {
     expect(materialsCapabilities()).toEqual({
       filesAndLinks: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
     });
 
     initBackend({ kind: "api", apiUrl: BASE });
     expect(materialsCapabilities()).toEqual({
-      filesAndLinks: false, draftWorkflow: false, editMaterial: false, deleteMaterial: false,
+      filesAndLinks: false, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
     });
 
     await expect(createMaterial(T, { classId: C1, subjectId: S1, title: "T", description: "" }, { kind: "link", url: "https://example.com" }))
       .rejects.toThrow(NotOnApiError);
-    await expect(updateMaterial("m1", { classId: C1, subjectId: S1, title: "T", description: "" }))
-      .rejects.toThrow(NotOnApiError);
-    await expect(setMaterialPublished("m1", true)).rejects.toThrow(NotOnApiError);
-    await expect(deleteMaterial({ id: "m1", filePath: null })).rejects.toThrow(NotOnApiError);
   });
 
   it("checks canManageMaterials on Supabase vs API", () => {

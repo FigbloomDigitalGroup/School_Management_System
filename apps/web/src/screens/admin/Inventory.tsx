@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  chargeLearner, fetchIssueCharges, inventoryCapabilities, suggestedCharge, voidFeeCharge, type FeeCharge,
+  chargeLearner, costInputFromCents, countryProfile, fetchIssueCharges, INVENTORY_NOTES_MAX, inventoryCapabilities, onApi, parseCostInput, suggestedCharge, voidFeeCharge, type FeeCharge,
   closeInventoryIssue, daysOverdue, endOfSchoolYear, fetchInventory, fetchInventoryIssues, fetchInventoryItem, fetchInventoryPeople,
   fetchInventorySummary, fetchIssuesPage, fetchItemIssues, fetchRegisterPage, formatMoney,
   formatQty, formatShortDate, INVENTORY_CATEGORY_LABEL, isOverdue, ISSUE_STATUS_LABEL, issueInventoryItem, issueInventoryToClass,
@@ -318,8 +318,10 @@ export function AdminInventory() {
           onRetire={async (item, retired) => {
             try {
               await setItemRetired(item.id, retired);
-              toast(retired ? `${item.name} written off.` : `${item.name} is back on the register.`);
-              setParam("item", null);
+              // The API's register list leaves a written-off item out, so its window stays open: it can be put back at once.
+              const stay = retired && onApi();
+              toast(retired ? `${item.name} written off.${stay ? " It is off the register list; put it back from this window if that was a mistake." : ""}` : `${item.name} is back on the register.`);
+              if (!stay) setParam("item", null);
               reload();
             } catch (err) {
               toast(err instanceof Error ? `Could not save that: ${err.message}` : "Could not save that.", "error");
@@ -424,7 +426,7 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
     condition: item?.condition ?? ("new" as ItemCondition),
     location: item?.location ?? "",
     purchased_on: item?.purchased_on ?? "",
-    unit_cost: item?.unit_cost_cents != null ? String(item.unit_cost_cents / 100) : "",
+    unit_cost: costInputFromCents(item?.unit_cost_cents ?? null),
     notes: item?.notes ?? "",
     unit: item?.unit ?? "",
     consumable: item?.consumable ?? false,
@@ -435,21 +437,25 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   const qty = Number(form.quantity);
-  const cost = form.unit_cost.trim() === "" ? null : Number(form.unit_cost);
-  // Without an edit (the API has none), a count can only move by a delivery, use or stock-take, so a new stock line may start empty only where those exist.
+  // The price is kept as whole cents (a bigint column on Supabase, a safe integer on the API), read from the text without floating-point sums.
+  const costParsed = parseCostInput(form.unit_cost);
+  const costBad = !costParsed.ok;
+  const notesBad = form.notes.trim().length > INVENTORY_NOTES_MAX;
+  // On the API an edit cannot change the count or the tracking type (only a delivery, use or stock-take moves a count): both are shown as they are.
+  const countFixed = !!item && onApi();
+  // A new stock line may start empty where deliveries exist to fill it; an edit that can change the count still never goes below 0.
   const minNewQty = caps.editItem || caps.stockMovements ? 0 : 1;
-  const qtyBad = form.tracking === "stock" && (!Number.isInteger(qty) || qty < minNewQty);
-  const costBad = cost != null && (!Number.isFinite(cost) || cost < 0);
+  const qtyBad = form.tracking === "stock" && !countFixed && (!Number.isInteger(qty) || qty < minNewQty);
   const reorder = form.reorder_level.trim() === "" ? null : Number(form.reorder_level);
   const reorderBad = reorder != null && (!Number.isInteger(reorder) || reorder < 0);
   const unitBad = form.unit.trim().length > 20;
   // a consumable already on the register moves only with deliveries, use and stock-takes
-  const countLocked = !!item && item.consumable && form.consumable;
+  const countLocked = (!!item && item.consumable && form.consumable) || countFixed;
   const minQty = Math.max(item?.out ?? 0, minNewQty);
 
   async function save() {
-    if (!form.name.trim() || qtyBad || costBad || reorderBad || unitBad) return;
-    if (form.tracking === "stock" && qty < minQty) {
+    if (!form.name.trim() || qtyBad || costBad || notesBad || reorderBad || unitBad) return;
+    if (form.tracking === "stock" && !countFixed && qty < minQty) {
       setError(`${minQty} copies are out with people, so the school owns at least ${minQty}.`);
       return;
     }
@@ -464,7 +470,7 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
       condition: form.condition,
       location: form.location.trim() || null,
       purchased_on: form.purchased_on || null,
-      unit_cost_cents: cost == null ? null : Math.round(cost * 100),
+      unit_cost_cents: costParsed.ok ? costParsed.cents : null,
       notes: form.notes.trim() || null,
       unit: form.tracking === "stock" ? form.unit.trim() || null : null,
       consumable: form.tracking === "stock" && form.consumable,
@@ -489,7 +495,7 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="accent" onClick={() => void save()} disabled={saving || !form.name.trim() || qtyBad || costBad || reorderBad || unitBad}>
+          <Button variant="accent" onClick={() => void save()} disabled={saving || !form.name.trim() || qtyBad || costBad || notesBad || reorderBad || unitBad}>
             {saving ? "Saving…" : item ? "Save" : "Add item"}
           </Button>
         </>
@@ -501,8 +507,9 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
           <SelectField id="inv-category" label="Category" value={form.category} onChange={(e) => set("category", e.target.value as InventoryCategory)} options={CATEGORY_OPTIONS} />
           <SelectField
             id="inv-tracking" label="Tracked as" value={form.tracking}
-            // an asset with copies out can't become stock and back mid-loan; keep it simple
-            disabled={!!item?.out}
+            // an asset with copies out can't become stock and back mid-loan; keep it simple. On the API it is fixed when the item is added.
+            disabled={!!item?.out || countFixed}
+            hint={countFixed ? "Fixed when the item is added." : undefined}
             onChange={(e) => set("tracking", e.target.value as InventoryItemRow["tracking"])}
             options={[{ value: "stock", label: "Stock (many identical copies)" }, { value: "asset", label: "One item with its own tag" }]}
           />
@@ -512,7 +519,7 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
             <TextField id="inv-qty" label={form.consumable ? `In stock${form.unit.trim() ? ` (${form.unit.trim()})` : ""}` : "Copies owned"} type="number" min={minQty}
               value={form.quantity} onChange={(e) => set("quantity", e.target.value)} disabled={countLocked}
               error={qtyBad ? "A whole number, 0 or more." : undefined}
-              hint={countLocked ? "Changes with deliveries, use and stock-takes (open the item)." : minQty ? `${minQty} out with people now.` : form.consumable && !item ? "Opening stock." : undefined} />
+              hint={countFixed ? "Changes with Stock-take and Receive: open the item from the register." : countLocked ? "Changes with deliveries, use and stock-takes (open the item)." : minQty ? `${minQty} out with people now.` : form.consumable && !item ? "Opening stock." : undefined} />
           ) : (
             <TextField id="inv-tag" label="Asset tag or serial" mono placeholder="e.g. PRJ-007" value={form.asset_tag} onChange={(e) => set("asset_tag", e.target.value)} />
           )}
@@ -548,8 +555,11 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
         {caps.itemCostAndNotes && (
           <>
             <TextField id="inv-cost" label={form.tracking === "stock" ? `Cost per ${form.consumable ? form.unit.trim() || "unit" : "copy"} (optional)` : "Cost (optional)"} type="number" min={0} step="0.01"
-              value={form.unit_cost} onChange={(e) => set("unit_cost", e.target.value)} error={costBad ? "Enter an amount, or leave it blank." : undefined} />
-            <TextArea id="inv-notes" label="Notes (optional)" value={form.notes} onChange={(e) => set("notes", e.target.value)} />
+              value={form.unit_cost} onChange={(e) => set("unit_cost", e.target.value)}
+              hint={`In ${countryProfile(tenant.country).currencySymbol}, like 150 or 149.50.`}
+              error={costParsed.ok ? undefined : costParsed.message} />
+            <TextArea id="inv-notes" label="Notes (optional)" value={form.notes} onChange={(e) => set("notes", e.target.value)}
+              error={notesBad ? `At most ${INVENTORY_NOTES_MAX.toLocaleString("en-KE")} characters.` : undefined} />
           </>
         )}
         {error && <p role="alert" className="text-[12.5px] text-warn-ink">{error}</p>}
@@ -890,6 +900,8 @@ function ItemHistoryBody({ item, issues: loadedIssues, issuesLoading, reloadKey,
     ITEM_CONDITION_LABEL[item.condition],
     item.location,
     item.purchased_on ? `Bought ${formatShortDate(item.purchased_on)} ${item.purchased_on.slice(0, 4)}` : null,
+    // the register list shows a written-off item struck through; where it leaves it out the window is the only place that says so
+    item.retired_at && onApi() ? `Written off ${formatShortDate(item.retired_at.slice(0, 10))} ${item.retired_at.slice(0, 4)}` : null,
   ].filter(Boolean).join(" · ");
 
   return (

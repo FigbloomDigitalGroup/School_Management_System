@@ -1,5 +1,6 @@
 import type { ExamPaperRow, QuestionDraft } from "../examPapers";
 import { apiClient } from "./client";
+import { newIdempotencyKey } from "../queue";
 import { isApiError } from "./errors";
 import { listClassesOrEmpty, listMembershipsOrEmpty } from "./feesApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
@@ -19,6 +20,13 @@ import { apiListTeachingAssignments, apiMyStaffId, whenRefused } from "./teachin
  *  - A new paper is a DRAFT (migration 110): `published_at` is null and learners read only papers where it is set. The
  *    office makes it visible with `POST .../online-exam-papers/{paperId}/publish` (`resource.academics.write`; publishing
  *    again keeps the first time). The API has no unpublish: a learner may already have started the paper.
+ *  - W1.3: `PATCH .../{paperId}` edits the title, the score ceiling (`max_score`) and the questions (`resource.academics.write`).
+ *    The ceiling and the questions LOCK once any attempt exists (409 "Exam content cannot be changed after an attempt has started");
+ *    the title stays editable. `POST .../{paperId}/archive` keeps the row and hides it from the school, teacher and learner lists
+ *    (idempotent, one way: no restore route); an archived paper cannot be published or changed, and attempts already in progress can
+ *    still be finished. There is no DELETE.
+ *  - Staff reads (`GET /online-exam-papers`, the PATCH and archive answers) do NOT carry `questions`; only the create answer does. So
+ *    a saved paper's questions, and whether anyone has started it, cannot be read back (API findings in docs/web-on-api/exam-papers.md).
  *  - `POST /online-exam-papers` uses strict validation (`z.strictObject`): it accepts `{ class_id,
  *    subject_id, title, max_score, questions? }` where each question is `mcq` or `true_false` with
  *    `id`, `prompt` (<= 1000), `options` (each <= 200), `correct_answer` (option text), and `points`.
@@ -162,6 +170,85 @@ export async function apiPublishOnlineExamPaper(paperId: string, tenantId: strin
   await apiClient().post("/v1/tenants/{tenantId}/online-exam-papers/{paperId}/publish", {
     path: { tenantId, paperId },
     tenantId,
+  });
+}
+
+/** Why the API refused a change to a paper: a learner already started it (content is locked), or it is archived. */
+export class ExamPaperChangeRefused extends Error {
+  readonly reason: "started" | "archived";
+  constructor(reason: "started" | "archived") {
+    super(
+      reason === "started"
+        ? "A learner has already started this paper, so its total marks and questions can no longer change. The title can."
+        : "This paper has been archived, so it can't be changed.",
+    );
+    this.name = "ExamPaperChangeRefused";
+    this.reason = reason;
+  }
+}
+
+export interface OnlinePaperChanges {
+  title?: string;
+  /** The score ceiling. Ignored when `questions` is given: the ceiling is then the total of the questions' marks, as when creating. */
+  maxScore?: number;
+  /** Replaces EVERY question on the paper (the API takes the whole set). Must not be empty. */
+  questions?: QuestionDraft[];
+}
+
+/**
+ * Edits an online paper (`PATCH .../{paperId}`, `resource.academics.write`). Only the fields given are sent. Giving `questions`
+ * replaces the whole set and sets the ceiling to their total. Once any attempt exists the API refuses the ceiling and the questions
+ * with a 409; that comes back as `ExamPaperChangeRefused("started")` (the title alone is still accepted), and a 409 on an archived
+ * paper as `ExamPaperChangeRefused("archived")`. Nothing is sent when nothing is given.
+ */
+export async function apiUpdateOnlineExamPaper(
+  tenantId: string,
+  paperId: string,
+  changes: OnlinePaperChanges,
+): Promise<void> {
+  const body: { title?: string; max_score?: number; questions?: ApiPaperQuestion[] } = {};
+  if (changes.title !== undefined) {
+    const title = changes.title.trim().replace(/\s+/g, " ");
+    if (!title) throw new Error("Give the paper a title, e.g. Mid-term Mathematics Paper 1.");
+    if (title.length > 160) throw new Error("Keep the title to 160 characters or fewer.");
+    body.title = title;
+  }
+  if (changes.questions !== undefined) {
+    if (changes.questions.length === 0) throw new Error("Add at least one question, or keep the current questions.");
+    const questions = apiQuestionsFromDrafts(changes.questions);
+    const total = questions.reduce((sum, q) => sum + q.points, 0);
+    if (!Number.isFinite(total) || total <= 0 || total > 10000) throw new Error("Total marks must be greater than 0 and at most 10000.");
+    body.questions = questions;
+    body.max_score = total;
+  } else if (changes.maxScore !== undefined) {
+    if (!Number.isFinite(changes.maxScore) || changes.maxScore <= 0 || changes.maxScore > 10000) {
+      throw new Error("Total marks must be greater than 0 and at most 10000.");
+    }
+    body.max_score = changes.maxScore;
+  }
+  if (Object.keys(body).length === 0) return;
+
+  try {
+    await apiClient().patch("/v1/tenants/{tenantId}/online-exam-papers/{paperId}", { path: { tenantId, paperId }, body, tenantId });
+  } catch (err) {
+    if (isApiError(err) && err.code === "conflict") {
+      if (/attempt/i.test(err.message)) throw new ExamPaperChangeRefused("started");
+      if (/archived/i.test(err.message)) throw new ExamPaperChangeRefused("archived");
+    }
+    throw err;
+  }
+}
+
+/**
+ * Archives a paper (`POST .../{paperId}/archive`, `resource.academics.write`): the row is kept but leaves the school, teacher and
+ * learner lists, and it can no longer be published, changed or started. A learner already part-way through can still finish.
+ * One way and idempotent; there is no restore route.
+ */
+export async function apiArchiveOnlineExamPaper(paperId: string, tenantId: string = activeTenantId()): Promise<void> {
+  await apiClient().post("/v1/tenants/{tenantId}/online-exam-papers/{paperId}/archive", {
+    path: { tenantId, paperId },
+    tenantId,
+    idempotencyKey: newIdempotencyKey(),
   });
 }
 
