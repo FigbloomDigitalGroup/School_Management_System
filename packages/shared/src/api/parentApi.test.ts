@@ -287,13 +287,13 @@ describe("homework, materials, activities, items", () => {
   it("lists a child's materials by subject, with files unavailable", async () => {
     boot({
       [per(K1, "materials")]: ok({ materials: [
-        { id: "m-1", title: "Notes", description: null, subject: { id: SUBJ_MATH, name: "Mathematics" }, storage_status: "metadata_only", created_at: "2026-11-01T00:00:00Z" },
+        { id: "m-1", title: "Notes", description: null, subject: { id: SUBJ_MATH, name: "Mathematics" }, storage_status: "metadata_only", created_at: "2026-11-01T00:00:00Z", published_at: "2026-11-05T09:00:00Z" },
         { id: "m-2", title: "Revision", description: "Read it", subject: null, storage_status: "available", created_at: "2026-11-02T00:00:00Z" },
       ] }),
     });
     expect(await apiFetchChildMaterials(K1)).toEqual([
-      { id: "m-1", title: "Notes", description: null, subject: "Mathematics", createdAt: "2026-11-01T00:00:00Z", fileAvailable: false },
-      { id: "m-2", title: "Revision", description: "Read it", subject: "General", createdAt: "2026-11-02T00:00:00Z", fileAvailable: true },
+      { id: "m-1", title: "Notes", description: null, subject: "Mathematics", createdAt: "2026-11-01T00:00:00Z", sharedAt: "2026-11-05T09:00:00Z", fileAvailable: false },
+      { id: "m-2", title: "Revision", description: "Read it", subject: "General", createdAt: "2026-11-02T00:00:00Z", sharedAt: "2026-11-02T00:00:00Z", fileAvailable: true },
     ]);
   });
 
