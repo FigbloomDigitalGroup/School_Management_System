@@ -94,7 +94,7 @@ export {
 export { OpenRidersError, isOpenRidersError } from "./fleetApi";
 export { feeTotalsFromInvoices } from "./adminOverviewApi";
 export { apiQuestionsFromDrafts, apiCreateOnlineExamPaper, apiFetchMyTeachingPairs, apiPublishOnlineExamPaper } from "./examPapersApi";
-export { apiCreateLearningMaterial } from "./materialsApi";
+export { apiArchiveLearningMaterial, apiCreateLearningMaterial, apiSetLearningMaterialPublished, apiUpdateLearningMaterial } from "./materialsApi";
 export { visitFromApi, apiSubscribeVisits } from "./visitorsApi";
 export { apiFetchMyHomework, apiCreateHomework, apiFetchHomeworkSubjectsForClass } from "./homeworkApi";
 export { auditEventFromApi, API_AUDIT_SEARCH_MAX, AUDIT_SYSTEM_ACTOR } from "./auditApi";
