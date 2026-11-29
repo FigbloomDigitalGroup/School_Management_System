@@ -85,6 +85,8 @@ export const BODY_FIXTURES: Record<string, unknown> = {
     starts_at: "08:00:00",
     ends_at: "08:40:00",
   },
+  // Timetable slot patch (W1.9) needs at least one field.
+  "PATCH /v1/tenants/{tenantId}/timetable-slots/{slotId}": { room: "Room 2" },
   "POST /v1/tenants/{tenantId}/attendance-registers": {
     learner_id: randomUUID(),
     class_id: randomUUID(),

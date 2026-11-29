@@ -56,6 +56,8 @@ export type SecurityEventType =
   | "academics.teaching_assignment.updated"
   | "academics.teaching_assignment.archived"
   | "academics.timetable.slot_created"
+  | "academics.timetable.slot_updated"
+  | "academics.timetable.slot_archived"
   | "academics.assessment.created"
   | "academics.exam.updated"
   | "academics.exam.archived"
