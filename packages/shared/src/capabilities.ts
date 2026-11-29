@@ -311,13 +311,17 @@ export function coursesCapabilities(): CoursesCapabilities {
 /** The admin Inventory screen (admin/inventory). */
 export interface InventoryCapabilities {
   /**
-   * Editing an existing inventory item, including a stock line's unit, consumable flag and reorder level (no PATCH
-   * /inventory/items/{itemId} endpoint on API: these can be set when the item is added, and not changed afterwards).
+   * Editing an existing inventory item: its name, category, tag, condition, place, purchase date, cost and notes, and a stock line's
+   * unit, consumable flag and reorder level (`PATCH /inventory/items/{itemId}`, apps/api/docs/INVENTORY-STOCK.md "Item edits").
+   * A written-off item cannot be edited until it is put back. The count is not part of an edit on the API: see `editItemCount`.
    */
   editItem: boolean;
-  /** Putting a written-off item back on the register (no unretire endpoint; GET /inventory/items lists active items only). */
+  /**
+   * Putting a written-off item back on the register (`POST /inventory/items/{itemId}/unretire`). `GET /inventory/items` still lists
+   * active items only, so see `writtenOffListed` for how a written-off item is reached.
+   */
   unretireItem: boolean;
-  /** Purchase date, unit cost, and item notes (not stored on the API's InventoryItem schema). */
+  /** Purchase date, unit cost (whole cents) and item notes: the API takes and returns all three since W1.6. */
   itemCostAndNotes: boolean;
   /** Closed-issue history tab and Lost counter (GET /inventory/issues lists open issues only). */
   issueHistory: boolean;
@@ -348,6 +352,18 @@ export interface InventoryCapabilities {
    * a member of staff reads them, and the period is always offered.
    */
   termDatesNeedAcademics: boolean;
+  /**
+   * An edit can change how many copies a stock line owns, and what an item is tracked as. On the API it cannot: the `PATCH` never
+   * touches the count or the tracking type, so the edit form shows both read-only and says where the count is changed (Receive and
+   * Stock-take, which are stock movements; the tracking type is fixed when the item is added).
+   */
+  editItemCount: boolean;
+  /**
+   * A written-off item stays in the register list, struck through. On the API `GET /inventory/items` lists active items only (no
+   * `include_retired`), so writing an item off removes it from the list, and the item stays open in its own window, showing "Put back
+   * on the register", until the person closes it.
+   */
+  writtenOffListed: boolean;
 }
 
 const INVENTORY_ON_SUPABASE: InventoryCapabilities = {
@@ -362,12 +378,14 @@ const INVENTORY_ON_SUPABASE: InventoryCapabilities = {
   sickBayUsesStock: true,
   reportMaxDays: null,
   termDatesNeedAcademics: false,
+  editItemCount: true,
+  writtenOffListed: true,
 };
 
 const INVENTORY_ON_API: InventoryCapabilities = {
-  editItem: false,
-  unretireItem: false,
-  itemCostAndNotes: false,
+  editItem: true,
+  unretireItem: true,
+  itemCostAndNotes: true,
   issueHistory: false,
   issueNote: false,
   chargeToFees: false,
@@ -376,6 +394,8 @@ const INVENTORY_ON_API: InventoryCapabilities = {
   sickBayUsesStock: false,
   reportMaxDays: 366,
   termDatesNeedAcademics: true,
+  editItemCount: false,
+  writtenOffListed: false,
 };
 
 export function inventoryCapabilities(): InventoryCapabilities {

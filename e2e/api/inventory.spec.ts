@@ -75,15 +75,29 @@ test.describe("Inventory on the new API (VITE_BACKEND=api)", () => {
     await addDialog.locator("#inv-qty").fill("5");
     await addDialog.locator("#inv-tag-stock").fill(assetTag);
     await addDialog.locator("#inv-location").fill("Library store");
-    // Cost/purchased/notes are hidden on API.
-    await expect(addDialog.locator("#inv-cost")).toHaveCount(0);
+    // Cost, purchase date and notes are on the API build since W1.6: the price is typed in shillings and kept as cents.
+    await addDialog.locator("#inv-cost").fill("150.50");
+    await addDialog.locator("#inv-notes").fill("Donated by the PTA");
     await addDialog.getByRole("button", { name: "Add item" }).click();
 
     await expect(page.getByText(`${itemName} added to the register.`)).toBeVisible({ timeout: 10_000 });
     const itemRow = main.locator('[role="row"]', { hasText: itemName });
     await expect(itemRow).toBeVisible({ timeout: 10_000 });
     await expect(itemRow.getByText("5 of 5")).toBeVisible();
-    await expect(itemRow.getByRole("button", { name: "Edit" })).toHaveCount(0);
+    await expect(itemRow.getByText("KSh 150.50")).toBeVisible();
+
+    // 1b. Edit it: the count and the tracking type are shown but cannot be changed here (a count moves with Stock-take and Receive).
+    await itemRow.getByRole("button", { name: "Edit" }).click();
+    const editDialog = page.getByRole("dialog");
+    await expect(editDialog.locator("#inv-qty")).toBeDisabled();
+    await expect(editDialog.locator("#inv-tracking")).toBeDisabled();
+    await expect(editDialog.locator("#inv-cost")).toHaveValue("150.5");
+    await editDialog.locator("#inv-cost").fill("200");
+    await editDialog.locator("#inv-location").fill("Library annex");
+    await editDialog.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText(`${itemName} saved.`)).toBeVisible({ timeout: 10_000 });
+    await expect(itemRow.getByText("KSh 200")).toBeVisible({ timeout: 10_000 });
+    await expect(itemRow.getByText("5 of 5")).toBeVisible();
 
     // 2. Issue 1 copy to Amina Ochieng.
     await itemRow.getByRole("button", { name: "Issue" }).click();
@@ -119,6 +133,12 @@ test.describe("Inventory on the new API (VITE_BACKEND=api)", () => {
 
     await expect(page.getByText(`${itemName} written off.`)).toBeVisible({ timeout: 10_000 });
     await expect(main.locator('[role="row"]', { hasText: itemName })).toHaveCount(0, { timeout: 10_000 });
+
+    // 5. The register list on the API leaves a written-off item out, so its window stays open to put it back.
+    await expect(detailDialog.getByText(/Written off/)).toBeVisible({ timeout: 10_000 });
+    await detailDialog.getByRole("button", { name: "Put back on the register" }).click();
+    await expect(page.getByText(`${itemName} is back on the register.`)).toBeVisible({ timeout: 10_000 });
+    await expect(main.locator('[role="row"]', { hasText: itemName })).toBeVisible({ timeout: 10_000 });
 
     expect(errors).toEqual([]);
   });

@@ -1,6 +1,7 @@
 import { supabase } from "./supabase";
 import { fetchAllPages } from "./paging";
 import { apiClient } from "./api/client";
+import { apiFetchInventoryItem } from "./api/inventoryApi";
 import { apiFetchHeadcount, apiFetchItemIndex, apiFetchUniformIssues } from "./api/stockApi";
 import { onApi } from "./backend";
 import {
@@ -85,13 +86,12 @@ export async function fetchRegisterPage(tenantId: string, opts: { query?: string
   };
 }
 
-/** One item with its counts (opening an item from the stock pages). */
+/**
+ * One item with its counts (opening an item from the stock pages). On the API it is read by its id, so a written-off item can be
+ * opened too (the register list leaves written-off items out); it answers "not on the register" for an id the school does not have.
+ */
 export async function fetchInventoryItem(itemId: string): Promise<InventoryItemRow> {
-  if (onApi()) {
-    const found = (await fetchInventory(apiTenantId())).find((i) => i.id === itemId);
-    if (!found) throw new Error("That item is not on the register.");
-    return found;
-  }
+  if (onApi()) return apiFetchInventoryItem(itemId);
   const { data, error } = await supabase().from("inventory_items").select("*").eq("id", itemId).single<InventoryItem>();
   if (error) throw new Error(error.message);
   const out = await outCounts(data.tenant_id, [data.id]);
