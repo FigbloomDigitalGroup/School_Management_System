@@ -431,11 +431,15 @@ export function canMessageClasses(adminAreas: readonly string[]): boolean {
 
 /** Exams and marks: the admin Exams page, the teacher Gradebook, Performance and Reports. */
 export interface GradesCapabilities {
-  /** Rename an exam (the API has no change for an assessment's title). */
+  /** Rename an exam. On the API build every paper of the exam is renamed, one `PATCH /assessments/{id}` each (W1.5, migration 129). */
   renameExam: boolean;
-  /** Delete an exam (the API has no delete for an assessment). */
+  /**
+   * Remove an exam. Supabase deletes it (refused once any mark is entered). On the API build the control is "Archive" (owner
+   * decision N10): `POST /assessments/{id}/archive` on every paper keeps the marks and published report cards, takes the exam off the
+   * lists and families' results, and refuses new marks. There is no DELETE and no restore (W1.5).
+   */
   deleteExam: boolean;
-  /** "Marks entered" on each exam of the Exams page (an assessment carries no mark count). */
+  /** "Marks entered" on each exam of the Exams page. On the API build it is the sum of the papers' `marks_entered` (W1.5). */
   examMarkCounts: boolean;
   /** Take published marks back to draft (on the API a publication is final). */
   withdrawResults: boolean;
@@ -462,7 +466,7 @@ const GRADES_ON_SUPABASE: GradesCapabilities = {
 };
 
 const GRADES_ON_API: GradesCapabilities = {
-  renameExam: false, deleteExam: false, examMarkCounts: false, withdrawResults: false, editPublishedMarks: true,
+  renameExam: true, deleteExam: true, examMarkCounts: true, withdrawResults: false, editPublishedMarks: true,
   recordPublishedMarkCorrections: true,
   cbeGradebook: false, gpaGradebook: false, cbeReports: true, examPapers: true, fractionalMarks: true,
 };
