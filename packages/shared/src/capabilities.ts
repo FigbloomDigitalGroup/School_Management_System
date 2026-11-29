@@ -552,17 +552,17 @@ export function parentCapabilities(): ParentCapabilities {
 
 /** Sports and co-curricular activities (admin/activities and teacher/activities). */
 export interface ActivitiesCapabilities {
-  /** Edit, close or reopen an activity (no PATCH /activities/{activityId} endpoint). */
+  /** Edit, close or reopen an activity (PATCH /activities/{activityId}, W1.4). */
   editActivity: boolean;
-  /** Delete an activity (no DELETE /activities/{activityId} endpoint). */
+  /** Delete an activity. On the API this archives it (DELETE /activities/{activityId}, owner decision N10): the control says Archive. */
   deleteActivity: boolean;
-  /** List existing patrons or remove a patron (API only has POST /activities/{activityId}/patrons). */
+  /** List an activity's patrons and take one away (GET and DELETE /activities/{activityId}/patrons, W1.4). */
   listPatrons: boolean;
-  /** Change a member's role after they are added (no PATCH /activities/{activityId}/members/{learnerId}, B11). */
+  /** Change a member's role after they are added (PATCH /activities/{activityId}/members/{learnerId}, W1.4). */
   editMemberRole: boolean;
-  /** Remove a member from an activity (no DELETE /activities/{activityId}/members/{learnerId}, B11). */
+  /** Remove a member from an activity (DELETE /activities/{activityId}/members/{learnerId}, W1.4). */
   removeMember: boolean;
-  /** Fixtures, competitions, trips, performances, participants, results and telling families (no /activity-events endpoints). */
+  /** Fixtures, competitions, trips, performances, participants, results and telling families (no /activity-events endpoints yet: slice W2.22). */
   events: boolean;
 }
 
@@ -571,7 +571,7 @@ const ACTIVITIES_ON_SUPABASE: ActivitiesCapabilities = {
 };
 
 const ACTIVITIES_ON_API: ActivitiesCapabilities = {
-  editActivity: false, deleteActivity: false, listPatrons: false, editMemberRole: false, removeMember: false, events: false,
+  editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: false,
 };
 
 export function activitiesCapabilities(): ActivitiesCapabilities {

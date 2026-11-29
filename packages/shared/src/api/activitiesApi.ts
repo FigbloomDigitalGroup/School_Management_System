@@ -1,6 +1,5 @@
 import type { ActivityInput, ActivityRow, LearnerActivities, LearnerOption, MemberRow } from "../activities";
 import { diffIds } from "../activities";
-import { NotOnApiError } from "../capabilities";
 import { apiClient } from "./client";
 import { isApiError } from "./errors";
 import { classNameByLearner, fetchLearnersById, tolerantRead } from "./learnerNamesApi";
@@ -13,23 +12,30 @@ import type { components } from "./schema";
  * Sports and co-curricular activities on apps/api: the API side of activities.ts.
  *
  * Differences from Supabase, handled here rather than in the screens:
- *  - `GET /activities` lists open activities only and carries no patrons; there is no way to read or remove a patron
- *    (`listPatrons: false`). Patrons can be added: `POST /activities/{id}/patrons` takes the sign-in (user id) of an active
- *    teacher or school administrator, so the picker lists the staff records that have a sign-in.
- *  - There is no PATCH or DELETE on an activity (`editActivity`, `deleteActivity` false) and none on a member
- *    (`editMemberRole`, `removeMember` false, B11). A member's role can only be given when the learner is added, which the
- *    screen does not ask for.
- *  - There are no event endpoints (`events: false`), so the fixtures, results and "tell families" parts are hidden and the
- *    shared functions behind them throw `NotOnApiError`.
+ *  - `GET /activities` lists every activity that has not been archived (open and closed) and carries no patrons. Patrons come
+ *    from `GET /activities/{id}/patrons`, one read per activity (four at a time), each patron by sign-in (user id) and name.
+ *    `POST /activities/{id}/patrons` takes the sign-in of an active teacher or school administrator, so the picker lists the
+ *    staff records that have a sign-in; `DELETE .../patrons/{teacherUserId}` takes one away (W1.4).
+ *  - `PATCH /activities/{id}` changes the details and closes or reopens an activity (`active`). `DELETE /activities/{id}` does
+ *    NOT delete: it archives (owner decision N10). The activity leaves the lists and the family read, nothing is removed, and
+ *    there is no way back. A closed activity can still be changed and reopened, but a member or patron can only be ADDED to an
+ *    open one (the API answers 404 "Activity not found").
+ *  - `PATCH .../members/{learnerId}` changes a role (null clears it); `DELETE .../members/{learnerId}` removes the member for
+ *    good (the link row is deleted, which the owner approved). Both need an unarchived activity.
+ *  - There are no event endpoints (`events: false`, slice W2.22), so the fixtures, results and "tell families" parts are hidden
+ *    and the shared functions behind them throw `NotOnApiError`.
  *  - `GET /activities/{id}/members` gives `learner_id`, `role` and `joined_on` with no name. Names come from the learner list
  *    (and a read each for archived ones), classes from the class memberships. Both need the People and Academics areas; for
  *    someone without them the member shows as "Learner (name not shown)".
- *  - Everything here is for school administrators and holders of the Activities area. A plain teacher cannot read activities,
- *    and the API has no "activities I am patron of" read, so the teacher page shows every activity to an Activities-area holder.
+ *  - Everything here is for school administrators and holders of the Activities area (`resource.activity.read` and `.write`).
+ *    A plain teacher cannot read or change activities at all (403). The API gives a patron no more right than any other holder
+ *    of the area, so "the activities I am patron of" is worked out here from the patron lists, and what a patron may change
+ *    (the description, the meeting times and the members) is the screen's rule, not the API's.
  */
 
 type ApiActivity = components["schemas"]["Activity"];
 type ApiActivityMember = components["schemas"]["ActivityMember"];
+type ApiActivityPatron = components["schemas"]["ActivityPatron"];
 
 export const ACTIVITY_WRITE_CONCURRENCY = 4;
 /** Limit the number of separate member lists the People card searches for one learner. */
@@ -39,7 +45,7 @@ const ACTIVITY_READ_CONCURRENCY = 4;
 /** What a member is called when the person may not read learners. */
 export const HIDDEN_MEMBER_NAME = "Learner (name not shown)";
 
-export function activityFromApi(a: ApiActivity): ActivityRow {
+export function activityFromApi(a: ApiActivity, patrons: ApiActivityPatron[] = []): ActivityRow {
   return {
     id: a.id,
     tenantId: a.tenant_id,
@@ -49,7 +55,7 @@ export function activityFromApi(a: ApiActivity): ActivityRow {
     description: a.description,
     meetingSchedule: a.meeting_schedule,
     active: a.active,
-    patrons: [],
+    patrons: patrons.map((p) => ({ id: p.teacher_user_id, name: p.full_name })),
   };
 }
 
@@ -75,24 +81,70 @@ function listApiActivityMembers(tenantId: string, activityId: string): Promise<A
   });
 }
 
+/** An activity's patrons by sign-in and name. There is no page: the API gives them all, by name. */
+async function listApiActivityPatrons(tenantId: string, activityId: string): Promise<ApiActivityPatron[]> {
+  const r = await apiClient().get("/v1/tenants/{tenantId}/activities/{activityId}/patrons", { path: { tenantId, activityId }, tenantId });
+  return r.patrons;
+}
+
+const sameTurn = new Map<string, Promise<unknown>>();
+
+/**
+ * Calls made in the same turn share one read (the teacher page asks for the activities and for "mine" together, and both
+ * need every patron list). A call made later, after a save, reads again, so it always sees the save.
+ */
+function readOnce<T>(key: string, read: () => Promise<T>): Promise<T> {
+  const known = sameTurn.get(key);
+  if (known) return known as Promise<T>;
+  const p = read();
+  sameTurn.set(key, p);
+  void Promise.resolve().then(() => sameTurn.delete(key));
+  return p;
+}
+
+const byName = (a: ActivityRow, b: ActivityRow) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+
+/** Every unarchived activity with its patrons. One that is archived between the list and its patron read is left out. */
+async function readActivitiesWithPatrons(tenantId: string): Promise<ActivityRow[]> {
+  const activities = await listApiActivities(tenantId);
+  const settled = await settlePool(activities, ACTIVITY_READ_CONCURRENCY, async (a) => ({ a, patrons: await listApiActivityPatrons(tenantId, a.id) }));
+  const rows: ActivityRow[] = [];
+  for (const s of settled) {
+    if (!s.ok) {
+      if (isApiError(s.error) && s.error.code === "not_found") continue;
+      throw s.error;
+    }
+    rows.push(activityFromApi(s.value.a, s.value.patrons));
+  }
+  return rows.sort(byName);
+}
+
 /** What a few writes say when some of them failed: how many went through, and the first reason. */
-function partialFailure(results: { ok: boolean; error?: unknown }[], what: string, fallback: string): Error | null {
+function partialFailure(results: { ok: boolean; error?: unknown }[], what: string, fallback: string, verb = "Added"): Error | null {
   const failed = results.filter((r) => !r.ok);
   if (failed.length === 0) return null;
   const done = results.length - failed.length;
   const first = failed[0]!.error;
   const why = first instanceof Error && first.message ? first.message : fallback;
-  return new Error(done > 0 ? `Added ${done} of ${results.length} ${what} before one failed: ${why}` : why);
+  return new Error(done > 0 ? `${verb} ${done} of ${results.length} ${what} before one failed: ${why}` : why);
 }
 
-export async function apiFetchActivities(tenantId: string): Promise<ActivityRow[]> {
-  const rows = await listApiActivities(tenantId);
-  return rows.map(activityFromApi).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+/** The school's activities, closed ones included and archived ones not. Patrons cost a read each; `patrons: false` skips them. */
+export async function apiFetchActivities(tenantId: string, opts: { patrons?: boolean } = {}): Promise<ActivityRow[]> {
+  if (opts.patrons === false) return (await listApiActivities(tenantId)).map((a) => activityFromApi(a)).sort(byName);
+  return readOnce(`activities:${tenantId}`, () => readActivitiesWithPatrons(tenantId));
+}
+
+/** The activities this teacher is patron of, from the patron lists: the API has no "mine" read, and gives a patron no extra right. */
+export async function apiFetchMyPatronActivityIds(teacherUserId: string): Promise<Set<string>> {
+  const tenantId = activeTenantId();
+  const rows = await readOnce(`activities:${tenantId}`, () => readActivitiesWithPatrons(tenantId));
+  return new Set(rows.filter((a) => a.patrons.some((p) => p.id === teacherUserId)).map((a) => a.id));
 }
 
 /** Compose the office card from the school activity list and each activity's membership list. */
 export async function apiLoadLearnerActivitiesForOffice(tenantId: string, learnerId: string): Promise<LearnerActivities> {
-  const activities = await apiFetchActivities(tenantId);
+  const activities = await apiFetchActivities(tenantId, { patrons: false });
   const searchedActivities = activities.slice(0, LEARNER_CARD_ACTIVITY_LIMIT);
   const results = await settlePool(searchedActivities, ACTIVITY_READ_CONCURRENCY, async (activity) => ({
     activity,
@@ -170,6 +222,8 @@ export async function apiFetchTeachers(tenantId: string): Promise<{ id: string; 
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
+const NAME_TAKEN = "There's already an activity with that name.";
+
 export async function apiCreateActivity(tenantId: string, input: ActivityInput): Promise<string> {
   try {
     const res = await apiClient().post("/v1/tenants/{tenantId}/activities", {
@@ -184,24 +238,71 @@ export async function apiCreateActivity(tenantId: string, input: ActivityInput):
     });
     return res.activity.id;
   } catch (err) {
-    if (isApiError(err) && err.code === "conflict") throw new Error("There's already an activity with that name.");
+    if (isApiError(err) && err.code === "conflict") throw new Error(NAME_TAKEN);
     throw err;
   }
 }
 
-/** Adds patrons. The API cannot take one away, so a change that removes a patron is refused before anything is sent. */
+/** Changes what is sent (a patron sends only the description and the meeting times) and closes or reopens through `active`. */
+export async function apiUpdateActivity(activityId: string, patch: Partial<ActivityInput> & { active?: boolean }): Promise<void> {
+  const body = {
+    ...(patch.name !== undefined ? { name: patch.name } : {}),
+    ...(patch.category !== undefined ? { category: patch.category } : {}),
+    ...(patch.description !== undefined ? { description: patch.description } : {}),
+    ...(patch.meetingSchedule !== undefined ? { meeting_schedule: patch.meetingSchedule } : {}),
+    ...(patch.active !== undefined ? { active: patch.active } : {}),
+  };
+  // The API refuses an empty change (400), and there is nothing to say about one.
+  if (Object.keys(body).length === 0) return;
+  const tenantId = activeTenantId();
+  try {
+    await apiClient().patch("/v1/tenants/{tenantId}/activities/{activityId}", { path: { tenantId, activityId }, body, tenantId });
+  } catch (err) {
+    if (isApiError(err) && err.code === "conflict") throw new Error(NAME_TAKEN);
+    throw err;
+  }
+}
+
+/** "Delete" on the API is archive (owner decision N10): the activity and its history stay stored, it leaves the lists, and there is no way back. */
+export async function apiArchiveActivity(activityId: string): Promise<void> {
+  const tenantId = activeTenantId();
+  await apiClient().delete("/v1/tenants/{tenantId}/activities/{activityId}", { path: { tenantId, activityId }, tenantId });
+}
+
+/**
+ * Adds and takes away patrons, each with a call of its own (four at a time). If some calls fail the person is told how many went
+ * through, and the screen reads the activity again so that what it shows is what the school has.
+ */
 export async function apiSetActivityPatrons(tenantId: string, activityId: string, current: string[], wanted: string[]): Promise<void> {
   const { add, remove } = diffIds(current, wanted);
-  if (remove.length > 0) throw new NotOnApiError("Removing an activity patron");
-  if (add.length === 0) return;
-  const results = await settlePool(add, ACTIVITY_WRITE_CONCURRENCY, async (teacherUserId) => {
-    await apiClient().post("/v1/tenants/{tenantId}/activities/{activityId}/patrons", {
-      path: { tenantId, activityId },
-      body: { teacher_user_id: teacherUserId },
-      tenantId,
-    });
+  const changes = [...add.map((id) => ({ id, add: true })), ...remove.map((id) => ({ id, add: false }))];
+  if (changes.length === 0) return;
+  const results = await settlePool(changes, ACTIVITY_WRITE_CONCURRENCY, async (change) => {
+    if (change.add) {
+      await apiClient().post("/v1/tenants/{tenantId}/activities/{activityId}/patrons", {
+        path: { tenantId, activityId },
+        body: { teacher_user_id: change.id },
+        tenantId,
+      });
+    } else {
+      try {
+        await apiClient().delete("/v1/tenants/{tenantId}/activities/{activityId}/patrons/{teacherUserId}", {
+          path: { tenantId, activityId, teacherUserId: change.id },
+          tenantId,
+        });
+      } catch (err) {
+        // Gone already (a save that went part of the way, another tab)? Then this one is done, so a second try can finish the rest.
+        // If the activity itself is gone, this read says so.
+        if (isApiError(err) && err.code === "not_found") {
+          const left = await listApiActivityPatrons(tenantId, activityId);
+          if (!left.some((p) => p.teacher_user_id === change.id)) return;
+        }
+        throw err;
+      }
+    }
   });
-  const failure = partialFailure(results, "patrons", "Could not add every patron.");
+  const verb = remove.length === 0 ? "Added" : add.length === 0 ? "Removed" : "Changed";
+  const failure = partialFailure(results, "patrons", "Could not change every patron.", verb);
   if (failure) throw failure;
 }
 
@@ -216,4 +317,27 @@ export async function apiAddActivityMembers(tenantId: string, activityId: string
   });
   const failure = partialFailure(results, "members", "Could not add every member.");
   if (failure) throw failure;
+}
+
+const ROLE_MAX = 60;
+
+/** A member's role; blank clears it. */
+export async function apiSetMemberRole(activityId: string, learnerId: string, role: string): Promise<void> {
+  const clean = role.trim();
+  if (clean.length > ROLE_MAX) throw new Error(`Keep the role under ${ROLE_MAX} characters.`);
+  const tenantId = activeTenantId();
+  await apiClient().patch("/v1/tenants/{tenantId}/activities/{activityId}/members/{learnerId}", {
+    path: { tenantId, activityId, learnerId },
+    body: { role: clean || null },
+    tenantId,
+  });
+}
+
+/** Takes a learner out of an activity. The membership row is deleted for good: its join date and role are not kept. */
+export async function apiRemoveActivityMember(activityId: string, learnerId: string): Promise<void> {
+  const tenantId = activeTenantId();
+  await apiClient().delete("/v1/tenants/{tenantId}/activities/{activityId}/members/{learnerId}", {
+    path: { tenantId, activityId, learnerId },
+    tenantId,
+  });
 }
