@@ -165,6 +165,8 @@ const inventoryRoutes = (): Record<string, FakeRoute> => ({
     item(IT2, "Projector", { category: "ict", tracking: "asset", quantity: 1, asset_tag: "PRJ-1", location: "Staff room" }),
     item(IT1, "Biology Book", { asset_tag: "BIO-F2", location: "Library store" }),
   ]),
+  // one item is read by its id (it works for a written-off item too, which the list leaves out)
+  [`GET ${P}/inventory/items/${IT2}`]: { body: { item: item(IT2, "Projector", { category: "ict", tracking: "asset", quantity: 1, asset_tag: "PRJ-1", location: "Staff room" }) } },
   [`GET ${P}/inventory/issues`]: list("issues", [
     issue(ISS1, IT1, { quantity: 3, due_on: "2026-01-01" }),
     issue(ISS2, IT2, { learner_id: null, holder_user_id: "u9", quantity: 1, due_on: "2099-01-01" }),
@@ -203,7 +205,7 @@ describe("Inventory screen reads on the API build", () => {
     expect(overdue.rows.map((r) => r.id)).toEqual([ISS1]);
     expect((await fetchIssuesPage(T, { filter: "out", query: "amina", offset: 0, limit: 10, now })).rows.map((r) => r.id)).toEqual([ISS1]);
 
-    expect((await fetchInventoryItem(IT2)).name).toBe("Projector");
+    expect(await fetchInventoryItem(IT2)).toMatchObject({ name: "Projector", out: 1, available: 0 });
     await expect(fetchInventoryItem("missing")).rejects.toThrow("not on the register");
     expect((await fetchItemIssues(IT1)).map((r) => r.id)).toEqual([ISS1]);
   });

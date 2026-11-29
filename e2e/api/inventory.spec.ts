@@ -91,7 +91,7 @@ test.describe("Inventory on the new API (VITE_BACKEND=api)", () => {
     const editDialog = page.getByRole("dialog");
     await expect(editDialog.locator("#inv-qty")).toBeDisabled();
     await expect(editDialog.locator("#inv-tracking")).toBeDisabled();
-    await expect(editDialog.locator("#inv-cost")).toHaveValue("150.5");
+    await expect(editDialog.locator("#inv-cost")).toHaveValue("150.50");
     await editDialog.locator("#inv-cost").fill("200");
     await editDialog.locator("#inv-location").fill("Library annex");
     await editDialog.getByRole("button", { name: "Save" }).click();
