@@ -1,4 +1,5 @@
 import { validateMaterial, type MaterialInput, type MaterialRow } from "../materials";
+import { newIdempotencyKey } from "../queue";
 import { apiClient } from "./client";
 import { isApiError } from "./errors";
 import { listClassesOrEmpty } from "./feesApi";
@@ -12,7 +13,13 @@ import { listApiSubjects } from "./setupApi";
  * Differences from Supabase, handled here rather than in the screens:
  *  - `GET /learning-materials` and `POST /learning-materials` store metadata only (`storage_status: "metadata_only"`):
  *    `title`, `description`, `class_id`, `subject_id`, optional HTTPS `url`, and lifecycle timestamps. There are no uploaded files.
- *  - New materials are drafts; this adapter returns only active rows and uses `published_at` for the published date.
+ *  - A new material is a DRAFT (migration 127): `published_at` is null and families read only published, non-archived rows. The
+ *    office or teacher makes it visible with `POST .../{materialId}/publish` and takes it back with `.../unpublish` (both
+ *    idempotent, `resource.academics.write`). This adapter returns only active rows and uses `published_at` for the published date.
+ *  - `PATCH .../{materialId}` edits title, description, class and subject (and the link, which no screen sends yet). It never
+ *    sends `url`, so a link set elsewhere is left alone. An archived material cannot be changed or published (409).
+ *  - There is no DELETE: `POST .../{materialId}/archive` keeps the record and hides it everywhere. It is one way and idempotent;
+ *    there is no restore route.
  */
 
 type ApiMaterial = components["schemas"]["LearningMaterial"];
@@ -84,4 +91,48 @@ export async function apiCreateLearningMaterial(tenantId: string, input: Materia
     tenantId,
   });
   return res.material.id;
+}
+
+/**
+ * Edits a material's title, description, class and subject (`PATCH .../{materialId}`, `resource.academics.write`). It does not
+ * send `url`, so a link already on the material is kept. An archived material is refused with a 409.
+ */
+export async function apiUpdateLearningMaterial(tenantId: string, materialId: string, input: MaterialInput): Promise<void> {
+  const checked = validateMaterial(input);
+  if (!checked.ok) throw new Error(checked.message);
+
+  await apiClient().patch("/v1/tenants/{tenantId}/learning-materials/{materialId}", {
+    path: { tenantId, materialId },
+    body: {
+      title: checked.value.title,
+      description: checked.value.description || null,
+      class_id: checked.value.classId || null,
+      subject_id: checked.value.subjectId || null,
+    },
+    tenantId,
+  });
+}
+
+/**
+ * Publishes a material to the learners of its class and their parents, or takes it back to a draft
+ * (`POST .../publish` and `.../unpublish`, `resource.academics.write`). Both are idempotent: publishing a published material keeps
+ * its first time. Neither works on an archived material (409).
+ */
+export async function apiSetLearningMaterialPublished(
+  tenantId: string,
+  materialId: string,
+  published: boolean,
+): Promise<void> {
+  const call = { path: { tenantId, materialId }, tenantId, idempotencyKey: newIdempotencyKey() };
+  if (published) await apiClient().post("/v1/tenants/{tenantId}/learning-materials/{materialId}/publish", call);
+  else await apiClient().post("/v1/tenants/{tenantId}/learning-materials/{materialId}/unpublish", call);
+}
+
+/** Archives a material (`POST .../archive`): the record is kept but leaves every list. One way and idempotent; there is no restore. */
+export async function apiArchiveLearningMaterial(tenantId: string, materialId: string): Promise<void> {
+  await apiClient().post("/v1/tenants/{tenantId}/learning-materials/{materialId}/archive", {
+    path: { tenantId, materialId },
+    tenantId,
+    idempotencyKey: newIdempotencyKey(),
+  });
 }

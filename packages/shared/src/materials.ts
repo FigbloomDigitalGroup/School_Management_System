@@ -1,7 +1,10 @@
 import { deleteFiles, fileLink } from "./files";
 import { apiPublishAnnouncement } from "./api/announcementsApi";
 import { apiClient } from "./api/client";
-import { apiCreateLearningMaterial, apiFetchMaterials } from "./api/materialsApi";
+import {
+  apiArchiveLearningMaterial, apiCreateLearningMaterial, apiFetchMaterials, apiSetLearningMaterialPublished, apiUpdateLearningMaterial,
+} from "./api/materialsApi";
+import { activeTenantId } from "./api/peopleApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
@@ -445,7 +448,8 @@ export function groupBySubject<T extends { subjectName: string }>(items: T[]): {
 const NOT_YOURS = "You can only change materials for a class and subject you teach.";
 
 /**
- * Saves a new material as a draft and returns its id. A file's row goes in
+ * Saves a new material as a draft and returns its id. On the API build this is the whole create (no file or link yet; the
+ * screen publishes it with setMaterialPublished if asked). On Supabase use createMaterial: a file's row goes in
  * before the file itself (the storage policy only lets a file up under a
  * material that exists), so the caller uploads to `filePath` next and calls
  * deleteMaterial if that fails.
@@ -473,8 +477,9 @@ export async function createMaterial(
   return data.id;
 }
 
+/** Changes a material's title, description, class and subject. Its file or link is not touched. */
 export async function updateMaterial(id: string, input: MaterialInput): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Editing a learning material");
+  if (onApi()) return apiUpdateLearningMaterial(activeTenantId(), id, input);
   const { data, error } = await supabase()
     .from("learning_materials")
     .update({ class_id: input.classId, subject_id: input.subjectId, title: input.title, description: input.description })
@@ -484,8 +489,9 @@ export async function updateMaterial(id: string, input: MaterialInput): Promise<
   if (!data?.length) throw new Error(NOT_YOURS);
 }
 
+/** Publishes a material to its class, or takes it back to a draft. On the API build both are explicit, idempotent actions. */
 export async function setMaterialPublished(id: string, published: boolean): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Publishing or unpublishing learning materials");
+  if (onApi()) return apiSetLearningMaterialPublished(activeTenantId(), id, published);
   const { data, error } = await supabase()
     .from("learning_materials")
     .update({ published_at: published ? new Date().toISOString() : null })
@@ -495,9 +501,12 @@ export async function setMaterialPublished(id: string, published: boolean): Prom
   if (!data?.length) throw new Error(NOT_YOURS);
 }
 
-/** Removes the file first (the storage policy reads the row), then the row. */
+/**
+ * Removes the file first (the storage policy reads the row), then the row. On the API build nothing is deleted: the material is
+ * archived (kept, hidden from every list, no restore).
+ */
 export async function deleteMaterial(m: Pick<MaterialRow, "id" | "filePath">): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Deleting a learning material");
+  if (onApi()) return apiArchiveLearningMaterial(activeTenantId(), m.id);
   await removeMediaFiles([m.filePath]);
   const { data, error } = await supabase().from("learning_materials").delete().eq("id", m.id).select("id");
   if (error) throw new Error(error.message);
