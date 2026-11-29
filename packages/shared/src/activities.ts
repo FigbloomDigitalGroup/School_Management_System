@@ -102,6 +102,8 @@ export interface MemberRow {
   className: string;
   role: string | null;
   joinedOn: string;
+  /** True when the person may not read learners, so `name` is a stand-in and the row cannot be told apart from the others. */
+  nameHidden?: boolean;
 }
 
 export interface ParticipantRow {
@@ -363,9 +365,9 @@ export async function fetchActivities(tenantId: string): Promise<ActivityRow[]> 
   }));
 }
 
-/** The activities this teacher is a patron of. */
+/** The activities this teacher is a patron of. On the API this is worked out from the patron lists (it has no "mine" read). */
 export async function fetchMyPatronActivityIds(teacherId: string): Promise<Set<string>> {
-  if (onApi()) throw new NotOnApiError("The list of activities you are patron of");
+  if (onApi()) return activitiesApi.apiFetchMyPatronActivityIds(teacherId);
   const { data, error } = await supabase().from("activity_patrons").select("activity_id").eq("teacher_id", teacherId)
     .returns<{ activity_id: string }[]>();
   if (error) throw new Error(error.message);
@@ -642,7 +644,7 @@ export async function createActivity(tenantId: string, input: ActivityInput): Pr
 
 /** A patron may only send description and meetingSchedule; the database refuses the rest. */
 export async function updateActivity(id: string, patch: Partial<ActivityInput> & { active?: boolean }): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Editing an activity");
+  if (onApi()) return activitiesApi.apiUpdateActivity(id, patch);
   const row: Record<string, unknown> = {};
   if (patch.name !== undefined) row.name = patch.name;
   if (patch.category !== undefined) row.category = patch.category;
@@ -653,8 +655,9 @@ export async function updateActivity(id: string, patch: Partial<ActivityInput> &
   if (error) throw new Error(error.code === "23505" ? "There's already an activity with that name." : error.message);
 }
 
+/** On the API this ARCHIVES the activity (owner decision N10): it leaves the lists and the family read, and is kept. */
 export async function deleteActivity(id: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Deleting an activity");
+  if (onApi()) return activitiesApi.apiArchiveActivity(id);
   const { error } = await supabase().from("activities").delete().eq("id", id);
   if (error) throw new Error(error.message);
 }
@@ -682,13 +685,13 @@ export async function addActivityMembers(tenantId: string, activityId: string, s
 }
 
 export async function removeActivityMember(activityId: string, studentId: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Removing an activity member");
+  if (onApi()) return activitiesApi.apiRemoveActivityMember(activityId, studentId);
   const { error } = await supabase().from("activity_members").delete().eq("activity_id", activityId).eq("student_id", studentId);
   if (error) throw new Error(error.message);
 }
 
 export async function setMemberRole(activityId: string, studentId: string, role: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Changing a member's role");
+  if (onApi()) return activitiesApi.apiSetMemberRole(activityId, studentId, role);
   const { error } = await supabase().from("activity_members").update({ role: role.trim() || null }).eq("activity_id", activityId).eq("student_id", studentId);
   if (error) throw new Error(error.message);
 }
