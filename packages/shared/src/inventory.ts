@@ -200,6 +200,37 @@ export function registerCsv(items: InventoryItemRow[]): string {
   );
 }
 
+/**
+ * An item's price is stored in cents (a bigint on both backends; the API takes a whole number up to the largest safe integer) and
+ * typed in major units with at most two decimals ("150", "149.50"), as the Receive form and the fee screens' money all are. These
+ * two turn one into the other without floating-point arithmetic, so an unchanged box saves back the same cents.
+ */
+export function costInputFromCents(cents: number | null): string {
+  if (cents == null || !Number.isSafeInteger(cents) || cents < 0) return "";
+  const rest = cents % 100;
+  const whole = (cents - rest) / 100;
+  return rest === 0 ? String(whole) : `${whole}.${String(rest).padStart(2, "0")}`;
+}
+
+/** The most characters an item's notes may hold (the API's limit; the Supabase column checks the same). */
+export const INVENTORY_NOTES_MAX = 2000;
+
+export type CostParse = { ok: true; cents: number | null } | { ok: false; message: string };
+
+/** What was typed in a cost box, as cents: blank is no price; more than two decimals, a minus sign, text or a huge amount is refused with a sentence. */
+export function parseCostInput(text: string): CostParse {
+  const t = text.trim();
+  if (t === "") return { ok: true, cents: null };
+  if (t.startsWith("-")) return { ok: false, message: "A price can't be negative." };
+  const m = /^(\d*)(?:\.(\d*))?$/.exec(t);
+  if (!m || (m[1] === "" && !m[2])) return { ok: false, message: "Enter an amount like 150 or 149.50, or leave it blank." };
+  const frac = m[2] ?? "";
+  if (frac.length > 2) return { ok: false, message: "Use at most two decimal places." };
+  const cents = Number(m[1] || "0") * 100 + Number(frac.padEnd(2, "0"));
+  if (!Number.isSafeInteger(cents)) return { ok: false, message: "That amount is too large." };
+  return { ok: true, cents };
+}
+
 export function issuesCsv(issues: InventoryIssueRow[], now = new Date()): string {
   return toCsv(
     ["item", "asset_tag", "holder", "holder_type", "adm_or_title", "quantity", "issued_on", "due_on", "status", "days_overdue", "returned_on", "returned_condition", "note"],

@@ -4,11 +4,12 @@ import { canReadMyItems, inventoryCapabilities, NotOnApiError } from "../capabil
 import { chargeLearner, fetchIssueCharges, voidFeeCharge } from "../feeCharges";
 import {
   closeInventoryIssue, fetchInventory, fetchInventoryIssues, fetchInventoryPeople, fetchMyInventory,
-  issueInventoryItem, issueInventoryToClass, saveInventoryItem, setItemRetired,
+  issueInventoryItem, issueInventoryToClass, saveInventoryItem, setItemRetired, type InventoryItemInput,
 } from "../inventory";
+import { fetchInventoryItem } from "../inventoryPaging";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
-import { inventoryIssueFromApi, inventoryItemFromApi } from "./inventoryApi";
+import { inventoryIssueFromApi, inventoryItemFromApi, inventoryItemPatch } from "./inventoryApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -38,6 +39,12 @@ const apiItem = (o: Record<string, unknown> = {}) => ({
   condition: "good",
   location: "Library store",
   retired_at: null,
+  unit: null,
+  consumable: false,
+  reorder_level: null,
+  purchased_on: null,
+  unit_cost_cents: null,
+  notes: null,
   ...stamp,
   ...o,
 });
@@ -96,7 +103,7 @@ afterEach(() => {
 });
 
 describe("capabilities, mappers, and feeCharges guards", () => {
-  it("disables unsupported inventory controls on API and enables all on Supabase", () => {
+  it("turns item editing, restoring and cost and notes on for the API, keeps the issue controls off, and leaves Supabase as it was", () => {
     initBackend({ kind: "supabase" });
     expect(inventoryCapabilities()).toEqual({
       editItem: true, unretireItem: true, itemCostAndNotes: true, issueHistory: true, issueNote: true, chargeToFees: true, stockMovements: true,
@@ -104,7 +111,7 @@ describe("capabilities, mappers, and feeCharges guards", () => {
     });
     initBackend({ kind: "api", apiUrl: BASE });
     expect(inventoryCapabilities()).toEqual({
-      editItem: false, unretireItem: false, itemCostAndNotes: false, issueHistory: false, issueNote: false, chargeToFees: false, stockMovements: true,
+      editItem: true, unretireItem: true, itemCostAndNotes: true, issueHistory: false, issueNote: false, chargeToFees: false, stockMovements: true,
       stockInsights: false, sickBayUsesStock: false, reportMaxDays: 366, termDatesNeedAcademics: true,
     });
   });
@@ -114,6 +121,12 @@ describe("capabilities, mappers, and feeCharges guards", () => {
       id: I1, name: "KLB Biology Form 2", category: "textbooks", tracking: "stock", quantity: 10,
       asset_tag: "BIO-F2", location: "Library store", purchased_on: null, unit_cost_cents: null, notes: null,
     });
+    // purchase date, price in cents and notes come from the API (and read as "none" from an API that does not send them)
+    expect(inventoryItemFromApi(apiItem({ purchased_on: "2026-02-03", unit_cost_cents: 14950, notes: "Donated by the PTA" }) as never)).toMatchObject({
+      purchased_on: "2026-02-03", unit_cost_cents: 14950, notes: "Donated by the PTA",
+    });
+    const { purchased_on: _p, unit_cost_cents: _c, notes: _n, ...old } = apiItem();
+    expect(inventoryItemFromApi(old as never)).toMatchObject({ purchased_on: null, unit_cost_cents: null, notes: null });
     // a stock line's unit, consumable flag and reorder level come from the API (and read as "none" from an API that does not send them)
     expect(inventoryItemFromApi(apiItem({ unit: "kg", consumable: true, reorder_level: 10 }) as never)).toMatchObject({ unit: "kg", consumable: true, reorder_level: 10 });
     expect(inventoryItemFromApi(apiItem() as never)).toMatchObject({ unit: null, consumable: false, reorder_level: null });
@@ -221,6 +234,9 @@ describe("saveInventoryItem, setItemRetired, issueInventoryItem, and closeInvent
       asset_tag: "LAB-01",
       condition: "new",
       location: "Lab 1",
+      purchased_on: null,
+      unit_cost_cents: null,
+      notes: null,
     });
 
     boot({
@@ -238,11 +254,38 @@ describe("saveInventoryItem, setItemRetired, issueInventoryItem, and closeInvent
     });
     expect(api.calls[0]?.body).toEqual({
       name: "Rice", category: "kitchen", tracking: "stock", quantity: 0, asset_tag: null, condition: "new", location: null, unit: "kg", consumable: true, reorder_level: 20,
+      purchased_on: null, unit_cost_cents: null, notes: null,
     });
 
     // a plain stock line (textbooks) says no unit and not consumable; blank unit and no reorder level are null
     await saveInventoryItem(T, { ...input, name: "Atlas", category: "textbooks", tracking: "stock", quantity: 12, unit: "", consumable: false, reorder_level: null });
     expect(api.calls[1]?.body).toMatchObject({ quantity: 12, unit: null, consumable: false, reorder_level: null });
+  });
+
+  it("adds an item with its purchase date, price in cents and trimmed notes", async () => {
+    boot({
+      [`POST ${P}/inventory/items`]: { status: 201, body: { item: apiItem({ tracking: "asset", quantity: 1 }) } },
+    });
+    await saveInventoryItem(T, { ...input, purchased_on: "2026-02-03", unit_cost_cents: 8_500_000, notes: "  Donated by the PTA  " });
+    expect(api.calls[0]?.body).toMatchObject({ purchased_on: "2026-02-03", unit_cost_cents: 8_500_000, notes: "Donated by the PTA" });
+    // blank notes and no date say none; a price of 0 is a price (a donated item), not "no price"
+    await saveInventoryItem(T, { ...input, purchased_on: "", unit_cost_cents: 0, notes: "   " });
+    expect(api.calls[1]?.body).toMatchObject({ purchased_on: null, unit_cost_cents: 0, notes: null });
+  });
+
+  it("refuses a price that is not a whole number of cents or notes that are too long before asking the API", async () => {
+    boot({});
+    for (const bad of [-1, 1.5, Number.MAX_SAFE_INTEGER + 2, Number.NaN]) {
+      await expect(saveInventoryItem(T, { ...input, unit_cost_cents: bad })).rejects.toThrow("The price must be an amount of 0 or more.");
+      await expect(saveInventoryItem(T, { ...input, unit_cost_cents: bad }, I1)).rejects.toThrow("The price must be an amount of 0 or more.");
+    }
+    await expect(saveInventoryItem(T, { ...input, notes: "x".repeat(2001) })).rejects.toThrow("Notes can be at most 2,000 characters.");
+    await expect(saveInventoryItem(T, { ...input, notes: "x".repeat(2001) }, I1)).rejects.toThrow("Notes can be at most 2,000 characters.");
+    expect(api.calls).toHaveLength(0);
+    // the largest safe number of cents and 2,000 characters are accepted
+    boot({ [`POST ${P}/inventory/items`]: { status: 201, body: { item: apiItem() } } });
+    await saveInventoryItem(T, { ...input, unit_cost_cents: Number.MAX_SAFE_INTEGER, notes: "x".repeat(2000) });
+    expect(api.calls).toHaveLength(1);
   });
 
   it("refuses a stock line with a negative or fractional count before asking the API", async () => {
@@ -252,11 +295,131 @@ describe("saveInventoryItem, setItemRetired, issueInventoryItem, and closeInvent
     expect(api.calls).toHaveLength(0);
   });
 
-  it("throws NotOnApiError when editing an item or unretiring a retired item", async () => {
-    boot({});
-    await expect(saveInventoryItem(T, input, I1)).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(setItemRetired(I1, false)).rejects.toBeInstanceOf(NotOnApiError);
-    expect(api.calls).toHaveLength(0);
+  describe("editing an item (PATCH)", () => {
+    const stockInput: InventoryItemInput = {
+      name: "KLB Biology Form 2", category: "textbooks", tracking: "stock", quantity: 10, asset_tag: "BIO-F2", condition: "good",
+      location: "Library store", purchased_on: null, unit_cost_cents: null, notes: null, unit: null, consumable: false, reorder_level: null,
+    };
+    const readItem = (o: Record<string, unknown> = {}): FakeRoute => ({ body: { item: apiItem(o) } });
+    const patched: FakeRoute = { body: { item: apiItem() } };
+
+    it("reads the item, then sends only the fields that changed, and never the count or the tracking type", async () => {
+      boot({ [`GET ${P}/inventory/items/${I1}`]: readItem(), [`PATCH ${P}/inventory/items/${I1}`]: patched });
+      await saveInventoryItem(T, {
+        ...stockInput, name: "  KLB Biology Form 2 (revised)  ", quantity: 99, unit_cost_cents: 14950, purchased_on: "2026-02-03", notes: " Donated ",
+      }, I1);
+      expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`GET ${P}/inventory/items/${I1}`, `PATCH ${P}/inventory/items/${I1}`]);
+      const body = api.calls[1]?.body as Record<string, unknown>;
+      expect(body).toEqual({ name: "KLB Biology Form 2 (revised)", purchased_on: "2026-02-03", unit_cost_cents: 14950, notes: "Donated" });
+      expect(body).not.toHaveProperty("quantity");
+      expect(body).not.toHaveProperty("tracking");
+    });
+
+    it("changes a stock line's unit, consumable flag and reorder level, and can clear a price, a date, notes and a place", async () => {
+      boot({
+        [`GET ${P}/inventory/items/${I1}`]: readItem({ unit: "kg", consumable: true, reorder_level: 20, purchased_on: "2026-02-03", unit_cost_cents: 15000, notes: "Old note", location: "Store" }),
+        [`PATCH ${P}/inventory/items/${I1}`]: patched,
+      });
+      await saveInventoryItem(T, { ...stockInput, location: " ", purchased_on: "", unit_cost_cents: null, notes: "", unit: " litres ", consumable: false, reorder_level: null }, I1);
+      expect(api.calls[1]?.body).toEqual({
+        location: null, purchased_on: null, unit_cost_cents: null, notes: null, unit: "litres", consumable: false, reorder_level: null,
+      });
+    });
+
+    it("sends no unit, consumable flag or reorder level for an asset, even if the form held some", async () => {
+      boot({
+        [`GET ${P}/inventory/items/${I1}`]: readItem({ tracking: "asset", quantity: 1, name: "Projector" }),
+        [`PATCH ${P}/inventory/items/${I1}`]: patched,
+      });
+      await saveInventoryItem(T, { ...stockInput, tracking: "asset", name: "Projector", condition: "fair", unit: "kg", consumable: true, reorder_level: 5 }, I1);
+      expect(api.calls[1]?.body).toEqual({ condition: "fair" });
+    });
+
+    it("keeps the item's own tracking type when the form says otherwise", async () => {
+      boot({ [`GET ${P}/inventory/items/${I1}`]: readItem(), [`PATCH ${P}/inventory/items/${I1}`]: patched });
+      await saveInventoryItem(T, { ...stockInput, tracking: "asset", quantity: 1, condition: "poor" }, I1);
+      expect(api.calls[1]?.body).toEqual({ condition: "poor" });
+    });
+
+    it("sends nothing when nothing changed", async () => {
+      boot({ [`GET ${P}/inventory/items/${I1}`]: readItem(), [`PATCH ${P}/inventory/items/${I1}`]: patched });
+      await saveInventoryItem(T, { ...stockInput, quantity: 3 }, I1);
+      expect(api.calls.map((c) => c.method)).toEqual(["GET"]);
+    });
+
+    it("does not edit a written-off item", async () => {
+      boot({ [`GET ${P}/inventory/items/${I1}`]: readItem({ retired_at: "2026-11-24T10:00:00Z" }), [`PATCH ${P}/inventory/items/${I1}`]: patched });
+      await expect(saveInventoryItem(T, { ...stockInput, name: "New name" }, I1)).rejects.toThrow("That item is written off. Put it back on the register to change it.");
+      expect(api.calls.map((c) => c.method)).toEqual(["GET"]);
+    });
+
+    it("says so for a duplicate tag, an item written off meanwhile, and passes any other answer on", async () => {
+      boot({ [`GET ${P}/inventory/items/${I1}`]: readItem() });
+      api.on(`PATCH ${P}/inventory/items/${I1}`, refused("conflict", 409, "An inventory item with this asset_tag already exists"));
+      await expect(saveInventoryItem(T, { ...stockInput, asset_tag: "BIO-F3" }, I1)).rejects.toThrow("Another item already has that asset tag.");
+      api.on(`PATCH ${P}/inventory/items/${I1}`, refused("conflict", 409, "Retired inventory items cannot be edited"));
+      await expect(saveInventoryItem(T, { ...stockInput, name: "Other" }, I1)).rejects.toThrow("That item is written off. Put it back on the register to change it.");
+      api.on(`PATCH ${P}/inventory/items/${I1}`, refused("forbidden", 403, "You may not do that"));
+      await expect(saveInventoryItem(T, { ...stockInput, name: "Other" }, I1)).rejects.toThrow("You may not do that");
+      api.on(`GET ${P}/inventory/items/${I1}`, refused("not_found", 404, "Inventory item not found"));
+      await expect(saveInventoryItem(T, { ...stockInput, name: "Other" }, I1)).rejects.toThrow("Inventory item not found");
+    });
+
+    it("builds the patch from the server's item, field by field", () => {
+      const current = apiItem({ unit: "kg", consumable: true, reorder_level: 20, purchased_on: "2026-02-03", unit_cost_cents: 15000, notes: "n" }) as never;
+      const same: InventoryItemInput = {
+        ...stockInput, unit: "kg", consumable: true, reorder_level: 20, purchased_on: "2026-02-03", unit_cost_cents: 15000, notes: "n",
+      };
+      expect(inventoryItemPatch(current, same)).toEqual({});
+      expect(inventoryItemPatch(current, { ...same, category: "kitchen", asset_tag: null, condition: "broken", reorder_level: 0 })).toEqual({
+        category: "kitchen", asset_tag: null, condition: "broken", reorder_level: 0,
+      });
+      // a price of 0 is a change from 15000, and from none
+      expect(inventoryItemPatch(current, { ...same, unit_cost_cents: 0 })).toEqual({ unit_cost_cents: 0 });
+      expect(inventoryItemPatch(apiItem() as never, { ...stockInput, unit_cost_cents: 0 })).toEqual({ unit_cost_cents: 0 });
+    });
+  });
+
+  describe("putting a written-off item back", () => {
+    it("restores with a bodyless POST, and retires with the retire route", async () => {
+      boot({
+        [`POST ${P}/inventory/items/${I1}/unretire`]: { status: 200, body: { item: apiItem() } },
+        [`POST ${P}/inventory/items/${I1}/retire`]: { status: 200, body: { item: apiItem({ retired_at: "2026-11-24T10:00:00Z" }) } },
+      });
+      await setItemRetired(I1, false);
+      expect(api.calls[0]?.path).toBe(`${P}/inventory/items/${I1}/unretire`);
+      expect(api.calls[0]?.body).toBeUndefined();
+      await setItemRetired(I1, true);
+      expect(api.calls[1]?.path).toBe(`${P}/inventory/items/${I1}/retire`);
+    });
+
+    it("passes a refusal on (another school's item, or no permission)", async () => {
+      boot({ [`POST ${P}/inventory/items/${I1}/unretire`]: refused("not_found", 404, "Inventory item not found") });
+      await expect(setItemRetired(I1, false)).rejects.toThrow("Inventory item not found");
+      api.on(`POST ${P}/inventory/items/${I1}/unretire`, refused("forbidden", 403, "no"));
+      await expect(setItemRetired(I1, false)).rejects.toThrow("no");
+    });
+  });
+
+  describe("opening one item (fetchInventoryItem)", () => {
+    it("reads a written-off item by its id, with how many copies are out", async () => {
+      boot({
+        [`GET ${P}/inventory/items/${I1}`]: { body: { item: apiItem({ retired_at: "2026-11-24T10:00:00Z", unit_cost_cents: 14950, notes: "n" }) } },
+        [`GET ${P}/inventory/issues`]: list("issues", [apiIssue({ quantity: 2 }), apiIssue({ id: ISS2, quantity: 1, status: "returned" }), apiIssue({ id: "x", item_id: I2, quantity: 5 })]),
+      });
+      const row = await fetchInventoryItem(I1);
+      expect(row).toMatchObject({ id: I1, retired_at: "2026-11-24T10:00:00Z", unit_cost_cents: 14950, notes: "n", out: 2, available: 0 });
+    });
+
+    it("counts what is out against an active item, and says an unknown item is not on the register", async () => {
+      boot({
+        [`GET ${P}/inventory/items/${I1}`]: { body: { item: apiItem({ quantity: 10 }) } },
+        [`GET ${P}/inventory/issues`]: list("issues", [apiIssue({ quantity: 3 })]),
+      });
+      expect(await fetchInventoryItem(I1)).toMatchObject({ out: 3, available: 7, retired_at: null });
+      api.on(`GET ${P}/inventory/items/${I1}`, refused("not_found", 404, "Inventory item not found"));
+      await expect(fetchInventoryItem(I1)).rejects.toThrow("That item is not on the register.");
+    });
   });
 
   it("retires an item with a bodyless POST", async () => {

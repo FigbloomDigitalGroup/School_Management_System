@@ -311,13 +311,19 @@ export function coursesCapabilities(): CoursesCapabilities {
 /** The admin Inventory screen (admin/inventory). */
 export interface InventoryCapabilities {
   /**
-   * Editing an existing inventory item, including a stock line's unit, consumable flag and reorder level (no PATCH
-   * /inventory/items/{itemId} endpoint on API: these can be set when the item is added, and not changed afterwards).
+   * Editing an existing inventory item: its name, category, tag, condition, place, purchase date, cost and notes, and a stock line's
+   * unit, consumable flag and reorder level (`PATCH /inventory/items/{itemId}`, apps/api/docs/INVENTORY-STOCK.md "Item edits").
+   * A written-off item cannot be edited until it is put back. On the API an edit never changes the count or the tracking type (the
+   * screen shows both read-only; a count moves with Receive and Stock-take, which are stock movements).
    */
   editItem: boolean;
-  /** Putting a written-off item back on the register (no unretire endpoint; GET /inventory/items lists active items only). */
+  /**
+   * Putting a written-off item back on the register (`POST /inventory/items/{itemId}/unretire`). `GET /inventory/items` still lists
+   * active items only, so on the API a written-off item leaves the register list: its window stays open after Write off, to put it
+   * back, and it can be opened later only by its `?item=` link.
+   */
   unretireItem: boolean;
-  /** Purchase date, unit cost, and item notes (not stored on the API's InventoryItem schema). */
+  /** Purchase date, unit cost (whole cents) and item notes: the API takes and returns all three since W1.6. */
   itemCostAndNotes: boolean;
   /** Closed-issue history tab and Lost counter (GET /inventory/issues lists open issues only). */
   issueHistory: boolean;
@@ -365,9 +371,9 @@ const INVENTORY_ON_SUPABASE: InventoryCapabilities = {
 };
 
 const INVENTORY_ON_API: InventoryCapabilities = {
-  editItem: false,
-  unretireItem: false,
-  itemCostAndNotes: false,
+  editItem: true,
+  unretireItem: true,
+  itemCostAndNotes: true,
   issueHistory: false,
   issueNote: false,
   chargeToFees: false,

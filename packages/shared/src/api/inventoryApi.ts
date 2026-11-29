@@ -1,6 +1,6 @@
-import { NotOnApiError } from "../capabilities";
 import {
   availableCount,
+  INVENTORY_NOTES_MAX,
   type InventoryCategory,
   type InventoryIssue,
   type InventoryIssueRow,
@@ -24,10 +24,11 @@ import { byYear, classGroupFromApi, currentAcademicYear } from "./setupApi";
  * Inventory on apps/api: the API side of inventory.ts.
  *
  * Differences from Supabase, handled here rather than in the screens:
- *  - `InventoryItem` on the API has no `purchased_on`, `unit_cost_cents`, or `notes` fields; they map to `null`
- *    and are hidden by `inventoryCapabilities().itemCostAndNotes`.
- *  - There is no PATCH endpoint for inventory items and no unretire endpoint (`editItem` and `unretireItem` are
- *    false on API, and those calls throw `NotOnApiError`).
+ *  - An item carries `purchased_on`, `unit_cost_cents` (whole cents) and `notes` (W1.6), read and written like Supabase's.
+ *  - An edit is `PATCH /inventory/items/{itemId}`, and only the fields that differ from what the server holds now are sent
+ *    (the API audits the names of the fields it is sent). The PATCH never changes the count or the tracking type: a count
+ *    moves only by a stock movement (`recordStockMovement`). A written-off item cannot be edited until `POST .../unretire`
+ *    puts it back, and `GET /inventory/items` lists active items only, so `apiFetchInventoryItem` reads one item by id.
  *  - `GET /inventory/issues` returns open issues (`status = "out"`) only, so closed-issue history and the Lost
  *    counter are hidden (`issueHistory: false`), and `POST /inventory/issues` does not take a hand-out note.
  *  - `POST /inventory/issues` requires `holder_user_id` to be a school membership `user_id`, so `fetchInventoryPeople`
@@ -56,9 +57,10 @@ export function inventoryItemFromApi(i: ApiItem): InventoryItem {
     asset_tag: i.asset_tag ?? null,
     condition: i.condition as ItemCondition,
     location: i.location ?? null,
-    purchased_on: null,
-    unit_cost_cents: null,
-    notes: null,
+    // `?? null` keeps an API that does not send them readable
+    purchased_on: i.purchased_on ?? null,
+    unit_cost_cents: i.unit_cost_cents ?? null,
+    notes: i.notes ?? null,
     // Stock in and out (apps/api/docs/INVENTORY-STOCK.md); `?? null` keeps an older API that does not send them readable.
     unit: i.unit ?? null,
     consumable: i.consumable ?? false,
@@ -203,9 +205,52 @@ export async function apiFetchMyInventory(profileId: string): Promise<InventoryI
   return hydrateIssues(mine, items, [], []);
 }
 
+/** Refuses what the API would (a price that is not a whole number of cents, notes too long) before a request is made. */
+function assertItemMoneyAndNotes(input: InventoryItemInput): void {
+  const cost = input.unit_cost_cents;
+  if (cost != null && (!Number.isSafeInteger(cost) || cost < 0)) throw new Error("The price must be an amount of 0 or more.");
+  if ((input.notes?.trim().length ?? 0) > INVENTORY_NOTES_MAX) throw new Error(`Notes can be at most ${INVENTORY_NOTES_MAX.toLocaleString("en-KE")} characters.`);
+}
+
+type ApiItemPatch = components["schemas"]["InventoryItemPatchRequest"];
+
+/**
+ * An edit as the API's `PATCH` wants it: only the fields whose new value differs from what the server holds now. Never the count
+ * or the tracking type (the API refuses to change either; a count moves only by a stock movement), and a unit, consumable flag
+ * or reorder level only for a stock line (the API refuses them on an asset). An empty result means nothing changed.
+ */
+export function inventoryItemPatch(current: ApiItem, input: InventoryItemInput): ApiItemPatch {
+  const patch: ApiItemPatch = {};
+  const name = input.name.trim();
+  if (name !== current.name) patch.name = name;
+  if (input.category !== current.category) patch.category = input.category;
+  const tag = input.asset_tag?.trim() || null;
+  if (tag !== (current.asset_tag ?? null)) patch.asset_tag = tag;
+  if (input.condition !== current.condition) patch.condition = input.condition;
+  const location = input.location?.trim() || null;
+  if (location !== (current.location ?? null)) patch.location = location;
+  const purchasedOn = input.purchased_on || null;
+  if (purchasedOn !== (current.purchased_on ?? null)) patch.purchased_on = purchasedOn;
+  const cost = input.unit_cost_cents ?? null;
+  if (cost !== (current.unit_cost_cents ?? null)) patch.unit_cost_cents = cost;
+  const notes = input.notes?.trim() || null;
+  if (notes !== (current.notes ?? null)) patch.notes = notes;
+  if (current.tracking === "stock") {
+    const unit = input.unit?.trim() || null;
+    if (unit !== (current.unit ?? null)) patch.unit = unit;
+    const consumable = input.consumable ?? false;
+    if (consumable !== (current.consumable ?? false)) patch.consumable = consumable;
+    const reorder = input.reorder_level ?? null;
+    if (reorder !== (current.reorder_level ?? null)) patch.reorder_level = reorder;
+  }
+  return patch;
+}
+
+const DUPLICATE_TAG = "Another item already has that asset tag.";
+
 export async function apiSaveInventoryItem(tenantId: string, input: InventoryItemInput, id?: string): Promise<void> {
-  // No PATCH on an item: not even a stock line's unit, consumable flag or reorder level can be changed once it is made.
-  if (id) throw new NotOnApiError("Editing an inventory item");
+  assertItemMoneyAndNotes(input);
+  if (id) return apiEditInventoryItem(tenantId, input, id);
   const stock = input.tracking === "stock";
   const quantity = stock ? input.quantity : 1;
   // A stock line may start at 0 (a consumable before its first delivery); an asset is always 1.
@@ -221,26 +266,63 @@ export async function apiSaveInventoryItem(tenantId: string, input: InventoryIte
         asset_tag: input.asset_tag?.trim() || null,
         condition: input.condition,
         location: input.location?.trim() || null,
+        purchased_on: input.purchased_on || null,
+        unit_cost_cents: input.unit_cost_cents ?? null,
+        notes: input.notes?.trim() || null,
         // stock lines only: the API refuses a unit, a consumable flag or a reorder level on an asset
         ...(stock ? { unit: input.unit?.trim() || null, consumable: input.consumable ?? false, reorder_level: input.reorder_level ?? null } : {}),
       },
       tenantId,
     });
   } catch (err) {
-    if (isApiError(err) && err.code === "conflict" && /asset_tag/i.test(err.message)) {
-      throw new Error("Another item already has that asset tag.");
+    if (isApiError(err) && err.code === "conflict" && /asset_tag/i.test(err.message)) throw new Error(DUPLICATE_TAG);
+    throw err;
+  }
+}
+
+/** Saves an edit: reads the item as it is now, and sends the `PATCH` only if something differs. The count and tracking type stay as they are. */
+async function apiEditInventoryItem(tenantId: string, input: InventoryItemInput, itemId: string): Promise<void> {
+  const current = (await apiClient().get("/v1/tenants/{tenantId}/inventory/items/{itemId}", { path: { tenantId, itemId }, tenantId })).item;
+  if (current.retired_at) throw new Error("That item is written off. Put it back on the register to change it.");
+  const body = inventoryItemPatch(current, input);
+  if (Object.keys(body).length === 0) return;
+  try {
+    await apiClient().patch("/v1/tenants/{tenantId}/inventory/items/{itemId}", { path: { tenantId, itemId }, body, tenantId });
+  } catch (err) {
+    if (isApiError(err) && err.code === "conflict") {
+      throw new Error(/asset_tag/i.test(err.message) ? DUPLICATE_TAG : /retired/i.test(err.message) ? "That item is written off. Put it back on the register to change it." : err.message);
     }
     throw err;
   }
 }
 
+/** Writes an item off, or (retired = false) puts it back on the register. A written-off item leaves `GET /inventory/items`; `unretire` makes it listed again. */
 export async function apiSetItemRetired(id: string, retired: boolean): Promise<void> {
-  if (!retired) throw new NotOnApiError("Restoring a written-off item");
   const tenantId = activeTenantId();
-  await apiClient().post("/v1/tenants/{tenantId}/inventory/items/{itemId}/retire", {
-    path: { tenantId, itemId: id },
-    tenantId,
-  });
+  await apiClient().post(
+    retired ? "/v1/tenants/{tenantId}/inventory/items/{itemId}/retire" : "/v1/tenants/{tenantId}/inventory/items/{itemId}/unretire",
+    { path: { tenantId, itemId: id }, tenantId },
+  );
+}
+
+/**
+ * One item with its out and available counts, written-off or not. `GET /inventory/items` lists active items only, so a written-off
+ * item can be read only by its id: this is how it is opened (from a link, or right after it is written off) to be put back.
+ */
+export async function apiFetchInventoryItem(itemId: string): Promise<InventoryItemRow> {
+  const tenantId = activeTenantId();
+  try {
+    const [res, issues] = await Promise.all([
+      apiClient().get("/v1/tenants/{tenantId}/inventory/items/{itemId}", { path: { tenantId, itemId }, tenantId }),
+      listApiIssues(tenantId),
+    ]);
+    const item = inventoryItemFromApi(res.item);
+    const out = issues.filter((r) => r.item_id === itemId && r.status === "out").reduce((sum, r) => sum + r.quantity, 0);
+    return { ...item, out, available: availableCount(item, out) };
+  } catch (err) {
+    if (isApiError(err) && err.code === "not_found") throw new Error("That item is not on the register.");
+    throw err;
+  }
 }
 
 export async function apiIssueInventoryItem(input: {
