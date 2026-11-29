@@ -24,6 +24,21 @@ They are the Supabase app's own screens. The API side is `packages/shared/src/ap
   beside a learner's mark, enter a 5–500 character reason, and send the mark's current `row_version` to
   `/assessments/{assessmentId}/mark-corrections`. The API keeps the original and replacement score, actor, time and reason in an
   append-only history; a missing mark starts at row version 0. "Withdraw results" remains unavailable.
+- **Rename and archive work paper by paper (W1.5).** `PATCH /assessments/{id}` renames one exam-kind assessment and
+  `POST /assessments/{id}/archive` archives one (idempotent, `resource.academics.write`); there is no grouped route and no
+  `DELETE`. So **Rename** sends one call per paper of the exam, four at a time, and **Archive** (the API build's "Delete", owner
+  decision N10) does the same. Both are safe to repeat, and the screen says how far they got: "Renamed 3 of 4 papers (1
+  failed: ...). Press Rename again to finish the rest." and "Archived 3 of 4 papers of "Mock 1" (1 failed: ...). Press Archive
+  again to finish the rest." After a part-way rename the exam is in two halves with two names until the second press; the rename
+  joins them (it refuses a name only when another exam of the term has that name for one of the *same* classes and subjects).
+  Archiving keeps every paper and mark and the report cards already published; the exam leaves every active list, the Gradebook,
+  Performance, Reports, report-card sources and the results learners and parents see, and takes no more marks. The dialog says
+  all of that, and that there is no restore. An archived exam's name can be used again for a new exam. Only assessments of kind
+  `exam` are sent; homework or other kinds with the same title are never touched.
+- **"Marks entered" is the sum of the papers' `marks_entered`** (the number of stored marks of an assessment, on every
+  assessment the API lists). Supabase counts the exam's mark rows, which also include a learner marked absent; on the API an
+  absent learner has no mark, so the two builds agree except for absent learners. The "Papers" window still counts each paper
+  with its own read (it could use `marks_entered` too; left as it was).
 - **There is no "absent" mark.** `abs` saves nothing for that learner; a saved mark cannot be taken back to absent (the web
   refuses before writing anything).
 - **No bulk write.** Marks are sent four at a time; only marks that changed are sent (with the `row_version` they were read at);
@@ -51,8 +66,6 @@ Attendance page for a plain teacher (finding 23).
 
 | Hidden on the API build | Missing in the API |
 |---|---|
-| Rename an exam; delete an exam | no change or delete for an assessment's title (the same missing PATCH and DELETE as classes and subjects) |
-| "Marks entered" on the Exams page | an assessment carries no mark count; the "Papers" window counts each paper's marks with one read each |
 | Withdraw results | publication is final; a published paper cannot be taken back to draft |
 | The CBE strand gradebook (the "Strand assessment" tab) | a subject has no learning area, so its strands cannot be found; CBE results are written by Academics writers only |
 | The higher-education gradebook | the API keeps one final grade for each enrolment (`/he-enrolments/{id}/grade`), not a section's assessments and marks; the screen shows a sentence |
@@ -94,10 +107,29 @@ Attendance page for a plain teacher (finding 23).
     `/attendance-counted` accepts `classId` in the route and the description, but the OpenAPI file does not list the parameter.
 26. **An exam is not a record.** An exam is a title shared by the per-class assessments, so it has no rename, no delete, no
     mark count, and making one takes one request for each class and subject. A term-level exam record (name, total) that the
-    assessments point to would give all of these, and let the web publish a whole exam in one call.
+    assessments point to would give all of these, and let the web publish a whole exam in one call. (W1.5 added a rename, an
+    archive and `marks_entered` for each assessment; the exam is still not a record, see ex-1.)
 27. **A subject has no learning area**, so a CBE assessment (`learning_area_id`) cannot be chosen from the subject a teacher
     teaches, and the strands of a subject cannot be found. CBE results can be written only by Academics writers. W0.4 uses the
     learning area already recorded on published CBE assessments for read-only charts and reports; it does not add the missing
     subject-to-learning-area link or the CBE strand gradebook.
 28. **Higher education marks.** The API has one grade per enrolment and no section assessments with marks, so the course
     gradebook (`GpaGradebook`) has nothing to run on.
+
+W1.5 (exam rename, archive and mark counts) findings, numbered `ex-`:
+
+- **ex-1. Rename and archive are one call per paper, with no grouped route.** An exam is a title shared by one assessment per
+  class and subject, so renaming or archiving it from the Exams page is N calls (4 at a time) and can stop part way, leaving
+  an exam half renamed (two names) or half archived until the button is pressed again. The web says how many went through and a
+  second press finishes, but a route that takes `{ term_id, title }` (or a term-level exam record, finding 26) would make it
+  one atomic call.
+- **ex-2. The marks of an archived exam can be read by no route.** The marks are kept in the database, and published report
+  cards keep their snapshot, but `GET .../assessments/{id}/marks` on an archived assessment answers 404 "Assessment not found",
+  `GET /assessments` has no way to list archived rows (`archived=true` is ignored), and there is no restore or unarchive. Writing
+  a mark to an archived assessment is also a 404, not a 409, so the web cannot tell "archived" from "never existed" (its
+  sentence says "...or the exam was archived"). An office that archives by mistake has no way back from the app. A read of
+  archived exams for Academics writers, and an unarchive route, would close this.
+- **ex-3. Nothing stops two papers with the same title for one class and subject.** There is no uniqueness on
+  `(class, subject, term, title)`, so name uniqueness is the web's check (the Exams page before a create, the rename before it
+  sends anything). Two people working at once can still make or rename into a duplicate; a unique index on active exam-kind
+  rows would make the API the authority.

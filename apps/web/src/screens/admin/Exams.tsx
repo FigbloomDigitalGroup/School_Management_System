@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  actOnPapers, countPaperMarks, createExam, deleteExam, fetchCurrentTerm, fetchExamSetPapers, fetchExamSummaries, fetchGradesAccess, gradesCapabilities, renameExam, topUpExam,
+  actOnPapers, countPaperMarks, createExam, deleteExam, fetchCurrentTerm, fetchExamSetPapers, fetchExamSummaries, fetchGradesAccess, gradesCapabilities, onApi, renameExam, topUpExam,
   validateExamName, validateExamOutOf, type ExamSetPaper, type ExamSummary, type SetUpResult,
 } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
@@ -21,7 +21,9 @@ import { confirmDialog } from "../../components/ui/Confirm";
  * results go out teacher by teacher, not all at once.
  *
  * On the new system an exam is made of one paper for each class and subject that has a teacher, each out of the exam's total, and the
- * school office (the Academics area) publishes the papers from here: renaming and deleting an exam are not there yet.
+ * school office (the Academics area) publishes the papers from here. Renaming an exam renames every paper. "Delete" is "Archive":
+ * nothing is removed, the marks and published report cards are kept, and the exam leaves the lists and families' results. Both go paper
+ * by paper, so a run that stops part way says how many papers went through and is finished by pressing the same button again.
  */
 export function Exams() {
   const toast = useToast();
@@ -38,14 +40,30 @@ export function Exams() {
     return { term, exams: term ? await fetchExamSummaries(term.id) : [] };
   }, [tenant.id, reloadKey]);
 
+  // On the new system "Delete" is Archive (owner decision N10): the exam is kept, with its marks, and leaves the lists.
+  const archives = onApi();
+
   async function remove(exam: ExamSummary) {
-    if (!(await confirmDialog({ title: `Delete "${exam.name}"?`, body: "Nothing has been entered for it yet.", confirmLabel: "Delete", danger: true }))) return;
+    const ok = archives
+      ? await confirmDialog({
+        title: `Archive "${exam.name}"?`,
+        body: `The exam leaves this list, the Gradebook and the results learners and parents see, and nobody can enter or change marks for it any more. `
+          + `Nothing is deleted: its ${exam.marksEntered.toLocaleString()} mark${exam.marksEntered === 1 ? "" : "s"} and any report cards already published are kept. There is no restore yet.`,
+        confirmLabel: "Archive",
+        danger: true,
+      })
+      : await confirmDialog({ title: `Delete "${exam.name}"?`, body: "Nothing has been entered for it yet.", confirmLabel: "Delete", danger: true });
+    if (!ok) return;
     try {
-      await deleteExam(exam.id);
-      toast(`"${exam.name}" deleted`);
+      const res = await deleteExam(exam.id);
+      if (archives && res && res.failed > 0) {
+        toast(`Archived ${res.done} of ${res.done + res.failed} papers of "${exam.name}" (${res.failed} failed: ${res.firstError ?? "refused"}). Press Archive again to finish the rest.`, "error");
+      } else {
+        toast(archives ? `"${exam.name}" archived. Its marks and published report cards are kept.` : `"${exam.name}" deleted`);
+      }
       setReloadKey((k) => k + 1);
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not delete the exam.", "error");
+      toast(err instanceof Error ? err.message : archives ? "Could not archive the exam." : "Could not delete the exam.", "error");
     }
   }
 
@@ -124,10 +142,12 @@ export function Exams() {
                     {caps.deleteExam && (
                       <Button
                         onClick={() => void remove(e)}
-                        disabled={e.marksEntered > 0}
-                        title={e.marksEntered > 0 ? "Marks have been entered, so this exam can't be deleted." : undefined}
+                        disabled={!archives && e.marksEntered > 0}
+                        title={archives
+                          ? "Keeps the marks and published report cards; the exam leaves the lists."
+                          : e.marksEntered > 0 ? "Marks have been entered, so this exam can't be deleted." : undefined}
                       >
-                        Delete
+                        {archives ? "Archive" : "Delete"}
                       </Button>
                     )}
                   </div>
@@ -145,11 +165,18 @@ export function Exams() {
       {editing && term && (
         <ExamNameModal
           exam={editing.exam}
-          otherNames={exams.filter((e) => e.id !== editing.exam?.id).map((e) => e.name)}
+          // On the new system the rename itself checks the name against the exam's own classes and subjects, so that pressing Rename
+          // again after a part-way failure (when the exam is in two halves with two names) can join them.
+          otherNames={onApi() && editing.exam ? [] : exams.filter((e) => e.id !== editing.exam?.id).map((e) => e.name)}
           onClose={() => setEditing(null)}
           onSave={async (name, outOf) => {
             if (editing.exam) {
-              await renameExam(editing.exam.id, name);
+              const res = await renameExam(editing.exam.id, name);
+              if (res && res.failed > 0) {
+                // Show the list as it is now (some papers carry the new name) and keep the box open: pressing Rename again finishes.
+                setReloadKey((k) => k + 1);
+                throw new Error(`Renamed ${res.done} of ${res.done + res.failed} papers (${res.failed} failed: ${res.firstError ?? "refused"}). Press Rename again to finish the rest.`);
+              }
               toast(`Renamed to "${name}"`);
             } else {
               const made = (await createExam(tenant.id, term.id, name, outOf)) as SetUpResult | undefined;
@@ -203,7 +230,7 @@ function ExamNameModal({ exam, otherNames, onClose, onSave }: {
       onClose={onClose}
       eyebrow="Exams"
       title={exam ? `Rename ${exam.name}` : "New exam"}
-      blurb={exam ? undefined : caps.examPapers
+      blurb={exam ? (caps.examPapers ? "Changes the name on every paper of this exam. Marks and results stay as they are." : undefined) : caps.examPapers
         ? "Makes a paper for every class and subject that has a teacher. Teachers enter marks for their own classes; the school office publishes them."
         : "Marked out of 100. Teachers enter marks for their own classes and publish them when they are ready."}
       actions={

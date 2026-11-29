@@ -93,7 +93,10 @@ export {
 } from "./platformApi";
 export { OpenRidersError, isOpenRidersError } from "./fleetApi";
 export { feeTotalsFromInvoices } from "./adminOverviewApi";
-export { apiQuestionsFromDrafts, apiCreateOnlineExamPaper, apiFetchMyTeachingPairs, apiPublishOnlineExamPaper } from "./examPapersApi";
+export {
+  apiQuestionsFromDrafts, apiCreateOnlineExamPaper, apiFetchMyTeachingPairs, apiPublishOnlineExamPaper, apiUpdateOnlineExamPaper,
+  apiArchiveOnlineExamPaper,
+} from "./examPapersApi";
 export { apiArchiveLearningMaterial, apiCreateLearningMaterial, apiSetLearningMaterialPublished, apiUpdateLearningMaterial } from "./materialsApi";
 export { visitFromApi, apiSubscribeVisits } from "./visitorsApi";
 export { apiFetchMyHomework, apiCreateHomework, apiFetchHomeworkSubjectsForClass } from "./homeworkApi";
