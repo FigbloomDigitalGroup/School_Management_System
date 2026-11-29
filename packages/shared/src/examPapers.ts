@@ -1,4 +1,9 @@
-import { apiCreateOnlineExamPaper, apiFetchExamPapers, apiFetchMyTeachingPairs, apiPublishOnlineExamPaper } from "./api/examPapersApi";
+import {
+  apiArchiveOnlineExamPaper, apiCreateOnlineExamPaper, apiFetchExamPapers, apiFetchMyTeachingPairs, apiPublishOnlineExamPaper, apiUpdateOnlineExamPaper,
+  type OnlinePaperChanges,
+} from "./api/examPapersApi";
+import { activeTenantId } from "./api/peopleApi";
+export { ExamPaperChangeRefused, type OnlinePaperChanges } from "./api/examPapersApi";
 import { apiFetchSittingQuestions, apiSaveExamAttempt, apiStartExamAttempt } from "./api/studentExamsApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
@@ -468,6 +473,17 @@ export async function createOnlineExamPaper(
   throw new Error("createOnlineExamPaper is for the API build only.");
 }
 
+/**
+ * API build only: changes a saved online paper's title, total marks or questions (`PATCH`). Giving `questions` replaces the whole set
+ * and sets the total marks from them. Once a learner has started the paper the API refuses the marks and questions (the title still
+ * goes through): that is an `ExamPaperChangeRefused` with `reason: "started"`. Supabase edits a paper through `updateExamPaper`,
+ * `savePaperBody` and `saveExamQuestions` instead.
+ */
+export async function updateOnlineExamPaper(paperId: string, changes: OnlinePaperChanges): Promise<void> {
+  if (onApi()) return apiUpdateOnlineExamPaper(activeTenantId(), paperId, changes);
+  throw new Error("updateOnlineExamPaper is for the API build only.");
+}
+
 export async function createExamPaper(tenantId: string, input: PaperInput): Promise<string> {
   if (onApi()) throw new NotOnApiError("Scheduled exam papers");
   const { data, error } = await supabase().from("exam_papers").insert({ tenant_id: tenantId, ...paperColumns(input) }).select("id").single<{ id: string }>();
@@ -524,8 +540,13 @@ export async function setPaperPublished(paperId: string, published: boolean): Pr
   if (!data?.length) throw new Error(NOT_YOURS);
 }
 
+/**
+ * Removes a paper. On the API build nothing is deleted: this archives the paper (owner decision N10). The row is kept, it leaves the
+ * school, teacher and learner lists, and it can no longer be published or started; a learner already part-way through can finish.
+ * There is no restore.
+ */
 export async function deleteExamPaper(paperId: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Deleting an exam paper");
+  if (onApi()) return apiArchiveOnlineExamPaper(paperId);
   const { data, error } = await supabase().from("exam_papers").delete().eq("id", paperId).select("id");
   if (error) throw new Error(error.message);
   if (!data?.length) throw new Error(NOT_YOURS);
