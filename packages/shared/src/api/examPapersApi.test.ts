@@ -4,7 +4,8 @@ import { NotOnApiError, canManageExamPapers, examPapersCapabilities } from "../c
 import {
   createExamPaper, createOnlineExamPaper, deleteExamPaper, fetchCurrentTermExams, fetchExamPapers, fetchMyTeachingPairs,
   fetchPaperContent, fetchPaperScripts, markExamAttempt, paperStatus, releaseExamResults, saveExamQuestions, savePaperBody,
-  savedPaperPublishProblem, sendExamScoresToGradebook, setPaperFile, setPaperPublished, updateExamPaper, type QuestionDraft,
+  savedPaperPublishProblem, sendExamScoresToGradebook, setPaperFile, setPaperPublished, updateExamPaper, updateOnlineExamPaper,
+  ExamPaperChangeRefused, type QuestionDraft,
 } from "../examPapers";
 import { fetchClassSizes } from "../homework";
 import { fetchSchoolClassOptions, fetchSchoolSubjectOptions } from "../teacherData";
@@ -192,9 +193,10 @@ describe("examPapersCapabilities and NotOnApiError guards", () => {
 
     initBackend({ kind: "api", apiUrl: BASE });
     // W0.1: a paper is a draft until published (draftWorkflow is on), but there is no unpublish (unpublishPaper stays off).
+    // W1.3: editPaper (PATCH) and deletePaper (which archives) are on; the read-mode, window, link and scripts controls are W2.12/W2.13.
     expect(examPapersCapabilities()).toEqual({
       readMode: false, scheduling: false, fileAttachments: false, examLink: false, draftWorkflow: true, unpublishPaper: false,
-      editPaper: false, deletePaper: false, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
+      editPaper: true, deletePaper: true, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
     });
     expect(await fetchCurrentTermExams(T)).toEqual([]);
 
@@ -209,7 +211,6 @@ describe("examPapersCapabilities and NotOnApiError guards", () => {
     await expect(setPaperFile("p1", null)).rejects.toThrow(NotOnApiError);
     await expect(saveExamQuestions("p1", [choiceDraft])).rejects.toThrow(NotOnApiError);
     await expect(setPaperPublished("p1", false)).rejects.toThrow(NotOnApiError);
-    await expect(deleteExamPaper("p1")).rejects.toThrow(NotOnApiError);
     await expect(fetchPaperScripts({ id: "p1", classId: C1, mode: "online" })).rejects.toThrow(NotOnApiError);
     await expect(markExamAttempt("a1", {}, {}, "")).rejects.toThrow(NotOnApiError);
     await expect(releaseExamResults("p1", true)).rejects.toThrow(NotOnApiError);
@@ -361,5 +362,150 @@ describe("publishing an exam paper on API (W0.1)", () => {
     initBackend({ kind: "supabase" });
     expect(await savedPaperPublishProblem({ id: "p1", mode: "online", filePath: null, questionCount: 0 })).toBe("Add at least one question before publishing.");
     expect(await savedPaperPublishProblem({ id: "p1", mode: "online", filePath: null, questionCount: 3 })).toBeNull();
+  });
+});
+
+describe("editing and archiving an exam paper on API (W1.3)", () => {
+  const paperRow = (o: Record<string, unknown> = {}) => ({
+    id: "p1", tenantId: T, class_id: C1, subject_id: S1, title: "Paper 1", max_score: "40",
+    created_at: "2026-05-03T08:00:00Z", published_at: null, archived_at: null, ...o,
+  });
+  const KEY = /^[A-Za-z0-9._-]{8,64}$/;
+  const patched = (o: Record<string, unknown> = {}) => ({ body: { paper: paperRow(o) } });
+  const second: QuestionDraft = { kind: "choice", prompt: "Capital of Kenya?", options: ["Nairobi", "Mombasa", "Kisumu"], points: 3, correctOption: 0, modelAnswer: "" };
+
+  it("sends only the title, tidied, and nothing else", async () => {
+    const server = boot({ [`PATCH ${P}/online-exam-papers/p1`]: patched({ title: "Paper 1B" }) });
+    await updateOnlineExamPaper("p1", { title: "  Paper   1B  " });
+    const calls = server.callsTo(`PATCH ${P}/online-exam-papers/p1`);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toEqual({ title: "Paper 1B" });
+    expect(calls[0]!.headers["x-tenant-id"]).toBe(T);
+  });
+
+  it("sends the score ceiling alone as max_score", async () => {
+    const server = boot({ [`PATCH ${P}/online-exam-papers/p1`]: patched({ max_score: "80" }) });
+    await updateOnlineExamPaper("p1", { maxScore: 80 });
+    expect(server.calls[0]!.body).toEqual({ max_score: 80 });
+  });
+
+  it("replaces the questions with the whole set and sets max_score to their total, whatever ceiling was given", async () => {
+    const server = boot({ [`PATCH ${P}/online-exam-papers/p1`]: patched({ max_score: "5" }) });
+    await updateOnlineExamPaper("p1", { title: "Paper 1", maxScore: 999, questions: [choiceDraft, second] });
+    expect(server.calls[0]!.body).toEqual({
+      title: "Paper 1",
+      max_score: 5,
+      questions: [
+        { id: "q1", prompt: "Symbol for sodium?", kind: "mcq", options: ["Na", "S"], correct_answer: "Na", points: 2 },
+        { id: "q2", prompt: "Capital of Kenya?", kind: "mcq", options: ["Nairobi", "Mombasa", "Kisumu"], correct_answer: "Nairobi", points: 3 },
+      ],
+    });
+  });
+
+  it("sends nothing when nothing is given", async () => {
+    const server = boot({});
+    await updateOnlineExamPaper("p1", {});
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("checks the title, ceiling and questions before any request", async () => {
+    const server = boot({});
+    await expect(updateOnlineExamPaper("p1", { title: "   " })).rejects.toThrow("Give the paper a title");
+    await expect(updateOnlineExamPaper("p1", { title: "x".repeat(161) })).rejects.toThrow("160 characters");
+    await expect(updateOnlineExamPaper("p1", { maxScore: 0 })).rejects.toThrow("Total marks");
+    await expect(updateOnlineExamPaper("p1", { maxScore: 10001 })).rejects.toThrow("Total marks");
+    await expect(updateOnlineExamPaper("p1", { maxScore: Number.NaN })).rejects.toThrow("Total marks");
+    await expect(updateOnlineExamPaper("p1", { questions: [] })).rejects.toThrow("at least one question");
+    await expect(updateOnlineExamPaper("p1", { questions: [{ ...choiceDraft, kind: "short" }] })).rejects.toThrow("only multiple-choice");
+    await expect(updateOnlineExamPaper("p1", { questions: [{ ...choiceDraft, correctOption: null }] })).rejects.toThrow("pick the correct option");
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("says in words that a started paper keeps its marks and questions but not its title (409 'attempt')", async () => {
+    boot({
+      [`PATCH ${P}/online-exam-papers/p1`]: refused("conflict", 409, "Exam content cannot be changed after an attempt has started"),
+    });
+    const err = await updateOnlineExamPaper("p1", { maxScore: 90 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ExamPaperChangeRefused);
+    expect((err as ExamPaperChangeRefused).reason).toBe("started");
+    expect((err as Error).message).toBe("A learner has already started this paper, so its total marks and questions can no longer change. The title can.");
+  });
+
+  it("says in words that an archived paper cannot be changed (409 'archived')", async () => {
+    boot({ [`PATCH ${P}/online-exam-papers/p1`]: refused("conflict", 409, "Archived exam papers cannot be changed") });
+    const err = await updateOnlineExamPaper("p1", { title: "New" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ExamPaperChangeRefused);
+    expect((err as ExamPaperChangeRefused).reason).toBe("archived");
+    expect((err as Error).message).toBe("This paper has been archived, so it can't be changed.");
+  });
+
+  it("lets every other refusal through untouched: no Academics write right, a paper that is gone, any other conflict", async () => {
+    boot({
+      [`PATCH ${P}/online-exam-papers/p1`]: refused("forbidden", 403, "You do not have permission"),
+      [`PATCH ${P}/online-exam-papers/gone`]: refused("not_found", 404, "Exam paper not found"),
+      [`PATCH ${P}/online-exam-papers/odd`]: refused("conflict", 409, "Something else is wrong"),
+    });
+    const forbidden = await updateOnlineExamPaper("p1", { title: "T" }).catch((e: unknown) => e);
+    expect(isApiError(forbidden) && forbidden.code).toBe("forbidden");
+    const missing = await updateOnlineExamPaper("gone", { title: "T" }).catch((e: unknown) => e);
+    expect(isApiError(missing) && missing.code).toBe("not_found");
+    const odd = await updateOnlineExamPaper("odd", { title: "T" }).catch((e: unknown) => e);
+    expect(odd).not.toBeInstanceOf(ExamPaperChangeRefused);
+    expect(isApiError(odd) && odd.code).toBe("conflict");
+  });
+
+  it("is for the API build only: on Supabase it makes no request", async () => {
+    initBackend({ kind: "supabase" });
+    await expect(updateOnlineExamPaper("p1", { title: "T" })).rejects.toThrow("API build only");
+  });
+
+  it("'Delete' archives: POST archive with a fresh idempotency key, never DELETE, at any time", async () => {
+    const server = boot({
+      [`POST ${P}/online-exam-papers/p1/archive`]: { body: { paper: paperRow({ archived_at: "2026-05-04T08:00:00Z" }) } },
+    });
+    await deleteExamPaper("p1");
+    await deleteExamPaper("p1"); // idempotent on the server: a second press is harmless
+    expect(server.calls.map((c) => c.method)).toEqual(["POST", "POST"]);
+    expect(server.calls.every((c) => c.path === `${P}/online-exam-papers/p1/archive`)).toBe(true);
+    expect(server.calls[0]!.headers["idempotency-key"]).toMatch(KEY);
+    expect(server.calls[0]!.headers["idempotency-key"]).not.toBe(server.calls[1]!.headers["idempotency-key"]);
+    expect(server.calls[0]!.headers["x-tenant-id"]).toBe(T);
+    expect(server.calls[0]!.body).toBeUndefined();
+  });
+
+  it("passes the API's refusal to archive through", async () => {
+    boot({
+      [`POST ${P}/online-exam-papers/p1/archive`]: refused("forbidden", 403, "no"),
+      [`POST ${P}/online-exam-papers/gone/archive`]: refused("not_found", 404, "Exam paper not found"),
+    });
+    await expect(deleteExamPaper("p1")).rejects.toMatchObject({ code: "forbidden" });
+    await expect(deleteExamPaper("gone")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("needs an open school for the calls that do not carry one", async () => {
+    boot({});
+    setApiActiveTenant(null);
+    await expect(updateOnlineExamPaper("p1", { title: "T" })).rejects.toThrow("No school is open.");
+    await expect(deleteExamPaper("p1")).rejects.toThrow("No school is open.");
+  });
+
+  it("a paper edited then listed shows the new title and the new ceiling (the list is what the API returns)", async () => {
+    let title = "Paper 1";
+    let maxScore = "40";
+    boot({
+      [`PATCH ${P}/online-exam-papers/p1`]: (req) => {
+        const b = req.body as { title?: string; max_score?: number };
+        if (b.title) title = b.title;
+        if (b.max_score) maxScore = String(b.max_score);
+        return patched({ title, max_score: maxScore });
+      },
+      [`GET ${P}/online-exam-papers`]: () => list("papers", [paperRow({ title, max_score: maxScore })]),
+      [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+      [`GET ${P}/classes`]: list("classes", [clsRow()]),
+      [`GET ${P}/subjects`]: list("subjects", [subRow()]),
+    });
+    await updateOnlineExamPaper("p1", { title: "Paper 1 (revised)", maxScore: 50 });
+    const [row] = await fetchExamPapers(T);
+    expect(row).toMatchObject({ title: "Paper 1 (revised)", maxScore: 50 });
   });
 });

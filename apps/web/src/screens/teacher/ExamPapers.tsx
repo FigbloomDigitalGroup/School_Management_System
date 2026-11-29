@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  PAPER_KIND_LABEL, PAPER_MODE_LABEL, QUESTION_KIND_LABEL, addOption, aiCapabilities, applyPaperImport, blankQuestion, canAddOption, canManageExamPapers, canRemoveOption, changeQuestionKind,
+  ExamPaperChangeRefused, PAPER_KIND_LABEL, PAPER_MODE_LABEL, QUESTION_KIND_LABEL, addOption, aiCapabilities, applyPaperImport, blankQuestion, canAddOption, canManageExamPapers, canRemoveOption, changeQuestionKind,
   createExamPaper, createOnlineExamPaper, deleteExamPaper, examPapersCapabilities,
   fetchClassSizes, fetchCurrentTermExams, fetchExamPapers, fetchHomeworkSubjectsForClass, fetchMyTeachingPairs, fetchPaperContent, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses,
-  fromLocalInput, moveQuestion, paperStatus, paperWindow, publishProblem, questionsToCheck, removeOption,
+  fromLocalInput, moveQuestion, onApi, paperStatus, paperWindow, publishProblem, questionsToCheck, removeOption,
   flaggedQuestionsBanner, flaggedQuestionsProblem, saveExamQuestions, savePaperBody, savedPaperPublishProblem,
-  setPaperFile, setPaperPublished, toLocalInput, totalPoints, updateExamPaper, validatePaper,
+  setPaperFile, setPaperPublished, toLocalInput, totalPoints, updateExamPaper, updateOnlineExamPaper, validatePaper,
   validateQuestions, windowLabel,
   type ExamPaperRow, type PaperImportDraft, type PaperKind, type PaperMode, type QuestionDraft, type QuestionKind, type ReviewQuestion,
 } from "@figbloom/shared";
@@ -93,14 +93,24 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
     }
   }
 
+  /** Supabase deletes a paper nobody has started. On the API build "Delete" is Archive: the paper is kept and hidden (owner decision N10). */
   async function remove(p: ExamPaperRow) {
-    if (!(await confirmDialog({ title: `Delete "${p.title}" for ${p.className}?`, confirmLabel: "Delete", danger: true }))) return;
+    const archive = onApi();
+    const confirmed = await confirmDialog({
+      title: `${archive ? "Archive" : "Delete"} "${p.title}" for ${p.className}?`,
+      body: archive
+        ? "The paper is kept, but it leaves the lists for the school, teachers and learners, and can't be published, changed or sat again. It can't be restored from here. A learner who is already part-way through it can still finish."
+        : undefined,
+      confirmLabel: archive ? "Archive" : "Delete",
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
       await deleteExamPaper(p.id);
-      toast("Paper deleted");
+      toast(archive ? "Paper archived" : "Paper deleted");
       reload();
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not delete the paper.", "error");
+      toast(err instanceof Error ? err.message : archive ? "Could not archive the paper." : "Could not delete the paper.", "error");
     }
   }
 
@@ -187,7 +197,7 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
                       {caps.scripts && p.mode === "online" && p.publishedAt && <Button onClick={() => setScripts(p)}>Scripts</Button>}
                       {caps.editPaper && <Button onClick={() => setEditing({ paper: p })}>Edit</Button>}
                       {caps.draftWorkflow && (!p.publishedAt || caps.unpublishPaper) && <Button onClick={() => void togglePublish(p)}>{p.publishedAt ? "Unpublish" : "Publish"}</Button>}
-                      {caps.deletePaper && p.attemptCount === 0 && <Button onClick={() => void remove(p)}>Delete</Button>}
+                      {caps.deletePaper && (onApi() || p.attemptCount === 0) && <Button onClick={() => void remove(p)}>{onApi() ? "Archive" : "Delete"}</Button>}
                     </div>
                   ) }]
                 : []),
@@ -238,7 +248,14 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
 }) {
   const { tenant } = useTenantSession();
   const caps = examPapersCapabilities();
-  const locked = (paper?.attemptCount ?? 0) > 0;
+  // API build: the class and subject of a saved paper cannot be changed (PATCH takes the title, total marks and questions only).
+  const fixedPlace = !!paper && onApi();
+  // The API does not say whether anyone has started a paper (no attempt count on its reads), so it is learnt from the 409 it answers
+  // when the total marks or questions are changed: from then on those controls stay locked in this editor.
+  const [startedOnApi, setStartedOnApi] = useState(false);
+  // API edit only: replace every question with a new set (the saved questions cannot be read back, so they are replaced, not edited).
+  const [replacing, setReplacing] = useState(false);
+  const locked = (paper?.attemptCount ?? 0) > 0 || startedOnApi;
   const [kind, setKind] = useState<PaperKind>(paper?.kind ?? "exam");
   const [title, setTitle] = useState(paper?.title ?? "");
   const [instructions, setInstructions] = useState(paper?.instructions ?? "");
@@ -262,8 +279,8 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
   const createdId = useRef<string | null>(null);
 
   const { data: content, loading: contentLoading } = useAsync(
-    () => (paper && caps.editPaper ? fetchPaperContent(paper.id) : Promise.resolve({ body: "", questions: [] })),
-    [paper?.id, caps.editPaper],
+    () => (paper && caps.editPaper && !fixedPlace ? fetchPaperContent(paper.id) : Promise.resolve({ body: "", questions: [] })),
+    [paper?.id, caps.editPaper, fixedPlace],
   );
   useEffect(() => {
     if (!content) return;
@@ -282,9 +299,9 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
   );
   const subjects = useMemo(() => (subjectList?.classId === classId ? subjectList.list : null), [subjectList, classId]);
   useEffect(() => {
-    if (!subjects) return;
+    if (!subjects || fixedPlace) return;
     if (!subjects.some((s) => s.id === subjectId)) setSubjectId(subjects[0]?.id ?? "");
-  }, [subjects, subjectId]);
+  }, [subjects, subjectId, fixedPlace]);
 
   const hasFile = !!file || (!!paper?.fileName && !removeFile);
   const toCheck = questionsToCheck(questions);
@@ -393,14 +410,59 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
     }
   }
 
+  /**
+   * Saves a paper that is already on the API: only what changed is sent (title, total marks, or a whole new set of questions). If a
+   * learner has started the paper the API refuses the marks and questions, and this editor locks them and says so; the title can
+   * still be saved (nothing in a refused request is kept, so the title is saved by pressing Save changes again).
+   */
+  async function saveApiEdit() {
+    if (!paper) return;
+    const cleanTitle = title.trim().replace(/\s+/g, " ");
+    if (!cleanTitle) { setError("Give the paper a title, e.g. Mid-term Mathematics Paper 1."); return; }
+    const changes: { title?: string; maxScore?: number; questions?: QuestionDraft[] } = {};
+    if (cleanTitle !== paper.title) changes.title = cleanTitle;
+    if (replacing && !locked) {
+      if (questions.length === 0) { setError("Add at least one question, or choose Keep the current questions."); return; }
+      const q = validateQuestions(questions);
+      if (!q.ok) { setError(q.message); return; }
+      changes.questions = q.value;
+    } else if (!locked && maxScore.trim() !== "" && Number(maxScore) !== paper.maxScore) {
+      const score = Number(maxScore);
+      if (!Number.isFinite(score) || score <= 0 || score > 10000) { setError("Total marks must be greater than 0 and at most 10000."); return; }
+      changes.maxScore = score;
+    }
+    if (Object.keys(changes).length === 0) { onSaved("No changes to save."); return; }
+    setSaving(true);
+    setError("");
+    try {
+      await updateOnlineExamPaper(paper.id, changes);
+      onSaved(changes.questions ? "Paper saved. Its questions were replaced." : "Paper saved");
+    } catch (err) {
+      if (err instanceof ExamPaperChangeRefused && err.reason === "started") {
+        setStartedOnApi(true);
+        setReplacing(false);
+        setQuestions([]);
+        setMaxScore(paper.maxScore ? String(paper.maxScore) : "");
+        setError(`${err.message}${changes.title ? " Your new title hasn't been saved yet: press Save changes to keep it." : ""}`);
+      } else {
+        setError(err instanceof Error ? err.message : "Could not save.");
+      }
+      setSaving(false);
+    }
+  }
+
   async function openFile() {
     if (!paper?.filePath) return;
     try { window.open(await privateDocUrl(paper.filePath), "_blank", "noopener"); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not open the file."); }
   }
 
-  const noSubjects = subjects !== null && subjects.length === 0;
+  const noSubjects = !fixedPlace && subjects !== null && subjects.length === 0;
   const published = !!paper?.publishedAt;
+  // A saved API paper keeps its own class and subject in the (disabled) pickers even if they are not in the lists any more.
+  const withOwn = (list: Option[], id: string, name: string) => (list.some((o) => o.id === id) ? list : [{ id, name }, ...list]);
+  const classOptions = fixedPlace && paper ? withOwn(classes, paper.classId, paper.className) : classes;
+  const subjectOptions = fixedPlace && paper ? withOwn(subjects ?? [], paper.subjectId, paper.subjectName) : (subjects ?? []);
 
   return (
     <Modal
@@ -409,14 +471,25 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
       eyebrow={PAPER_KIND_LABEL[kind]}
       title={paper ? "Edit paper" : "New paper"}
       blurb={locked
-        ? "Learners have already started this paper, so its class, subject, type and questions are fixed. You can still change the title, instructions and times."
-        : caps.oneStepCreate && !caps.editPaper
-          ? "A paper can't be changed or removed once it is created, so check the questions first."
-          : undefined}
+        ? (fixedPlace
+            ? "A learner has already started this paper, so its total marks and questions are fixed. You can still change the title."
+            : "Learners have already started this paper, so its class, subject, type and questions are fixed. You can still change the title, instructions and times.")
+        : fixedPlace
+          ? "Its class and subject are fixed once saved. Until a learner starts the paper you can change the title, total marks and questions; after that, only the title."
+          : caps.oneStepCreate
+            ? (caps.editPaper
+                ? "You can change the title, total marks and questions later, until a learner starts the paper."
+                : "A paper can't be changed or removed once it is created, so check the questions first.")
+            : undefined}
       footNote={mode === "online" && questions.length ? `${questions.length} question${questions.length === 1 ? "" : "s"} · ${totalPoints(questions)} marks` : undefined}
       width={820}
       actions={
-        caps.oneStepCreate ? (
+        caps.oneStepCreate && fixedPlace ? (
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button variant="accent" disabled={saving} onClick={() => void saveApiEdit()}>{saving ? "Saving…" : "Save changes"}</Button>
+          </>
+        ) : caps.oneStepCreate ? (
           <>
             <Button onClick={onClose}>Cancel</Button>
             <Button disabled={saving || noSubjects} onClick={() => void saveApi(false)}>{saving ? "Saving…" : "Save draft"}</Button>
@@ -437,11 +510,12 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
             <SelectField id="ep-kind" label="Type" value={kind} onChange={(e) => setKind(e.target.value as PaperKind)}
               options={(Object.keys(PAPER_KIND_LABEL) as PaperKind[]).map((k) => ({ value: k, label: PAPER_KIND_LABEL[k] }))} />
           )}
-          <SelectField id="ep-class" label="Class" value={classId} disabled={locked} onChange={(e) => setClassId(e.target.value)}
-            options={classes.map((c) => ({ value: c.id, label: c.name }))} />
-          <SelectField id="ep-subject" label="Subject" value={subjectId} disabled={locked} onChange={(e) => setSubjectId(e.target.value)}
-            options={(subjects ?? []).map((s) => ({ value: s.id, label: s.name }))}
-            hint={noSubjects ? "No subjects are set up yet." : undefined} />
+          <SelectField id="ep-class" label="Class" value={classId} disabled={locked || fixedPlace} onChange={(e) => setClassId(e.target.value)}
+            options={classOptions.map((c) => ({ value: c.id, label: c.name }))}
+            hint={fixedPlace ? "Fixed once the paper is saved." : undefined} />
+          <SelectField id="ep-subject" label="Subject" value={subjectId} disabled={locked || fixedPlace} onChange={(e) => setSubjectId(e.target.value)}
+            options={subjectOptions.map((s) => ({ value: s.id, label: s.name }))}
+            hint={noSubjects ? "No subjects are set up yet." : fixedPlace ? "Fixed once the paper is saved. Archive it and make a new one if it is for the wrong class." : undefined} />
         </div>
         <TextField id="ep-title" label="Title" placeholder="e.g. Mid-term Mathematics Paper 1" value={title} onChange={(e) => setTitle(e.target.value)} />
         {caps.scheduling && (
@@ -489,7 +563,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
           />
         )}
 
-        {caps.oneStepCreate && questions.length === 0 && (
+        {caps.oneStepCreate && (fixedPlace ? !replacing : questions.length === 0) && (
           <TextField
             id="ep-max-score"
             label="Total marks"
@@ -497,8 +571,13 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
             min={1}
             max={10000}
             value={maxScore}
+            disabled={locked}
             onChange={(e) => setMaxScore(e.target.value)}
-            hint="Used when creating an online paper without inline questions, or add questions below."
+            hint={fixedPlace
+              ? (locked
+                ? "Fixed: a learner has started this paper."
+                : "Changing this does not change the marks of the questions already on the paper.")
+              : "Used when creating an online paper without inline questions, or add questions below."}
           />
         )}
 
@@ -530,7 +609,25 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
           </div>
         )}
 
-        {mode === "online" && (
+        {mode === "online" && fixedPlace && !replacing && (
+          <div className="rounded-lg border border-line-soft bg-page px-3.5 py-3">
+            <div className="text-small font-semibold">Questions</div>
+            <p className="mt-0.5 text-[12.5px] leading-snug text-ink-muted">
+              {locked
+                ? "A learner has already started this paper, so its questions are fixed."
+                : "The questions already on this paper can't be shown here, so they can't be changed one at a time. You can replace all of them with a new set."}
+              {!locked && published ? " This paper is published, so a learner may already have started it. If one has, its questions can't be changed." : ""}
+            </p>
+            {!locked && <div className="mt-2.5"><Button onClick={() => setReplacing(true)}>Replace the questions</Button></div>}
+          </div>
+        )}
+        {mode === "online" && fixedPlace && replacing && !locked && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3.5 py-2.5 text-[12.5px] leading-snug text-warn-ink">
+            <span>These questions will replace every question on the paper when you save. The total marks are set from their marks.</span>
+            <Button onClick={() => { setReplacing(false); setQuestions([]); }}>Keep the current questions</Button>
+          </div>
+        )}
+        {mode === "online" && (!fixedPlace || (replacing && !locked)) && (
           contentLoading ? <TableSkeleton rows={2} /> : (
             <QuestionBuilder
               questions={questions}
