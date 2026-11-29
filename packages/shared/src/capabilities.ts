@@ -850,7 +850,7 @@ export function canManageExamPapers(adminAreas: readonly string[], role?: string
   return !onApi() || role === "school_admin" || adminAreas.includes("academics");
 }
 
-/** Learning materials (admin/materials, later teacher/materials). */
+/** Learning materials (admin/materials and teacher/materials). */
 export interface MaterialsCapabilities {
   /**
    * Uploading files to object storage or attaching external links. Off on the API build: the API stores no file bytes (no bucket yet,
@@ -886,8 +886,9 @@ export function materialsCapabilities(): MaterialsCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and add learning materials on `teacher/materials` (`GET/POST /learning-materials`
- * require `resource.academics.read` / `resource.academics.write`, held by school admins and holders of the Academics area).
+ * Whether the signed-in person may read and manage learning materials on `teacher/materials` (`GET /learning-materials` needs
+ * `resource.academics.read`; create, edit, publish, unpublish and archive need `resource.academics.write`; both are held by
+ * school admins and holders of the Academics area).
  */
 export function canManageMaterials(adminAreas: readonly string[], role?: string): boolean {
   return !onApi() || role === "school_admin" || adminAreas.includes("academics");
