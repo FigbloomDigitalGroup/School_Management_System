@@ -161,10 +161,10 @@ test.describe("Term dates", () => {
 
   test("QA12-TERMS FIG-1432: a new term that starts while the current term is still running is refused, in words, and the current term stays", async ({ page }) => {
     await openTermForm(page);
-    await fillTerm(page, { term: 1, year: 2027, starts: "2026-10-01", ends: "2027-02-01" }); // Term 3, 2026 runs to 27 November
+    await fillTerm(page, { term: 1, year: 2027, starts: "2026-10-01", ends: "2027-02-01" }); // Term 3, 2026 runs to 4 January 2027 (DEMO_TERM_3)
     await page.waitForTimeout(2500);
     const made = (await db.from("terms").select("id").eq("tenant_id", tenantId).eq("year", 2027).eq("index", 1)).data ?? [];
-    table.push(["Term dates", "start Term 1, 2027 on 1 October (Term 3 runs to 27 November)", "refused; Term 3 stays current", made.length ? "saved; Term 3 ended early" : "not saved"]);
+    table.push(["Term dates", "start Term 1, 2027 on 1 October (Term 3 runs to 4 January)", "refused; Term 3 stays current", made.length ? "saved; Term 3 ended early" : "not saved"]);
     expect(made, "the overlapping term was not saved").toHaveLength(0);
     await expect(page.getByText(/overlaps or runs out of order with Term 3, 2026/)).toBeVisible();
     expect((await currentTerms()).map((t) => t.id), "Term 3 is still the current term").toEqual([term3]);
