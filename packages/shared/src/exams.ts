@@ -1,5 +1,5 @@
 import {
-  apiCountPaperMarks, apiDeleteExam, apiFetchExamPapers, apiFetchExamSummaries, apiPaperAction, apiRenameExam, apiSetUpExam, apiTopUpExam,
+  apiArchiveExam, apiCountPaperMarks, apiFetchExamPapers, apiFetchExamSummaries, apiPaperAction, apiRenameExam, apiSetUpExam, apiTopUpExam,
   type ExamSetPaper, type PaperActionResult, type SetUpResult,
 } from "./api/gradesApi";
 import { onApi } from "./backend";
@@ -96,16 +96,24 @@ export async function createExam(tenantId: string, termId: string, name: string,
 /** Only a school admin may change an exam; for anyone else row-level security filters it to "0 rows", not an error. */
 const ADMIN_ONLY = "Only the school admin can change exams.";
 
-export async function renameExam(examId: string, name: string): Promise<void> {
-  if (onApi()) return apiRenameExam();
+/**
+ * Renames an exam. On the API the exam is one paper for each class and subject and the title is changed paper by paper: the answer says
+ * how many went through (some may have failed; calling it again finishes the rest). Supabase renames the one row.
+ */
+export async function renameExam(examId: string, name: string): Promise<PaperActionResult | void> {
+  if (onApi()) return apiRenameExam(examId, name);
   const { data, error } = await supabase().from("exams").update({ name }).eq("id", examId).select("id");
   if (error) throw new Error(error.code === "23505" ? `This term already has an exam called "${name}".` : error.message);
   if (!data?.length) throw new Error(ADMIN_ONLY);
 }
 
-/** Refused by the database once any mark has been entered for the exam. */
-export async function deleteExam(examId: string): Promise<void> {
-  if (onApi()) return apiDeleteExam();
+/**
+ * Supabase deletes the exam, which the database refuses once any mark has been entered. On the API nothing is deleted: every paper of
+ * the exam is archived (owner decision N10). Marks and published report cards are kept, the exam leaves the lists and families'
+ * results, and it takes no more marks. The answer says how many papers were archived (calling it again finishes any that failed).
+ */
+export async function deleteExam(examId: string): Promise<PaperActionResult | void> {
+  if (onApi()) return apiArchiveExam(examId);
   const { data, error } = await supabase().from("exams").delete().eq("id", examId).select("id");
   if (error) throw new Error(error.message);
   if (!data?.length) throw new Error(ADMIN_ONLY);

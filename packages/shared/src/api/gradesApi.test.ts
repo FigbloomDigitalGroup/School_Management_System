@@ -96,10 +96,21 @@ describe("an exam is a title in a term", () => {
   it("summarises each exam: its total, how many papers it has and how many are out", async () => {
     boot({
       [`GET ${P}/assessments`]: list("assessments", [
-        paper({ id: "a", status: "published" }), paper({ id: "b", subject_id: S2, status: "closed" }), paper({ id: "c", class_id: C2 }),
+        paper({ id: "a", status: "published", marks_entered: 12 }), paper({ id: "b", subject_id: S2, status: "closed", marks_entered: 5 }), paper({ id: "c", class_id: C2 }),
       ]),
     });
-    expect(await fetchExamSummaries(TERM)).toEqual([{ id: examIdOf(TERM, "Mock 1"), name: "Mock 1", outOf: 50, marksEntered: 0, resultsOut: 2, papers: 3 }]);
+    expect(await fetchExamSummaries(TERM)).toEqual([{ id: examIdOf(TERM, "Mock 1"), name: "Mock 1", outOf: 50, marksEntered: 17, resultsOut: 2, papers: 3 }]);
+  });
+
+  it("counts marks per exam, adding up the papers of each exam and no other kind of assessment", async () => {
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", [
+        paper({ id: "a", marks_entered: 30 }), paper({ id: "b", class_id: C2, marks_entered: 28 }), paper({ id: "c", title: "Opener", marks_entered: 3 }),
+        paper({ id: "h", kind: "homework", marks_entered: 99 }),
+      ]),
+    });
+    const out = await fetchExamSummaries(TERM);
+    expect(out.map((e) => [e.name, e.marksEntered])).toEqual([["Mock 1", 58], ["Opener", 3]]);
   });
 
   it("follows the API's pages to the end", async () => {
@@ -183,17 +194,157 @@ describe("making an exam", () => {
     expect(peak).toBeGreaterThan(1);
   });
 
-  it("does not offer rename or delete", async () => {
+  it("does not offer a real delete: an exam id that is not a term and title is refused before any call", async () => {
     boot({});
-    for (const fn of [() => renameExam("x", "y"), () => deleteExam("x")]) {
-      await expect(fn()).rejects.toSatisfy(isNotOnApiError);
-    }
+    await expect(deleteExam("x")).rejects.toThrow(/not one of this school's exams/);
+    await expect(renameExam("x", "y")).rejects.toThrow(/not one of this school's exams/);
+    expect(api.calls).toHaveLength(0);
   });
 
   it("checks the total", () => {
     expect(validateExamOutOf("100")).toEqual({ ok: true, outOf: 100 });
     expect(validateExamOutOf(" 37.5 ")).toEqual({ ok: true, outOf: 37.5 });
     for (const bad of ["", "0", "-5", "abc", "10001", "1.234", "1e3"]) expect(validateExamOutOf(bad).ok).toBe(false);
+  });
+});
+
+describe("renaming and archiving an exam (W1.5)", () => {
+  const MOCK = examIdOf(TERM, "Mock 1");
+  const PATCH = (id: string) => `PATCH ${P}/assessments/${id}`;
+  const ARCHIVE = (id: string) => `POST ${P}/assessments/${id}/archive`;
+  /** Three Mock 1 papers (two classes, two subjects), an Opener paper and a homework item that is also called Mock 1. */
+  const rows = [
+    paper({ id: "a" }), paper({ id: "b", subject_id: S2 }), paper({ id: "c", class_id: C2 }),
+    paper({ id: "o", title: "Opener" }), paper({ id: "h", kind: "homework", subject_id: S2, class_id: C2 }),
+  ];
+  const ok = (id: string, title = "Mock 2") => ({ body: { assessment: paper({ id, title }) } });
+
+  it("renames every paper of the exam, one call each, and no other exam or kind", async () => {
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", rows),
+      [PATCH("a")]: ok("a"), [PATCH("b")]: ok("b"), [PATCH("c")]: ok("c"),
+    });
+    expect(await renameExam(MOCK, "  Mock   2 ")).toEqual({ done: 3, failed: 0, firstError: null });
+    expect(api.calls.filter((c) => c.method === "PATCH").map((c) => [c.path.split("/").pop(), c.body])).toEqual(
+      expect.arrayContaining([["a", { title: "Mock 2" }], ["b", { title: "Mock 2" }], ["c", { title: "Mock 2" }]]),
+    );
+    expect(api.calls.filter((c) => c.method === "PATCH")).toHaveLength(3);
+    expect(api.callsTo(`GET ${P}/assessments`)[0]!.query.get("termId")).toBe(TERM);
+  });
+
+  it("sends only a few renames at a time", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const many = Array.from({ length: 12 }, (_, i) => paper({ id: `p${i}`, subject_id: `5000000${i % 10}-5151-4515-8515-515151515151`, class_id: i < 10 ? C1 : C2 }));
+    const slow = async () => {
+      inFlight += 1; peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight -= 1;
+      return ok("x");
+    };
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", many),
+      ...Object.fromEntries(many.map((m) => [PATCH(m.id as string), slow])),
+    });
+    expect((await renameExam(MOCK, "Mock 2"))).toEqual({ done: 12, failed: 0, firstError: null });
+    expect(peak).toBeLessThanOrEqual(4);
+    expect(peak).toBeGreaterThan(1);
+  });
+
+  it("says how many papers were renamed when some are refused, and a second try finishes only the rest", async () => {
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", rows),
+      [PATCH("a")]: ok("a"), [PATCH("b")]: refused("conflict", 409, "Archived exams cannot be changed"), [PATCH("c")]: ok("c"),
+    });
+    expect(await renameExam(MOCK, "Mock 2")).toEqual({ done: 2, failed: 1, firstError: "Archived exams cannot be changed" });
+
+    // The next read shows two papers already called Mock 2 and one still called Mock 1: only that one is sent, and the two halves join.
+    api.on(`GET ${P}/assessments`, list("assessments", [paper({ id: "a", title: "Mock 2" }), paper({ id: "b", subject_id: S2 }), paper({ id: "c", class_id: C2, title: "Mock 2" })]));
+    api.on(PATCH("b"), ok("b"));
+    const patches = api.calls.length;
+    expect(await renameExam(MOCK, "Mock 2")).toEqual({ done: 1, failed: 0, firstError: null });
+    expect(api.calls.slice(patches).filter((c) => c.method === "PATCH").map((c) => c.path)).toEqual([`${P}/assessments/b`]);
+  });
+
+  it("throws the API's sentence when no paper could be renamed", async () => {
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", rows),
+      [PATCH("a")]: refused("forbidden", 403, "Forbidden"), [PATCH("b")]: refused("forbidden", 403, "Forbidden"), [PATCH("c")]: refused("forbidden", 403, "Forbidden"),
+    });
+    await expect(renameExam(MOCK, "Mock 2")).rejects.toThrow(/./);
+  });
+
+  it("refuses a name another exam of the term already has for the same class and subject, before any change", async () => {
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", [...rows, paper({ id: "x", title: "mock 2" })]),
+    });
+    await expect(renameExam(MOCK, "Mock 2")).rejects.toThrow(/already has an exam called "Mock 2"/);
+    expect(api.calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
+  });
+
+  it("does not resend papers that already carry the new title, and renames a change of case", async () => {
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", [paper({ id: "a", title: "mock 1" })]),
+      [PATCH("a")]: ok("a", "Mock 1"),
+    });
+    expect(await renameExam(examIdOf(TERM, "Mock 1"), "Mock 1")).toEqual({ done: 1, failed: 0, firstError: null });
+    expect(api.callsTo(PATCH("a"))[0]!.body).toEqual({ title: "Mock 1" });
+    api.on(`GET ${P}/assessments`, list("assessments", [paper({ id: "a", title: "Mock 1" })]));
+    const before = api.calls.length;
+    expect(await renameExam(examIdOf(TERM, "Mock 1"), "Mock 1")).toEqual({ done: 1, failed: 0, firstError: null });
+    expect(api.calls.slice(before).filter((c) => c.method === "PATCH")).toHaveLength(0);
+  });
+
+  it("says so when the exam has no active paper any more (archived or renamed elsewhere)", async () => {
+    boot({ [`GET ${P}/assessments`]: list("assessments", [paper({ id: "o", title: "Opener" })]) });
+    await expect(renameExam(MOCK, "Mock 2")).rejects.toThrow(/no longer an exam of this term/);
+  });
+
+  it("archives every paper of the exam with one call each, and leaves other exams and kinds alone", async () => {
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", rows),
+      [ARCHIVE("a")]: ok("a"), [ARCHIVE("b")]: ok("b"), [ARCHIVE("c")]: ok("c"),
+    });
+    expect(await deleteExam(MOCK)).toEqual({ done: 3, failed: 0, firstError: null });
+    const posts = api.calls.filter((c) => c.method === "POST");
+    expect(posts.map((c) => c.path).sort()).toEqual([`${P}/assessments/a/archive`, `${P}/assessments/b/archive`, `${P}/assessments/c/archive`]);
+    for (const c of posts) expect(c.headers["idempotency-key"]).toMatch(/^[A-Za-z0-9._-]{8,128}$/);
+    expect(api.calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("says how many papers were archived when some fail, and a second try archives only what is left", async () => {
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", rows),
+      [ARCHIVE("a")]: ok("a"), [ARCHIVE("b")]: refused("conflict", 409, "Only exam assessments can be archived here"), [ARCHIVE("c")]: ok("c"),
+    });
+    expect(await deleteExam(MOCK)).toEqual({ done: 2, failed: 1, firstError: "Only exam assessments can be archived here" });
+
+    // Archived papers are no longer listed, so the next try sends only the paper that is left.
+    api.on(`GET ${P}/assessments`, list("assessments", [paper({ id: "b", subject_id: S2 })]));
+    api.on(ARCHIVE("b"), ok("b"));
+    const before = api.calls.length;
+    expect(await deleteExam(MOCK)).toEqual({ done: 1, failed: 0, firstError: null });
+    expect(api.calls.slice(before).filter((c) => c.method === "POST").map((c) => c.path)).toEqual([`${P}/assessments/b/archive`]);
+  });
+
+  it("throws the API's sentence when no paper could be archived", async () => {
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", [paper({ id: "a" })]),
+      [ARCHIVE("a")]: refused("forbidden", 403, "Forbidden"),
+    });
+    await expect(deleteExam(MOCK)).rejects.toThrow(/./);
+  });
+
+  it("sends nothing when the exam has no active paper (already archived)", async () => {
+    boot({ [`GET ${P}/assessments`]: list("assessments", [paper({ id: "o", title: "Opener" })]) });
+    expect(await deleteExam(MOCK)).toEqual({ done: 0, failed: 0, firstError: null });
+    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
+  it("an archived exam is not in the lists the API sends, so the gradebook list and the summaries drop it", async () => {
+    boot({ [`GET ${P}/assessments`]: list("assessments", [paper({ id: "o", title: "Opener" })]) });
+    expect((await fetchExamsForTerm(TERM)).map((e) => e.name)).toEqual(["Opener"]);
+    expect((await fetchExamSummaries(TERM)).map((e) => e.name)).toEqual(["Opener"]);
   });
 });
 
@@ -247,7 +398,7 @@ describe("the Gradebook", () => {
 
   it("says there is no paper when the office has not set one up for that class and subject", async () => {
     boot({ [`GET ${P}/assessments`]: list("assessments", [paper({ subject_id: S2 })]) });
-    await expect(fetchMarksForExamSubject(examIdOf(TERM, "Mock 1"), S1, [L1], C1)).rejects.toThrow(/no "Mock 1" paper for this class and subject yet/);
+    await expect(fetchMarksForExamSubject(examIdOf(TERM, "Mock 1"), S1, [L1], C1)).rejects.toThrow(/no "Mock 1" paper for this class and subject yet, or the exam was archived/);
   });
 
   it("needs the class on the API", async () => {

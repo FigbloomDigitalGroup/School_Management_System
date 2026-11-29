@@ -3,8 +3,9 @@ import type { Exam, Subject } from "../types";
 import { apiClient } from "./client";
 import { isApiError, userMessage } from "./errors";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
-import { settlePool } from "./pool";
+import { settlePool, type Settled } from "./pool";
 import type { components } from "./schema";
+import { newIdempotencyKey } from "../queue";
 import { permissionCodes } from "./sessionApi";
 import { listAcademicTerms, listApiSubjects, listClasses, subjectFromApi } from "./setupApi";
 
@@ -21,6 +22,12 @@ import { listAcademicTerms, listApiSubjects, listClasses, subjectFromApi } from 
  *    change). So "Withdraw results" does not exist, and a teacher who only has their classes can save marks but not publish.
  *  - A mark is a number; there is no "absent" mark. An absent learner simply has no mark.
  *  - There is no bulk write: marks are sent a few at a time, and a failure says how many were saved.
+ *  - Renaming and archiving an exam (W1.5, migration 129) each work on one assessment, so an exam (a title in a term) is changed with
+ *    one call per paper, a few at a time. Both are idempotent in effect, so a run that stopped part way is finished by running it
+ *    again: the answer says how many papers went through. There is no DELETE: archiving keeps the papers and their marks, takes the
+ *    exam off every active list and off families' results, and refuses further mark changes; report cards already published keep
+ *    their snapshot. Only assessments of kind "exam" are touched. There is no restore.
+ *  - An assessment carries its number of stored marks (`marks_entered`), so an exam's mark count is the sum over its papers.
  */
 
 type ApiAssessment = components["schemas"]["Assessment"];
@@ -107,7 +114,7 @@ export async function apiFetchExamsForTerm(termId: string, tenantId?: string): P
   return groupExams(await listAssessments(tid, { termId })).map((g) => examFromGroup(tid, g));
 }
 
-/** An exam as the Exams page lists it. `marksEntered` is 0: the API has no mark count (the page hides it). */
+/** An exam as the Exams page lists it. `marksEntered` is the stored marks of all its papers added up (Supabase counts the exam's mark rows). */
 export interface ApiExamSummary {
   id: string;
   name: string;
@@ -124,7 +131,7 @@ export async function apiFetchExamSummaries(termId: string, tenantId?: string): 
     id: examIdOf(g.termId, g.name),
     name: g.name,
     outOf: numberOf(g.papers[0]!.max_score),
-    marksEntered: 0,
+    marksEntered: g.papers.reduce((sum, p) => sum + p.marks_entered, 0),
     resultsOut: g.papers.filter((p) => p.status !== "draft").length,
     papers: g.papers.length,
   }));
@@ -195,12 +202,68 @@ export function apiTopUpExam(examId: string, outOf: number, tenantId?: string): 
   return apiSetUpExam(termId, title, outOf, tenantId);
 }
 
-export function apiRenameExam(): never {
-  throw new NotOnApiError("Renaming an exam");
+// ---------------------------------------------------------------- renaming and archiving an exam
+
+const paperKey = (a: ApiAssessment) => `${a.class_id}|${a.subject_id}`;
+
+/** The papers of one exam (the active ones: the API does not list archived papers), and every exam paper of its term. */
+async function activePapersOf(tid: string, examId: string): Promise<{ papers: ApiAssessment[]; termPapers: ApiAssessment[]; title: string }> {
+  const { termId, title } = parseExamId(examId);
+  const termPapers = examPapersOf(await listAssessments(tid, { termId }));
+  return { papers: termPapers.filter((a) => sameTitle(a.title, title)), termPapers, title };
 }
 
-export function apiDeleteExam(): never {
-  throw new NotOnApiError("Deleting an exam");
+/**
+ * What a change to an exam's papers came to. Nothing done at all is thrown as the API's sentence. Some done and some not comes back,
+ * so the screen can say how many went through (running the same change again finishes the rest).
+ */
+function changeResult(total: number, settled: Settled<void>[]): PaperActionResult {
+  const failed = settled.filter((s): s is { ok: false; error: unknown } => !s.ok);
+  const firstError = failed[0] ? userMessage(failed[0].error) : null;
+  if (failed.length > 0 && failed.length === total) throw new Error(firstError ?? "The change was refused.");
+  return { done: total - failed.length, failed: failed.length, firstError };
+}
+
+/**
+ * Renames an exam: every one of its papers gets the new title (`PATCH .../assessments/{id}`, Academics write), a few at a time.
+ * Refused before any call when another exam of the term already has the name for one of the same classes and subjects. Another exam
+ * of that name with different classes and subjects is the rest of a rename that stopped part way, and the two halves join. Papers that
+ * already carry the exact new title are not sent again, so pressing Rename again after a partial failure sends only what is left.
+ */
+export async function apiRenameExam(examId: string, name: string, tenantId?: string): Promise<PaperActionResult> {
+  const tid = tenantIdOrThrow(tenantId);
+  const next = name.trim().replace(/\s+/g, " ");
+  if (!next) throw new Error("Give the exam a name, e.g. Mock 1 or End of Term 3.");
+  const { papers, termPapers, title } = await activePapersOf(tid, examId);
+  if (papers.length === 0) throw new Error(`"${title}" is no longer an exam of this term (it may have been archived). Reload the page.`);
+  const mine = new Set(papers.map(paperKey));
+  if (termPapers.some((a) => sameTitle(a.title, next) && !sameTitle(a.title, title) && mine.has(paperKey(a)))) {
+    throw new Error(`This term already has an exam called "${next}".`);
+  }
+  const todo = papers.filter((p) => p.title !== next);
+  const settled = await settlePool(todo, MARK_WRITE_CONCURRENCY, async (p) => {
+    await apiClient().patch("/v1/tenants/{tenantId}/assessments/{assessmentId}", {
+      path: { tenantId: tid, assessmentId: p.id }, body: { title: next }, tenantId: tid,
+    });
+  });
+  const res = changeResult(todo.length, settled);
+  return { ...res, done: res.done + (papers.length - todo.length) };
+}
+
+/**
+ * Archives an exam (the API build's "Delete", owner decision N10): every one of its papers is archived (`POST .../assessments/{id}/archive`,
+ * Academics write, idempotent), a few at a time. Marks and published report cards are kept; the exam leaves every active list and
+ * families' results, and takes no more marks. An exam with no active paper is already archived: nothing is sent.
+ */
+export async function apiArchiveExam(examId: string, tenantId?: string): Promise<PaperActionResult> {
+  const tid = tenantIdOrThrow(tenantId);
+  const { papers } = await activePapersOf(tid, examId);
+  const settled = await settlePool(papers, MARK_WRITE_CONCURRENCY, async (p) => {
+    await apiClient().post("/v1/tenants/{tenantId}/assessments/{assessmentId}/archive", {
+      path: { tenantId: tid, assessmentId: p.id }, tenantId: tid, idempotencyKey: newIdempotencyKey(),
+    });
+  });
+  return changeResult(papers.length, settled);
 }
 
 // ---------------------------------------------------------------- the Exams page: papers, publish, close
@@ -306,7 +369,7 @@ async function paperFor(tenantId: string, examId: string, classId: string, subje
   const { termId, title } = parseExamId(examId);
   const rows = await listAssessments(tenantId, { classId, termId });
   const paper = examPapersOf(rows).find((a) => a.subject_id === subjectId && sameTitle(a.title, title));
-  if (!paper) throw new Error(`There is no "${title}" paper for this class and subject yet. The school office adds it in Exams ("Add new class subjects").`);
+  if (!paper) throw new Error(`There is no "${title}" paper for this class and subject yet, or the exam was archived. The school office adds papers in Exams ("Add new class subjects").`);
   return paper;
 }
 
