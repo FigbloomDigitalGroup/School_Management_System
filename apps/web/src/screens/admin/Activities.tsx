@@ -475,29 +475,36 @@ function MembersEditor({ activity, admin }: { activity: ActivityRow; admin: bool
       ) : !members?.length ? (
         <p className="text-[12.5px] text-ink-muted">No members yet.</p>
       ) : (
-        <ul className="max-h-[260px] divide-y divide-line-soft overflow-y-auto rounded-lg border border-line-soft">
-          {members.map((m) => (
-            <li key={m.studentId} className="flex items-center gap-3 px-3 py-2">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-semibold">{m.name}</span>
-                <span className="block text-[11.5px] text-ink-faint">{m.className}</span>
-              </span>
-              {caps.editMemberRole ? (
-                <input
-                  aria-label={`${m.name}'s role`}
-                  defaultValue={m.role ?? ""}
-                  placeholder="Role, e.g. Captain"
-                  maxLength={60}
-                  onBlur={(e) => void changeRole(m.studentId, e.target.value, m.role)}
-                  className="w-[150px] rounded-md border border-[#D3DAD5] px-2 py-1 text-[12.5px]"
-                />
-              ) : m.role ? (
-                <Badge tone="muted">{m.role}</Badge>
-              ) : null}
-              {caps.removeMember && <Button onClick={() => void remove(m)}>Remove</Button>}
-            </li>
-          ))}
-        </ul>
+        <>
+          {members.some((m) => m.nameHidden) && (
+            <p className="mb-2 text-[11.5px] text-ink-faint">
+              Learners' names need the People area as well as the Activities area. Without it members look alike, so their roles cannot be changed and they cannot be taken out from here.
+            </p>
+          )}
+          <ul className="max-h-[260px] divide-y divide-line-soft overflow-y-auto rounded-lg border border-line-soft">
+            {members.map((m) => (
+              <li key={m.studentId} className="flex items-center gap-3 px-3 py-2">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-semibold">{m.name}</span>
+                  <span className="block text-[11.5px] text-ink-faint">{m.className}</span>
+                </span>
+                {caps.editMemberRole && !m.nameHidden ? (
+                  <input
+                    aria-label={`${m.name}'s role`}
+                    defaultValue={m.role ?? ""}
+                    placeholder="Role, e.g. Captain"
+                    maxLength={60}
+                    onBlur={(e) => void changeRole(m.studentId, e.target.value, m.role)}
+                    className="w-[150px] rounded-md border border-[#D3DAD5] px-2 py-1 text-[12.5px]"
+                  />
+                ) : m.role ? (
+                  <Badge tone="muted">{m.role}</Badge>
+                ) : null}
+                {caps.removeMember && !m.nameHidden && <Button onClick={() => void remove(m)}>Remove</Button>}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );

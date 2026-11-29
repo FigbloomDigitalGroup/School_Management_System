@@ -102,6 +102,8 @@ export interface MemberRow {
   className: string;
   role: string | null;
   joinedOn: string;
+  /** True when the person may not read learners, so `name` is a stand-in and the row cannot be told apart from the others. */
+  nameHidden?: boolean;
 }
 
 export interface ParticipantRow {

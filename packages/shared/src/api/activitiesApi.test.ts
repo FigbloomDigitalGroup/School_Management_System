@@ -209,7 +209,7 @@ describe("reading activities", () => {
       [`GET ${P}/academic-years`]: refused("forbidden", 403),
     });
     expect(await fetchActivityMembers(A1)).toEqual([
-      { studentId: L1, name: HIDDEN_MEMBER_NAME, className: "", role: "Goalkeeper", joinedOn: "2026-11-21" },
+      { studentId: L1, name: HIDDEN_MEMBER_NAME, className: "", role: "Goalkeeper", joinedOn: "2026-11-21", nameHidden: true },
     ]);
     expect(api.callsTo(`GET ${P}/learners/${L1}`)).toHaveLength(0);
   });

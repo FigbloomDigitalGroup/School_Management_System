@@ -199,6 +199,7 @@ export async function apiFetchActivityMembers(activityId: string): Promise<Membe
       className: classes.get(m.learner_id) ?? "",
       role: m.role ?? null,
       joinedOn: m.joined_on,
+      ...(names.has(m.learner_id) ? {} : { nameHidden: true }),
     }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.studentId.localeCompare(b.studentId));
 }
