@@ -10,7 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import {
-  DEMO_TENANTS, DEMO_SUBJECTS, DEMO_CLASSES, DEMO_FEE_ITEMS, DEMO_TIMETABLE,
+  DEMO_TENANTS, DEMO_TERM_3, DEMO_SUBJECTS, DEMO_CLASSES, DEMO_FEE_ITEMS, DEMO_TIMETABLE,
   FIRST_NAMES, LAST_NAMES, DEMO_LOGINS,
 } from "../packages/shared/src/demo";
 import { itemsForStudent, totalCents } from "../packages/shared/src/fees";
@@ -80,7 +80,7 @@ async function main() {
   // ---------------------------------------------------------------- Alliance in full
   const { data: term } = await db.from("terms").insert({
     tenant_id: alliance.id, name: "Term 3, 2026", year: 2026, index: 3,
-    starts_on: "2026-08-31", ends_on: "2026-11-27", is_current: true,
+    ...DEMO_TERM_3, is_current: true,
   }).select("id").single();
 
   await db.from("terms").insert({

@@ -20,7 +20,7 @@
 
 import { randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { DEMO_TENANTS, FIRST_NAMES, LAST_NAMES } from "../packages/shared/src/demo";
+import { DEMO_TENANTS, DEMO_TERM_3, FIRST_NAMES, LAST_NAMES } from "../packages/shared/src/demo";
 import { loginIdEmail } from "../packages/shared/src/auth";
 import { CBC_RUBRIC_4, CBC_RUBRIC_8 } from "../packages/shared/src/gradingSchemes";
 
@@ -618,7 +618,7 @@ async function main() {
   });
   const term = ok(await db.from("terms").insert({
     tenant_id: tenantId, name: "Term 3, 2026", year: 2026, index: 3,
-    starts_on: "2026-08-31", ends_on: "2026-11-27", is_current: true,
+    ...DEMO_TERM_3, is_current: true,
   }).select("id").single(), "term");
 
   // ---------------------------------------------------------------- learning areas -> subjects

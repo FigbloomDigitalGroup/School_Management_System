@@ -6,6 +6,17 @@ import type { Tenant } from "./types";
  * realistic string lengths — "Moi Girls Eldoret" breaks layouts that "Acme" does not.
  */
 
+/**
+ * Term 3, 2026: the current term of the seeded schools (seed.ts, seed-cbe.ts). It has to cover today. A register may not be dated
+ * outside its term (FIG-1400), so once today is past `ends_on` the seeded schools can take no attendance, and the register e2e flows
+ * and the attendance RLS checks fail on the date alone (this is what broke every PR on 28 November 2026, when the term ended on the 27th).
+ *
+ * It runs to 4 January 2027 on purpose: the setup e2e starts Term 1, 2027 on 5 January, and terms may not overlap, so this cannot go
+ * any later. When today passes this date, move the whole demo calendar on a year (these dates, the terms in the seeds and the 2027
+ * terms in e2e/setup.spec.ts together).
+ */
+export const DEMO_TERM_3 = { starts_on: "2026-08-31", ends_on: "2027-01-04" } as const;
+
 export const DEMO_TENANTS: Omit<Tenant, "id" | "created_at">[] = [
   { name: "Alliance High School", slug: "alliance", county: "Kiambu", country: "KE", level: "secondary", institution_type: "k12", delivery_mode: "in_person", role_labels: {}, higher_ed_subtype: null, organization_id: null, moe_registration: "32/1/0084", plan: "institution", status: "active", accent: "#7A1F2B", logo_url: null, licensed_seats: 2000, payment_paybill: null, payment_till: null, payment_bank_details: null, payment_notes: null, price_cents_override: null, trial_ends_at: null, renews_on: null },
   { name: "Kenya High School", slug: "kenya-high", county: "Nairobi", country: "KE", level: "secondary", institution_type: "k12", delivery_mode: "in_person", role_labels: {}, higher_ed_subtype: null, organization_id: null, moe_registration: "01/2/0011", plan: "institution", status: "active", accent: "#123C63", logo_url: null, licensed_seats: 1700, payment_paybill: null, payment_till: null, payment_bank_details: null, payment_notes: null, price_cents_override: null, trial_ends_at: null, renews_on: null },
