@@ -7,7 +7,7 @@ Pages: `admin/inventory` (`AdminInventory`), `admin/inventory/stock/:section` (t
 ## What works on the API build
 
 - **Admin & Inventory-area holders (`admin/inventory`):** view active register items with out/available counts, add stock or tracked-asset items, issue items to learners, user-linked staff, or a whole class, view open and overdue issues, record returns (`returned`, `damaged`, or `lost`), write off items with nothing out, and export CSV.
-- **Edit an item, put a written-off one back, and keep a cost, a purchase date and notes (W1.6; every line below was checked on a real API).** The
+- **Edit an item, put a written-off one back, and keep a cost, a purchase date and notes (W1.6; every line below was checked on a real API, except the organisation administrator, which is read from the permission code).** The
   register has an **Edit** button on every row, and the item's window has **Put back on the register** for a written-off item.
   - *What an edit changes* (`PATCH /inventory/items/{itemId}`): name, category, tag, condition, where it is kept, **bought on**, **cost** and **notes**,
     and, for a stock line, its **unit**, its **used up** flag and its **reorder level**. The web reads the item first and sends **only the fields
