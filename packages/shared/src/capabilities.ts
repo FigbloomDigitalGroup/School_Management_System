@@ -556,17 +556,17 @@ export function parentCapabilities(): ParentCapabilities {
 
 /** Sports and co-curricular activities (admin/activities and teacher/activities). */
 export interface ActivitiesCapabilities {
-  /** Edit, close or reopen an activity (no PATCH /activities/{activityId} endpoint). */
+  /** Edit, close or reopen an activity (PATCH /activities/{activityId}, W1.4). */
   editActivity: boolean;
-  /** Delete an activity (no DELETE /activities/{activityId} endpoint). */
+  /** Delete an activity. On the API this archives it (DELETE /activities/{activityId}, owner decision N10): the control says Archive. */
   deleteActivity: boolean;
-  /** List existing patrons or remove a patron (API only has POST /activities/{activityId}/patrons). */
+  /** List an activity's patrons and take one away (GET and DELETE /activities/{activityId}/patrons, W1.4). */
   listPatrons: boolean;
-  /** Change a member's role after they are added (no PATCH /activities/{activityId}/members/{learnerId}, B11). */
+  /** Change a member's role after they are added (PATCH /activities/{activityId}/members/{learnerId}, W1.4). */
   editMemberRole: boolean;
-  /** Remove a member from an activity (no DELETE /activities/{activityId}/members/{learnerId}, B11). */
+  /** Remove a member from an activity (DELETE /activities/{activityId}/members/{learnerId}, W1.4). */
   removeMember: boolean;
-  /** Fixtures, competitions, trips, performances, participants, results and telling families (no /activity-events endpoints). */
+  /** Fixtures, competitions, trips, performances, participants, results and telling families (no /activity-events endpoints yet: slice W2.22). */
   events: boolean;
 }
 
@@ -575,7 +575,7 @@ const ACTIVITIES_ON_SUPABASE: ActivitiesCapabilities = {
 };
 
 const ACTIVITIES_ON_API: ActivitiesCapabilities = {
-  editActivity: false, deleteActivity: false, listPatrons: false, editMemberRole: false, removeMember: false, events: false,
+  editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: false,
 };
 
 export function activitiesCapabilities(): ActivitiesCapabilities {
@@ -854,15 +854,26 @@ export function canManageExamPapers(adminAreas: readonly string[], role?: string
   return !onApi() || role === "school_admin" || adminAreas.includes("academics");
 }
 
-/** Learning materials (admin/materials, later teacher/materials). */
+/** Learning materials (admin/materials and teacher/materials). */
 export interface MaterialsCapabilities {
-  /** Uploading files to object storage or attaching external links (API stores title/description metadata only). */
+  /**
+   * Uploading files to object storage or attaching external links. Off on the API build: the API stores no file bytes (no bucket yet,
+   * roadmap F3). Migration 127 did add an optional HTTPS `url` column, but the web has no link field for it yet (a possible
+   * follow-up that would split a `links` flag from this one).
+   */
   filesAndLinks: boolean;
-  /** Draft / publish / unpublish workflow (POST /learning-materials creates live entries immediately). */
+  /**
+   * Draft / publish / unpublish workflow. On the API build a new material is a draft (migration 127) and families read only
+   * published rows, so the screens offer Save draft, Save and publish, and Publish / Unpublish
+   * (`POST /learning-materials/{id}/publish` and `/unpublish`).
+   */
   draftWorkflow: boolean;
-  /** Editing a material after creation (no PATCH /learning-materials/{id} endpoint). */
+  /** Editing a material's title, description, class and subject after creation (`PATCH /learning-materials/{id}`). */
   editMaterial: boolean;
-  /** Deleting a material (no DELETE /learning-materials/{id} endpoint). */
+  /**
+   * Removing a material. On the API build the control is "Archive" (`POST /learning-materials/{id}/archive`, owner decision N10):
+   * the record is kept, leaves every list, and there is no restore.
+   */
   deleteMaterial: boolean;
 }
 
@@ -871,7 +882,7 @@ const MATERIALS_ON_SUPABASE: MaterialsCapabilities = {
 };
 
 const MATERIALS_ON_API: MaterialsCapabilities = {
-  filesAndLinks: false, draftWorkflow: false, editMaterial: false, deleteMaterial: false,
+  filesAndLinks: false, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
 };
 
 export function materialsCapabilities(): MaterialsCapabilities {
@@ -879,8 +890,9 @@ export function materialsCapabilities(): MaterialsCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and add learning materials on `teacher/materials` (`GET/POST /learning-materials`
- * require `resource.academics.read` / `resource.academics.write`, held by school admins and holders of the Academics area).
+ * Whether the signed-in person may read and manage learning materials on `teacher/materials` (`GET /learning-materials` needs
+ * `resource.academics.read`; create, edit, publish, unpublish and archive need `resource.academics.write`; both are held by
+ * school admins and holders of the Academics area).
  */
 export function canManageMaterials(adminAreas: readonly string[], role?: string): boolean {
   return !onApi() || role === "school_admin" || adminAreas.includes("academics");

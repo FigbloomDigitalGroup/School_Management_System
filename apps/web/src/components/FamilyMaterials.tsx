@@ -55,7 +55,7 @@ export function FamilyMaterials({ learnerId, first }: { learnerId: string; first
             {items.map((m) => (
               <article key={m.id} className="rounded-lg border border-line bg-white px-4 py-3">
                 <div className="text-[14px] font-semibold">{m.title}</div>
-                <div className="text-[12px] text-ink-faint">Shared {formatShortDate(localIsoDate(new Date(m.createdAt)))}</div>
+                <div className="text-[12px] text-ink-faint">Shared {formatShortDate(localIsoDate(new Date(m.sharedAt)))}</div>
                 {m.description && <p className="mt-2 whitespace-pre-line text-[13px] leading-relaxed">{m.description}</p>}
               </article>
             ))}

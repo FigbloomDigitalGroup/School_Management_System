@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   activitiesCapabilities, ACTIVITY_CATEGORY_LABEL, AWARD_LABEL, EVENT_KIND_LABEL, EVENT_LEVEL_LABEL, EVENT_STATUS_LABEL,
-  isApiError, OUTCOME_LABEL,
+  isApiError, onApi, OUTCOME_LABEL,
   addActivityMembers, createActivity, deleteActivity, deleteActivityEvent, eventResultLabel, eventToForm,
   fetchActiveLearners, fetchActivities, fetchActivityEvents, fetchActivityMembers, fetchEventParticipants, fetchMemberCounts,
   fetchMyPatronActivityIds, fetchTeachers, formatEventWhen, notifyEventFamilies, removeActivityMember, saveActivityEvent,
@@ -42,8 +42,8 @@ export function Activities({ admin = false }: { admin?: boolean }) {
   const [results, setResults] = useState<ActivityEventRow | null>(null);
   const [filter, setFilter] = useState("");
 
-  // A patron sees only the activities they run. Where the new system cannot say who the patrons are, the people who can open this page
-  // at all (school administrators and holders of the Activities area) may change every activity, so every activity is shown.
+  // A teacher's page shows only the activities they are patron of. Where nothing says who the patrons are, every activity is shown to
+  // whoever can open the page at all. On the API build the patron lists are read (see activitiesApi.ts), so the scope holds there too.
   const patronScope = !admin && caps.listPatrons;
 
   const { data, loading, error } = useAsync(async () => {
@@ -306,9 +306,18 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
     }
   }
 
+  // On the API "delete" archives: the activity is kept, but leaves the lists and the family pages, and cannot be brought back here.
+  const archives = onApi();
+  // A member or patron can be added only to an open activity there (the API answers "Activity not found" for a closed one).
+  const closedOnApi = onApi() && !!activity && !activity.active;
+
   async function toggleActive() {
     if (!activity) return;
-    if (activity.active && !(await confirmDialog({ title: `Close ${activity.name}?`, body: "It stays on learners' records but no new events can be added.", confirmLabel: "Close activity" }))) return;
+    const closing = activity.active;
+    const body = archives
+      ? "It stays on learners' records, but no new members or patrons can be added until you reopen it."
+      : "It stays on learners' records but no new events can be added.";
+    if (closing && !(await confirmDialog({ title: `Close ${activity.name}?`, body, confirmLabel: "Close activity" }))) return;
     try {
       await updateActivity(activity.id, { active: !activity.active });
       toast(activity.active ? `${activity.name} closed` : `${activity.name} is running again`);
@@ -319,17 +328,30 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
   }
 
   async function remove() {
-    if (!activity || !(await confirmDialog({ title: `Delete ${activity.name} for good?`, body: "Its members, events and every learner's results from it are deleted too. To keep the record, close it instead.", confirmLabel: "Delete", danger: true }))) return;
+    if (!activity) return;
+    const confirmed = archives
+      ? await confirmDialog({
+        title: `Archive ${activity.name}?`,
+        body: "It leaves the activity lists and the pages families see. Nothing is deleted: its members and patrons stay on record, but it cannot be brought back from here. To pause it instead, close it.",
+        confirmLabel: "Archive",
+        danger: true,
+      })
+      : await confirmDialog({ title: `Delete ${activity.name} for good?`, body: "Its members, events and every learner's results from it are deleted too. To keep the record, close it instead.", confirmLabel: "Delete", danger: true });
+    if (!confirmed) return;
     try {
       await deleteActivity(activity.id);
-      toast(`${activity.name} deleted`);
+      toast(archives ? `${activity.name} archived` : `${activity.name} deleted`);
       onClose();
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not delete it.", "error");
+      toast(err instanceof Error ? err.message : archives ? "Could not archive it." : "Could not delete it.", "error");
     }
   }
 
   const togglePatron = (id: string) => setPatronIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  // Someone who is already a patron but is not in the teacher list (a teacher who has since left, a school administrator) is still
+  // shown, so that they can be taken away.
+  const known = new Set((teachers ?? []).map((t) => t.id));
+  const patronChoices = [...(teachers ?? []), ...(activity?.patrons ?? []).filter((p) => !known.has(p.id))].sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <Modal
@@ -340,7 +362,7 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
       width={720}
       actions={
         <>
-          {activity && admin && caps.deleteActivity && <Button onClick={() => void remove()}>Delete</Button>}
+          {activity && admin && caps.deleteActivity && <Button onClick={() => void remove()}>{archives ? "Archive" : "Delete"}</Button>}
           {activity && admin && caps.editActivity && <Button onClick={() => void toggleActive()}>{activity.active ? "Close activity" : "Reopen"}</Button>}
           <Button onClick={onClose}>{activity ? "Done" : "Cancel"}</Button>
           {canEditDetails && <Button variant="accent" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : activity ? "Save details" : "Add activity"}</Button>}
@@ -355,10 +377,8 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
         <TextField id="act-meets" label="When it meets (optional)" placeholder="e.g. Tuesdays and Thursdays, 4:10 to 5:30 pm, main field" value={meetingSchedule} disabled={saving || !canEditDetails} onChange={(e) => setMeetingSchedule(e.target.value)} />
         <TextArea id="act-description" label="About (optional)" placeholder="e.g. Open to Grades 7 to 9. Training kit provided." value={description} disabled={saving || !canEditDetails} onChange={(e) => setDescription(e.target.value)} />
 
-        {activity && !caps.editActivity && (
-          <p className="text-[11.5px] text-ink-faint">
-            The new system cannot change an activity's details yet, or close or delete it, and does not show its patrons. Members can be added below, but not removed or given a role afterwards.
-          </p>
+        {closedOnApi && admin && (
+          <p className="text-[11.5px] text-ink-faint">This activity is closed. Reopen it to add members or patrons; you can still change its details, change roles, and take members and patrons away.</p>
         )}
 
         {showPatrons && (
@@ -366,13 +386,13 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
             <legend className="mb-1.5 block text-small font-semibold">Patrons</legend>
             {!teachers ? (
               <p className="text-[12px] text-ink-faint">Loading teachers…</p>
-            ) : teachers.length === 0 ? (
+            ) : patronChoices.length === 0 ? (
               <p className="text-[12px] text-ink-faint">Add teachers under Students & staff first.</p>
             ) : (
               <div className="grid max-h-[180px] gap-1 overflow-y-auto rounded-lg border border-line-soft bg-page px-3 py-2" style={{ gridTemplateColumns: "1fr 1fr" }}>
-                {teachers.map((t) => (
+                {patronChoices.map((t) => (
                   <label key={t.id} className="flex items-center gap-2 text-[13px]">
-                    <input type="checkbox" checked={patronIds.includes(t.id)} disabled={saving} onChange={() => togglePatron(t.id)} />
+                    <input type="checkbox" checked={patronIds.includes(t.id)} disabled={saving || (closedOnApi && !savedPatronIds.includes(t.id))} onChange={() => togglePatron(t.id)} />
                     {t.name}
                   </label>
                 ))}
@@ -384,14 +404,16 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
 
         {error && <p className="flex items-start gap-1.5 text-[12px] leading-snug text-warn-ink"><span aria-hidden>✕</span>{error}</p>}
 
-        {activity && <MembersEditor activity={activity} />}
+        {activity && <MembersEditor activity={activity} admin={admin} />}
       </div>
     </Modal>
   );
 }
 
-function MembersEditor({ activity }: { activity: ActivityRow }) {
+function MembersEditor({ activity, admin }: { activity: ActivityRow; admin: boolean }) {
   const caps = activitiesCapabilities();
+  // On the API a member can be added only to an open activity; roles and removals still work on a closed one.
+  const closedOnApi = onApi() && !activity.active;
   const toast = useToast();
   const { tenant } = useTenantSession();
   const [reloadKey, setReloadKey] = useState(0);
@@ -434,9 +456,12 @@ function MembersEditor({ activity }: { activity: ActivityRow }) {
     <section className="border-t border-line-soft pt-3.5">
       <div className="mb-2 flex items-center justify-between gap-3">
         <h3 className="text-small font-semibold">Members{members ? ` · ${members.length}` : ""}</h3>
-        <Button onClick={() => setAdding((a) => !a)}>{adding ? "Close" : "Add members"}</Button>
+        <Button disabled={closedOnApi} onClick={() => setAdding((a) => !a)}>{adding ? "Close" : "Add members"}</Button>
       </div>
-      {adding && (
+      {closedOnApi && !admin && (
+        <p className="mb-2 text-[11.5px] text-ink-faint">This activity is closed: the office can reopen it so that members can be added.</p>
+      )}
+      {adding && !closedOnApi && (
         <LearnerPicker
           exclude={new Set((members ?? []).map((m) => m.studentId))}
           confirmLabel="Add to activity"
@@ -450,29 +475,36 @@ function MembersEditor({ activity }: { activity: ActivityRow }) {
       ) : !members?.length ? (
         <p className="text-[12.5px] text-ink-muted">No members yet.</p>
       ) : (
-        <ul className="max-h-[260px] divide-y divide-line-soft overflow-y-auto rounded-lg border border-line-soft">
-          {members.map((m) => (
-            <li key={m.studentId} className="flex items-center gap-3 px-3 py-2">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-semibold">{m.name}</span>
-                <span className="block text-[11.5px] text-ink-faint">{m.className}</span>
-              </span>
-              {caps.editMemberRole ? (
-                <input
-                  aria-label={`${m.name}'s role`}
-                  defaultValue={m.role ?? ""}
-                  placeholder="Role, e.g. Captain"
-                  maxLength={60}
-                  onBlur={(e) => void changeRole(m.studentId, e.target.value, m.role)}
-                  className="w-[150px] rounded-md border border-[#D3DAD5] px-2 py-1 text-[12.5px]"
-                />
-              ) : m.role ? (
-                <Badge tone="muted">{m.role}</Badge>
-              ) : null}
-              {caps.removeMember && <Button onClick={() => void remove(m)}>Remove</Button>}
-            </li>
-          ))}
-        </ul>
+        <>
+          {members.some((m) => m.nameHidden) && (
+            <p className="mb-2 text-[11.5px] text-ink-faint">
+              Learners' names need the People area as well as the Activities area. Without it members look alike, so their roles cannot be changed and they cannot be taken out from here.
+            </p>
+          )}
+          <ul className="max-h-[260px] divide-y divide-line-soft overflow-y-auto rounded-lg border border-line-soft">
+            {members.map((m) => (
+              <li key={m.studentId} className="flex items-center gap-3 px-3 py-2">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-semibold">{m.name}</span>
+                  <span className="block text-[11.5px] text-ink-faint">{m.className}</span>
+                </span>
+                {caps.editMemberRole && !m.nameHidden ? (
+                  <input
+                    aria-label={`${m.name}'s role`}
+                    defaultValue={m.role ?? ""}
+                    placeholder="Role, e.g. Captain"
+                    maxLength={60}
+                    onBlur={(e) => void changeRole(m.studentId, e.target.value, m.role)}
+                    className="w-[150px] rounded-md border border-[#D3DAD5] px-2 py-1 text-[12.5px]"
+                  />
+                ) : m.role ? (
+                  <Badge tone="muted">{m.role}</Badge>
+                ) : null}
+                {caps.removeMember && !m.nameHidden && <Button onClick={() => void remove(m)}>Remove</Button>}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );
