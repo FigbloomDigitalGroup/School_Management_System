@@ -4,7 +4,6 @@ import { apiClient } from "./client";
 import { isApiError } from "./errors";
 import { listClassesOrEmpty } from "./feesApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
-import { activeTenantId } from "./peopleApi";
 import type { components } from "./schema";
 import { listApiSubjects } from "./setupApi";
 

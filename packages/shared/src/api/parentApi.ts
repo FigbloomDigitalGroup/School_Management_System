@@ -340,6 +340,8 @@ export interface FamilyMaterialView {
   description: string | null;
   subject: string;
   createdAt: string;
+  /** When the teacher or office published it: what families are shown as "Shared". A draft's creation date could be days earlier. */
+  sharedAt: string;
   /** False until the school's files can be opened from the new system (A5): the title and note are all there is. */
   fileAvailable: boolean;
 }
@@ -348,7 +350,7 @@ export async function apiFetchChildMaterials(learnerId: string): Promise<FamilyM
   const tenantId = familyTenantId();
   const res = await apiClient().get("/v1/tenants/{tenantId}/me/children/{learnerId}/materials", { path: { tenantId, learnerId }, tenantId });
   return res.materials.map((m: FamilyMaterial) => ({
-    id: m.id, title: m.title, description: m.description, subject: m.subject?.name ?? "General", createdAt: m.created_at, fileAvailable: m.storage_status === "available",
+    id: m.id, title: m.title, description: m.description, subject: m.subject?.name ?? "General", createdAt: m.created_at, sharedAt: m.published_at ?? m.created_at, fileAvailable: m.storage_status === "available",
   }));
 }
 

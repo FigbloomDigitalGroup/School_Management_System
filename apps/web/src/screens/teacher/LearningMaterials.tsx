@@ -330,7 +330,8 @@ function MaterialEditor({ material, classes, scope, onClose, onSaved }: {
       await setMaterialPublished(id, true);
       onSaved("Published. Learners in the class and their parents can see it now.");
     } catch (err) {
-      onSaved(`The material was saved as a draft but not published: ${err instanceof Error ? err.message : "something went wrong"}. Press Publish in the list to try again.`, "error");
+      const why = (err instanceof Error ? err.message : "something went wrong").replace(/[.\s]+$/, "");
+      onSaved(`The material was saved as a draft but not published: ${why}. Press Publish in the list to try again.`, "error");
     }
   }
 
