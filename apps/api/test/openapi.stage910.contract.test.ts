@@ -72,8 +72,9 @@ describe("OA-1 static contract", () => {
     // + migration 110: publish an online exam paper; + migration 125: PATCH and archive homework;
     // + migration 127: PATCH, publish, unpublish and archive a learning material;
     // + migration 128: PATCH and archive an online exam paper;
-    // + migration 129: PATCH (rename) and archive an exam (assessment).
-    expect(stage910Ops().length).toBe(101);
+    // + migration 129: PATCH (rename) and archive an exam (assessment);
+    // + W1.9 (no migration; 029 grants): PATCH and archive a timetable slot.
+    expect(stage910Ops().length).toBe(103);
   });
 });
 
@@ -178,8 +179,9 @@ describe("OA-1 runtime conformance tour", () => {
       payload: { full_name: "Tour Teacher Two", classification: "teacher" },
     });
     await call("PATCH", `${T}/teaching-assignments/{assignmentId}`, v, { staff_member_id: secondStaff.json().staff.id });
-    await call("POST", `${T}/timetable-slots`, v, { class_id: v.classId, subject_id: v.subjectId, teaching_assignment_id: assignmentId, day_of_week: 2, starts_at: "08:00", ends_at: "08:40", room: "Lab" });
+    v.slotId = (await call("POST", `${T}/timetable-slots`, v, { class_id: v.classId, subject_id: v.subjectId, teaching_assignment_id: assignmentId, day_of_week: 2, starts_at: "08:00", ends_at: "08:40", room: "Lab" })).slot.id;
     await call("GET", `${T}/timetable-slots`, v, undefined, `?classId=${v.classId}`);
+    await call("PATCH", `${T}/timetable-slots/{slotId}`, v, { room: "Lab 2", starts_at: "08:05", ends_at: "08:45" });
 
     // assessments
     v.assessmentId = (await call("POST", `${T}/assessments`, v, { class_id: v.classId, subject_id: v.subjectId, term_id: v.termId, title: "Tour exam", kind: "exam", max_score: 50, components: [{ name: "Paper 1", max_score: 50 }] })).assessment.id;
@@ -275,6 +277,8 @@ describe("OA-1 runtime conformance tour", () => {
     await call("GET", `${T}/early-sign-outs/{signOutId}`, v);
     await call("POST", `${T}/early-sign-outs/{signOutId}/void`, v, { reason: "Entered in error" });
     await call("POST", `${T}/class-memberships/{membershipId}/archive`, v, {});
+    // W1.9: archive the timetable slot before ending the assignment and class
+    await call("POST", `${T}/timetable-slots/{slotId}/archive`, v);
     // migration 101: end the assignment, then archive the class (its only learner has just left it)
     await call("POST", `${T}/teaching-assignments/{assignmentId}/archive`, v);
     await call("POST", `${T}/classes/{classId}/archive`, v);

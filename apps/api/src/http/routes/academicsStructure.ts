@@ -8,6 +8,7 @@ import {
   archiveClass,
   archiveClassMembership,
   archiveTeachingAssignment,
+  archiveTimetableSlot,
   assignLearnerToClass,
   createAcademicYear,
   createClass,
@@ -39,6 +40,7 @@ import {
   updateClass,
   updateSubject,
   updateTeachingAssignment,
+  updateTimetableSlot,
 } from "../../modules/academics/structure.js";
 import { AppError, notFound, validationError } from "../errors.js";
 import { assertUuid, calendarReadScope, classReadScope, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
@@ -126,6 +128,16 @@ const SlotBody = z.strictObject({
   ends_at: TimeString,
   room: z.string().min(1).max(64).nullable().optional(),
 });
+const SlotPatch = z
+  .strictObject({
+    subject_id: z.guid().optional(),
+    teaching_assignment_id: z.guid().nullable().optional(),
+    day_of_week: z.number().int().min(1).max(7).optional(),
+    starts_at: TimeString.optional(),
+    ends_at: TimeString.optional(),
+    room: z.string().min(1).max(64).nullable().optional(),
+  })
+  .refine(atLeastOneField, { message: "at least one field" });
 
 /** Request bodies by OpenAPI operation key; test/openapi.stage910.contract.test.ts compares them with the spec. */
 export const STRUCTURE_REQUEST_SCHEMAS = {
@@ -139,6 +151,7 @@ export const STRUCTURE_REQUEST_SCHEMAS = {
   "POST /v1/tenants/{tenantId}/teaching-assignments": AssignmentBody,
   "PATCH /v1/tenants/{tenantId}/teaching-assignments/{assignmentId}": AssignmentPatch,
   "POST /v1/tenants/{tenantId}/timetable-slots": SlotBody,
+  "PATCH /v1/tenants/{tenantId}/timetable-slots/{slotId}": SlotPatch,
   "POST /v1/tenants/{tenantId}/timetable-publications": z.strictObject({ class_id: z.guid(), term_id: z.guid().nullable().optional() }),
 } as const;
 
@@ -679,6 +692,56 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
       });
       return { slots: out.items, page: out.page };
     });
+  });
+
+  app.patch("/v1/tenants/:tenantId/timetable-slots/:slotId", async (request) => {
+    const params = request.params as { tenantId: string; slotId: string };
+    assertUuid(params.slotId, "slotId");
+    const parsed = parseOrThrow(SlotPatch, request.body, "at least one timetable slot field is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const slot = await updateTimetableSlot(tx, {
+        tenantId: params.tenantId,
+        slotId: params.slotId,
+        actorUserId: auth.user.id,
+        ...parsed,
+        ip,
+      });
+      return { slot };
+    });
+  });
+
+  app.post("/v1/tenants/:tenantId/timetable-slots/:slotId/archive", async (request, reply) => {
+    const params = request.params as { tenantId: string; slotId: string };
+    assertUuid(params.slotId, "slotId");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: "POST /v1/tenants/:tenantId/timetable-slots/:slotId/archive",
+        fingerprintInput: { params },
+        status: 200,
+        execute: async () => {
+          const slot = await archiveTimetableSlot(tx, {
+            tenantId: params.tenantId,
+            slotId: params.slotId,
+            actorUserId: auth.user.id,
+            ip,
+          });
+          return { value: { slot }, resourceType: "timetable_slot", resourceId: slot.id };
+        },
+        replay: async () => {
+          const slot = await getTimetableSlotById(tx, {
+            tenantId: params.tenantId,
+            slotId: params.slotId,
+          });
+          return slot ? { slot } : null;
+        },
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
   });
 
   app.post("/v1/tenants/:tenantId/timetable-publications", async (request, reply) => {

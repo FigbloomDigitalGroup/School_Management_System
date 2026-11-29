@@ -1724,6 +1724,164 @@ export async function getTimetableSlotById(
   return row ? mapSlot(row) : null;
 }
 
+function normalizeTime(value: string): string {
+  return value.length === 5 ? `${value}:00` : value;
+}
+
+export async function updateTimetableSlot(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    slotId: string;
+    actorUserId: string;
+    subject_id?: string;
+    teaching_assignment_id?: string | null;
+    day_of_week?: number;
+    starts_at?: string;
+    ends_at?: string;
+    room?: string | null;
+    ip?: string | null;
+  },
+): Promise<PublicTimetableSlot> {
+  const existingRes = await tx.query(
+    `SELECT id, tenant_id, class_id, subject_id, teaching_assignment_id, day_of_week,
+            starts_at::text AS starts_at, ends_at::text AS ends_at, room, active,
+            archived_at, created_at, updated_at
+       FROM timetable_slots
+      WHERE tenant_id = $1 AND id = $2
+      FOR UPDATE`,
+    [input.tenantId, input.slotId],
+  );
+  const currentRow = existingRes.rows[0] as Parameters<typeof mapSlot>[0] | undefined;
+  if (!currentRow) throw notFound("Timetable slot not found");
+  const current = mapSlot(currentRow);
+  if (!current.active) throw validationError("Timetable slot is archived");
+
+  const nextSubjectId = input.subject_id ?? current.subject_id;
+  const nextDayOfWeek = input.day_of_week ?? current.day_of_week;
+  const nextStartsAt = normalizeTime(input.starts_at ?? current.starts_at);
+  const nextEndsAt = normalizeTime(input.ends_at ?? current.ends_at);
+  const nextRoom =
+    input.room === undefined
+      ? current.room
+      : input.room === null || input.room.trim() === ""
+        ? null
+        : trimRequired(input.room, "room", 64);
+  const nextTeachingAssignmentId =
+    input.teaching_assignment_id !== undefined
+      ? input.teaching_assignment_id
+      : input.subject_id !== undefined && input.subject_id !== current.subject_id
+        ? null
+        : current.teaching_assignment_id;
+
+  if (nextDayOfWeek < 1 || nextDayOfWeek > 7) {
+    throw validationError("day_of_week must be 1 (Monday) through 7 (Sunday)");
+  }
+  if (nextEndsAt <= nextStartsAt) {
+    throw validationError("ends_at must be after starts_at");
+  }
+  if (input.subject_id !== undefined) {
+    await getSubjectById(tx, { tenantId: input.tenantId, subjectId: nextSubjectId });
+  }
+  if (nextTeachingAssignmentId) {
+    const ta = await tx.query(
+      `SELECT 1 FROM teaching_assignments
+        WHERE tenant_id = $1 AND id = $2 AND class_id = $3 AND subject_id = $4 AND active = true`,
+      [input.tenantId, nextTeachingAssignmentId, current.class_id, nextSubjectId],
+    );
+    if (ta.rowCount === 0) {
+      throw validationError("teaching_assignment_id must be an active assignment for this class and subject");
+    }
+  }
+
+  // Serialize concurrent slot writes for the target (tenant, class, day) to prevent overlap races.
+  await tx.query(
+    `SELECT pg_advisory_xact_lock(hashtext('timetable:' || $1 || ':' || $2 || ':' || $3))`,
+    [input.tenantId, current.class_id, String(nextDayOfWeek)],
+  );
+  const overlap = await tx.query(
+    `SELECT id FROM timetable_slots
+      WHERE tenant_id = $1 AND class_id = $2 AND day_of_week = $3 AND active = true
+        AND id <> $6
+        AND starts_at < $5::time AND ends_at > $4::time
+      LIMIT 1`,
+    [input.tenantId, current.class_id, nextDayOfWeek, nextStartsAt, nextEndsAt, input.slotId],
+  );
+  if ((overlap.rowCount ?? 0) > 0) {
+    throw conflict("Timetable slot overlaps an existing active slot for this class and day");
+  }
+
+  try {
+    const res = await tx.query(
+      `UPDATE timetable_slots
+          SET subject_id = $3,
+              teaching_assignment_id = $4,
+              day_of_week = $5,
+              starts_at = $6::time,
+              ends_at = $7::time,
+              room = $8,
+              updated_at = now()
+        WHERE tenant_id = $1 AND id = $2
+        RETURNING id, tenant_id, class_id, subject_id, teaching_assignment_id, day_of_week,
+                  starts_at::text AS starts_at, ends_at::text AS ends_at, room, active,
+                  archived_at, created_at, updated_at`,
+      [
+        input.tenantId,
+        input.slotId,
+        nextSubjectId,
+        nextTeachingAssignmentId,
+        nextDayOfWeek,
+        nextStartsAt,
+        nextEndsAt,
+        nextRoom,
+      ],
+    );
+    const row = res.rows[0] as Parameters<typeof mapSlot>[0];
+    await recordSecurityEvent(tx, {
+      eventType: "academics.timetable.slot_updated",
+      actorUserId: input.actorUserId,
+      tenantId: input.tenantId,
+      detail: { slotId: row.id, classId: row.class_id, dayOfWeek: row.day_of_week },
+      ip: input.ip,
+    });
+    return mapSlot(row);
+  } catch (err) {
+    const c = (err as { code?: string }).code;
+    if (c === "23503") throw validationError("Referenced subject or assignment is invalid");
+    if (c === "23514") throw validationError("Invalid timetable slot");
+    throw err;
+  }
+}
+
+export async function archiveTimetableSlot(
+  tx: Tx,
+  input: { tenantId: string; slotId: string; actorUserId: string; ip?: string | null },
+): Promise<PublicTimetableSlot> {
+  const res = await tx.query(
+    `UPDATE timetable_slots
+        SET active = false, archived_at = now(), updated_at = now()
+      WHERE tenant_id = $1 AND id = $2 AND active = true
+      RETURNING id, tenant_id, class_id, subject_id, teaching_assignment_id, day_of_week,
+                starts_at::text AS starts_at, ends_at::text AS ends_at, room, active,
+                archived_at, created_at, updated_at`,
+    [input.tenantId, input.slotId],
+  );
+  const row = res.rows[0] as Parameters<typeof mapSlot>[0] | undefined;
+  if (!row) {
+    const existing = await getTimetableSlotById(tx, input);
+    if (!existing) throw notFound("Timetable slot not found");
+    throw validationError("Timetable slot is already archived");
+  }
+  await recordSecurityEvent(tx, {
+    eventType: "academics.timetable.slot_archived",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { slotId: row.id, classId: row.class_id, dayOfWeek: row.day_of_week },
+    ip: input.ip,
+  });
+  return mapSlot(row);
+}
+
 export interface PublicTimetablePublication {
   id: string;
   tenantId: string;

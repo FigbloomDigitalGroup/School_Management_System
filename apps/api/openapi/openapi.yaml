@@ -5876,6 +5876,119 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/timetable-slots/{slotId}:
+    patch:
+      tags:
+        - academics
+      summary: Edit a timetable slot
+      description: Update subject, linked teaching assignment, day, time window or room on an active timetable slot. At
+        least one field is required. Changing subject_id without passing teaching_assignment_id clears the previous
+        assignment link. Active slots for the same class and day must not overlap in time (409 conflict). 400 when the
+        slot is already archived.
+      operationId: updateTimetableSlot
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: slotId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchTimetableSlotRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - slot
+                properties:
+                  slot:
+                    $ref: "#/components/schemas/TimetableSlot"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/timetable-slots/{slotId}/archive:
+    post:
+      tags:
+        - academics
+      summary: Archive a timetable slot
+      description: Marks an active timetable slot as archived so it no longer appears in the active timetable or blocks
+        overlaps. 400 when the slot is already archived.
+      operationId: archiveTimetableSlot
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: slotId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - slot
+                properties:
+                  slot:
+                    $ref: "#/components/schemas/TimetableSlot"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/assessments:
     post:
       tags:
@@ -28403,6 +28516,36 @@ components:
         - day_of_week
         - starts_at
         - ends_at
+      additionalProperties: false
+    PatchTimetableSlotRequest:
+      type: object
+      properties:
+        subject_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        teaching_assignment_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            - type: "null"
+        day_of_week:
+          type: integer
+          minimum: 1
+          maximum: 7
+        starts_at:
+          type: string
+          pattern: ^\d{2}:\d{2}(:\d{2})?$
+        ends_at:
+          type: string
+          pattern: ^\d{2}:\d{2}(:\d{2})?$
+        room:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 64
+            - type: "null"
       additionalProperties: false
     PostAssessmentsRequest:
       type: object
