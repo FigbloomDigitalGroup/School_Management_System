@@ -27,6 +27,7 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   // PatchLearnerRequest has no required fields (every field is optional, at least one must be
   // present), so the schema generator produces {} and the refine would answer 400 first.
   "PATCH /v1/tenants/{tenantId}/learners/{learnerId}": { full_name: "Fixture Learner" },
+  "PATCH /v1/tenants/{tenantId}/inventory/items/{itemId}": { name: "Fixture item revised" },
   "PATCH /v1/tenants/{tenantId}/school-profile": { county: "Nairobi" },
   "POST /v1/tenants/{tenantId}/staff": { full_name: "Fixture Staff" },
   // Stage 11: the patch body requires at least one field, so the empty sample would answer 400 before the gate.
@@ -58,6 +59,12 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   "PATCH /v1/tenants/{tenantId}/homework-items/{homeworkId}": { title: "Fixture homework" },
   // Activity patch (W1.4) also needs at least one field.
   "PATCH /v1/tenants/{tenantId}/activities/{activityId}": { name: "Fixture activity" },
+  // Exam (assessment) rename (W1.5) also needs a title.
+  "PATCH /v1/tenants/{tenantId}/assessments/{assessmentId}": { title: "Fixture exam" },
+  // Online exam paper patch (W1.3) also needs at least one field.
+  "PATCH /v1/tenants/{tenantId}/online-exam-papers/{paperId}": { title: "Fixture paper" },
+  // Learning material patch (W1.2) also needs at least one field.
+  "PATCH /v1/tenants/{tenantId}/learning-materials/{materialId}": { title: "Fixture material" },
   "POST /v1/tenants/{tenantId}/classes": {
     academic_year_id: randomUUID(),
     name: "Form 1A",

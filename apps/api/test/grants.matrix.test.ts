@@ -343,6 +343,9 @@ const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
   // Migration 107: a higher-education section's instructor, and nothing else about the section.
   he_sections: ["instructor_staff_id"],
   homework_items: ["archived_at", "archived_by", "body", "class_id", "due_on", "hand_in", "parent_guide", "subject_id", "title", "updated_at"],
+  assessments: ["archived_at", "published_at", "status", "title", "updated_at", "version"],
+  online_exam_papers: ["archived_at", "max_score", "published_at", "questions", "title"],
+  learning_materials: ["archived_at", "class_id", "description", "published_at", "subject_id", "title", "url"],
 };
 
 const EXPECTED_ACTIVITIES_UPDATE_COLUMNS: Record<string, string[]> = {
@@ -361,6 +364,9 @@ const ACADEMICS_079_NEVER_UPDATABLE: Record<string, string[]> = {
   learner_competency_ratings: ["id", "tenant_id", "term_id", "learner_id", "kind", "item", "created_at"],
   he_sections: ["id", "tenant_id", "course_id", "term_id", "label", "created_at", "created_by"],
   homework_items: ["id", "tenant_id", "term_id", "created_by", "created_at"],
+  assessments: ["id", "tenant_id", "class_id", "subject_id", "term_id", "kind", "max_score", "created_by", "created_at"],
+  online_exam_papers: ["id", "tenant_id", "class_id", "subject_id", "created_by", "created_at"],
+  learning_materials: ["id", "tenant_id", "created_by", "created_at"],
 };
 
 describe("migration 009 grants and policies", () => {
@@ -620,6 +626,24 @@ describe("migration 009 grants and policies", () => {
       ["TRUNCATE", "REFERENCES", "TRIGGER"].includes(r.privilege_type),
     );
     expect(excess).toEqual([]);
+  });
+
+  it("inventory item stock configuration uses only column-level UPDATE grants (migration 130)", async () => {
+    const cols = await ctx.pool.query<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.column_privileges
+        WHERE grantee = 'figbloom_app' AND table_schema = 'public'
+          AND table_name = 'inventory_items' AND privilege_type = 'UPDATE'
+        ORDER BY column_name`,
+    );
+    // Migration 054 already gave column-level UPDATE on the item's details; migration 130 adds the three stock columns (unit, consumable,
+    // reorder_level). Nothing else is updatable (quantity moves through inventory_movements, id and tenant_id never change), and the
+    // role has no table-level UPDATE.
+    expect(cols.rows.map((r) => r.column_name)).toEqual([
+      "asset_tag", "category", "condition", "consumable", "location", "name", "notes", "purchased_on", "quantity", "reorder_level",
+      "retired_at", "tracking", "unit", "unit_cost_cents", "updated_at",
+    ]);
+    const priv = await ctx.pool.query<{ tbl: boolean }>(`SELECT has_table_privilege('figbloom_app', 'public.inventory_items', 'UPDATE') AS tbl`);
+    expect(priv.rows[0]?.tbl).toBe(false);
   });
 
   it("users: no table-level privilege; password_hash is neither selectable nor updatable by the runtime role (migrations 011 and 013)", async () => {
