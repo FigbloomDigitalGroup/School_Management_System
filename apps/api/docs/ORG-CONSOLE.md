@@ -9,7 +9,7 @@ adds, and what it leaves for an owner decision because the policy does not settl
 | Console need | Backed by | Who |
 |---|---|---|
 | Which organisations am I an administrator of (the picker, the shell header) | **new** `GET /v1/org/organizations` | `org.tenants.read` (org_admin) |
-| The schools of my organisations, with status | `GET /v1/org/schools` (existing, unchanged) | `org.tenants.read` |
+| The schools of my organisations, with status and kind | `GET /v1/org/schools` (existing; `institutionType` added in W1.10a, migration 133) | `org.tenants.read` |
 | Who else administers my organisation | **new** `GET /v1/org/organizations/{organizationId}/admins` | **new** `org.admins.read` (org_admin) |
 | What I did in my organisation (audit) | **new** `GET /v1/org/organizations/{organizationId}/audit-events` | **new** `org.audit.read` (org_admin) |
 | Give a co-admin access inside one school, take it away | `POST` / `DELETE /v1/rbac/org-delegations` with `X-Tenant-Id` (existing, FIG-1609) | `org.delegations.grant` / `.revoke` |
@@ -81,11 +81,27 @@ The policy does not settle these. Nothing was built for them; the web console hi
    own events.
 4. **Which per-school figures may the console show?** The Supabase console shows learners, attendance today and fees
    billed and collected per school. The policy grants "aggregate visibility" but does not say which aggregates; fees in
-   particular are finance data an org admin cannot otherwise read on the API. `GET /v1/org/schools` stays name, slug and
-   status.
+   particular are finance data an org admin cannot otherwise read on the API. `GET /v1/org/schools` stays name, slug,
+   status and, since W1.10a, the school's kind (`institutionType`); no figures.
 5. **Listing delegations by org admins** (already open in `ORG-ADMIN-POLICY.md`): an org admin can grant and revoke but
    cannot list what is granted in a school. The console shows only the caller's own access in a school.
 
 Also not built, because the policy and the account rules already answer them: adding a school (school provisioning is a
 super-administrator act) and opening a school for sign-in (a school becomes active when its first administrator accepts
 the invitation).
+
+## School kind on `GET /v1/org/schools` (W1.10a, migration 133)
+
+Each school in the list now carries `institutionType`: `"k12"`, `"higher_ed"`, or `null` when the school has not set one
+(no profile row, or the column is empty). It is the same value as `school_profiles.institution_type`
+(`GET /v1/tenants/{tenantId}/school-profile`), which an org admin cannot read: the table is tenant-scoped with forced
+row-level security and this route has no school context.
+
+- The route reads the page's ids in **one** extra call, `public.org_school_kinds(uuid[])` (`SECURITY DEFINER`, the same
+  pattern as `org_my_audit_events`): the actor is `app_current_user_id()`, set from the verified session through
+  `withIdentityUserScope`; only schools of an active organisation the actor administers are answered; only this one column
+  is returned. No table, policy or table grant changed, so an org admin still has no school-level power.
+- Existing fields, order, paging and cursors are unchanged (the school list query itself is untouched). A school that
+  leaves the caller's set between the two reads comes back with `null`.
+- Not carried (the database has no such column): the Supabase build's `higher_ed_subtype` (university, college, TVET...) and
+  `delivery_mode`. A higher-ed school shows as just "Higher-ed" until those exist.
