@@ -65,8 +65,10 @@ test.describe("Inventory on the new API (VITE_BACKEND=api)", () => {
     const main = page.locator("main");
 
     // The History tab and the Lost card are on the API build since W1.7 (closed issues are read with ?status=all).
+    // StatCard writes its label upper-cased into the page text (label.toUpperCase()), so the card reads "LOST", not "Lost":
+    // an exact, case-sensitive match on "Lost" finds nothing (and the old toHaveCount(0) on it passed whether or not the card was there).
     await expect(main.getByRole("button", { name: "History" })).toBeVisible();
-    await expect(main.getByText("Lost", { exact: true })).toBeVisible();
+    await expect(main.getByText("LOST", { exact: true })).toBeVisible();
 
     // 1. Add a stock item.
     await main.getByRole("button", { name: "Add item" }).first().click();
