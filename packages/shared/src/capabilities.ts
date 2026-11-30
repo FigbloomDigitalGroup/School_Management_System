@@ -418,12 +418,12 @@ export function chatCapabilities(): ChatCapabilities {
 
 /** The notices inbox (teacher/notices, staff/notices). */
 export interface NoticesCapabilities {
-  /** Which notices a person has opened: the orange dot, the bold subject and the menu badge (the inbox does not say). */
+  /** Which notices a person has opened: the orange dot, the bold subject and the menu badge (the API inbox says: `read_at`). */
   readState: boolean;
 }
 
 export function noticesCapabilities(): NoticesCapabilities {
-  return { readState: !onApi() };
+  return { readState: true };
 }
 
 /**

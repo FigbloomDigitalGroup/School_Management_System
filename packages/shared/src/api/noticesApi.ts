@@ -14,9 +14,11 @@ import type { components } from "./schema";
  * "Sent by you" list, and sending a message to a class.
  *
  *  - The inbox (`GET /communications/announcements/inbox`) answers the published announcements that reach the signed-in
- *    person (the whole school, their role, them by name, the classes they teach) and those they wrote, newest first. A notice
- *    is not marked read in it, so `unread` is false for every notice here and the screens show no unread dot or badge
- *    (noticesCapabilities().readState); opening one still tells the server (`POST .../read`), for when it does.
+ *    person (the whole school, their role, them by name, the classes they teach) and those they wrote, newest first. Each item
+ *    carries `read_at`: the time this person first opened it, or null. `unread` is `read_at === null`, except for a notice the
+ *    person wrote themselves, which is never unread to them. Opening one tells the server (`POST .../read`), so the dot, the bold
+ *    subject and the menu badge survive a reload (noticesCapabilities().readState). An item with no `read_at` at all (an API
+ *    older than that field) counts as read rather than flooding the person with unread marks.
  *  - A notice has `author_id`, not a name. "You" for your own; the staff directory's teacher name when it can be read; else
  *    "School office" (the office is who writes nearly every notice).
  *  - Sending is `POST /communications/announcements` then `.../publish`, which needs `resource.announcement.write`: the school
@@ -25,7 +27,7 @@ import type { components } from "./schema";
  *  - A draft cannot be read back by a teacher, so "Sent by you" shows published notices only.
  */
 
-type ApiAnnouncement = components["schemas"]["CommunicationsAnnouncement"];
+type ApiAnnouncement = components["schemas"]["CommunicationsInboxAnnouncement"];
 
 /** How many notices the inbox reads: the newest of them, as a person looks no further back. */
 export const INBOX_NOTICES = 400;
@@ -43,6 +45,11 @@ export async function apiListInbox(tenantId: string, max: number = INBOX_NOTICES
   return all;
 }
 
+/** Whether an inbox item is unread for `me`: not opened yet, and not written by them. */
+export function inboxItemUnread(a: Pick<ApiAnnouncement, "read_at" | "author_id">, me: string | undefined): boolean {
+  return a.read_at === null && a.author_id !== me;
+}
+
 export function noticeFromApi(a: ApiAnnouncement, me: string | undefined, directory: Directory | null): NoticeInfo {
   const author = directory?.get(a.author_id);
   return {
@@ -50,9 +57,18 @@ export function noticeFromApi(a: ApiAnnouncement, me: string | undefined, direct
     subject: a.subject,
     from: a.author_id === me ? "You" : author?.role === "teacher" ? author.name : "School office",
     when: formatWhen(a.published_at ?? a.created_at),
-    unread: false,
+    unread: inboxItemUnread(a, me),
     body: a.body,
   };
+}
+
+/**
+ * How many notices the person has not opened yet: the menu badge. The inbox cannot be filtered, so this reads the same newest
+ * INBOX_NOTICES as the list does (pages only, not the staff directory); an older unread notice past that is not counted.
+ */
+export async function apiCountUnreadNotices(tenantId: string = activeTenantId()): Promise<number> {
+  const me = apiClient().session()?.userId;
+  return (await apiListInbox(tenantId)).filter((a) => inboxItemUnread(a, me)).length;
 }
 
 export async function apiFetchNotices(): Promise<NoticeInfo[]> {

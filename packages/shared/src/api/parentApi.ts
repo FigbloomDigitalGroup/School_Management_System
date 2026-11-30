@@ -257,7 +257,7 @@ export async function apiFetchParentMessages(tenantId?: string): Promise<Message
         from: isClass ? "Class teacher" : "School office",
         subject: a.subject,
         when: formatWhen(a.published_at ?? a.created_at),
-        unread: false,
+        unread: a.read_at === null,
         body: a.body,
       };
     });
