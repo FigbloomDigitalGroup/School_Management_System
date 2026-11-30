@@ -114,6 +114,7 @@
   "communications.notification_preferences.updated": "hidden",
   "communications.visit.advanced": "operations",
   "communications.visit.created": "operations",
+  "communications.visit.escalated": "operations",
   "communications.visit.list_viewed": "hidden",
   "communications.visit.viewed": "hidden",
   "curriculum.catalogue.batch_imported": "academic",

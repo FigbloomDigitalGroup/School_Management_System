@@ -56,6 +56,7 @@ const LABELS: Record<string, string> = {
   "communications.announcement.published": "Announcement published",
   "communications.visit.created": "Visitor logged",
   "communications.visit.advanced": "Visit moved on",
+  "communications.visit.escalated": "Visit escalated",
   "directory.school_profile.updated": "School profile updated",
   "finance.payment.recorded": "Payment recorded",
   "finance.term.billed": "Term billed",
