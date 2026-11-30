@@ -1397,7 +1397,7 @@ export interface paths {
         };
         /**
          * Aggregate member-school summaries for the caller's organizations (R2-05)
-         * @description Organization-level aggregate visibility only. Does not grant school-admin or learner record access. Requires org.tenants.read. SQL keyset-paginated (FIG-1621): `{ items, page: { limit, next_cursor } }`. Order is `organization.name, tenant.name, tenant.id` with `COLLATE "C"` on both the ORDER BY and the cursor predicate (locale-independent). The cursor is opaque and identifies the last school by id (names are unbounded, so they are never embedded); a cursor whose school is no longer in the caller's set is `400 validation_error`.
+         * @description Organization-level aggregate visibility only. Does not grant school-admin or learner record access. Requires org.tenants.read. SQL keyset-paginated (FIG-1621): `{ items, page: { limit, next_cursor } }`. Order is `organization.name, tenant.name, tenant.id` with `COLLATE "C"` on both the ORDER BY and the cursor predicate (locale-independent). The cursor is opaque and identifies the last school by id (names are unbounded, so they are never embedded); a cursor whose school is no longer in the caller's set is `400 validation_error`. Each item carries `institutionType` (`k12`, `higher_ed` or `null`), read for the page's schools in one call to the definer `org_school_kinds` (migration 133, W1.10a).
          */
         get: operations["listOrgSchools"];
         put?: never;
@@ -7450,6 +7450,11 @@ export interface components {
                 organizationId: string;
                 organizationName?: string;
                 organizationSlug?: string;
+                /**
+                 * @description The school's kind from its profile: `k12` or `higher_ed`; `null` when the school has not set one. Read through a narrow definer (migration 133); nothing else from the profile is returned.
+                 * @enum {string|null}
+                 */
+                institutionType: "k12" | "higher_ed" | null;
             }[];
             page: components["schemas"]["PageInfo"];
         };
@@ -9219,6 +9224,8 @@ export interface components {
         FinanceCharge: {
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
+            inventory_issue_id: string | null;
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
             amount_minor: number;
             reason: string;
@@ -9491,6 +9498,8 @@ export interface components {
         FinanceAddChargeRequest: {
             amount_minor: number;
             reason: string;
+            /** Format: uuid */
+            inventory_issue_id?: string;
         };
         FinanceAdjustInvoiceRequest: {
             expected_total_minor: number;
@@ -10438,17 +10447,16 @@ export interface components {
             due_on?: string | null;
             /** Format: date-time */
             closed_at?: string | null;
+            note: string | null;
         };
         InventoryIssueCreateRequest: {
             /** Format: uuid */
             item_id: string;
-            /** Format: uuid */
             learner_id?: string | null;
-            /** Format: uuid */
             holder_user_id?: string | null;
             quantity?: number;
-            /** Format: date */
             due_on?: string | null;
+            note?: string | null;
         };
         InventoryIssueCloseRequest: {
             /** @enum {string} */
@@ -21281,6 +21289,8 @@ export interface operations {
     inventoryListIssues: {
         parameters: {
             query?: {
+                /** @description Defaults to out. Use all for full issue history. */
+                status?: "all" | "out" | "returned" | "damaged" | "lost";
                 /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
