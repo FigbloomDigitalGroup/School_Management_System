@@ -393,16 +393,71 @@ describe("Stage 11 finance", () => {
     });
 
     it("adds and voids a charge on the current-term invoice; the total follows", async () => {
-      const add = await post(`/invoices/${inv}/charges`, { amount_minor: 200_000, reason: "Lost book" });
+      const learner = (await owner<{ learner_id: string }>(`SELECT learner_id FROM finance_invoices WHERE id = $1`, [inv]))[0]!.learner_id;
+      const item = (await owner<{ id: string }>(
+        `INSERT INTO inventory_items (tenant_id, name, category, tracking, quantity) VALUES ($1, 'Lost text', 'textbooks', 'asset', 1) RETURNING id`,
+        [A()],
+      ))[0]!.id;
+      const issue = (await owner<{ id: string }>(
+        `INSERT INTO inventory_issues (tenant_id, item_id, learner_id) VALUES ($1, $2, $3) RETURNING id`,
+        [A(), item, learner],
+      ))[0]!.id;
+      await owner(`UPDATE inventory_issues SET status = 'lost', closed_at = now() WHERE id = $1`, [issue]);
+      const add = await post(`/invoices/${inv}/charges`, { amount_minor: 200_000, reason: "Lost book", inventory_issue_id: issue });
       expect(add.statusCode).toBe(200);
       expect(add.json().invoice).toMatchObject({ charges_minor: 200_000, total_minor: 1_200_000 });
       expect((await post(`/invoices/${inv}/charges`, { amount_minor: 150, reason: "x" })).statusCode).toBe(400);
       const detail = (await get(`/invoices/${inv}`)).json();
+      expect(detail.charges[0]).toMatchObject({ inventory_issue_id: issue });
+      expect((await post(`/invoices/${inv}/charges`, { amount_minor: 200_000, reason: "Again", inventory_issue_id: issue })).statusCode).toBe(409);
       const chargeId = detail.charges[0].id as string;
       const voided = await post(`/invoices/${inv}/charges/${chargeId}/void`, { reason: "Book found" });
       expect(voided.json().invoice).toMatchObject({ charges_minor: 0, total_minor: 1_000_000 });
       expect((await post(`/invoices/${inv}/charges/${chargeId}/void`, { reason: "again" })).statusCode).toBe(409);
       expect(((await get(`/invoices/${inv}`)).json().charges as Json[])).toHaveLength(1); // kept, not deleted
+      // A voided charge frees its issue to be charged again; every other link is refused (docs/INVENTORY-ISSUES-FEES.md).
+      const again = await post(`/invoices/${inv}/charges`, { amount_minor: 200_000, reason: "Not found after all", inventory_issue_id: issue });
+      expect(again.statusCode).toBe(200);
+      const mkIssue = async (tenant: string, learnerId: string, status: "out" | "lost" | "returned"): Promise<string> => {
+        const it = (await owner<{ id: string }>(
+          `INSERT INTO inventory_items (tenant_id, name, category, tracking, quantity) VALUES ($1, 'Extra', 'textbooks', 'asset', 1) RETURNING id`,
+          [tenant],
+        ))[0]!.id;
+        const is = (await owner<{ id: string }>(
+          `INSERT INTO inventory_issues (tenant_id, item_id, learner_id) VALUES ($1, $2, $3) RETURNING id`,
+          [tenant, it, learnerId],
+        ))[0]!.id;
+        if (status !== "out") await owner(`UPDATE inventory_issues SET status = $2, closed_at = now() WHERE id = $1`, [is, status]);
+        return is;
+      };
+      const stillOut = await mkIssue(A(), learner, "out");
+      const returned = await mkIssue(A(), learner, "returned");
+      const otherLearner = (await owner<{ id: string }>(
+        `INSERT INTO learners (tenant_id, admission_no, full_name, gender) VALUES ($1, $2, 'Other Learner', 'male') RETURNING id`,
+        [A(), `OL${randomUUID().slice(0, 6)}`],
+      ))[0]!.id;
+      const othersLoss = await mkIssue(A(), otherLearner, "lost");
+      const bLearner = (await owner<{ id: string }>(
+        `INSERT INTO learners (tenant_id, admission_no, full_name, gender) VALUES ($1, 'B-CHG', 'B Learner', 'male') RETURNING id`,
+        [ids.tenantB],
+      ))[0]!.id;
+      const bLoss = await mkIssue(ids.tenantB, bLearner, "lost");
+      const charge = (issueId: string) => post(`/invoices/${inv}/charges`, { amount_minor: 100_000, reason: "Try", inventory_issue_id: issueId });
+      expect((await charge(issue)).statusCode).toBe(409); // already has an active charge
+      expect((await charge(stillOut)).statusCode).toBe(409); // not lost or damaged yet
+      expect((await charge(returned)).statusCode).toBe(409); // handed back
+      expect((await charge(othersLoss)).statusCode).toBe(400); // another learner's loss
+      expect((await charge(randomUUID())).statusCode).toBe(404);
+      expect((await charge(bLoss)).statusCode).toBe(404); // another school's issue
+      expect((await post(`/invoices/${inv}/charges`, { amount_minor: 100_000, reason: "Bad id", inventory_issue_id: "not-a-uuid" })).statusCode).toBe(400);
+      const againId = ((await get(`/invoices/${inv}`)).json().charges as Json[]).find((c) => !c.voided_at)!.id;
+      // The database refuses what the API checks, even if a caller skipped the API (guard trigger).
+      await expect(owner(`UPDATE finance_charges SET inventory_issue_id = $2 WHERE id = $1`, [againId, othersLoss])).rejects.toThrow(/cannot change/);
+      await expect(
+        owner(`INSERT INTO finance_charges (tenant_id, invoice_id, amount_minor, reason, created_by, inventory_issue_id) VALUES ($1, $2, 100000, 'x', $3, $4)`, [A(), inv, ids.adminA, othersLoss]),
+      ).rejects.toThrow(/must match/);
+      expect((await post(`/invoices/${inv}/charges/${againId}/void`, { reason: "Found again" })).statusCode).toBe(200);
+      expect(((await get(`/invoices/${inv}`)).json().charges as Json[])).toHaveLength(2); // both kept, both voided
     });
 
     it("a charge on a past-term invoice is refused; a paid charge cannot be voided", async () => {

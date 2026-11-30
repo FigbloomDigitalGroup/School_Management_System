@@ -6,6 +6,7 @@ import { hasPermission, requirePermission } from "../../modules/rbac/authorize.j
 import {
   advanceGateVisit,
   createGateVisit,
+  escalateGateVisit,
   getGateVisit,
   listGateVisits,
   projectGateVisitForCaller,
@@ -34,6 +35,12 @@ const AdvanceBody = z.strictObject({
   status: z.enum(["expected", "at_reception", "with_host", "left"]),
   note: z.string().max(500).nullable().optional(),
 });
+
+const EscalateBody = z
+  .strictObject({
+    note: z.string().max(500).nullable().optional(),
+  })
+  .optional();
 
 const P = "/v1/tenants/:tenantId/gate-visits";
 
@@ -122,6 +129,22 @@ export async function registerVisitRoutes(app: FastifyInstance, pool: AppPool): 
         actorUserId: auth.user.id,
         status: body.status as VisitStatus,
         note: body.note,
+      });
+      return { visit };
+    });
+  });
+
+  app.post(`${P}/:visitId/escalate`, async (request) => {
+    const params = request.params as { tenantId: string; visitId: string };
+    assertUuid(params.visitId, "visitId");
+    const body = parseOrThrow(EscalateBody, request.body ?? {}, "Invalid escalate body");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.visitor.write", { ip, deferAudit: true });
+      const visit = await escalateGateVisit(tx, {
+        tenantId: params.tenantId,
+        visitId: params.visitId,
+        actorUserId: auth.user.id,
+        note: body?.note,
       });
       return { visit };
     });
