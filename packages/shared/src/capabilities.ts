@@ -753,8 +753,13 @@ export function fleetCapabilities(): FleetCapabilities {
 export interface OrgCapabilities {
   /** Learners, attendance today and fees billed and collected per school (owner decision 4: which figures an org admin may see). */
   schoolFigures: boolean;
-  /** A school's kind (K-12 or higher-ed) and delivery: the API's organisation school list does not carry them. */
+  /**
+   * A school's kind (K-12 or higher-ed) in the Type column, the K-12 / Higher-ed filters and the school page's heading. The API
+   * list carries the kind (W1.10a) but not the higher-ed subtype or the delivery mode, so those never show on the API build.
+   */
   schoolKind: boolean;
+  /** "Last updated" on the school page: the API's school list has no update time. */
+  schoolUpdated: boolean;
   /** "Add school": on the API a school is provisioned by a platform super admin only. */
   addSchool: boolean;
   /** "Open for sign-in": on the API a school opens when its first administrator accepts the invitation. */
@@ -774,12 +779,12 @@ export interface OrgCapabilities {
 }
 
 const ORG_ON_SUPABASE: OrgCapabilities = {
-  schoolFigures: true, schoolKind: true, addSchool: true, openForSignIn: true, schoolAdmins: true, openSchoolConsole: true,
+  schoolFigures: true, schoolKind: true, schoolUpdated: true, addSchool: true, openForSignIn: true, schoolAdmins: true, openSchoolConsole: true,
   inviteOrgAdmin: true, createOrganization: true, pageViewLog: true, schoolAccess: false,
 };
 
 const ORG_ON_API: OrgCapabilities = {
-  schoolFigures: false, schoolKind: false, addSchool: false, openForSignIn: false, schoolAdmins: false, openSchoolConsole: true,
+  schoolFigures: false, schoolKind: true, schoolUpdated: false, addSchool: false, openForSignIn: false, schoolAdmins: false, openSchoolConsole: true,
   inviteOrgAdmin: false, createOrganization: false, pageViewLog: false, schoolAccess: true,
 };
 
