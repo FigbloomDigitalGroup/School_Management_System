@@ -1,4 +1,3 @@
-import { NotOnApiError } from "../capabilities";
 import { COMPETENCY_LEVELS, competencyKey, ratedItems, type CompetencyKind } from "../competencies";
 import { gradingSchemeFor, rubricFor } from "../gradingSchemes";
 import {
@@ -29,8 +28,10 @@ import { byYear, classGroupFromApi, listAcademicTerms, listAcademicYears, listAp
  *    and `/competency-ratings` for classes they teach, but get 403 on `/academic-terms`, `/academic-years`,
  *    `/learners`, and `/subjects`, and 403 on `POST /competency-ratings`. Reads degrade cleanly without
  *    inventing data.
- *  - `POST /v1/tenants/{tenantId}/competency-ratings` requires `row_version` when changing an existing rating
- *    and has no DELETE endpoint; we cache `row_version` per rating and throw `NotOnApiError` if asked to clear.
+ *  - `POST /v1/tenants/{tenantId}/competency-ratings` requires `row_version` when changing an existing rating; we cache
+ *    the rating's `id` and `row_version` per rating. Clearing a rating (W1.10c, apps/api/docs/COMPETENCY-RATINGS.md) is
+ *    `DELETE /competency-ratings/{id}?row_version=`: the row is kept on the server (stamped cleared), leaves the list, and
+ *    rating it again needs no `row_version`, so both cached values are dropped after a clear.
  */
 
 type ApiReportCard = components["schemas"]["ReportCard"];
@@ -52,6 +53,8 @@ function whenForbidden<T>(fallback: T): (err: unknown) => T {
 // ---------------------------------------------------------------- competency row_version cache
 
 const ratingVersions = new Map<string, number>();
+/** The rating row's id beside its version: a clear is addressed by id. */
+const ratingIds = new Map<string, string>();
 
 function versionKey(tenantId: string, termId: string, learnerId: string, kind: CompetencyKind, item: string): string {
   return `${tenantId}|${termId}|${learnerId}|${kind}|${item}`;
@@ -60,6 +63,13 @@ function versionKey(tenantId: string, termId: string, learnerId: string, kind: C
 /** Clears the cached competency rating row_versions (for tests). */
 export function resetCompetencyRatingVersions(): void {
   ratingVersions.clear();
+  ratingIds.clear();
+}
+
+function cacheRating(tenantId: string, r: ApiCompetencyRating): void {
+  const key = versionKey(tenantId, r.term_id, r.learner_id, r.kind, r.item);
+  ratingVersions.set(key, r.row_version);
+  ratingIds.set(key, r.id);
 }
 
 /** Whether the signed-in caller holds `resource.academics.write` (needed for POST /competency-ratings). */
@@ -423,7 +433,7 @@ export async function apiFetchCompetencyRatings(
   const wanted = new Set(studentIds);
   const rows = await listCompetencyRatings(tenantId, { termId });
   for (const r of rows) {
-    ratingVersions.set(versionKey(tenantId, r.term_id, r.learner_id, r.kind, r.item), r.row_version);
+    cacheRating(tenantId, r);
     if (!wanted.has(r.learner_id)) continue;
     const m = out.get(r.learner_id) ?? new Map<string, string>();
     m.set(competencyKey(r.kind, r.item), r.level_code);
@@ -440,9 +450,7 @@ export async function apiSaveCompetencyRating(
   item: string,
   level: string | null,
 ): Promise<void> {
-  if (level === null) {
-    throw new NotOnApiError("Clearing a competency rating");
-  }
+  if (level === null) return apiClearCompetencyRating(tenantId, termId, studentId, kind, item);
   if (level !== "EE" && level !== "ME" && level !== "AE" && level !== "BE") {
     throw new Error("Competency level must be EE, ME, AE, or BE.");
   }
@@ -450,9 +458,7 @@ export async function apiSaveCompetencyRating(
   let rowVersion = ratingVersions.get(key);
   if (rowVersion === undefined) {
     const existing = await listCompetencyRatings(tenantId, { termId, learnerId: studentId }).catch(whenForbidden([]));
-    for (const r of existing) {
-      ratingVersions.set(versionKey(tenantId, r.term_id, r.learner_id, r.kind, r.item), r.row_version);
-    }
+    for (const r of existing) cacheRating(tenantId, r);
     rowVersion = ratingVersions.get(key);
   }
   const res = await apiClient().post("/v1/tenants/{tenantId}/competency-ratings", {
@@ -467,5 +473,59 @@ export async function apiSaveCompetencyRating(
     },
     tenantId,
   });
-  ratingVersions.set(key, res.rating.row_version);
+  cacheRating(tenantId, res.rating);
+}
+
+const CLEAR_NOT_ALLOWED = "Only staff with Academics access can change ratings on the new system.";
+const CLEAR_CHANGED = "This rating changed since you opened it. Reload to see the current rating.";
+const CLEAR_NOT_FOUND = "That rating was not found. Reload to see the current ratings.";
+
+/**
+ * Takes a rating back to unrated: `DELETE /competency-ratings/{id}?row_version=` (W1.10c). Nothing rated means nothing to do.
+ * The id and version come from what the list or the last save cached; with neither cached the learner's ratings are read
+ * once. After a clear both are dropped (rating again needs no version). `cleared: false` (already cleared) is the same outcome.
+ */
+async function apiClearCompetencyRating(
+  tenantId: string,
+  termId: string,
+  studentId: string,
+  kind: CompetencyKind,
+  item: string,
+): Promise<void> {
+  const key = versionKey(tenantId, termId, studentId, kind, item);
+  let ratingId = ratingIds.get(key);
+  if (ratingId === undefined) {
+    const existing = await listCompetencyRatings(tenantId, { termId, learnerId: studentId }).catch((err: unknown) => {
+      if (isApiError(err) && err.code === "forbidden") throw new Error(CLEAR_NOT_ALLOWED);
+      throw err;
+    });
+    for (const r of existing) cacheRating(tenantId, r);
+    ratingId = ratingIds.get(key);
+  }
+  if (ratingId === undefined) return;
+  const rowVersion = ratingVersions.get(key);
+  try {
+    await apiClient().delete("/v1/tenants/{tenantId}/competency-ratings/{ratingId}", {
+      path: { tenantId, ratingId },
+      query: rowVersion === undefined ? {} : { row_version: rowVersion },
+      tenantId,
+    });
+  } catch (err) {
+    if (isApiError(err)) {
+      if (err.code === "forbidden") throw new Error(CLEAR_NOT_ALLOWED);
+      if (err.code === "conflict") {
+        ratingVersions.delete(key);
+        ratingIds.delete(key);
+        throw new Error(CLEAR_CHANGED);
+      }
+      if (err.code === "not_found") {
+        ratingVersions.delete(key);
+        ratingIds.delete(key);
+        throw new Error(CLEAR_NOT_FOUND);
+      }
+    }
+    throw err;
+  }
+  ratingVersions.delete(key);
+  ratingIds.delete(key);
 }

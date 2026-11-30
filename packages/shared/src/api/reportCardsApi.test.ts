@@ -104,7 +104,7 @@ describe("capabilities & unsupported writes", () => {
     });
     initBackend({ kind: "api", apiUrl: BASE });
     expect(reportCardsCapabilities()).toEqual({
-      selectExamsAndOptions: false, draftWorkflow: false, comments: false, signatures: false, aiComments: false, clearCompetencyRating: false,
+      selectExamsAndOptions: false, draftWorkflow: false, comments: false, signatures: false, aiComments: false, clearCompetencyRating: true,
     });
   });
 
@@ -302,7 +302,7 @@ describe("fetchClassReportCards & publish on API", () => {
 });
 
 describe("competency ratings on API", () => {
-  it("fetches ratings, caches row_version, sends row_version on update, and rejects clearing", async () => {
+  it("fetches ratings, caches row_version and sends it on update", async () => {
     const posts: unknown[] = [];
     boot({
       [`GET ${P}/competency-ratings`]: () => list("ratings", [
@@ -341,9 +341,83 @@ describe("competency ratings on API", () => {
       { term_id: TERM1, learner_id: L1, kind: "competency", item: "communication", level_code: "EE", row_version: 2 },
       { term_id: TERM1, learner_id: L1, kind: "competency", item: "communication", level_code: "AE", row_version: 3 },
     ]);
+  });
 
-    // Clearing is not supported on the API.
-    await expect(saveCompetencyRating(T, TERM1, L1, "competency", "communication", null)).rejects.toSatisfy(isNotOnApiError);
+  const rating = (o: Record<string, unknown> = {}) => ({
+    id: "r1", tenantId: T, term_id: TERM1, learner_id: L1, kind: "competency", item: "communication",
+    level_code: "ME", rated_at: "2026-04-01T08:00:00Z", rated_by: U_ADMIN, row_version: 2, ...o,
+  });
+
+  it("clears a rating with DELETE by id and the cached row_version, then rates it again without a version", async () => {
+    const posts: unknown[] = [];
+    let cleared = false; // the server's side: a cleared rating leaves the list
+    boot({
+      [`GET ${P}/competency-ratings`]: () => list("ratings", cleared ? [] : [rating()]),
+      [`DELETE ${P}/competency-ratings/r1`]: () => { cleared = true; return { body: { cleared: true } }; },
+      [`POST ${P}/competency-ratings`]: (req) => {
+        posts.push(req.body);
+        cleared = false;
+        const body = req.body as { level_code: string };
+        return { status: 201, body: { rating: rating({ level_code: body.level_code, row_version: 4 }) } };
+      },
+    });
+
+    await fetchCompetencyRatings(TERM1, [L1]);
+    await saveCompetencyRating(T, TERM1, L1, "competency", "communication", null);
+
+    const deletes = api.callsTo(`DELETE ${P}/competency-ratings/r1`);
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]!.query.get("row_version")).toBe("2");
+
+    // Rating it again needs no version (the cleared row is gone from the list), then the new version is cached.
+    await saveCompetencyRating(T, TERM1, L1, "competency", "communication", "EE");
+    expect(posts).toEqual([{ term_id: TERM1, learner_id: L1, kind: "competency", item: "communication", level_code: "EE" }]);
+    await saveCompetencyRating(T, TERM1, L1, "competency", "communication", null);
+    expect(api.callsTo(`DELETE ${P}/competency-ratings/r1`)[1]!.query.get("row_version")).toBe("4");
+  });
+
+  it("clears a rating it has not seen by reading the learner's ratings once, and does nothing when nothing is rated", async () => {
+    boot({
+      [`GET ${P}/competency-ratings`]: (req) => list("ratings", req.query.get("learnerId") === L1 ? [rating({ row_version: 5 })] : []),
+      [`DELETE ${P}/competency-ratings/r1`]: () => ({ body: { cleared: false } }),
+    });
+    // Already cleared on the server (cleared: false) is the same outcome as cleared.
+    await saveCompetencyRating(T, TERM1, L1, "competency", "communication", null);
+    expect(api.callsTo(`DELETE ${P}/competency-ratings/r1`)[0]!.query.get("row_version")).toBe("5");
+
+    // L2 has nothing rated: no DELETE is sent.
+    await saveCompetencyRating(T, TERM1, L2, "value", "integrity", null);
+    expect(api.callsTo(`DELETE ${P}/competency-ratings/r1`)).toHaveLength(1);
+    expect(api.calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("answers the refusals of a clear in plain words and forgets the cached rating on a conflict or a missing row", async () => {
+    let answer: FakeReply = forbidden();
+    boot({
+      [`GET ${P}/competency-ratings`]: () => list("ratings", [rating()]),
+      [`DELETE ${P}/competency-ratings/r1`]: () => answer,
+    });
+    await fetchCompetencyRatings(TERM1, [L1]);
+
+    await expect(saveCompetencyRating(T, TERM1, L1, "competency", "communication", null))
+      .rejects.toThrow("Only staff with Academics access can change ratings on the new system.");
+
+    answer = { status: 409, body: { error: { code: "conflict", message: "row_version is stale" } } };
+    await expect(saveCompetencyRating(T, TERM1, L1, "competency", "communication", null))
+      .rejects.toThrow("This rating changed since you opened it. Reload to see the current rating.");
+
+    // The conflict dropped the cached id: the next clear reads the learner's ratings again (and finds the row).
+    const readsBefore = api.callsTo(`GET ${P}/competency-ratings`).length;
+    answer = { status: 404, body: { error: { code: "not_found", message: "Rating not found" } } };
+    await expect(saveCompetencyRating(T, TERM1, L1, "competency", "communication", null))
+      .rejects.toThrow("That rating was not found. Reload to see the current ratings.");
+    expect(api.callsTo(`GET ${P}/competency-ratings`).length).toBe(readsBefore + 1);
+  });
+
+  it("says so when the learner's ratings cannot be read before a clear", async () => {
+    boot({ [`GET ${P}/competency-ratings`]: () => forbidden() });
+    await expect(saveCompetencyRating(T, TERM1, L1, "competency", "communication", null))
+      .rejects.toThrow("Only staff with Academics access can change ratings on the new system.");
   });
 
   it("checks resource.academics.write for apiCanWriteCompetencyRatings", async () => {

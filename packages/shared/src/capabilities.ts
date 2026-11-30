@@ -248,7 +248,7 @@ export interface ReportCardsCapabilities {
   signatures: boolean;
   /** Bloom AI comment drafting (calls a Supabase edge function). */
   aiComments: boolean;
-  /** Clearing a competency rating back to unrated (the API has no DELETE /competency-ratings endpoint yet). */
+  /** Clearing a competency rating back to unrated (`DELETE /competency-ratings/{id}`, W1.10c: the row is kept and marked cleared). */
   clearCompetencyRating: boolean;
 }
 
@@ -257,7 +257,7 @@ const REPORT_CARDS_ON_SUPABASE: ReportCardsCapabilities = {
 };
 
 const REPORT_CARDS_ON_API: ReportCardsCapabilities = {
-  selectExamsAndOptions: false, draftWorkflow: false, comments: false, signatures: false, aiComments: false, clearCompetencyRating: false,
+  selectExamsAndOptions: false, draftWorkflow: false, comments: false, signatures: false, aiComments: false, clearCompetencyRating: true,
 };
 
 export function reportCardsCapabilities(): ReportCardsCapabilities {
