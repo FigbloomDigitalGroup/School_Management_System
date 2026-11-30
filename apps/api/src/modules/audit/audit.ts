@@ -85,6 +85,7 @@ export type SecurityEventType =
   | "academics.cbe.assessment.published"
   | "academics.cbe.assessment.closed"
   | "academics.competency.rated"
+  | "academics.competency.cleared"
   | "academics.he.course.created"
   | "academics.he.section.instructor_changed"
   | "academics.he.enrolment.created"

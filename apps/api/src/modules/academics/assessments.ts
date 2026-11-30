@@ -1683,7 +1683,7 @@ export async function publishReportCard(
        FROM learner_competency_ratings r
        JOIN class_memberships cm
          ON cm.tenant_id = r.tenant_id AND cm.learner_id = r.learner_id AND cm.active = true
-      WHERE r.tenant_id = $1 AND r.term_id = $2 AND cm.class_id = $3
+      WHERE r.tenant_id = $1 AND r.term_id = $2 AND cm.class_id = $3 AND r.cleared_at IS NULL
       ORDER BY r.learner_id, r.kind, r.item`,
     [input.tenantId, input.termId, input.classId],
   );
