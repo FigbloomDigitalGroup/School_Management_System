@@ -64,9 +64,11 @@ test.describe("Inventory on the new API (VITE_BACKEND=api)", () => {
 
     const main = page.locator("main");
 
-    // Capabilities hidden on API: History tab and Lost stat card are not shown.
-    await expect(main.getByRole("button", { name: "History" })).toHaveCount(0);
-    await expect(main.getByText("Lost", { exact: true })).toHaveCount(0);
+    // The History tab and the Lost card are on the API build since W1.7 (closed issues are read with ?status=all).
+    // StatCard writes its label upper-cased into the page text (label.toUpperCase()), so the card reads "LOST", not "Lost":
+    // an exact, case-sensitive match on "Lost" finds nothing (and the old toHaveCount(0) on it passed whether or not the card was there).
+    await expect(main.getByRole("button", { name: "History" })).toBeVisible();
+    await expect(main.getByText("LOST", { exact: true })).toBeVisible();
 
     // 1. Add a stock item.
     await main.getByRole("button", { name: "Add item" }).first().click();
@@ -107,6 +109,8 @@ test.describe("Inventory on the new API (VITE_BACKEND=api)", () => {
     await expect(holderSelect.locator("option", { hasText: "Amina Ochieng" })).toHaveCount(1, { timeout: 10_000 });
     const aminaValue = await holderSelect.locator("option", { hasText: "Amina Ochieng" }).first().getAttribute("value");
     await holderSelect.selectOption(aminaValue!);
+    // A note goes with the hand-out since W1.7.
+    await issueDialog.locator("#issue-note").fill("Cover torn on arrival");
     await issueDialog.getByRole("button", { name: "Issue" }).click();
 
     await expect(page.getByText(`${itemName} issued to Amina Ochieng.`)).toBeVisible({ timeout: 10_000 });
@@ -123,6 +127,12 @@ test.describe("Inventory on the new API (VITE_BACKEND=api)", () => {
 
     await expect(page.getByText(`${itemName} returned by Amina Ochieng.`)).toBeVisible({ timeout: 10_000 });
     await expect(main.locator('[role="row"]', { hasText: itemName })).toHaveCount(0, { timeout: 10_000 });
+
+    // 3b. It is in History now, as returned.
+    await main.getByRole("button", { name: "History" }).click();
+    const historyRow = main.locator('[role="row"]', { hasText: itemName });
+    await expect(historyRow.getByText("Amina Ochieng")).toBeVisible({ timeout: 10_000 });
+    await expect(historyRow.getByText("Returned", { exact: true })).toBeVisible();
 
     // 4. Back to Register, confirm 5 of 5 on shelf, open detail modal, and write off the item.
     await main.getByRole("button", { name: "Register" }).click();

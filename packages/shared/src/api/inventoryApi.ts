@@ -1,5 +1,6 @@
 import {
   availableCount,
+  INVENTORY_ISSUE_NOTE_MAX,
   INVENTORY_NOTES_MAX,
   type InventoryCategory,
   type InventoryIssue,
@@ -29,8 +30,11 @@ import { byYear, classGroupFromApi, currentAcademicYear } from "./setupApi";
  *    (the API audits the names of the fields it is sent). The PATCH never changes the count or the tracking type: a count
  *    moves only by a stock movement (`recordStockMovement`). A written-off item cannot be edited until `POST .../unretire`
  *    puts it back, and `GET /inventory/items` lists active items only, so `apiFetchInventoryItem` reads one item by id.
- *  - `GET /inventory/issues` returns open issues (`status = "out"`) only, so closed-issue history and the Lost
- *    counter are hidden (`issueHistory: false`), and `POST /inventory/issues` does not take a hand-out note.
+ *  - `GET /inventory/issues` answers open issues by default and takes `?status=all|out|returned|damaged|lost` (W1.7,
+ *    apps/api/docs/INVENTORY-ISSUES-FEES.md), so the History tab, the Lost counter and an item's full history read the closed issues
+ *    too. A closed issue can be for an item that was written off since, which `GET /inventory/items` leaves out: those are read
+ *    by their id so the history still names them. An issue carries a `note` (up to 1,000 characters), `POST /inventory/issues`
+ *    takes one, and closing an issue replaces it when a note is sent (the Return window sends the old note and the new one together).
  *  - `POST /inventory/issues` requires `holder_user_id` to be a school membership `user_id`, so `fetchInventoryPeople`
  *    lists only staff records linked to a user account (`userId != null`) with `id = userId`.
  *  - `issueInventoryToClass` checks active learners in the class who do not already hold an open copy, verifies
@@ -85,7 +89,8 @@ export function inventoryIssueFromApi(r: ApiIssue): InventoryIssue {
     status: r.status as IssueStatus,
     returned_condition: null,
     closed_at: r.closed_at ?? null,
-    note: null,
+    // `?? null` keeps an API that does not send it readable
+    note: r.note ?? null,
   };
 }
 
@@ -109,11 +114,15 @@ export function listApiItems(tenantId: string): Promise<ApiItem[]> {
   });
 }
 
-export function listApiIssues(tenantId: string): Promise<ApiIssue[]> {
+/** The `?status=` the issues list takes: one status, or `all` for the whole history. The API's own default is `out`. */
+export type ApiIssueStatus = "all" | IssueStatus;
+
+/** Issues by status (the open ones unless said otherwise), newest first. `status` is sent only when it is not the API's default. */
+export function listApiIssues(tenantId: string, status: ApiIssueStatus = "out"): Promise<ApiIssue[]> {
   return listAllPages(async (cursor) => {
     const r = await apiClient().get("/v1/tenants/{tenantId}/inventory/issues", {
       path: { tenantId },
-      query: { limit: API_PAGE_LIMIT, cursor },
+      query: { limit: API_PAGE_LIMIT, cursor, ...(status === "out" ? {} : { status }) },
       tenantId,
     });
     return { items: r.issues, page: r.page };
@@ -188,14 +197,31 @@ function hydrateIssues(
   });
 }
 
-export async function apiFetchInventoryIssues(tenantId: string): Promise<InventoryIssueRow[]> {
+/** How many written-off items are read by id to name a history, at most (a school writes off far fewer than this). */
+const WRITTEN_OFF_LOOKUPS = 100;
+
+/**
+ * The items a list of issues is for. `GET /inventory/items` lists active items only, so an issue closed before its item was written
+ * off would read "Unknown item": the missing ones are read by their id, a few at a time, and a failed read leaves that name unknown.
+ */
+async function withWrittenOffItems(tenantId: string, issues: ApiIssue[], items: ApiItem[]): Promise<ApiItem[]> {
+  const known = new Set(items.map((i) => i.id));
+  const missing = [...new Set(issues.map((r) => r.item_id))].filter((id) => !known.has(id)).slice(0, WRITTEN_OFF_LOOKUPS);
+  if (missing.length === 0) return items;
+  const found = await settlePool(missing, INVENTORY_ISSUE_CONCURRENCY, async (itemId) =>
+    (await apiClient().get("/v1/tenants/{tenantId}/inventory/items/{itemId}", { path: { tenantId, itemId }, tenantId })).item);
+  return [...items, ...found.flatMap((r) => (r.ok ? [r.value] : []))];
+}
+
+/** Every issue (`status` "all", the default) or one status, with names: the History tab, an item's history and the CSV. */
+export async function apiFetchInventoryIssues(tenantId: string, status: ApiIssueStatus = "all"): Promise<InventoryIssueRow[]> {
   const [issues, items, learners, staff] = await Promise.all([
-    listApiIssues(tenantId),
+    listApiIssues(tenantId, status),
     listApiItems(tenantId),
     tolerant(() => listAllLearners(tenantId), []),
     tolerant(() => listAllStaff(tenantId), []),
   ]);
-  return hydrateIssues(issues, items, learners, staff);
+  return hydrateIssues(issues, await withWrittenOffItems(tenantId, issues, items), learners, staff);
 }
 
 export async function apiFetchMyInventory(profileId: string): Promise<InventoryIssueRow[]> {
@@ -325,6 +351,13 @@ export async function apiFetchInventoryItem(itemId: string): Promise<InventoryIt
   }
 }
 
+/** A hand-out or close note as the API keeps it (trimmed, none when empty), refused here when the API would refuse it for length. */
+function assertIssueNote(note: string): string | null {
+  const text = note.trim();
+  if (text.length > INVENTORY_ISSUE_NOTE_MAX) throw new Error(`A note can be at most ${INVENTORY_ISSUE_NOTE_MAX.toLocaleString("en-KE")} characters.`);
+  return text || null;
+}
+
 export async function apiIssueInventoryItem(input: {
   tenantId: string;
   itemId: string;
@@ -341,6 +374,7 @@ export async function apiIssueInventoryItem(input: {
       holder_user_id: input.holder.kind === "staff" ? input.holder.profileId : null,
       quantity: input.quantity,
       due_on: input.dueOn,
+      note: assertIssueNote(input.note),
     },
     tenantId: input.tenantId,
   });
@@ -416,7 +450,7 @@ export async function apiCloseInventoryIssue(
     body: {
       status,
       returned_condition: status === "lost" ? null : returnedCondition,
-      note: note.trim() || null,
+      note: assertIssueNote(note),
     },
     tenantId,
   });
