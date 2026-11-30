@@ -192,15 +192,25 @@ export async function listAnnouncements(
   return { announcements: res.rows.map(mapRow), page: res.page };
 }
 
+/** An announcement as the inbox lists it: the row plus when the signed-in user first marked it read (null until they do). */
+export interface InboxAnnouncementRow extends AnnouncementRow {
+  read_at: string | null;
+}
+
 export async function listVisiblePublished(
   tx: Tx,
   input: { tenantId: string; userId: string; limit: number; rawCursor?: unknown },
-): Promise<{ announcements: AnnouncementRow[]; page: PageInfo }> {
+): Promise<{ announcements: InboxAnnouncementRow[]; page: PageInfo }> {
   const page: PageInput = { limit: input.limit, rawCursor: input.rawCursor };
-  const inner = `SELECT ${COLS} FROM communications_announcements a
+  // `read_at` is the caller's own read row (W1.10d): the join is pinned to $2, and the table's RLS (user scope) refuses any
+  // other person's row as well. One row per announcement (primary key (announcement_id, user_id)), so no duplicates.
+  const inner = `SELECT ${COLS.split(", ").map((c) => `a.${c}`).join(", ")}, r.read_at
+       FROM communications_announcements a
+       LEFT JOIN communications_announcement_reads r
+         ON r.tenant_id = a.tenant_id AND r.announcement_id = a.id AND r.user_id = $2
       WHERE a.tenant_id = $1 AND a.published_at IS NOT NULL
         AND (a.author_id = $2 OR public.communications_audience_reaches($1, a.audience, $2))`;
-  const res = await pageQuery<AnnouncementRow>(
+  const res = await pageQuery<InboxAnnouncementRow>(
     tx,
     inner,
     [input.tenantId, input.userId],
@@ -212,7 +222,10 @@ export async function listVisiblePublished(
     },
     page,
   );
-  return { announcements: res.rows.map(mapRow), page: res.page };
+  return {
+    announcements: res.rows.map((r) => ({ ...mapRow(r), read_at: r.read_at ?? null })),
+    page: res.page,
+  };
 }
 
 export async function publishAnnouncement(
