@@ -17,7 +17,7 @@ import { FlagsPanel, InsightsPanel, SeverityBadge } from "./InventoryFlags";
 import { UseByStoreChart } from "./InventoryTrends";
 import {
   mealTrend, monthLabel, PERIODS, useFlags, useInventoryBase, useItemIndex, useLevels, useMealTrend, useSpend, useStockParams, useStockRange,
-  useUniforms, useUsage, usageSeries,
+  useCanChargeToFees, useUniforms, useUsage, usageSeries,
 } from "./inventoryStockData";
 import { Badge, type Tone } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -261,6 +261,7 @@ export function StockView({ onOpenItem }: { onOpenItem: (itemId: string) => void
   const flags = useFlags(tenant.id, ready, flagFrom, range.to);
   const meals = useMealTrend(tenant.id);
   const uniforms = useUniforms(tenant.id, ready, range);
+  const canCharge = useCanChargeToFees(tenant.id);
 
   const byId = index.byId;
   const money = (c: number | null | undefined) => (c == null ? "—" : formatMoney(c, tenant.country));
@@ -328,7 +329,7 @@ export function StockView({ onOpenItem }: { onOpenItem: (itemId: string) => void
         {(store === "all" || store === "uniforms") && (
           <StatLink label={`Uniforms, ${periodLabel}`} to={to("uniforms")} loading={uniforms.issues.loading} action="Open uniforms issued and billed"
             value={`${uniformIssued.toLocaleString()} issued`}
-            sub={!caps.chargeToFees ? "still out with people" : uniformBilled == null ? "billed: loading" : `${money(uniformBilled)} billed to families`} />
+            sub={!canCharge ? "handed out in the period" : uniformBilled == null ? "billed: loading" : `${money(uniformBilled)} billed to families`} />
         )}
       </StatLinkGrid>
 

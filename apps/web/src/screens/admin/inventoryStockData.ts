@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import {
-  capRange, fetchConsumptionFlags, fetchCostPerMeal, fetchCurrentTermDates, fetchHeadcount, fetchIssueCharges, fetchItemIndex, fetchSpendByMonth,
-  fetchStockLevels, fetchUniformIssues, fetchUsage, inventoryCapabilities, monthsBack, periodRange, STORES, todayIso,
+  canChargeToFees, capRange, fetchConsumptionFlags, fetchCostPerMeal, fetchCurrentTermDates, fetchHeadcount, fetchIssueCharges, fetchItemIndex, fetchSpendByMonth,
+  fetchStockLevels, fetchUniformIssues, fetchUsage, inventoryCapabilities, monthsBack, onApi, periodRange, STORES, todayIso,
   type CostPerMealRow, type ItemIndexRow, type ReportPeriod, type StoreKey, type UsageRow,
 } from "@figbloom/shared";
 import { invalidate, useQuery } from "../../lib/queryCache";
@@ -108,9 +108,21 @@ export function useMealTrend(tenantId: string) {
   return useQuery<CostPerMealRow[]>(invKey(tenantId, "meals", from), () => fetchCostPerMeal(tenantId, from, todayIso(), "month"), { staleTime: STALE });
 }
 
+/**
+ * Whether charging families for lost or damaged items is offered, and what has been charged shown: the capability, and on the API
+ * build the Fees area's permissions (a person with only Inventory would be refused by every charge, so is not offered one). On Supabase
+ * it is the capability alone, known at once, as before.
+ */
+export function useCanChargeToFees(tenantId: string): boolean {
+  const on = inventoryCapabilities().chargeToFees;
+  const access = useQuery(on && onApi() ? invKey(tenantId, "charge-access") : null, () => canChargeToFees(tenantId), { staleTime: 5 * 60_000 });
+  return on && (!onApi() || access.data === true);
+}
+
 export function useUniforms(tenantId: string, ready: boolean, range: { from: string; to: string }) {
+  const canCharge = useCanChargeToFees(tenantId);
   const issues = useQuery(ready ? invKey(tenantId, "uniforms", range.from, range.to) : null, () => fetchUniformIssues(tenantId, range.from, range.to), { staleTime: STALE });
-  const charges = useQuery(invKey(tenantId, "charges"), () => fetchIssueCharges(tenantId), { staleTime: STALE });
+  const charges = useQuery(canCharge ? invKey(tenantId, "charges") : null, () => fetchIssueCharges(tenantId), { staleTime: STALE });
   return { issues, charges };
 }
 

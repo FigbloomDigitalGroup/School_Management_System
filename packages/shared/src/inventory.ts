@@ -215,6 +215,9 @@ export function costInputFromCents(cents: number | null): string {
 /** The most characters an item's notes may hold (the API's limit; the Supabase column checks the same). */
 export const INVENTORY_NOTES_MAX = 2000;
 
+/** The most characters the note on a hand-out may hold on the API (the column's own limit; apps/api/docs/INVENTORY-ISSUES-FEES.md). */
+export const INVENTORY_ISSUE_NOTE_MAX = 1000;
+
 export type CostParse = { ok: true; cents: number | null } | { ok: false; message: string };
 
 /** What was typed in a cost box, as cents: blank is no price; more than two decimals, a minus sign, text or a huge amount is refused with a sentence. */
