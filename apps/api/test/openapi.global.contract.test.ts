@@ -345,6 +345,16 @@ describe("Global OpenAPI parity, static schema completeness & Stage 12–16 runt
     expect(msgList.statusCode).toBe(200);
     check("GET", "/v1/tenants/{tenantId}/chat/conversations/{conversationId}/messages", 200, msgList.json());
 
+    // W1.10e: once a message exists the list carries last_message and unread_count (the sender's own message is not unread).
+    const convListAfter = await ctx.app.inject({
+      method: "GET",
+      url: `/v1/tenants/${ids.tenantA}/chat/conversations`,
+      headers,
+    });
+    expect(convListAfter.statusCode).toBe(200);
+    expect(convListAfter.json().conversations[0].last_message.body).toBe("OA7 contract message");
+    check("GET", "/v1/tenants/{tenantId}/chat/conversations", 200, convListAfter.json());
+
     // Inventory
     const itemCreate = await ctx.app.inject({
       method: "POST",
