@@ -61,7 +61,7 @@ async function assertOrgAdminOfActiveOrg(
  */
 export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Promise<void> {
   app.get("/v1/org/schools", async (request) => {
-    return withIdentityAccess(
+    const listed = await withIdentityAccess(
       pool,
       async (db) => {
         const { user } = await requireSessionAuth(db, request);
@@ -136,15 +136,42 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
           organizationSlug: r.organization_slug,
         }));
 
-        return pageFromKeysetRows(rows, {
-          limit,
-          sort,
-          fingerprint,
-          keysOf: (row) => [row.id],
-        });
+        return {
+          userId: user.id,
+          paged: pageFromKeysetRows(rows, {
+            limit,
+            sort,
+            fingerprint,
+            keysOf: (row) => [row.id],
+          }),
+        };
       },
       { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
     );
+
+    // The school's kind (K-12 or higher-ed) lives in school_profiles, which an organisation administrator cannot read
+    // (tenant-scoped, forced RLS). One narrow definer read for this page's ids (migration 133), not one query per school.
+    // The caller's id comes from the verified session above; the function re-checks the organisation membership.
+    const kinds = new Map<string, string | null>();
+    if (listed.paged.items.length > 0) {
+      const found = await withIdentityUserScope(
+        pool,
+        listed.userId,
+        async (db) =>
+          (
+            await db.query<{ tenant_id: string; institution_type: string | null }>(
+              `SELECT tenant_id, institution_type FROM public.org_school_kinds($1::uuid[])`,
+              [listed.paged.items.map((s) => s.id)],
+            )
+          ).rows,
+        { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
+      );
+      for (const r of found) kinds.set(r.tenant_id, r.institution_type);
+    }
+    return {
+      items: listed.paged.items.map((s) => ({ ...s, institutionType: kinds.get(s.id) ?? null })),
+      page: listed.paged.page,
+    };
   });
 
   /**
