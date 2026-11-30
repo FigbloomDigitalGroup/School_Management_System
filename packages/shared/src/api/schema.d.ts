@@ -3904,6 +3904,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/gate-visits/{visitId}/escalate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Escalate an open visit to the principal's office
+         * @description Marks an active (non-left) visit as escalated and stamps escalated_at. Idempotent if already escalated; refused (400) after the visitor has signed out.
+         */
+        post: operations["gateVisitsEscalate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/communications/announcements": {
         parameters: {
             query?: never;
@@ -9689,6 +9709,9 @@ export interface components {
         GateVisitAdvanceRequest: {
             /** @enum {string} */
             status: "expected" | "at_reception" | "with_host" | "left";
+            note?: string | null;
+        };
+        GateVisitEscalateRequest: {
             note?: string | null;
         };
         LivenessStatus: {
@@ -20452,6 +20475,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["GateVisitAdvanceRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        visit: components["schemas"]["GateVisit"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    gateVisitsEscalate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                visitId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GateVisitEscalateRequest"];
             };
         };
         responses: {
