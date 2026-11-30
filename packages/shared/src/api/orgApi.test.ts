@@ -24,7 +24,7 @@ const CO = "c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c0";
 
 const page = (next: string | null = null) => ({ limit: 200, next_cursor: next });
 const org = (id: string, slug: string, status = "active") => ({ id, name: `Org ${slug}`, slug, kind: "group_owner", status });
-const school = (id: string, organizationId: string, name: string, status = "active") => ({ id, name, slug: name.toLowerCase().replace(/ /g, "-"), status, organizationId, organizationName: "x", organizationSlug: "x" });
+const school = (id: string, organizationId: string, name: string, status = "active", institutionType: "k12" | "higher_ed" | null = "k12") => ({ id, name, slug: name.toLowerCase().replace(/ /g, "-"), status, organizationId, organizationName: "x", organizationSlug: "x", institutionType });
 const orgMe = { body: { user: { id: USER, full_name: "Grace Wambui", email: "grace@org.test", must_change_password: false, platform_role: null }, session: {}, memberships: [], membershipsComplete: true, authz: { role: "org_admin", tenantId: null, isSuperAdmin: false } } };
 const schoolAdminMe = { body: { ...orgMe.body, memberships: [{ tenantId: S1, role: "school_admin", loginId: "AD-0001", tenantStatus: "active" }], authz: { role: "school_admin", tenantId: S1, isSuperAdmin: false } } };
 
@@ -55,6 +55,18 @@ describe("mapping", () => {
     expect(orgSchoolFromApi({ ...school(S1, ORG_A, "X"), status: "weird" }).status).toBe("setup_stalled");
   });
 
+  it("a school's kind comes from the API; none, or an API that does not send it, reads as K-12; subtype and delivery stay unknown", () => {
+    expect(orgSchoolFromApi(school(S1, ORG_A, "Alpha", "active", "k12")).institution_type).toBe("k12");
+    const he = orgSchoolFromApi(school(S2, ORG_A, "Beta College", "active", "higher_ed"));
+    expect(he.institution_type).toBe("higher_ed");
+    expect([he.higher_ed_subtype, he.delivery_mode]).toEqual([null, "in_person"]);
+    expect(orgSchoolFromApi(school(S3, ORG_A, "Gamma", "active", null)).institution_type).toBe("k12");
+    const { institutionType: _omitted, ...older } = school(S1, ORG_A, "Old");
+    expect(orgSchoolFromApi(older).institution_type).toBe("k12");
+    // An unknown value is never read as higher-ed.
+    expect(orgSchoolFromApi({ ...school(S1, ORG_A, "Odd"), institutionType: "college" as never }).institution_type).toBe("k12");
+  });
+
   it("orgHomePath: none, one dashboard, or the picker", () => {
     const o = organizationFromApi(org(ORG_A, "north"));
     expect(orgHomePath([])).toBeNull();
@@ -72,17 +84,17 @@ describe("mapping", () => {
 });
 
 describe("capabilities", () => {
-  it("on the API: the reads and school access; figures, kinds, adding schools and admins hidden", () => {
+  it("on the API: the reads, school kind and school access; figures, last-updated, adding schools and admins hidden", () => {
     boot({});
     expect(orgCapabilities()).toEqual({
-      schoolFigures: false, schoolKind: false, addSchool: false, openForSignIn: false, schoolAdmins: false, openSchoolConsole: true,
+      schoolFigures: false, schoolKind: true, schoolUpdated: false, addSchool: false, openForSignIn: false, schoolAdmins: false, openSchoolConsole: true,
       inviteOrgAdmin: false, createOrganization: false, pageViewLog: false, schoolAccess: true,
     });
   });
 
   it("on Supabase: everything the console had, and no API school access", () => {
     initBackend({ kind: "supabase" });
-    expect(orgCapabilities()).toMatchObject({ schoolFigures: true, addSchool: true, inviteOrgAdmin: true, pageViewLog: true, schoolAccess: false });
+    expect(orgCapabilities()).toMatchObject({ schoolFigures: true, schoolKind: true, schoolUpdated: true, addSchool: true, inviteOrgAdmin: true, pageViewLog: true, schoolAccess: false });
   });
 });
 
@@ -106,6 +118,13 @@ describe("organizations.ts on the API", () => {
     boot({ "GET /v1/org/schools": { body: { items: [school(S1, ORG_A, "Alpha"), school(S2, ORG_B, "Beta"), school(S3, ORG_A, "Gamma", "suspended")], page: page() } } });
     expect((await fetchOrganizationTenantSummaries(ORG_A)).map((s) => s.tenant_id)).toEqual([S1, S3]);
     expect((await fetchAllMyOrganizationTenantSummaries()).map((s) => s.tenant_id)).toEqual([S1, S2, S3]);
+  });
+
+  it("school summaries carry each school's kind from the list (no extra request)", async () => {
+    boot({ "GET /v1/org/schools": { body: { items: [school(S1, ORG_A, "Alpha"), school(S2, ORG_A, "Beta College", "active", "higher_ed"), school(S3, ORG_A, "Gamma", "active", null)], page: page() } } });
+    const rows = await fetchOrganizationTenantSummaries(ORG_A);
+    expect(rows.map((s) => [s.name, s.institution_type])).toEqual([["Alpha", "k12"], ["Beta College", "higher_ed"], ["Gamma", "k12"]]);
+    expect(api.callsTo("GET /v1/org/schools")).toHaveLength(1);
   });
 
   it("the organisation's admins, with the signed-in person marked", async () => {
