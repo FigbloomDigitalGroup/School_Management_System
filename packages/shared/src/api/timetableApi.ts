@@ -13,7 +13,7 @@ import { apiListTeachingAssignments, apiMyStaffId, apiStaffNames, apiSubjectName
  *    label, so a period is named by its subject; "Games", "Library" or "Break" cannot be a period unless the school makes them
  *    subjects. Saturday and Sunday slots are not shown (the screens' week is Monday to Friday).
  *  - Who teaches a period is the teaching assignment of that subject in that class (the slot's own link when it has one).
- *  - Slots can be made and listed, not changed or removed.
+ *  - Slots can be made, listed, edited (`PATCH`), and archived (`POST .../archive`).
  */
 
 type ApiSlot = components["schemas"]["TimetableSlot"];
@@ -151,5 +151,46 @@ export async function apiAddClassPeriod(p: NewClassPeriod, tenantId?: string): P
       class_id: p.classId, subject_id: p.subjectId, teaching_assignment_id: assignment?.id ?? null,
       day_of_week: DAYS.indexOf(p.day) + 1, starts_at: p.startsAt, ends_at: p.endsAt, room: p.room?.trim() ? p.room.trim() : null,
     },
+  });
+}
+
+export interface UpdateClassPeriod {
+  classId: string;
+  day: Weekday;
+  startsAt: string;
+  endsAt: string;
+  subjectId: string;
+  room: string | null;
+}
+
+/**
+ * Edits one active period (`PATCH /v1/tenants/{tenantId}/timetable-slots/{slotId}`). Re-links the subject's active
+ * teaching assignment in that class (or null when none exists). Passes on `409 conflict` when the new window overlaps
+ * another active slot for the same class and day.
+ */
+export async function apiUpdateClassPeriod(slotId: string, p: UpdateClassPeriod, tenantId?: string): Promise<void> {
+  const tid = tenantIdOrThrow(tenantId);
+  const assignment = (await apiListTeachingAssignments(tid, p.classId)).find((a) => a.subject_id === p.subjectId);
+  await apiClient().patch("/v1/tenants/{tenantId}/timetable-slots/{slotId}", {
+    path: { tenantId: tid, slotId }, tenantId: tid,
+    body: {
+      subject_id: p.subjectId,
+      teaching_assignment_id: assignment?.id ?? null,
+      day_of_week: DAYS.indexOf(p.day) + 1,
+      starts_at: p.startsAt,
+      ends_at: p.endsAt,
+      room: p.room?.trim() ? p.room.trim() : null,
+    },
+  });
+}
+
+/**
+ * Archives one active period (`POST /v1/tenants/{tenantId}/timetable-slots/{slotId}/archive`). The record is kept in
+ * history, leaves active lists, and frees its time window for new or edited periods.
+ */
+export async function apiArchiveClassPeriod(slotId: string, tenantId?: string): Promise<void> {
+  const tid = tenantIdOrThrow(tenantId);
+  await apiClient().post("/v1/tenants/{tenantId}/timetable-slots/{slotId}/archive", {
+    path: { tenantId: tid, slotId }, tenantId: tid,
   });
 }

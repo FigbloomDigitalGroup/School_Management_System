@@ -259,7 +259,7 @@ export function AdminClasses() {
         />
       )}
 
-      {editingTimetableFor && caps.classTimetable && (
+      {editingTimetableFor && !timetableCaps.classPeriods && caps.classTimetable && (
         <TimetableEditor
           entityId={editingTimetableFor.id}
           title={editingTimetableFor.name}

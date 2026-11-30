@@ -41,7 +41,7 @@ export interface SetupCapabilities {
   editClassRoom: boolean;
   /** Promote a class's learners at the year's end. Not on the API: it has no bulk move that ends memberships and places learners in the next year's class. */
   promoteClass: boolean;
-  /** A class's weekly timetable grid editor. Not on the API: a timetable slot can be made and listed (`Timetable.classPeriods`) but not changed or removed. */
+  /** Editing a class's timetable: whole-week grid on Supabase, per-period add/edit/archive (`ClassPeriods`) on the API (W1.9). */
   classTimetable: boolean;
   /** Edit a subject once made: its name, code and, where `subjectDetails` is on, its years. The API refuses a code another subject has (409) and changes nothing on an archived subject. */
   editSubject: boolean;
@@ -68,7 +68,7 @@ const SETUP_ON_SUPABASE: SetupCapabilities = {
 };
 
 const SETUP_ON_API: SetupCapabilities = {
-  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: false, classTimetable: false,
+  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: false, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: false, changeSubjectTeacher: true,
   feeSetup: false, schoolCrest: false, aiSettings: false,
 };
