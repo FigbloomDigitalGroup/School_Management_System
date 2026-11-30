@@ -78,8 +78,9 @@ control throws `NotOnApiError`.
 31. **Chat messages come newest first with no `since`**, so a poll re-reads a page. A `since` (or `after`) cursor on
     `GET .../messages` and on the conversation list would make polling cheaper (B7).
 32. **The announcements inbox has no read state and no author name.** Items have the composer's shape, with `author_id`
-    only. `communications_announcement_reads` is written by `POST .../read` and never returned. Add `read_at` (null when
-    unread) and the author's name and role to each inbox item. Class and year-group notices also reach no parent or learner
+    only. `communications_announcement_reads` is written by `POST .../read` and was never returned. **The read state is
+    now returned** (W1.10d, `apps/api/docs/ANNOUNCEMENT-INBOX.md`: `read_at`, null when unread; the web half, which turns
+    `Notices.readState` on, is still to do). Still missing: the author's name and role on each inbox item. Class and year-group notices also reach no parent or learner
     until their accounts are linked (FIG-1869), and `recipients` in a class audience is ignored by
     `communications_audience_reaches`.
 33. **A teacher cannot send a class message.** `POST /communications/announcements` and `.../publish` need
