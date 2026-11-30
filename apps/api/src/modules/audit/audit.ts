@@ -154,6 +154,7 @@ export type SecurityEventType =
   | "communications.announcement.published"
   | "communications.visit.created"
   | "communications.visit.advanced"
+  | "communications.visit.escalated"
   | "communications.visit.viewed"
   | "communications.visit.list_viewed"
   | "communications.notification_preferences.updated"
