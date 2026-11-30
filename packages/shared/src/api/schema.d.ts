@@ -10019,6 +10019,19 @@ export interface components {
              * @enum {string|null}
              */
             peer_role?: "school_admin" | "teacher" | "parent" | "student" | "driver" | "staff" | null;
+            /** @description List only (W1.10e). Messages the other person sent that the caller has not read: newer than the caller's last_read_at (all of them while it was never set). The caller's own messages never count. POST .../read sets it to 0. */
+            unread_count?: number;
+            /** @description List only (W1.10e). The newest message in the chat; null while it has none. */
+            last_message?: components["schemas"]["ChatConversationLastMessage"] | null;
+        };
+        ChatConversationLastMessage: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sender_id: string;
+            body: string;
+            /** Format: date-time */
+            created_at: string;
         };
         ChatStaffContact: {
             /** Format: uuid */
