@@ -917,12 +917,12 @@ export function canManageMaterials(adminAreas: readonly string[], role?: string)
 
 /** Gate & reception visitor log (admin/visitors, teacher/visitors and staff/visitors). */
 export interface VisitorsCapabilities {
-  /** Escalating an existing visit to the principal's office after arrival (API escalates principal visits on creation only). */
+  /** Escalating an existing visit to the principal's office after arrival (`POST /gate-visits/{id}/escalate` on the API; the same right as advancing a visit). */
   escalateAfterArrival: boolean;
 }
 
 const VISITORS_ON_SUPABASE: VisitorsCapabilities = { escalateAfterArrival: true };
-const VISITORS_ON_API: VisitorsCapabilities = { escalateAfterArrival: false };
+const VISITORS_ON_API: VisitorsCapabilities = { escalateAfterArrival: true };
 
 export function visitorsCapabilities(): VisitorsCapabilities {
   return onApi() ? VISITORS_ON_API : VISITORS_ON_SUPABASE;
