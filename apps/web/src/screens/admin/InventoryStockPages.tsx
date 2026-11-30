@@ -16,7 +16,7 @@ import { PerHeadCharts, TopItemsCharts, UseByStoreChart } from "./InventoryTrend
 import { CoverBar, LowStockTable, MealTrendChart, StockFilters, StockLevelCell, UsageTable } from "./InventoryStock";
 import {
   mealTrend, monthLabel, PERIODS, useFlags, useInventoryBase, useItemIndex, useLevels, useMealTrend, useSpend, useStockParams, useStockRange,
-  useUniforms, useUsage, usageSeries,
+  useCanChargeToFees, useUniforms, useUsage, usageSeries,
 } from "./inventoryStockData";
 
 /**
@@ -52,11 +52,13 @@ export function InventoryStockPage() {
   const { tenant } = useTenantSession();
   const { range, termAvailable } = useStockRange(tenant.id, period);
   const caps = inventoryCapabilities();
+  const canCharge = useCanChargeToFees(tenant.id);
   const fixedStore: StoreKey | null = s === "clinic" ? "clinic" : s === "kitchen" ? "kitchen" : s === "uniforms" ? "uniforms" : null;
   const t = { ...TITLES[s] };
   // what the API build cannot do changes what two of the pages can say
   if (s === "clinic" && !caps.sickBayUsesStock) t.blurb = "Sick-bay supplies: what was used in the period and the flags on them. Record the medicine given in the sick bay as use: it does not come off stock by itself on the new system yet.";
-  if (s === "uniforms" && !caps.chargeToFees) t.blurb = "Uniform items still out with people that were handed out in the period. Returned ones are not listed on the new system yet, and charging families for them is not there either.";
+  // billing is shown only to a person who may charge families, so for anyone else the page is the hand-outs alone
+  if (s === "uniforms" && !canCharge) t.blurb = "Uniform items handed out in the period.";
 
   return (
     <>
@@ -295,7 +297,7 @@ function UniformsSection() {
   const { ready, range } = useStockRange(tenant.id, period);
   const { issues, charges } = useUniforms(tenant.id, ready, range);
   const money = useMoney();
-  const caps = inventoryCapabilities();
+  const canCharge = useCanChargeToFees(tenant.id);
   const rows = useMemo(() => {
     const by = new Map<string, { item_id: string; name: string; copies: number; learners: Set<string>; billedCents: number; billed: number }>();
     for (const i of issues.data ?? []) {
@@ -319,8 +321,8 @@ function UniformsSection() {
     <Loading when={issues.loading || !ready}>
       <StatRow stats={[
         { label: "Issued", value: copies.toLocaleString(), sub: `${new Set((issues.data ?? []).map((i) => i.student_id).filter(Boolean)).size.toLocaleString()} learners` },
-        // charging a family for a lost or damaged item is not on the API, so there is nothing billed to show there
-        ...(caps.chargeToFees ? [{ label: "Billed to families", value: charges.loading ? "…" : money(billed), sub: `${rows.reduce((a, r) => a + r.billed, 0).toLocaleString()} charges` }] : []),
+        // what was charged is shown only to a person who may charge families (the Fees area, on the API build)
+        ...(canCharge ? [{ label: "Billed to families", value: charges.loading ? "…" : money(billed), sub: `${rows.reduce((a, r) => a + r.billed, 0).toLocaleString()} charges` }] : []),
         { label: "Items", value: String(rows.length), sub: "uniform lines handed out" },
       ]} />
       {months.length > 1 && (
@@ -334,12 +336,12 @@ function UniformsSection() {
           { key: "name", header: "Item", width: "1.8fr", render: (r: (typeof rows)[number]) => <Cell>{r.name}</Cell> },
           { key: "copies", header: "Issued", align: "right", render: (r: (typeof rows)[number]) => <Mono>{r.copies.toLocaleString()}</Mono> },
           { key: "learners", header: "Learners", align: "right", render: (r: (typeof rows)[number]) => <Mono>{r.learners.size.toLocaleString()}</Mono> },
-          ...(caps.chargeToFees ? [{ key: "billed", header: "Billed", align: "right" as const, render: (r: (typeof rows)[number]) => <span className="text-[13px]">{r.billed ? `${money(r.billedCents)} · ${r.billed}` : "—"}</span> }] : []),
+          ...(canCharge ? [{ key: "billed", header: "Billed", align: "right" as const, render: (r: (typeof rows)[number]) => <span className="text-[13px]">{r.billed ? `${money(r.billedCents)} · ${r.billed}` : "—"}</span> }] : []),
         ]}
         rows={rows}
         rowKey={(r) => r.item_id}
         minWidth="560px"
-        empty={{ title: "No uniforms issued in this period", body: caps.chargeToFees ? "Issue uniforms from the register and charge them to fees from History." : "Issue uniforms from the register and they show up here while they are out." }}
+        empty={{ title: "No uniforms issued in this period", body: canCharge ? "Issue uniforms from the register and charge them to fees from History." : "Issue uniforms from the register and they show up here." }}
       />
       <p className="text-[12px] text-ink-faint">Quantities are copies; {formatQty(copies, null)} in all for {PERIODS.find((p) => p.key === period)!.label.toLowerCase()}.</p>
     </Loading>

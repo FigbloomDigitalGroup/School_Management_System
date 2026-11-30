@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  chargeLearner, costInputFromCents, countryProfile, fetchIssueCharges, INVENTORY_NOTES_MAX, inventoryCapabilities, onApi, parseCostInput, suggestedCharge, voidFeeCharge, type FeeCharge,
+  chargeLearner, costInputFromCents, countryProfile, fetchIssueCharges, INVENTORY_ISSUE_NOTE_MAX, INVENTORY_NOTES_MAX, inventoryCapabilities, onApi, parseCostInput, suggestedCharge, voidFeeCharge, type FeeCharge,
   closeInventoryIssue, daysOverdue, endOfSchoolYear, fetchInventory, fetchInventoryIssues, fetchInventoryItem, fetchInventoryPeople,
   fetchInventorySummary, fetchIssuesPage, fetchItemIssues, fetchRegisterPage, formatMoney,
   formatQty, formatShortDate, INVENTORY_CATEGORY_LABEL, isOverdue, ISSUE_STATUS_LABEL, issueInventoryItem, issueInventoryToClass,
@@ -23,7 +23,7 @@ import { useToast } from "../../components/ui/Toast";
 import { invalidate, useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import { MovementList, MovementModal, StockLevelCell, StockView, type MoveAction } from "./InventoryStock";
-import { invalidateInventory, invKey } from "./inventoryStockData";
+import { invalidateInventory, invKey, useCanChargeToFees } from "./inventoryStockData";
 
 type Tab = "register" | "stock" | "out" | "overdue" | "history";
 const TABS: { key: Tab; label: string }[] = [
@@ -69,6 +69,8 @@ export function AdminInventory() {
   const toast = useToast();
   const { tenant } = useTenantSession();
   const caps = inventoryCapabilities();
+  // charging families, and showing what was charged: where the person may (on the API build, the Fees area)
+  const canCharge = useCanChargeToFees(tenant.id);
   // The stock tab needs stock movements (on the API: apps/api/docs/INVENTORY-STOCK.md); History needs closed issues.
   const visibleTabs = TABS.filter((t) => (t.key !== "stock" || caps.stockMovements) && (t.key !== "history" || caps.issueHistory));
   const [params, setParams] = useSearchParams();
@@ -116,7 +118,7 @@ export function AdminInventory() {
   const pageTotal = pageQ.data?.total;
   if (pageTotal != null && pageTotal !== total) setTotal(pageTotal);
   // fee charges matter only where lost / damaged issues are listed
-  const chargesQ = useQuery(tab === "history" && caps.chargeToFees ? invKey(tenant.id, "charges") : null, () => fetchIssueCharges(tenant.id), { staleTime: 60_000 });
+  const chargesQ = useQuery(tab === "history" && canCharge ? invKey(tenant.id, "charges") : null, () => fetchIssueCharges(tenant.id), { staleTime: 60_000 });
 
   function search(value: string) {
     setTyped(value);
@@ -252,8 +254,8 @@ export function AdminInventory() {
             rows={issuesQ.data?.rows ?? []}
             onReturn={setReturning}
             onHolder={caps.issueHistory ? showHolder : undefined}
-            charges={caps.chargeToFees ? (chargesQ.data ?? null) : null}
-            onCharge={caps.chargeToFees && tab === "history" ? setCharging : undefined}
+            charges={canCharge ? (chargesQ.data ?? null) : null}
+            onCharge={canCharge && tab === "history" ? setCharging : undefined}
             country={tenant.country}
             pageSize={0}
             empty={
@@ -684,7 +686,7 @@ function IssueModal({ item, onClose, onIssued }: {
           <Button onClick={() => setDueOn(endOfSchoolYear())}>End of year</Button>
           {dueOn && <Button onClick={() => setDueOn("")}>No date</Button>}
         </div>
-        {kind !== "class" && caps.issueNote && <TextField id="issue-note" label="Note (optional)" placeholder="e.g. Cover torn on arrival" value={note} onChange={(e) => setNote(e.target.value)} />}
+        {kind !== "class" && caps.issueNote && <TextField id="issue-note" label="Note (optional)" placeholder="e.g. Cover torn on arrival" maxLength={onApi() ? INVENTORY_ISSUE_NOTE_MAX : undefined} value={note} onChange={(e) => setNote(e.target.value)} />}
         {error && <p role="alert" className="text-[12.5px] text-warn-ink">{error}</p>}
       </div>
     </Modal>
@@ -694,7 +696,8 @@ function IssueModal({ item, onClose, onIssued }: {
 // ---------------------------------------------------------------- return
 
 function ReturnModal({ issue, onClose, onDone }: { issue: InventoryIssueRow; onClose: () => void; onDone: (msg: string) => void }) {
-  const caps = inventoryCapabilities();
+  const { tenant } = useTenantSession();
+  const canCharge = useCanChargeToFees(tenant.id);
   const [outcome, setOutcome] = useState<Exclude<IssueStatus, "out">>("returned");
   const [condition, setCondition] = useState<ItemCondition>(issue.condition_out ?? "good");
   const [note, setNote] = useState("");
@@ -709,7 +712,7 @@ function ReturnModal({ issue, onClose, onDone }: { issue: InventoryIssueRow; onC
       const fullNote = note.trim() && issue.note ? `${issue.note} · ${note.trim()}` : note;
       await closeInventoryIssue(issue.id, outcome, outcome === "lost" ? null : condition, fullNote);
       // Never charged automatically: the office can do it from History if the family is to pay.
-      const chargeHint = caps.chargeToFees && issue.holderKind === "learner" && outcome !== "returned" ? " To charge the family, use Charge to fees under History." : "";
+      const chargeHint = canCharge && issue.holderKind === "learner" && outcome !== "returned" ? " To charge the family, use Charge to fees under History." : "";
       onDone((outcome === "lost"
         ? `${issue.itemName} marked lost by ${issue.holderName}.`
         : `${issue.itemName} returned by ${issue.holderName}.`) + chargeHint);
@@ -802,7 +805,7 @@ function ChargeForm({ issue, unitCostCents, existing, country, onClose, onDone }
 
   const cancel = () => run(async () => {
     if (!voidReason.trim()) throw new Error("Say why the charge is being cancelled.");
-    await voidFeeCharge(existing!.id, voidReason);
+    await voidFeeCharge(existing!.id, voidReason, existing!.invoiceId);
     return `Charge cancelled. ${issue.holderName}'s balance is ${formatMoney(existing!.amountCents, country)} lower.`;
   });
 
