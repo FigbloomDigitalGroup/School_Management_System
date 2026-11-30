@@ -201,3 +201,34 @@ export async function advanceGateVisit(
   });
   return res.rows[0];
 }
+
+export async function escalateGateVisit(
+  tx: Tx,
+  input: { tenantId: string; visitId: string; actorUserId: string; note?: string | null },
+): Promise<GateVisit> {
+  const current = await getGateVisit(tx, input.tenantId, input.visitId);
+  if (!current) throw notFound("Visit not found");
+  if (current.status === "left") {
+    throw validationError("A signed-out visit cannot be escalated");
+  }
+  if (current.escalated) {
+    return current;
+  }
+  const res = await tx.query<GateVisit>(
+    `UPDATE gate_visits
+        SET escalated = true,
+            escalated_at = now(),
+            note = COALESCE($3, note)
+      WHERE tenant_id = $1 AND id = $2
+      RETURNING ${COLS}`,
+    [input.tenantId, input.visitId, input.note ?? null],
+  );
+  if (!res.rows[0]) throw notFound("Visit not found");
+  await recordSecurityEvent(tx, {
+    eventType: "communications.visit.escalated",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { visitId: input.visitId, status: res.rows[0].status },
+  });
+  return res.rows[0];
+}
