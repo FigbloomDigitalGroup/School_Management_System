@@ -46,6 +46,7 @@ export function parseAuditSearch(value: unknown): string | undefined {
 const LABELS: Record<string, string> = {
   "academics.mark.upserted": "Marks saved",
   "academics.competency.rated": "Competency rated",
+  "academics.competency.cleared": "Competency rating cleared",
   "academics.timetable.published": "Timetable published",
   "academics.year.current_set": "Current academic year set",
   "academics.term.current_set": "Current term set",

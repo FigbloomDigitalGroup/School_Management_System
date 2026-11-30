@@ -8279,8 +8279,9 @@ paths:
         - academics
       summary: Rate a learner competency or value
       description: One current rating per (term, learner, kind, item). First write 201 created; same level 200 unchanged;
-        level change requires row_version 200 updated. Codes must match the reference catalogue (e.g. communication,
-        respect).
+        level change requires row_version 200 updated. Rating an item again after it was cleared (DELETE) is a new
+        current rating, 201 created, and needs no row_version. Codes must match the reference catalogue (e.g.
+        communication, respect).
       operationId: upsertCompetencyRating
       security:
         - bearerAuth: []
@@ -8355,8 +8356,9 @@ paths:
       tags:
         - academics
       summary: List competency and value ratings
-      description: "Newest first. Optional `termId`, `learnerId`. Paged (FIG-1621): `limit` 1-200 (default 50), opaque
-        `cursor` from `page.next_cursor`, fixed sort (`sort` is refused)."
+      description: "Newest first. Optional `termId`, `learnerId`. Ratings that were cleared (DELETE) are not listed.
+        Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is
+        refused)."
       operationId: listCompetencyRatings
       security:
         - bearerAuth: []
@@ -8413,6 +8415,67 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/competency-ratings/{ratingId}:
+    delete:
+      tags:
+        - academics
+      summary: Clear a competency or value rating
+      description: Puts the item back to unrated. The rating row is kept with its last level (`cleared_at`), so nothing is
+        lost, but it is no longer listed, counted, or put on a new report card. Clearing an already cleared rating is a
+        no-op (200, `cleared` false). A report card already published keeps the rating it was published with.
+        Rating the item again later makes a new current rating (201 created). `row_version` is optional; when sent it
+        must be the current one (409 otherwise).
+      operationId: clearCompetencyRating
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: ratingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: row_version
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - cleared
+                properties:
+                  cleared:
+                    type: boolean
+                    description: false when the rating was already cleared (nothing changed).
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/evidence-assets:
     post:
       tags:

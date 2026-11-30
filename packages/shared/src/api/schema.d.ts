@@ -2548,16 +2548,36 @@ export interface paths {
         };
         /**
          * List competency and value ratings
-         * @description Newest first. Optional `termId`, `learnerId`. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused).
+         * @description Newest first. Optional `termId`, `learnerId`. Ratings that were cleared (DELETE) are not listed. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused).
          */
         get: operations["listCompetencyRatings"];
         put?: never;
         /**
          * Rate a learner competency or value
-         * @description One current rating per (term, learner, kind, item). First write 201 created; same level 200 unchanged; level change requires row_version 200 updated. Codes must match the reference catalogue (e.g. communication, respect).
+         * @description One current rating per (term, learner, kind, item). First write 201 created; same level 200 unchanged; level change requires row_version 200 updated. Rating an item again after it was cleared (DELETE) is a new current rating, 201 created, and needs no row_version. Codes must match the reference catalogue (e.g. communication, respect).
          */
         post: operations["upsertCompetencyRating"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/competency-ratings/{ratingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Clear a competency or value rating
+         * @description Puts the item back to unrated. The rating row is kept with its last level (`cleared_at`), so nothing is lost, but it is no longer listed, counted, or put on a new report card. Clearing an already cleared rating is a no-op (200, `cleared` false). A report card already published keeps the rating it was published with. Rating the item again later makes a new current rating (201 created). `row_version` is optional; when sent it must be the current one (409 otherwise).
+         */
+        delete: operations["clearCompetencyRating"];
         options?: never;
         head?: never;
         patch?: never;
@@ -17257,6 +17277,42 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    clearCompetencyRating: {
+        parameters: {
+            query?: {
+                row_version?: number;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                ratingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description false when the rating was already cleared (nothing changed). */
+                        cleared: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listEvidenceAssets: {

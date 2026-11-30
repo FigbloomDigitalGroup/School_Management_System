@@ -73,8 +73,9 @@ describe("OA-1 static contract", () => {
     // + migration 127: PATCH, publish, unpublish and archive a learning material;
     // + migration 128: PATCH and archive an online exam paper;
     // + migration 129: PATCH (rename) and archive an exam (assessment);
-    // + W1.9 (no migration; 029 grants): PATCH and archive a timetable slot.
-    expect(stage910Ops().length).toBe(103);
+    // + W1.9 (no migration; 029 grants): PATCH and archive a timetable slot;
+    // + W1.10c (migration 134): DELETE (clear) a competency rating.
+    expect(stage910Ops().length).toBe(104);
   });
 });
 
@@ -85,7 +86,7 @@ describe("OA-1 runtime conformance tour", () => {
   const covered = new Set<string>();
   const problems: string[] = [];
 
-  async function call(method: "GET" | "POST" | "PUT" | "PATCH", template: string, vars: Record<string, string>, payload?: unknown, query = "") {
+  async function call(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", template: string, vars: Record<string, string>, payload?: unknown, query = "") {
     const url = template.replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? `MISSING_${k}`) + query;
     const res = await ctx.app.inject({
       method,
@@ -240,8 +241,9 @@ describe("OA-1 runtime conformance tour", () => {
     await call("POST", `${T}/cbe-assessments/{cbeAssessmentId}/publish`, v);
     await call("POST", `${T}/cbe-assessments/{cbeAssessmentId}/close`, v);
     await call("GET", `${T}/learners/{learnerId}/cbe-progress`, v, undefined, `?termId=${v.termId}`);
-    await call("POST", `${T}/competency-ratings`, v, { term_id: v.termId, learner_id: v.learnerId, kind: "competency", item: "communication", level_code: "ME" });
+    const ratingId = (await call("POST", `${T}/competency-ratings`, v, { term_id: v.termId, learner_id: v.learnerId, kind: "competency", item: "communication", level_code: "ME" })).rating.id as string;
     await call("GET", `${T}/competency-ratings`, v, undefined, `?termId=${v.termId}`);
+    await call("DELETE", `${T}/competency-ratings/{ratingId}`, { ...v, ratingId });
     await call("POST", `${T}/evidence-assets`, v, { provenance_id: v.provenanceId, title: "Tour evidence", learner_id: v.learnerId });
     await call("GET", `${T}/evidence-assets`, v);
 

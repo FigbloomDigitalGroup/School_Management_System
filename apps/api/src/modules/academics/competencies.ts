@@ -78,6 +78,14 @@ type RatingRow = {
 
 const RATING_COLS = `id, tenant_id, term_id, learner_id, kind, item, level_code, rated_at, rated_by, row_version`;
 
+/**
+ * A rating that was cleared (W1.10c, migration 134) keeps its row and its last level, so the history is never lost, but it is
+ * no longer the learner's rating: every reader filters `cleared_at IS NULL`. Only the two writers below read the column.
+ */
+const RATING_COLS_WITH_CLEARED = `${RATING_COLS}, cleared_at`;
+
+type RatingRowWithCleared = RatingRow & { cleared_at: Date | string | null };
+
 function mapRating(row: RatingRow): PublicCompetencyRating {
   return {
     id: row.id,
@@ -118,8 +126,8 @@ export async function upsertCompetencyRating(
   const item = assertItem(kind, input.item);
   const level_code = assertLevel(input.level_code);
 
-  const current = await tx.query<RatingRow>(
-    `SELECT ${RATING_COLS} FROM learner_competency_ratings
+  const current = await tx.query<RatingRowWithCleared>(
+    `SELECT ${RATING_COLS_WITH_CLEARED} FROM learner_competency_ratings
       WHERE tenant_id = $1 AND term_id = $2 AND learner_id = $3 AND kind = $4 AND item = $5
       FOR UPDATE`,
     [input.tenantId, input.term_id, input.learner_id, kind, item],
@@ -143,6 +151,52 @@ export async function upsertCompetencyRating(
         actorUserId: input.actorUserId,
         tenantId: input.tenantId,
         detail: { ratingId: row.id, kind, item, learnerId: row.learner_id, termId: row.term_id },
+        ip: input.ip,
+      });
+      return { rating: mapRating(row), outcome: "created" };
+    }
+    if (existing.cleared_at !== null) {
+      // A cleared rating is "no rating": rating again makes a new current rating (201 created), on the same row so the
+      // revision history continues. The caller has no row_version to send (the list no longer shows the row), so none, 0 or
+      // the cleared row's own version are all accepted; any other number is a stale client.
+      if (
+        input.row_version !== undefined &&
+        input.row_version !== null &&
+        input.row_version !== 0 &&
+        input.row_version !== existing.row_version
+      ) {
+        throw conflict("The rating was changed by someone else");
+      }
+      const revived = await tx.query<RatingRow>(
+        `UPDATE learner_competency_ratings
+            SET level_code = $3, rated_by = $4, rated_at = now(), row_version = row_version + 1,
+                cleared_at = NULL, cleared_by = NULL
+          WHERE id = $1 AND row_version = $2 AND cleared_at IS NOT NULL
+          RETURNING ${RATING_COLS}`,
+        [existing.id, existing.row_version, level_code, input.actorUserId],
+      );
+      const row = revived.rows[0];
+      if (!row) throw conflict("The rating was changed by someone else");
+      await tx.query(
+        `INSERT INTO learner_competency_rating_revisions
+           (tenant_id, rating_id, previous_level_code, new_level_code, resulting_row_version, revised_by)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [input.tenantId, row.id, existing.level_code, level_code, row.row_version, input.actorUserId],
+      );
+      await recordSecurityEvent(tx, {
+        eventType: "academics.competency.rated",
+        actorUserId: input.actorUserId,
+        tenantId: input.tenantId,
+        detail: {
+          ratingId: row.id,
+          kind,
+          item,
+          learnerId: row.learner_id,
+          termId: row.term_id,
+          fromRowVersion: existing.row_version,
+          toRowVersion: row.row_version,
+          afterClear: true,
+        },
         ip: input.ip,
       });
       return { rating: mapRating(row), outcome: "created" };
@@ -202,7 +256,7 @@ export async function listCompetencyRatings(
   },
 ): Promise<Page<PublicCompetencyRating>> {
   const params: unknown[] = [input.tenantId];
-  const parts: string[] = ["tenant_id = $1"];
+  const parts: string[] = ["tenant_id = $1", "cleared_at IS NULL"];
   if (input.termId) {
     params.push(input.termId);
     parts.push(`term_id = $${params.length}`);
@@ -239,11 +293,60 @@ export async function listCompetencyRatingsForClassTerm(
        FROM learner_competency_ratings r
        JOIN class_memberships cm
          ON cm.tenant_id = r.tenant_id AND cm.learner_id = r.learner_id AND cm.active = true
-      WHERE r.tenant_id = $1 AND r.term_id = $2 AND cm.class_id = $3
+      WHERE r.tenant_id = $1 AND r.term_id = $2 AND cm.class_id = $3 AND r.cleared_at IS NULL
       ORDER BY r.learner_id, r.kind, r.item`,
     [input.tenantId, input.termId, input.classId],
   );
   return res.rows.map(mapRating);
+}
+
+/**
+ * Clears a learner's rating back to "unrated" (W1.10c). The row is kept with its last level and `cleared_at` / `cleared_by`
+ * set, and `row_version` moves on, so a client holding the old version cannot overwrite the clear. Clearing an already cleared
+ * rating is a no-op (`cleared: false`). A report card that was already published keeps the rating it was published with: it
+ * is a snapshot in `report_card_publications.figures`.
+ */
+export async function clearCompetencyRating(
+  tx: Tx,
+  input: { tenantId: string; actorUserId: string; id: string; rowVersion?: number | null; ip?: string | null },
+): Promise<{ cleared: boolean }> {
+  const res = await tx.query<RatingRowWithCleared>(
+    `SELECT ${RATING_COLS_WITH_CLEARED} FROM learner_competency_ratings
+      WHERE tenant_id = $1 AND id = $2
+      FOR UPDATE`,
+    [input.tenantId, input.id],
+  );
+  const existing = res.rows[0];
+  if (!existing) throw notFound("Competency rating not found");
+  if (existing.cleared_at !== null) return { cleared: false };
+  if (input.rowVersion !== undefined && input.rowVersion !== null && input.rowVersion !== existing.row_version) {
+    throw conflict("The rating was changed by someone else");
+  }
+  const updated = await tx.query<RatingRow>(
+    `UPDATE learner_competency_ratings
+        SET cleared_at = now(), cleared_by = $3, row_version = row_version + 1
+      WHERE tenant_id = $1 AND id = $2 AND row_version = $4 AND cleared_at IS NULL
+      RETURNING ${RATING_COLS}`,
+    [input.tenantId, input.id, input.actorUserId, existing.row_version],
+  );
+  const row = updated.rows[0];
+  if (!row) throw conflict("The rating was changed by someone else");
+  await recordSecurityEvent(tx, {
+    eventType: "academics.competency.cleared",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: {
+      ratingId: row.id,
+      kind: row.kind,
+      item: row.item,
+      learnerId: row.learner_id,
+      termId: row.term_id,
+      fromRowVersion: existing.row_version,
+      toRowVersion: row.row_version,
+    },
+    ip: input.ip,
+  });
+  return { cleared: true };
 }
 
 export async function requireCompetencyRating(
