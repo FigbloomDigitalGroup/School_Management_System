@@ -1397,7 +1397,7 @@ export interface paths {
         };
         /**
          * Aggregate member-school summaries for the caller's organizations (R2-05)
-         * @description Organization-level aggregate visibility only. Does not grant school-admin or learner record access. Requires org.tenants.read. SQL keyset-paginated (FIG-1621): `{ items, page: { limit, next_cursor } }`. Order is `organization.name, tenant.name, tenant.id` with `COLLATE "C"` on both the ORDER BY and the cursor predicate (locale-independent). The cursor is opaque and identifies the last school by id (names are unbounded, so they are never embedded); a cursor whose school is no longer in the caller's set is `400 validation_error`.
+         * @description Organization-level aggregate visibility only. Does not grant school-admin or learner record access. Requires org.tenants.read. SQL keyset-paginated (FIG-1621): `{ items, page: { limit, next_cursor } }`. Order is `organization.name, tenant.name, tenant.id` with `COLLATE "C"` on both the ORDER BY and the cursor predicate (locale-independent). The cursor is opaque and identifies the last school by id (names are unbounded, so they are never embedded); a cursor whose school is no longer in the caller's set is `400 validation_error`. Each item carries `institutionType` (`k12`, `higher_ed` or `null`), read for the page's schools in one call to the definer `org_school_kinds` (migration 133, W1.10a).
          */
         get: operations["listOrgSchools"];
         put?: never;
@@ -7430,6 +7430,11 @@ export interface components {
                 organizationId: string;
                 organizationName?: string;
                 organizationSlug?: string;
+                /**
+                 * @description The school's kind from its profile: `k12` or `higher_ed`; `null` when the school has not set one. Read through a narrow definer (migration 133); nothing else from the profile is returned.
+                 * @enum {string|null}
+                 */
+                institutionType: "k12" | "higher_ed" | null;
             }[];
             page: components["schemas"]["PageInfo"];
         };
