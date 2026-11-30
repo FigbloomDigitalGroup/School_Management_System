@@ -9204,6 +9204,8 @@ export interface components {
         FinanceCharge: {
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
+            inventory_issue_id: string | null;
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
             amount_minor: number;
             reason: string;
@@ -9476,6 +9478,8 @@ export interface components {
         FinanceAddChargeRequest: {
             amount_minor: number;
             reason: string;
+            /** Format: uuid */
+            inventory_issue_id?: string;
         };
         FinanceAdjustInvoiceRequest: {
             expected_total_minor: number;
@@ -10423,17 +10427,16 @@ export interface components {
             due_on?: string | null;
             /** Format: date-time */
             closed_at?: string | null;
+            note: string | null;
         };
         InventoryIssueCreateRequest: {
             /** Format: uuid */
             item_id: string;
-            /** Format: uuid */
             learner_id?: string | null;
-            /** Format: uuid */
             holder_user_id?: string | null;
             quantity?: number;
-            /** Format: date */
             due_on?: string | null;
+            note?: string | null;
         };
         InventoryIssueCloseRequest: {
             /** @enum {string} */
@@ -21230,6 +21233,8 @@ export interface operations {
     inventoryListIssues: {
         parameters: {
             query?: {
+                /** @description Defaults to out. Use all for full issue history. */
+                status?: "all" | "out" | "returned" | "damaged" | "lost";
                 /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
