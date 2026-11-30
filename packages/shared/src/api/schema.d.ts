@@ -3917,7 +3917,7 @@ export interface paths {
         };
         /**
          * Inbox of published announcements for the caller
-         * @description Returns published announcements that reach the signed-in user (whole_school / role / user / people / teacher class or form_level), or that they authored. Learner/guardian account-linked reach for class and form_level remains deferred until OD-F1 user linking exists. Authenticated school membership is sufficient; composer permission is not required.
+         * @description Returns published announcements that reach the signed-in user (whole_school / role / user / people / teacher class or form_level), or that they authored. Learner/guardian account-linked reach for class and form_level remains deferred until OD-F1 user linking exists. Authenticated school membership is sufficient; composer permission is not required. Each item carries `read_at`: when the signed-in user first marked it read (`POST .../announcements/{announcementId}/read`), or null while they have not. It is only ever the caller's own read time, never another person's.
          */
         get: operations["communicationsAnnouncementInbox"];
         put?: never;
@@ -9564,6 +9564,27 @@ export interface components {
             published_at: string | null;
             /** Format: date-time */
             created_at: string;
+        };
+        /** @description A published announcement as it appears in the signed-in user's inbox: the same fields as CommunicationsAnnouncement plus `read_at`, the time this user first marked it read (null until they do). */
+        CommunicationsInboxAnnouncement: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenant_id: string;
+            /** Format: uuid */
+            author_id: string;
+            subject: string;
+            body: string;
+            audience: {
+                [key: string]: unknown;
+            };
+            channels: ("in_app" | "push" | "sms" | "email")[];
+            /** Format: date-time */
+            published_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            read_at: string | null;
         };
         CommunicationsAnnouncementCreateRequest: {
             subject: string;
@@ -20505,7 +20526,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        announcements: components["schemas"]["CommunicationsAnnouncement"][];
+                        announcements: components["schemas"]["CommunicationsInboxAnnouncement"][];
                         page: components["schemas"]["PageInfo"];
                     };
                 };

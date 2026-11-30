@@ -13295,7 +13295,9 @@ paths:
         Returns published announcements that reach the signed-in user (whole_school / role / user / people / teacher
         class or form_level), or that they authored. Learner/guardian account-linked reach for class and form_level
         remains deferred until OD-F1 user linking exists. Authenticated school membership is sufficient; composer
-        permission is not required.
+        permission is not required. Each item carries `read_at`: when the signed-in user first marked it read
+        (`POST .../announcements/{announcementId}/read`), or null while they have not. It is only ever the caller's
+        own read time, never another person's.
       operationId: communicationsAnnouncementInbox
       security:
         - bearerAuth: []
@@ -13326,7 +13328,7 @@ paths:
                   announcements:
                     type: array
                     items:
-                      $ref: "#/components/schemas/CommunicationsAnnouncement"
+                      $ref: "#/components/schemas/CommunicationsInboxAnnouncement"
                   page:
                     $ref: "#/components/schemas/PageInfo"
         "400":
@@ -30939,6 +30941,67 @@ components:
           format: date-time
         created_at:
           type: string
+          format: date-time
+    CommunicationsInboxAnnouncement:
+      description: >
+        A published announcement as it appears in the signed-in user's inbox: the same fields as
+        CommunicationsAnnouncement plus `read_at`, the time this user first marked it read (null until they do).
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - tenant_id
+        - author_id
+        - subject
+        - body
+        - audience
+        - channels
+        - published_at
+        - created_at
+        - read_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        author_id:
+          type: string
+          format: uuid
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 200
+        body:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        audience:
+          type: object
+          additionalProperties: true
+        channels:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+              - in_app
+              - push
+              - sms
+              - email
+        published_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        read_at:
+          type:
+            - string
+            - "null"
           format: date-time
     CommunicationsAnnouncementCreateRequest:
       type: object
