@@ -1397,7 +1397,7 @@ export interface paths {
         };
         /**
          * Aggregate member-school summaries for the caller's organizations (R2-05)
-         * @description Organization-level aggregate visibility only. Does not grant school-admin or learner record access. Requires org.tenants.read. SQL keyset-paginated (FIG-1621): `{ items, page: { limit, next_cursor } }`. Order is `organization.name, tenant.name, tenant.id` with `COLLATE "C"` on both the ORDER BY and the cursor predicate (locale-independent). The cursor is opaque and identifies the last school by id (names are unbounded, so they are never embedded); a cursor whose school is no longer in the caller's set is `400 validation_error`.
+         * @description Organization-level aggregate visibility only. Does not grant school-admin or learner record access. Requires org.tenants.read. SQL keyset-paginated (FIG-1621): `{ items, page: { limit, next_cursor } }`. Order is `organization.name, tenant.name, tenant.id` with `COLLATE "C"` on both the ORDER BY and the cursor predicate (locale-independent). The cursor is opaque and identifies the last school by id (names are unbounded, so they are never embedded); a cursor whose school is no longer in the caller's set is `400 validation_error`. Each item carries `institutionType` (`k12`, `higher_ed` or `null`), read for the page's schools in one call to the definer `org_school_kinds` (migration 133, W1.10a).
          */
         get: operations["listOrgSchools"];
         put?: never;
@@ -2548,16 +2548,36 @@ export interface paths {
         };
         /**
          * List competency and value ratings
-         * @description Newest first. Optional `termId`, `learnerId`. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused).
+         * @description Newest first. Optional `termId`, `learnerId`. Ratings that were cleared (DELETE) are not listed. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused).
          */
         get: operations["listCompetencyRatings"];
         put?: never;
         /**
          * Rate a learner competency or value
-         * @description One current rating per (term, learner, kind, item). First write 201 created; same level 200 unchanged; level change requires row_version 200 updated. Codes must match the reference catalogue (e.g. communication, respect).
+         * @description One current rating per (term, learner, kind, item). First write 201 created; same level 200 unchanged; level change requires row_version 200 updated. Rating an item again after it was cleared (DELETE) is a new current rating, 201 created, and needs no row_version. Codes must match the reference catalogue (e.g. communication, respect).
          */
         post: operations["upsertCompetencyRating"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/competency-ratings/{ratingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Clear a competency or value rating
+         * @description Puts the item back to unrated. The rating row is kept with its last level (`cleared_at`), so nothing is lost, but it is no longer listed, counted, or put on a new report card. Clearing an already cleared rating is a no-op (200, `cleared` false). A report card already published keeps the rating it was published with. Rating the item again later makes a new current rating (201 created). `row_version` is optional; when sent it must be the current one (409 otherwise).
+         */
+        delete: operations["clearCompetencyRating"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3988,6 +4008,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/gate-visits/{visitId}/escalate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Escalate an open visit to the principal's office
+         * @description Marks an active (non-left) visit as escalated and stamps escalated_at. Idempotent if already escalated; refused (400) after the visitor has signed out.
+         */
+        post: operations["gateVisitsEscalate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/communications/announcements": {
         parameters: {
             query?: never;
@@ -4021,7 +4061,7 @@ export interface paths {
         };
         /**
          * Inbox of published announcements for the caller
-         * @description Returns published announcements that reach the signed-in user (whole_school / role / user / people / teacher class or form_level), or that they authored. Learner/guardian account-linked reach for class and form_level remains deferred until OD-F1 user linking exists. Authenticated school membership is sufficient; composer permission is not required.
+         * @description Returns published announcements that reach the signed-in user (whole_school / role / user / people / teacher class or form_level), or that they authored. Learner/guardian account-linked reach for class and form_level remains deferred until OD-F1 user linking exists. Authenticated school membership is sufficient; composer permission is not required. Each item carries `read_at`: when the signed-in user first marked it read (`POST .../announcements/{announcementId}/read`), or null while they have not. It is only ever the caller's own read time, never another person's.
          */
         get: operations["communicationsAnnouncementInbox"];
         put?: never;
@@ -7534,6 +7574,11 @@ export interface components {
                 organizationId: string;
                 organizationName?: string;
                 organizationSlug?: string;
+                /**
+                 * @description The school's kind from its profile: `k12` or `higher_ed`; `null` when the school has not set one. Read through a narrow definer (migration 133); nothing else from the profile is returned.
+                 * @enum {string|null}
+                 */
+                institutionType: "k12" | "higher_ed" | null;
             }[];
             page: components["schemas"]["PageInfo"];
         };
@@ -9362,6 +9407,8 @@ export interface components {
         FinanceCharge: {
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
+            inventory_issue_id: string | null;
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
             amount_minor: number;
             reason: string;
@@ -9634,6 +9681,8 @@ export interface components {
         FinanceAddChargeRequest: {
             amount_minor: number;
             reason: string;
+            /** Format: uuid */
+            inventory_issue_id?: string;
         };
         FinanceAdjustInvoiceRequest: {
             expected_total_minor: number;
@@ -9727,6 +9776,27 @@ export interface components {
             published_at: string | null;
             /** Format: date-time */
             created_at: string;
+        };
+        /** @description A published announcement as it appears in the signed-in user's inbox: the same fields as CommunicationsAnnouncement plus `read_at`, the time this user first marked it read (null until they do). */
+        CommunicationsInboxAnnouncement: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenant_id: string;
+            /** Format: uuid */
+            author_id: string;
+            subject: string;
+            body: string;
+            audience: {
+                [key: string]: unknown;
+            };
+            channels: ("in_app" | "push" | "sms" | "email")[];
+            /** Format: date-time */
+            published_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            read_at: string | null;
         };
         CommunicationsAnnouncementCreateRequest: {
             subject: string;
@@ -9823,6 +9893,9 @@ export interface components {
         GateVisitAdvanceRequest: {
             /** @enum {string} */
             status: "expected" | "at_reception" | "with_host" | "left";
+            note?: string | null;
+        };
+        GateVisitEscalateRequest: {
             note?: string | null;
         };
         LivenessStatus: {
@@ -10585,17 +10658,16 @@ export interface components {
             due_on?: string | null;
             /** Format: date-time */
             closed_at?: string | null;
+            note: string | null;
         };
         InventoryIssueCreateRequest: {
             /** Format: uuid */
             item_id: string;
-            /** Format: uuid */
             learner_id?: string | null;
-            /** Format: uuid */
             holder_user_id?: string | null;
             quantity?: number;
-            /** Format: date */
             due_on?: string | null;
+            note?: string | null;
         };
         InventoryIssueCloseRequest: {
             /** @enum {string} */
@@ -17426,6 +17498,42 @@ export interface operations {
             422: components["responses"]["IdempotencyKeyReused"];
         };
     };
+    clearCompetencyRating: {
+        parameters: {
+            query?: {
+                row_version?: number;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                ratingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description false when the rating was already cleared (nothing changed). */
+                        cleared: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     listEvidenceAssets: {
         parameters: {
             query?: {
@@ -20800,6 +20908,42 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    gateVisitsEscalate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                visitId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GateVisitEscalateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        visit: components["schemas"]["GateVisit"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     communicationsListAnnouncements: {
         parameters: {
             query?: {
@@ -20897,7 +21041,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        announcements: components["schemas"]["CommunicationsAnnouncement"][];
+                        announcements: components["schemas"]["CommunicationsInboxAnnouncement"][];
                         page: components["schemas"]["PageInfo"];
                     };
                 };
@@ -21617,6 +21761,8 @@ export interface operations {
     inventoryListIssues: {
         parameters: {
             query?: {
+                /** @description Defaults to out. Use all for full issue history. */
+                status?: "all" | "out" | "returned" | "damaged" | "lost";
                 /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */

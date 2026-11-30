@@ -37,6 +37,7 @@ import {
   registerEvidence,
 } from "../../modules/academics/cbe.js";
 import {
+  clearCompetencyRating,
   getCompetencyRatingById,
   listCompetencyRatings,
   upsertCompetencyRating,
@@ -622,6 +623,32 @@ export async function registerAcademicsCbeRoutes(app: FastifyInstance, pool: App
     });
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
+  });
+
+  // W1.10c: clear a rating back to "unrated". The row is kept (cleared_at); see docs/COMPETENCY-RATINGS.md.
+  app.delete("/v1/tenants/:tenantId/competency-ratings/:ratingId", async (request, reply) => {
+    const params = request.params as { tenantId: string; ratingId: string };
+    assertUuid(params.ratingId, "ratingId");
+    const query = request.query as { row_version?: unknown };
+    let rowVersion: number | null = null;
+    if (query.row_version !== undefined) {
+      const n = typeof query.row_version === "string" && /^\d{1,9}$/.test(query.row_version) ? Number(query.row_version) : 0;
+      if (n < 1) throw validationError("row_version must be a positive whole number");
+      rowVersion = n;
+    }
+    // 200 with { cleared } (not 204): every academics operation answers with a documented JSON body (the OA-1 contract tour
+    // checks it). `cleared` is false when the rating was already cleared.
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      return clearCompetencyRating(tx, {
+        tenantId: params.tenantId,
+        actorUserId: auth.user.id,
+        id: params.ratingId,
+        rowVersion,
+        ip,
+      });
+    });
+    return reply.status(200).send({ cleared: out.cleared });
   });
 
   app.get("/v1/tenants/:tenantId/competency-ratings", async (request) => {

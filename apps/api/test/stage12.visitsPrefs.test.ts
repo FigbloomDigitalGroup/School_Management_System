@@ -143,5 +143,66 @@ describe("Stage 12 visits and notification prefs", () => {
     });
     expect(walkin.statusCode).toBe(201);
     expect(walkin.json().visit.status).toBe("at_reception");
+    const walkinId = walkin.json().visit.id as string;
+
+    // Negative authz before positive escalation: unauthenticated 401, plain teacher 403.
+    const unauthEsc = await ctx.app.inject({
+      method: "POST",
+      url: `/v1/tenants/${ids.tenantA}/gate-visits/${walkinId}/escalate`,
+      headers: { "x-tenant-id": ids.tenantA },
+    });
+    expect(unauthEsc.statusCode).toBe(401);
+
+    const teacherEsc = await ctx.app.inject({
+      method: "POST",
+      url: `/v1/tenants/${ids.tenantA}/gate-visits/${walkinId}/escalate`,
+      headers: headers(teacherToken),
+    });
+    expect(teacherEsc.statusCode).toBe(403);
+
+    // Escalate after arrival: stamps escalated_at === updated_at and audits once.
+    const esc = await ctx.app.inject({
+      method: "POST",
+      url: `/v1/tenants/${ids.tenantA}/gate-visits/${walkinId}/escalate`,
+      headers: headers(adminToken),
+      payload: { note: "Urgent follow-up" },
+    });
+    expect(esc.statusCode, esc.body).toBe(200);
+    expect(esc.json().visit.escalated).toBe(true);
+    expect(esc.json().visit.escalated_at).toBeTruthy();
+    expect(esc.json().visit.escalated_at).toBe(esc.json().visit.updated_at);
+    expect(esc.json().visit.note).toBe("Urgent follow-up");
+
+    // Second escalation is idempotent and keeps original timestamp.
+    const escAgain = await ctx.app.inject({
+      method: "POST",
+      url: `/v1/tenants/${ids.tenantA}/gate-visits/${walkinId}/escalate`,
+      headers: headers(adminToken),
+    });
+    expect(escAgain.statusCode).toBe(200);
+    expect(escAgain.json().visit.escalated_at).toBe(esc.json().visit.escalated_at);
+
+    // Signing out and attempting to escalate a new signed-out visit is refused (400).
+    const done = await ctx.app.inject({
+      method: "POST",
+      url: `/v1/tenants/${ids.tenantA}/gate-visits`,
+      headers: headers(adminToken),
+      payload: { visitor_name: "Left Already", purpose: "Delivery", host_kind: "office", entry_point: "reception" },
+    });
+    const doneId = done.json().visit.id as string;
+    expect(
+      (await ctx.app.inject({
+        method: "POST",
+        url: `/v1/tenants/${ids.tenantA}/gate-visits/${doneId}/advance`,
+        headers: headers(adminToken),
+        payload: { status: "left" },
+      })).statusCode,
+    ).toBe(200);
+    const escLeft = await ctx.app.inject({
+      method: "POST",
+      url: `/v1/tenants/${ids.tenantA}/gate-visits/${doneId}/escalate`,
+      headers: headers(adminToken),
+    });
+    expect(escLeft.statusCode).toBe(400);
   });
 });

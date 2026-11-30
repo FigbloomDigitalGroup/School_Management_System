@@ -340,7 +340,8 @@ const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
     "row_version",
     "teacher_feedback",
   ],
-  learner_competency_ratings: ["level_code", "rated_at", "rated_by", "row_version"],
+  // Migration 134 adds cleared_at / cleared_by: a rating is cleared, never deleted (W1.10c).
+  learner_competency_ratings: ["cleared_at", "cleared_by", "level_code", "rated_at", "rated_by", "row_version"],
   // Migration 107: a higher-education section's instructor. Migration 132 (W1.8): its room and capacity, and nothing else about the
   // section; a course's title and department (never the code or the credit hours); an enrolment's withdrawal (status, who, when);
   // a section meeting's weekday, times, label, room and archive state.
