@@ -1,7 +1,7 @@
 import { supabase } from "./supabase";
 import { fetchAllPages } from "./paging";
 import { apiClient } from "./api/client";
-import { apiFetchInventoryItem } from "./api/inventoryApi";
+import { apiFetchInventoryIssues, apiFetchInventoryItem, inventoryIssueFromApi, listApiIssues } from "./api/inventoryApi";
 import { apiFetchHeadcount, apiFetchItemIndex, apiFetchUniformIssues } from "./api/stockApi";
 import { onApi } from "./backend";
 import {
@@ -16,8 +16,8 @@ import { storeOf, type ConsumptionFlag, type FlagSeverity, type StoreKey } from 
  * a page of 1000 at a time) before showing anything; these read one page with
  * its total, and the summary cards read only the columns they add up.
  *
- * On the API build (`onApi()`) the same functions read the whole list through the API's own readers (inventory.ts) and page it here:
- * the API lists items and open issues only, so these are a school's open register, not a history.
+ * On the API build (`onApi()`) the same functions read the whole list through the API's own readers (inventory.ts) and page it here.
+ * Open issues, and the whole history (`?status=all`, W1.7) for the History tab, an item's history and the Lost card.
  */
 
 export interface Page<T> { rows: T[]; total: number }
@@ -111,8 +111,9 @@ export async function fetchItemIndex(tenantId: string): Promise<ItemIndexRow[]> 
 /** The four cards on top of the register, from the columns they need and nothing else. */
 export async function fetchInventorySummary(tenantId: string, now = new Date()): Promise<InventorySummary> {
   if (onApi()) {
-    const [items, issues] = await Promise.all([fetchInventory(tenantId), fetchInventoryIssues(tenantId)]);
-    return summariseInventory(items, issues, now);
+    // only what the cards add up: the open issues and the lost ones, not the whole history, and no names
+    const [items, out, lost] = await Promise.all([fetchInventory(tenantId), listApiIssues(tenantId, "out"), listApiIssues(tenantId, "lost")]);
+    return summariseInventory(items, [...out, ...lost].map(inventoryIssueFromApi), now);
   }
   const sb = supabase();
   const [items, out, lost] = await Promise.all([
@@ -189,10 +190,13 @@ async function searchIds(tenantId: string, query: string): Promise<{ items: stri
 export async function fetchIssuesPage(tenantId: string, opts: { filter: IssueFilter; query?: string; offset: number; limit: number; now?: Date }): Promise<Page<InventoryIssueRow>> {
   if (onApi()) {
     const now = opts.now ?? new Date();
-    const matches = sortIssues(
-      (await fetchInventoryIssues(tenantId)).filter((i) => (opts.filter === "overdue" ? isOverdue(i, now) : opts.filter === "out" ? i.status === "out" : true) && issueMatches(i, opts.query ?? "")),
-      now,
-    );
+    // what is out and what is overdue need the open issues only; the history needs them all
+    const issues = opts.filter === "all" ? await fetchInventoryIssues(tenantId) : await apiFetchInventoryIssues(tenantId, "out");
+    const found = issues.filter((i) => (opts.filter === "overdue" ? isOverdue(i, now) : opts.filter === "out" ? i.status === "out" : true) && issueMatches(i, opts.query ?? ""));
+    // the history is newest first, as Supabase's is; what is out comes with the overdue ones at the top
+    const matches = opts.filter === "all"
+      ? [...found].sort((a, b) => (a.issued_at < b.issued_at ? 1 : a.issued_at > b.issued_at ? -1 : a.id.localeCompare(b.id)))
+      : sortIssues(found, now);
     return slicePage(matches, opts.offset, opts.limit);
   }
   const ids = await searchIds(tenantId, opts.query ?? "");

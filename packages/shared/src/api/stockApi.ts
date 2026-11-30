@@ -237,12 +237,12 @@ export function apiFetchItemIndex(tenantId: string): Promise<ItemIndexRow[]> {
 }
 
 /**
- * Uniforms handed out in the period. The API lists open issues only, so a uniform that has come back (or was lost) is not counted:
- * this is what is still out with people, issued in the period.
+ * Uniforms handed out in the period, the ones that have come back or been lost included (the whole history, `?status=all`, since W1.7),
+ * as Supabase counts them.
  */
 export function apiFetchUniformIssues(tenantId: string, from: string, to: string): Promise<UniformIssueRow[]> {
   return guarded(async () => {
-    const [issues, items] = await Promise.all([listApiIssues(tenantId), listApiItems(tenantId)]);
+    const [issues, items] = await Promise.all([listApiIssues(tenantId, "all"), listApiItems(tenantId)]);
     const uniforms = new Map(items.filter((i) => i.category === "uniforms").map((i) => [i.id, i.name]));
     return issues
       .filter((r) => uniforms.has(r.item_id))

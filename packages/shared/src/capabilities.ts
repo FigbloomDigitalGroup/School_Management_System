@@ -325,11 +325,15 @@ export interface InventoryCapabilities {
   unretireItem: boolean;
   /** Purchase date, unit cost (whole cents) and item notes: the API takes and returns all three since W1.6. */
   itemCostAndNotes: boolean;
-  /** Closed-issue history tab and Lost counter (GET /inventory/issues lists open issues only). */
+  /** Closed-issue history tab and Lost counter: `GET /inventory/issues?status=all` since W1.7 (apps/api/docs/INVENTORY-ISSUES-FEES.md). */
   issueHistory: boolean;
-  /** Adding a note when issuing an item (POST /inventory/issues accepts no note; closing an issue does). */
+  /** Adding a note when issuing an item: `POST /inventory/issues` takes one (up to 1,000 characters) since W1.7; closing an issue replaces it when it sends a note. */
   issueNote: boolean;
-  /** Charging a learner's fees for lost or damaged items (waits on closed-issue history and charge-by-issue lookup). */
+  /**
+   * Charging a learner's fees for lost or damaged items: `POST /finance/invoices/{id}/charges` takes the hand-out since W1.7. On the API
+   * it also needs the Fees area (`resource.finance.read` and `.administer`): the screens use `canChargeToFees()` to offer the button
+   * and the "billed" figures only to a person who has both.
+   */
   chargeToFees: boolean;
   /**
    * Consumables, stock in and out (received, used, wasted, adjusted), the unit and reorder level when an item is added, the
@@ -374,9 +378,9 @@ const INVENTORY_ON_API: InventoryCapabilities = {
   editItem: true,
   unretireItem: true,
   itemCostAndNotes: true,
-  issueHistory: false,
-  issueNote: false,
-  chargeToFees: false,
+  issueHistory: true,
+  issueNote: true,
+  chargeToFees: true,
   stockMovements: true,
   stockInsights: false,
   sickBayUsesStock: false,
