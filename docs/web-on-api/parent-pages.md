@@ -34,7 +34,9 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
   the guardian's own transport notifications, follows their cursor pages, lets the guardian mark one read, and shows the API's delivery status.
 - **Inbox (`parent/inbox`) and "From the school" on Home:** published school and class announcements addressed to the parent from
   `GET /v1/tenants/{tenantId}/communications/announcements/inbox`, reloaded on changes via polling (`subscribeAnnouncements`), with
-  read acknowledgement sent via `POST .../read` when a message is opened.
+  read acknowledgement sent via `POST .../read` when a message is opened. Each message carries `read_at` from the inbox, so the
+  orange dot, the bold subject and the **Inbox** number on the menu show what has not been opened (W1.10d web half,
+  `chats-notices-messages.md`); opening one drops the dot and the number at once.
 - **Chats (`parent/chats`):** 1-on-1 text chats with school administrators and the parent's children's teachers from
   `GET /v1/tenants/{tenantId}/me/chat-contacts` and `/v1/tenants/{tenantId}/chat/conversations`, with 4–10 second polling via
   `subscribeChatMessages`.
@@ -61,7 +63,7 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
 | Bio data, health details and home address (Home); live-class banner; call the school | not in the API (C13 for calls and online classes); a parent cannot change health details on the API yet |
 | Ask the nurse to give a medicine; notices from the sick bay | parents have no such write, and the sick bay never writes notices (finding 15) |
 | Request bus notifications with the notify button; arrival time on the map | there is no API opt-in endpoint, and the API sends no stop coordinates or route line (finding `parent-2`); existing notifications can be read above |
-| Inbox attachments, signature requests, and unread dots/badges | files wait on A5, signatures on C12, and `/communications/announcements/inbox` does not report per-recipient read state |
+| Inbox attachments and signature requests | files wait on A5 and signatures on C12 |
 | Chat file attachments, voice/video calls, unread badges, and chatting with learners | files wait on A5, calls on C13, unread counts are not reported, and learners have no accounts on the API yet |
 | Editing own name, phone or photo, and resetting a child's learner password (`parent/settings`) | `PATCH /v1/auth/me` and file storage (A5) do not exist yet, and learners have no sign-in accounts on the API yet (A4) |
 | Study helper monthly question counts and co-guardian names (`parent/study-helper`) | per-learner AI usage is not tracked yet, and the family read omits co-guardian user IDs (`aiCapabilities().studyHelperUsage`) |

@@ -19,8 +19,9 @@ const NOTICE_POLL_MS = 20_000;
  * poll as a fallback — a reminder sent while this screen is already open
  * just appears, no navigating away and back, no page refresh.
  * Other staff use the same screen with their own list (fetchStaffNotices).
- * On the API there is no realtime and no read state: subscribeAnnouncements polls the inbox (and pauses when the tab is
- * hidden or idle), so this screen runs no timer of its own there, and no notice shows as unread.
+ * On the API there is no realtime: subscribeAnnouncements polls the inbox (and pauses when the tab is hidden or idle), so this
+ * screen runs no timer of its own there. The inbox carries each notice's read state (read_at), so the dot, the bold subject and the
+ * sidebar badge work as on Supabase; a notice opened here stays read when a poll brings the list back before the server has it.
  */
 export function TeacherNotices({ load: fetchNotices = fetchTeacherNotices }: { load?: (profileId: string) => Promise<NoticeInfo[]> } = {}) {
   const { profile, tenant } = useTenantSession();
@@ -32,7 +33,8 @@ export function TeacherNotices({ load: fetchNotices = fetchTeacherNotices }: { l
   // something's on screen, a later poll hiccup shouldn't blank it out.
   const loadedOnce = useRef(false);
   const caps = announcementsCapabilities();
-  // On the API each notice is told to the server once, the first time it is opened.
+  // On the API: the notices opened here, told to the server once. A list read that was already on its way when one was opened must
+  // not turn it back to unread.
   const toldOnApi = useRef(new Set<string>());
 
   useEffect(() => {
@@ -42,7 +44,7 @@ export function TeacherNotices({ load: fetchNotices = fetchTeacherNotices }: { l
         .then((fresh) => {
           if (!alive) return;
           loadedOnce.current = true;
-          setNotices(fresh);
+          setNotices(onApi() ? fresh.map((n) => (toldOnApi.current.has(n.id) ? { ...n, unread: false } : n)) : fresh);
           setError(null);
         })
         .catch((err: Error) => { if (alive && !loadedOnce.current) setError(err); });
@@ -55,9 +57,17 @@ export function TeacherNotices({ load: fetchNotices = fetchTeacherNotices }: { l
 
   function open(id: string) {
     setSelectedId(id);
-    if (onApi() && !toldOnApi.current.has(id)) {
+    if (onApi()) {
+      // Tell the server the first time a notice is opened (one that is already read costs nothing: the read is idempotent),
+      // and drop the badge only when this opening is what cleared an unread notice.
+      if (toldOnApi.current.has(id)) return;
       toldOnApi.current.add(id);
       void markNoticeRead(profile.id, id).catch(() => {});
+      if (notices?.find((n) => n.id === id)?.unread) {
+        notifyRead();
+        setNotices((ns) => ns && ns.map((n) => (n.id === id ? { ...n, unread: false } : n)));
+      }
+      return;
     }
     setNotices((ns) => {
       if (!ns) return ns;
