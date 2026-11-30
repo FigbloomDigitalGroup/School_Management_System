@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
-import { NotOnApiError, visitorsCapabilities } from "../capabilities";
+import { visitorsCapabilities } from "../capabilities";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import {
   escalateVisit, fetchVisitHosts, findVisitLearners, listVisits, pushVisit, recordVisit, setVisitStatus, subscribeVisits,
   type Visit,
 } from "../visitors";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
-import { POLL_VISITS_LIMIT, visitFromApi } from "./visitorsApi";
+import { ESCALATE_REFUSED, POLL_VISITS_LIMIT, visitFromApi } from "./visitorsApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -199,14 +199,54 @@ describe("subscribeVisits on API polls", () => {
   });
 });
 
-describe("visitorsCapabilities and deferred API features", () => {
-  it("hides post-arrival escalation on API and guards escalateVisit", async () => {
+describe("visitorsCapabilities", () => {
+  it("offers post-arrival escalation on both builds", () => {
     expect(visitorsCapabilities()).toEqual({ escalateAfterArrival: true });
 
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(visitorsCapabilities()).toEqual({ escalateAfterArrival: false });
+    expect(visitorsCapabilities()).toEqual({ escalateAfterArrival: true });
+  });
+});
 
+describe("escalateVisit on API", () => {
+  const route = `POST ${P}/gate-visits/${V1}/escalate`;
+  const escalated = gateVisit({ escalated: true, escalated_at: "2026-05-10T09:10:00Z", updated_at: "2026-05-10T09:10:00Z" });
+
+  it("posts an empty body to the escalate route and returns the updated visit", async () => {
+    const server = boot({ [route]: { body: { visit: escalated } } });
+
+    const visit = await escalateVisit(V1);
+    expect(visit).toMatchObject({ id: V1, escalated: true, escalated_at: "2026-05-10T09:10:00Z" });
+    expect(server.calls).toHaveLength(1);
+    expect(server.calls[0]!.body).toEqual({});
+
+    // The push to the office is the server's job on the API build: nothing to send from here.
     await pushVisit(V1);
-    await expect(escalateVisit(V1)).rejects.toThrow(NotOnApiError);
+    expect(server.calls).toHaveLength(1);
+  });
+
+  it("is safe to repeat: an already-escalated visit comes back unchanged", async () => {
+    const server = boot({ [route]: { body: { visit: escalated } } });
+
+    const first = await escalateVisit(V1);
+    const second = await escalateVisit(V1);
+    expect(second).toEqual(first);
+    expect(server.calls).toHaveLength(2);
+  });
+
+  it("says in plain words why the server refused", async () => {
+    boot({ [route]: refused("validation_error", 400, "A signed-out visit cannot be escalated") });
+    await expect(escalateVisit(V1)).rejects.toThrow(ESCALATE_REFUSED.signedOut);
+
+    boot({ [route]: refused("forbidden", 403) });
+    await expect(escalateVisit(V1)).rejects.toThrow(ESCALATE_REFUSED.notAllowed);
+
+    boot({ [route]: refused("not_found", 404, "Visit not found") });
+    await expect(escalateVisit(V1)).rejects.toThrow(ESCALATE_REFUSED.gone);
+  });
+
+  it("lets other failures through untouched", async () => {
+    boot({ [route]: refused("internal_error", 500, "boom") });
+    await expect(escalateVisit(V1)).rejects.toMatchObject({ code: "internal_error" });
   });
 });

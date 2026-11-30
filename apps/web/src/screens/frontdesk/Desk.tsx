@@ -34,7 +34,8 @@ export function useDeskActions(onUpdated?: (v: Visit) => void) {
     if (!(await confirmDialog({ title: `Tell the principal's office that ${v.visitor_name} is here?`, confirmLabel: "Tell the office" }))) return;
     setBusy(v.id);
     try {
-      await escalateVisit(v.id);
+      const updated = await escalateVisit(v.id);
+      if (updated) onUpdated?.(updated);
       void pushVisit(v.id);
       toast("The principal's office has been told.");
     } catch (err) {

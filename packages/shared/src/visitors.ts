@@ -1,8 +1,7 @@
 import {
-  apiFetchVisitHosts, apiFindVisitLearners, apiListVisits, apiRecordVisit, apiSetVisitStatus, apiSubscribeVisits,
+  apiEscalateVisit, apiFetchVisitHosts, apiFindVisitLearners, apiListVisits, apiRecordVisit, apiSetVisitStatus, apiSubscribeVisits,
 } from "./api/visitorsApi";
 import { onApi } from "./backend";
-import { NotOnApiError } from "./capabilities";
 import { invokeEdge } from "./edge";
 import { supabase } from "./supabase";
 import type { Role } from "./types";
@@ -178,8 +177,9 @@ export async function setVisitStatus(id: string, status: VisitStatus): Promise<V
   if (error) throw new Error(error.message);
 }
 
-export async function escalateVisit(id: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Escalating a visit after arrival");
+/** Tells the principal's office about a visit that has arrived. The API answers with the updated visit; Supabase has no answer (realtime shows it). */
+export async function escalateVisit(id: string): Promise<Visit | void> {
+  if (onApi()) return apiEscalateVisit(id);
   const { error } = await supabase().from("visits").update({ escalated: true }).eq("id", id);
   if (error) throw new Error(error.message);
 }
