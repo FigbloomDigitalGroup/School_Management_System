@@ -184,8 +184,8 @@ export function ClassPeriods({ classId, className, subjects, onClose }: {
                             </label>
                           </div>
                           <div className="flex items-center gap-2">
-                            <Button type="submit" variant="accent" size="sm" disabled={updating}>{updating ? "Saving…" : "Save"}</Button>
-                            <Button type="button" size="sm" onClick={() => setEditingId(null)} disabled={updating}>Cancel</Button>
+                            <Button type="submit" variant="accent" className="!px-2.5 !py-1" disabled={updating}>{updating ? "Saving…" : "Save"}</Button>
+                            <Button type="button" className="!px-2.5 !py-1" onClick={() => setEditingId(null)} disabled={updating}>Cancel</Button>
                           </div>
                         </form>
                       ) : (
@@ -196,8 +196,8 @@ export function ClassPeriods({ classId, className, subjects, onClose }: {
                             {[p.room, p.teacherName].filter(Boolean).join(" · ") || "—"}
                           </span>
                           <div className="flex shrink-0 items-center gap-1.5">
-                            <Button size="sm" onClick={() => startEdit(p)}>Edit</Button>
-                            <Button size="sm" onClick={() => { setEditingId(null); setArchivingId(p.id); }}>Archive</Button>
+                            <Button className="!px-2.5 !py-1" onClick={() => startEdit(p)}>Edit</Button>
+                            <Button className="!px-2.5 !py-1" onClick={() => { setEditingId(null); setArchivingId(p.id); }}>Archive</Button>
                           </div>
                         </div>
                       )}
@@ -207,10 +207,10 @@ export function ClassPeriods({ classId, className, subjects, onClose }: {
                             Archive this period? It leaves the active timetable and frees its time slot; archived periods are kept in history and cannot be restored here.
                           </span>
                           <div className="flex shrink-0 items-center gap-1.5">
-                            <Button size="sm" variant="danger" disabled={archiving} onClick={() => void confirmArchive(p.id)}>
+                            <Button className="!px-2.5 !py-1" variant="danger" disabled={archiving} onClick={() => void confirmArchive(p.id)}>
                               {archiving ? "Archiving…" : "Confirm archive"}
                             </Button>
-                            <Button size="sm" disabled={archiving} onClick={() => setArchivingId(null)}>Cancel</Button>
+                            <Button className="!px-2.5 !py-1" disabled={archiving} onClick={() => setArchivingId(null)}>Cancel</Button>
                           </div>
                         </div>
                       )}
