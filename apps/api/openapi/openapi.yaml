@@ -31587,6 +31587,31 @@ components:
             - "null"
           enum: [school_admin, teacher, parent, student, driver, staff, null]
           description: List only. The other person's role in this school; null once they are no longer a member.
+        unread_count:
+          type: integer
+          minimum: 0
+          description: "List only (W1.10e). Messages the other person sent that the caller has not read: newer than the caller's last_read_at (all of them while it was never set). The caller's own messages never count. POST .../read sets it to 0."
+        last_message:
+          description: List only (W1.10e). The newest message in the chat; null while it has none.
+          oneOf:
+            - $ref: "#/components/schemas/ChatConversationLastMessage"
+            - type: "null"
+    ChatConversationLastMessage:
+      type: object
+      additionalProperties: false
+      required: [id, sender_id, body, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sender_id:
+          type: string
+          format: uuid
+        body:
+          type: string
+        created_at:
+          type: string
+          format: date-time
     ChatStaffContact:
       type: object
       additionalProperties: false

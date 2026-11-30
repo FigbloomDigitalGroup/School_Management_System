@@ -15,6 +15,17 @@ export interface Conversation {
   /** List only (docs/TEACHER-READS.md): the other person's account name, and their role here (null once they have left). */
   peer_full_name?: string;
   peer_role?: string | null;
+  /** List only (W1.10e): messages from the other person that I have not read (newer than my `last_read_at`; mine never count). */
+  unread_count?: number;
+  /** List only (W1.10e): the newest message in the chat, `null` while it is empty. */
+  last_message?: ConversationLastMessage | null;
+}
+
+export interface ConversationLastMessage {
+  id: string;
+  sender_id: string;
+  body: string;
+  created_at: string;
 }
 
 /** Roles that `may_talk` lets talk with every other staff role (staff-to-staff). */
@@ -131,16 +142,42 @@ export async function listMyConversations(
   input: { tenantId: string; userId: string; limit: number; rawCursor?: unknown },
 ): Promise<{ conversations: Conversation[]; page: PageInfo }> {
   const page: PageInput = { limit: input.limit, rawCursor: input.rawCursor };
+  // Two lateral lookups per conversation, both on chat_messages_conv_time_idx (conversation_id, created_at): the newest message
+  // and the count of the peer's messages newer than my last_read_at (all of them while it is null). One statement, no N+1.
   const inner = `SELECT c.id, c.tenant_id, c.pair_key, c.created_by, c.created_at, c.last_message_at,
             coalesce(c.last_message_at, c.created_at) AS sort_ts,
-            m2.user_id AS peer_user_id, pu.full_name AS peer_full_name, pm.role::text AS peer_role
+            m2.user_id AS peer_user_id, pu.full_name AS peer_full_name, pm.role::text AS peer_role,
+            un.n AS unread_count,
+            lm.id AS lm_id, lm.sender_id AS lm_sender_id, lm.body AS lm_body, lm.created_at AS lm_created_at
        FROM conversations c
        JOIN conversation_members m ON m.conversation_id = c.id AND m.user_id = $2
        JOIN conversation_members m2 ON m2.conversation_id = c.id AND m2.user_id <> $2
        JOIN users pu ON pu.id = m2.user_id
        LEFT JOIN school_memberships pm ON pm.tenant_id = c.tenant_id AND pm.user_id = m2.user_id AND pm.archived_at IS NULL
+       LEFT JOIN LATERAL (
+         SELECT x.id, x.sender_id, x.body, x.created_at
+           FROM chat_messages x
+          WHERE x.tenant_id = c.tenant_id AND x.conversation_id = c.id
+          ORDER BY x.created_at DESC, x.id DESC
+          LIMIT 1
+       ) lm ON true
+       LEFT JOIN LATERAL (
+         SELECT count(*)::int AS n
+           FROM chat_messages y
+          WHERE y.tenant_id = c.tenant_id AND y.conversation_id = c.id AND y.sender_id <> $2
+            AND (m.last_read_at IS NULL OR y.created_at > m.last_read_at)
+       ) un ON true
       WHERE c.tenant_id = $1`;
-  const res = await pageQuery<Conversation & { peer_user_id: string; sort_ts: string }>(
+  type Row = Conversation & {
+    peer_user_id: string;
+    sort_ts: string;
+    unread_count: number;
+    lm_id: string | null;
+    lm_sender_id: string | null;
+    lm_body: string | null;
+    lm_created_at: string | null;
+  };
+  const res = await pageQuery<Row>(
     tx,
     inner,
     [input.tenantId, input.userId],
@@ -152,7 +189,15 @@ export async function listMyConversations(
     },
     page,
   );
-  const conversations = res.rows.map(({ page_key: _pk, sort_ts: _st, ...rest }) => rest);
+  const conversations = res.rows.map(
+    ({ page_key: _pk, sort_ts: _st, lm_id, lm_sender_id, lm_body, lm_created_at, ...rest }): Conversation => ({
+      ...rest,
+      last_message:
+        lm_id && lm_sender_id && lm_body !== null && lm_created_at
+          ? { id: lm_id, sender_id: lm_sender_id, body: lm_body, created_at: lm_created_at }
+          : null,
+    }),
+  );
   return { conversations, page: res.page };
 }
 
