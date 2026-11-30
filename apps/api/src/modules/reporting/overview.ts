@@ -253,7 +253,7 @@ export async function academicsSummary(
          WHERE tenant_id = $1
            AND ($2::uuid IS NULL OR term_id = $2::uuid)) AS report_cards_published,
        (SELECT count(*)::int FROM learner_competency_ratings
-         WHERE tenant_id = $1
+         WHERE tenant_id = $1 AND cleared_at IS NULL
            AND ($2::uuid IS NULL OR term_id = $2::uuid)) AS competency_ratings,
        (SELECT count(*)::int FROM learning_areas WHERE tenant_id = $1) AS learning_areas`,
     [tenantId, termId ?? null],
