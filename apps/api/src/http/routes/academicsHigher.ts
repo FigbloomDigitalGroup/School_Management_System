@@ -2,8 +2,10 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import {
+  archiveHeMeeting,
   createHeCourse,
   createHeEnrolment,
+  createHeMeeting,
   createHeSection,
   createOnlinePaper,
   archiveOnlinePaper,
@@ -13,19 +15,24 @@ import {
   listHeGradeRevisions,
   getHeCourseById,
   getHeEnrolmentById,
+  getHeMeetingById,
   getHeSectionById,
   getOnlinePaperById,
   getOnlineAttempt,
   listHeCourses,
   listHeEnrolments,
+  listHeMeetings,
   listHeSections,
   listOnlinePapers,
   recordHeGrade,
   publishOnlinePaper,
   startOnlineAttempt,
   submitOnlineAttempt,
-  updateHeSectionInstructor,
+  updateHeCourse,
+  updateHeMeeting,
+  updateHeSection,
   updateOnlinePaper,
+  withdrawHeEnrolment,
 } from "../../modules/academics/higherEd.js";
 import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/idempotency.js";
 import { getLiveKitProvider } from "../../modules/communications/livekitProvider.js";
@@ -35,7 +42,7 @@ import { assertMyOwnLearner, LEARNER_NOT_FOUND, myOwnLearner } from "../../modul
 import type { Tx } from "../../db/sql.js";
 import { notFound } from "../errors.js";
 import type { RequestAuth } from "../middleware/authContext.js";
-import { assertUuid, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
+import { assertUuid, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 import { STUDENT_SELF_READ } from "./family.js";
 
@@ -56,16 +63,52 @@ const CourseBody = z.strictObject({
   code: z.string().min(1).max(32),
   title: z.string().min(1).max(160),
   credit_hours: z.number().positive().optional(),
+  /** Optional free text (1-100 characters): the department the course belongs to. */
+  department: z.string().min(1).max(100).nullable().optional(),
 });
+/** Change a course's title and/or department (`null` clears it). The code and the credit hours never change. */
+const CoursePatch = z
+  .strictObject({
+    title: z.string().min(1).max(160).optional(),
+    department: z.string().min(1).max(100).nullable().optional(),
+  })
+  .refine((body) => Object.keys(body).length > 0, "At least one course field is required");
 const SectionBody = z.strictObject({
   course_id: z.guid(),
   term_id: z.guid(),
   label: z.string().min(1).max(32),
   /** A staff record of this school (a lecturer). Optional: a section may have none yet. */
   instructor_staff_id: z.guid().nullable().optional(),
+  /** Optional: where the section meets (1-64 characters) and how many learners it is meant for (1-10000). */
+  room: z.string().min(1).max(64).nullable().optional(),
+  capacity: z.number().int().min(1).max(10000).nullable().optional(),
 });
-/** Name or change the instructor of a section; `null` clears it. */
-const SectionPatch = z.strictObject({ instructor_staff_id: z.guid().nullable() });
+/** Name, change or clear (`null`) a section's instructor, room and capacity. At least one field. */
+const SectionPatch = z
+  .strictObject({
+    instructor_staff_id: z.guid().nullable().optional(),
+    room: z.string().min(1).max(64).nullable().optional(),
+    capacity: z.number().int().min(1).max(10000).nullable().optional(),
+  })
+  .refine((body) => Object.keys(body).length > 0, "At least one section field is required");
+const MeetingTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/);
+const MeetingBody = z.strictObject({
+  day_of_week: z.number().int().min(1).max(7),
+  starts_at: MeetingTime,
+  ends_at: MeetingTime,
+  /** What the meeting is (Lecture, Lab ...). */
+  label: z.string().min(1).max(64).nullable().optional(),
+  room: z.string().min(1).max(64).nullable().optional(),
+});
+const MeetingPatch = z
+  .strictObject({
+    day_of_week: z.number().int().min(1).max(7).optional(),
+    starts_at: MeetingTime.optional(),
+    ends_at: MeetingTime.optional(),
+    label: z.string().min(1).max(64).nullable().optional(),
+    room: z.string().min(1).max(64).nullable().optional(),
+  })
+  .refine((body) => Object.keys(body).length > 0, "At least one meeting field is required");
 const EnrolBody = z.strictObject({ section_id: z.guid(), learner_id: z.guid() });
 const GradeBody = z.strictObject({ score: z.number(), grade: z.string().max(16).nullable().optional() });
 const GradeCorrectionBody = z.strictObject({
@@ -103,8 +146,11 @@ const SubmitBody = z.strictObject({
 /** Request bodies by OpenAPI operation key; test/openapi.stage910.contract.test.ts compares them with the spec. */
 export const HIGHER_REQUEST_SCHEMAS = {
   "POST /v1/tenants/{tenantId}/he-courses": CourseBody,
+  "PATCH /v1/tenants/{tenantId}/he-courses/{courseId}": CoursePatch,
   "POST /v1/tenants/{tenantId}/he-sections": SectionBody,
   "PATCH /v1/tenants/{tenantId}/he-sections/{sectionId}": SectionPatch,
+  "POST /v1/tenants/{tenantId}/he-sections/{sectionId}/meetings": MeetingBody,
+  "PATCH /v1/tenants/{tenantId}/he-section-meetings/{meetingId}": MeetingPatch,
   "POST /v1/tenants/{tenantId}/he-enrolments": EnrolBody,
   "POST /v1/tenants/{tenantId}/he-enrolments/{enrolmentId}/grade": GradeBody,
   "POST /v1/tenants/{tenantId}/he-enrolments/{enrolmentId}/grade-corrections": GradeCorrectionBody,
@@ -149,6 +195,24 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
     });
   });
 
+  // Change a course's title and/or department. Same permission as creating a course. Naturally idempotent, so no key.
+  app.patch("/v1/tenants/:tenantId/he-courses/:courseId", async (request) => {
+    const params = request.params as { tenantId: string; courseId: string };
+    assertUuid(params.courseId, "courseId");
+    const parsed = parseOrThrow(CoursePatch, request.body, "at least one of title and department is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const course = await updateHeCourse(tx, {
+        tenantId: params.tenantId,
+        actorUserId: auth.user.id,
+        courseId: params.courseId,
+        ...parsed,
+        ip,
+      });
+      return { course };
+    });
+  });
+
   app.post("/v1/tenants/:tenantId/he-sections", async (request, reply) => {
     const params = request.params as { tenantId: string };
     const parsed = parseOrThrow(SectionBody, request.body, "course_id, term_id and label are required");
@@ -174,18 +238,19 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
     return reply.status(out.status).send(out.value);
   });
 
-  // Name, change or clear (null) a section's instructor. Same permission as creating a section. Naturally idempotent, so no key.
+  // Name, change or clear (null) a section's instructor, room and capacity. Same permission as creating a section. Naturally
+  // idempotent, so no key.
   app.patch("/v1/tenants/:tenantId/he-sections/:sectionId", async (request) => {
     const params = request.params as { tenantId: string; sectionId: string };
     assertUuid(params.sectionId, "sectionId");
-    const parsed = parseOrThrow(SectionPatch, request.body, "instructor_staff_id is required (a staff id, or null to clear it)");
+    const parsed = parseOrThrow(SectionPatch, request.body, "at least one of instructor_staff_id, room and capacity is required");
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
-      const section = await updateHeSectionInstructor(tx, {
+      const section = await updateHeSection(tx, {
         tenantId: params.tenantId,
         actorUserId: auth.user.id,
         sectionId: params.sectionId,
-        instructor_staff_id: parsed.instructor_staff_id,
+        ...parsed,
         ip,
       });
       return { section };
@@ -200,6 +265,102 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
       const out = await listHeSections(tx, { tenantId: params.tenantId, courseId, page: pageFrom(request) });
       return { sections: out.items, page: out.page };
     });
+  });
+
+  // A section's weekly meetings (W1.8). Reads need academics.read; writes need academics.write, as the rest of the section.
+  app.get("/v1/tenants/:tenantId/he-sections/:sectionId/meetings", async (request) => {
+    const params = request.params as { tenantId: string; sectionId: string };
+    assertUuid(params.sectionId, "sectionId");
+    const active = optionalBool((request.query as { active?: unknown }).active, "active");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.read", { ip, deferAudit: true });
+      const out = await listHeMeetings(tx, {
+        tenantId: params.tenantId,
+        sectionId: params.sectionId,
+        active: active ?? undefined,
+        page: pageFrom(request),
+      });
+      return { meetings: out.items, page: out.page };
+    });
+  });
+
+  app.post("/v1/tenants/:tenantId/he-sections/:sectionId/meetings", async (request, reply) => {
+    const params = request.params as { tenantId: string; sectionId: string };
+    assertUuid(params.sectionId, "sectionId");
+    const parsed = parseOrThrow(MeetingBody, request.body, "day_of_week, starts_at and ends_at are required");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: "POST /v1/tenants/:tenantId/he-sections/:sectionId/meetings",
+        fingerprintInput: { params, body: parsed },
+        status: 201,
+        execute: async () => {
+          const meeting = await createHeMeeting(tx, {
+            tenantId: params.tenantId,
+            actorUserId: auth.user.id,
+            sectionId: params.sectionId,
+            ...parsed,
+            ip,
+          });
+          return { value: { meeting }, resourceType: "he_section_meeting", resourceId: meeting.id };
+        },
+        replay: async (_t, id) => {
+          const meeting = await getHeMeetingById(tx, { tenantId: params.tenantId, meetingId: id });
+          return meeting ? { meeting } : null;
+        },
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
+  });
+
+  app.patch("/v1/tenants/:tenantId/he-section-meetings/:meetingId", async (request) => {
+    const params = request.params as { tenantId: string; meetingId: string };
+    assertUuid(params.meetingId, "meetingId");
+    const parsed = parseOrThrow(MeetingPatch, request.body, "at least one meeting field is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const meeting = await updateHeMeeting(tx, {
+        tenantId: params.tenantId,
+        actorUserId: auth.user.id,
+        meetingId: params.meetingId,
+        ...parsed,
+        ip,
+      });
+      return { meeting };
+    });
+  });
+
+  app.post("/v1/tenants/:tenantId/he-section-meetings/:meetingId/archive", async (request, reply) => {
+    const params = request.params as { tenantId: string; meetingId: string };
+    assertUuid(params.meetingId, "meetingId");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: "POST /v1/tenants/:tenantId/he-section-meetings/:meetingId/archive",
+        fingerprintInput: { params },
+        status: 200,
+        execute: async () => {
+          const meeting = await archiveHeMeeting(tx, {
+            tenantId: params.tenantId,
+            actorUserId: auth.user.id,
+            meetingId: params.meetingId,
+            ip,
+          });
+          return { value: { meeting }, resourceType: "he_section_meeting", resourceId: meeting.id };
+        },
+        replay: async () => {
+          const meeting = await getHeMeetingById(tx, { tenantId: params.tenantId, meetingId: params.meetingId });
+          return meeting ? { meeting } : null;
+        },
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
   });
 
   app.post("/v1/tenants/:tenantId/he-enrolments", async (request, reply) => {
@@ -219,6 +380,38 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
         },
         replay: async (_t, id) => {
           const enrolment = await getHeEnrolmentById(tx, { tenantId: params.tenantId, id });
+          return enrolment ? { enrolment } : null;
+        },
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
+  });
+
+  // Withdraw a learner from a section (W1.8): status becomes 'withdrawn', with the time and the person. Final, never a delete.
+  // Withdrawing one that is already withdrawn returns it unchanged. Same permission as enrolling.
+  app.post("/v1/tenants/:tenantId/he-enrolments/:enrolmentId/withdraw", async (request, reply) => {
+    const params = request.params as { tenantId: string; enrolmentId: string };
+    assertUuid(params.enrolmentId, "enrolmentId");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: "POST /v1/tenants/:tenantId/he-enrolments/:enrolmentId/withdraw",
+        fingerprintInput: { params },
+        status: 200,
+        execute: async () => {
+          const enrolment = await withdrawHeEnrolment(tx, {
+            tenantId: params.tenantId,
+            actorUserId: auth.user.id,
+            enrolmentId: params.enrolmentId,
+            ip,
+          });
+          return { value: { enrolment }, resourceType: "he_enrolment", resourceId: enrolment.id };
+        },
+        replay: async () => {
+          const enrolment = await getHeEnrolmentById(tx, { tenantId: params.tenantId, id: params.enrolmentId });
           return enrolment ? { enrolment } : null;
         },
       });

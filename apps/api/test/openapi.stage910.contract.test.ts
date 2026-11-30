@@ -73,8 +73,9 @@ describe("OA-1 static contract", () => {
     // + migration 127: PATCH, publish, unpublish and archive a learning material;
     // + migration 128: PATCH and archive an online exam paper;
     // + migration 129: PATCH (rename) and archive an exam (assessment);
-    // + W1.9 (no migration; 029 grants): PATCH and archive a timetable slot.
-    expect(stage910Ops().length).toBe(103);
+    // + W1.9 (no migration; 029 grants): PATCH and archive a timetable slot;
+    // + migration 132 (W1.8): PATCH he-course, list/add a section meeting, PATCH/archive a meeting, withdraw an enrolment.
+    expect(stage910Ops().length).toBe(109);
   });
 });
 
@@ -248,16 +249,23 @@ describe("OA-1 runtime conformance tour", () => {
     // higher education + online assessment
     const courseId = (await call("POST", `${T}/he-courses`, v, { code: "TOUR101", title: "Tour course", credit_hours: 3 })).course.id;
     await call("GET", `${T}/he-courses`, v);
+    v.courseId = courseId;
+    await call("PATCH", `${T}/he-courses/{courseId}`, v, { department: "Computer Science" });
     const sectionId = (await call("POST", `${T}/he-sections`, v, { course_id: courseId, term_id: v.termId, label: "A", instructor_staff_id: null })).section.id;
     v.sectionId = sectionId;
     await call("GET", `${T}/he-sections`, v);
-    await call("PATCH", `${T}/he-sections/{sectionId}`, v, { instructor_staff_id: staff.json().staff.id });
+    await call("PATCH", `${T}/he-sections/{sectionId}`, v, { instructor_staff_id: staff.json().staff.id, room: "LH 3", capacity: 40 });
+    v.meetingId = (await call("POST", `${T}/he-sections/{sectionId}/meetings`, v, { day_of_week: 2, starts_at: "09:00", ends_at: "11:00", label: "Lecture", room: "LH 3" })).meeting.id;
+    await call("GET", `${T}/he-sections/{sectionId}/meetings`, v);
+    await call("PATCH", `${T}/he-section-meetings/{meetingId}`, v, { ends_at: "10:30" });
+    await call("POST", `${T}/he-section-meetings/{meetingId}/archive`, v);
     v.enrolmentId = (await call("POST", `${T}/he-enrolments`, v, { section_id: sectionId, learner_id: v.learnerId })).enrolment.id;
     await call("GET", `${T}/he-enrolments`, v);
     await call("POST", `${T}/he-enrolments/{enrolmentId}/grade`, v, { score: 60, grade: "B" });
     await call("GET", `${T}/he-enrolments/{enrolmentId}/grade`, v);
     await call("POST", `${T}/he-enrolments/{enrolmentId}/grade-corrections`, v, { score: 65, grade: "B", reason: "Tour correction", row_version: 1 });
     await call("GET", `${T}/he-enrolments/{enrolmentId}/grade-revisions`, v);
+    await call("POST", `${T}/he-enrolments/{enrolmentId}/withdraw`, v);
     v.paperId = (await call("POST", `${T}/online-exam-papers`, v, { class_id: v.classId, subject_id: v.subjectId, title: "Tour paper", max_score: 20 })).paper.id;
     await call("GET", `${T}/online-exam-papers`, v);
     await call("POST", `${T}/online-exam-papers/{paperId}/publish`, v); // migration 110 (docs/STUDENT-ACCOUNTS.md)
