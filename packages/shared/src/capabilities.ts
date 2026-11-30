@@ -405,12 +405,12 @@ export interface ChatCapabilities {
   calls: boolean;
   /** The office reading every chat in the school (the API shows a person only the chats they are in). */
   oversight: boolean;
-  /** Unread counts: the menu badge, a bold name, the count on a chat (the API does not say what a person has read). */
+  /** Unread counts: the menu badge, a bold name, the count on a chat (the API's chat list gives `unread_count` since W1.10e). */
   unreadCounts: boolean;
 }
 
 const CHAT_ON_SUPABASE: ChatCapabilities = { attachments: true, calls: true, oversight: true, unreadCounts: true };
-const CHAT_ON_API: ChatCapabilities = { attachments: false, calls: false, oversight: false, unreadCounts: false };
+const CHAT_ON_API: ChatCapabilities = { attachments: false, calls: false, oversight: false, unreadCounts: true };
 
 export function chatCapabilities(): ChatCapabilities {
   return onApi() ? CHAT_ON_API : CHAT_ON_SUPABASE;

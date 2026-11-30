@@ -1,5 +1,5 @@
 import {
-  apiFetchChatContacts, apiFetchChatMessages, apiFetchConversationPeople, apiFetchMyConversations, apiMarkConversationRead, apiPollActivity,
+  apiFetchChatContacts, apiFetchChatMessages, apiFetchChatUnreadCount, apiFetchConversationPeople, apiFetchMyConversations, apiMarkConversationRead, apiPollActivity,
   apiPollThread, apiSendChatMessage, apiStartConversation,
 } from "./api/chatApi";
 import { onApi } from "./backend";
@@ -305,8 +305,8 @@ export async function markConversationRead(conversationId: string): Promise<void
 }
 
 export async function fetchChatUnreadCount(): Promise<number> {
-  // The API does not say what a person has read, so there is no count to give (chatCapabilities().unreadCounts is false).
-  if (onApi()) return 0;
+  // On the API it is the sum of every chat's `unread_count` (W1.10e), the same total as `my_chat_unread_count`.
+  if (onApi()) return apiFetchChatUnreadCount();
   const { data, error } = await supabase().rpc("my_chat_unread_count");
   if (error) throw new Error(error.message);
   return (data as number | null) ?? 0;
