@@ -65,16 +65,15 @@ How the model is mapped (`activitiesApi.ts`):
 **Works:** who is in the sick bay now (the board, refreshed every minute); log a visit (learner box, complaint, temperature, pulse,
 observations, assessment, treatment, outcome, where they went, follow-up) and change an open visit; open a learner's medical record
 (allergies and conditions, blood group, diet, emergency notes, open visits, the last 60 days of dose records); choose when families are
-told.
+told. Since W2.2 (web half; the API half is `GET /health/sick-bay/visits`, `apps/api/docs/SICK-BAY-LISTS.md`) the board also has **Today's visits**, discharged ones included, and the **Reports** tab shows the visit numbers: visits per day or week, the most common complaints, learners with frequent visits, each with a CSV, over the last 7, 30 or 90 days. Both need the Medical area, like the board. A long list names only the learners with three or more visits ("Name not shown" for the rest, as everywhere the People area is missing), because a name is one read each. A visit that has left the sick bay is final on the API: opening one from "Today's visits" asks **why it is being changed** (at least three characters, a fresh reason each time), and the reason is kept with the correction.
 
 | Hidden on the API build | Missing in the API |
 |---|---|
-| "Today's visits" and a learner's past visits | the board gives open visits only (`time_out` empty); a visit that has left the sick bay is final and cannot be listed |
 | Setting the time in | the server stamps `time_in` when the visit is logged and it cannot be changed |
 | Medicine given at a visit and the medical stock | no endpoint for either |
 | "Mark in today's register" after a visit | the visit has the columns and a database grant, but no endpoint writes them |
-| The medication round, the overdue-doses banner and Requests | the API's medication flow is different (authorization, the family's consent, approval, a schedule, then one record per dose) and has no list endpoints for authorizations, schedules or doses of the school |
-| Reports | they need visits, schedules and doses over a date range |
+| The medication round, the overdue-doses banner and Requests | the API's medication flow is different (the school asks, the family consents, the office approves, a schedule, then one record per dose) from the one these screens are built on (the family asks, the nurse approves, and the screen adds and stops schedules itself). The school-wide lists exist now (W2.2) but only school administrators may read them, so this waits on the owner's decision on the flow (`SICK-BAY-LISTS.md`, "What the web half can and cannot show") |
+| The medication compliance figure and table on Reports ("Doses given") | they need the schedules, authorizations and dose records, which only school administrators may read (`resource.medication.read`); not built on the API lists yet |
 | Doctor, support needs, emergency contact and "medicines taken" on a health record | the API's health record holds a blood group, allergies, conditions, diet notes and emergency notes only. `saveStudentHealth` refuses a form that fills in anything else, and names it |
 | "Opening this record is noted in the audit trail" | reading a learner's health record or dose records writes no audit event |
 | The People page's Health editor (`admin/people`) | it stays hidden: it asks for the fields above |
@@ -127,11 +126,11 @@ How the model is mapped (`medicalApi.ts`):
   `GET` and `DELETE` on patrons, and `PATCH` and `DELETE` on a member exist, and `GET /activities` lists closed activities. Still true:
   re-adding a member with a role does nothing (`ON CONFLICT DO NOTHING`; the web changes a role with `PATCH` instead), and fixtures,
   competitions, trips, results and the family notice have no endpoints (slice W2.22).
-- **am-5. The sick bay has no history and no register link.** The board is open visits only, `time_in` cannot be set (a visit logged
+- **am-5. The sick bay has no register link.** *The visit history is resolved: `GET /health/sick-bay/visits` (W2.2) and the web's Today's visits and Reports.* `time_in` cannot be set (a visit logged
   late gets the wrong time), a visit's outcome fields cannot be sent when it is created (so the web makes two calls and can
   fail between them), and `attendance_mark` has columns and a grant but no endpoint.
-- **am-6. Medication has no reads for the school.** There is no list of authorizations, schedules or administrations, so the round,
-  the requests, the overdue banner and the reports have nothing to show. The flow (the nurse asks, the family consents, the office
+- **am-6. Medication has no reads for the school.** *The lists exist now (W2.2, `apps/api/docs/SICK-BAY-LISTS.md`: authorizations, schedules and dose records, school administrators only), and the web's round, requests and overdue banner still wait on the flow below.* The round,
+  the requests, the overdue banner and the compliance report had nothing to show. The flow (the nurse asks, the family consents, the office
   approves, a schedule) is also not the one the Supabase screens have (the family asks, the nurse approves). Reading a health
   record or dose records writes no audit event, though the screen used to promise one.
 - **am-7. A patron has no more right than anyone else who holds the Activities area.** `resource.activity.write` is area-wide: any holder

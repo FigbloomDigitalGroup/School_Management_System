@@ -64,6 +64,8 @@ export function VisitModal({ visit, onClose, onSaved }: { visit: SickBayVisit | 
   );
 
   const set = (patch: Partial<SickBayVisitDraft>) => setD((x) => ({ ...x, ...patch }));
+  // A visit that has already left the sick bay is final on the new system: changing one needs a reason, fresh each time.
+  const needsReason = caps.closedVisitNeedsReason && !!saved?.time_out;
   function setOutcome(outcome: VisitOutcome | null) {
     // leaving the sick bay stamps the time out; staying clears it
     const closes = outcomeClosesVisit(outcome, d.referred_to);
@@ -72,7 +74,7 @@ export function VisitModal({ visit, onClose, onSaved }: { visit: SickBayVisit | 
 
   async function save() {
     const draft = { ...d, student_id: learner?.id ?? null };
-    const p = sickBayVisitProblem(draft);
+    const p = sickBayVisitProblem(draft, { needsReason });
     const badMed = meds.find((m) => (m.drug.trim() || m.dose.trim()) && (!m.drug.trim() || !m.dose.trim() || !/^\d\d:\d\d$/.test(m.time)));
     if (p || badMed) { setProblem(p ?? "Each medicine needs a name, a dose and the time given."); return; }
     setProblem(null);
@@ -91,6 +93,7 @@ export function VisitModal({ visit, onClose, onSaved }: { visit: SickBayVisit | 
       if (row.outcome && row.outcome !== saved?.outcome) void pushMedicalNotices(row.id);
       setSaved(row);
       setMeds([]);
+      setD((x) => ({ ...x, correction_reason: "" }));
       onSaved();
       if (!caps.markVisitAttendance || !offersAttendanceMark(row.outcome)) onClose();
       else toast("Saved. You can mark them in today's register below.");
@@ -138,6 +141,13 @@ export function VisitModal({ visit, onClose, onSaved }: { visit: SickBayVisit | 
           <p className="text-[13px] text-ink-muted">{learner?.full_name} · ADM {learner?.admission_no}{learner?.class_name ? ` · ${learner.class_name}` : ""}</p>
         ) : (
           <LearnerPicker tenantId={tenant.id} value={learner} onChange={setLearner} />
+        )}
+        {needsReason && (
+          <label className="block">
+            <span className={label}>Why are you changing a visit that has left the sick bay?</span>
+            <input className={input} maxLength={300} value={d.correction_reason ?? ""} onChange={(e) => set({ correction_reason: e.target.value })} placeholder="e.g. Temperature was entered wrongly" />
+            <span className="mt-0.5 block text-[11px] text-ink-faint">The reason is kept with the correction. Say it again if you change the visit again.</span>
+          </label>
         )}
         {learner && (access && !access.healthRecords
           ? <p role="note" className="rounded-lg border border-line bg-page px-3 py-2.5 text-[12.5px] text-ink-muted">{MEDICAL_HEALTH_HIDDEN}</p>

@@ -83,13 +83,14 @@ describe("what the sick bay screen offers", () => {
   it("offers everything on Supabase and hides what the API has no endpoint for", () => {
     initBackend({ kind: "supabase" });
     expect(medicalCapabilities()).toEqual({
-      visitHistory: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true, medicationRound: true,
-      medicationRequests: true, reports: true, guardianNoticesEmitted: true, recordOpenAudited: true,
+      visitHistory: true, closedVisitNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true, medicationRound: true,
+      medicationRequests: true, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
     });
+    // W2.2: the visit history and the visit half of the reports are on; the round, the requests and the compliance report are not.
     initBackend({ kind: "api", apiUrl: BASE });
     expect(medicalCapabilities()).toEqual({
-      visitHistory: false, editVisitTimeIn: false, visitMedications: false, markVisitAttendance: false, medicationRound: false,
-      medicationRequests: false, reports: false, guardianNoticesEmitted: false, recordOpenAudited: false,
+      visitHistory: true, closedVisitNeedsReason: true, editVisitTimeIn: false, visitMedications: false, markVisitAttendance: false, medicationRound: false,
+      medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: false, recordOpenAudited: false,
     });
   });
 
@@ -395,9 +396,95 @@ describe("telling families", () => {
   });
 });
 
+describe("visit history over a range of days", () => {
+  const day = (y: number, m: number, d: number) => new Date(y, m - 1, d, 0, 0, 0);
+
+  it("asks for the school days the range covers, both ends included, and reads every page, discharged visits too", async () => {
+    boot({
+      [`GET ${H}/sick-bay/visits`]: (call) => (call.query.get("cursor") === "p2"
+        ? list("visits", [apiVisit({ id: V2, learner_id: L2, time_in: "2026-11-23T09:00:00Z", complaint: "Fever", outcome: "home", time_out: "2026-11-23T10:00:00Z", row_version: 3 })])
+        : list("visits", [apiVisit()], "p2")),
+      [`GET ${P}/learners/${L1}`]: { body: { learner: apiLearner() } },
+      [`GET ${P}/learners/${L2}`]: { body: { learner: apiLearner({ id: L2, admission_no: "ADM-1002", full_name: "Brian Mwangi" }) } },
+      ...classRoutes(L1, L2),
+    });
+    // Nov 18 00:00 up to (not including) Nov 25 00:00 is the seven days Nov 18 to Nov 24.
+    const visits = await fetchVisits(T, day(2026, 11, 18), day(2026, 11, 25));
+
+    const calls = api.callsTo(`GET ${H}/sick-bay/visits`);
+    expect(calls).toHaveLength(2);
+    expect([calls[0]!.query.get("from"), calls[0]!.query.get("to"), calls[0]!.query.get("limit")]).toEqual(["2026-11-18", "2026-11-24", "200"]);
+    expect(visits.map((v) => [v.id, v.complaint, v.outcome, v.time_out, v.students?.full_name])).toEqual([
+      [V1, "Headache", null, null, "Amina Ochieng"], [V2, "Fever", "home", "2026-11-23T10:00:00Z", "Brian Mwangi"],
+    ]);
+  });
+
+  it("is one day when the range is today midnight to tomorrow midnight (what the board's Today list asks)", async () => {
+    boot({ [`GET ${H}/sick-bay/visits`]: list("visits", []) });
+    expect(await fetchVisits(T, day(2026, 11, 24), day(2026, 11, 25))).toEqual([]);
+    const call = api.callsTo(`GET ${H}/sick-bay/visits`)[0]!;
+    expect([call.query.get("from"), call.query.get("to")]).toEqual(["2026-11-24", "2026-11-24"]);
+  });
+
+  it("asks nothing for an empty range, and refuses more than 366 days before calling", async () => {
+    boot({});
+    expect(await fetchVisits(T, day(2026, 11, 24), day(2026, 11, 24))).toEqual([]);
+    await expect(fetchVisits(T, day(2025, 1, 1), day(2026, 11, 25))).rejects.toThrow(/at most 366 days/);
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("keeps each visit's version, so a visit opened from this list is changed at the version it was read at", async () => {
+    boot({
+      [`GET ${H}/sick-bay/visits`]: list("visits", [apiVisit({ row_version: 5, outcome: "home", time_out: "2026-11-24T09:00:00Z" })]),
+      [`GET ${P}/learners/${L1}`]: { body: { learner: apiLearner() } },
+      ...classRoutes(L1),
+      [`PATCH ${H}/sick-bay/visits/${V1}`]: { body: { visit: apiVisit({ row_version: 6 }) } },
+    });
+    await fetchVisits(T, day(2026, 11, 24), day(2026, 11, 25));
+    await updateVisit(V1, draft({ complaint: "Headache and cough", correction_reason: "  Added the cough  " }));
+    expect(api.callsTo(`PATCH ${H}/sick-bay/visits/${V1}`)[0]!.body).toMatchObject({ row_version: 5, complaint: "Headache and cough", correction_reason: "Added the cough" });
+  });
+
+  it("sends no correction reason for an open visit", async () => {
+    boot({ [`PATCH ${H}/sick-bay/visits/${V1}`]: { body: { visit: apiVisit({ row_version: 2 }) } } });
+    await updateVisit(V1, draft());
+    expect(api.callsTo(`PATCH ${H}/sick-bay/visits/${V1}`)[0]!.body).not.toHaveProperty("correction_reason");
+  });
+
+  it("names every learner in a short list, and only the frequent visitors (3 or more visits) in a long one", async () => {
+    const many = Array.from({ length: 61 }, (_, i) => `6${String(i).padStart(7, "0")}-1111-4111-8111-111111111111`);
+    const frequent = many[0]!;
+    const rows = [
+      ...many.map((id, i) => apiVisit({ id: `7${String(i).padStart(7, "0")}-1111-4111-8111-111111111111`, learner_id: id })),
+      ...[1, 2].map((i) => apiVisit({ id: `8${String(i).padStart(7, "0")}-1111-4111-8111-111111111111`, learner_id: frequent })),
+    ];
+    boot({
+      [`GET ${H}/sick-bay/visits`]: list("visits", rows),
+      [`GET ${P}/learners/${frequent}`]: { body: { learner: apiLearner({ id: frequent, full_name: "Frequent Flyer", admission_no: "ADM-1" }) } },
+      ...classRoutes(frequent),
+    });
+    const visits = await fetchVisits(T, day(2026, 8, 1), day(2026, 11, 25));
+
+    expect(api.calls.filter((c) => /\/learners\/[^/]+$/.test(c.path)).map((c) => c.path)).toEqual([`${P}/learners/${frequent}`]);
+    expect(visits.filter((v) => v.student_id === frequent).every((v) => v.students?.full_name === "Frequent Flyer")).toBe(true);
+    expect(visits.find((v) => v.student_id === many[5])!.students).toEqual(HIDDEN_LEARNER);
+  });
+
+  it("refuses the list to someone without the Medical area, with the API's own answer", async () => {
+    boot({ [`GET ${H}/sick-bay/visits`]: refused("forbidden", 403, "Missing permission") });
+    const err = await fetchVisits(T, day(2026, 11, 24), day(2026, 11, 25)).catch((e: unknown) => e);
+    expect(isApiError(err) && err.code).toBe("forbidden");
+  });
+
+  it("passes on the API's own 400 for a bad range", async () => {
+    boot({ [`GET ${H}/sick-bay/visits`]: refused("validation_error", 400, "from must be on or before to") });
+    const err = await fetchVisits(T, day(2026, 11, 24), day(2026, 11, 25)).catch((e: unknown) => e);
+    expect(isApiError(err) && err.status).toBe(400);
+  });
+});
+
 describe("what the API cannot do, which throws before any call", () => {
   it.each([
-    ["visit history", () => fetchVisits(T, new Date(), new Date())],
     ["medicine given at a visit", () => addVisitMedication(T, V1, { drug: "Paracetamol", dose: "500mg", given_at: "2026-11-24T08:00:00Z", inventory_item_id: null, stock_quantity: null })],
     ["medical stock", () => fetchMedicalStock(T)],
     ["marking the register from a visit", () => markVisitAttendance(V1, "excused")],
