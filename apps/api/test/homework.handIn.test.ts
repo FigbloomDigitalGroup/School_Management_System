@@ -383,6 +383,21 @@ describe("homework hand-in (W2.1)", () => {
       expect(await eventsOf("academics.homework.marked_done", hw)).toHaveLength(2);
     });
 
+    it("requests at once make one row and one audit event, marking and undoing", async () => {
+      const hw = await homework(gradeTwo, "Race");
+      const marks = await Promise.all([1, 2, 3, 4].map(() => mark(kidLogin.token, kid, hw)));
+      for (const r of marks) expect(r.statusCode, r.body).toBe(200);
+      expect(new Set(marks.map((r) => JSON.stringify(r.json()))).size, "every answer is the same state").toBe(1);
+      expect((await owner(`SELECT count(*)::int AS n FROM homework_submissions WHERE homework_id = $1`, [hw]))[0].n).toBe(1);
+      expect(await eventsOf("academics.homework.marked_done", hw)).toHaveLength(1);
+
+      const undos = await Promise.all([1, 2, 3, 4].map(() => mark(kidLogin.token, kid, hw, false)));
+      for (const r of undos) expect(r.statusCode, r.body).toBe(200);
+      expect(new Set(undos.map((r) => JSON.stringify(r.json()))).size).toBe(1);
+      expect(await eventsOf("academics.homework.unmarked", hw)).toHaveLength(1);
+      expect((await row(hw, kid)).cleared_at).not.toBeNull();
+    });
+
     it("the audit events carry ids and the role only, never the title or the text", async () => {
       const hw = await homework(gradeTwo, "Secret title for the audit");
       await mark(kidLogin.token, kid, hw);
@@ -564,8 +579,11 @@ describe("homework hand-in (W2.1)", () => {
 
       // a learner who left the class is not counted (membership archived), and is again if they come back
       await owner(`UPDATE class_memberships SET active = false, archived_at = now() WHERE learner_id = $1 AND class_id = $2`, [mate, gradeTwo]);
-      expect(await countOf(hw, gradeTwo)).toBe(1);
-      await owner(`UPDATE class_memberships SET active = true, archived_at = NULL WHERE learner_id = $1 AND class_id = $2`, [mate, gradeTwo]);
+      try {
+        expect(await countOf(hw, gradeTwo)).toBe(1);
+      } finally {
+        await owner(`UPDATE class_memberships SET active = true, archived_at = NULL WHERE learner_id = $1 AND class_id = $2`, [mate, gradeTwo]);
+      }
       expect(await countOf(hw, gradeTwo)).toBe(2);
 
       // a learner moved to another class stays marked in the table but counts only where they are now
@@ -578,8 +596,11 @@ describe("homework hand-in (W2.1)", () => {
 
       // an archived learner is not counted
       await owner(`UPDATE learners SET active = false, archived_at = now() WHERE id = $1`, [kid]);
-      expect(await countOf(hw, gradeTwo)).toBe(1);
-      await owner(`UPDATE learners SET active = true, archived_at = NULL WHERE id = $1`, [kid]);
+      try {
+        expect(await countOf(hw, gradeTwo)).toBe(1);
+      } finally {
+        await owner(`UPDATE learners SET active = true, archived_at = NULL WHERE id = $1`, [kid]);
+      }
       expect(await countOf(hw, gradeTwo)).toBe(2);
     });
 
