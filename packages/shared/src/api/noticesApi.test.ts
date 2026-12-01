@@ -8,7 +8,7 @@ import { fetchSentByMe, fetchTeacherNotices, fetchTeacherUnreadNoticeCount, mark
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { resetDirectory } from "./directoryApi";
-import { INBOX_NOTICES } from "./noticesApi";
+import { INBOX_NOTICES, apiCountUnreadNotices, inboxItemUnread } from "./noticesApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -27,7 +27,7 @@ const staff = (o: Record<string, unknown> = {}) => ({
 });
 const notice = (id: string, author: string, o: Record<string, unknown> = {}) => ({
   id, tenant_id: T, author_id: author, subject: `Subject ${id}`, body: `Body of ${id}`, audience: { kind: "whole_school" }, channels: ["in_app"],
-  published_at: "2026-11-22T09:00:00Z", created_at: "2026-11-22T08:30:00Z", ...o,
+  published_at: "2026-11-22T09:00:00Z", created_at: "2026-11-22T08:30:00Z", read_at: null, ...o,
 });
 
 let api: FakeApi;
@@ -64,13 +64,13 @@ describe("canMessageClasses", () => {
 });
 
 describe("the inbox on the API (teacher and staff notices)", () => {
-  it("lists what reaches the person, newest first, with no unread marks", async () => {
+  it("lists what reaches the person, newest first, with the unread marks from read_at", async () => {
     boot({
       [INBOX]: {
         body: {
           announcements: [
             notice("n1", OFFICE, { published_at: "2026-11-20T09:00:00Z" }),
-            notice("n3", OFFICE, { published_at: "2026-11-23T09:00:00Z" }),
+            notice("n3", OFFICE, { published_at: "2026-11-23T09:00:00Z", read_at: "2026-11-23T10:00:00Z" }),
             notice("n2", ME, { published_at: "2026-11-22T09:00:00Z" }),
             notice("n4", ANN, { published_at: "2026-11-21T09:00:00Z" }),
           ],
@@ -81,7 +81,8 @@ describe("the inbox on the API (teacher and staff notices)", () => {
     });
     const list = await fetchTeacherNotices(ME);
     expect(list.map((n) => n.id)).toEqual(["n3", "n2", "n4", "n1"]);
-    expect(list.every((n) => n.unread === false)).toBe(true);
+    // n3 was opened; n2 is the person's own notice (never unread to its writer); n4 and n1 are new to them
+    expect(list.map((n) => [n.id, n.unread])).toEqual([["n3", false], ["n2", false], ["n4", true], ["n1", true]]);
     expect(list.map((n) => n.from)).toEqual(["School office", "You", "Ann Mwangi", "School office"]);
     expect(list[0]).toMatchObject({ subject: "Subject n3", body: "Body of n3" });
     expect(typeof list[0]!.when).toBe("string");
@@ -124,12 +125,39 @@ describe("the inbox on the API (teacher and staff notices)", () => {
     expect(api.callsTo(INBOX).map((c) => c.query.get("limit"))).toEqual(["200", "200"]);
   });
 
-  it("the badge count is 0: nothing shows as unread", async () => {
+  it("the badge count is the notices not opened yet, not counting the person's own", async () => {
     boot({
-      [INBOX]: { body: { announcements: [notice("n1", OFFICE)], page: page() } },
+      [INBOX]: {
+        body: {
+          announcements: [notice("n1", OFFICE), notice("n2", OFFICE, { read_at: "2026-11-22T10:00:00Z" }), notice("n3", ME), notice("n4", ANN)],
+          page: page(),
+        },
+      },
       [`GET ${P}/staff`]: refused("forbidden", 403),
     });
-    expect(await fetchTeacherUnreadNoticeCount(ME)).toBe(0);
+    expect(await fetchTeacherUnreadNoticeCount(ME)).toBe(2);
+  });
+
+  it("counts without reading the staff list, and drops to 0 when everything is opened", async () => {
+    boot({ [INBOX]: { body: { announcements: [notice("n1", OFFICE, { read_at: "2026-11-22T10:00:00Z" })], page: page() } } });
+    expect(await apiCountUnreadNotices(T)).toBe(0);
+    expect(api.calls.every((c) => c.path === `${P}/communications/announcements/inbox`)).toBe(true);
+  });
+
+  it("counts across pages, within the newest 400 the list reads", async () => {
+    const full = (tag: string) => Array.from({ length: 200 }, (_, i) => notice(`${tag}${i}`, OFFICE, i % 2 === 0 ? { read_at: "2026-11-22T10:00:00Z" } : {}));
+    boot({
+      [INBOX]: (call) => (call.query.get("cursor") === "p2" ? { body: { announcements: full("b"), page: page("p3") } } : { body: { announcements: full("a"), page: page("p2") } }),
+    });
+    expect(await apiCountUnreadNotices(T)).toBe(200);
+    expect(api.callsTo(INBOX)).toHaveLength(2);
+  });
+
+  it("an item with no read_at at all (an API older than the field) counts as read", () => {
+    expect(inboxItemUnread({ read_at: undefined as unknown as null, author_id: OFFICE }, ME)).toBe(false);
+    expect(inboxItemUnread({ read_at: null, author_id: OFFICE }, ME)).toBe(true);
+    expect(inboxItemUnread({ read_at: null, author_id: ME }, ME)).toBe(false);
+    expect(inboxItemUnread({ read_at: "2026-11-22T10:00:00Z", author_id: OFFICE }, ME)).toBe(false);
   });
 
   it("other staff read the same inbox", async () => {

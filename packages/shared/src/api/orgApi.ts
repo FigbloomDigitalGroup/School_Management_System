@@ -55,16 +55,22 @@ export interface ApiOrgSchool {
   slug: string;
   status: string;
   organizationId: string;
+  /** `k12`, `higher_ed`, or `null` when the school has not set one (W1.10a). Optional: an older API does not send it. */
+  institutionType?: "k12" | "higher_ed" | null;
 }
 
-/** A school of the organisation, with only what the API says: name, address and status. The figures stay 0 and hidden. */
+/**
+ * A school of the organisation, with only what the API says: name, address, status and kind (K-12 or higher-ed). A school
+ * with no kind, or an older API that does not send it, reads as K-12, as the Supabase screen does. The finer higher-ed
+ * subtype and the delivery mode are not in the database, so they stay null and in-person; the figures stay 0 and hidden.
+ */
 export function orgSchoolFromApi(s: ApiOrgSchool): OrganizationTenantSummary {
   return {
     tenant_id: s.id,
     organization_id: s.organizationId,
     name: s.name,
     slug: s.slug,
-    institution_type: "k12",
+    institution_type: s.institutionType === "higher_ed" ? "higher_ed" : "k12",
     higher_ed_subtype: null,
     delivery_mode: "in_person",
     // An unknown status counts as needing attention, never as active.

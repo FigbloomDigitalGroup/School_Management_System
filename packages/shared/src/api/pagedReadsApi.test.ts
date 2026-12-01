@@ -190,9 +190,21 @@ describe("Inventory screen reads on the API build", () => {
     expect((await fetchRegisterPage(T, { offset: 1, limit: 1 })).rows.map((r) => r.name)).toEqual(["Projector"]);
   });
 
-  it("adds up the cards from the register and what is out", async () => {
-    boot(inventoryRoutes());
-    expect(await fetchInventorySummary(T, new Date("2026-06-01T00:00:00Z"))).toEqual({ items: 2, copiesOwned: 11, out: 4, overdue: 1, lost: 0 });
+  it("adds up the cards from the register, what is out and what was lost, reading only those two lists", async () => {
+    const open = [
+      issue(ISS1, IT1, { quantity: 3, due_on: "2026-01-01" }),
+      issue(ISS2, IT2, { learner_id: null, holder_user_id: "u9", quantity: 1, due_on: "2099-01-01" }),
+    ];
+    boot({
+      ...inventoryRoutes(),
+      [`GET ${P}/inventory/issues`]: (call) => list("issues", call.query.get("status") === "lost"
+        ? [issue("73333333-3333-4333-8333-333333333333", IT1, { status: "lost", quantity: 2, closed_at: "2026-02-01T09:00:00Z", due_on: null })]
+        : open),
+    });
+    expect(await fetchInventorySummary(T, new Date("2026-06-01T00:00:00Z"))).toEqual({ items: 2, copiesOwned: 11, out: 4, overdue: 1, lost: 2 });
+    // no names are read for the cards
+    expect(api.callsTo(`GET ${P}/learners`)).toHaveLength(0);
+    expect(api.callsTo(`GET ${P}/inventory/issues`).map((c) => c.query.get("status")).sort()).toEqual(["lost", null, null].sort());
   });
 
   it("pages what is out and what is overdue, and finds one item and its issues", async () => {
@@ -205,8 +217,35 @@ describe("Inventory screen reads on the API build", () => {
     expect(overdue.rows.map((r) => r.id)).toEqual([ISS1]);
     expect((await fetchIssuesPage(T, { filter: "out", query: "amina", offset: 0, limit: 10, now })).rows.map((r) => r.id)).toEqual([ISS1]);
 
+    // what is out and what is overdue read the open issues; no status is asked for
+    expect(api.callsTo(`GET ${P}/inventory/issues`).every((c) => !c.query.has("status"))).toBe(true);
+
     expect(await fetchInventoryItem(IT2)).toMatchObject({ name: "Projector", out: 1, available: 0 });
     await expect(fetchInventoryItem("missing")).rejects.toThrow("not on the register");
     expect((await fetchItemIssues(IT1)).map((r) => r.id)).toEqual([ISS1]);
+  });
+
+  it("pages the whole history newest first, with the closed issues, and searches it", async () => {
+    const ISS3 = "73333333-3333-4333-8333-333333333333";
+    boot({
+      ...inventoryRoutes(),
+      [`GET ${P}/inventory/issues`]: (call) => list("issues", call.query.get("status") === "all"
+        ? [
+            issue(ISS2, IT2, { learner_id: null, holder_user_id: "u9", quantity: 1, issued_at: "2026-11-24T09:00:00Z" }),
+            issue(ISS3, IT1, { status: "lost", quantity: 1, issued_at: "2026-11-23T09:00:00Z", closed_at: "2026-11-30T09:00:00Z", due_on: null, note: "Family to replace it" }),
+            issue(ISS1, IT1, { quantity: 3, issued_at: "2026-11-22T09:00:00Z", due_on: "2026-01-01" }),
+          ]
+        : []),
+    });
+
+    const all = await fetchIssuesPage(T, { filter: "all", offset: 0, limit: 10 });
+    expect(all.total).toBe(3);
+    // newest hand-out first (not the open ones first), as Supabase's history is
+    expect(all.rows.map((r) => r.id)).toEqual([ISS2, ISS3, ISS1]);
+    expect(all.rows[1]).toMatchObject({ status: "lost", note: "Family to replace it", holderName: "Amina Otieno" });
+    expect(api.callsTo(`GET ${P}/inventory/issues`).every((c) => c.query.get("status") === "all")).toBe(true);
+
+    expect((await fetchIssuesPage(T, { filter: "all", offset: 1, limit: 1 })).rows.map((r) => r.id)).toEqual([ISS3]);
+    expect((await fetchIssuesPage(T, { filter: "all", query: "amina", offset: 0, limit: 10 })).rows.map((r) => r.id)).toEqual([ISS3, ISS1]);
   });
 });

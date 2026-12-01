@@ -14,8 +14,9 @@ import type { components } from "./schema";
  *  - `GET /gate-visits` has no `since`/`until` date query parameters, so `apiListVisits` pages
  *    newest-first and stops as soon as a page reaches visits older than `since`.
  *  - Advancing status uses `POST /gate-visits/{visitId}/advance` with `{ status }`.
- *  - Escalating an existing visit after arrival is not on the API (visits for `host_kind: "principal"`
- *    are escalated on arrival by the server).
+ *  - Escalating an existing visit after arrival uses `POST /gate-visits/{visitId}/escalate` (`resource.visitor.write`, the same
+ *    right as advancing). It is safe to repeat, and refused (400) once the visitor has signed out. Visits for `host_kind: "principal"`
+ *    are escalated on arrival by the server.
  *  - Realtime `postgres_changes` is replaced with 10-second polling via `startPolling` (`POLL_MS.live`).
  */
 
@@ -109,6 +110,33 @@ export async function apiSetVisitStatus(id: string, status: VisitStatus, tenantI
     tenantId: tid,
   });
   return visitFromApi(res.visit);
+}
+
+/** What the screens say when the server refuses an escalation, in plain words. */
+export const ESCALATE_REFUSED = {
+  signedOut: "That visitor has already signed out, so the office cannot be told.",
+  notAllowed: "You are not allowed to tell the office about visitors.",
+  gone: "That visit can no longer be found. Reload the list.",
+} as const;
+
+/** Tells the principal's office about a visit on apps/api and returns the updated visit (already told: the same visit again). */
+export async function apiEscalateVisit(id: string, tenantId?: string): Promise<Visit> {
+  const tid = tenantId ?? activeTenantId();
+  try {
+    const res = await apiClient().post("/v1/tenants/{tenantId}/gate-visits/{visitId}/escalate", {
+      path: { tenantId: tid, visitId: id },
+      body: {},
+      tenantId: tid,
+    });
+    return visitFromApi(res.visit);
+  } catch (err) {
+    if (isApiError(err)) {
+      if (err.code === "validation_error") throw new Error(ESCALATE_REFUSED.signedOut);
+      if (err.code === "forbidden") throw new Error(ESCALATE_REFUSED.notAllowed);
+      if (err.code === "not_found") throw new Error(ESCALATE_REFUSED.gone);
+    }
+    throw err;
+  }
 }
 
 /** Staff with user accounts who can host visitors on apps/api. */

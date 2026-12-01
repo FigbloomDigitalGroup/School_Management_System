@@ -325,11 +325,15 @@ export interface InventoryCapabilities {
   unretireItem: boolean;
   /** Purchase date, unit cost (whole cents) and item notes: the API takes and returns all three since W1.6. */
   itemCostAndNotes: boolean;
-  /** Closed-issue history tab and Lost counter (GET /inventory/issues lists open issues only). */
+  /** Closed-issue history tab and Lost counter: `GET /inventory/issues?status=all` since W1.7 (apps/api/docs/INVENTORY-ISSUES-FEES.md). */
   issueHistory: boolean;
-  /** Adding a note when issuing an item (POST /inventory/issues accepts no note; closing an issue does). */
+  /** Adding a note when issuing an item: `POST /inventory/issues` takes one (up to 1,000 characters) since W1.7; closing an issue replaces it when it sends a note. */
   issueNote: boolean;
-  /** Charging a learner's fees for lost or damaged items (waits on closed-issue history and charge-by-issue lookup). */
+  /**
+   * Charging a learner's fees for lost or damaged items: `POST /finance/invoices/{id}/charges` takes the hand-out since W1.7. On the API
+   * it also needs the Fees area (`resource.finance.read` and `.administer`): the screens use `canChargeToFees()` to offer the button
+   * and the "billed" figures only to a person who has both.
+   */
   chargeToFees: boolean;
   /**
    * Consumables, stock in and out (received, used, wasted, adjusted), the unit and reorder level when an item is added, the
@@ -374,9 +378,9 @@ const INVENTORY_ON_API: InventoryCapabilities = {
   editItem: true,
   unretireItem: true,
   itemCostAndNotes: true,
-  issueHistory: false,
-  issueNote: false,
-  chargeToFees: false,
+  issueHistory: true,
+  issueNote: true,
+  chargeToFees: true,
   stockMovements: true,
   stockInsights: false,
   sickBayUsesStock: false,
@@ -418,12 +422,12 @@ export function chatCapabilities(): ChatCapabilities {
 
 /** The notices inbox (teacher/notices, staff/notices). */
 export interface NoticesCapabilities {
-  /** Which notices a person has opened: the orange dot, the bold subject and the menu badge (the inbox does not say). */
+  /** Which notices a person has opened: the orange dot, the bold subject and the menu badge (the API inbox says: `read_at`). */
   readState: boolean;
 }
 
 export function noticesCapabilities(): NoticesCapabilities {
-  return { readState: !onApi() };
+  return { readState: true };
 }
 
 /**
@@ -749,8 +753,13 @@ export function fleetCapabilities(): FleetCapabilities {
 export interface OrgCapabilities {
   /** Learners, attendance today and fees billed and collected per school (owner decision 4: which figures an org admin may see). */
   schoolFigures: boolean;
-  /** A school's kind (K-12 or higher-ed) and delivery: the API's organisation school list does not carry them. */
+  /**
+   * A school's kind (K-12 or higher-ed) in the Type column, the K-12 / Higher-ed filters and the school page's heading. The API
+   * list carries the kind (W1.10a) but not the higher-ed subtype or the delivery mode, so those never show on the API build.
+   */
   schoolKind: boolean;
+  /** "Last updated" on the school page: the API's school list has no update time. */
+  schoolUpdated: boolean;
   /** "Add school": on the API a school is provisioned by a platform super admin only. */
   addSchool: boolean;
   /** "Open for sign-in": on the API a school opens when its first administrator accepts the invitation. */
@@ -770,12 +779,12 @@ export interface OrgCapabilities {
 }
 
 const ORG_ON_SUPABASE: OrgCapabilities = {
-  schoolFigures: true, schoolKind: true, addSchool: true, openForSignIn: true, schoolAdmins: true, openSchoolConsole: true,
+  schoolFigures: true, schoolKind: true, schoolUpdated: true, addSchool: true, openForSignIn: true, schoolAdmins: true, openSchoolConsole: true,
   inviteOrgAdmin: true, createOrganization: true, pageViewLog: true, schoolAccess: false,
 };
 
 const ORG_ON_API: OrgCapabilities = {
-  schoolFigures: false, schoolKind: false, addSchool: false, openForSignIn: false, schoolAdmins: false, openSchoolConsole: true,
+  schoolFigures: false, schoolKind: true, schoolUpdated: false, addSchool: false, openForSignIn: false, schoolAdmins: false, openSchoolConsole: true,
   inviteOrgAdmin: false, createOrganization: false, pageViewLog: false, schoolAccess: true,
 };
 
@@ -917,12 +926,12 @@ export function canManageMaterials(adminAreas: readonly string[], role?: string)
 
 /** Gate & reception visitor log (admin/visitors, teacher/visitors and staff/visitors). */
 export interface VisitorsCapabilities {
-  /** Escalating an existing visit to the principal's office after arrival (API escalates principal visits on creation only). */
+  /** Escalating an existing visit to the principal's office after arrival (`POST /gate-visits/{id}/escalate` on the API; the same right as advancing a visit). */
   escalateAfterArrival: boolean;
 }
 
 const VISITORS_ON_SUPABASE: VisitorsCapabilities = { escalateAfterArrival: true };
-const VISITORS_ON_API: VisitorsCapabilities = { escalateAfterArrival: false };
+const VISITORS_ON_API: VisitorsCapabilities = { escalateAfterArrival: true };
 
 export function visitorsCapabilities(): VisitorsCapabilities {
   return onApi() ? VISITORS_ON_API : VISITORS_ON_SUPABASE;

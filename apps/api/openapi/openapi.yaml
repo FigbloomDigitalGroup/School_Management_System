@@ -8685,6 +8685,64 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/he-courses/{courseId}:
+    patch:
+      tags:
+        - academics
+      summary: Change a higher-education course's title or department
+      description: "Changes `title` (1-160 characters) and/or `department` (1-100 characters; null clears it; an omitted field
+        stays). At least one field is required. The code and the credit hours never change (grades are weighted by credit
+        hours). Sending what the course already has changes nothing and writes no audit event. Needs the same permission as
+        creating a course. A course of another school is 404. Allowed only when school_profiles.institution_type is
+        higher_ed. Audited with the names of the fields that changed."
+      operationId: updateHeCourse
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: courseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchHeCourseRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - course
+                properties:
+                  course:
+                    $ref: "#/components/schemas/HeCourse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/he-sections:
     post:
       tags:
@@ -8801,11 +8859,15 @@ paths:
     patch:
       tags:
         - academics
-      summary: Name, change or clear the instructor of a section
-      description: "Sets `instructor_staff_id` to an active staff member of this school (400 otherwise; a staff id of another
-        school is the same 400), or to null to clear it. The section keeps its course, term and label. Sending the
-        instructor the section already has changes nothing. Needs the same permission as creating a section. A section of
-        another school is 404. Audited with the old and the new staff id."
+      summary: Change a higher-education section's instructor, room or capacity
+      description: "Changes `instructor_staff_id`, `room` and/or `capacity` (at least one; null clears each; an omitted field
+        stays). `instructor_staff_id` must be an active staff member of this school (400 otherwise; a staff id of another school
+        is the same 400); sending the instructor the section already has changes nothing and is not re-checked. `room` is 1-64
+        characters. `capacity` is a whole number 1-10000 and cannot be set below the number of learners enrolled now (409); the
+        number is shown on screens, not enforced when enrolling. The section keeps its course, term and label. Sending only what
+        the section already has changes nothing and writes no audit event. Needs the same permission as creating a section. A
+        section of another school is 404. Audited with the old and the new staff id for an instructor change, and with the names
+        of the fields changed for room and capacity."
       operationId: updateHeSection
       security:
         - bearerAuth: []
@@ -8854,6 +8916,243 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/he-sections/{sectionId}/meetings:
+    get:
+      tags:
+        - academics
+      summary: List a higher-education section's weekly meetings
+      description: "By weekday, then start time. Active meetings by default; `active=false` lists the archived ones. A section
+        of another school is 404. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed
+        sort (`sort` is refused)."
+      operationId: listHeSectionMeetings
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: sectionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: active
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - meetings
+                  - page
+                properties:
+                  meetings:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/HeSectionMeeting"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags:
+        - academics
+      summary: Add a weekly meeting to a higher-education section
+      description: "A recurring weekday and time window (HH:MM or HH:MM:SS), with an optional kind `label` (Lecture, Lab ...) and
+        `room`. `ends_at` must be after `starts_at`. Active meetings of the same section on the same weekday must not
+        overlap (409); adjacent end == start is allowed. A section of another school is 404. Allowed only when
+        school_profiles.institution_type is higher_ed."
+      operationId: createHeSectionMeeting
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: sectionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostHeSectionMeetingsRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - meeting
+                properties:
+                  meeting:
+                    $ref: "#/components/schemas/HeSectionMeeting"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/he-section-meetings/{meetingId}:
+    patch:
+      tags:
+        - academics
+      summary: Change a weekly meeting of a higher-education section
+      description: "Changes the weekday, the times, the `label` and/or the `room` (null clears the label or room) of an ACTIVE
+        meeting. At least one field is required. The no-overlap rule is checked again for the new day and time (409). 400 when
+        the meeting is archived (add a new one). Sending what the meeting already has changes nothing and writes no audit
+        event."
+      operationId: updateHeSectionMeeting
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: meetingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchHeSectionMeetingRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - meeting
+                properties:
+                  meeting:
+                    $ref: "#/components/schemas/HeSectionMeeting"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/he-section-meetings/{meetingId}/archive:
+    post:
+      tags:
+        - academics
+      summary: Archive a weekly meeting of a higher-education section
+      description: "The meeting leaves the section's active list and frees its time. Kept in history; never deleted and not
+        restorable here. Archiving a meeting that is already archived returns it unchanged, with no second audit event."
+      operationId: archiveHeSectionMeeting
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: meetingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - meeting
+                properties:
+                  meeting:
+                    $ref: "#/components/schemas/HeSectionMeeting"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/he-enrolments:
     post:
       tags:
@@ -8962,6 +9261,62 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/he-enrolments/{enrolmentId}/withdraw:
+    post:
+      tags:
+        - academics
+      summary: Withdraw a learner from a higher-education section
+      description: "Sets the enrolment's status to `withdrawn` with the time and the person who did it. Never a delete: the row and
+        any grade on it stay (a grade on a withdrawn enrolment can still be corrected, but a first one cannot be recorded). The
+        learner stops holding a seat and leaves the instructor's roster at once. Final: a withdrawn enrolment cannot be
+        re-opened, and the learner cannot be enrolled in that section again (409 from the enrol route). Withdrawing one that is
+        already withdrawn returns it unchanged, with no second audit event. Needs the same permission as enrolling; an
+        enrolment of another school is 404. Allowed only when school_profiles.institution_type is higher_ed."
+      operationId: withdrawHeEnrolment
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: enrolmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - enrolment
+                properties:
+                  enrolment:
+                    $ref: "#/components/schemas/HeEnrolment"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/he-enrolments/{enrolmentId}/grade:
     post:
       tags:
@@ -27831,6 +28186,7 @@ components:
         - code
         - title
         - credit_hours
+        - department
         - created_at
       properties:
         id:
@@ -27846,6 +28202,11 @@ components:
         credit_hours:
           type: string
           description: Decimal number as text (exact PostgreSQL numeric).
+        department:
+          type:
+            - string
+            - "null"
+          description: The department the course belongs to (migration 132), free text up to 100 characters. Null when it has none.
         created_at:
           type: string
           format: date-time
@@ -27859,6 +28220,8 @@ components:
         - term_id
         - label
         - instructor_staff_id
+        - room
+        - capacity
         - created_at
       properties:
         id:
@@ -27881,7 +28244,79 @@ components:
             - "null"
           format: uuid
           description: The staff record of the section's instructor (migration 107). Null when it has none.
+        room:
+          type:
+            - string
+            - "null"
+          description: Where the section meets (migration 132), up to 64 characters. Null when not set.
+        capacity:
+          type:
+            - integer
+            - "null"
+          minimum: 1
+          maximum: 10000
+          description: How many learners the section is meant for (migration 132). Shown, not enforced on enrolment. Null when there is no limit.
         created_at:
+          type: string
+          format: date-time
+    HeSectionMeeting:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - tenantId
+        - section_id
+        - day_of_week
+        - starts_at
+        - ends_at
+        - label
+        - room
+        - active
+        - archived_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        section_id:
+          type: string
+          format: uuid
+        day_of_week:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: 1 is Monday, 7 is Sunday (as a timetable slot).
+        starts_at:
+          type: string
+          description: HH:MM:SS
+        ends_at:
+          type: string
+          description: HH:MM:SS
+        label:
+          type:
+            - string
+            - "null"
+          description: What the meeting is (Lecture, Lab, Tutorial ...), up to 64 characters. Null when not set.
+        room:
+          type:
+            - string
+            - "null"
+          description: Up to 64 characters. Null when not set.
+        active:
+          type: boolean
+        archived_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
           type: string
           format: date-time
     HeEnrolment:
@@ -27893,6 +28328,7 @@ components:
         - section_id
         - learner_id
         - status
+        - withdrawn_at
         - created_at
       properties:
         id:
@@ -27912,6 +28348,12 @@ components:
           enum:
             - enrolled
             - withdrawn
+        withdrawn_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: When the learner was withdrawn (migration 132). Null while enrolled, and for a withdrawal made before it existed.
         created_at:
           type: string
           format: date-time
@@ -29456,6 +29898,12 @@ components:
         credit_hours:
           type: number
           exclusiveMinimum: 0
+        department:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 100
+            - type: "null"
       required:
         - code
         - title
@@ -29481,6 +29929,18 @@ components:
               format: uuid
               pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
             - type: "null"
+        room:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 64
+            - type: "null"
+        capacity:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 10000
+            - type: "null"
       required:
         - course_id
         - term_id
@@ -29495,8 +29955,88 @@ components:
               format: uuid
               pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
             - type: "null"
+        room:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 64
+            - type: "null"
+        capacity:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 10000
+            - type: "null"
+      additionalProperties: false
+    PatchHeCourseRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        department:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 100
+            - type: "null"
+      additionalProperties: false
+    PostHeSectionMeetingsRequest:
+      type: object
+      properties:
+        day_of_week:
+          type: integer
+          minimum: 1
+          maximum: 7
+        starts_at:
+          type: string
+          pattern: ^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$
+        ends_at:
+          type: string
+          pattern: ^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$
+        label:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 64
+            - type: "null"
+        room:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 64
+            - type: "null"
       required:
-        - instructor_staff_id
+        - day_of_week
+        - starts_at
+        - ends_at
+      additionalProperties: false
+    PatchHeSectionMeetingRequest:
+      type: object
+      properties:
+        day_of_week:
+          type: integer
+          minimum: 1
+          maximum: 7
+        starts_at:
+          type: string
+          pattern: ^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$
+        ends_at:
+          type: string
+          pattern: ^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$
+        label:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 64
+            - type: "null"
+        room:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 64
+            - type: "null"
       additionalProperties: false
     PostHeEnrolmentsRequest:
       type: object
@@ -31916,7 +32456,7 @@ components:
     TeachingHeSection:
       type: object
       additionalProperties: false
-      required: [id, course_id, course_code, course_title, term_id, term_label, label, enrolled_count]
+      required: [id, course_id, course_code, course_title, term_id, term_label, label, room, capacity, enrolled_count]
       properties:
         id:
           type: string
@@ -31937,6 +32477,16 @@ components:
         label:
           type: string
           description: The section's own label ("A", "B").
+        room:
+          type:
+            - string
+            - "null"
+          description: Where the section meets (migration 132). Null when not set.
+        capacity:
+          type:
+            - integer
+            - "null"
+          description: How many learners the section is meant for (migration 132). Null when there is no limit.
         enrolled_count:
           type: integer
           minimum: 0

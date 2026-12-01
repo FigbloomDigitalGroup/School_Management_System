@@ -26,21 +26,61 @@ async function assertHigherEd(tx: Tx, tenantId: string): Promise<void> {
   }
 }
 
+/** An optional text field: absent stays absent (`undefined`), `null` or blank clears it, anything else is trimmed and length-checked. */
+function optionalText(value: string | null | undefined, field: string, max: number): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value.trim() === "") return null;
+  return trim(value, field, max);
+}
+
+type HeCourseRow = {
+  id: string;
+  tenant_id: string;
+  code: string;
+  title: string;
+  credit_hours: string;
+  department: string | null;
+  created_at: Date | string;
+};
+
+const HE_COURSE_COLS = `id, tenant_id, code, title, credit_hours::text AS credit_hours, department, created_at`;
+
+function mapHeCourse(row: HeCourseRow) {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    code: row.code,
+    title: row.title,
+    credit_hours: row.credit_hours,
+    department: row.department,
+    created_at: isoStamp(row.created_at),
+  };
+}
+
 export async function createHeCourse(
   tx: Tx,
-  input: { tenantId: string; actorUserId: string; code: string; title: string; credit_hours?: number; ip?: string | null },
+  input: {
+    tenantId: string;
+    actorUserId: string;
+    code: string;
+    title: string;
+    credit_hours?: number;
+    department?: string | null;
+    ip?: string | null;
+  },
 ) {
   await assertHigherEd(tx, input.tenantId);
   const code = trim(input.code, "code", 32);
   const title = trim(input.title, "title", 160);
   const credit_hours = input.credit_hours ?? 3;
   if (!(credit_hours > 0) || credit_hours > 60) throw validationError("credit_hours must be greater than 0 and at most 60");
+  const department = optionalText(input.department, "department", 100) ?? null;
   try {
-    const res = await tx.query<{ id: string; tenant_id: string; code: string; title: string; credit_hours: string; created_at: Date | string }>(
-      `INSERT INTO he_courses (tenant_id, code, title, credit_hours, created_by)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, tenant_id, code, title, credit_hours::text AS credit_hours, created_at`,
-      [input.tenantId, code, title, credit_hours, input.actorUserId],
+    const res = await tx.query<HeCourseRow>(
+      `INSERT INTO he_courses (tenant_id, code, title, credit_hours, department, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING ${HE_COURSE_COLS}`,
+      [input.tenantId, code, title, credit_hours, department, input.actorUserId],
     );
     const row = res.rows[0]!;
     await recordSecurityEvent(tx, {
@@ -50,27 +90,70 @@ export async function createHeCourse(
       detail: { courseId: row.id, code: row.code },
       ip: input.ip,
     });
-    return { id: row.id, tenantId: row.tenant_id, code: row.code, title: row.title, credit_hours: row.credit_hours, created_at: isoStamp(row.created_at) };
+    return mapHeCourse(row);
   } catch (err) {
     if (pgCode(err) === "23505") throw conflict("A course with this code already exists");
     throw err;
   }
 }
 
+/**
+ * Change a course's title and/or department (`null` or blank clears the department). The code and the credit hours never change:
+ * grades are weighted by credit hours, so a silent edit would rewrite history. The row is locked first, so two edits at once cannot
+ * both believe they changed the same values. Sending what the course already has changes nothing and is not audited. Audited with
+ * the names of the fields that changed, never their values.
+ */
+export async function updateHeCourse(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    actorUserId: string;
+    courseId: string;
+    title?: string;
+    department?: string | null;
+    ip?: string | null;
+  },
+) {
+  await assertHigherEd(tx, input.tenantId);
+  const current = await tx.query<HeCourseRow>(
+    `SELECT ${HE_COURSE_COLS} FROM he_courses WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+    [input.tenantId, input.courseId],
+  );
+  const before = current.rows[0];
+  if (!before) throw notFound("Course not found");
+  const title = input.title === undefined ? before.title : trim(input.title, "title", 160);
+  const department = input.department === undefined ? before.department : (optionalText(input.department, "department", 100) ?? null);
+  const fields: string[] = [];
+  if (title !== before.title) fields.push("title");
+  if (department !== before.department) fields.push("department");
+  if (fields.length === 0) return mapHeCourse(before);
+  const res = await tx.query<HeCourseRow>(
+    `UPDATE he_courses SET title = $3, department = $4 WHERE tenant_id = $1 AND id = $2 RETURNING ${HE_COURSE_COLS}`,
+    [input.tenantId, input.courseId, title, department],
+  );
+  const row = res.rows[0]!;
+  await recordSecurityEvent(tx, {
+    eventType: "academics.he.course.updated",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { courseId: row.id, fields },
+    ip: input.ip,
+  });
+  return mapHeCourse(row);
+}
+
 export async function listHeCourses(tx: Tx, input: { tenantId: string; page: PageInput; id?: string }) {
   await assertHigherEd(tx, input.tenantId);
   const res = await pageQuery<{ id: string }>(
     tx,
-    `SELECT id, tenant_id, code, title, credit_hours::text AS credit_hours, created_at
+    `SELECT ${HE_COURSE_COLS}
        FROM he_courses WHERE tenant_id = $1`,
     [input.tenantId],
     { name: "he_courses", expr: "lower(q.code)", type: "text", dir: "asc" },
     input.page,
     input.id,
   );
-  const items = (res.rows as unknown as Array<{ id: string; tenant_id: string; code: string; title: string; credit_hours: string; created_at: Date | string }>).map((row) => ({
-    id: row.id, tenantId: row.tenant_id, code: row.code, title: row.title, credit_hours: row.credit_hours, created_at: isoStamp(row.created_at),
-  }));
+  const items = (res.rows as unknown as HeCourseRow[]).map(mapHeCourse);
   return { items, page: res.page };
 }
 
@@ -86,10 +169,12 @@ type HeSectionRow = {
   term_id: string;
   label: string;
   instructor_staff_id: string | null;
+  room: string | null;
+  capacity: number | null;
   created_at: Date | string;
 };
 
-const HE_SECTION_COLS = `id, tenant_id, course_id, term_id, label, instructor_staff_id, created_at`;
+const HE_SECTION_COLS = `id, tenant_id, course_id, term_id, label, instructor_staff_id, room, capacity, created_at`;
 
 function mapHeSection(row: HeSectionRow) {
   return {
@@ -99,8 +184,35 @@ function mapHeSection(row: HeSectionRow) {
     term_id: row.term_id,
     label: row.label,
     instructor_staff_id: row.instructor_staff_id,
+    room: row.room,
+    capacity: row.capacity,
     created_at: isoStamp(row.created_at),
   };
+}
+
+const MAX_SECTION_CAPACITY = 10000;
+
+function checkedCapacity(value: number | null): number | null {
+  if (value === null) return null;
+  if (!Number.isInteger(value) || value < 1 || value > MAX_SECTION_CAPACITY) {
+    throw validationError(`capacity must be a whole number from 1 to ${MAX_SECTION_CAPACITY}, or null for no limit`);
+  }
+  return value;
+}
+
+/**
+ * How many learners hold a seat in a section now: the same count the screens show as "enrolled" (an enrolled learner who is still
+ * active). A withdrawn enrolment, or an archived learner, does not hold a seat.
+ */
+async function seatsTaken(tx: Tx, tenantId: string, sectionId: string): Promise<number> {
+  const res = await tx.query<{ n: number }>(
+    `SELECT count(*)::int AS n
+       FROM he_enrolments e
+       JOIN learners l ON l.tenant_id = e.tenant_id AND l.id = e.learner_id
+      WHERE e.tenant_id = $1 AND e.section_id = $2 AND e.status = 'enrolled' AND l.active = true AND l.archived_at IS NULL`,
+    [tenantId, sectionId],
+  );
+  return res.rows[0]!.n;
 }
 
 /**
@@ -124,6 +236,8 @@ export async function createHeSection(
     term_id: string;
     label: string;
     instructor_staff_id?: string | null;
+    room?: string | null;
+    capacity?: number | null;
     ip?: string | null;
   },
 ) {
@@ -132,15 +246,17 @@ export async function createHeSection(
   const course = await tx.query(`SELECT id FROM he_courses WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.course_id]);
   if (course.rowCount === 0) throw notFound("Course not found");
   const label = trim(input.label, "label", 32);
+  const room = optionalText(input.room, "room", 64) ?? null;
+  const capacity = checkedCapacity(input.capacity ?? null);
   const instructor = input.instructor_staff_id ?? null;
   if (instructor !== null) await assertActiveInstructor(tx, input.tenantId, instructor);
   let row: HeSectionRow;
   try {
     const res = await tx.query<HeSectionRow>(
-      `INSERT INTO he_sections (tenant_id, course_id, term_id, label, instructor_staff_id, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO he_sections (tenant_id, course_id, term_id, label, instructor_staff_id, room, capacity, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING ${HE_SECTION_COLS}`,
-      [input.tenantId, input.course_id, input.term_id, label, instructor, input.actorUserId],
+      [input.tenantId, input.course_id, input.term_id, label, instructor, room, capacity, input.actorUserId],
     );
     row = res.rows[0]!;
   } catch (err) {
@@ -163,13 +279,28 @@ export async function createHeSection(
 }
 
 /**
- * Name, change or clear (`null`) the instructor of a section. The row is locked first, so two changes at once cannot both believe
- * they replaced the same instructor. Sending the instructor the section already has changes nothing and is not re-checked (so a
- * form that sends the whole section back still saves after that person was archived). Audited with the old and the new staff id.
+ * Change a section's instructor, room and/or capacity (`null` clears each; absent leaves it). The course, the term and the label
+ * never change. The row is locked first, so two changes at once cannot both believe they replaced the same value.
+ *
+ *  - Instructor: sending the one the section already has changes nothing and is not re-checked (so a form that sends the whole
+ *    section back still saves after that person was archived). Audited with the old and the new staff id.
+ *  - Room (1-64 characters) and capacity (a whole number 1-10000): a blank room clears it. Capacity cannot be set below the number
+ *    of learners holding a seat now (`409`), so a screen never reads "12 / 10"; a section above its capacity from before can still
+ *    be saved with the same capacity. The database does not stop an enrolment above capacity (as on the Supabase build): the number
+ *    is shown, not enforced. Audited with the names of the fields that changed, never their values.
+ *  - Sending only what the section already has changes nothing and writes no audit event.
  */
-export async function updateHeSectionInstructor(
+export async function updateHeSection(
   tx: Tx,
-  input: { tenantId: string; actorUserId: string; sectionId: string; instructor_staff_id: string | null; ip?: string | null },
+  input: {
+    tenantId: string;
+    actorUserId: string;
+    sectionId: string;
+    instructor_staff_id?: string | null;
+    room?: string | null;
+    capacity?: number | null;
+    ip?: string | null;
+  },
 ) {
   await assertHigherEd(tx, input.tenantId);
   const current = await tx.query<HeSectionRow>(
@@ -178,27 +309,298 @@ export async function updateHeSectionInstructor(
   );
   const before = current.rows[0];
   if (!before) throw notFound("Section not found");
-  if (before.instructor_staff_id === input.instructor_staff_id) return mapHeSection(before);
-  if (input.instructor_staff_id !== null) await assertActiveInstructor(tx, input.tenantId, input.instructor_staff_id);
+  const instructor = input.instructor_staff_id === undefined ? before.instructor_staff_id : input.instructor_staff_id;
+  const room = input.room === undefined ? before.room : (optionalText(input.room, "room", 64) ?? null);
+  const capacity = input.capacity === undefined ? before.capacity : checkedCapacity(input.capacity);
+  const instructorChanged = instructor !== before.instructor_staff_id;
+  const fields: string[] = [];
+  if (room !== before.room) fields.push("room");
+  if (capacity !== before.capacity) fields.push("capacity");
+  if (!instructorChanged && fields.length === 0) return mapHeSection(before);
+  if (instructorChanged && instructor !== null) await assertActiveInstructor(tx, input.tenantId, instructor);
+  if (capacity !== before.capacity && capacity !== null) {
+    const taken = await seatsTaken(tx, input.tenantId, input.sectionId);
+    if (capacity < taken) {
+      throw conflict(`capacity cannot be less than the ${taken} learner${taken === 1 ? "" : "s"} enrolled now`);
+    }
+  }
   let row: HeSectionRow;
   try {
     const res = await tx.query<HeSectionRow>(
-      `UPDATE he_sections SET instructor_staff_id = $3 WHERE tenant_id = $1 AND id = $2 RETURNING ${HE_SECTION_COLS}`,
-      [input.tenantId, input.sectionId, input.instructor_staff_id],
+      `UPDATE he_sections SET instructor_staff_id = $3, room = $4, capacity = $5
+        WHERE tenant_id = $1 AND id = $2 RETURNING ${HE_SECTION_COLS}`,
+      [input.tenantId, input.sectionId, instructor, room, capacity],
     );
     row = res.rows[0]!;
   } catch (err) {
     if (pgCode(err) === "23503") throw validationError("instructor_staff_id must be an active staff member in this school");
     throw err;
   }
+  if (instructorChanged) {
+    await recordSecurityEvent(tx, {
+      eventType: "academics.he.section.instructor_changed",
+      actorUserId: input.actorUserId,
+      tenantId: input.tenantId,
+      detail: { sectionId: row.id, fromStaffMemberId: before.instructor_staff_id, toStaffMemberId: row.instructor_staff_id },
+      ip: input.ip,
+    });
+  }
+  if (fields.length > 0) {
+    await recordSecurityEvent(tx, {
+      eventType: "academics.he.section.updated",
+      actorUserId: input.actorUserId,
+      tenantId: input.tenantId,
+      detail: { sectionId: row.id, fields },
+      ip: input.ip,
+    });
+  }
+  return mapHeSection(row);
+}
+
+// ---------------------------------------------------------------- a section's weekly meetings (W1.8)
+
+export interface PublicHeMeeting {
+  id: string;
+  tenantId: string;
+  section_id: string;
+  /** 1 = Monday ... 7 = Sunday, as `timetable_slots`. */
+  day_of_week: number;
+  /** `HH:MM:SS`. */
+  starts_at: string;
+  ends_at: string;
+  /** What the meeting is (Lecture, Lab, Tutorial ...): free text, optional. */
+  label: string | null;
+  room: string | null;
+  active: boolean;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+type HeMeetingRow = {
+  id: string;
+  tenant_id: string;
+  section_id: string;
+  day_of_week: number;
+  starts_at: string;
+  ends_at: string;
+  label: string | null;
+  room: string | null;
+  active: boolean;
+  archived_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+};
+
+const HE_MEETING_COLS = `id, tenant_id, section_id, day_of_week, starts_at::text AS starts_at, ends_at::text AS ends_at,
+            label, room, active, archived_at, created_at, updated_at`;
+
+function mapHeMeeting(row: HeMeetingRow): PublicHeMeeting {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    section_id: row.section_id,
+    day_of_week: row.day_of_week,
+    starts_at: String(row.starts_at).slice(0, 8),
+    ends_at: String(row.ends_at).slice(0, 8),
+    label: row.label,
+    room: row.room,
+    active: row.active,
+    archived_at: row.archived_at ? isoStamp(row.archived_at) : null,
+    created_at: isoStamp(row.created_at)!,
+    updated_at: isoStamp(row.updated_at)!,
+  };
+}
+
+function meetingTime(value: string): string {
+  return value.length === 5 ? `${value}:00` : value;
+}
+
+function checkedMeetingTimes(day: number, startsAt: string, endsAt: string): { starts: string; ends: string } {
+  if (!Number.isInteger(day) || day < 1 || day > 7) throw validationError("day_of_week must be 1 (Monday) through 7 (Sunday)");
+  const starts = meetingTime(startsAt);
+  const ends = meetingTime(endsAt);
+  if (ends <= starts) throw validationError("ends_at must be after starts_at");
+  return { starts, ends };
+}
+
+/** Same section, same weekday, active meetings: serialise writers so two requests cannot both pass the overlap check. */
+async function lockMeetingDay(tx: Tx, tenantId: string, sectionId: string, day: number): Promise<void> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext('he-meeting:' || $1 || ':' || $2 || ':' || $3))`, [
+    tenantId,
+    sectionId,
+    String(day),
+  ]);
+}
+
+async function assertNoMeetingOverlap(
+  tx: Tx,
+  input: { tenantId: string; sectionId: string; day: number; starts: string; ends: string; exceptId?: string },
+): Promise<void> {
+  const overlap = await tx.query(
+    `SELECT id FROM he_section_meetings
+      WHERE tenant_id = $1 AND section_id = $2 AND day_of_week = $3 AND active = true
+        AND ($6::uuid IS NULL OR id <> $6::uuid)
+        AND starts_at < $5::time AND ends_at > $4::time
+      LIMIT 1`,
+    [input.tenantId, input.sectionId, input.day, input.starts, input.ends, input.exceptId ?? null],
+  );
+  if ((overlap.rowCount ?? 0) > 0) throw conflict("This meeting overlaps another active meeting of the section on that day");
+}
+
+export async function getHeMeetingById(tx: Tx, input: { tenantId: string; meetingId: string }): Promise<PublicHeMeeting | null> {
+  const res = await tx.query<HeMeetingRow>(
+    `SELECT ${HE_MEETING_COLS} FROM he_section_meetings WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.meetingId],
+  );
+  return res.rows[0] ? mapHeMeeting(res.rows[0]) : null;
+}
+
+/** The meetings of one section, by weekday then start time. Active ones by default; `active: false` lists the archived ones. */
+export async function listHeMeetings(
+  tx: Tx,
+  input: { tenantId: string; sectionId: string; active?: boolean; page: PageInput },
+): Promise<Page<PublicHeMeeting>> {
+  await assertHigherEd(tx, input.tenantId);
+  const section = await tx.query(`SELECT 1 FROM he_sections WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.sectionId]);
+  if (section.rowCount === 0) throw notFound("Section not found");
+  const res = await pageQuery<HeMeetingRow>(
+    tx,
+    `SELECT ${HE_MEETING_COLS} FROM he_section_meetings WHERE tenant_id = $1 AND section_id = $2 AND active = $3`,
+    [input.tenantId, input.sectionId, input.active ?? true],
+    // Day 1-7 is one digit and starts_at is HH:MM:SS, so the text key sorts by day, then time (as timetable_slots).
+    { name: "he_section_meetings", expr: "(q.day_of_week::text || ' ' || q.starts_at)", type: "text", dir: "asc" },
+    input.page,
+  );
+  return { items: res.rows.map(mapHeMeeting), page: res.page };
+}
+
+export async function createHeMeeting(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    actorUserId: string;
+    sectionId: string;
+    day_of_week: number;
+    starts_at: string;
+    ends_at: string;
+    label?: string | null;
+    room?: string | null;
+    ip?: string | null;
+  },
+): Promise<PublicHeMeeting> {
+  await assertHigherEd(tx, input.tenantId);
+  const { starts, ends } = checkedMeetingTimes(input.day_of_week, input.starts_at, input.ends_at);
+  const label = optionalText(input.label, "label", 64) ?? null;
+  const room = optionalText(input.room, "room", 64) ?? null;
+  const section = await tx.query(`SELECT 1 FROM he_sections WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.sectionId]);
+  if (section.rowCount === 0) throw notFound("Section not found");
+  await lockMeetingDay(tx, input.tenantId, input.sectionId, input.day_of_week);
+  await assertNoMeetingOverlap(tx, { tenantId: input.tenantId, sectionId: input.sectionId, day: input.day_of_week, starts, ends });
+  const res = await tx.query<HeMeetingRow>(
+    `INSERT INTO he_section_meetings (tenant_id, section_id, day_of_week, starts_at, ends_at, label, room, created_by)
+     VALUES ($1, $2, $3, $4::time, $5::time, $6, $7, $8)
+     RETURNING ${HE_MEETING_COLS}`,
+    [input.tenantId, input.sectionId, input.day_of_week, starts, ends, label, room, input.actorUserId],
+  );
+  const row = res.rows[0]!;
   await recordSecurityEvent(tx, {
-    eventType: "academics.he.section.instructor_changed",
+    eventType: "academics.he.section_meeting.created",
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
-    detail: { sectionId: row.id, fromStaffMemberId: before.instructor_staff_id, toStaffMemberId: row.instructor_staff_id },
+    detail: { meetingId: row.id, sectionId: row.section_id, dayOfWeek: row.day_of_week },
     ip: input.ip,
   });
-  return mapHeSection(row);
+  return mapHeMeeting(row);
+}
+
+/**
+ * Change an ACTIVE meeting's weekday, times, label and/or room (`null` or blank clears the label or room). An archived meeting
+ * cannot be edited (`400`; add a new one). The overlap rule is checked again for the new day and time, under the same lock as a
+ * create. Sending what the meeting already has changes nothing and is not audited.
+ */
+export async function updateHeMeeting(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    actorUserId: string;
+    meetingId: string;
+    day_of_week?: number;
+    starts_at?: string;
+    ends_at?: string;
+    label?: string | null;
+    room?: string | null;
+    ip?: string | null;
+  },
+): Promise<PublicHeMeeting> {
+  await assertHigherEd(tx, input.tenantId);
+  const current = await tx.query<HeMeetingRow>(
+    `SELECT ${HE_MEETING_COLS} FROM he_section_meetings WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+    [input.tenantId, input.meetingId],
+  );
+  const before = current.rows[0];
+  if (!before) throw notFound("Meeting not found");
+  if (!before.active) throw validationError("This meeting is archived and cannot be changed; add a new one");
+  const day = input.day_of_week ?? before.day_of_week;
+  const { starts, ends } = checkedMeetingTimes(day, input.starts_at ?? String(before.starts_at), input.ends_at ?? String(before.ends_at));
+  const label = input.label === undefined ? before.label : (optionalText(input.label, "label", 64) ?? null);
+  const room = input.room === undefined ? before.room : (optionalText(input.room, "room", 64) ?? null);
+  const fields: string[] = [];
+  if (day !== before.day_of_week) fields.push("day_of_week");
+  if (starts !== meetingTime(String(before.starts_at).slice(0, 8))) fields.push("starts_at");
+  if (ends !== meetingTime(String(before.ends_at).slice(0, 8))) fields.push("ends_at");
+  if (label !== before.label) fields.push("label");
+  if (room !== before.room) fields.push("room");
+  if (fields.length === 0) return mapHeMeeting(before);
+  await lockMeetingDay(tx, input.tenantId, before.section_id, day);
+  await assertNoMeetingOverlap(tx, { tenantId: input.tenantId, sectionId: before.section_id, day, starts, ends, exceptId: before.id });
+  const res = await tx.query<HeMeetingRow>(
+    `UPDATE he_section_meetings
+        SET day_of_week = $3, starts_at = $4::time, ends_at = $5::time, label = $6, room = $7, updated_at = now()
+      WHERE tenant_id = $1 AND id = $2
+      RETURNING ${HE_MEETING_COLS}`,
+    [input.tenantId, input.meetingId, day, starts, ends, label, room],
+  );
+  const row = res.rows[0]!;
+  await recordSecurityEvent(tx, {
+    eventType: "academics.he.section_meeting.updated",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { meetingId: row.id, sectionId: row.section_id, fields },
+    ip: input.ip,
+  });
+  return mapHeMeeting(row);
+}
+
+/**
+ * Archive a meeting: it leaves the section's active list and frees its time. Kept in history, never deleted, no restore. An
+ * already archived meeting is returned as it is, with no second audit event (so a repeat is safe); an unknown one is `404`.
+ */
+export async function archiveHeMeeting(
+  tx: Tx,
+  input: { tenantId: string; actorUserId: string; meetingId: string; ip?: string | null },
+): Promise<PublicHeMeeting> {
+  await assertHigherEd(tx, input.tenantId);
+  const res = await tx.query<HeMeetingRow>(
+    `UPDATE he_section_meetings SET active = false, archived_at = now(), updated_at = now()
+      WHERE tenant_id = $1 AND id = $2 AND active = true
+      RETURNING ${HE_MEETING_COLS}`,
+    [input.tenantId, input.meetingId],
+  );
+  const row = res.rows[0];
+  if (!row) {
+    const existing = await getHeMeetingById(tx, { tenantId: input.tenantId, meetingId: input.meetingId });
+    if (!existing) throw notFound("Meeting not found");
+    return existing;
+  }
+  await recordSecurityEvent(tx, {
+    eventType: "academics.he.section_meeting.archived",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { meetingId: row.id, sectionId: row.section_id, dayOfWeek: row.day_of_week },
+    ip: input.ip,
+  });
+  return mapHeMeeting(row);
 }
 
 export async function listHeSections(tx: Tx, input: { tenantId: string; courseId?: string; page: PageInput; id?: string }) {
@@ -245,6 +647,8 @@ export interface TeachingHeSection {
   term_id: string;
   term_label: string;
   label: string;
+  room: string | null;
+  capacity: number | null;
   enrolled_count: number;
 }
 
@@ -260,7 +664,7 @@ export async function listHeSectionsOfInstructor(
   await assertHigherEd(tx, input.tenantId);
   const res = await pageQuery<TeachingHeSection>(
     tx,
-    `SELECT s.id, s.course_id, c.code AS course_code, c.title AS course_title, s.term_id, t.label AS term_label, s.label,
+    `SELECT s.id, s.course_id, c.code AS course_code, c.title AS course_title, s.term_id, t.label AS term_label, s.label, s.room, s.capacity,
             (SELECT count(*)::int
                FROM he_enrolments e
                JOIN learners l ON l.tenant_id = e.tenant_id AND l.id = e.learner_id
@@ -283,6 +687,8 @@ export async function listHeSectionsOfInstructor(
       term_id: r.term_id,
       term_label: r.term_label,
       label: r.label,
+      room: r.room,
+      capacity: r.capacity,
       enrolled_count: r.enrolled_count,
     })),
     page: res.page,
@@ -327,6 +733,30 @@ export async function listHeSectionRosterOfInstructor(
   };
 }
 
+type HeEnrolmentRow = {
+  id: string;
+  tenant_id: string;
+  section_id: string;
+  learner_id: string;
+  status: string;
+  withdrawn_at: Date | string | null;
+  created_at: Date | string;
+};
+
+const HE_ENROLMENT_COLS = `id, tenant_id, section_id, learner_id, status, withdrawn_at, created_at`;
+
+function mapHeEnrolment(row: HeEnrolmentRow) {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    section_id: row.section_id,
+    learner_id: row.learner_id,
+    status: row.status,
+    withdrawn_at: row.withdrawn_at ? isoStamp(row.withdrawn_at) : null,
+    created_at: isoStamp(row.created_at),
+  };
+}
+
 export async function createHeEnrolment(
   tx: Tx,
   input: { tenantId: string; actorUserId: string; section_id: string; learner_id: string; ip?: string | null },
@@ -336,11 +766,24 @@ export async function createHeEnrolment(
   if (section.rowCount === 0) throw notFound("Section not found");
   const learner = await tx.query(`SELECT id FROM learners WHERE tenant_id = $1 AND id = $2 AND active = true`, [input.tenantId, input.learner_id]);
   if (learner.rowCount === 0) throw validationError("learner_id must be an active learner in this school");
+  // Asked before the insert, not after the unique violation: a failed statement leaves the transaction unusable. The unique index
+  // still answers a race below.
+  const prior = await tx.query<{ status: string }>(
+    `SELECT status FROM he_enrolments WHERE tenant_id = $1 AND section_id = $2 AND learner_id = $3`,
+    [input.tenantId, input.section_id, input.learner_id],
+  );
+  if (prior.rows[0]) {
+    throw conflict(
+      prior.rows[0].status === "withdrawn"
+        ? "Learner withdrew from this section; a withdrawn enrolment cannot be re-opened"
+        : "Learner is already enrolled in this section",
+    );
+  }
   try {
-    const res = await tx.query<{ id: string; tenant_id: string; section_id: string; learner_id: string; status: string; created_at: Date | string }>(
+    const res = await tx.query<HeEnrolmentRow>(
       `INSERT INTO he_enrolments (tenant_id, section_id, learner_id, created_by)
        VALUES ($1, $2, $3, $4)
-       RETURNING id, tenant_id, section_id, learner_id, status, created_at`,
+       RETURNING ${HE_ENROLMENT_COLS}`,
       [input.tenantId, input.section_id, input.learner_id, input.actorUserId],
     );
     const row = res.rows[0]!;
@@ -351,11 +794,48 @@ export async function createHeEnrolment(
       detail: { enrolmentId: row.id, sectionId: row.section_id, learnerId: row.learner_id },
       ip: input.ip,
     });
-    return { id: row.id, tenantId: row.tenant_id, section_id: row.section_id, learner_id: row.learner_id, status: row.status, created_at: isoStamp(row.created_at) };
+    return mapHeEnrolment(row);
   } catch (err) {
     if (pgCode(err) === "23505") throw conflict("Learner is already enrolled in this section");
     throw err;
   }
+}
+
+/**
+ * Withdraw a learner from a section: the enrolment's status becomes `withdrawn`, with the time and the person who did it. Never a
+ * delete: the row, and any grade on it, stay (a grade on a withdrawn enrolment can still be corrected, never first recorded). The
+ * learner stops holding a seat and leaves the instructor's roster at once. Final: a withdrawn enrolment cannot be re-opened (the
+ * database refuses it for the runtime role) and the learner cannot be enrolled in that section again (`409` from enrol). Withdrawing
+ * one that is already withdrawn returns it unchanged, with no second audit event, so a repeat or a retry is safe. The row is locked
+ * first, which also makes a first grade that is being recorded at the same moment finish before the withdrawal.
+ */
+export async function withdrawHeEnrolment(
+  tx: Tx,
+  input: { tenantId: string; actorUserId: string; enrolmentId: string; ip?: string | null },
+) {
+  await assertHigherEd(tx, input.tenantId);
+  const current = await tx.query<HeEnrolmentRow>(
+    `SELECT ${HE_ENROLMENT_COLS} FROM he_enrolments WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+    [input.tenantId, input.enrolmentId],
+  );
+  const before = current.rows[0];
+  if (!before) throw notFound("Enrolment not found");
+  if (before.status === "withdrawn") return mapHeEnrolment(before);
+  const res = await tx.query<HeEnrolmentRow>(
+    `UPDATE he_enrolments SET status = 'withdrawn', withdrawn_at = now(), withdrawn_by = $3
+      WHERE tenant_id = $1 AND id = $2
+      RETURNING ${HE_ENROLMENT_COLS}`,
+    [input.tenantId, input.enrolmentId, input.actorUserId],
+  );
+  const row = res.rows[0]!;
+  await recordSecurityEvent(tx, {
+    eventType: "academics.he.enrolment.withdrawn",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { enrolmentId: row.id, sectionId: row.section_id, learnerId: row.learner_id },
+    ip: input.ip,
+  });
+  return mapHeEnrolment(row);
 }
 
 export async function listHeEnrolments(tx: Tx, input: { tenantId: string; sectionId?: string; page: PageInput; id?: string }) {
@@ -365,15 +845,13 @@ export async function listHeEnrolments(tx: Tx, input: { tenantId: string; sectio
   if (input.sectionId) params.push(input.sectionId);
   const res = await pageQuery<{ id: string }>(
     tx,
-    `SELECT id, tenant_id, section_id, learner_id, status, created_at FROM he_enrolments WHERE tenant_id = $1${extra}`,
+    `SELECT ${HE_ENROLMENT_COLS} FROM he_enrolments WHERE tenant_id = $1${extra}`,
     params,
     { name: "he_enrolments", expr: "q.created_at", type: "timestamptz", dir: "asc" },
     input.page,
     input.id,
   );
-  const items = (res.rows as unknown as Array<{ id: string; tenant_id: string; section_id: string; learner_id: string; status: string; created_at: Date | string }>).map((row) => ({
-    id: row.id, tenantId: row.tenant_id, section_id: row.section_id, learner_id: row.learner_id, status: row.status, created_at: isoStamp(row.created_at),
-  }));
+  const items = (res.rows as unknown as HeEnrolmentRow[]).map(mapHeEnrolment);
   return { items, page: res.page };
 }
 
@@ -443,8 +921,8 @@ export async function recordHeGrade(
   input: { tenantId: string; actorUserId: string; enrolmentId: string; score: number; grade?: string | null; ip?: string | null },
 ): Promise<{ grade: PublicHeGrade; outcome: "created" | "unchanged"; ref: { type: string; id: string } }> {
   await assertHigherEd(tx, input.tenantId);
-  // No row lock: the runtime role cannot change enrolment status (no UPDATE grant), and the
-  // he_grades_guard trigger re-checks 'enrolled' at insert time (migration 035).
+  // No row lock here: withdrawing an enrolment (migration 132) locks the row and waits for a grade insert in flight (the grade's
+  // foreign key share-locks it), and the he_grades_guard trigger re-checks 'enrolled' at insert time (migration 035).
   const enrolment = await tx.query<{ status: string }>(
     `SELECT status FROM he_enrolments WHERE tenant_id = $1 AND id = $2`,
     [input.tenantId, input.enrolmentId],
