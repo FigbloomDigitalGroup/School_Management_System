@@ -17,10 +17,12 @@ import { apiMyStaffId, apiStaffNames } from "./teachingLookups";
  *
  * The API's model is smaller than Supabase's, and the differences are handled here, not in the screens:
  *  - A semester IS an academic term (of an academic year). "Add semester" finds or makes the calendar year, then the term.
- *  - A course is a code, a title and credit hours. It has no department.
+ *  - A course is a code, a title, credit hours and an optional department (migration 132).
  *  - A section is a course in a term with a label, and an instructor: a STAFF record of the school (so every instructor id on an
- *    API build is a staff id, as every teacher id is). It has no room, capacity or schedule.
- *  - An enrolment is a learner in a section, "enrolled" or "withdrawn". It can be made; nothing changes it but a grade call.
+ *    API build is a staff id, as every teacher id is). It has an optional room and capacity (migration 132), and weekly meetings
+ *    that are added, changed and archived one at a time (`he_section_meetings`), not saved as a whole week.
+ *  - An enrolment is a learner in a section, "enrolled" or "withdrawn". A withdrawal is FINAL: the API has no way to put the
+ *    learner back (finding he-3), and enrolling them again is refused with a 409.
  *  - Every higher-education call is refused (400) unless the school's profile says it is a higher-education school.
  * What the API cannot do throws NotOnApiError, and the screen does not offer it (capabilities.ts).
  */
@@ -105,7 +107,7 @@ export async function apiSetCurrentSemester(tenantId: string, semesterId: string
 // ---------------------------------------------------------------- courses
 
 function courseFromApi(c: HeCourse): Course {
-  return { id: c.id, tenant_id: c.tenantId, code: c.code, name: c.title, credits: Number(c.credit_hours), department: null };
+  return { id: c.id, tenant_id: c.tenantId, code: c.code, name: c.title, credits: Number(c.credit_hours), department: c.department ?? null };
 }
 
 export async function apiFetchCourses(tenantId?: string): Promise<Course[]> {
@@ -114,10 +116,11 @@ export async function apiFetchCourses(tenantId?: string): Promise<Course[]> {
 }
 
 export async function apiCreateCourse(input: Omit<Course, "id">): Promise<Course> {
-  if (input.department) throw new NotOnApiError("A course's department");
   const tid = tenantIdOrThrow(input.tenant_id);
+  const department = input.department?.trim();
   const made = await apiClient().post("/v1/tenants/{tenantId}/he-courses", {
-    path: { tenantId: tid }, tenantId: tid, body: { code: input.code, title: input.name, credit_hours: input.credits },
+    path: { tenantId: tid }, tenantId: tid,
+    body: { code: input.code, title: input.name, credit_hours: input.credits, ...(department ? { department } : {}) },
   });
   return courseFromApi(made.course);
 }
@@ -125,7 +128,10 @@ export async function apiCreateCourse(input: Omit<Course, "id">): Promise<Course
 // ---------------------------------------------------------------- sections
 
 function sectionFromApi(s: HeSection, tenantId: string): CourseSection {
-  return { id: s.id, tenant_id: tenantId, course_id: s.course_id, semester_id: s.term_id, section_label: s.label, instructor_id: s.instructor_staff_id, room: null, capacity: null };
+  return {
+    id: s.id, tenant_id: tenantId, course_id: s.course_id, semester_id: s.term_id, section_label: s.label,
+    instructor_id: s.instructor_staff_id, room: s.room ?? null, capacity: s.capacity ?? null,
+  };
 }
 
 /**
@@ -153,7 +159,7 @@ export async function apiFetchCourseSections(tenantId: string, semesterId: strin
 /**
  * The sections the signed-in person instructs, across semesters, with course, semester and how many learners are enrolled now
  * (`GET /me/teaching/he-sections`: the API decides "mine" from the person's own staff record). The API answers for the signed-in
- * person only, so asking for someone else's sections is not on the API. A section's room and capacity do not exist there.
+ * person only, so asking for someone else's sections is not on the API. Each row carries the section's room and capacity.
  */
 export async function apiFetchInstructorSections(tenantId: string, instructorUserId: string): Promise<InstructorSectionRow[]> {
   const me = apiClient().store.get()?.userId;
@@ -167,18 +173,22 @@ export async function apiFetchInstructorSections(tenantId: string, instructorUse
   ]);
   return rows.map((s) => ({
     id: s.id, tenant_id: tenantId, course_id: s.course_id, semester_id: s.term_id, section_label: s.label,
-    instructor_id: staffId, room: null, capacity: null,
+    instructor_id: staffId, room: s.room ?? null, capacity: s.capacity ?? null,
     course_code: s.course_code, course_name: s.course_title, semester_name: s.term_label, enrolled_count: s.enrolled_count,
   }));
 }
 
 export async function apiCreateCourseSection(input: Omit<CourseSection, "id">): Promise<CourseSection> {
-  if (input.room) throw new NotOnApiError("A section's room");
-  if (input.capacity != null) throw new NotOnApiError("A section's capacity");
   const tid = tenantIdOrThrow(input.tenant_id);
+  const room = input.room?.trim();
   const made = await apiClient().post("/v1/tenants/{tenantId}/he-sections", {
     path: { tenantId: tid }, tenantId: tid,
-    body: { course_id: input.course_id, term_id: input.semester_id, label: input.section_label, ...(input.instructor_id ? { instructor_staff_id: input.instructor_id } : {}) },
+    body: {
+      course_id: input.course_id, term_id: input.semester_id, label: input.section_label,
+      ...(input.instructor_id ? { instructor_staff_id: input.instructor_id } : {}),
+      ...(room ? { room } : {}),
+      ...(input.capacity != null ? { capacity: input.capacity } : {}),
+    },
   });
   return sectionFromApi(made.section, tid);
 }
@@ -196,7 +206,97 @@ export function apiFetchSchoolTeacherOptions(tenantId: string): Promise<{ id: st
   return listTeachers(tenantId);
 }
 
+// ---------------------------------------------------------------- weekly meetings (a section's schedule)
+
+type HeSectionMeeting = components["schemas"]["HeSectionMeeting"];
+
+/** One weekly meeting of a section, for the admin "Schedule" window. */
+export interface SectionMeeting {
+  id: string;
+  sectionId: string;
+  /** 1 is Monday, 7 is Sunday (evening and Saturday classes are allowed). */
+  dayOfWeek: number;
+  /** HH:MM. */
+  startsAt: string;
+  /** HH:MM, after `startsAt`. */
+  endsAt: string;
+  /** What the meeting is (Lecture, Lab, Tutorial ...). */
+  label: string | null;
+  room: string | null;
+}
+
+export interface NewSectionMeeting {
+  dayOfWeek: number;
+  startsAt: string;
+  endsAt: string;
+  label?: string | null;
+  room?: string | null;
+}
+
+function meetingFromApi(m: HeSectionMeeting): SectionMeeting {
+  return {
+    id: m.id, sectionId: m.section_id, dayOfWeek: m.day_of_week,
+    startsAt: m.starts_at.slice(0, 5), endsAt: m.ends_at.slice(0, 5), label: m.label ?? null, room: m.room ?? null,
+  };
+}
+
+const blankToNull = (v: string | null | undefined): string | null => (v?.trim() ? v.trim() : null);
+
+/** A section's active meetings, by weekday and then start time. Archived ones are not listed. */
+export async function apiFetchSectionMeetings(sectionId: string, tenantId?: string): Promise<SectionMeeting[]> {
+  const tid = tenantIdOrThrow(tenantId);
+  const rows = await listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/he-sections/{sectionId}/meetings", {
+      path: { tenantId: tid, sectionId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId: tid,
+    });
+    return { items: r.meetings, page: r.page };
+  });
+  return rows.map(meetingFromApi).sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startsAt.localeCompare(b.startsAt));
+}
+
+/** Adds one weekly meeting. A meeting that overlaps another active one of the section on that weekday is refused (409). */
+export async function apiAddSectionMeeting(sectionId: string, m: NewSectionMeeting, tenantId?: string): Promise<SectionMeeting> {
+  const tid = tenantIdOrThrow(tenantId);
+  const made = await apiClient().post("/v1/tenants/{tenantId}/he-sections/{sectionId}/meetings", {
+    path: { tenantId: tid, sectionId }, tenantId: tid,
+    body: {
+      day_of_week: m.dayOfWeek, starts_at: m.startsAt, ends_at: m.endsAt,
+      ...(blankToNull(m.label) ? { label: blankToNull(m.label)! } : {}),
+      ...(blankToNull(m.room) ? { room: blankToNull(m.room)! } : {}),
+    },
+  });
+  return meetingFromApi(made.meeting);
+}
+
+/**
+ * Changes one ACTIVE meeting. All five fields are sent; a blank label or room clears it. What the meeting already has changes
+ * nothing and writes no audit event. The no-overlap rule is checked again for the new time (409).
+ */
+export async function apiUpdateSectionMeeting(meetingId: string, m: NewSectionMeeting, tenantId?: string): Promise<SectionMeeting> {
+  const tid = tenantIdOrThrow(tenantId);
+  const made = await apiClient().patch("/v1/tenants/{tenantId}/he-section-meetings/{meetingId}", {
+    path: { tenantId: tid, meetingId }, tenantId: tid,
+    body: { day_of_week: m.dayOfWeek, starts_at: m.startsAt, ends_at: m.endsAt, label: blankToNull(m.label), room: blankToNull(m.room) },
+  });
+  return meetingFromApi(made.meeting);
+}
+
+/** Archives one meeting: it leaves the active list and frees its time. Kept in history, never deleted, not restorable here. */
+export async function apiArchiveSectionMeeting(meetingId: string, tenantId?: string): Promise<void> {
+  const tid = tenantIdOrThrow(tenantId);
+  await apiClient().post("/v1/tenants/{tenantId}/he-section-meetings/{meetingId}/archive", { path: { tenantId: tid, meetingId }, tenantId: tid });
+}
+
 // ---------------------------------------------------------------- enrolments
+
+/**
+ * Withdraws a learner from a section ("dropped" on the screens). FINAL: the API has no way back, so a withdrawn learner cannot be
+ * enrolled in that section again (409). Withdrawing an already withdrawn enrolment changes nothing.
+ */
+export async function apiWithdrawEnrolment(enrolmentId: string, tenantId?: string): Promise<void> {
+  const tid = tenantIdOrThrow(tenantId);
+  await apiClient().post("/v1/tenants/{tenantId}/he-enrolments/{enrolmentId}/withdraw", { path: { tenantId: tid, enrolmentId }, tenantId: tid });
+}
 
 /**
  * A section's roster, for two kinds of reader. A person who may read the school's enrolments (the Academics area, an administrator)

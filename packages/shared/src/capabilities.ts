@@ -283,25 +283,37 @@ export function timetableCapabilities(): TimetableCapabilities {
 
 /** The higher-education screens: admin/courses and teacher/sections. */
 export interface CoursesCapabilities {
-  /** A course's department (the API's course is a code, a title and credit hours). */
+  /** A course's department (`he_courses.department`, migration 132). */
   courseDepartment: boolean;
   /** Naming a section's instructor (a staff record; `PATCH /he-sections/{id}`, migration 107). */
   sectionInstructor: boolean;
-  /** A section's room and capacity. */
+  /** A section's room and capacity (migration 132). Capacity is shown as "enrolled / capacity" and is not enforced on enrolment. */
   sectionRoomAndCapacity: boolean;
-  /** A section's weekly schedule. */
+  /** A section's weekly schedule (the Schedule window): `he_section_meetings` on the API, the week grid on Supabase. */
   sectionSchedule: boolean;
-  /** Dropping a student from a section (an enrolment can be made, not ended). */
+  /**
+   * The Schedule window edits one meeting at a time (add, edit, archive; each has an end time and the API refuses an overlap)
+   * instead of saving a whole week. True on the API build only: the Supabase week grid (`TimetableEditor`) stays there.
+   */
+  sectionMeetings: boolean;
+  /** Dropping a student from a section (`POST /he-enrolments/{id}/withdraw`, migration 132). */
   dropEnrolment: boolean;
+  /**
+   * A drop is final: the learner cannot be put back or enrolled in that section again (finding he-3). False on Supabase, where a
+   * dropped learner can be enrolled again.
+   */
+  dropIsFinal: boolean;
   /** "My sections" for a lecturer (`GET /me/teaching/he-sections`, which needs the instructor of a section). */
   mySections: boolean;
 }
 
 const COURSES_ON_SUPABASE: CoursesCapabilities = {
-  courseDepartment: true, sectionInstructor: true, sectionRoomAndCapacity: true, sectionSchedule: true, dropEnrolment: true, mySections: true,
+  courseDepartment: true, sectionInstructor: true, sectionRoomAndCapacity: true, sectionSchedule: true, sectionMeetings: false,
+  dropEnrolment: true, dropIsFinal: false, mySections: true,
 };
 const COURSES_ON_API: CoursesCapabilities = {
-  courseDepartment: false, sectionInstructor: true, sectionRoomAndCapacity: false, sectionSchedule: false, dropEnrolment: false, mySections: true,
+  courseDepartment: true, sectionInstructor: true, sectionRoomAndCapacity: true, sectionSchedule: true, sectionMeetings: true,
+  dropEnrolment: true, dropIsFinal: true, mySections: true,
 };
 
 export function coursesCapabilities(): CoursesCapabilities {

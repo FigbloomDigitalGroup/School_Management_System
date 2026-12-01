@@ -3,9 +3,9 @@ import { fetchSchoolTeacherOptions } from "../adminAreas";
 import { initBackend } from "../backend";
 import { coursesCapabilities, isNotOnApiError } from "../capabilities";
 import {
-  assignSectionInstructor, createCourse, createCourseSection, createSemester, enrollStudents, fetchCourseSections, fetchCourses,
-  fetchEnrollmentsForSection, fetchInstructorSections, fetchSectionTimetableSlots, fetchSemesters, saveSectionTimetable, setCurrentSemester,
-  setEnrollmentStatus,
+  addSectionMeeting, archiveSectionMeeting, assignSectionInstructor, createCourse, createCourseSection, createSemester, enrollStudents,
+  fetchCourseSections, fetchCourses, fetchEnrollmentsForSection, fetchInstructorSections, fetchSectionMeetings, fetchSectionTimetableSlots,
+  fetchSemesters, saveSectionTimetable, setCurrentSemester, setEnrollmentStatus, updateSectionMeeting,
 } from "../courses";
 import { fetchActiveLearnerOptions } from "../learners";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -40,14 +40,16 @@ const year = (id: string, label: string, isCurrent = false) => ({ id, tenantId: 
 const term = (id: string, yearId: string, index: number, label: string, isCurrent = false) => ({
   id, tenantId: T, academic_year_id: yearId, index, label, starts_on: "2026-01-05", ends_on: "2026-04-03", is_current: isCurrent, ...stamp,
 });
-const course = (id: string, code: string, title: string, hours = "3") => ({ id, tenantId: T, code, title, credit_hours: hours, created_at: stamp.created_at });
-const section = (id: string, courseId: string, termId: string, label: string, instructor: string | null = null) => ({
-  id, tenantId: T, course_id: courseId, term_id: termId, label, instructor_staff_id: instructor, created_at: stamp.created_at,
+const course = (id: string, code: string, title: string, hours = "3", department: string | null = null) => ({
+  id, tenantId: T, code, title, credit_hours: hours, department, created_at: stamp.created_at,
+});
+const section = (id: string, courseId: string, termId: string, label: string, instructor: string | null = null, room: string | null = null, capacity: number | null = null) => ({
+  id, tenantId: T, course_id: courseId, term_id: termId, label, instructor_staff_id: instructor, room, capacity, created_at: stamp.created_at,
 });
 const staffRecord = (id: string, name: string, classification = "teacher") => ({ id, tenantId: T, full_name: name, classification, active: true, user_id: null, ...stamp });
 /** One of the lecturer's own sections, as `GET /me/teaching/he-sections` returns it. */
-const mine = (id: string, courseId: string, code: string, title: string, termId: string, termLabel: string, label: string, enrolled: number) => ({
-  id, course_id: courseId, course_code: code, course_title: title, term_id: termId, term_label: termLabel, label, enrolled_count: enrolled,
+const mine = (id: string, courseId: string, code: string, title: string, termId: string, termLabel: string, label: string, enrolled: number, room: string | null = null, capacity: number | null = null) => ({
+  id, course_id: courseId, course_code: code, course_title: title, term_id: termId, term_label: termLabel, label, room, capacity, enrolled_count: enrolled,
 });
 /** What `GET /v1/rbac/permissions` answers. */
 const permissions = (...codes: string[]): FakeReply => ({ body: { items: codes, page: page() } });
@@ -141,27 +143,34 @@ describe("semesters are academic terms", () => {
 });
 
 describe("courses", () => {
-  it("lists courses by code with the API's title as the name and credit hours as a number; no department", async () => {
-    boot({ [`GET ${P}/he-courses`]: list("courses", [course(CS201, "CS201", "Data Structures", "4.5"), course(CS101, "CS101", "Programming")]) });
+  it("lists courses by code with the API's title as the name and credit hours as a number; the department is null when the course has none", async () => {
+    boot({ [`GET ${P}/he-courses`]: list("courses", [course(CS201, "CS201", "Data Structures", "4.5", "Computer Science"), course(CS101, "CS101", "Programming")]) });
     expect(await fetchCourses(T)).toEqual([
       { id: CS101, tenant_id: T, code: "CS101", name: "Programming", credits: 3, department: null },
-      { id: CS201, tenant_id: T, code: "CS201", name: "Data Structures", credits: 4.5, department: null },
+      { id: CS201, tenant_id: T, code: "CS201", name: "Data Structures", credits: 4.5, department: "Computer Science" },
     ]);
   });
 
-  it("makes a course from a code, a name and credits", async () => {
+  it("makes a course from a code, a name and credits; no department is sent when there is none", async () => {
     boot({ [`POST ${P}/he-courses`]: { status: 201, body: { course: course(CS201, "CS201", "Data Structures", "4") } } });
     const made = await createCourse({ tenant_id: T, code: "CS201", name: "Data Structures", credits: 4, department: null });
 
     expect(api.callsTo(`POST ${P}/he-courses`)[0]?.body).toEqual({ code: "CS201", title: "Data Structures", credit_hours: 4 });
-    expect(made).toMatchObject({ id: CS201, name: "Data Structures", credits: 4 });
+    expect(made).toMatchObject({ id: CS201, name: "Data Structures", credits: 4, department: null });
   });
 
-  it("refuses a department (the API's course has none) before calling anything", async () => {
-    boot({});
-    const err = await createCourse({ tenant_id: T, code: "CS201", name: "Data Structures", credits: 4, department: "Computer Science" }).catch((e) => e);
-    expect(isNotOnApiError(err)).toBe(true);
-    expect(api.calls).toHaveLength(0);
+  it("sends a department with the course, trimmed, and reads it back", async () => {
+    boot({ [`POST ${P}/he-courses`]: { status: 201, body: { course: course(CS201, "CS201", "Data Structures", "4", "Computer Science") } } });
+    const made = await createCourse({ tenant_id: T, code: "CS201", name: "Data Structures", credits: 4, department: "  Computer Science " });
+
+    expect(api.callsTo(`POST ${P}/he-courses`)[0]?.body).toEqual({ code: "CS201", title: "Data Structures", credit_hours: 4, department: "Computer Science" });
+    expect(made.department).toBe("Computer Science");
+  });
+
+  it("does not send a department that is only spaces", async () => {
+    boot({ [`POST ${P}/he-courses`]: { status: 201, body: { course: course(CS201, "CS201", "Data Structures", "4") } } });
+    await createCourse({ tenant_id: T, code: "CS201", name: "Data Structures", credits: 4, department: "   " });
+    expect(api.callsTo(`POST ${P}/he-courses`)[0]?.body).not.toHaveProperty("department");
   });
 
   it("passes on a refusal because the school is not a higher-education school", async () => {
@@ -173,7 +182,7 @@ describe("courses", () => {
 
 describe("sections", () => {
   const routes = (): Record<string, FakeRoute> => ({
-    [`GET ${P}/he-sections`]: list("sections", [section(SEC_B, CS101, TERM2, "B"), section(SEC_A, CS201, TERM2, "A", ST1), section(SEC_OLD, CS201, TERM1, "A")]),
+    [`GET ${P}/he-sections`]: list("sections", [section(SEC_B, CS101, TERM2, "B"), section(SEC_A, CS201, TERM2, "A", ST1, "LH 3", 40), section(SEC_OLD, CS201, TERM1, "A")]),
     [`GET ${P}/he-courses`]: list("courses", [course(CS201, "CS201", "Data Structures"), course(CS101, "CS101", "Programming")]),
     [`GET ${P}/staff`]: list("staff", [staffRecord(ST1, "Dr Okello"), staffRecord(ST2, "Dr Wanjiru")]),
     [`GET ${P}/he-enrolments`]: list("enrolments", [
@@ -189,8 +198,8 @@ describe("sections", () => {
     expect(rows.map((r) => [r.section_label, r.course_code, r.course_name, r.enrolled_count, r.semester_id])).toEqual([
       ["A", "CS201", "Data Structures", 2, TERM2], ["B", "CS101", "Programming", 0, TERM2],
     ]);
-    // The instructor is a staff record, named from the staff list; a section with none says so. Room and capacity do not exist on the API.
-    expect(rows[0]).toMatchObject({ instructor_id: ST1, instructor_name: "Dr Okello", room: null, capacity: null });
+    // The instructor is a staff record, named from the staff list; a section with none says so. Room and capacity come from the section.
+    expect(rows[0]).toMatchObject({ instructor_id: ST1, instructor_name: "Dr Okello", room: "LH 3", capacity: 40 });
     expect(rows[1]).toMatchObject({ instructor_id: null, instructor_name: null, room: null, capacity: null });
   });
 
@@ -216,13 +225,23 @@ describe("sections", () => {
     expect(made.instructor_id).toBe(ST1);
   });
 
-  it("refuses a room or a capacity (the API's section has none) before calling anything", async () => {
-    boot({});
-    const base = { tenant_id: T, semester_id: TERM2, course_id: CS201, section_label: "A", instructor_id: null, room: null, capacity: null };
-    for (const extra of [{ room: "LH 3" }, { capacity: 40 }]) {
-      expect(isNotOnApiError(await createCourseSection({ ...base, ...extra }).catch((e) => e))).toBe(true);
-    }
-    expect(api.calls).toHaveLength(0);
+  it("makes a section with a room and a capacity in the same call (room trimmed; none sent when blank or empty)", async () => {
+    boot({ [`POST ${P}/he-sections`]: { status: 201, body: { section: section(SEC_A, CS201, TERM2, "A", null, "LH 3", 40) } } });
+    const base = { tenant_id: T, semester_id: TERM2, course_id: CS201, section_label: "A", instructor_id: null };
+    const made = await createCourseSection({ ...base, room: " LH 3 ", capacity: 40 });
+    await createCourseSection({ ...base, room: "   ", capacity: null });
+
+    expect(api.callsTo(`POST ${P}/he-sections`).map((c) => c.body)).toEqual([
+      { course_id: CS201, term_id: TERM2, label: "A", room: "LH 3", capacity: 40 },
+      { course_id: CS201, term_id: TERM2, label: "A" },
+    ]);
+    expect(made).toMatchObject({ room: "LH 3", capacity: 40 });
+  });
+
+  it("passes on the API's refusal of a capacity it does not accept", async () => {
+    boot({ [`POST ${P}/he-sections`]: refused("validation_error", 400, "capacity must be an integer from 1 to 10000") });
+    const err = await createCourseSection({ tenant_id: T, semester_id: TERM2, course_id: CS201, section_label: "A", instructor_id: null, room: null, capacity: 0 }).catch((e) => e);
+    expect(isApiError(err) && err.status === 400).toBe(true);
   });
 
   it("names, changes and clears a section's instructor with one PATCH each, and passes a refusal on", async () => {
@@ -252,18 +271,18 @@ describe("sections", () => {
 describe("My sections (a lecturer's own)", () => {
   const myRoutes = (): Record<string, FakeRoute> => ({
     [`GET ${P}/me/teaching/he-sections`]: list("sections", [
-      mine(SEC_A, CS201, "CS201", "Data Structures", TERM2, "Semester 2, 2026", "A", 2),
+      mine(SEC_A, CS201, "CS201", "Data Structures", TERM2, "Semester 2, 2026", "A", 2, "LH 3", 40),
       mine(SEC_OLD, CS201, "CS201", "Data Structures", TERM1, "Semester 1, 2026", "A", 31),
     ]),
     [`GET ${P}/staff/me`]: { body: { staff: staffRecord(ST1, "Dr Okello") } },
   });
 
-  it("reads the sections the API says are the person's, with course, semester and the learners enrolled now; no room or capacity", async () => {
+  it("reads the sections the API says are the person's, with course, semester, room, capacity and the learners enrolled now", async () => {
     boot(myRoutes());
     const rows = await fetchInstructorSections(T, "u1");
 
     expect(rows).toEqual([
-      { id: SEC_A, tenant_id: T, course_id: CS201, semester_id: TERM2, section_label: "A", instructor_id: ST1, room: null, capacity: null,
+      { id: SEC_A, tenant_id: T, course_id: CS201, semester_id: TERM2, section_label: "A", instructor_id: ST1, room: "LH 3", capacity: 40,
         course_code: "CS201", course_name: "Data Structures", semester_name: "Semester 2, 2026", enrolled_count: 2 },
       { id: SEC_OLD, tenant_id: T, course_id: CS201, semester_id: TERM1, section_label: "A", instructor_id: ST1, room: null, capacity: null,
         course_code: "CS201", course_name: "Data Structures", semester_name: "Semester 1, 2026", enrolled_count: 31 },
@@ -300,13 +319,17 @@ describe("My sections (a lecturer's own)", () => {
     expect(isApiError(err) && err.status === 400).toBe(true);
   });
 
-  it("the API build offers the instructor controls and My sections, and still hides room, capacity, schedule, dropping and a department", () => {
+  it("the API build offers every courses control; its schedule is edited a meeting at a time and a drop is final, which the Supabase build is not", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(coursesCapabilities()).toEqual({
-      courseDepartment: false, sectionInstructor: true, sectionRoomAndCapacity: false, sectionSchedule: false, dropEnrolment: false, mySections: true,
+      courseDepartment: true, sectionInstructor: true, sectionRoomAndCapacity: true, sectionSchedule: true, sectionMeetings: true,
+      dropEnrolment: true, dropIsFinal: true, mySections: true,
     });
     initBackend({ kind: "supabase" });
-    expect(Object.values(coursesCapabilities()).every(Boolean)).toBe(true);
+    expect(coursesCapabilities()).toEqual({
+      courseDepartment: true, sectionInstructor: true, sectionRoomAndCapacity: true, sectionSchedule: true, sectionMeetings: false,
+      dropEnrolment: true, dropIsFinal: false, mySections: true,
+    });
   });
 });
 
@@ -389,11 +412,129 @@ describe("enrolments", () => {
   });
 });
 
+const MEET1 = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+const MEET2 = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d2";
+const MEET3 = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d3";
+const meeting = (id: string, day: number, starts: string, ends: string, label: string | null = null, room: string | null = null) => ({
+  id, tenantId: T, section_id: SEC_A, day_of_week: day, starts_at: `${starts}:00`, ends_at: `${ends}:00`, label, room, active: true, archived_at: null, ...stamp,
+});
+
+describe("a section's weekly meetings", () => {
+  it("lists the active meetings by weekday and then start time, with HH:MM times (the API sends HH:MM:SS)", async () => {
+    boot({
+      [`GET ${P}/he-sections/${SEC_A}/meetings`]: list("meetings", [
+        meeting(MEET3, 5, "09:00", "10:40", "Lab", "Lab 2"), meeting(MEET2, 1, "14:00", "15:40"), meeting(MEET1, 1, "08:00", "09:40", "Lecture", "LH 3"),
+      ]),
+    });
+    const rows = await fetchSectionMeetings(SEC_A);
+
+    expect(rows).toEqual([
+      { id: MEET1, sectionId: SEC_A, dayOfWeek: 1, startsAt: "08:00", endsAt: "09:40", label: "Lecture", room: "LH 3" },
+      { id: MEET2, sectionId: SEC_A, dayOfWeek: 1, startsAt: "14:00", endsAt: "15:40", label: null, room: null },
+      { id: MEET3, sectionId: SEC_A, dayOfWeek: 5, startsAt: "09:00", endsAt: "10:40", label: "Lab", room: "Lab 2" },
+    ]);
+    // Archived meetings are never asked for.
+    expect(api.callsTo(`GET ${P}/he-sections/${SEC_A}/meetings`)[0]?.query.get("active")).toBeNull();
+  });
+
+  it("follows the pages of the list", async () => {
+    boot({
+      [`GET ${P}/he-sections/${SEC_A}/meetings`]: (call) => (call.query.get("cursor") === "c2"
+        ? list("meetings", [meeting(MEET2, 3, "10:00", "11:40")])
+        : { body: { meetings: [meeting(MEET1, 1, "08:00", "09:40")], page: page("c2") } }),
+    });
+    expect((await fetchSectionMeetings(SEC_A)).map((m) => m.id)).toEqual([MEET1, MEET2]);
+  });
+
+  it("adds a meeting with its weekday and both times; the kind and room are sent only when they have text", async () => {
+    boot({ [`POST ${P}/he-sections/${SEC_A}/meetings`]: { status: 201, body: { meeting: meeting(MEET1, 6, "09:00", "11:00", "Lecture", "LH 3") } } });
+    const made = await addSectionMeeting(SEC_A, { dayOfWeek: 6, startsAt: "09:00", endsAt: "11:00", label: " Lecture ", room: "LH 3" });
+    await addSectionMeeting(SEC_A, { dayOfWeek: 2, startsAt: "10:00", endsAt: "11:00", label: "  ", room: "" });
+
+    expect(api.callsTo(`POST ${P}/he-sections/${SEC_A}/meetings`).map((c) => c.body)).toEqual([
+      { day_of_week: 6, starts_at: "09:00", ends_at: "11:00", label: "Lecture", room: "LH 3" },
+      { day_of_week: 2, starts_at: "10:00", ends_at: "11:00" },
+    ]);
+    expect(made).toMatchObject({ id: MEET1, dayOfWeek: 6, startsAt: "09:00", endsAt: "11:00" });
+  });
+
+  it("passes on the API's refusal of an overlapping meeting (409), with its message", async () => {
+    boot({ [`POST ${P}/he-sections/${SEC_A}/meetings`]: refused("conflict", 409, "Meeting overlaps another active meeting of this section on that day") });
+    const err = await addSectionMeeting(SEC_A, { dayOfWeek: 1, startsAt: "08:30", endsAt: "09:30" }).catch((e) => e);
+    expect(isApiError(err) && err.status === 409).toBe(true);
+    expect((err as Error).message).toContain("overlaps");
+  });
+
+  it("changes a meeting with all five fields in one PATCH; a blank kind or room is sent as null so it clears", async () => {
+    boot({ [`PATCH ${P}/he-section-meetings/${MEET1}`]: { body: { meeting: meeting(MEET1, 3, "10:00", "11:40") } } });
+    const made = await updateSectionMeeting(MEET1, { dayOfWeek: 3, startsAt: "10:00", endsAt: "11:40", label: "", room: " " });
+
+    expect(api.callsTo(`PATCH ${P}/he-section-meetings/${MEET1}`)[0]?.body).toEqual({
+      day_of_week: 3, starts_at: "10:00", ends_at: "11:40", label: null, room: null,
+    });
+    expect(made).toMatchObject({ id: MEET1, dayOfWeek: 3, startsAt: "10:00", label: null, room: null });
+  });
+
+  it("says so when the meeting was archived meanwhile (400) or the new time overlaps (409)", async () => {
+    boot({
+      [`PATCH ${P}/he-section-meetings/${MEET1}`]: refused("validation_error", 400, "An archived meeting cannot be edited; add a new one"),
+      [`PATCH ${P}/he-section-meetings/${MEET2}`]: refused("conflict", 409, "Meeting overlaps another active meeting of this section on that day"),
+    });
+    const mv = { dayOfWeek: 1, startsAt: "08:00", endsAt: "09:00" };
+    expect(((await updateSectionMeeting(MEET1, mv).catch((e) => e)) as { status: number }).status).toBe(400);
+    expect(((await updateSectionMeeting(MEET2, mv).catch((e) => e)) as { status: number }).status).toBe(409);
+  });
+
+  it("archives a meeting with one POST and nothing else", async () => {
+    boot({ [`POST ${P}/he-section-meetings/${MEET1}/archive`]: { body: { meeting: { ...meeting(MEET1, 1, "08:00", "09:40"), active: false, archived_at: stamp.created_at } } } });
+    await archiveSectionMeeting(MEET1);
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`POST ${P}/he-section-meetings/${MEET1}/archive`]);
+  });
+
+  it("is on the new system only: the Supabase build, which saves a whole week, refuses each call without asking anything", async () => {
+    initBackend({ kind: "supabase" });
+    const calls = [
+      fetchSectionMeetings(SEC_A), addSectionMeeting(SEC_A, { dayOfWeek: 1, startsAt: "08:00", endsAt: "09:00" }),
+      updateSectionMeeting(MEET1, { dayOfWeek: 1, startsAt: "08:00", endsAt: "09:00" }), archiveSectionMeeting(MEET1),
+    ];
+    for (const c of calls) expect(((await c.catch((e) => e)) as Error).message).toMatch(/new system only/);
+  });
+});
+
+describe("dropping a learner (a withdrawal)", () => {
+  it("withdraws the enrolment with one POST", async () => {
+    boot({ [`POST ${P}/he-enrolments/n1/withdraw`]: { body: { enrolment: { ...enrolment("n1", SEC_A, L1, "withdrawn", stamp.created_at), withdrawn_at: "2026-05-09T08:00:00Z" } } } });
+    await setEnrollmentStatus("n1", "dropped");
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`POST ${P}/he-enrolments/n1/withdraw`]);
+  });
+
+  it("passes on a refusal, such as a lecturer who may not withdraw (403) or an enrolment that is not found (404)", async () => {
+    boot({
+      [`POST ${P}/he-enrolments/n1/withdraw`]: refused("forbidden", 403, "You do not have permission"),
+      [`POST ${P}/he-enrolments/n2/withdraw`]: refused("not_found", 404, "Enrolment not found"),
+    });
+    expect(((await setEnrollmentStatus("n1", "dropped").catch((e) => e)) as { status: number }).status).toBe(403);
+    expect(((await setEnrollmentStatus("n2", "dropped").catch((e) => e)) as { status: number }).status).toBe(404);
+  });
+
+  it("cannot put a dropped learner back: the API has no way, so that is NotOnApiError without a call", async () => {
+    boot({});
+    expect(isNotOnApiError(await setEnrollmentStatus("n1", "enrolled").catch((e) => e))).toBe(true);
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("the API refuses to enrol a learner who withdrew from the section (409), and the message says why", async () => {
+    boot({ [`POST ${P}/he-enrolments`]: refused("conflict", 409, "Learner withdrew from this section; a withdrawn enrolment cannot be re-opened") });
+    const err = (await enrollStudents(T, SEC_A, [L1]).then(() => null, (e: unknown) => e)) as Error;
+    expect(err.message).toMatch(/^0 of 1 learner was enrolled\./);
+    expect(err.message).toContain("withdrew");
+  });
+});
+
 describe("what the API cannot do", () => {
-  it("throws NotOnApiError, without calling anything, for dropping a student and a schedule", async () => {
+  it("throws NotOnApiError, without calling anything, for the whole-week schedule (the API takes meetings one at a time)", async () => {
     boot({});
     const attempts = [
-      setEnrollmentStatus("n1", "dropped"),
       fetchSectionTimetableSlots(SEC_A),
       saveSectionTimetable(T, SEC_A, []),
     ];

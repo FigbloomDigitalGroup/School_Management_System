@@ -25,7 +25,11 @@ periods and classes are theirs, a period's subject shows as "Lesson", and My cla
   is now `true` on the API build). An overlapping period on add or edit is refused by the API (`409`) and the window says so. Archiving
   keeps the record in history, removes it from active lists, and frees the time window (no restore).
 - **Courses (admin, higher-education schools):** semesters (= academic terms: list, add, set as current), the course catalogue (list,
-  add), sections of a semester (list, add, with the instructor named or changed), a section's roster (list, enrol learners).
+  add, with an optional department shown under the course name), sections of a semester (list, add, with the instructor named or
+  changed, and an optional room and capacity; the table shows the room and "enrolled / capacity"), a section's roster (list, enrol
+  learners, drop a learner) and a section's weekly **Schedule** (W1.8, web half: `Courses.courseDepartment`,
+  `sectionRoomAndCapacity`, `sectionSchedule` and `dropEnrolment` are now `true` on the API build; the API half is PR #477, migration
+  132, see `apps/api/docs/HIGHER-ED-COURSES.md`). A lecturer's **My sections** shows each section's room and capacity too.
 
 ## How the model is mapped
 
@@ -42,6 +46,23 @@ periods and classes are theirs, a period's subject shows as "Lesson", and My cla
   it is a higher-education school.
 - A course's **title** is the screens' course name and its **credit hours** are its credits. The API has no batch, so enrolling
   several learners goes one at a time (four at once) and a refusal part-way says how many went in.
+- A course's **department** is free text (up to 100 characters) sent with the course when it is made. There is no screen to change a
+  department or a title afterwards: `PATCH /he-courses/{courseId}` exists (title and department only, never the code or credit
+  hours) and nothing calls it yet, because the Supabase screen has no edit either.
+- A section's **room** (up to 64 characters) and **capacity** (1 to 10,000) are sent with the section when it is made. Capacity is
+  information, as on Supabase: enrolling above it still works, and the API refuses a capacity below the learners enrolled now (409).
+  There is no screen to change them afterwards (`PATCH /he-sections/{sectionId}` takes them; Supabase has no edit either).
+- A section's **schedule** is its weekly **meetings** (`he_section_meetings`), added, changed and archived one at a time in the
+  Schedule window (`SectionMeetings.tsx`, `courses.ts` `fetchSectionMeetings`, `addSectionMeeting`, `updateSectionMeeting`,
+  `archiveSectionMeeting`; `coursesCapabilities().sectionMeetings`). It is not the Supabase week grid (`TimetableEditor`), which has a
+  start time and a label and replaces the whole week: a meeting has a weekday (Monday to Sunday, so evening and Saturday classes are
+  possible), a start **and an end** time, an optional kind ("Lecture", "Lab") and an optional room. The API refuses two meetings of
+  one section that overlap on the same day (409) and the window says so; archiving keeps the meeting in history, frees its time and
+  cannot be undone there. The Supabase week grid is unchanged and is not offered on the API build.
+- **Dropping** a learner is a withdrawal (`POST /he-enrolments/{enrolmentId}/withdraw`): the learner leaves the roster and the enrolled
+  count. It is **final** (finding he-3): there is no way back, and enrolling that learner in the same section again is refused (409). So
+  the Drop button asks first on the API build, the Roster window does not offer a dropped learner in "Add students", and lists them
+  as dropped. On Supabase a dropped learner can still be enrolled again; nothing there changes.
 - The school-wide lookups of a timetable page (subject names, staff names, the person's own staff id) are kept for 8 seconds so a
   page of six classes asks for them once.
 
@@ -61,9 +82,9 @@ who was never added to the directory) has no periods of their own.
 | A free-text period label ("Games", "Library", "Break") | a slot is a subject's period, with no label |
 | "Needs cover" and "Covered by" on a teacher's timetable | `/attendance-coverage` is attendance cover by class and day, not cover for a period, and a plain teacher cannot read others' leave |
 | The "Live classes" panel on the teacher Timetable | calls and live classes are not in the API |
-| A course's department | a course is a code, a title and credit hours |
-| A section's room, capacity and weekly schedule | a section is a course in a term with a label and an instructor (migration 107) |
-| Dropping a student from a section | an enrolment can be made; nothing ends it (the status `withdrawn` exists, with no endpoint) |
+| Putting a dropped learner back in a section | a withdrawal is final on the API (finding he-3); a "reinstate" route is an owner decision |
+| A learner's own combined weekly timetable (`student/timetable`, higher education) and a lecturer's meetings on "My sections" | no read of a learner's own sections' meetings, and `GET /me/teaching/he-sections` has no meetings (findings he-4 and student-10); neither needs a migration |
+| Editing a course's title or department, or a section's room or capacity, after it is made | not offered on either build; the API routes exist (`PATCH /he-courses`, `PATCH /he-sections`) and nothing calls them |
 
 `/timetable-publications` (a versioned snapshot of a class's timetable that is published) has no Supabase counterpart and nothing
 on the web reads it, so it is not used.
@@ -81,8 +102,8 @@ on the web reads it, so it is not used.
 42. **A higher-education section has no instructor, room, capacity or schedule**, and an enrolment cannot be ended. So a lecturer's
     "My sections" cannot be built on the API, and the admin cannot name an instructor.
     *Resolved for the instructor and "My sections" in API PR #406 (migration 107, `PATCH /he-sections/{id}`, `/me/teaching/he-sections`)
-    and web PR #409: see [higher-ed-sections.md](higher-ed-sections.md). Still missing: room, capacity, schedule, and
-    ending an enrolment.*
+    and web PR #409: see [higher-ed-sections.md](higher-ed-sections.md). Room, capacity, the weekly schedule and ending an enrolment
+    were added in API PR #477 (migration 132, W1.8) and are on the web in W1.8's web half (see "How the model is mapped" above).*
 43. **The OpenAPI file does not declare** `sectionId` on `GET /he-enrolments` or `courseId` on `GET /he-sections`, although the routes
     honour them. The typed client cannot send them, so a section's roster lists every enrolment of the school and picks the section
     out. Declaring them would make it one small call.

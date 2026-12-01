@@ -5,10 +5,12 @@ import {
   fetchSectionTimetableSlots, fetchSemesters, saveSectionTimetable, setCurrentSemester, setEnrollmentStatus,
   type Course, type CourseSectionRow, type EnrolledStudentRow, type Semester,
 } from "@figbloom/shared";
+import { SectionMeetings } from "./SectionMeetings";
 import { TimetableEditor } from "./TimetableEditor";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { confirmDialog } from "../../components/ui/Confirm";
 import { Cell, DataTable, Mono } from "../../components/ui/DataTable";
 import { Modal } from "../../components/ui/Modal";
 import { Skeleton, TableSkeleton } from "../../components/ui/Skeleton";
@@ -233,13 +235,22 @@ export function AdminCourses() {
         />
       )}
       {caps.sectionSchedule && scheduleFor && (
-        <TimetableEditor
-          entityId={scheduleFor.id}
-          title={`${scheduleFor.course_code} ${scheduleFor.section_label}`}
-          fetchSlots={fetchSectionTimetableSlots}
-          saveSlots={(id, slots) => saveSectionTimetable(tenant.id, id, slots)}
-          onClose={() => setScheduleFor(null)}
-        />
+        // The API build edits one meeting at a time (each has an end time and the API refuses an overlap); Supabase saves the whole week.
+        caps.sectionMeetings ? (
+          <SectionMeetings
+            sectionId={scheduleFor.id}
+            title={`${scheduleFor.course_code} ${scheduleFor.section_label}`}
+            onClose={() => setScheduleFor(null)}
+          />
+        ) : (
+          <TimetableEditor
+            entityId={scheduleFor.id}
+            title={`${scheduleFor.course_code} ${scheduleFor.section_label}`}
+            fetchSlots={fetchSectionTimetableSlots}
+            saveSlots={(id, slots) => saveSectionTimetable(tenant.id, id, slots)}
+            onClose={() => setScheduleFor(null)}
+          />
+        )
       )}
     </>
   );
@@ -470,7 +481,10 @@ function RosterModal({ section, students, onClose, onChanged, toast }: {
   const [enrolling, setEnrolling] = useState(false);
 
   const enrolledIds = new Set((roster ?? []).filter((r) => r.status === "enrolled").map((r) => r.student_id));
-  const available = (students ?? []).filter((s) => !enrolledIds.has(s.id));
+  // On the API a drop is final: a learner who was dropped from this section cannot be enrolled in it again, so they are not offered.
+  const withdrawn = caps.dropIsFinal ? (roster ?? []).filter((r) => r.status === "dropped") : [];
+  const withdrawnIds = new Set(withdrawn.map((r) => r.student_id));
+  const available = (students ?? []).filter((s) => !enrolledIds.has(s.id) && !withdrawnIds.has(s.id));
 
   async function enroll() {
     if (!picked.size) return;
@@ -487,9 +501,18 @@ function RosterModal({ section, students, onClose, onChanged, toast }: {
     }
   }
 
-  async function drop(enrollmentId: string) {
+  async function drop(r: EnrolledStudentRow) {
+    if (caps.dropIsFinal) {
+      const ok = await confirmDialog({
+        title: `Drop ${r.full_name}?`,
+        body: "They leave this section's roster and the enrolled count. This cannot be undone here, and they cannot be enrolled in this section again.",
+        confirmLabel: "Drop",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     try {
-      await setEnrollmentStatus(enrollmentId, "dropped");
+      await setEnrollmentStatus(r.enrollment_id, "dropped");
       setReloadKey((k) => k + 1);
       onChanged();
     } catch (err) {
@@ -516,11 +539,16 @@ function RosterModal({ section, students, onClose, onChanged, toast }: {
                 <div key={r.enrollment_id} className="flex items-center justify-between gap-3 border-b border-line-soft px-3.5 py-2 last:border-0">
                   <Cell sub={`ADM ${r.admission_no}`}>{r.full_name}</Cell>
                   {caps.dropEnrolment && (
-                    <button type="button" onClick={() => void drop(r.enrollment_id)} className="text-[12px] font-semibold text-warn-ink hover:underline">Drop</button>
+                    <button type="button" onClick={() => void drop(r)} className="text-[12px] font-semibold text-warn-ink hover:underline">Drop</button>
                   )}
                 </div>
               ))}
             </div>
+          )}
+          {withdrawn.length > 0 && (
+            <p className="mt-2 text-[12px] text-ink-faint">
+              Dropped, and not able to join this section again: {withdrawn.map((r) => r.full_name).join(", ")}.
+            </p>
           )}
         </section>
 

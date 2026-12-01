@@ -8,13 +8,16 @@ in `packages/shared/src/capabilities.ts`. The API side is `api/coursesApi.ts` (`
 `apiAssignSectionInstructor`). The API changes behind it (migration 107, `PATCH /he-sections/{id}`, `/me/teaching/he-sections`) are in
 `apps/api/docs/TEACHER-READS.md`, Part 3.
 
-This closes findings 42 and 43 of the Timetable, My classes and Courses area, except the room, capacity, schedule and "drop" parts.
+This closes findings 42 and 43 of the Timetable, My classes and Courses area. The room, capacity, schedule, "drop" and department parts
+followed in W1.8 (API PR #477, migration 132; the web half is described in
+[timetable-classes-courses.md](timetable-classes-courses.md)).
 
 ## What works
 
 - **My sections (teacher, higher-education schools):** the sections the lecturer is the instructor of, across semesters: course (code
-  and name), section label, semester, and how many learners are enrolled now. "Roster" lists those learners (name and admission
-  number). The menu shows the page only for a higher-education school, as on the Supabase build.
+  and name), section label, semester, the room, and how many learners are enrolled now (with the capacity, "enrolled / capacity",
+  when the section has one). "Roster" lists those learners (name and admission number). The menu shows the page only for a
+  higher-education school, as on the Supabase build.
 - **Courses > Sections (admin):** each section shows its instructor in a picker (name one, change it, or "Unassigned"). "Add
   section" has an optional Instructor picker. The pickers list the school's active teachers.
 - **Courses > Roster (admin):** unchanged, now asks the API for one section instead of every enrolment of the school.
@@ -42,12 +45,8 @@ This closes findings 42 and 43 of the Timetable, My classes and Courses area, ex
 
 ## What the API cannot do yet (hidden on the API build)
 
-| Hidden on the API build | Missing in the API |
-|---|---|
-| A section's room and capacity (the Room column of My sections, and the two fields of "Add section") | a section has no room or capacity |
-| A section's weekly schedule | no schedule for a section |
-| "Drop" in a section's roster | an enrolment can be made; nothing ends it |
-| A course's department | a course has none |
+Nothing from this page is hidden any more. What is still missing (putting a dropped learner back, a learner's combined timetable, a
+lecturer's meetings on My sections) is listed in [timetable-classes-courses.md](timetable-classes-courses.md).
 
 ## API findings (numbered `sections-1` and up inside this file)
 
