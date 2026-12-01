@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  COMPETENCY_ITEMS, COMPETENCY_LEVELS, competencyKey, fetchClassRoster, fetchCompetencyRatings, ratedCount, reportCardsCapabilities, saveCompetencyRating,
+  COMPETENCY_ITEMS, COMPETENCY_LEVELS, competencyKey, fetchClassRoster, fetchCompetencyRatings, onApi, ratedCount, reportCardsCapabilities, saveCompetencyRating,
 } from "@figbloom/shared";
 import { SelectField } from "./ui/Field";
 import { TableSkeleton } from "./ui/Skeleton";
@@ -53,6 +53,10 @@ export function CompetencyRatings({
     } catch (err) {
       update(current);
       toast(err instanceof Error ? err.message : "Could not save that rating.", "error");
+      // On the API a refusal usually means the rating moved under us (another tab or another teacher): show what is there now.
+      if (onApi()) {
+        void fetchCompetencyRatings(termId, learners.map((l) => l.id)).then(setLevels).catch(() => undefined);
+      }
     } finally {
       setSaving(null);
     }
