@@ -1,12 +1,16 @@
 import {
-  apiAssignSectionInstructor, apiCreateCourse, apiCreateCourseSection, apiCreateSemester, apiEnrollStudents, apiFetchCourseSections, apiFetchCourses,
-  apiFetchEnrollmentsForSection, apiFetchInstructorSections, apiFetchSemesters, apiSetCurrentSemester,
+  apiAddSectionMeeting, apiArchiveSectionMeeting, apiAssignSectionInstructor, apiCreateCourse, apiCreateCourseSection, apiCreateSemester,
+  apiEnrollStudents, apiFetchCourseSections, apiFetchCourses, apiFetchEnrollmentsForSection, apiFetchInstructorSections, apiFetchSectionMeetings,
+  apiFetchSemesters, apiSetCurrentSemester, apiUpdateSectionMeeting, apiWithdrawEnrolment,
+  type NewSectionMeeting, type SectionMeeting,
 } from "./api/coursesApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
 import { WEEKDAYS, type TimetableRow } from "./timetable";
 import type { Course, CourseSection, EnrollmentStatus, Semester, Weekday } from "./types";
+
+export type { NewSectionMeeting, SectionMeeting };
 
 /**
  * Data access for the higher-ed course/enrollment model (FIG-327) — the
@@ -166,12 +170,40 @@ export async function enrollStudents(tenantId: string, courseSectionId: string, 
 }
 
 export async function setEnrollmentStatus(enrollmentId: string, status: EnrollmentStatus): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Dropping a student from a section");
+  if (onApi()) {
+    // The API can end an enrolment (a withdrawal) and cannot put it back: finding he-3 in apps/api/docs/HIGHER-ED-COURSES.md.
+    if (status === "dropped") return apiWithdrawEnrolment(enrollmentId);
+    throw new NotOnApiError("Putting a dropped student back in a section");
+  }
   const { error } = await supabase().from("enrollments").update({ status }).eq("id", enrollmentId);
   if (error) throw error;
 }
 
 // ---------------------------------------------------------------- schedule
+
+/** API build only: a section's weekly meetings (weekday, start and end time, an optional kind and room) for the Schedule window. */
+export async function fetchSectionMeetings(sectionId: string): Promise<SectionMeeting[]> {
+  if (!onApi()) throw new Error("A section's meetings are listed on the new system only; the Supabase screens use the week grid.");
+  return apiFetchSectionMeetings(sectionId);
+}
+
+/** API build only: adds one weekly meeting to a section. */
+export async function addSectionMeeting(sectionId: string, meeting: NewSectionMeeting): Promise<SectionMeeting> {
+  if (!onApi()) throw new Error("Adding a single meeting is on the new system only; the Supabase screens save the whole week.");
+  return apiAddSectionMeeting(sectionId, meeting);
+}
+
+/** API build only: changes one active weekly meeting of a section. */
+export async function updateSectionMeeting(meetingId: string, meeting: NewSectionMeeting): Promise<SectionMeeting> {
+  if (!onApi()) throw new Error("Editing a single meeting is on the new system only; the Supabase screens save the whole week.");
+  return apiUpdateSectionMeeting(meetingId, meeting);
+}
+
+/** API build only: archives one weekly meeting of a section. */
+export async function archiveSectionMeeting(meetingId: string): Promise<void> {
+  if (!onApi()) throw new Error("Archiving a single meeting is on the new system only; the Supabase screens save the whole week.");
+  return apiArchiveSectionMeeting(meetingId);
+}
 
 export async function fetchSectionTimetableSlots(sectionId: string): Promise<{ day: Weekday; start_time: string; label: string; room: string | null }[]> {
   if (onApi()) throw new NotOnApiError("A section's schedule");

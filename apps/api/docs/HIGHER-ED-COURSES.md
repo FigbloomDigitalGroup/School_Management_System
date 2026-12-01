@@ -1,8 +1,8 @@
 # Higher-education courses and sections: department, room, capacity, weekly meetings, withdrawing (W1.8)
 
-Status: API implemented on `feature/api-he-courses-sections-w18` (migration `132_he_courses_sections_meetings_withdraw.sql`). The web
-half (`Courses.courseDepartment`, `Courses.sectionRoomAndCapacity`, `Courses.sectionSchedule`, `Courses.dropEnrolment`) follows after
-this PR merges into `dev-joe`. Nothing on Supabase or the web changes here.
+Status: API merged into `dev-joe` (PR #477, migration `132_he_courses_sections_meetings_withdraw.sql`). The web half
+(`Courses.courseDepartment`, `Courses.sectionRoomAndCapacity`, `Courses.sectionSchedule`, `Courses.dropEnrolment`) is described in
+`docs/web-on-api/timetable-classes-courses.md`. Nothing on Supabase changes.
 
 Everything below applies only to a school whose `school_profiles.institution_type` is `higher_ed` (the existing rule for every `he_*`
 route: another school is `400`).
