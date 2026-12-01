@@ -174,6 +174,10 @@ export type SecurityEventType =
   | "health.sick_bay.visit_corrected"
   | "health.sick_bay.visit_viewed"
   | "health.sick_bay.board_viewed"
+  // The visit list over a date range and the three school-wide medication lists (docs/SICK-BAY-LISTS.md). Detail: which list, the
+  // range and status of a visit list, and how many rows came back; never a name, a complaint or a medicine.
+  | "health.sick_bay.visit_list_viewed"
+  | "health.medication.list_viewed"
   | "communications.chat.started"
   // Behaviour log (docs/BEHAVIOUR.md). Detail: ids, counts and the kind or mode, never a note or a name.
   | "academics.behaviour.settings_updated"

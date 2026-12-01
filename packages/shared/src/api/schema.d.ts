@@ -4154,7 +4154,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List sick-bay visits over a date range
+         * @description Visits that came in on a school day from `from` to `to` (both inclusive, in the school's own time zone, the school's `timezone`), discharged visits included, newest first (then newest id). `GET .../sick-bay/board` stays the list of who is in now. Each visit is the same record as the board's and the single visit's, with the learner's id only (no name: names need the People area). `from` and `to` are both required and at most 366 days apart, counting both ends; a longer range, a range that runs backwards, an impossible date or any parameter not listed here is `400`. The cursor is bound to the school and every filter. Needs `resource.medical.read`, as the board does; the read is audited (`health.sick_bay.visit_list_viewed`, counts only). See apps/api/docs/SICK-BAY-LISTS.md.
+         */
+        get: operations["sickBayVisitList"];
         put?: never;
         /** Log a sick-bay visit */
         post: operations["sickBayVisitCreate"];
@@ -5676,7 +5680,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List the school's medication authorizations
+         * @description The school's authorizations (requests to give a medicine at school), newest first, optionally by `status`, by `consent` (the guardian's answer) and by `learnerId`. Each item is the record `POST .../authorizations`, `.../consent` and `.../review` answer; there are no names here. In this API's flow a request waits for the family while `status` is `pending_consent` and `guardian_consent_status` is `pending`, and waits for the office's review (`POST .../review`) while `status` is `pending_consent` and `guardian_consent_status` is `granted`; ask for the second with `?status=pending_consent&consent=granted`. `draft` and `expired` are allowed values that nothing sets yet. A value that is not listed, or a parameter that is not listed, is `400`. Needs `resource.medication.read` (school administrators), as the per-learner health and dose records do; the read is audited (`health.medication.list_viewed`, count only). See apps/api/docs/SICK-BAY-LISTS.md.
+         */
+        get: operations["listMedicationAuthorizations"];
         put?: never;
         /** Submit a medication authorization request */
         post: operations["createMedicationAuthorization"];
@@ -5727,7 +5735,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List the school's medication schedules
+         * @description The school's dose schedules, newest first, optionally one learner's (`learnerId`) and only active (`active=true`) or only stopped (`active=false`) ones. Each item is the record `POST .../schedules` answers: the times of day (`schedule_times`, `HH:MM` in the school's time zone) and the window, with the id of the authorization they belong to (the medicine, dose and dates are on that authorization). A schedule is stopped when its authorization is no longer approved with consent granted. A parameter that is not listed, or a value that is not `true` or `false`, is `400`. Needs `resource.medication.read` (school administrators); the read is audited (`health.medication.list_viewed`, count only). See apps/api/docs/SICK-BAY-LISTS.md.
+         */
+        get: operations["listMedicationSchedules"];
         put?: never;
         /** Create a medication administration schedule for an approved authorization */
         post: operations["createMedicationSchedule"];
@@ -5744,7 +5756,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List the school's dose records over a date range
+         * @description The dose records (the MAR across learners) whose scheduled time falls on a school day from `from` to `to` (both inclusive, in the school's own time zone), newest dose first (then newest id), optionally one learner's (`learnerId`). `records` are exactly the records `GET .../learners/{learnerId}/medications/mar` returns, and `corrections` are the corrections of the records on this page in the same shape (oldest first, each with its `mar_id`): a correction never changes a record, so the web shows the last correction's outcome for it. A record's learner appears as an id only. `from` and `to` are both required and at most 366 days apart, counting both ends; a longer range, a range that runs backwards, an impossible date or a parameter that is not listed is `400`. Needs `resource.medication.read` (school administrators); the read is audited (`health.medication.list_viewed`, count only). See apps/api/docs/SICK-BAY-LISTS.md.
+         */
+        get: operations["listSchoolMedicationAdministrations"];
         put?: never;
         /** Record an immutable medication administration (MAR) entry */
         post: operations["recordMedicationAdministration"];
@@ -10019,6 +10035,104 @@ export interface components {
             /** Format: date-time */
             time_out?: string | null;
             follow_up?: string | null;
+        };
+        /** @description A request to give one learner a medicine at school (what `POST .../health/medications/authorizations`, `.../consent` and `.../review` answer). The learner is an id only. */
+        MedicationAuthorization: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenant_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            medication_name: string;
+            dosage_instruction: string;
+            frequency_instruction: string;
+            /** @enum {string} */
+            route: "oral" | "topical" | "inhaled" | "ophthalmic" | "otic" | "injection" | "other";
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date: string;
+            /**
+             * @description `pending_consent` until the office reviews it (and whatever the family answered), then `approved` or `rejected`; `revoked` when the family withdraws consent. `draft` and `expired` are allowed by the database but nothing sets them yet.
+             * @enum {string}
+             */
+            status: "draft" | "pending_consent" | "approved" | "rejected" | "expired" | "revoked";
+            /** @enum {string} */
+            guardian_consent_status: "pending" | "granted" | "declined" | "revoked";
+            /** Format: uuid */
+            guardian_consent_by: string | null;
+            /** Format: date-time */
+            guardian_consent_at: string | null;
+            guardian_consent_note: string | null;
+            /** Format: uuid */
+            supporting_document_id: string | null;
+            /** Format: uuid */
+            approved_by: string | null;
+            /** Format: date-time */
+            approved_at: string | null;
+            rejection_reason: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description The times of day one authorization is given at (what `POST .../health/medications/schedules` answers). The medicine and the dates are on the authorization. */
+        MedicationSchedule: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenant_id: string;
+            /** Format: uuid */
+            authorization_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            /** @description Times of day as HH:MM in the school's time zone. */
+            schedule_times: string[];
+            window_minutes: number;
+            active: boolean;
+            /** Format: date-time */
+            cancelled_at: string | null;
+            cancelled_reason: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description One dose record, exactly as `GET .../health/learners/{learnerId}/medications/mar` returns it. It is never changed; a correction is a separate row. */
+        MedicationAdministrationRecord: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenant_id: string;
+            /** Format: uuid */
+            schedule_id: string;
+            /** Format: uuid */
+            authorization_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            /** Format: date-time */
+            scheduled_for: string;
+            /** Format: date-time */
+            administered_at: string | null;
+            /** Format: uuid */
+            administered_by: string | null;
+            /** @enum {string} */
+            outcome: "administered" | "missed" | "delayed" | "refused" | "held" | "exception";
+            exception_reason: string | null;
+            notes: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description A correction of a dose record's outcome, with the reason. Append only; the last one of a record is the outcome to show. */
+        MedicationAdministrationCorrection: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            mar_id: string;
+            /** @enum {string} */
+            corrected_outcome: "administered" | "missed" | "delayed" | "refused" | "held" | "exception";
+            correction_reason: string;
+            /** Format: uuid */
+            corrected_by: string;
+            /** Format: date-time */
+            created_at: string;
         };
         ChatConversation: {
             /** Format: uuid */
@@ -21258,6 +21372,50 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    sickBayVisitList: {
+        parameters: {
+            query: {
+                /** @description First school day (YYYY-MM-DD), inclusive. */
+                from: string;
+                /** @description Last school day (YYYY-MM-DD), inclusive. Not before `from`, and at most 366 days after it (counting both). */
+                to: string;
+                /** @description Only this learner's visits. A learner of another school gives an empty list. */
+                learnerId?: string;
+                /** @description `open` (no time out yet), `closed` (discharged) or `all` (the default). */
+                status?: "all" | "open" | "closed";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visits */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        visits: components["schemas"]["SickBayVisit"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     sickBayVisitCreate: {
         parameters: {
             query?: never;
@@ -26129,6 +26287,47 @@ export interface operations {
             };
         };
     };
+    listMedicationAuthorizations: {
+        parameters: {
+            query?: {
+                /** @description The office's side of the request. Default is every status. */
+                status?: "draft" | "pending_consent" | "approved" | "rejected" | "expired" | "revoked";
+                /** @description The guardian's side (`guardian_consent_status`). Default is every answer. */
+                consent?: "pending" | "granted" | "declined" | "revoked";
+                learnerId?: string;
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorizations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        authorizations: components["schemas"]["MedicationAuthorization"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     createMedicationAuthorization: {
         parameters: {
             query?: never;
@@ -26360,6 +26559,45 @@ export interface operations {
             };
         };
     };
+    listMedicationSchedules: {
+        parameters: {
+            query?: {
+                learnerId?: string;
+                /** @description `true` for schedules still running, `false` for stopped ones. Default is both. */
+                active?: "true" | "false";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Schedules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        schedules: components["schemas"]["MedicationSchedule"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     createMedicationSchedule: {
         parameters: {
             query?: never;
@@ -26439,6 +26677,48 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listSchoolMedicationAdministrations: {
+        parameters: {
+            query: {
+                /** @description First school day (YYYY-MM-DD), inclusive. */
+                from: string;
+                /** @description Last school day (YYYY-MM-DD), inclusive. Not before `from`, and at most 366 days after it (counting both). */
+                to: string;
+                learnerId?: string;
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dose records and the corrections of this page's records */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        records: components["schemas"]["MedicationAdministrationRecord"][];
+                        corrections: components["schemas"]["MedicationAdministrationCorrection"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     recordMedicationAdministration: {

@@ -1,21 +1,32 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
+import type { Tx } from "../../db/sql.js";
 import { requirePermission } from "../../modules/rbac/authorize.js";
+import type { PageInput } from "../../modules/academics/pagination.js";
+import { recordSecurityEvent } from "../../modules/audit/audit.js";
 import {
   addMarCorrection,
   createMedicationAuthorization,
   createMedicationSchedule,
   getLearnerHealthProfile,
   listLearnerMar,
+  listMedicationAuthorizations,
+  listMedicationSchedules,
+  listSchoolMar,
   recordGuardianConsent,
   recordMedicationAdministration,
   reportMedicationIncident,
   reviewMedicationAuthorization,
   upsertLearnerHealthProfile,
 } from "../../modules/health/medication.js";
+import {
+  parseAdministrationListQuery,
+  parseAuthorizationListQuery,
+  parseScheduleListQuery,
+} from "../../modules/health/listQuery.js";
 import { calendarDateString } from "../schemas.js";
-import { assertUuid, inTenant } from "../routeKit.js";
+import { assertUuid, inTenant, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
 const ProfileBody = z.strictObject({
@@ -237,6 +248,57 @@ export async function registerMedicationRoutes(app: FastifyInstance, pool: AppPo
       return listLearnerMar(tx, params.tenantId, params.learnerId);
     });
   });
+
+  // The school-wide reads (docs/SICK-BAY-LISTS.md). Same gate as the per-learner dose record and health record they generalise
+  // (`resource.medication.read`: school administrators); the query is read after the gate, so a refused caller never learns a 400.
+  // A list is audited (count only), which the single medication reads are not (finding am-6).
+  const listed = async <T extends { page: unknown }>(
+    request: FastifyRequest,
+    list: "authorizations" | "schedules" | "administrations",
+    run: (ctx: { tx: Tx; tenantId: string; page: PageInput }) => Promise<T>,
+    counted: (out: T) => number,
+  ): Promise<T> => {
+    const params = request.params as { tenantId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.medication.read", { ip, deferAudit: true });
+      const out = await run({ tx, tenantId: params.tenantId, page: pageFrom(request) });
+      await recordSecurityEvent(tx, {
+        eventType: "health.medication.list_viewed",
+        actorUserId: auth.user.id,
+        tenantId: params.tenantId,
+        ip,
+        detail: { list, count: counted(out) },
+      });
+      return out;
+    });
+  };
+
+  app.get(`${P}/medications/authorizations`, async (request) =>
+    listed(
+      request,
+      "authorizations",
+      ({ tx, tenantId, page }) => listMedicationAuthorizations(tx, { tenantId, ...parseAuthorizationListQuery(request.query), page }),
+      (out) => out.authorizations.length,
+    ),
+  );
+
+  app.get(`${P}/medications/schedules`, async (request) =>
+    listed(
+      request,
+      "schedules",
+      ({ tx, tenantId, page }) => listMedicationSchedules(tx, { tenantId, ...parseScheduleListQuery(request.query), page }),
+      (out) => out.schedules.length,
+    ),
+  );
+
+  app.get(`${P}/medications/administrations`, async (request) =>
+    listed(
+      request,
+      "administrations",
+      ({ tx, tenantId, page }) => listSchoolMar(tx, { tenantId, ...parseAdministrationListQuery(request.query), page }),
+      (out) => out.records.length,
+    ),
+  );
 
   app.post(`${P}/medications/incidents`, async (request, reply) => {
     const params = request.params as { tenantId: string };

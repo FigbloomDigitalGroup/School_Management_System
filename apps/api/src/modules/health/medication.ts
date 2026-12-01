@@ -1,7 +1,10 @@
 import type { Tx } from "../../db/sql.js";
 import { conflict, forbidden, notFound, validationError } from "../../http/errors.js";
+import type { PageInfo } from "../../http/pagination.js";
+import { pageQuery, type PageInput } from "../academics/pagination.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { enqueueNotificationEvent } from "../notifications/service.js";
+import { inSchoolDays, type AuthorizationStatus, type ConsentStatus } from "./listQuery.js";
 
 export type MarOutcome = "administered" | "missed" | "delayed" | "refused" | "held" | "exception";
 
@@ -92,6 +95,19 @@ export interface MedicationIncident {
   resolved_at: string | null;
   created_at: string;
 }
+
+/** One dose record, as every route answers it (the per-learner MAR, a new dose, a replay, the school-wide list): one definition. */
+const MAR_COLS = `id, tenant_id, schedule_id, authorization_id, learner_id, scheduled_for,
+            administered_at, administered_by, outcome, exception_reason, notes, created_at`;
+
+/** The columns of an authorization as `POST .../authorizations`, consent and review answer it (the list reads the same). */
+const AUTHORIZATION_COLS = `id, tenant_id, learner_id, medication_name, dosage_instruction, frequency_instruction, route,
+               start_date::text, end_date::text, status, guardian_consent_status, guardian_consent_by,
+               guardian_consent_at, guardian_consent_note, supporting_document_id, approved_by, approved_at,
+               rejection_reason, created_at`;
+
+/** The columns of a schedule as `POST .../schedules` answers it (the list reads the same). */
+const SCHEDULE_COLS = `id, tenant_id, authorization_id, learner_id, schedule_times, window_minutes, active, cancelled_at, cancelled_reason, created_at`;
 
 async function notifyLearnerGuardians(
   tx: Tx,
@@ -442,8 +458,7 @@ export async function recordMedicationAdministration(
        administered_at, administered_by, outcome, exception_reason, notes
      ) VALUES ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz, $7, $8, $9, $10)
      ON CONFLICT (schedule_id, scheduled_for) DO NOTHING
-     RETURNING id, tenant_id, schedule_id, authorization_id, learner_id, scheduled_for,
-               administered_at, administered_by, outcome, exception_reason, notes, created_at`,
+     RETURNING ${MAR_COLS}`,
     [
       input.tenantId,
       sched.id,
@@ -460,8 +475,7 @@ export async function recordMedicationAdministration(
 
   if (!ins.rows[0]) {
     const existing = await tx.query<MarRecord>(
-      `SELECT id, tenant_id, schedule_id, authorization_id, learner_id, scheduled_for,
-              administered_at, administered_by, outcome, exception_reason, notes, created_at
+      `SELECT ${MAR_COLS}
          FROM medication_administration_records
         WHERE tenant_id = $1 AND schedule_id = $2 AND scheduled_for = $3::timestamptz`,
       [input.tenantId, sched.id, input.scheduled_for],
@@ -525,32 +539,96 @@ export async function addMarCorrection(
   return res.rows[0]!;
 }
 
+/** The corrections of these dose records, oldest first: the same rows wherever dose records are listed. */
+async function loadMarCorrections(tx: Tx, tenantId: string, marIds: readonly string[]): Promise<MarCorrection[]> {
+  if (marIds.length === 0) return [];
+  const corrs = await tx.query<MarCorrection>(
+    `SELECT id, mar_id, corrected_outcome, correction_reason, corrected_by, created_at
+       FROM medication_administration_corrections
+      WHERE tenant_id = $1 AND mar_id = ANY($2::uuid[])
+      ORDER BY created_at ASC`,
+    [tenantId, marIds],
+  );
+  return corrs.rows;
+}
+
 export async function listLearnerMar(
   tx: Tx,
   tenantId: string,
   learnerId: string,
 ): Promise<{ records: MarRecord[]; corrections: MarCorrection[] }> {
   const recs = await tx.query<MarRecord>(
-    `SELECT id, tenant_id, schedule_id, authorization_id, learner_id, scheduled_for,
-            administered_at, administered_by, outcome, exception_reason, notes, created_at
+    `SELECT ${MAR_COLS}
        FROM medication_administration_records
       WHERE tenant_id = $1 AND learner_id = $2
       ORDER BY scheduled_for DESC, id DESC
       LIMIT 200`,
     [tenantId, learnerId],
   );
-  const marIds = recs.rows.map((r) => r.id);
-  const corrs =
-    marIds.length > 0
-      ? await tx.query<MarCorrection>(
-          `SELECT id, mar_id, corrected_outcome, correction_reason, corrected_by, created_at
-             FROM medication_administration_corrections
-            WHERE tenant_id = $1 AND mar_id = ANY($2::uuid[])
-            ORDER BY created_at ASC`,
-          [tenantId, marIds],
-        )
-      : { rows: [] as MarCorrection[] };
-  return { records: recs.rows, corrections: corrs.rows };
+  return { records: recs.rows, corrections: await loadMarCorrections(tx, tenantId, recs.rows.map((r) => r.id)) };
+}
+
+/**
+ * The school's dose records (the MAR across learners) for the school days `from` to `to`, newest dose first
+ * (docs/SICK-BAY-LISTS.md). A record is exactly the per-learner MAR's record (`MAR_COLS`); `corrections` are the corrections of the
+ * records on THIS page, in the per-learner shape (oldest first, each with `mar_id`). The caller has already checked
+ * `resource.medication.read` and validated the range.
+ */
+export async function listSchoolMar(
+  tx: Tx,
+  input: { tenantId: string; from: string; to: string; learnerId?: string; page: PageInput },
+): Promise<{ records: MarRecord[]; corrections: MarCorrection[]; page: PageInfo }> {
+  const inner = `SELECT ${MAR_COLS} FROM medication_administration_records
+    WHERE tenant_id = $1 AND ${inSchoolDays("scheduled_for", 2, 3)}
+      AND ($4::uuid IS NULL OR learner_id = $4::uuid)`;
+  const res = await pageQuery<MarRecord>(
+    tx,
+    inner,
+    [input.tenantId, input.from, input.to, input.learnerId ?? null],
+    { name: "medication_mar_scheduled_for_desc", expr: "q.scheduled_for", type: "timestamptz", dir: "desc" },
+    input.page,
+  );
+  const records = res.rows.map(({ page_key: _pk, ...rest }) => rest);
+  return { records, corrections: await loadMarCorrections(tx, input.tenantId, records.map((r) => r.id)), page: res.page };
+}
+
+/**
+ * The school's medication authorizations, newest first, optionally by status, by guardian consent and by learner. In this API's
+ * flow a request waits for the family while `status = pending_consent` and `guardian_consent_status = pending`, and waits for the
+ * office's review while `status = pending_consent` and `guardian_consent_status = granted` (see `reviewMedicationAuthorization`).
+ */
+export async function listMedicationAuthorizations(
+  tx: Tx,
+  input: { tenantId: string; status?: AuthorizationStatus; consent?: ConsentStatus; learnerId?: string; page: PageInput },
+): Promise<{ authorizations: MedicationAuthorization[]; page: PageInfo }> {
+  const inner = `SELECT ${AUTHORIZATION_COLS} FROM medication_authorizations
+    WHERE tenant_id = $1 AND ($2::text IS NULL OR status = $2::text)
+      AND ($3::text IS NULL OR guardian_consent_status = $3::text) AND ($4::uuid IS NULL OR learner_id = $4::uuid)`;
+  const res = await pageQuery<MedicationAuthorization>(
+    tx,
+    inner,
+    [input.tenantId, input.status ?? null, input.consent ?? null, input.learnerId ?? null],
+    { name: "medication_authorizations_created_desc", expr: "q.created_at", type: "timestamptz", dir: "desc" },
+    input.page,
+  );
+  return { authorizations: res.rows.map(({ page_key: _pk, ...rest }) => rest), page: res.page };
+}
+
+/** The school's medication schedules, newest first, optionally one learner's, and only active or only stopped ones. */
+export async function listMedicationSchedules(
+  tx: Tx,
+  input: { tenantId: string; learnerId?: string; active?: boolean; page: PageInput },
+): Promise<{ schedules: MedicationSchedule[]; page: PageInfo }> {
+  const inner = `SELECT ${SCHEDULE_COLS} FROM medication_schedules
+    WHERE tenant_id = $1 AND ($2::uuid IS NULL OR learner_id = $2::uuid) AND ($3::boolean IS NULL OR active = $3::boolean)`;
+  const res = await pageQuery<MedicationSchedule>(
+    tx,
+    inner,
+    [input.tenantId, input.learnerId ?? null, input.active ?? null],
+    { name: "medication_schedules_created_desc", expr: "q.created_at", type: "timestamptz", dir: "desc" },
+    input.page,
+  );
+  return { schedules: res.rows.map(({ page_key: _pk, ...rest }) => rest), page: res.page };
 }
 
 export async function reportMedicationIncident(
