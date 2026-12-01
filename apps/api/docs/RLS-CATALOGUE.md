@@ -36,6 +36,7 @@ no mode GUC and no application-settable bypass.
 | `assessment_components` | tenant | same | 030 | `stage9.academics` |
 | `mark_entries` | tenant | same | 030 | `stage9.academics` |
 | `homework_items` | tenant | same | 030 | `stage9.academics` |
+| `homework_submissions` | tenant (`SELECT, INSERT` + column-level `UPDATE` of the marking columns only: who marked it, in which role, when, and the clear; no `DELETE`: an undo keeps the row; the item and the learner are composite foreign keys) | same | 135 | `homework.handIn` |
 | `learning_materials` | tenant, metadata only | same | 030 | `stage9.academics` |
 | `report_card_publications` | tenant | same | 030 | `stage9.academics` |
 | `grading_schemes` | tenant | same | 030 | `stage9.academics` |
@@ -180,6 +181,11 @@ tenant and owner policies, `SELECT, INSERT` and a column-level `UPDATE` grant (n
 (`he_courses.department`, `he_sections.room` and `capacity`, `he_enrolments.withdrawn_at` and `withdrawn_by`) with the column-level
 `UPDATE` grants named above. It adds one trigger function, `he_enrolments_guard` (not `SECURITY DEFINER`, fixed `search_path`), and
 no definer function and no policy that calls `has_perm`.
+
+Homework hand-in (W2.1, migration 135, `HOMEWORK-HAND-IN.md`) adds one table, `homework_submissions`, with the standard tenant and owner
+policies, `SELECT, INSERT` and a column-level `UPDATE` grant (no `DELETE`: marking undone keeps the row), and no trigger, no definer
+function and no policy that calls `has_perm`. Who may mark (a learner for their own learner, a parent for a young learner) is application
+code, behind the same family and learner gate as the per-learner reads; the policies only keep a row inside one school.
 
 My HR (`MY-HR.md`, migration 108) adds the one table above and no function or definer. `/me/hr/*` read it under the tenant policy; every call to Figbloom HR happens after that transaction has committed.
 

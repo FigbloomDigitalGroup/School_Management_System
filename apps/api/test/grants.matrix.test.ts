@@ -48,6 +48,8 @@ const EXPECTED: Record<string, string[]> = {
   assessment_components: ["INSERT", "SELECT"],
   mark_entries: ["INSERT", "SELECT"],
   homework_items: ["INSERT", "SELECT"],
+  // Migration 135 (W2.1): a learner's or a parent's "done" mark on one homework item; cleared, never deleted.
+  homework_submissions: ["INSERT", "SELECT"],
   learning_materials: ["INSERT", "SELECT"],
   report_card_publications: ["INSERT", "SELECT"],
   grading_schemes: ["INSERT", "SELECT"],
@@ -350,6 +352,8 @@ const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
   he_enrolments: ["status", "withdrawn_at", "withdrawn_by"],
   he_section_meetings: ["active", "archived_at", "day_of_week", "ends_at", "label", "room", "starts_at", "updated_at"],
   homework_items: ["archived_at", "archived_by", "body", "class_id", "due_on", "hand_in", "parent_guide", "subject_id", "title", "updated_at"],
+  // Migration 135 (W2.1): the marking columns only. The item, the learner and the school never change on a row.
+  homework_submissions: ["cleared_at", "cleared_by", "marked_at", "marked_by", "marked_by_role", "updated_at"],
   assessments: ["archived_at", "published_at", "status", "title", "updated_at", "version"],
   online_exam_papers: ["archived_at", "max_score", "published_at", "questions", "title"],
   learning_materials: ["archived_at", "class_id", "description", "published_at", "subject_id", "title", "url"],
@@ -374,6 +378,7 @@ const ACADEMICS_079_NEVER_UPDATABLE: Record<string, string[]> = {
   he_enrolments: ["id", "tenant_id", "section_id", "learner_id", "created_at", "created_by"],
   he_section_meetings: ["id", "tenant_id", "section_id", "created_at", "created_by"],
   homework_items: ["id", "tenant_id", "term_id", "created_by", "created_at"],
+  homework_submissions: ["id", "tenant_id", "homework_id", "learner_id", "created_at"],
   assessments: ["id", "tenant_id", "class_id", "subject_id", "term_id", "kind", "max_score", "created_by", "created_at"],
   online_exam_papers: ["id", "tenant_id", "class_id", "subject_id", "created_by", "created_at"],
   learning_materials: ["id", "tenant_id", "created_by", "created_at"],
