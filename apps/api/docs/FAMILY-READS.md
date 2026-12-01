@@ -70,7 +70,7 @@ times are ISO 8601.
 | `/me/children/{learnerId}/attendance?from&to` | morning and afternoon marks (`date, session, mark`), counts per mark, and early sign-outs that were not voided (`date, signed_out_at, reason, collected_by_name, collected_by_relationship`). Default window: the current term (or the last 90 days when no term is current); at most 366 days | a register mark exists only once taken |
 | `/me/children/{learnerId}/results?termId` | the child's own marks on **published or closed** assessments: `assessment_id, title, kind, subject, term, max_score, score, grade, published_at, class_mean` (`class_mean` only when at least 3 learners have a mark, so a mean cannot reveal one other child's score); CBE results on published or closed CBE assessments: `title, learning_area, strand, level_code, points, teacher_feedback` | assessment `status IN ('published','closed')` and not archived; draft and archived exam marks never appear |
 | `/me/children/{learnerId}/report-cards` | the newest published report card per term and class that the child belongs to, with **only the child's own slice** of the snapshot (`sum, count, average, grade`, CBE results, competency ratings) plus term and class names | report-card publications exist only once published |
-| `/me/children/{learnerId}/homework?from` | homework for the child's classes this academic year, due on or after `from` (default 21 days ago): `title, body, due_on, subject, term_id` | homework has no draft state in the API |
+| `/me/children/{learnerId}/homework?from` | homework for the child's classes this academic year, due on or after `from` (default 21 days ago): `title, body, due_on, subject, term_id`, plus whether it is done and by whom (`done`, `done_by`) and, for the response, `parent_may_mark_done` (W2.1, `HOMEWORK-HAND-IN.md`) | homework has no draft state in the API |
 | `/me/children/{learnerId}/materials` | published, non-archived learning materials for the child's classes this year: `title, description, subject, url, published_at, created_at, storage_status` (files are metadata only until storage, A5) | drafts and archived materials are hidden; external links are HTTPS only |
 | `/me/children/{learnerId}/timetable` | the newest **published** timetable of the child's current class: slots `day_of_week, starts_at, ends_at, subject, room, teacher` (teacher = staff record name) | `timetable_publications.status = 'published'` |
 | `/me/children/{learnerId}/fees` | the child's invoices (newest first, at most 50): totals (`lines, charges, adjustments, total, paid, balance`), `due_on`, term, voided flag, lines (`name, amount`), charges that were not voided (`amount, reason, created_at`), payments (`amount, method, status, mpesa_receipt, reference, created_at, completed_at`; **no phone number**: a payment made by another guardian must not show their phone), payment proofs (`status, txn_code, txn_amount, rejection_reason, submitted_at`) | none |
@@ -129,8 +129,9 @@ parent-only. `assertMayPayFor` also allows a learner for their own learner.
 
 ## Not in this change
 
-- Writes a parent makes on Supabase today (mark homework done, mark a notice read in bulk, sign documents, request a
-  medication, bio-data change requests, set the home address): not part of A1.
+- Writes a parent makes on Supabase today (mark a notice read in bulk, sign documents, request a
+  medication, bio-data change requests, set the home address): not part of A1. (Marking homework done came later:
+  `HOMEWORK-HAND-IN.md`, W2.1.)
 - Files (homework attachments, materials, proof uploads): wait on storage (A5, FIG-1873).
 - Medical notices to guardians (`medical_notices`): the sick-bay module does not emit them yet (`guardian_notices_available:
   false`); the health read shows visits instead.

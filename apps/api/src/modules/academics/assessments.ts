@@ -863,6 +863,11 @@ export interface PublicHomework {
   created_at: string;
   /** Null on every listed item: an archived item leaves the lists, and only the archive call itself returns one with a date. */
   archived_at: string | null;
+  /**
+   * Learners who have marked it done (a mark not cleared) and are currently active in the item's class: an active membership of
+   * the class and a learner who is not archived. A count only (docs/HOMEWORK-HAND-IN.md).
+   */
+  handed_in_count: number;
 }
 
 export async function createHomework(
@@ -938,10 +943,22 @@ type HomeworkRow = {
   teacher_name: string | null;
   created_at: Date | string;
   archived_at: Date | string | null;
+  handed_in_count: number | string;
 };
 
+/**
+ * How many learners have handed one item in: an uncleared mark by a learner who is still active in the item's class. Computed in the
+ * same statement as the page (one index lookup per listed item), never one query per item. `h` is the item's alias.
+ */
+const HOMEWORK_HANDED_IN_COUNT_SQL = `(SELECT count(*)::int FROM homework_submissions hs
+    JOIN class_memberships cm ON cm.tenant_id = hs.tenant_id AND cm.learner_id = hs.learner_id AND cm.class_id = h.class_id
+                             AND cm.active = true AND cm.archived_at IS NULL
+    JOIN learners l ON l.tenant_id = hs.tenant_id AND l.id = hs.learner_id AND l.active = true AND l.archived_at IS NULL
+   WHERE hs.tenant_id = h.tenant_id AND hs.homework_id = h.id AND hs.cleared_at IS NULL)`;
+
 const HOMEWORK_SELECT = `SELECT h.id, h.tenant_id, h.class_id, h.subject_id, h.term_id, h.title, h.due_on, h.body, h.hand_in,
-       h.parent_guide, ${HOMEWORK_TEACHER_NAME_SQL} AS teacher_name, h.created_at, h.archived_at
+       h.parent_guide, ${HOMEWORK_TEACHER_NAME_SQL} AS teacher_name, h.created_at, h.archived_at,
+       ${HOMEWORK_HANDED_IN_COUNT_SQL} AS handed_in_count
   FROM homework_items h`;
 
 function mapHomework(row: HomeworkRow): PublicHomework {
@@ -959,6 +976,7 @@ function mapHomework(row: HomeworkRow): PublicHomework {
     teacher_name: row.teacher_name,
     created_at: isoStamp(row.created_at)!,
     archived_at: isoStamp(row.archived_at),
+    handed_in_count: Number(row.handed_in_count),
   };
 }
 

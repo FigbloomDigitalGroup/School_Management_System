@@ -17,7 +17,8 @@ import { apiListTeachingAssignments, apiMyStaffId, whenRefused } from "./teachin
  *  - `POST /homework-items` requires `term_id` (resolved from the current academic term) and uses strict validation
  *    (`z.strictObject`).
  *  - Homework can be edited and archived; the archive route never deletes the record.
- *  - Submission counts and attachments remain unavailable on the API build.
+ *  - Each item carries `handed_in_count`: the learners who marked it done and are still active in the class (W2.1). Attachments
+ *    remain unavailable on the API build.
  */
 
 type ApiHomework = components["schemas"]["Homework"];
@@ -46,7 +47,7 @@ function mapHomework(
     handIn: h.hand_in,
     className: classById.get(h.class_id) ?? "—",
     subjectName: subjectById.get(h.subject_id) ?? "—",
-    handedIn: 0,
+    handedIn: h.handed_in_count,
     guide: normaliseGuide(h.parent_guide),
   };
 }

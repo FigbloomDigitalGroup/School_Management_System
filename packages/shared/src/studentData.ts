@@ -1,7 +1,7 @@
 import { apiMarkNoticeRead } from "./api/noticesApi";
+import { apiSetHomeworkDone } from "./api/parentApi";
 import { apiLoadStudentData, apiLoadStudentFeeData } from "./api/studentApi";
 import { onApi } from "./backend";
-import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
 import { formatShortDate, formatWhen, type Receipt } from "./parentData";
 import { fetchExamSubjects, fetchPublishedExams, type PublishedExam } from "./examResults";
@@ -281,8 +281,9 @@ export async function markStudentNoticeRead(profileId: string, announcementId: s
  * just without file_path/file_name.
  */
 export async function markAssignmentHandedIn(assignmentId: string, studentId: string): Promise<void> {
-  // The API has no learner-submission endpoint (studentCapabilities().homeworkDone): the button is hidden, and a stray call fails loudly.
-  if (onApi()) throw new NotOnApiError("Marking work as handed in");
+  // On the API the learner marks their own learner's homework done (`PUT .../me/children/{learnerId}/homework/{homeworkId}/done`); a
+  // mark that already holds stays as it is. The studentId on the API IS the learner id (`GET /me/learner`).
+  if (onApi()) return apiSetHomeworkDone(assignmentId, studentId, true);
   const { error } = await supabase()
     .from("assignment_submissions")
     // Already ticked (e.g. by a parent) stays as it is, so marked_by keeps saying who ticked it.

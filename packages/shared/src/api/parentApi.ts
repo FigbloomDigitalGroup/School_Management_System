@@ -11,6 +11,7 @@ import type { ChildHomework, HomeworkItem } from "../homework";
 import type { InventoryCategory, InventoryIssueRow, IssueStatus, ItemCondition } from "../inventory";
 import { formatWhen, type ChildInfo, type ChildSubject, type MessageInfo, type ParentData, type Receipt } from "../parentData";
 import type { PaymentProof } from "../paymentProofs";
+import { newIdempotencyKey } from "../queue";
 import type { ClassLevel } from "../types";
 import { apiClient } from "./client";
 import { apiListInbox } from "./noticesApi";
@@ -315,21 +316,49 @@ export async function apiLoadParentData(): Promise<ParentData> {
 
 // ---------------------------------------------------------------- homework
 
+/**
+ * Who marked it, from the parent's side. The API also tells a parent apart from the school and from another parent; the screens have
+ * three words (you, the child, the school), so another parent reads as "the school" ("Done." with no name).
+ */
+function doneByFromApi(by: FamilyHomework["done_by"]): HomeworkItem["doneBy"] {
+  if (by === null) return null;
+  return by === "you" ? "you" : by === "learner" ? "child" : "school";
+}
+
 const homeworkItem = (h: FamilyHomework): HomeworkItem => ({
   id: h.id, title: h.title, body: h.body, subject: h.subject.name, teacher: h.teacher_name ?? "The class teacher", dueOn: h.due_on,
   handIn: h.hand_in, guide: normaliseGuide(h.parent_guide),
-  done: false, doneBy: null, hasFile: false,
+  // An uploaded file is wave F3, so a mark never holds one yet and "undo" is always safe.
+  done: h.done, doneBy: doneByFromApi(h.done_by), hasFile: false,
 });
 
-/** Homework of each child's class, due in the last three weeks or later (the API's default window). Nothing says whether it was done. */
+/**
+ * Homework of each child's class, due in the last three weeks or later (the API's default window), with whether each piece is done and
+ * by whom. A parent may mark work only for a learner in a young class (`parent_may_mark_done`); for an older one the learner does it.
+ */
 export async function apiLoadParentHomework(studentIds: string[]): Promise<Record<string, ChildHomework>> {
   const tenantId = familyTenantId();
   const out: Record<string, ChildHomework> = {};
   await Promise.all(studentIds.map(async (id) => {
     const res = await apiClient().get("/v1/tenants/{tenantId}/me/children/{learnerId}/homework", { path: { tenantId, learnerId: id }, tenantId });
-    out[id] = { studentId: id, parentMarksDone: false, items: res.homework.map(homeworkItem) };
+    out[id] = { studentId: id, parentMarksDone: res.parent_may_mark_done, items: res.homework.map(homeworkItem) };
   }));
   return out;
+}
+
+/**
+ * Marks one piece of homework done, or takes that back, for one learner: `PUT .../me/children/{learnerId}/homework/{homeworkId}/done`.
+ * The learner's own login uses it for their own learner (a student reader), a parent for a child in a young class. The API answers
+ * the same state twice with no second effect, so a double tap is harmless. A parent of an older learner is refused (403).
+ */
+export async function apiSetHomeworkDone(homeworkId: string, learnerId: string, done: boolean): Promise<void> {
+  const tenantId = familyTenantId();
+  await apiClient().put("/v1/tenants/{tenantId}/me/children/{learnerId}/homework/{homeworkId}/done", {
+    path: { tenantId, learnerId, homeworkId },
+    tenantId,
+    body: { done },
+    idempotencyKey: newIdempotencyKey(),
+  });
 }
 
 // ---------------------------------------------------------------- materials

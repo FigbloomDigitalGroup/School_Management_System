@@ -275,13 +275,50 @@ describe("CBE results on the API", () => {
 });
 
 describe("homework, materials, activities, items", () => {
-  it("lists homework with no done state, and refuses to mark it done", async () => {
+  const hwItem = (id: string, over: Record<string, unknown> = {}) => ({
+    id, title: `Work ${id}`, body: "Page 20", due_on: "2026-11-30", term_id: TERM1, subject: { id: SUBJ_MATH, name: "Mathematics" }, hand_in: "in_person",
+    parent_guide: { about: "Fractions", needs: ["Exercise book"], minutes: 15 }, teacher_name: "Miriam Wanjiku", created_at: "2026-11-20T08:00:00Z",
+    done: false, done_by: null, ...over,
+  });
+
+  it("lists homework with whether each piece is done and by whom, from the parent's side", async () => {
     boot({
-      [per(K1, "homework")]: ok({ from: "2026-11-03", homework: [{ id: "hw-1", title: "Fractions", body: "Page 20", due_on: "2026-11-30", term_id: TERM1, subject: { id: SUBJ_MATH, name: "Mathematics" }, hand_in: "in_person", parent_guide: { about: "Fractions", needs: ["Exercise book"], minutes: 15 }, teacher_name: "Miriam Wanjiku", created_at: "2026-11-20T08:00:00Z" }] }),
+      [per(K1, "homework")]: ok({ from: "2026-11-03", parent_may_mark_done: true, homework: [
+        hwItem("hw-1", { done: true, done_by: "you" }), hwItem("hw-2", { done: true, done_by: "learner" }),
+        hwItem("hw-3", { done: true, done_by: "family" }), hwItem("hw-4", { done: true, done_by: "school" }), hwItem("hw-5"),
+      ] }),
     });
     const out = await loadParentHomework("p", [K1]);
-    expect(out[K1]).toMatchObject({ parentMarksDone: false, items: [{ id: "hw-1", subject: "Mathematics", teacher: "Miriam Wanjiku", handIn: "in_person", guide: { about: "Fractions", needs: ["Exercise book"], minutes: 15 }, done: false, doneBy: null, hasFile: false, dueOn: "2026-11-30" }] });
-    await expect(setHomeworkDone("hw-1", K1, true)).rejects.toBeInstanceOf(NotOnApiError);
+    expect(out[K1]!.parentMarksDone).toBe(true);
+    expect(out[K1]!.items.map((i) => [i.id, i.done, i.doneBy, i.hasFile])).toEqual([
+      ["hw-1", true, "you", false], ["hw-2", true, "child", false], ["hw-3", true, "school", false], ["hw-4", true, "school", false], ["hw-5", false, null, false],
+    ]);
+    expect(out[K1]!.items[4]).toMatchObject({ subject: "Mathematics", teacher: "Miriam Wanjiku", handIn: "in_person", guide: { about: "Fractions", needs: ["Exercise book"], minutes: 15 }, dueOn: "2026-11-30" });
+  });
+
+  it("says a parent may not mark work for an older learner, as the server decides", async () => {
+    boot({ [per(K1, "homework")]: ok({ from: "2026-11-03", parent_may_mark_done: false, homework: [hwItem("hw-1")] }) });
+    expect((await loadParentHomework("p", [K1]))[K1]!.parentMarksDone).toBe(false);
+  });
+
+  it("marks one piece of homework done and takes it back with one PUT each, each with its own idempotency key", async () => {
+    const route = `PUT ${P}/me/children/${K1}/homework/hw-1/done`;
+    boot({ [route]: (call) => ok({ homework_id: "hw-1", learner_id: K1, done: (call.body as { done: boolean }).done, done_by: "you", marked_at: "2026-12-01T08:00:00Z" }) });
+    await setHomeworkDone("hw-1", K1, true);
+    await setHomeworkDone("hw-1", K1, false);
+
+    const calls = api.callsTo(route);
+    expect(calls.map((c) => c.body)).toEqual([{ done: true }, { done: false }]);
+    const keys = calls.map((c) => c.headers["idempotency-key"]);
+    expect(keys[0]).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
+
+  it("passes on the server's refusal when a parent of an older learner tries to mark work (403)", async () => {
+    boot({ [`PUT ${P}/me/children/${K1}/homework/hw-1/done`]: { status: 403, body: { error: { code: "forbidden", message: "Homework for older learners is marked by the learner" } } } });
+    const err = await setHomeworkDone("hw-1", K1, true).catch((e) => e);
+    expect(err).toMatchObject({ status: 403 });
+    expect((err as Error).message).toContain("older learners");
   });
 
   it("lists a child's materials by subject, with files unavailable", async () => {
@@ -524,9 +561,9 @@ describe("what a parent can do on each backend", () => {
     expect(sb).toMatchObject({ homeworkDone: true, paymentProofSubmit: true, signatures: true, calls: true, childLogins: true, familyReportCards: false, medicationConsent: false });
     initBackend({ kind: "api", apiUrl: BASE });
     const on = parentCapabilities();
-    expect(on).toMatchObject({ inbox: true, homeworkDone: false, paymentProofSubmit: false, signatures: false, calls: false, childProfile: false, childLogins: false, examPapers: false, reportCardPdf: false, familyReportCards: true, medicationConsent: true });
+    expect(on).toMatchObject({ inbox: true, homeworkDone: true, paymentProofSubmit: false, signatures: false, calls: false, childProfile: false, childLogins: false, examPapers: false, reportCardPdf: false, familyReportCards: true, medicationConsent: true });
     // Every flag the API turns on is supported on the API build.
-    expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["busUpdates", "familyReportCards", "inbox", "medicationConsent", "progressOverTime"]);
+    expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["busUpdates", "familyReportCards", "homeworkDone", "inbox", "medicationConsent", "progressOverTime"]);
   });
 
   it("refuses Supabase-only learner login and password-reset queries on the API build", async () => {
