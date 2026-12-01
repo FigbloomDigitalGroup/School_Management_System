@@ -68,6 +68,8 @@ export type SecurityEventType =
   | "academics.homework.created"
   | "academics.homework.updated"
   | "academics.homework.archived"
+  | "academics.homework.marked_done"
+  | "academics.homework.unmarked"
   | "academics.material.registered"
   | "academics.material.updated"
   | "academics.material.published"

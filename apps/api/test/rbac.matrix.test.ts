@@ -60,6 +60,8 @@ const ANY_OF: Record<string, { reason: string; sets: string[][] }> = {
   ),
   "POST /v1/tenants/{tenantId}/behaviour/entries/{entryId}/void": { reason: "the office OR the recorder (a teacher who records)", sets: [["resource.discipline.write"], ["resource.behaviour.record"]] },
   "GET /v1/tenants/{tenantId}/me/chat-contacts": { reason: "a parent (family) OR a learner (student)", sets: [["resource.family.read"], ["resource.student.self.read"]] },
+  // W2.1 (docs/HOMEWORK-HAND-IN.md): marking one piece of homework done uses the per-learner read permissions, like the reads beside it.
+  "PUT /v1/tenants/{tenantId}/me/children/{learnerId}/homework/{homeworkId}/done": { reason: "a parent's child (family, young class only) OR a learner's own learner (student)", sets: [["resource.family.read"], ["resource.student.self.read"]] },
   "POST /v1/tenants/{tenantId}/online-exam-papers/{paperId}/attempts": { reason: "staff (academics write) OR a learner for their own learner", sets: [["resource.academics.write"], ["resource.student.self.read"]] },
   "POST /v1/tenants/{tenantId}/online-exam-attempts/{attemptId}/submit": { reason: "staff (academics write) OR a learner for their own attempt", sets: [["resource.academics.write"], ["resource.student.self.read"]] },
 };

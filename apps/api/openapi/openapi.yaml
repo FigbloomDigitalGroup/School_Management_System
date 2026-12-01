@@ -21229,7 +21229,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [from, homework]
+                required: [from, homework, parent_may_mark_done]
                 additionalProperties: false
                 properties:
                   from:
@@ -21239,6 +21239,9 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/FamilyHomework"
+                  parent_may_mark_done:
+                    type: boolean
+                    description: "True only when the reader is a parent and the child's class is young (pre-primary, or primary year 3 or below): a parent of an older learner may not mark homework done (PUT .../homework/{homeworkId}/done answers 403). Always false for a learner's own read."
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -21247,6 +21250,71 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/me/children/{learnerId}/homework/{homeworkId}/done:
+    put:
+      tags:
+        - family
+      summary: "Mark one piece of homework done, or take that back, for the child or the learner's own learner"
+      description: "The learner marks their own homework; a parent marks it only when the child's class is young (pre-primary, or primary year 3 or below), and a parent of an older learner is refused with 403. The homework must be a non-archived item of the learner's current-year class (404 otherwise). Repeating the state that already holds is 200 and changes nothing (no second audit event). The row is kept when it is undone; marking again reuses it. Files are not part of this operation. Uses the per-learner read permissions and the same gate as the reads."
+      operationId: familyChildHomeworkDone
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.family.read
+        - resource.student.self.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: path
+          required: true
+          description: "One of the caller's own children (GET /me/children), or for a learner signed in with a student account their own learner (GET /me/learner); any other id answers 404"
+          schema:
+            type: string
+            format: uuid
+        - name: homeworkId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                done:
+                  type: boolean
+              required:
+                - done
+              additionalProperties: false
+      responses:
+        "200":
+          description: "The learner's mark on this homework after the call (a replay with the same Idempotency-Key answers the current state)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FamilyHomeworkDone"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/me/children/{learnerId}/materials:
     get:
       tags:
@@ -27056,6 +27124,7 @@ components:
         - teacher_name
         - created_at
         - archived_at
+        - handed_in_count
       properties:
         id:
           type: string
@@ -27093,6 +27162,10 @@ components:
         archived_at:
           type: [string, "null"]
           format: date-time
+        handed_in_count:
+          type: integer
+          minimum: 0
+          description: "Learners who have marked this homework done (a mark not undone) and are currently active in its class: an active membership of the class and a learner who is not archived. A count only."
     HomeworkParentGuideValue:
       anyOf:
         - $ref: "#/components/schemas/HomeworkParentGuide"
@@ -35666,8 +35739,8 @@ components:
                 type: string
     FamilyHomework:
       type: object
-      description: "A parent's read includes all parent_guide fields; a learner's own read includes only needs and minutes. teacher_name is a name only."
-      required: [id, title, body, due_on, term_id, subject, hand_in, parent_guide, teacher_name, created_at]
+      description: "A parent's read includes all parent_guide fields; a learner's own read includes only needs and minutes. teacher_name is a name only. done and done_by say whether the learner has marked it done and who did, from the reader's side."
+      required: [id, title, body, due_on, term_id, subject, hand_in, parent_guide, teacher_name, created_at, done, done_by]
       additionalProperties: false
       properties:
         id:
@@ -35694,6 +35767,33 @@ components:
           type: [string, "null"]
         created_at:
           type: string
+          format: date-time
+        done:
+          type: boolean
+        done_by:
+          $ref: "#/components/schemas/HomeworkDoneBy"
+    HomeworkDoneBy:
+      description: "Who marked a piece of homework done, from the reader's side: you (the reader did), learner (the learner's own account did and the reader is not that learner), family (a parent did and the reader is not that person), school (staff did). Null when it is not done."
+      type: [string, "null"]
+      enum: [you, learner, family, school, null]
+    FamilyHomeworkDone:
+      type: object
+      description: "One learner's mark on one piece of homework. done_by and marked_at are null when it is not done."
+      required: [homework_id, learner_id, done, done_by, marked_at]
+      additionalProperties: false
+      properties:
+        homework_id:
+          type: string
+          format: uuid
+        learner_id:
+          type: string
+          format: uuid
+        done:
+          type: boolean
+        done_by:
+          $ref: "#/components/schemas/HomeworkDoneBy"
+        marked_at:
+          type: [string, "null"]
           format: date-time
     FamilyMaterial:
       type: object

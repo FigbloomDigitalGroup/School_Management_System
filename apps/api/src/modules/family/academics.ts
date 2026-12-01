@@ -9,6 +9,7 @@ import {
 } from "../academics/assessments.js";
 import { schoolToday } from "../tenancy/schoolClock.js";
 import { currentClasses } from "./children.js";
+import { pageMarks, type HomeworkDoneBy } from "./homeworkHandIn.js";
 
 /**
  * Family reads of one child's school record (docs/FAMILY-READS.md). Every function here takes a learner id that the
@@ -325,20 +326,25 @@ export interface ChildHomework {
   /** The name of whoever set it, or null. A name only. */
   teacher_name: string | null;
   created_at: string;
+  /** Marked done for this learner (docs/HOMEWORK-HAND-IN.md). */
+  done: boolean;
+  /** Who marked it, from the reader's side: you, the learner, a parent (family) or the school. Null when not done. */
+  done_by: HomeworkDoneBy | null;
 }
 
 /**
  * Homework of the child's current-year class, due on or after `from` (default 21 days before today). Archived homework is never
  * returned. `reader` is who is asking: a parent gets the whole "For parents" guide, a learner reading their own work only the
- * parts meant for them (what to bring, how long it takes).
+ * parts meant for them (what to bring, how long it takes). Each item says whether it is done and by whom, and
+ * `parent_may_mark_done` says whether this reader, a parent of a young learner, may mark one (docs/HOMEWORK-HAND-IN.md).
  */
 export async function childHomework(
   tx: Tx,
-  input: { tenantId: string; learnerId: string; reader: "family" | "student"; from?: string },
-): Promise<{ from: string; homework: ChildHomework[] }> {
+  input: { tenantId: string; learnerId: string; reader: "family" | "student"; userId: string; from?: string },
+): Promise<{ from: string; homework: ChildHomework[]; parent_may_mark_done: boolean }> {
   const from = input.from ?? addDays(await schoolToday(tx, input.tenantId), -21);
   const klass = (await currentClasses(tx, input.tenantId, [input.learnerId])).get(input.learnerId);
-  if (!klass) return { from, homework: [] };
+  if (!klass) return { from, homework: [], parent_may_mark_done: false };
   const res = await tx.query<{
     id: string;
     title: string;
@@ -361,10 +367,21 @@ export async function childHomework(
       LIMIT 200`,
     [input.tenantId, klass.id, from],
   );
+  // One more statement for the whole page: the class's young flag and the learner's marks on these items.
+  const { young, marks } = await pageMarks(tx, {
+    tenantId: input.tenantId,
+    learnerId: input.learnerId,
+    classId: klass.id,
+    homeworkIds: res.rows.map((r) => r.id),
+    userId: input.userId,
+    reader: input.reader,
+  });
   return {
     from,
+    parent_may_mark_done: input.reader === "family" && young,
     homework: res.rows.map((r) => {
       const guide = readParentGuide(r.parent_guide);
+      const mark = marks.get(r.id);
       return {
         id: r.id,
         title: r.title,
@@ -376,6 +393,8 @@ export async function childHomework(
         parent_guide: input.reader === "student" ? learnerParentGuide(guide) : guide,
         teacher_name: r.teacher_name,
         created_at: r.created_at.toISOString(),
+        done: mark !== undefined,
+        done_by: mark?.done_by ?? null,
       };
     }),
   };
