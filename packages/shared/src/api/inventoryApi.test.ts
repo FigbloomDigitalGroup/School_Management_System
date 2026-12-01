@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
-import { canReadMyItems, inventoryCapabilities, NotOnApiError } from "../capabilities";
-import { chargeLearner, fetchIssueCharges, voidFeeCharge } from "../feeCharges";
+import { canReadMyItems, inventoryCapabilities } from "../capabilities";
 import {
   closeInventoryIssue, fetchInventory, fetchInventoryIssues, fetchInventoryPeople, fetchMyInventory,
   issueInventoryItem, issueInventoryToClass, saveInventoryItem, setItemRetired, type InventoryItemInput,
@@ -103,7 +102,7 @@ afterEach(() => {
 });
 
 describe("capabilities, mappers, and feeCharges guards", () => {
-  it("turns item editing, restoring and cost and notes on for the API, keeps the issue controls off, and leaves Supabase as it was", () => {
+  it("turns item editing, restoring, cost and notes, issue history, hand-out notes and charging to fees on for the API, and leaves Supabase as it was", () => {
     initBackend({ kind: "supabase" });
     expect(inventoryCapabilities()).toEqual({
       editItem: true, unretireItem: true, itemCostAndNotes: true, issueHistory: true, issueNote: true, chargeToFees: true, stockMovements: true,
@@ -111,7 +110,7 @@ describe("capabilities, mappers, and feeCharges guards", () => {
     });
     initBackend({ kind: "api", apiUrl: BASE });
     expect(inventoryCapabilities()).toEqual({
-      editItem: true, unretireItem: true, itemCostAndNotes: true, issueHistory: false, issueNote: false, chargeToFees: false, stockMovements: true,
+      editItem: true, unretireItem: true, itemCostAndNotes: true, issueHistory: true, issueNote: true, chargeToFees: true, stockMovements: true,
       stockInsights: false, sickBayUsesStock: false, reportMaxDays: 366, termDatesNeedAcademics: true,
     });
   });
@@ -131,16 +130,11 @@ describe("capabilities, mappers, and feeCharges guards", () => {
     expect(inventoryItemFromApi(apiItem({ unit: "kg", consumable: true, reorder_level: 10 }) as never)).toMatchObject({ unit: "kg", consumable: true, reorder_level: 10 });
     expect(inventoryItemFromApi(apiItem() as never)).toMatchObject({ unit: null, consumable: false, reorder_level: null });
     expect(inventoryIssueFromApi(apiIssue() as never)).toMatchObject({
-      id: ISS1, item_id: I1, student_id: S1, profile_id: null, quantity: 2, status: "out", due_on: "2026-12-31",
+      id: ISS1, item_id: I1, student_id: S1, profile_id: null, quantity: 2, status: "out", due_on: "2026-12-31", note: null,
     });
-  });
-
-  it("returns an empty map for fetchIssueCharges and throws NotOnApiError for chargeLearner/voidFeeCharge on API", async () => {
-    boot({});
-    expect(await fetchIssueCharges(T)).toEqual(new Map());
-    await expect(chargeLearner({ studentId: S1, amountCents: 50000, reason: "Lost book", issueId: ISS1 })).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(voidFeeCharge("ch-1", "Found")).rejects.toBeInstanceOf(NotOnApiError);
-    expect(api.calls).toHaveLength(0);
+    // the hand-out note comes from the API (and reads as "none" from an API that does not send it)
+    expect(inventoryIssueFromApi(apiIssue({ note: "Cover torn on arrival" }) as never).note).toBe("Cover torn on arrival");
+    expect(inventoryIssueFromApi(apiIssue({ note: null, closed_at: "2026-11-25T10:00:00Z", status: "lost" }) as never)).toMatchObject({ note: null, status: "lost", closed_at: "2026-11-25T10:00:00Z" });
   });
 });
 
@@ -162,6 +156,8 @@ describe("fetchInventory, fetchInventoryIssues, and fetchMyInventory on API", ()
       ["Biology Book", 3, 7],
       ["Projector", 1, 0],
     ]);
+    // what is out is the API's default list: no status is asked for
+    expect(api.callsTo(`GET ${P}/inventory/issues`)[0]?.query.has("status")).toBe(false);
   });
 
   it("hydrates issue rows with item, learner, and staff details and tolerates 403 on directory reads", async () => {
@@ -190,6 +186,41 @@ describe("fetchInventory, fetchInventoryIssues, and fetchMyInventory on API", ()
 
     const fallback = await fetchInventoryIssues(T);
     expect(fallback[0]?.holderName).toBe("Unknown");
+  });
+
+  it("reads the whole history with its notes, and names an item that was written off since by reading it by its id", async () => {
+    boot({
+      [`GET ${P}/inventory/issues`]: list("issues", [
+        apiIssue({ id: ISS1, item_id: I1, status: "lost", closed_at: "2026-11-25T10:00:00Z", note: "Family to replace it" }),
+        apiIssue({ id: ISS2, item_id: I2, status: "returned", closed_at: "2026-11-24T10:00:00Z" }),
+      ]),
+      // the second item is written off, so the register list leaves it out
+      [`GET ${P}/inventory/items`]: list("items", [apiItem()]),
+      [`GET ${P}/inventory/items/${I2}`]: { body: { item: apiItem({ id: I2, name: "Old projector", retired_at: "2026-11-01T00:00:00Z" }) } },
+      [`GET ${P}/learners`]: list("learners", [apiLearner()]),
+      [`GET ${P}/staff`]: list("staff", [apiStaff()]),
+    });
+
+    const rows = await fetchInventoryIssues(T);
+    expect(api.callsTo(`GET ${P}/inventory/issues`)[0]?.query.get("status")).toBe("all");
+    expect(rows.map((r) => [r.status, r.itemName, r.note])).toEqual([
+      ["lost", "KLB Biology Form 2", "Family to replace it"],
+      ["returned", "Old projector", null],
+    ]);
+    expect(api.callsTo(`GET ${P}/inventory/items/${I2}`)).toHaveLength(1);
+    expect(api.callsTo(`GET ${P}/inventory/items/${I1}`)).toHaveLength(0);
+  });
+
+  it("leaves the name unknown when a written-off item cannot be read, and still lists the issue", async () => {
+    boot({
+      [`GET ${P}/inventory/issues`]: list("issues", [apiIssue({ id: ISS2, item_id: I2, status: "returned", closed_at: "2026-11-24T10:00:00Z" })]),
+      [`GET ${P}/inventory/items`]: list("items", [apiItem()]),
+      [`GET ${P}/inventory/items/${I2}`]: refused("not_found", 404),
+      [`GET ${P}/learners`]: list("learners", [apiLearner()]),
+      [`GET ${P}/staff`]: list("staff", []),
+    });
+    const rows = await fetchInventoryIssues(T);
+    expect(rows.map((r) => r.itemName)).toEqual(["Unknown item"]);
   });
 
   it("filters fetchMyInventory to the caller's holder_user_id", async () => {
@@ -444,14 +475,16 @@ describe("saveInventoryItem, setItemRetired, issueInventoryItem, and closeInvent
       holder: { kind: "staff", profileId: U_STAFF },
       quantity: 1,
       dueOn: "2026-12-31",
-      note: "ignored on API",
+      note: "  Cover torn on arrival  ",
     });
+    // the note goes with the hand-out, trimmed
     expect(api.calls[0]?.body).toEqual({
       item_id: I1,
       learner_id: null,
       holder_user_id: U_STAFF,
       quantity: 1,
       due_on: "2026-12-31",
+      note: "Cover torn on arrival",
     });
 
     await closeInventoryIssue(ISS1, "lost", "good", "  Never returned  ");
@@ -460,6 +493,25 @@ describe("saveInventoryItem, setItemRetired, issueInventoryItem, and closeInvent
       returned_condition: null,
       note: "Never returned",
     });
+  });
+
+  it("sends no note (null) for an empty one, and refuses a note over 1,000 characters before asking the API", async () => {
+    boot({
+      [`POST ${P}/inventory/issues`]: { status: 201, body: { issue: apiIssue() } },
+      [`POST ${P}/inventory/issues/${ISS1}/close`]: { status: 200, body: { issue: apiIssue({ status: "returned" }) } },
+    });
+    const base = { tenantId: T, itemId: I1, holder: { kind: "learner" as const, studentId: S1 }, quantity: 1, dueOn: null };
+    await issueInventoryItem({ ...base, note: "   " });
+    expect(api.calls[0]?.body).toMatchObject({ note: null });
+
+    await expect(issueInventoryItem({ ...base, note: "x".repeat(1001) })).rejects.toThrow("at most 1,000 characters");
+    await expect(closeInventoryIssue(ISS1, "returned", "good", "y".repeat(1001))).rejects.toThrow("at most 1,000 characters");
+    expect(api.calls).toHaveLength(1);
+
+    // exactly 1,000 is allowed, and a close with no note sends none (the API then keeps the note the hand-out had)
+    await issueInventoryItem({ ...base, note: "z".repeat(1000) });
+    await closeInventoryIssue(ISS1, "returned", "good", "");
+    expect(api.calls[2]?.body).toMatchObject({ status: "returned", note: null });
   });
 });
 

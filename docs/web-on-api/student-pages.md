@@ -84,7 +84,7 @@ read and every page says "No learner record". A learner with no class opens ever
 | A higher-education learner's timetable and course results (credits, GPA) | no read of a learner's own sections or grades on the API (student-10, finding `student-web-4`); the two pages say so |
 | "Progress over time" under Results; missed or excused papers | no history read and no absence read for a learner |
 | Report card PDF | the read gives the learner's own summary, not the subject rows; the PDF is made per class |
-| Unread marks on notices; notice attachments | the inbox does not say what was read; files wait on A5 |
+| Notice attachments | files wait on A5 (the learner's Notices page shows no unread marks on either build; the inbox's `read_at` would allow them) |
 | Fixtures, trips and awards under Sports & activities | the family read has clubs and teams only (finding `parent-5`) |
 | Send a proof of payment (Fees) | the proof's file needs object storage (A5); the proofs already on the invoice are listed, and the page says why it cannot send one |
 | "How to pay" (paybill, till, bank) and invoice and receipt signatures (Fees) | a learner cannot read the school profile (finding `student-web-2`); signatures wait on C12 (FIG-1880) |

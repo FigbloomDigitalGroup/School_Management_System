@@ -2631,6 +2631,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/he-courses/{courseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a higher-education course's title or department
+         * @description Changes `title` (1-160 characters) and/or `department` (1-100 characters; null clears it; an omitted field stays). At least one field is required. The code and the credit hours never change (grades are weighted by credit hours). Sending what the course already has changes nothing and writes no audit event. Needs the same permission as creating a course. A course of another school is 404. Allowed only when school_profiles.institution_type is higher_ed. Audited with the names of the fields that changed.
+         */
+        patch: operations["updateHeCourse"];
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/he-sections": {
         parameters: {
             query?: never;
@@ -2669,10 +2689,74 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Name, change or clear the instructor of a section
-         * @description Sets `instructor_staff_id` to an active staff member of this school (400 otherwise; a staff id of another school is the same 400), or to null to clear it. The section keeps its course, term and label. Sending the instructor the section already has changes nothing. Needs the same permission as creating a section. A section of another school is 404. Audited with the old and the new staff id.
+         * Change a higher-education section's instructor, room or capacity
+         * @description Changes `instructor_staff_id`, `room` and/or `capacity` (at least one; null clears each; an omitted field stays). `instructor_staff_id` must be an active staff member of this school (400 otherwise; a staff id of another school is the same 400); sending the instructor the section already has changes nothing and is not re-checked. `room` is 1-64 characters. `capacity` is a whole number 1-10000 and cannot be set below the number of learners enrolled now (409); the number is shown on screens, not enforced when enrolling. The section keeps its course, term and label. Sending only what the section already has changes nothing and writes no audit event. Needs the same permission as creating a section. A section of another school is 404. Audited with the old and the new staff id for an instructor change, and with the names of the fields changed for room and capacity.
          */
         patch: operations["updateHeSection"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/he-sections/{sectionId}/meetings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a higher-education section's weekly meetings
+         * @description By weekday, then start time. Active meetings by default; `active=false` lists the archived ones. A section of another school is 404. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused).
+         */
+        get: operations["listHeSectionMeetings"];
+        put?: never;
+        /**
+         * Add a weekly meeting to a higher-education section
+         * @description A recurring weekday and time window (HH:MM or HH:MM:SS), with an optional kind `label` (Lecture, Lab ...) and `room`. `ends_at` must be after `starts_at`. Active meetings of the same section on the same weekday must not overlap (409); adjacent end == start is allowed. A section of another school is 404. Allowed only when school_profiles.institution_type is higher_ed.
+         */
+        post: operations["createHeSectionMeeting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/he-section-meetings/{meetingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a weekly meeting of a higher-education section
+         * @description Changes the weekday, the times, the `label` and/or the `room` (null clears the label or room) of an ACTIVE meeting. At least one field is required. The no-overlap rule is checked again for the new day and time (409). 400 when the meeting is archived (add a new one). Sending what the meeting already has changes nothing and writes no audit event.
+         */
+        patch: operations["updateHeSectionMeeting"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/he-section-meetings/{meetingId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a weekly meeting of a higher-education section
+         * @description The meeting leaves the section's active list and frees its time. Kept in history; never deleted and not restorable here. Archiving a meeting that is already archived returns it unchanged, with no second audit event.
+         */
+        post: operations["archiveHeSectionMeeting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/tenants/{tenantId}/he-enrolments": {
@@ -2690,6 +2774,26 @@ export interface paths {
         put?: never;
         /** Enrol a learner on a section */
         post: operations["createHeEnrolment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/he-enrolments/{enrolmentId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a learner from a higher-education section
+         * @description Sets the enrolment's status to `withdrawn` with the time and the person who did it. Never a delete: the row and any grade on it stay (a grade on a withdrawn enrolment can still be corrected, but a first one cannot be recorded). The learner stops holding a seat and leaves the instructor's roster at once. Final: a withdrawn enrolment cannot be re-opened, and the learner cannot be enrolled in that section again (409 from the enrol route). Withdrawing one that is already withdrawn returns it unchanged, with no second audit event. Needs the same permission as enrolling; an enrolment of another school is 404. Allowed only when school_profiles.institution_type is higher_ed.
+         */
+        post: operations["withdrawHeEnrolment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8546,6 +8650,8 @@ export interface components {
             title: string;
             /** @description Decimal number as text (exact PostgreSQL numeric). */
             credit_hours: string;
+            /** @description The department the course belongs to (migration 132), free text up to 100 characters. Null when it has none. */
+            department: string | null;
             /** Format: date-time */
             created_at: string;
         };
@@ -8564,8 +8670,37 @@ export interface components {
              * @description The staff record of the section's instructor (migration 107). Null when it has none.
              */
             instructor_staff_id: string | null;
+            /** @description Where the section meets (migration 132), up to 64 characters. Null when not set. */
+            room: string | null;
+            /** @description How many learners the section is meant for (migration 132). Shown, not enforced on enrolment. Null when there is no limit. */
+            capacity: number | null;
             /** Format: date-time */
             created_at: string;
+        };
+        HeSectionMeeting: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tenantId: string;
+            /** Format: uuid */
+            section_id: string;
+            /** @description 1 is Monday, 7 is Sunday (as a timetable slot). */
+            day_of_week: number;
+            /** @description HH:MM:SS */
+            starts_at: string;
+            /** @description HH:MM:SS */
+            ends_at: string;
+            /** @description What the meeting is (Lecture, Lab, Tutorial ...), up to 64 characters. Null when not set. */
+            label: string | null;
+            /** @description Up to 64 characters. Null when not set. */
+            room: string | null;
+            active: boolean;
+            /** Format: date-time */
+            archived_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         HeEnrolment: {
             /** Format: uuid */
@@ -8578,6 +8713,11 @@ export interface components {
             learner_id: string;
             /** @enum {string} */
             status: "enrolled" | "withdrawn";
+            /**
+             * Format: date-time
+             * @description When the learner was withdrawn (migration 132). Null while enrolled, and for a withdrawal made before it existed.
+             */
+            withdrawn_at: string | null;
             /** Format: date-time */
             created_at: string;
         };
@@ -9059,6 +9199,7 @@ export interface components {
             code: string;
             title: string;
             credit_hours?: number;
+            department?: string | null;
         };
         PostHeSectionsRequest: {
             /** Format: uuid */
@@ -9067,9 +9208,31 @@ export interface components {
             term_id: string;
             label: string;
             instructor_staff_id?: string | null;
+            room?: string | null;
+            capacity?: number | null;
         };
         PatchHeSectionRequest: {
-            instructor_staff_id: string | null;
+            instructor_staff_id?: string | null;
+            room?: string | null;
+            capacity?: number | null;
+        };
+        PatchHeCourseRequest: {
+            title?: string;
+            department?: string | null;
+        };
+        PostHeSectionMeetingsRequest: {
+            day_of_week: number;
+            starts_at: string;
+            ends_at: string;
+            label?: string | null;
+            room?: string | null;
+        };
+        PatchHeSectionMeetingRequest: {
+            day_of_week?: number;
+            starts_at?: string;
+            ends_at?: string;
+            label?: string | null;
+            room?: string | null;
         };
         PostHeEnrolmentsRequest: {
             /** Format: uuid */
@@ -9924,6 +10087,10 @@ export interface components {
             term_label: string;
             /** @description The section's own label ("A", "B"). */
             label: string;
+            /** @description Where the section meets (migration 132). Null when not set. */
+            room: string | null;
+            /** @description How many learners the section is meant for (migration 132). Null when there is no limit. */
+            capacity: number | null;
             /** @description Learners enrolled now. A withdrawn enrolment and an archived learner are not counted. */
             enrolled_count: number;
         };
@@ -17536,6 +17703,42 @@ export interface operations {
             422: components["responses"]["IdempotencyKeyReused"];
         };
     };
+    updateHeCourse: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchHeCourseRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        course: components["schemas"]["HeCourse"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listHeSections: {
         parameters: {
             query?: {
@@ -17649,6 +17852,160 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listHeSectionMeetings: {
+        parameters: {
+            query?: {
+                active?: boolean;
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                sectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        meetings: components["schemas"]["HeSectionMeeting"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createHeSectionMeeting: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                sectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostHeSectionMeetingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        meeting: components["schemas"]["HeSectionMeeting"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    updateHeSectionMeeting: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                meetingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchHeSectionMeetingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        meeting: components["schemas"]["HeSectionMeeting"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    archiveHeSectionMeeting: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                meetingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        meeting: components["schemas"]["HeSectionMeeting"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["IdempotencyKeyReused"];
         };
     };
     listHeEnrolments: {
@@ -17727,6 +18084,41 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    withdrawHeEnrolment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                enrolmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        enrolment: components["schemas"]["HeEnrolment"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["IdempotencyKeyReused"];
         };
     };

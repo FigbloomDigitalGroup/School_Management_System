@@ -139,12 +139,12 @@ describe("loadParentData on the API", () => {
           {
             id: "ann-1", tenant_id: T, author_id: "staff-1", subject: "Mid-term break",
             body: "School closes Friday.", audience: { kind: "whole_school" }, channels: ["in_app"],
-            published_at: "2026-11-10T08:00:00Z", created_at: "2026-11-10T07:55:00Z",
+            published_at: "2026-11-10T08:00:00Z", created_at: "2026-11-10T07:55:00Z", read_at: "2026-11-10T09:00:00Z",
           },
           {
             id: "ann-2", tenant_id: T, author_id: "staff-2", subject: "Algebra quiz",
             body: "Bring geometry sets.", audience: { kind: "class", class_id: CLS1 }, channels: ["in_app"],
-            published_at: "2026-11-12T09:00:00Z", created_at: "2026-11-12T08:50:00Z",
+            published_at: "2026-11-12T09:00:00Z", created_at: "2026-11-12T08:50:00Z", read_at: null,
           },
         ],
         page: { limit: 200, next_cursor: null },
@@ -172,7 +172,7 @@ describe("loadParentData on the API", () => {
     expect(amina!.subjects.map((s) => [s.name, s.score, s.classMean, s.grade])).toEqual([["English", 80, null, "A"], ["Mathematics", 72, 60.5, "B"]]);
     expect(zawadi).toMatchObject({ invoiceId: null, balance: 0, billed: 0, attendancePct: null, mean: null, examId: null, exams: [], receipts: [], feeLines: [] });
     expect(data.messages).toMatchObject([
-      { id: "ann-2", who: "teacher", from: "Class teacher", subject: "Algebra quiz", unread: false, body: "Bring geometry sets." },
+      { id: "ann-2", who: "teacher", from: "Class teacher", subject: "Algebra quiz", unread: true, body: "Bring geometry sets." },
       { id: "ann-1", who: "school", from: "School office", subject: "Mid-term break", unread: false, body: "School closes Friday." },
     ]);
     expect(data.feeItems).toEqual([]);

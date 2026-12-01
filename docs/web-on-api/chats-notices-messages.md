@@ -13,8 +13,31 @@ exists it needs only the two routes.
 |---|---|
 | `admin/chats` | "My chats" only: list, start a chat, read and send text. The "All school chats" and "Calls" tabs are hidden |
 | `teacher/chats` | The same list and thread. A plain teacher cannot see names or start a chat (finding 29) |
-| `teacher/notices` | The inbox, newest first, with the notice's text. No unread marks, attachments or signatures |
+| `teacher/notices` | The inbox, newest first, with the notice's text, and unread marks: an orange dot and a bold subject on a notice not opened yet, and the number on the menu entry (W1.10d web half). No attachments or signatures |
 | `teacher/messages` | Opens. A teacher without the Communication area gets a message saying why instead of a composer (finding 33) |
+
+## Notice read state (W1.10d, web half)
+
+`noticesCapabilities().readState` is on for both builds. Web and shared code only; it uses the inbox's `read_at` (API PR #465) and
+the existing `POST .../read`.
+
+- `unread` on a notice is `read_at === null`, except a notice the person wrote themselves (the inbox includes those), which is never
+  unread to its writer. An item with no `read_at` at all (an API older than the field) counts as read, so a version skew never
+  floods anyone with unread marks.
+- Opening a notice tells the server once (`POST .../read`, idempotent), flips the dot off at once and takes one off the menu badge.
+  A list read that was already on its way when a notice was opened does not turn it back to unread.
+- The menu badge on the API build is `useApiNoticeUnread` (`apps/web/src/lib/useApiNoticeUnread.ts`): one count read when the
+  console mounts and again when the inbox poll (`subscribeAnnouncements`) sees a notice come in or change, through
+  `apiCountUnreadNotices`, which pages the inbox and counts (it does not read the staff list). It is on `teacher/notices` and
+  `parent/inbox`, where the Supabase shells have a notices badge. The other staff console and the learner console have none on
+  Supabase either, so none here; `staff/notices` shows the dot and the bold subject through the same screen.
+- **Limit:** the inbox cannot be filtered, so the count and the list both read only the newest `INBOX_NOTICES` (400). An unread
+  notice older than the newest 400 is neither listed nor counted. A read made on another device shows here at the next full read
+  (the poll only watches the newest 50 notices' ids and publish times).
+
+Not done: a `GET .../inbox?unread=true` or an unread count endpoint (it would make the badge one cheap call and lift the 400 cap),
+read state on the learner's `student/notices` page (it shows no unread marks on Supabase either), and an unread dot on the parent
+Home's "From the school" list.
 
 ## Polling instead of realtime
 
@@ -35,7 +58,6 @@ control throws `NotOnApiError`.
 | Sending and opening files in a chat | chat messages are text only; files wait on storage (A5, FIG-1873) |
 | Voice and video calls, and the school's call log | not in the contract (C13) |
 | "All school chats" (the office reading every chat) and the line "The school's administrators can read this chat" | nobody can read a chat they are not in, the office included (finding 30) |
-| Unread dots and the menu badge on notices | the inbox has no read state (finding 32) |
 | Notice attachments, "Waiting for your signature", the AI writing helper in Messages | storage (A5), signatures (C12), an edge function; the same as the Announcements page |
 | A list of people to start a chat with, for a person who may not read the staff list | there is no contacts endpoint (finding 29) |
 
@@ -83,8 +105,8 @@ control throws `NotOnApiError`.
     `GET .../messages` and on the conversation list would make polling cheaper (B7).
 32. **The announcements inbox has no read state and no author name.** Items have the composer's shape, with `author_id`
     only. `communications_announcement_reads` is written by `POST .../read` and was never returned. **The read state is
-    now returned** (W1.10d, `apps/api/docs/ANNOUNCEMENT-INBOX.md`: `read_at`, null when unread; the web half, which turns
-    `Notices.readState` on, is still to do). Still missing: the author's name and role on each inbox item. Class and year-group notices also reach no parent or learner
+    now returned** (W1.10d, `apps/api/docs/ANNOUNCEMENT-INBOX.md`: `read_at`, null when unread) **and the web uses it**:
+    `Notices.readState` is on for the API build (see "Notice read state" below). Still missing: the author's name and role on each inbox item. Class and year-group notices also reach no parent or learner
     until their accounts are linked (FIG-1869), and `recipients` in a class audience is ignored by
     `communications_audience_reaches`.
 33. **A teacher cannot send a class message.** `POST /communications/announcements` and `.../publish` need

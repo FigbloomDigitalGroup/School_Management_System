@@ -59,13 +59,13 @@ afterEach(() => {
 });
 
 describe("capabilities", () => {
-  it("hide files, calls and oversight on the API, show unread counts there, and keep every one on Supabase", () => {
+  it("hide files, calls and oversight on the API, show chat unread counts and notice read state there, and keep every one on Supabase", () => {
     initBackend({ kind: "supabase" });
     expect(chatCapabilities()).toEqual({ attachments: true, calls: true, oversight: true, unreadCounts: true });
     expect(noticesCapabilities()).toEqual({ readState: true });
     initBackend({ kind: "api", apiUrl: BASE });
     expect(chatCapabilities()).toEqual({ attachments: false, calls: false, oversight: false, unreadCounts: true });
-    expect(noticesCapabilities()).toEqual({ readState: false });
+    expect(noticesCapabilities()).toEqual({ readState: true });
   });
 });
 

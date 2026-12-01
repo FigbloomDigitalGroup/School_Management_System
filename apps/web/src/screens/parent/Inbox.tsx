@@ -7,6 +7,7 @@ import { Skeleton, TableSkeleton } from "../../components/ui/Skeleton";
 import { EmptyState } from "../../components/ui/DataTable";
 import { useParentData } from "../../lib/parentContext";
 import { useTenantSession } from "../../lib/sessionContext";
+import { useNoticeRead } from "../../lib/teacherNoticesContext";
 import { ChildSwitcher } from "./ChildSwitcher";
 
 /**
@@ -21,6 +22,7 @@ export function ParentInbox() {
   const [messages, setMessages] = useState<MessageInfo[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const toldOnApi = useRef(new Set<string>());
+  const notifyRead = useNoticeRead();
   const canAttach = announcementsCapabilities().attachments;
   const canSign = parentCapabilities().signatures;
 
@@ -28,9 +30,17 @@ export function ParentInbox() {
 
   function open(id: string) {
     setSelectedId(id);
-    if (onApi() && !toldOnApi.current.has(id)) {
+    if (onApi()) {
+      // Tell the server the first time a message is opened (the read is idempotent) and drop the console's Inbox badge when this
+      // opening is what cleared an unread one.
+      if (toldOnApi.current.has(id)) return;
       toldOnApi.current.add(id);
       void markMessageRead(profile.id, id).catch(() => {});
+      if (messages?.find((m) => m.id === id)?.unread) {
+        notifyRead();
+        setMessages((ms) => ms && ms.map((m) => (m.id === id ? { ...m, unread: false } : m)));
+      }
+      return;
     }
     setMessages((ms) => {
       if (!ms) return ms;

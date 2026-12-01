@@ -338,18 +338,19 @@ describe("the item index and the uniforms on the API", () => {
     ]);
   });
 
-  it("lists the uniforms still out that were handed out in the period, by item", async () => {
+  it("lists the uniforms handed out in the period, the ones that came back or were lost included, from the whole history", async () => {
     boot({
       [`GET ${P}/items`]: list("items", [
         apiItem(SHIRT, "White shirt", { category: "uniforms", unit: null, consumable: false, reorder_level: null }),
         apiItem(BOOK, "Biology Book", { category: "textbooks", unit: null, consumable: false, reorder_level: null }),
       ]),
-      [`GET ${P}/issues`]: list("issues", [
-        apiIssue(ISS1, SHIRT, { issued_at: "2026-11-10T09:00:00Z" }),
+      [`GET ${P}/issues`]: (call) => list("issues", call.query.get("status") === "all" ? [
+        // a shirt that has come back is counted too
+        apiIssue(ISS1, SHIRT, { issued_at: "2026-11-10T09:00:00Z", status: "returned", closed_at: "2026-11-20T09:00:00Z" }),
         apiIssue(ISS2, SHIRT, { learner_id: null, holder_user_id: U_CLERK, issued_at: "2026-11-15T12:00:00Z", quantity: 2 }),
         apiIssue(ISS3, SHIRT, { issued_at: "2026-09-01T09:00:00Z" }),
         apiIssue(ISS4, BOOK, { issued_at: "2026-11-12T09:00:00Z" }),
-      ]),
+      ] : []),
     });
     const rows = await fetchUniformIssues(T, "2026-11-01", "2026-11-24");
     expect(rows).toEqual([

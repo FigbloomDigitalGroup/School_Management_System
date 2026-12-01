@@ -3,6 +3,8 @@ import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { NAV, adminAccessFor, apiFetchMyStaffRecord, fetchAiStatus, hasAdminConsole, logOrganizationAccess, mayOpenAdminPage, showsAdminSwitch, showsLeaveToApprove } from "@figbloom/shared";
 import { BloomFab } from "../components/BloomFab";
 import { ConsoleShell } from "../components/ConsoleShell";
+import { TeacherNoticesProvider } from "../lib/teacherNoticesContext";
+import { useApiNoticeUnread } from "../lib/useApiNoticeUnread";
 import { useAsync } from "../lib/useAsync";
 import { useHrItem } from "../lib/useHrItem";
 import { useHrLeaveAccess } from "../lib/useHrLeave";
@@ -81,16 +83,21 @@ function AdminPage({ page, session, children }: { page: string; session: SchoolS
 
 function TeacherPage({ session, children }: { session: SchoolSession; children: ReactNode }) {
   const hrItem = useHrItem(session);
+  // The Notices badge: the inbox says which notices this teacher has opened (read_at), and the Notices page calls noticeRead on opening one.
+  const { unread, noticeRead } = useApiNoticeUnread(session.tenant.id);
   return (
-    <ConsoleShell
-      role="teacher"
-      user={{ id: session.profile.id, name: session.profile.full_name, avatarUrl: session.profile.avatar_url, roleLabel: session.profile.staff_title ?? "Teacher" }}
-      hiddenNav={NAV.teacher.map((i) => i.to).filter((to) => !API_TEACHER_PAGES.includes(to))}
-      sideActions={hrItem}
-    >
-      {children}
-      <BloomFab console="teacher" />
-    </ConsoleShell>
+    <TeacherNoticesProvider value={noticeRead}>
+      <ConsoleShell
+        role="teacher"
+        user={{ id: session.profile.id, name: session.profile.full_name, avatarUrl: session.profile.avatar_url, roleLabel: session.profile.staff_title ?? "Teacher" }}
+        hiddenNav={NAV.teacher.map((i) => i.to).filter((to) => !API_TEACHER_PAGES.includes(to))}
+        badges={unread ? { "teacher/notices": String(unread) } : {}}
+        sideActions={hrItem}
+      >
+        {children}
+        <BloomFab console="teacher" />
+      </ConsoleShell>
+    </TeacherNoticesProvider>
   );
 }
 

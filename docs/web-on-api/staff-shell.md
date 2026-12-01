@@ -16,7 +16,7 @@ redirect to the visitor log, the sick bay or Notices, and not all of those run o
 | Page | On the API build |
 |---|---|
 | `staff` (home) | Who is signed in, the **job title and phone from the person's own staff record** (`GET /v1/tenants/{tenantId}/staff/me`, `api/otherStaffApi.ts`: the session carries no title on the API, finding staff-2), the pages in their menu, the school, the connection check. The title also shows under the name in the menu. A sign-in with no staff record says so ("None on file"), and nothing is made up |
-| `staff/notices` | The inbox (`fetchStaffNotices` → `api/noticesApi.ts`, from the chats and notices slice). No unread marks, attachments or signatures |
+| `staff/notices` | The inbox (`fetchStaffNotices` → `api/noticesApi.ts`, from the chats and notices slice). The dot and bold subject for a notice not opened yet (no menu badge, as on Supabase); no attachments or signatures |
 | `staff/chats` | The same list and thread as `teacher/chats` (`MyChats role="staff"`). A staff member cannot read the staff list, so chats show "Someone at the school" and they cannot start one (finding 29) |
 | `staff/leave` | The school's own leave form (the teacher's `Leave` screen): request, history, withdraw. Supabase gave other staff a Leave page only where the school's leave is Figbloom HR's; on the API there is no HR handoff, so the school's form is the one page for everyone |
 | `staff/account` | **My account**: details (read-only), password, two-step status, and "How we reach you" (a staff member has "General school notices" and "Chat messages"). Same sections as `admin/account` and `teacher/account` (`AccountSections`). The avatar menu's "My account" now works for staff |

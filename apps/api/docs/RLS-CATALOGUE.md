@@ -56,9 +56,10 @@ no mode GUC and no application-settable bypass.
 | `mfa_factors` | user | `user_id = app_current_user_id()` | 085 | `auth.mfa` |
 | `mfa_recovery_codes` | user | `user_id = app_current_user_id()` | 085 | `auth.mfa` |
 | `curriculum_reference_entries` | platform + optional school rows (`tenant_id` nullable); `figbloom_app` SELECT-only via `curriculum_reference_entries_read`; migrator/owner writes | `tenant_id IS NULL OR tenant_id = app_current_tenant_id()` | 079 | `stage910.rlsCatalogue` / FIG-1605 |
-| `he_courses` | tenant | same | 032 | `stage9.academics` |
-| `he_sections` | tenant (`SELECT, INSERT` + column-level `UPDATE (instructor_staff_id)`; the instructor is a staff record of the same school by a composite foreign key) | same | 032, 107 | `stage9.academics`, `he.sectionInstructor` |
-| `he_enrolments` | tenant | same | 032 | `stage9.academics` |
+| `he_courses` | tenant (`SELECT, INSERT` + column-level `UPDATE (title, department)`; never the code or the credit hours) | same | 032, 132 | `stage9.academics`, `he.coursesSections` |
+| `he_sections` | tenant (`SELECT, INSERT` + column-level `UPDATE (instructor_staff_id, room, capacity)`; the instructor is a staff record of the same school by a composite foreign key) | same | 032, 107, 132 | `stage9.academics`, `he.sectionInstructor`, `he.coursesSections` |
+| `he_section_meetings` | tenant (`SELECT, INSERT` + column-level `UPDATE` of weekday, times, label, room and archive state; no `DELETE`; the section is a composite foreign key) | same | 132 | `he.coursesSections` |
+| `he_enrolments` | tenant (`SELECT, INSERT` + column-level `UPDATE (status, withdrawn_at, withdrawn_by)`; the `he_enrolments_guard` trigger makes a withdrawal final for the runtime role) | same | 032, 132 | `stage9.academics`, `he.coursesSections` |
 | `he_grades` | tenant | same | 032 | `stage9.academics` |
 | `online_exam_papers` | tenant | same | 032 | `stage9.academics` |
 | `online_exam_attempts` | tenant | same | 032 | `stage9.academics` |
@@ -173,6 +174,12 @@ foreign key `(instructor_staff_id, tenant_id)` to `staff_members (id, tenant_id)
 `UPDATE` grant to `figbloom_app` on that column only. No table, policy or definer function is added. `GET /me/teaching/he-sections`
 and its `/enrolments` roster read `he_sections`, `he_courses`, `academic_terms`, `he_enrolments`, `learners` and `staff_members`
 under the policies above; "the caller is the instructor" is the join to the caller's own active, linked staff record.
+
+Higher-education courses and sections (W1.8, migration 132, `HIGHER-ED-COURSES.md`) adds one table, `he_section_meetings`, with the standard
+tenant and owner policies, `SELECT, INSERT` and a column-level `UPDATE` grant (no `DELETE`), and new columns on three existing tables
+(`he_courses.department`, `he_sections.room` and `capacity`, `he_enrolments.withdrawn_at` and `withdrawn_by`) with the column-level
+`UPDATE` grants named above. It adds one trigger function, `he_enrolments_guard` (not `SECURITY DEFINER`, fixed `search_path`), and
+no definer function and no policy that calls `has_perm`.
 
 My HR (`MY-HR.md`, migration 108) adds the one table above and no function or definer. `/me/hr/*` read it under the tenant policy; every call to Figbloom HR happens after that transaction has committed.
 

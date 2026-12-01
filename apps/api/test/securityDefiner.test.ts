@@ -331,6 +331,11 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
     grantees: [],
     why: "trigger; first grade only for an enrolled learner; later changes only with a revision row (OD-5)",
   },
+  "he_enrolments_guard()": {
+    secdef: false,
+    grantees: [],
+    why: "trigger; for the runtime role a withdrawn enrolment is final, and a withdrawal needs its time (W1.8, migration 132)",
+  },
   "attendance_counted_page(uuid,uuid,uuid,date,uuid,text,integer)": {
     secdef: false,
     grantees: ["figbloom_app"],

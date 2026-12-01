@@ -195,13 +195,18 @@ export const BODY_FIXTURES: Record<string, unknown> = {
     provenance_id: randomUUID(),
   },
   "POST /v1/tenants/{tenantId}/he-courses": { code: "CS101", title: "Intro" },
+  // W1.8: the patch needs at least one field, so the empty sample would answer 400 before the gate.
+  "PATCH /v1/tenants/{tenantId}/he-courses/{courseId}": { department: "Fixture department" },
   "POST /v1/tenants/{tenantId}/he-sections": {
     course_id: randomUUID(),
     term_id: randomUUID(),
     label: "A",
   },
-  // Migration 107: the instructor is required (a staff id, or null to clear it), so the empty sample would answer 400 first.
+  // Migration 107 / W1.8: at least one of instructor, room and capacity is required, so the empty sample would answer 400 first.
   "PATCH /v1/tenants/{tenantId}/he-sections/{sectionId}": { instructor_staff_id: null },
+  // W1.8: the time pattern would refuse the generic "x" sample before the gate.
+  "POST /v1/tenants/{tenantId}/he-sections/{sectionId}/meetings": { day_of_week: 1, starts_at: "09:00", ends_at: "10:00" },
+  "PATCH /v1/tenants/{tenantId}/he-section-meetings/{meetingId}": { room: "Fixture room" },
   "POST /v1/tenants/{tenantId}/he-enrolments": {
     section_id: randomUUID(),
     learner_id: randomUUID(),
