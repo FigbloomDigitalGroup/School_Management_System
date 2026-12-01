@@ -3,6 +3,7 @@ import { conflict, notFound, validationError } from "../../http/errors.js";
 import type { PageInfo } from "../../http/pagination.js";
 import { pageQuery, type PageInput } from "../academics/pagination.js";
 import { recordSecurityEvent } from "../audit/audit.js";
+import { inSchoolDays, type VisitListStatus } from "./listQuery.js";
 
 export type VisitOutcome = "class" | "rest" | "home" | "hospital" | "admitted";
 
@@ -143,6 +144,31 @@ export async function listSickBayBoard(
     [tenantId],
     { name: "sick_bay_board_time_in_asc", expr: "q.time_in", type: "timestamptz", dir: "asc" },
     page,
+  );
+  const visits = res.rows.map(({ page_key: _pk, ...rest }) => rest);
+  return { visits, page: res.page };
+}
+
+/**
+ * Visits that came in on a school day from `from` to `to` (both inclusive, in the school's own time zone), discharged ones
+ * included, newest first (docs/SICK-BAY-LISTS.md). The same row as the board and `GET .../visits/{visitId}`: one definition
+ * (`COLS`). The caller has already checked `resource.medical.read` and validated the range (`parseVisitListQuery`).
+ */
+export async function listSickBayVisits(
+  tx: Tx,
+  input: { tenantId: string; from: string; to: string; learnerId?: string; status: VisitListStatus; page: PageInput },
+): Promise<{ visits: SickBayVisit[]; page: PageInfo }> {
+  const statusFilter =
+    input.status === "open" ? " AND time_out IS NULL" : input.status === "closed" ? " AND time_out IS NOT NULL" : "";
+  const inner = `SELECT ${COLS} FROM sick_bay_visits
+    WHERE tenant_id = $1 AND ${inSchoolDays("time_in", 2, 3)}
+      AND ($4::uuid IS NULL OR learner_id = $4::uuid)${statusFilter}`;
+  const res = await pageQuery<SickBayVisit>(
+    tx,
+    inner,
+    [input.tenantId, input.from, input.to, input.learnerId ?? null],
+    { name: "sick_bay_visits_time_in_desc", expr: "q.time_in", type: "timestamptz", dir: "desc" },
+    input.page,
   );
   const visits = res.rows.map(({ page_key: _pk, ...rest }) => rest);
   return { visits, page: res.page };

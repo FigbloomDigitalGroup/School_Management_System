@@ -14027,6 +14027,85 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
   /v1/tenants/{tenantId}/health/sick-bay/visits:
+    get:
+      tags:
+        - health_services
+      summary: List sick-bay visits over a date range
+      description: "Visits that came in on a school day from `from` to `to` (both inclusive, in the school's own time zone, the
+        school's `timezone`), discharged visits included, newest first (then newest id). `GET .../sick-bay/board` stays the list of
+        who is in now. Each visit is the same record as the board's and the single visit's, with the learner's id only (no name:
+        names need the People area). `from` and `to` are both required and at most 366 days apart, counting both ends; a longer
+        range, a range that runs backwards, an impossible date or any parameter not listed here is `400`. The cursor is bound to
+        the school and every filter. Needs `resource.medical.read`, as the board does; the read is audited
+        (`health.sick_bay.visit_list_viewed`, counts only). See apps/api/docs/SICK-BAY-LISTS.md."
+      operationId: sickBayVisitList
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.medical.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: true
+          description: First school day (YYYY-MM-DD), inclusive.
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          description: Last school day (YYYY-MM-DD), inclusive. Not before `from`, and at most 366 days after it (counting both).
+          schema:
+            type: string
+            format: date
+        - name: learnerId
+          in: query
+          required: false
+          description: Only this learner's visits. A learner of another school gives an empty list.
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          description: "`open` (no time out yet), `closed` (discharged) or `all` (the default)."
+          schema:
+            type: string
+            enum: [all, open, closed]
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: Visits
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - visits
+                  - page
+                properties:
+                  visits:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SickBayVisit"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       tags:
         - health_services
@@ -19511,6 +19590,79 @@ paths:
         "403": *a7
         "404": *a8
   /v1/tenants/{tenantId}/health/medications/authorizations:
+    get:
+      operationId: listMedicationAuthorizations
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.medication.read
+      security:
+        - bearerAuth: []
+      tags:
+        - Health
+      summary: List the school's medication authorizations
+      description: "The school's authorizations (requests to give a medicine at school), newest first, optionally by `status`, by
+        `consent` (the guardian's answer) and by `learnerId`. Each item is the record `POST .../authorizations`, `.../consent` and
+        `.../review` answer; there are no names here. In this API's flow a request waits for the family while `status` is
+        `pending_consent` and `guardian_consent_status` is `pending`, and waits for the office's review (`POST .../review`) while
+        `status` is `pending_consent` and `guardian_consent_status` is `granted`; ask for the second with
+        `?status=pending_consent&consent=granted`. `draft` and `expired` are allowed values that nothing sets yet. A value that is
+        not listed, or a parameter that is not listed, is `400`. Needs `resource.medication.read` (school administrators), as the
+        per-learner health and dose records do; the read is audited (`health.medication.list_viewed`, count only). See
+        apps/api/docs/SICK-BAY-LISTS.md."
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          description: The office's side of the request. Default is every status.
+          schema:
+            type: string
+            enum: [draft, pending_consent, approved, rejected, expired, revoked]
+        - name: consent
+          in: query
+          required: false
+          description: The guardian's side (`guardian_consent_status`). Default is every answer.
+          schema:
+            type: string
+            enum: [pending, granted, declined, revoked]
+        - name: learnerId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: Authorizations
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - authorizations
+                  - page
+                properties:
+                  authorizations:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MedicationAuthorization"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       operationId: createMedicationAuthorization
       x-figbloom-authz: permission
@@ -19716,6 +19868,70 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
   /v1/tenants/{tenantId}/health/medications/schedules:
+    get:
+      operationId: listMedicationSchedules
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.medication.read
+      security:
+        - bearerAuth: []
+      tags:
+        - Health
+      summary: List the school's medication schedules
+      description: "The school's dose schedules, newest first, optionally one learner's (`learnerId`) and only active (`active=true`)
+        or only stopped (`active=false`) ones. Each item is the record `POST .../schedules` answers: the times of day
+        (`schedule_times`, `HH:MM` in the school's time zone) and the window, with the id of the authorization they belong to
+        (the medicine, dose and dates are on that authorization). A schedule is stopped when its authorization is no longer
+        approved with consent granted. A parameter that is not listed, or a value that is not `true` or `false`, is `400`. Needs
+        `resource.medication.read` (school administrators); the read is audited (`health.medication.list_viewed`, count only).
+        See apps/api/docs/SICK-BAY-LISTS.md."
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: active
+          in: query
+          required: false
+          description: "`true` for schedules still running, `false` for stopped ones. Default is both."
+          schema:
+            type: string
+            enum: ["true", "false"]
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: Schedules
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - schedules
+                  - page
+                properties:
+                  schedules:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MedicationSchedule"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       operationId: createMedicationSchedule
       x-figbloom-authz: permission
@@ -19779,6 +19995,83 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
   /v1/tenants/{tenantId}/health/medications/administrations:
+    get:
+      operationId: listSchoolMedicationAdministrations
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.medication.read
+      security:
+        - bearerAuth: []
+      tags:
+        - Health
+      summary: List the school's dose records over a date range
+      description: "The dose records (the MAR across learners) whose scheduled time falls on a school day from `from` to `to` (both
+        inclusive, in the school's own time zone), newest dose first (then newest id), optionally one learner's (`learnerId`).
+        `records` are exactly the records `GET .../learners/{learnerId}/medications/mar` returns, and `corrections` are the
+        corrections of the records on this page in the same shape (oldest first, each with its `mar_id`): a correction never
+        changes a record, so the web shows the last correction's outcome for it. A record's learner appears as an id only. `from`
+        and `to` are both required and at most 366 days apart, counting both ends; a longer range, a range that runs backwards,
+        an impossible date or a parameter that is not listed is `400`. Needs `resource.medication.read` (school administrators);
+        the read is audited (`health.medication.list_viewed`, count only). See apps/api/docs/SICK-BAY-LISTS.md."
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: true
+          description: First school day (YYYY-MM-DD), inclusive.
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          description: Last school day (YYYY-MM-DD), inclusive. Not before `from`, and at most 366 days after it (counting both).
+          schema:
+            type: string
+            format: date
+        - name: learnerId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: Dose records and the corrections of this page's records
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - records
+                  - corrections
+                  - page
+                properties:
+                  records:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MedicationAdministrationRecord"
+                  corrections:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MedicationAdministrationCorrection"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       operationId: recordMedicationAdministration
       x-figbloom-authz: permission
@@ -32306,6 +32599,237 @@ components:
             - string
             - "null"
           maxLength: 2000
+    MedicationAuthorization:
+      type: object
+      additionalProperties: false
+      description: A request to give one learner a medicine at school (what `POST .../health/medications/authorizations`, `.../consent` and `.../review` answer). The learner is an id only.
+      required:
+        - id
+        - tenant_id
+        - learner_id
+        - medication_name
+        - dosage_instruction
+        - frequency_instruction
+        - route
+        - start_date
+        - end_date
+        - status
+        - guardian_consent_status
+        - guardian_consent_by
+        - guardian_consent_at
+        - guardian_consent_note
+        - supporting_document_id
+        - approved_by
+        - approved_at
+        - rejection_reason
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        learner_id:
+          type: string
+          format: uuid
+        medication_name:
+          type: string
+        dosage_instruction:
+          type: string
+        frequency_instruction:
+          type: string
+        route:
+          type: string
+          enum: [oral, topical, inhaled, ophthalmic, otic, injection, other]
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        status:
+          type: string
+          description: "`pending_consent` until the office reviews it (and whatever the family answered), then `approved` or `rejected`; `revoked` when the family withdraws consent. `draft` and `expired` are allowed by the database but nothing sets them yet."
+          enum: [draft, pending_consent, approved, rejected, expired, revoked]
+        guardian_consent_status:
+          type: string
+          enum: [pending, granted, declined, revoked]
+        guardian_consent_by:
+          type:
+            - string
+            - "null"
+          format: uuid
+        guardian_consent_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        guardian_consent_note:
+          type:
+            - string
+            - "null"
+        supporting_document_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        approved_by:
+          type:
+            - string
+            - "null"
+          format: uuid
+        approved_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        rejection_reason:
+          type:
+            - string
+            - "null"
+        created_at:
+          type: string
+          format: date-time
+    MedicationSchedule:
+      type: object
+      additionalProperties: false
+      description: The times of day one authorization is given at (what `POST .../health/medications/schedules` answers). The medicine and the dates are on the authorization.
+      required:
+        - id
+        - tenant_id
+        - authorization_id
+        - learner_id
+        - schedule_times
+        - window_minutes
+        - active
+        - cancelled_at
+        - cancelled_reason
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        authorization_id:
+          type: string
+          format: uuid
+        learner_id:
+          type: string
+          format: uuid
+        schedule_times:
+          type: array
+          description: Times of day as HH:MM in the school's time zone.
+          items:
+            type: string
+            pattern: ^([01]\d|2[0-3]):[0-5]\d$
+        window_minutes:
+          type: integer
+        active:
+          type: boolean
+        cancelled_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        cancelled_reason:
+          type:
+            - string
+            - "null"
+        created_at:
+          type: string
+          format: date-time
+    MedicationAdministrationRecord:
+      type: object
+      additionalProperties: false
+      description: One dose record, exactly as `GET .../health/learners/{learnerId}/medications/mar` returns it. It is never changed; a correction is a separate row.
+      required:
+        - id
+        - tenant_id
+        - schedule_id
+        - authorization_id
+        - learner_id
+        - scheduled_for
+        - administered_at
+        - administered_by
+        - outcome
+        - exception_reason
+        - notes
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        schedule_id:
+          type: string
+          format: uuid
+        authorization_id:
+          type: string
+          format: uuid
+        learner_id:
+          type: string
+          format: uuid
+        scheduled_for:
+          type: string
+          format: date-time
+        administered_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        administered_by:
+          type:
+            - string
+            - "null"
+          format: uuid
+        outcome:
+          type: string
+          enum: [administered, missed, delayed, refused, held, exception]
+        exception_reason:
+          type:
+            - string
+            - "null"
+        notes:
+          type:
+            - string
+            - "null"
+        created_at:
+          type: string
+          format: date-time
+    MedicationAdministrationCorrection:
+      type: object
+      additionalProperties: false
+      description: A correction of a dose record's outcome, with the reason. Append only; the last one of a record is the outcome to show.
+      required:
+        - id
+        - mar_id
+        - corrected_outcome
+        - correction_reason
+        - corrected_by
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        mar_id:
+          type: string
+          format: uuid
+        corrected_outcome:
+          type: string
+          enum: [administered, missed, delayed, refused, held, exception]
+        correction_reason:
+          type: string
+        corrected_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
     ChatConversation:
       type: object
       additionalProperties: false

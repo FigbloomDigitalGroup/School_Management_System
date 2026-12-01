@@ -158,12 +158,16 @@ describe("Global OpenAPI parity, static schema completeness & Stage 12–16 runt
     }
     expect(missingSchemas).toEqual([]);
 
-    // OA-3: All 13 Stage 12–13 list endpoints declare PageLimit, PageCursor, and PageInfo in 200 response
+    // OA-3: All 17 Stage 12–13 list endpoints (and the sick-bay and medication lists) declare PageLimit, PageCursor, and PageInfo in 200 response
     const pagingPaths = [
       "/v1/tenants/{tenantId}/gate-visits",
       "/v1/tenants/{tenantId}/communications/announcements",
       "/v1/tenants/{tenantId}/communications/announcements/inbox",
       "/v1/tenants/{tenantId}/health/sick-bay/board",
+      "/v1/tenants/{tenantId}/health/sick-bay/visits",
+      "/v1/tenants/{tenantId}/health/medications/authorizations",
+      "/v1/tenants/{tenantId}/health/medications/schedules",
+      "/v1/tenants/{tenantId}/health/medications/administrations",
       "/v1/tenants/{tenantId}/chat/conversations",
       "/v1/tenants/{tenantId}/chat/conversations/{conversationId}/messages",
       "/v1/tenants/{tenantId}/inventory/items",
@@ -308,6 +312,29 @@ describe("Global OpenAPI parity, static schema completeness & Stage 12–16 runt
     });
     expect(sbPatch.statusCode).toBe(200);
     check("PATCH", "/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}", 200, sbPatch.json());
+
+    // The visit list over a date range (docs/SICK-BAY-LISTS.md): the discharged visit is in it; today's range in the school's own zone
+    const sbToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
+    const sbList = await ctx.app.inject({
+      method: "GET",
+      url: `/v1/tenants/${ids.tenantA}/health/sick-bay/visits?from=${sbToday}&to=${sbToday}`,
+      headers,
+    });
+    expect(sbList.statusCode, sbList.body).toBe(200);
+    check("GET", "/v1/tenants/{tenantId}/health/sick-bay/visits", 200, sbList.json());
+    expect(sbList.json().visits.map((v: { id: string }) => v.id)).toContain(sbVisitId);
+
+    // The school-wide medication lists (empty here; their rows are checked against the schemas in test/sickBay.lists.test.ts)
+    for (const [leaf, key] of [
+      ["medications/authorizations", "authorizations"],
+      ["medications/schedules", "schedules"],
+      [`medications/administrations?from=${sbToday}&to=${sbToday}`, "records"],
+    ] as const) {
+      const medList = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/health/${leaf}`, headers });
+      expect(medList.statusCode, medList.body).toBe(200);
+      expect(Array.isArray(medList.json()[key])).toBe(true);
+      check("GET", `/v1/tenants/{tenantId}/health/${leaf.split("?")[0]}`, 200, medList.json());
+    }
 
     // Chat
     const convCreate = await ctx.app.inject({

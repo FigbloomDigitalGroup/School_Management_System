@@ -8,10 +8,12 @@ import {
   getMedicalSettings,
   getSickBayVisit,
   listSickBayBoard,
+  listSickBayVisits,
   putMedicalSettings,
   updateSickBayVisit,
   type VisitOutcome,
 } from "../../modules/health/sickBay.js";
+import { parseVisitListQuery } from "../../modules/health/listQuery.js";
 import { notFound } from "../errors.js";
 import { assertUuid, inTenant, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
@@ -97,6 +99,25 @@ export async function registerSchoolHealthRoutes(app: FastifyInstance, pool: App
         tenantId: params.tenantId,
         ip,
         detail: { count: out.visits.length },
+      });
+      return out;
+    });
+  });
+
+  // Visits over a date range, discharged ones included (docs/SICK-BAY-LISTS.md). The board stays "who is in now".
+  // Same gate as the board and the single visit; the query is read after the gate, so a refused caller never learns a 400.
+  app.get(`${P}/sick-bay/visits`, async (request) => {
+    const params = request.params as { tenantId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.medical.read", { ip, deferAudit: true });
+      const query = parseVisitListQuery(request.query);
+      const out = await listSickBayVisits(tx, { tenantId: params.tenantId, ...query, page: pageFrom(request) });
+      await recordSecurityEvent(tx, {
+        eventType: "health.sick_bay.visit_list_viewed",
+        actorUserId: auth.user.id,
+        tenantId: params.tenantId,
+        ip,
+        detail: { count: out.visits.length, from: query.from, to: query.to, status: query.status, oneLearner: query.learnerId !== undefined },
       });
       return out;
     });
