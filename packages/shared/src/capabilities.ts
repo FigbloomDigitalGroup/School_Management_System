@@ -609,20 +609,36 @@ export function activitiesCapabilities(): ActivitiesCapabilities {
 
 /** The sick bay and medical screen (admin/medical). */
 export interface MedicalCapabilities {
-  /** List visits in a date range, including discharged visits (GET /health/sick-bay/board returns open visits only). */
+  /** List visits in a date range, including discharged visits (`GET /health/sick-bay/visits`, W2.2; the board returns open visits only). */
   visitHistory: boolean;
+  /**
+   * Changing a visit that has already left the sick bay needs a reason (`correction_reason`), asked for in the visit window. True on
+   * the API build only; on Supabase a visit can be edited without one.
+   */
+  closedVisitNeedsReason: boolean;
   /** Set or edit a visit's time_in (server-stamped on create, not patchable). */
   editVisitTimeIn: boolean;
   /** Log medicine given at a visit or deduct from medical stock (no visit_medications or medical_stock endpoints). */
   visitMedications: boolean;
   /** Mark a learner excused or absent in today's attendance register from a visit (no medical_mark_attendance endpoint). */
   markVisitAttendance: boolean;
-  /** School-wide medication round, schedules, doses and overdue banner (no GET /health/medications/schedules or school-wide MAR list). */
+  /**
+   * School-wide medication round, schedules, doses and overdue banner. The API has the school-wide lists now (W2.2, administrators
+   * only), but the screen is the Supabase flow (it adds and stops schedules itself); it waits on the owner's decision on the flow.
+   */
   medicationRound: boolean;
-  /** School-wide pending guardian medication requests list and review (no GET /health/medications/authorizations). */
+  /**
+   * School-wide pending guardian medication requests list and review. On Supabase the family asks and the nurse approves; on the API
+   * the school asks, the family consents and the office approves, so this waits on the owner's decision on the flow.
+   */
   medicationRequests: boolean;
-  /** Sick-bay and medication compliance reports (needs date-range visit, schedule and dose lists). */
+  /** The Reports tab: the visit numbers on the API (`GET /health/sick-bay/visits`, W2.2), plus medication compliance where `medicationCompliance` is true. */
   reports: boolean;
+  /**
+   * The medication compliance report and the "Doses given" figure (due and given, from the schedules and the dose records). Not built
+   * on the API lists yet: they are read by school administrators only (`resource.medication.read`), not the Medical area.
+   */
+  medicationCompliance: boolean;
   /** Whether sick-bay notices are emitted to guardians (the API persists the policy but reports guardian_notices_available: false). */
   guardianNoticesEmitted: boolean;
   /** Whether opening a learner's medical record is written to the audit trail (the API's profile and dose-record reads write no audit event). */
@@ -630,13 +646,13 @@ export interface MedicalCapabilities {
 }
 
 const MEDICAL_ON_SUPABASE: MedicalCapabilities = {
-  visitHistory: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-  medicationRound: true, medicationRequests: true, reports: true, guardianNoticesEmitted: true, recordOpenAudited: true,
+  visitHistory: true, closedVisitNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
+  medicationRound: true, medicationRequests: true, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
 };
 
 const MEDICAL_ON_API: MedicalCapabilities = {
-  visitHistory: false, editVisitTimeIn: false, visitMedications: false, markVisitAttendance: false,
-  medicationRound: false, medicationRequests: false, reports: false, guardianNoticesEmitted: false, recordOpenAudited: false,
+  visitHistory: true, closedVisitNeedsReason: true, editVisitTimeIn: false, visitMedications: false, markVisitAttendance: false,
+  medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: false, recordOpenAudited: false,
 };
 
 export function medicalCapabilities(): MedicalCapabilities {

@@ -116,16 +116,30 @@ export interface SickBayVisitDraft {
   referred_to: string;
   time_out: string | null;
   follow_up: string;
+  /**
+   * Why a visit that has already left the sick bay is being changed. Only the API build asks for it
+   * (`medicalCapabilities().closedVisitNeedsReason`); a fresh reason goes with every such change. Never sent for an open visit.
+   */
+  correction_reason?: string;
 }
 
-/** What is wrong with a draft, in words for the nurse; null when it can be saved. */
-export function sickBayVisitProblem(d: SickBayVisitDraft): string | null {
+/** The shortest reason the API accepts for changing a visit that has left the sick bay. */
+export const CORRECTION_REASON_MIN = 3;
+
+/**
+ * What is wrong with a draft, in words for the nurse; null when it can be saved. `needsReason` is true when the visit being saved
+ * has already left the sick bay and the build asks why it is changed.
+ */
+export function sickBayVisitProblem(d: SickBayVisitDraft, opts: { needsReason?: boolean } = {}): string | null {
   if (!d.student_id) return "Pick the learner.";
   if (!d.complaint.trim()) return "Say what brought them in.";
   if (d.temperature_c != null && (d.temperature_c < 30 || d.temperature_c > 45)) return "Temperature should be in °C, between 30 and 45.";
   if (d.pulse_bpm != null && (d.pulse_bpm < 20 || d.pulse_bpm > 250)) return "Pulse should be beats per minute, between 20 and 250.";
   if (d.outcome === "hospital" && !d.referred_to.trim()) return "Say which hospital or clinic they were referred to.";
   if (d.time_out && d.time_out < d.time_in) return "They can't leave before they came in.";
+  if (opts.needsReason && (d.correction_reason ?? "").trim().length < CORRECTION_REASON_MIN) {
+    return "Say why you are changing a visit that has left the sick bay.";
+  }
   return null;
 }
 
@@ -505,9 +519,12 @@ export async function fetchOpenVisits(tenantId: string): Promise<SickBayVisit[]>
   return (data ?? []) as SickBayVisit[];
 }
 
-/** Visits that came in between these instants, newest first. */
+/**
+ * Visits that came in between these instants (`until` is not included), newest first. On the API build the range is whole school
+ * days, as the API's visit list takes them (`GET /health/sick-bay/visits`), and at most 366 of them.
+ */
 export async function fetchVisits(tenantId: string, since: Date, until: Date): Promise<SickBayVisit[]> {
-  if (onApi()) throw new NotOnApiError("Sick bay visit history");
+  if (onApi()) return medicalApi.apiFetchVisits(tenantId, since, until);
   const { data, error } = await supabase().from("sick_bay_visits").select(VISIT_SELECT)
     .eq("tenant_id", tenantId).gte("time_in", since.toISOString()).lt("time_in", until.toISOString())
     .order("time_in", { ascending: false }).limit(2000);

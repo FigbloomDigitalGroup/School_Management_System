@@ -29,8 +29,10 @@ import { permissionCodes } from "./sessionApi";
  * Sick bay and learner health on apps/api: the API side of medical.ts and studentHealth.ts.
  *
  * Differences from Supabase, handled here rather than in the screens:
- *  - `GET /health/sick-bay/board` returns open visits (`time_out IS NULL`) only; there is no date-range visit list
- *    (`visitHistory: false`, `reports: false`). A visit that has left the sick bay is final.
+ *  - `GET /health/sick-bay/board` returns open visits (`time_out IS NULL`) only. The visits of a range of school days, discharged
+ *    ones included, come from `GET /health/sick-bay/visits` (W2.2: `visitHistory` and the visit half of `reports`). A visit that
+ *    has left the sick bay is final: changing one needs a reason (`correction_reason`, at least three characters), asked for in the
+ *    visit window (`closedVisitNeedsReason`).
  *  - `POST /health/sick-bay/visits` takes the learner, the complaint and what was seen and given, and stamps `time_in` itself.
  *    When the nurse also sets an outcome, referral, time out or follow-up on a new visit, `apiLogVisit` follows up with a PATCH.
  *  - `PATCH /health/sick-bay/visits/{visitId}` checks `row_version`; the version each visit was read at is kept here.
@@ -38,9 +40,11 @@ import { permissionCodes } from "./sessionApi";
  *    area (`resource.learner.read`); without it the board says the name is not shown. `fetchMedicalAccess` tells the screen why.
  *  - `GET/PUT /health/learners/{learnerId}/profile` holds a blood group, allergies, conditions, diet notes and emergency notes,
  *    and needs `resource.medication.read`/`write`, which only school administrators hold (not the Medical area).
- *  - The medication workflow is different (an authorization the family consents to, a schedule, then a record of each dose) and
- *    has no list endpoints, so the round, the requests and the reports are hidden. `GET /health/learners/{id}/medications/mar`
- *    gives one learner's dose records, shown in the learner's medical record.
+ *  - The medication workflow is different (an authorization the family consents to, an office approval, a schedule, then a record of
+ *    each dose). The school-wide lists exist now (W2.2, school administrators only), but the round and the requests screens are
+ *    built on the Supabase flow (the family asks and the nurse approves), so they stay hidden until the owner decides the flow, and
+ *    the medication compliance report is not built on the API lists yet. `GET /health/learners/{id}/medications/mar` gives one
+ *    learner's dose records, shown in the learner's medical record.
  */
 
 type ApiSickBayVisit = components["schemas"]["SickBayVisit"];
@@ -202,6 +206,48 @@ export async function apiFetchOpenVisits(tenantId: string): Promise<SickBayVisit
   return visits.map((v) => sickBayVisitFromApi(v, refs.get(v.learner_id) ?? HIDDEN_LEARNER));
 }
 
+/** The API's visit list answers whole school days, 366 at most (docs/SICK-BAY-LISTS.md). */
+const MAX_VISIT_RANGE_DAYS = 366;
+/** The same ceiling the Supabase read has: the newest 2,000 visits. */
+const MAX_VISITS = 2000;
+/**
+ * Names are one read each (and need the People area), so a visit list names every learner in it only while it is short; a longer one
+ * names the learners with at least FREQUENT_VISITS visits (the "frequent visitors" report) and shows the rest as "Name not shown".
+ */
+const NAME_LOOKUP_LIMIT = 60;
+const FREQUENT_VISITS = 3;
+
+const dayOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/**
+ * The visits that came in from `since` up to (not including) `until`, newest first, discharged ones included: the school days from
+ * the day of `since` to the day of the last moment before `until`, in this device's clock as the screens do, asked of the API one
+ * page at a time. Needs `resource.medical.read` (the Medical area), like the board.
+ */
+export async function apiFetchVisits(tenantId: string, since: Date, until: Date): Promise<SickBayVisit[]> {
+  const from = dayOf(since);
+  const to = dayOf(new Date(until.getTime() - 1));
+  if (to < from) return [];
+  const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
+  if (days > MAX_VISIT_RANGE_DAYS) throw new Error(`Ask for at most ${MAX_VISIT_RANGE_DAYS} days of visits at a time.`);
+  const rows = (await listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/health/sick-bay/visits", {
+      path: { tenantId },
+      query: { from, to, limit: API_PAGE_LIMIT, cursor },
+      tenantId,
+    });
+    return { items: r.visits, page: r.page };
+  })).slice(0, MAX_VISITS);
+
+  const perLearner = new Map<string, number>();
+  for (const v of rows) perLearner.set(v.learner_id, (perLearner.get(v.learner_id) ?? 0) + 1);
+  const toName = perLearner.size <= NAME_LOOKUP_LIMIT
+    ? [...perLearner.keys()]
+    : [...perLearner].filter(([, n]) => n >= FREQUENT_VISITS).map(([id]) => id);
+  const refs = await learnerRefs(tenantId, toName);
+  return rows.map((v) => sickBayVisitFromApi(v, refs.get(v.learner_id) ?? HIDDEN_LEARNER));
+}
+
 /** The visit was logged but its outcome could not be saved: the nurse must not log it again. */
 function partialVisitError(err: unknown): Error {
   const why = err instanceof Error && err.message ? err.message.replace(/\.$/, "") : "the server refused it";
@@ -265,6 +311,8 @@ export async function apiUpdateVisit(id: string, draft: SickBayVisitDraft): Prom
       referred_to: draft.referred_to.trim() || null,
       time_out: draft.time_out,
       follow_up: draft.follow_up.trim() || null,
+      // A visit that has left the sick bay is amended with a fresh reason each time; for an open one it is not sent.
+      ...(draft.correction_reason?.trim() ? { correction_reason: draft.correction_reason.trim() } : {}),
     },
     tenantId,
   });

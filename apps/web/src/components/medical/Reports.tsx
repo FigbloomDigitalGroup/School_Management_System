@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import {
   addDays, commonComplaints, complaintsCsv, complianceCsv, expandSlots, fetchDoses, fetchSchedules, fetchVisits,
-  frequentVisitors, frequentVisitorsCsv, localDay, medicationCompliance, minutesOfDay, visitCountsCsv, visitsCsv,
+  frequentVisitors, frequentVisitorsCsv, localDay, medicalCapabilities, medicationCompliance, minutesOfDay, visitCountsCsv, visitsCsv,
   visitsPerDay, visitsPerWeek,
 } from "@figbloom/shared";
 import { Button } from "../ui/Button";
@@ -19,18 +19,21 @@ const RANGES = [{ days: 7, label: "Last 7 days" }, { days: 30, label: "Last 30 d
  * The sick bay's numbers for the office, over the last week, month or
  * term: visits per day or week, the most common complaints, learners who
  * keep coming back, and how much prescribed medicine was actually given.
- * Each table exports to CSV.
+ * Each table exports to CSV. Where the medication compliance report is not
+ * built (the API build, medicalCapabilities().medicationCompliance), its figure
+ * and its table are left out, and the schedules and doses are not read.
  */
 export function MedicalReports() {
   const { tenant } = useTenantSession();
+  const caps = medicalCapabilities();
   const [days, setDays] = useState(30);
   const today = localDay(new Date());
   const from = addDays(today, -(days - 1));
   const { data, loading, error } = useAsync(async () => {
     const [visits, schedules, doses] = await Promise.all([
       fetchVisits(tenant.id, new Date(`${from}T00:00:00`), new Date(`${addDays(today, 1)}T00:00:00`)),
-      fetchSchedules(tenant.id, from, today),
-      fetchDoses(tenant.id, from, today),
+      caps.medicationCompliance ? fetchSchedules(tenant.id, from, today) : Promise.resolve([]),
+      caps.medicationCompliance ? fetchDoses(tenant.id, from, today) : Promise.resolve([]),
     ]);
     const perDay = visitsPerDay(visits, from, today);
     return {
@@ -39,7 +42,7 @@ export function MedicalReports() {
       frequent: frequentVisitors(visits, 3),
       compliance: medicationCompliance(expandSlots(schedules, doses, from, today, today, minutesOfDay(new Date()))),
     };
-  }, [tenant.id, from, today]);
+  }, [tenant.id, from, today, caps.medicationCompliance]);
 
   if (error) return <ErrorLine what="the reports" error={error} />;
 
@@ -66,7 +69,9 @@ export function MedicalReports() {
         { label: "Visits", value: data ? String(data.visits.length) : "", sub: `since ${from}`, loading: !data },
         { label: "Sent home or referred", value: data ? String(data.visits.filter((v) => v.outcome === "home" || v.outcome === "hospital" || v.outcome === "admitted").length) : "", loading: !data },
         { label: "Frequent visitors", value: data ? String(data.frequent.length) : "", sub: "3 visits or more", alarming: (data?.frequent.length ?? 0) > 0, loading: !data },
-        { label: "Doses given", value: totals?.due ? `${Math.round((totals.given / totals.due) * 100)}%` : "–", sub: totals ? `${totals.given} of ${totals.due} due` : undefined, loading: !data },
+        ...(caps.medicationCompliance
+          ? [{ label: "Doses given", value: totals?.due ? `${Math.round((totals.given / totals.due) * 100)}%` : "–", sub: totals ? `${totals.given} of ${totals.due} due` : undefined, loading: !data }]
+          : []),
       ]} />
 
       {loading || !data ? <TableSkeleton rows={6} /> : (
@@ -92,13 +97,13 @@ export function MedicalReports() {
             </Panel>
           </div>
 
-          <Panel title="Medication compliance" onExport={() => downloadCsv(complianceCsv(data.compliance), "medication-compliance.csv")}>
+          {caps.medicationCompliance && <Panel title="Medication compliance" onExport={() => downloadCsv(complianceCsv(data.compliance), "medication-compliance.csv")}>
             {data.compliance.length === 0 ? <EmptyState title="No prescribed medicine in this period" body="Doses on the round are counted here once their time has passed." /> : <PagedList items={data.compliance} keyOf={(r) => r.schedule.id} label="schedules" render={(r) => (
               <Row
                 left={`${r.schedule.students?.full_name ?? ""}: ${r.schedule.drug} ${r.schedule.dose}`}
                 right={`${r.given}/${r.due} given${r.refused ? ` · ${r.refused} refused` : ""}${r.missed ? ` · ${r.missed} missed` : ""}${r.unrecorded ? ` · ${r.unrecorded} not recorded` : ""} · ${r.rate ?? "–"}%`} />
             )} />}
-          </Panel>
+          </Panel>}
         </>
       )}
     </div>
