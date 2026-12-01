@@ -15,7 +15,7 @@ import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { apiActiveRole, apiFetchOwnLearner, forgetOwnLearner, setApiActiveRole } from "./ownLearner";
 import { resetDirectory } from "./directoryApi";
 import { apiFetchChildren } from "./parentApi";
-import { workItemFromFamily, weekFromFamilyTimetable } from "./studentApi";
+import { apiFetchOwnHomework, workItemFromFamily, weekFromFamilyTimetable } from "./studentApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -37,7 +37,8 @@ const mark = (o: Record<string, unknown> = {}) => ({
 });
 const homework = (id: string, due: string, o: Record<string, unknown> = {}) => ({
   id, title: `Work ${id}`, body: "Do it.", due_on: due, term_id: TERM, subject: { id: SUBJ_MATH, name: "Mathematics" },
-  hand_in: "upload", parent_guide: { needs: ["Calculator"], minutes: 20 }, teacher_name: "Wanjiku", created_at: "2026-11-01T08:00:00Z", ...o,
+  hand_in: "upload", parent_guide: { needs: ["Calculator"], minutes: 20 }, teacher_name: "Wanjiku", created_at: "2026-11-01T08:00:00Z",
+  done: false, done_by: null, ...o,
 });
 const inboxItem = (id: string, kind: string, at: string) => ({
   id, tenant_id: T, author_id: "staff-1", subject: `Notice ${id}`, body: "Body", audience: { kind }, status: "published", published_at: at, created_at: at,
@@ -205,7 +206,7 @@ describe("the timetable", () => {
 describe("what a learner cannot do on the API", () => {
   it("turns off the controls the API has no endpoint for", () => {
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(studentCapabilities()).toMatchObject({ homeworkDone: false, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false, progressOverTime: true, reportCardPdf: false, familyReportCards: true });
+    expect(studentCapabilities()).toMatchObject({ homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false, progressOverTime: true, reportCardPdf: false, familyReportCards: true });
     initBackend({ kind: "supabase" });
     expect(Object.values(studentCapabilities()).filter((v) => v === false)).toEqual([false]);
     expect(studentCapabilities().familyReportCards).toBe(false);
@@ -217,10 +218,26 @@ describe("what a learner cannot do on the API", () => {
 
   it("fails loudly, without asking, when something calls for what is not there", async () => {
     boot({});
-    await expect(markAssignmentHandedIn("w", "s")).rejects.toBeInstanceOf(NotOnApiError);
     await expect(fetchStudentSchedule("s")).rejects.toBeInstanceOf(NotOnApiError);
     await expect(fetchStudentCourseResults("s")).rejects.toBeInstanceOf(NotOnApiError);
     expect(api.calls).toHaveLength(0);
+  });
+
+  it("marks one piece of work as handed in with one PUT, for the learner's own learner id, and passes a refusal on", async () => {
+    boot({ [`PUT ${P}/me/children/${L}/homework/w1/done`]: ok({ homework_id: "w1", learner_id: L, done: true, done_by: "you", marked_at: "2026-12-01T08:00:00Z" }) });
+    await markAssignmentHandedIn("w1", L);
+    const call = api.callsTo(`PUT ${P}/me/children/${L}/homework/w1/done`)[0]!;
+    expect(call.body).toEqual({ done: true });
+    expect(call.headers["idempotency-key"]).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);
+
+    boot({ [`PUT ${P}/me/children/${L}/homework/w2/done`]: refused(404, "not_found", "Homework not found") });
+    await expect(markAssignmentHandedIn("w2", L)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("shows a piece of work as done when the API says it is, and open when it is not", async () => {
+    boot({ [per("homework")]: ok({ homework: [homework("a", "2026-12-10", { done: true, done_by: "you" }), homework("b", "2026-12-20")] }) });
+    const work = await apiFetchOwnHomework(L);
+    expect(work.map((w) => [w.id, w.state])).toEqual([["a", "done"], ["b", "open"]]);
   });
 
   it("tells the server a notice was opened (the inbox does not say what was read)", async () => {

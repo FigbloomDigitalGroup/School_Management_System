@@ -43,7 +43,7 @@ The code is `packages/shared/src/api/schoolLookupApi.ts` (`apiLookupSchool`, `ap
 - **Timetable:** the class's newest **published** timetable as a Monday to Friday grid with the room and the teacher (`GET .../me/children/{l}/timetable`),
   the period now highlighted. A class with no published timetable shows the screen's empty state. A period is named by its subject (the API
   has no free-text period names, so there is no "Break" or "Games" unless the school makes them subjects).
-- **Work:** the class's homework due in the last three weeks or later, in two lists ("Coming up" and "Past due date"), with the instructions, teacher's name, hand-in method, and learner-safe needs/time from the parent guide.
+- **Work:** the class's homework due in the last three weeks or later, in two lists ("To do" and "Done"), with the instructions, teacher's name, hand-in method, and learner-safe needs/time from the parent guide. **Mark as handed in** marks it done (W2.1); there is no file to attach on the API build.
 - **Learning materials:** by subject, the title, the date and the teacher's note. The files are not opened (see below), and the page says so once.
 - **Results:** the exams the learner has published marks for, newest first with a switcher: each mark with the school's own grade, "40 / 50" for a paper
   not marked out of 100, the class mean (the server gives one only when 3 or more learners have a mark), the mean grade and points; CBE strand
@@ -76,7 +76,7 @@ read and every page says "No learner record". A learner with no class opens ever
 
 | Hidden | Why |
 |---|---|
-| "Mark as handed in", the Done tab, "overdue" and "late" (Work, Today) | the API has no learner submission or done-status endpoint. Work is listed by its due date ("Coming up", "Past due date") and the page says it does not know what was submitted |
+| "late" (Work, Today) | the API records no submission time against the due date, so work is "to do" or "done" only (W2.1 added "Mark as handed in" and the Done tab: `PUT .../homework/{id}/done`) |
 | Attach a file to hand in; the teacher's worksheets and videos on a piece of work | files wait on object storage (A5, FIG-1873) |
 | The teacher's name and the hand-in method on a piece of work | the family read has neither (finding `parent-5`) |
 | Open a learning material's file | files wait on A5: the title, subject, date and note are shown, with a note saying so |

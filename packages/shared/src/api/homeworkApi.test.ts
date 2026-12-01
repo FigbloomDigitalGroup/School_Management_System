@@ -42,8 +42,8 @@ const staffRow = (id: string, userId: string, full_name: string) => ({
 const assignRow = (class_id: string, subject_id: string, staff_member_id: string, active = true) => ({
   id: `${class_id}:${subject_id}:${staff_member_id}`, tenantId: T, class_id, subject_id, staff_member_id, active, ...stamp,
 });
-const hwRow = (id: string, class_id: string, subject_id: string, due_on: string, created_at: string, title: string, body = "Do exercises 1-5.") => ({
-  id, tenantId: T, class_id, subject_id, term_id: TERM, title, due_on, body, hand_in: "paper", parent_guide: null, teacher_name: "Wanjiku", archived_at: null, created_at,
+const hwRow = (id: string, class_id: string, subject_id: string, due_on: string, created_at: string, title: string, body = "Do exercises 1-5.", handed_in_count = 0) => ({
+  id, tenantId: T, class_id, subject_id, term_id: TERM, title, due_on, body, hand_in: "paper", parent_guide: null, teacher_name: "Wanjiku", archived_at: null, created_at, handed_in_count,
 });
 
 const page = (next: string | null = null) => ({ limit: 200, next_cursor: next });
@@ -85,8 +85,8 @@ describe("fetchMyHomework on API", () => {
       [`GET ${P}/homework-items`]: (req) => (
         req.query.get("cursor")
           ? list("homework", [
-              hwRow("h2", C1, S2, "2026-05-12", "2026-05-02T09:00:00Z", "Composition", "Write 2 pages."),
-              hwRow("h3", C1, S1, "2026-05-12", "2026-05-03T09:00:00Z", "Trigonometry", "Solve Q1-Q4."),
+              hwRow("h2", C1, S2, "2026-05-12", "2026-05-02T09:00:00Z", "Composition", "Write 2 pages.", 12),
+              hwRow("h3", C1, S1, "2026-05-12", "2026-05-03T09:00:00Z", "Trigonometry", "Solve Q1-Q4.", 3),
             ])
           : list("homework", [
               hwRow("h1", C1, S1, "2026-05-10", "2026-05-01T09:00:00Z", "Algebra sheet", "Questions 1-10."),
@@ -106,8 +106,8 @@ describe("fetchMyHomework on API", () => {
       guide: r.guide,
       handedIn: r.handedIn,
     }))).toEqual([
-      { id: "h3", title: "Trigonometry", className: "Form 2 East", subjectName: "Mathematics", dueOn: "2026-05-12", handIn: "paper", guide: null, handedIn: 0 },
-      { id: "h2", title: "Composition", className: "Form 2 East", subjectName: "English", dueOn: "2026-05-12", handIn: "paper", guide: null, handedIn: 0 },
+      { id: "h3", title: "Trigonometry", className: "Form 2 East", subjectName: "Mathematics", dueOn: "2026-05-12", handIn: "paper", guide: null, handedIn: 3 },
+      { id: "h2", title: "Composition", className: "Form 2 East", subjectName: "English", dueOn: "2026-05-12", handIn: "paper", guide: null, handedIn: 12 },
       { id: "h1", title: "Algebra sheet", className: "Form 2 East", subjectName: "Mathematics", dueOn: "2026-05-10", handIn: "paper", guide: null, handedIn: 0 },
     ]);
   });
@@ -245,7 +245,7 @@ describe("homeworkCapabilities, canManageHomework, and API guards", () => {
       deleteHomework: true,
       handInMethod: true,
       parentGuide: true,
-      submissions: false,
+      submissions: true,
       attachments: false,
       optionalInstructions: true,
     });

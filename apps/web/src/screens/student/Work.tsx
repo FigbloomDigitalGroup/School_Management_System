@@ -221,30 +221,35 @@ export function StudentWork() {
                     <Button block variant="accent" className="mt-5" disabled={marking[selected.id]} onClick={() => void handIn(selected)}>
                       {marking[selected.id] ? "Marking…" : "Mark as handed in"}
                     </Button>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => {
-                        void handleFileSelected(selected, e.target.files?.[0]);
-                        e.target.value = "";
-                      }}
-                    />
-                    <Button
-                      block
-                      variant="secondary"
-                      className="mt-2"
-                      disabled={uploading[selected.id]}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      {uploading[selected.id]
-                        ? "Uploading…"
-                        : attached[selected.id]
-                          ? `Attached · ${attached[selected.id]}`
-                          : "Attach a file"}
-                    </Button>
+                    {/* A file goes to storage the API build does not have yet (can.homeworkFiles), so only the plain button is offered there. */}
+                    {can.homeworkFiles && (
+                      <>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          className="hidden"
+                          onChange={(e) => {
+                            void handleFileSelected(selected, e.target.files?.[0]);
+                            e.target.value = "";
+                          }}
+                        />
+                        <Button
+                          block
+                          variant="secondary"
+                          className="mt-2"
+                          disabled={uploading[selected.id]}
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          {uploading[selected.id]
+                            ? "Uploading…"
+                            : attached[selected.id]
+                              ? `Attached · ${attached[selected.id]}`
+                              : "Attach a file"}
+                        </Button>
+                      </>
+                    )}
                     <p className="mt-2.5 text-center text-[11.5px] leading-relaxed text-ink-faint">
-                      This tells {selected.teacher} you have finished it. Attaching a file uploads it and marks it done too.
+                      This tells {selected.teacher} you have finished it.{can.homeworkFiles ? " Attaching a file uploads it and marks it done too." : ""}
                     </p>
                   </>
                 )}

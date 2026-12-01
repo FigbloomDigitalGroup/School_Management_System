@@ -516,7 +516,10 @@ export const FULL_GRADES_ACCESS: GradesAccess = { gradebook: true, gradebookReas
 export interface ParentCapabilities {
   /** Messages from the school: Home's "From the school" card and the Inbox (the notices read is not wired into the parent pages yet). */
   inbox: boolean;
-  /** Mark a child's homework done (the API records no homework hand-in or done state). */
+  /**
+   * Mark a child's homework done, see which work is done and by whom. On the API (W2.1, `PUT .../homework/{id}/done`) a parent may mark
+   * work only for a learner in a young class: the screen asks the server for that per child (`parentMarksDone`).
+   */
   homeworkDone: boolean;
   /** Worksheets and videos a teacher attached to homework (file storage, A5 / FIG-1873). */
   homeworkFiles: boolean;
@@ -566,7 +569,7 @@ const PARENT_ON_SUPABASE: ParentCapabilities = {
 };
 
 const PARENT_ON_API: ParentCapabilities = {
-  inbox: true, homeworkDone: false, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
+  inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
   progressOverTime: true, examPapers: false, examAbsences: false, reportCardPdf: false, familyReportCards: true, activityEvents: false,
   medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: false, schoolPaymentDetails: false,
   childLogins: false,
@@ -959,7 +962,7 @@ export interface HomeworkCapabilities {
   handInMethod: boolean;
   /** Structured "For parents" guide. */
   parentGuide: boolean;
-  /** Reading handed-in submission counts (API has no homework submission endpoint yet). */
+  /** Reading handed-in counts ("12 of 43 handed in"): `handed_in_count` on the homework items (W2.1). */
   submissions: boolean;
   /** Attaching files or links to homework (waits on API file storage, A5 / FIG-1873). */
   attachments: boolean;
@@ -982,7 +985,7 @@ const HOMEWORK_ON_API: HomeworkCapabilities = {
   deleteHomework: true,
   handInMethod: true,
   parentGuide: true,
-  submissions: false,
+  submissions: true,
   attachments: false,
   optionalInstructions: true,
 };
@@ -1110,7 +1113,7 @@ export function platformCapabilities(): PlatformCapabilities {
  * what it does not give is listed in docs/web-on-api/student-pages.md (findings student-web-N).
  */
 export interface StudentCapabilities {
-  /** "Mark as handed in", the Done tab, and overdue state (the API has no learner submission or done-status endpoint). */
+  /** "Mark as handed in", the Done tab and the done state (W2.1: `PUT .../homework/{id}/done`; no file is attached on the API build). */
   homeworkDone: boolean;
   /** The teacher's worksheets and videos on a piece of work, and attaching a file to hand in (file storage, A5 / FIG-1873). */
   homeworkFiles: boolean;
@@ -1147,7 +1150,7 @@ const STUDENT_ON_SUPABASE: StudentCapabilities = {
 };
 
 const STUDENT_ON_API: StudentCapabilities = {
-  homeworkDone: false, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
+  homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
   progressOverTime: true, examAbsences: false, reportCardPdf: false, familyReportCards: true,
   signatures: false, paymentProofSubmit: false, examScores: false, studyHelperChecks: false,
 };
