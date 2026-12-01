@@ -26,7 +26,8 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
   3 or more marks) and "40 / 50" for a paper not marked out of 100; CBE strand results; the **published report cards** as a summary;
   progress over time from all terms in the family results read (up to 500 marks and 500 CBE rows), ordered by publication date.
 - **Homework, learning materials, sports & activities, issued items:** what the API lists for the child (homework due in the last
-  three weeks or later; materials by subject; clubs with role and patrons; items out and returned).
+  three weeks or later, with whether each piece is done and by whom, and **Mark done** / **Undo** for a learner in a young class only;
+  materials by subject; clubs with role and patrons; items out and returned).
 - **Health:** sick-bay visits, the medicines the school runs and their doses, the health details on file, and the medicines waiting
   for a guardian's consent: **I agree**, **No, do not give it** and **Withdraw my OK** use the existing consent endpoint.
 - **Bus:** each child's route, own stop, bus plate, driver's first name, what the running trip says about them, and the bus's position
@@ -55,7 +56,7 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
 | Send a proof of payment | its file needs object storage, which is not set up (A5, FIG-1873); the proofs already on the invoice are listed |
 | "How to pay" (paybill, till, bank) | a parent cannot read the school profile (403), and nothing else carries the school's payment details (finding `parent-3`) |
 | Invoice and receipt signatures; documents to sign on Home | signatures wait on C12 (FIG-1880) |
-| Mark homework done; "overdue"; worksheets and videos | the API records no hand-in or done state, and files wait on A5. The page lists work "coming up" and "past its due date" |
+| Worksheets and videos on a piece of work | files wait on A5 (the done state and Mark done are on the API build since W2.1: a parent may mark work only for a learner in a young class, and "Undo" is offered for what the parent marked) |
 | Open a material's file | files wait on A5: the title, subject, date and the teacher's note are shown, with a note saying so |
 | Report card PDF | the family read gives the child's own summary, not the subject rows; the PDF is made per class |
 | Online exam papers and tests; missed or excused papers | not in the family read |
@@ -103,7 +104,7 @@ parent-3. **A parent cannot read how to pay.** `GET /school-profile` is a 403 fo
 parent-4. **There is no "current term" for a parent.** `FamilyTermRef` has `id` and `label` only, so "this term's invoice" is the newest
     invoice that is not voided, and a past term's balance can stand in until the new term is billed. `is_current` on the term (or a
     `current_term` in `/me/children`) would settle it.
-parent-5. **The family reads leave out** a homework done state and teacher name, how work is handed in, the school's attendance counting
+parent-5. **The family reads leave out** (the homework parts are resolved: the teacher's name and hand-in method in W1.1, the done state and who may mark in W2.1) the school's attendance counting
     mode, missed or excused papers, fixtures and awards for activities, and the route's stops. Each is a hidden control above.
 parent-6. **Paying reads the payment back through the child's fees.** A parent may start a prompt but not read `GET /finance/payments/{id}`
     (the office's read), so the web re-reads the whole fees list every 3 seconds for up to 90 seconds. A family read of one payment

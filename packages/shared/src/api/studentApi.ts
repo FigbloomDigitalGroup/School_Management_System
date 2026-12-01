@@ -20,8 +20,9 @@ import { UNNAMED_PERIOD, weekdayFromApi } from "./timetableApi";
  * server about any other learner, and a login with no live learner behind it is a 404 that the pages show as "No learner record".
  *
  * Differences from Supabase, handled here rather than in the screens (the family-read ones are the parent's, parentApi.ts):
- *  - The API records the teacher's hand-in method but has no learner submission or done-status endpoint, so a piece of work is never
- *    "done" or "late" here: the work is listed by its due date and the screens do not claim to know what was submitted.
+ *  - A piece of work is "done" when the API says so (the learner, or a parent of a young learner, marked it: `done` on the homework
+ *    read, `apiSetHomeworkDone` in parentApi.ts). There is no "late" state: the API records no submission time against the due date.
+ *    A mark holds no file yet (file upload is a later wave), so "Attach a file" is not offered.
  *  - The learner's family-scoped homework read includes the teacher's name, hand-in method, and learner-safe guide fields.
  *  - Notices carry the audience, not the author: a class notice is "Class teacher", every other one "School office".
  */
@@ -32,7 +33,7 @@ type FamilyTimetable = components["schemas"]["FamilyTimetable"];
 export function workItemFromFamily(h: FamilyHomework): WorkItem {
   const guide = normaliseGuide(h.parent_guide);
   return {
-    id: h.id, title: h.title, subject: h.subject.name, teacher: h.teacher_name ?? "", dueOn: h.due_on, state: "open",
+    id: h.id, title: h.title, subject: h.subject.name, teacher: h.teacher_name ?? "", dueOn: h.due_on, state: h.done ? "done" : "open",
     how: HAND_IN_LABEL[h.hand_in] ?? "Exercise book", body: h.body, needs: guide?.needs ?? [], minutes: guide?.minutes ?? null, hasFile: false,
   };
 }

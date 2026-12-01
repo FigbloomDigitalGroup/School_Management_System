@@ -6276,6 +6276,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/me/children/{learnerId}/homework/{homeworkId}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark one piece of homework done, or take that back, for the child or the learner's own learner
+         * @description The learner marks their own homework; a parent marks it only when the child's class is young (pre-primary, or primary year 3 or below), and a parent of an older learner is refused with 403. The homework must be a non-archived item of the learner's current-year class (404 otherwise). Repeating the state that already holds is 200 and changes nothing (no second audit event). The row is kept when it is undone; marking again reuses it. Files are not part of this operation. Uses the per-learner read permissions and the same gate as the reads.
+         */
+        put: operations["familyChildHomeworkDone"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/me/children/{learnerId}/materials": {
         parameters: {
             query?: never;
@@ -8281,6 +8301,8 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             archived_at: string | null;
+            /** @description Learners who have marked this homework done (a mark not undone) and are currently active in its class: an active membership of the class and a learner who is not archived. A count only. */
+            handed_in_count: number;
         };
         HomeworkParentGuideValue: components["schemas"]["HomeworkParentGuide"] | null;
         HomeworkParentGuide: {
@@ -11372,7 +11394,7 @@ export interface components {
                 level_code: string;
             }[];
         };
-        /** @description A parent's read includes all parent_guide fields; a learner's own read includes only needs and minutes. teacher_name is a name only. */
+        /** @description A parent's read includes all parent_guide fields; a learner's own read includes only needs and minutes. teacher_name is a name only. done and done_by say whether the learner has marked it done and who did, from the reader's side. */
         FamilyHomework: {
             /** Format: uuid */
             id: string;
@@ -11389,6 +11411,24 @@ export interface components {
             teacher_name: string | null;
             /** Format: date-time */
             created_at: string;
+            done: boolean;
+            done_by: components["schemas"]["HomeworkDoneBy"];
+        };
+        /**
+         * @description Who marked a piece of homework done, from the reader's side: you (the reader did), learner (the learner's own account did and the reader is not that learner), family (a parent did and the reader is not that person), school (staff did). Null when it is not done.
+         * @enum {string|null}
+         */
+        HomeworkDoneBy: "you" | "learner" | "family" | "school" | null;
+        /** @description One learner's mark on one piece of homework. done_by and marked_at are null when it is not done. */
+        FamilyHomeworkDone: {
+            /** Format: uuid */
+            homework_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            done: boolean;
+            done_by: components["schemas"]["HomeworkDoneBy"];
+            /** Format: date-time */
+            marked_at: string | null;
         };
         FamilyMaterial: {
             /** Format: uuid */
@@ -28342,6 +28382,8 @@ export interface operations {
                         /** Format: date */
                         from: string;
                         homework: components["schemas"]["FamilyHomework"][];
+                        /** @description True only when the reader is a parent and the child's class is young (pre-primary, or primary year 3 or below): a parent of an older learner may not mark homework done (PUT .../homework/{homeworkId}/done answers 403). Always false for a learner's own read. */
+                        parent_may_mark_done: boolean;
                     };
                 };
             };
@@ -28349,6 +28391,47 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    familyChildHomeworkDone: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                /** @description One of the caller's own children (GET /me/children), or for a learner signed in with a student account their own learner (GET /me/learner); any other id answers 404 */
+                learnerId: string;
+                homeworkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    done: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The learner's mark on this homework after the call (a replay with the same Idempotency-Key answers the current state) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyHomeworkDone"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["IdempotencyKeyReused"];
         };
     };
     familyChildMaterials: {
