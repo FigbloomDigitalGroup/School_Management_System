@@ -43,7 +43,9 @@ caller always learns `403` and never a `400`.
 
 - **Visits**: exactly the board's and the single visit's record (one column list, `COLS`), discharged ones included, newest `time_in`
   first. A learner of another school (or an unknown id) gives an empty list, not an error. There is no name or class in it: the board
-  has none either, and names need the People area.
+  has none either, and names need the People area. **Since W2.3 every visit also carries `medications`** (the medicines given at it,
+  oldest first; empty when none), loaded with one extra statement for the page (`SICK-BAY-VISIT.md`). The sort and the cursor are
+  unchanged, so a cursor issued before that change still works.
 - **Authorizations**: exactly the record `POST .../authorizations`, `.../consent` and `.../review` answer. No learner name. In this
   API's flow a request **waits for the family** while `status = pending_consent` and `guardian_consent_status = pending`, and
   **waits for the office's review** while `status = pending_consent` and `guardian_consent_status = granted` (the family said yes;
@@ -94,8 +96,9 @@ decision above.**
 
 ## Not built, and why
 
-- Stopping a schedule, a family-initiated request, a prescriber or prescription photo, medicine given at a visit, marking the
-  register from a visit, changing `time_in`: not reads, and the first two change the flow (not decided).
+- Stopping a schedule, a family-initiated request, a prescriber or prescription photo: not reads, and the first two change the flow (not
+  decided). Medicine given at a visit, marking the register from a visit and changing `time_in` were not reads either; they are slice
+  W2.3, built in `SICK-BAY-VISIT.md`.
 - Names, classes or health details in any list: the single reads have none; names need the People area.
 - Server-side "due now" or "overdue" slots and report aggregates: the web computes them from the lists (the slot rules are in
   `packages/shared/src/medical.ts`). A year of visits is at most a few thousand rows.

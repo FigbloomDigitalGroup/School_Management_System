@@ -146,7 +146,8 @@ describe("post-audit: selected mutation checks (the guarding tests fail when the
   });
 
   it("M6 (N-4): removing the stale-reason guard and the consumption lets a discharged visit be edited with no new reason", async () => {
-    const original = fn("066_sick_bay_finality_gate_visit_notices.sql", "sick_bay_visits_guard");
+    // The latest definition (137, W2.3 added the time_in correction): restoring the 066 text afterwards would leave the wrong guard behind.
+    const original = fn("137_sick_bay_visit.sql", "sick_bay_visits_guard");
     let mutated = mutate(original, "IF OLD.correction_reason IS NOT NULL AND NEW.correction_reason IS NOT DISTINCT FROM OLD.correction_reason THEN", "IF false THEN");
     mutated = mutate(mutated, "NEW.correction_reason := NULL;", "NULL;");
     const learner = (await h.owner<{ id: string }>(`INSERT INTO learners (tenant_id, admission_no, full_name, gender) VALUES ($1, $2, 'Mut', 'male') RETURNING id`, [h.A(), "MUT" + Date.now()]))[0]!.id;

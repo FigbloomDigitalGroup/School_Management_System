@@ -95,8 +95,9 @@ no mode GUC and no application-settable bypass.
 | `device_tokens` | user-scoped (`user_id = app_current_user_id()`) | own-row | 050 | `stage12.visitsPrefs` |
 | `gate_visits` | tenant (operational status/timestamp column-scoped `UPDATE`) | same | 051, 063 | `stage12.visitsPrefs`, `stage12.adversarial` |
 | `medical_settings` | tenant | same | 052 | `stage12.sickBay` |
-| `sick_bay_visits` | tenant (a discharged visit needs a fresh `correction_reason` in every correcting statement; the guard consumes it into the corrections history and clears the column) | same | 052, 063, 066 | `stage12.sickBay`, `postAudit.boundaries` |
-| `sick_bay_visit_corrections` | tenant `SELECT` only for the app; append-only (written by the definer guard with `corrected_by = app_current_user_id()`) | tenant | 066 | `postAudit.boundaries` |
+| `sick_bay_visits` | tenant (a discharged visit needs a fresh `correction_reason` in every correcting statement; the guard consumes it into the corrections history and clears the column; since 137 a change of `time_in`, whether the visit is open or discharged, needs one too, and `UPDATE (time_in)` is the one column grant added) | same | 052, 063, 066, 137 | `stage12.sickBay`, `postAudit.boundaries`, `sickBay.visit` |
+| `sick_bay_visit_corrections` | tenant `SELECT` only for the app; append-only (written by the definer guard with `corrected_by = app_current_user_id()`; 137 adds the nullable `previous_time_in` and `new_time_in` it records when `time_in` was corrected) | tenant | 066, 137 | `postAudit.boundaries`, `sickBay.visit` |
+| `visit_medications` | tenant (`SELECT, INSERT` only: a medicine given is a record of care and is never edited or removed; the visit is a composite foreign key with `ON DELETE CASCADE`, the stock line a composite foreign key with `NO ACTION`, the stock movement a plain foreign key) | same | 137 | `sickBay.visit` |
 | `medical_notices` | tenant + `AS RESTRICTIVE`: guardian `SELECT`/`UPDATE (read_at)` only their own (`guardian_user_id = app_current_user_id()`); `INSERT` only by a staff member of the tenant for a parent member of the tenant | tenant + restrictive guardian/staff policies | 052, 063, 066 | `stage12.sickBay`, `postAudit.boundaries` |
 | `conversations` | tenant + user-scoped (`AS RESTRICTIVE` `user_a_id = app_current_user_id() OR user_b_id = app_current_user_id()`) | tenant + restrictive participant policy | 053, 063 | `stage12.chat`, `stage12.adversarial` |
 | `conversation_members` | tenant + user-scoped (`AS RESTRICTIVE` participant check via `conversations`) | tenant + restrictive participant policy | 053, 063 | `stage12.chat`, `stage12.adversarial` |
@@ -186,6 +187,13 @@ Homework hand-in (W2.1, migration 135, `HOMEWORK-HAND-IN.md`) adds one table, `h
 policies, `SELECT, INSERT` and a column-level `UPDATE` grant (no `DELETE`: marking undone keeps the row), and no trigger, no definer
 function and no policy that calls `has_perm`. Who may mark (a learner for their own learner, a parent for a young learner) is application
 code, behind the same family and learner gate as the per-learner reads; the policies only keep a row inside one school.
+
+The sick bay visit (W2.3, migration 137, `SICK-BAY-VISIT.md`) adds one table, `visit_medications`, with the standard tenant and owner
+policies and `SELECT, INSERT` only (no `UPDATE`, no `DELETE`, not even a column grant), and no trigger, no definer function and no
+policy that calls `has_perm`. It replaces the existing definer guard `sick_bay_visits_guard()` (no new function), adds the nullable
+`previous_time_in` / `new_time_in` columns to `sick_bay_visit_corrections` (still `SELECT` only for the app), and grants the one column
+`UPDATE (time_in)` on `sick_bay_visits`. Who may give a medicine, mark the register from a visit or read the stock picker is application
+code (`resource.medical.write` / `.read`); the policies only keep a row inside one school.
 
 My HR (`MY-HR.md`, migration 108) adds the one table above and no function or definer. `/me/hr/*` read it under the tenant policy; every call to Figbloom HR happens after that transaction has committed.
 

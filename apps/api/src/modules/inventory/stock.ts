@@ -245,8 +245,8 @@ const numOrNull = (v: string | null): number | null => (v === null ? null : Numb
  * Every live stock line of the school as of a day, the same maths as Supabase's inventory_stock_levels: what is on hand and
  * what it is worth, the average daily use over the 28 days to then, how many days that lasts, whether it is at or below its
  * reorder level, and when the next delivery usually comes (the last one plus the median gap between delivery days in the
- * 120 days before). Use is read from the movements only: the API's sick bay does not take medicine from stock (see the
- * design note). `asOf` defaults to the school's today. The maths is the database function inventory_stock_levels
+ * 120 days before). Use is read from the movements only: sick-bay medicine given from a stock line is itself a `used` movement
+ * (docs/SICK-BAY-VISIT.md), so it is counted once. `asOf` defaults to the school's today. The maths is the database function inventory_stock_levels
  * (migration 116), which the consumption flags use too, so the page and the flags can never disagree.
  */
 export async function stockLevels(tx: Tx, input: { tenantId: string; asOf?: string }): Promise<{ as_of: string; levels: StockLevel[] }> {

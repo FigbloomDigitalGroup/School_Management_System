@@ -1,5 +1,6 @@
 import { validationError } from "../../http/errors.js";
 import { isRealCalendarDate, uuidString } from "../../http/schemas.js";
+import { parsePage, type PageInput } from "../academics/pagination.js";
 
 /**
  * Query parameters of the four sick-bay and medication lists (docs/SICK-BAY-LISTS.md). The route layer calls these AFTER the
@@ -141,6 +142,17 @@ export function parseAdministrationListQuery(query: unknown): AdministrationList
   assertKnownQuery(query, ["from", "to", "learnerId"]);
   const q = asRecord(query);
   return { ...parseDayRange(q), learnerId: optionalLearnerId(q) };
+}
+
+/** The medical stock picker pages 200 at a time unless asked for fewer: a school has a few dozen medical lines, and a picker wants them all in one go. */
+export const MEDICAL_STOCK_DEFAULT_LIMIT = 200;
+
+/** `limit` and `cursor` only (strict, like the lists above); a missing limit is 200, not the usual 50. */
+export function parseMedicalStockQuery(query: unknown): PageInput {
+  assertKnownQuery(query, []);
+  const page = parsePage(query);
+  const limit = asRecord(query).limit;
+  return limit === undefined || limit === null || limit === "" ? { ...page, limit: MEDICAL_STOCK_DEFAULT_LIMIT } : page;
 }
 
 /**

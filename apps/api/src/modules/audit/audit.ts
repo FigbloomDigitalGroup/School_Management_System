@@ -178,6 +178,10 @@ export type SecurityEventType =
   // range and status of a visit list, and how many rows came back; never a name, a complaint or a medicine.
   | "health.sick_bay.visit_list_viewed"
   | "health.medication.list_viewed"
+  // The sick bay visit (docs/SICK-BAY-VISIT.md, W2.3). A medicine given: ids, whether stock was used and how many units, never the
+  // drug, the dose or a name. The register marked from a visit: the visit, the mark, the registers written and the day.
+  | "health.sick_bay.medication_given"
+  | "health.sick_bay.attendance_marked"
   | "communications.chat.started"
   // Behaviour log (docs/BEHAVIOUR.md). Detail: ids, counts and the kind or mode, never a note or a name.
   | "academics.behaviour.settings_updated"

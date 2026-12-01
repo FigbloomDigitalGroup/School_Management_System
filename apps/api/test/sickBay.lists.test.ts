@@ -485,6 +485,7 @@ describe("sick bay visit list and school-wide medication lists", () => {
         const single = await get("admin", `/health/sick-bay/visits/${v.id}`);
         expect(single.statusCode).toBe(200);
         expect(v).toEqual(single.json().visit);
+        expect(Array.isArray(v.medications), "W2.3: every visit carries its medications").toBe(true);
         expect(Object.keys(v)).not.toContain("full_name");
         expect(Object.keys(v)).not.toContain("learner_name");
       }

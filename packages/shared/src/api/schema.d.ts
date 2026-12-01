@@ -4160,7 +4160,10 @@ export interface paths {
          */
         get: operations["sickBayVisitList"];
         put?: never;
-        /** Log a sick-bay visit */
+        /**
+         * Log a sick-bay visit
+         * @description Logs a learner into the sick bay. `time_in` is optional: the time the learner came in, if it is not now (an ISO-8601 time with an offset, no later than 5 minutes ahead and no earlier than 366 days back, else `400`). Like every visit this route returns, the new visit carries `medications` (empty). Audited `health.sick_bay.visit_created` (`timeInSupplied` says whether a time was sent). See apps/api/docs/SICK-BAY-VISIT.md.
+         */
         post: operations["sickBayVisitCreate"];
         delete?: never;
         options?: never;
@@ -4199,8 +4202,71 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update a sick-bay visit */
+        /**
+         * Update a sick-bay visit
+         * @description A discharged visit is final: any change needs a `correction_reason` of 3 characters or more in the same request (else `409`), is recorded in the visit's correction history, and a visit cannot be reopened. `time_in` (an ISO-8601 time with an offset, no later than 5 minutes ahead, no earlier than 366 days back, and not after `time_out`) may be corrected, open or discharged, but a CHANGE of it always needs `correction_reason` in the same request (else `400` on an open visit; the `409` above comes first on a discharged one). A `time_in` equal to the current one, to the millisecond, is no change: no reason is needed and it is not in `changedFields`. The history keeps the reason, the time it was and the time it is. The audit event lists `time_in` in `changedFields`. The visit carries its `medications`. See apps/api/docs/SICK-BAY-VISIT.md.
+         */
         patch: operations["sickBayVisitPatch"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}/medications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a medicine given at an open sick-bay visit
+         * @description Adds one medicine (drug, dose, when) to an OPEN visit; a discharged visit is final and answers `409`. A medicine given is never edited or removed. `given_at` defaults to now and may be at most 5 minutes ahead and not before the visit's `time_in` (else `400`). With `inventory_item_id` and `stock_quantity` (both or neither) the units come off that Medical stock line in the same transaction, through a real `used` inventory movement (purpose `Sick bay`; no learner, drug or dose in it): the item must be a Medical stock line of this school (`400` otherwise), not written off (`409`), and have that many left (`409`); any refusal leaves no medicine row and no movement. An unknown visit or item, or another school's, is `404`. Needs `resource.medical.write`. A retry with the same `Idempotency-Key` answers the original medicine and does not take stock a second time. Audited `health.sick_bay.medication_given` (ids, whether stock was used, the units; never the drug or dose). See apps/api/docs/SICK-BAY-VISIT.md.
+         */
+        post: operations["sickBayVisitMedicationCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}/attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark the register from a sick-bay visit
+         * @description Marks the learner excused or absent for the school day of the visit (the day of `time_out`, else of `time_in`, in the school's time zone) in the attendance register, with the note `Sick bay: sent home`, `Sick bay: referred to hospital` or `Sick bay: admitted`, and stamps the visit's `attendance_mark` and `attendance_marked_at`. Only a visit whose outcome is `home`, `hospital` or `admitted` can be marked (`409` otherwise), the learner must be in a class and a term must cover the day (`409` otherwise). The morning register is written when the moment is before 12:00 school time or the school takes no afternoon register; the afternoon register is written whenever the school takes one (so a morning mark is carried into it). Marking again replaces the mark. Needs `resource.medical.write` only: the nurse needs no attendance area for this one learner-day. On a discharged visit the stamp leaves one line in the visit's correction history (`Marked in the register from the sick bay`). A retry with the same `Idempotency-Key` answers the current state. Audited `health.sick_bay.attendance_marked` (and the usual `attendance.register.upserted`). See apps/api/docs/SICK-BAY-VISIT.md.
+         */
+        post: operations["sickBayVisitAttendanceMark"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/health/medical-stock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The school's Medical stock lines, for the nurse's picker
+         * @description The school's live stock lines in the Medical category (tracking `stock`, not written off) with what is left, by name then id. The Medical area does not hold the inventory permissions, so this is its own door onto the register; it shows nothing a picker does not need (no price, location or notes). `limit` is 1 to 200 and defaults to 200; the cursor is bound to the school. A parameter that is not listed is `400` (checked after the permission). Not audited: no health data and no person is in it. Needs `resource.medical.read`. See apps/api/docs/SICK-BAY-VISIT.md.
+         */
+        get: operations["sickBayMedicalStock"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/tenants/{tenantId}/chat/conversations": {
@@ -10009,11 +10075,18 @@ export interface components {
             correction_reason?: string | null;
             /** Format: date-time */
             updated_at: string;
+            /** @description The medicines given at this visit, oldest first (by `given_at`, then id). Empty when none. Every route that returns a visit carries it. */
+            medications: components["schemas"]["SickBayVisitMedication"][];
         };
         SickBayVisitCreateRequest: {
             /** Format: uuid */
             learner_id: string;
             complaint: string;
+            /**
+             * Format: date-time
+             * @description When the learner came in, if not now (an ISO-8601 time with an offset; at most 5 minutes ahead, at most 366 days back). Default now.
+             */
+            time_in?: string;
             temperature_c?: number | null;
             pulse_bpm?: number | null;
             observations?: string | null;
@@ -10035,6 +10108,67 @@ export interface components {
             /** Format: date-time */
             time_out?: string | null;
             follow_up?: string | null;
+            /**
+             * Format: date-time
+             * @description Corrects when the learner came in (an ISO-8601 time with an offset; at most 5 minutes ahead, at most 366 days back, not after `time_out`). A CHANGE needs `correction_reason` in the same request; the same time as now is no change.
+             */
+            time_in?: string;
+        };
+        SickBayMedicationCreateRequest: {
+            drug: string;
+            dose: string;
+            /**
+             * Format: date-time
+             * @description When it was given (an ISO-8601 time with an offset). Default now; at most 5 minutes ahead and not before the visit's `time_in`.
+             */
+            given_at?: string;
+            /**
+             * Format: uuid
+             * @description The Medical stock line it came out of. Send it with `stock_quantity`, or send neither.
+             */
+            inventory_item_id?: string;
+            /** @description How many units come off the stock line (a `used` movement for the school's day of `given_at`). Send it with `inventory_item_id`, or send neither. */
+            stock_quantity?: number;
+        };
+        /** @description One medicine given at a visit. Never edited or removed. The stock movement it caused, and any name, are not shown. */
+        SickBayVisitMedication: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            visit_id: string;
+            drug: string;
+            dose: string;
+            /** Format: date-time */
+            given_at: string;
+            /** Format: uuid */
+            given_by: string | null;
+            /** Format: uuid */
+            inventory_item_id: string | null;
+            stock_quantity: number | null;
+        };
+        SickBayAttendanceRequest: {
+            /** @enum {string} */
+            mark: "excused" | "absent";
+        };
+        SickBayAttendanceResult: {
+            visit: components["schemas"]["SickBayVisit"];
+            /** @description What was written to the register: the school day, the register(s) (morning, afternoon or both) and the mark. */
+            register: {
+                /** Format: date */
+                taken_on: string;
+                sessions: ("morning" | "afternoon")[];
+                /** @enum {string} */
+                mark: "excused" | "absent";
+            };
+        };
+        /** @description One live Medical stock line, for the picker. */
+        MedicalStockItem: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description What is left. */
+            quantity: number;
+            unit: string | null;
         };
         /** @description A request to give one learner a medicine at school (what `POST .../health/medications/authorizations`, `.../consent` and `.../review` answer). The learner is an id only. */
         MedicationAuthorization: {
@@ -21553,6 +21687,120 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    sickBayVisitMedicationCreate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                visitId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SickBayMedicationCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The medicine as recorded (a replay with the same Idempotency-Key answers the same medicine) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        medication: components["schemas"]["SickBayVisitMedication"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    sickBayVisitAttendanceMark: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                visitId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SickBayAttendanceRequest"];
+            };
+        };
+        responses: {
+            /** @description The visit as stamped, and the register entry that was written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SickBayAttendanceResult"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    sickBayMedicalStock: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 200. Default 200 (a school has a few dozen Medical lines; a picker wants them in one go). */
+                limit?: number;
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Medical stock lines */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["MedicalStockItem"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     chatListConversations: {

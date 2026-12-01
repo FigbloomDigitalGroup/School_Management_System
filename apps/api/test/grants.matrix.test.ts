@@ -116,6 +116,8 @@ const EXPECTED: Record<string, string[]> = {
   medical_settings: ["INSERT", "SELECT"],
   sick_bay_visit_corrections: ["SELECT"], // 066: append-only history, written only by the guard trigger
   sick_bay_visits: ["INSERT", "SELECT"],
+  // Migration 137 (W2.3): a medicine given at a visit is a record of care: added, never edited or removed (no column UPDATE either).
+  visit_medications: ["INSERT", "SELECT"],
   medical_notices: ["INSERT", "SELECT"],
   conversations: ["INSERT", "SELECT"],
   conversation_members: ["INSERT", "SELECT"],
@@ -200,6 +202,7 @@ const EXPECTED_COMMUNICATIONS_UPDATE_COLUMNS: Record<string, string[]> = {
     "referred_to",
     "row_version",
     "temperature_c",
+    "time_in", // 137 (W2.3): a correction of when the learner came in; the guard demands a reason and records it
     "time_out",
     "treatment",
     "updated_at",
@@ -464,7 +467,7 @@ describe("migration 009 grants and policies", () => {
       medical_notices: ["id", "tenant_id", "visit_id", "guardian_user_id", "learner_id", "outcome", "summary"],
       notification_preferences: ["user_id"],
       gate_visits: ["id", "tenant_id", "recorded_by", "arrived_at"],
-      sick_bay_visits: ["id", "tenant_id", "learner_id", "logged_by", "time_in"],
+      sick_bay_visits: ["id", "tenant_id", "learner_id", "logged_by"],
     };
     for (const [table, columns] of Object.entries(EXPECTED_COMMUNICATIONS_UPDATE_COLUMNS)) {
       for (const column of forbiddenByTable[table] ?? ["id", "tenant_id"]) {

@@ -462,7 +462,7 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "sick_bay_visits_guard()": {
     secdef: true,
     grantees: [],
-    why: "trigger (066/N-4): visit identity immutable; a discharged visit needs a fresh correction_reason in every statement, recorded in the append-only corrections table by this definer",
+    why: "trigger (066/N-4, 137/W2.3): visit identity immutable (the learner, the school and who logged it; time_in may be corrected, with a reason); a discharged visit, or a change of time_in, needs a fresh correction_reason in every statement, recorded (with the time it was and the time it is) in the append-only corrections table by this definer",
   },
   // Migration 053 (chat text).
   "may_talk(uuid,uuid,uuid)": {

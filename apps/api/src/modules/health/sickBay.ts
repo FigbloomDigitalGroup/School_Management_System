@@ -4,6 +4,12 @@ import type { PageInfo } from "../../http/pagination.js";
 import { pageQuery, type PageInput } from "../academics/pagination.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { inSchoolDays, type VisitListStatus } from "./listQuery.js";
+import {
+  assertNotInTheFuture,
+  assertNotTooOld,
+  withMedications,
+  type VisitMedication,
+} from "./visitMedications.js";
 
 export type VisitOutcome = "class" | "rest" | "home" | "hospital" | "admitted";
 
@@ -13,7 +19,8 @@ export interface MedicalSettings {
   guardian_notices_available: boolean;
 }
 
-export interface SickBayVisit {
+/** One row of `sick_bay_visits`, as the board, the lists and the single read select it (`COLS`). */
+export interface SickBayVisitRow {
   id: string;
   tenant_id: string;
   learner_id: string;
@@ -34,6 +41,11 @@ export interface SickBayVisit {
   row_version: number;
   correction_reason: string | null;
   updated_at: string;
+}
+
+/** The visit as the API returns it from EVERY route: the row and the medicines given at it, oldest first (W2.3). */
+export interface SickBayVisit extends SickBayVisitRow {
+  medications: VisitMedication[];
 }
 
 const COLS = `id, tenant_id, learner_id, time_in, complaint, temperature_c, pulse_bpm, observations,
@@ -82,6 +94,8 @@ export async function createSickBayVisit(
     actorUserId: string;
     learner_id: string;
     complaint: string;
+    /** When the learner came in, if not now (an ISO-8601 time with an offset): at most 5 minutes ahead and 366 days back. */
+    time_in?: string;
     temperature_c?: number | null;
     pulse_bpm?: number | null;
     observations?: string | null;
@@ -95,10 +109,14 @@ export async function createSickBayVisit(
     input.learner_id,
   ]);
   if (!learner.rows[0]) throw validationError("learner_id must be an active learner in this school");
-  const res = await tx.query<SickBayVisit>(
+  if (input.time_in !== undefined) {
+    await assertNotInTheFuture(tx, input.time_in, "time_in");
+    await assertNotTooOld(tx, input.time_in, "time_in");
+  }
+  const res = await tx.query<SickBayVisitRow>(
     `INSERT INTO sick_bay_visits (
-       tenant_id, learner_id, complaint, temperature_c, pulse_bpm, observations, assessment, treatment, logged_by
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       tenant_id, learner_id, complaint, temperature_c, pulse_bpm, observations, assessment, treatment, logged_by, time_in
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, COALESCE($10::timestamptz, now()))
      RETURNING ${COLS}`,
     [
       input.tenantId,
@@ -110,6 +128,7 @@ export async function createSickBayVisit(
       input.assessment ?? null,
       input.treatment ?? null,
       input.actorUserId,
+      input.time_in ?? null,
     ],
   );
   const row = res.rows[0]!;
@@ -117,17 +136,18 @@ export async function createSickBayVisit(
     eventType: "health.sick_bay.visit_created",
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
-    detail: { visitId: row.id, learnerId: row.learner_id, rowVersion: row.row_version },
+    detail: { visitId: row.id, learnerId: row.learner_id, rowVersion: row.row_version, timeInSupplied: input.time_in !== undefined },
   });
-  return row;
+  // A new visit has no medicines yet.
+  return { ...row, medications: [] };
 }
 
 export async function getSickBayVisit(tx: Tx, tenantId: string, visitId: string): Promise<SickBayVisit | null> {
-  const res = await tx.query<SickBayVisit>(`SELECT ${COLS} FROM sick_bay_visits WHERE tenant_id = $1 AND id = $2`, [
+  const res = await tx.query<SickBayVisitRow>(`SELECT ${COLS} FROM sick_bay_visits WHERE tenant_id = $1 AND id = $2`, [
     tenantId,
     visitId,
   ]);
-  return res.rows[0] ?? null;
+  return (await withMedications(tx, tenantId, res.rows))[0] ?? null;
 }
 
 export async function listSickBayBoard(
@@ -138,14 +158,14 @@ export async function listSickBayBoard(
 ): Promise<{ visits: SickBayVisit[]; page: PageInfo }> {
   const page: PageInput = { limit, rawCursor };
   const inner = `SELECT ${COLS} FROM sick_bay_visits WHERE tenant_id = $1 AND time_out IS NULL`;
-  const res = await pageQuery<SickBayVisit>(
+  const res = await pageQuery<SickBayVisitRow>(
     tx,
     inner,
     [tenantId],
     { name: "sick_bay_board_time_in_asc", expr: "q.time_in", type: "timestamptz", dir: "asc" },
     page,
   );
-  const visits = res.rows.map(({ page_key: _pk, ...rest }) => rest);
+  const visits = await withMedications(tx, tenantId, res.rows.map(({ page_key: _pk, ...rest }) => rest));
   return { visits, page: res.page };
 }
 
@@ -163,14 +183,14 @@ export async function listSickBayVisits(
   const inner = `SELECT ${COLS} FROM sick_bay_visits
     WHERE tenant_id = $1 AND ${inSchoolDays("time_in", 2, 3)}
       AND ($4::uuid IS NULL OR learner_id = $4::uuid)${statusFilter}`;
-  const res = await pageQuery<SickBayVisit>(
+  const res = await pageQuery<SickBayVisitRow>(
     tx,
     inner,
     [input.tenantId, input.from, input.to, input.learnerId ?? null],
     { name: "sick_bay_visits_time_in_desc", expr: "q.time_in", type: "timestamptz", dir: "desc" },
     input.page,
   );
-  const visits = res.rows.map(({ page_key: _pk, ...rest }) => rest);
+  const visits = await withMedications(tx, input.tenantId, res.rows.map(({ page_key: _pk, ...rest }) => rest));
   return { visits, page: res.page };
 }
 
@@ -184,6 +204,8 @@ export async function updateSickBayVisit(
     row_version?: number;
     correction_reason?: string | null;
     complaint?: string;
+    /** A correction of when the learner came in: needs `correction_reason` in the same request (W2.3). */
+    time_in?: string;
     temperature_c?: number | null;
     pulse_bpm?: number | null;
     observations?: string | null;
@@ -195,7 +217,7 @@ export async function updateSickBayVisit(
     follow_up?: string | null;
   },
 ): Promise<SickBayVisit> {
-  const locked = await tx.query<SickBayVisit>(
+  const locked = await tx.query<SickBayVisitRow>(
     `SELECT ${COLS} FROM sick_bay_visits WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
     [input.tenantId, input.visitId],
   );
@@ -213,6 +235,30 @@ export async function updateSickBayVisit(
     }
     if (!input.correction_reason || input.correction_reason.trim().length < 3) {
       throw conflict("A discharged sick bay visit is final; correction_reason is required to amend");
+    }
+  }
+
+  // W2.3: changing when the learner came in needs a reason in the same request, discharged or not (a discharged visit has met that
+  // rule above, so its 409 comes first). A time equal to the current one, to the millisecond the API shows, is no change at all:
+  // a form that sends the whole visit back must not be asked for a reason.
+  let timeInChange: string | null = null;
+  if (input.time_in !== undefined) {
+    const same = await tx.query<{ same: boolean }>(
+      `SELECT ($3::timestamptz = time_in OR $3::timestamptz = date_trunc('milliseconds', time_in)) AS same
+         FROM sick_bay_visits WHERE tenant_id = $1 AND id = $2`,
+      [input.tenantId, input.visitId, input.time_in],
+    );
+    if (!same.rows[0]!.same) {
+      await assertNotInTheFuture(tx, input.time_in, "time_in");
+      await assertNotTooOld(tx, input.time_in, "time_in");
+      if (!input.correction_reason || input.correction_reason.trim().length < 3) {
+        throw validationError("correction_reason (3 characters or more) is required to change time_in");
+      }
+      const leaves = input.time_out !== undefined ? input.time_out : current.time_out;
+      if (leaves !== null && new Date(input.time_in).getTime() > new Date(leaves).getTime()) {
+        throw validationError("time_in cannot be after time_out");
+      }
+      timeInChange = input.time_in;
     }
   }
 
@@ -247,9 +293,11 @@ export async function updateSickBayVisit(
   if (input.referred_to !== undefined && nextReferredTo !== current.referred_to) changedFields.push("referred_to");
   if (input.time_out !== undefined && nextTimeOut !== current.time_out) changedFields.push("time_out");
   if (input.follow_up !== undefined && nextFollowUp !== current.follow_up) changedFields.push("follow_up");
+  if (timeInChange !== null) changedFields.push("time_in");
 
-  const res = await tx.query<SickBayVisit>(
+  const res = await tx.query<SickBayVisitRow>(
     `UPDATE sick_bay_visits SET
+       time_in = COALESCE($15::timestamptz, time_in),
        complaint = $3,
        temperature_c = $4,
        pulse_bpm = $5,
@@ -278,6 +326,7 @@ export async function updateSickBayVisit(
       nextFollowUp,
       nextCorrectionReason,
       current.row_version,
+      timeInChange,
     ],
   );
   const row = res.rows[0];
@@ -300,6 +349,6 @@ export async function updateSickBayVisit(
       correctionReason: row.correction_reason,
     },
   });
-  return row;
+  return (await withMedications(tx, input.tenantId, [row]))[0]!;
 }
 
