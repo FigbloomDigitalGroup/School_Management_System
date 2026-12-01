@@ -6,17 +6,17 @@ import { familyChatDirectory, staffDirectory, type Directory, type DirectoryPers
 import { API_PAGE_LIMIT } from "./paging";
 import { activeTenantId } from "./peopleApi";
 import { POLL_MS, pollNewItems, startPolling } from "./poll";
-import { settlePool } from "./pool";
 import type { components } from "./schema";
 
 /**
  * Chat on apps/api: the API side of chat.ts.
  *
  * What the API gives (apps/api/src/modules/communications/chat.ts), and what is done about the rest:
- *  - A conversation is two people. The list answers `peer_user_id` and `last_message_at`, no name, no last message, no unread
- *    count. The name comes from the staff directory when the person may read it (a school admin, the People area), else the
- *    chat is shown as "Someone at the school". The preview is the newest message of each of the 30 latest chats (one small
- *    request each). The unread count is not known, so it is 0 and the screens do not show one (chatCapabilities).
+ *  - A conversation is two people. The list answers `peer_user_id`, `last_message_at`, the newest message (`last_message`) and
+ *    the caller's `unread_count` (W1.10e), but no name. The name comes from the staff directory when the person may read it (a
+ *    school admin, the People area), else the chat is shown as "Someone at the school". The preview and the per-chat count come
+ *    straight from the list (no request per chat); the sidebar badge is the sum of the counts over every page
+ *    (apiFetchChatUnreadCount). Opening a chat marks it read (`POST .../read`), which sets its count to 0.
  *  - There is no list of people to start a chat with. Staff with an account are offered when the staff list is readable;
  *    otherwise the picker says it is not on the new system yet. Who may talk to whom is `may_talk` on the server: staff with
  *    staff, a parent with the school office; a refused pair is a 403 on the first message.
@@ -34,8 +34,6 @@ export const UNKNOWN_PERSON = "Someone at the school";
 export const THREAD_MESSAGES = 1_000;
 /** A poll of an open thread asks for this many newest messages. */
 export const POLL_MESSAGES = 50;
-/** Chats whose last message is looked up for the list's preview. */
-export const PREVIEW_CHATS = 30;
 
 export function messageFromApi(m: ApiMessage): ChatMessage {
   return {
@@ -51,7 +49,7 @@ export function messageFromApi(m: ApiMessage): ChatMessage {
   };
 }
 
-function conversationFrom(c: ApiConversation, person: DirectoryPerson | undefined, last: ApiMessage | undefined): ConversationSummary {
+function conversationFrom(c: ApiConversation, person: DirectoryPerson | undefined): ConversationSummary {
   return {
     id: c.id,
     otherId: c.peer_user_id ?? "",
@@ -59,9 +57,9 @@ function conversationFrom(c: ApiConversation, person: DirectoryPerson | undefine
     otherRole: person?.role ?? "staff",
     otherAvatarUrl: null,
     lastMessageAt: c.last_message_at ?? null,
-    lastBody: last?.body ?? null,
-    lastSenderId: last?.sender_id ?? null,
-    unread: 0,
+    lastBody: c.last_message?.body ?? null,
+    lastSenderId: c.last_message?.sender_id ?? null,
+    unread: c.unread_count ?? 0,
     canReply: true,
     nameKnown: person !== undefined,
   };
@@ -101,11 +99,16 @@ function chatDirectoryFor(tenantId: string, role?: Role): Promise<Directory | nu
 export async function apiFetchMyConversations(role?: Role): Promise<ConversationSummary[]> {
   const tenantId = activeTenantId();
   const [conversations, directory] = await Promise.all([listConversations(tenantId), chatDirectoryFor(tenantId, role)]);
-  const withMessages = conversations.filter((c) => c.last_message_at).slice(0, PREVIEW_CHATS);
-  const lasts = await settlePool(withMessages, 4, async (c) => (await newestMessages(tenantId, c.id, 1))[0]);
-  const lastOf = new Map<string, ApiMessage | undefined>();
-  withMessages.forEach((c, i) => { const r = lasts[i]; if (r?.ok) lastOf.set(c.id, r.value); });
-  return conversations.map((c) => conversationFrom(c, c.peer_user_id ? directory?.get(c.peer_user_id) : undefined, lastOf.get(c.id)));
+  return conversations.map((c) => conversationFrom(c, c.peer_user_id ? directory?.get(c.peer_user_id) : undefined));
+}
+
+/**
+ * The sidebar badge: every message the caller has not read, over all their chats (what Supabase's `my_chat_unread_count` counts).
+ * It is the sum of `unread_count` over every page of the list; the caller's own messages never count.
+ */
+export async function apiFetchChatUnreadCount(): Promise<number> {
+  const conversations = await listConversations(activeTenantId());
+  return conversations.reduce((sum, c) => sum + (c.unread_count ?? 0), 0);
 }
 
 export interface ApiChatContact {

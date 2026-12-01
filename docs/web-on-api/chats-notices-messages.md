@@ -58,7 +58,6 @@ control throws `NotOnApiError`.
 | Sending and opening files in a chat | chat messages are text only; files wait on storage (A5, FIG-1873) |
 | Voice and video calls, and the school's call log | not in the contract (C13) |
 | "All school chats" (the office reading every chat) and the line "The school's administrators can read this chat" | nobody can read a chat they are not in, the office included (finding 30) |
-| Unread counts: the menu badge, a bold name, the count on a chat | the API does not say what a person has read (finding 29) |
 | Notice attachments, "Waiting for your signature", the AI writing helper in Messages | storage (A5), signatures (C12), an edge function; the same as the Announcements page |
 | A list of people to start a chat with, for a person who may not read the staff list | there is no contacts endpoint (finding 29) |
 
@@ -68,7 +67,12 @@ control throws `NotOnApiError`.
   (`GET /staff`, which needs `resource.staff.read`: a school admin and the People area have it, a plain teacher does not),
   kept for a minute per school. Without it the chat shows "Someone at the school". Parents and learners cannot be named:
   guardian contacts carry no account id.
-- The chat list's preview is the newest message of each of the 30 latest chats, one small request each.
+- The chat list's preview and unread count come with the list: `last_message` and `unread_count` on each conversation
+  (W1.10e, PR #466), so there is no request per chat. Opening a chat marks it read (`POST .../read`), the list reloads
+  and the count drops to 0; the caller's own messages never count, so sending does not make a chat unread.
+- The menu badge is the sum of `unread_count` over every page of the list (the same total as Supabase's
+  `my_chat_unread_count`), read when the app opens, every 20 seconds, when a chat's `last_message_at` moves and when a
+  chat is marked read. Not done: a `GET /chat/unread-count` would be cheaper than reading the list for the badge.
 - "Start a chat" offers staff who have an account (`userId` on the staff record), active, other than the person. Who may
   talk to whom is the server's `may_talk`: staff with staff, a parent with the school office. A refused pair is a 403 on
   the first message, shown as the server's own words.
@@ -87,9 +91,9 @@ control throws `NotOnApiError`.
 
 ## Things found in the API while doing this (for the owner)
 
-29. **The chat list is only ids.** `GET /chat/conversations` answers `peer_user_id` and `last_message_at`: no name, no role,
-    no last message, no unread count. There is also no "people I may chat with" list, no unread count and no single-chat
-    read. A plain teacher cannot read `/staff`, so every chat is "Someone at the school" and they cannot start one. Add to
+29. **The chat list is only ids** (the last message and the unread count were added in W1.10e, PR #466, and the web build
+    now shows both). `GET /chat/conversations` answers `peer_user_id`, `last_message_at`, `last_message` and `unread_count`:
+    no name and no role. There is also no "people I may chat with" list and no single-chat read. A plain teacher cannot read `/staff`, so every chat is "Someone at the school" and they cannot start one. Add to
     each conversation `peer { user_id, full_name, role }`, `last_message { body, sender_id, created_at }` and
     `unread_count` (from `conversation_members.last_read_at`, which exists and is never returned), plus
     `GET /chat/contacts` (the people `may_talk` allows, with a name and a role) and `GET /chat/unread-count`.
