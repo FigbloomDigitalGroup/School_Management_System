@@ -22,3 +22,5 @@ The parent read returns the whole guide. A learner's own read returns only `need
 Migration `125_homework_edit_archive.sql` adds the hand-in and parent-guide fields, archive metadata, and `updated_at`; relaxes the instructions constraint to allow a blank body; and grants column-level updates only for the editable fields. It preserves forced RLS, tenant policies, and the existing table-level insert grant. Hard delete remains unavailable to the runtime role.
 
 The web screen moves in the W1.1 web slice after this API slice lands. Files remain out of scope; attachments are tracked separately under F3.
+
+Marking a piece of homework done (the learner, or the parent of a young learner), the `done` fields on the family and learner reads and the teacher's `handed_in_count` are in `HOMEWORK-HAND-IN.md` (W2.1).

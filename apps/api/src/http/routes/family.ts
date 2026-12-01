@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import type { Tx } from "../../db/sql.js";
 import { requirePermission } from "../../modules/rbac/authorize.js";
@@ -11,6 +12,8 @@ import {
   childResults,
   childTimetable,
 } from "../../modules/family/academics.js";
+import { readHomeworkDone, setHomeworkDone } from "../../modules/family/homeworkHandIn.js";
+import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/idempotency.js";
 import { familyBehaviour } from "../../modules/behaviour/behaviour.js";
 import { childAiHelper, childFees } from "../../modules/family/fees.js";
 import { childActivities, childHealth, childItems } from "../../modules/family/life.js";
@@ -21,6 +24,7 @@ import { validationError } from "../errors.js";
 import type { RequestAuth } from "../middleware/authContext.js";
 import { assertUuid, inTenant, optionalUuid } from "../routeKit.js";
 import { isRealCalendarDate } from "../schemas.js";
+import { parseOrThrow } from "../validation.js";
 
 /**
  * Family reads (A1, docs/FAMILY-READS.md): a parent reads the records of their own linked children. Every route needs
@@ -38,6 +42,12 @@ const P = "/v1/tenants/:tenantId/me";
 const C = `${P}/children/:learnerId`;
 
 export type LearnerReader = "family" | "student";
+
+const HomeworkDoneBody = z.strictObject({ done: z.boolean() });
+
+export const FAMILY_REQUEST_SCHEMAS = {
+  "PUT /v1/tenants/{tenantId}/me/children/{learnerId}/homework/{homeworkId}/done": HomeworkDoneBody,
+} as const;
 
 /**
  * Which rule decides "my learner" for this caller: the student branch for a `student` member (when the path allows it),
@@ -117,7 +127,43 @@ export async function registerFamilyRoutes(app: FastifyInstance, pool: AppPool):
   app.get(`${C}/homework`, async (request) => {
     const from = optionalDate((request.query as Record<string, unknown>).from, "from");
     // The reader decides how much of the teacher's "For parents" guide is sent (docs/HOMEWORK.md).
-    return inChild(app, pool, request, async ({ tx, tenantId, learnerId, reader }) => childHomework(tx, { tenantId, learnerId, reader, from }));
+    return inChild(app, pool, request, async ({ tx, auth, tenantId, learnerId, reader }) =>
+      childHomework(tx, { tenantId, learnerId, reader, userId: auth.user.id, from }),
+    );
+  });
+
+  // Marks one piece of homework done, or takes that back (docs/HOMEWORK-HAND-IN.md). The learner for their own learner, a parent
+  // only for a young learner's class (a plain 403 otherwise). It uses the per-learner read permissions and the same gate as the
+  // reads above (a staff caller gets the audited 403); the homework must be a live item of the learner's current class (404).
+  app.put(`${C}/homework/:homeworkId/done`, async (request, reply) => {
+    const params = request.params as { tenantId: string; learnerId: string; homeworkId: string };
+    assertUuid(params.homeworkId, "homeworkId");
+    const body = parseOrThrow(HomeworkDoneBody, request.body, "done (true or false) is required");
+    const out = await inChild(app, pool, request, async ({ tx, auth, ip, tenantId, learnerId, reader }) =>
+      runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: "PUT /v1/tenants/:tenantId/me/children/:learnerId/homework/:homeworkId/done",
+        fingerprintInput: { params, body },
+        status: 200,
+        execute: async () => {
+          const state = await setHomeworkDone(tx, {
+            tenantId,
+            learnerId,
+            homeworkId: params.homeworkId,
+            done: body.done,
+            reader,
+            actorUserId: auth.user.id,
+            ip,
+          });
+          return { value: state, resourceType: "homework_done", resourceId: params.homeworkId };
+        },
+        // A replay answers the CURRENT state of this learner's mark on this homework, from this caller's side.
+        replay: async () => readHomeworkDone(tx, { tenantId, learnerId, homeworkId: params.homeworkId, userId: auth.user.id, reader }),
+      }),
+    );
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
   });
 
   app.get(`${C}/materials`, async (request) =>

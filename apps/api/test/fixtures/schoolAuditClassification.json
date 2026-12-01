@@ -41,6 +41,8 @@
   "academics.he.section_meeting.updated": "academic",
   "academics.homework.archived": "academic",
   "academics.homework.created": "academic",
+  "academics.homework.marked_done": "academic",
+  "academics.homework.unmarked": "academic",
   "academics.homework.updated": "academic",
   "academics.mark.corrected": "academic",
   "academics.mark.upserted": "academic",
