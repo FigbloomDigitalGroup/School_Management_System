@@ -7,7 +7,7 @@ import {
 } from "../chat";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
-import { THREAD_MESSAGES, UNKNOWN_PERSON, messageFromApi, PREVIEW_CHATS, POLL_MESSAGES } from "./chatApi";
+import { THREAD_MESSAGES, UNKNOWN_PERSON, messageFromApi, POLL_MESSAGES } from "./chatApi";
 import { DIRECTORY_TTL_MS, resetDirectory } from "./directoryApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -27,9 +27,11 @@ const staff = (o: Record<string, unknown> = {}) => ({
   id: "s1", tenantId: T, full_name: "Ann Mwangi", staff_title: "Deputy Principal", classification: "teacher", phone: null, email: null,
   userId: ANN, active: true, archived_at: null, ...stamp, ...o,
 });
-const conv = (id: string, peer: string, last: string | null = "2026-11-24T10:00:00Z") => ({
-  id, tenant_id: T, pair_key: `${ME}:${peer}`, created_by: ME, created_at: "2026-11-20T08:00:00Z", last_message_at: last, peer_user_id: peer,
+const conv = (id: string, peer: string, last: string | null = "2026-11-24T10:00:00Z", extra: Record<string, unknown> = {}) => ({
+  id, tenant_id: T, pair_key: `${ME}:${peer}`, created_by: ME, created_at: "2026-11-20T08:00:00Z", last_message_at: last, peer_user_id: peer, ...extra,
 });
+/** The `last_message` of a list item (W1.10e). */
+const lastMsg = (id: string, sender: string, body: string, at = "2026-11-24T10:00:00Z") => ({ id, sender_id: sender, body, created_at: at });
 const msg = (id: string, conversation: string, sender: string, body: string, at = "2026-11-24T10:00:00Z") => ({
   id, tenant_id: T, conversation_id: conversation, sender_id: sender, body, created_at: at,
 });
@@ -57,12 +59,12 @@ afterEach(() => {
 });
 
 describe("capabilities", () => {
-  it("hide files, calls, oversight and chat unread counts on the API (notice read state is on in both), and keep every one on Supabase", () => {
+  it("hide files, calls and oversight on the API, show chat unread counts and notice read state there, and keep every one on Supabase", () => {
     initBackend({ kind: "supabase" });
     expect(chatCapabilities()).toEqual({ attachments: true, calls: true, oversight: true, unreadCounts: true });
     expect(noticesCapabilities()).toEqual({ readState: true });
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(chatCapabilities()).toEqual({ attachments: false, calls: false, oversight: false, unreadCounts: false });
+    expect(chatCapabilities()).toEqual({ attachments: false, calls: false, oversight: false, unreadCounts: true });
     expect(noticesCapabilities()).toEqual({ readState: true });
   });
 });
@@ -76,36 +78,49 @@ describe("messageFromApi", () => {
 });
 
 describe("fetchMyConversations on the API", () => {
-  it("names the other person from the staff list, and shows the newest message as the preview", async () => {
+  it("names the other person from the staff list, and shows the list's last message as the preview, with no request per chat", async () => {
     boot({
-      [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, ANN), conv(C2, BOB, null)], page: page() } },
+      [`GET ${P}/chat/conversations`]: {
+        body: {
+          conversations: [
+            conv(C1, ANN, "2026-11-24T10:00:00Z", { unread_count: 2, last_message: lastMsg("m2", ANN, "See you Friday\nbring the forms") }),
+            conv(C2, BOB, null, { unread_count: 0, last_message: null }),
+          ],
+          page: page(),
+        },
+      },
       [`GET ${P}/staff`]: { body: { staff: [staff()], page: page() } },
-      [`GET ${P}/chat/conversations/${C1}/messages`]: { body: { messages: [msg("m2", C1, ANN, "See you Friday\nbring the forms")], page: page() } },
     });
     const list = await fetchMyConversations();
     expect(list).toEqual([
       {
         id: C1, otherId: ANN, otherName: "Ann Mwangi", otherRole: "teacher", otherAvatarUrl: null, lastMessageAt: "2026-11-24T10:00:00Z",
-        lastBody: "See you Friday\nbring the forms", lastSenderId: ANN, unread: 0, canReply: true, nameKnown: true,
+        lastBody: "See you Friday\nbring the forms", lastSenderId: ANN, unread: 2, canReply: true, nameKnown: true,
       },
       {
         id: C2, otherId: BOB, otherName: UNKNOWN_PERSON, otherRole: "staff", otherAvatarUrl: null, lastMessageAt: null,
         lastBody: null, lastSenderId: null, unread: 0, canReply: true, nameKnown: false,
       },
     ]);
-    // The preview asked for one message; the chat with no messages was not asked.
-    expect(api.callsTo(`GET ${P}/chat/conversations/${C1}/messages`)[0]!.query.get("limit")).toBe("1");
-    expect(api.callsTo(`GET ${P}/chat/conversations/${C2}/messages`)).toHaveLength(0);
+    // The preview and the count came with the list: no message was read for either chat.
+    expect(api.calls.filter((c) => c.path.endsWith("/messages"))).toHaveLength(0);
+  });
+
+  it("counts a chat whose list item has no unread_count or last_message as read, with no preview", async () => {
+    boot({
+      [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, ANN)], page: page() } },
+      [`GET ${P}/staff`]: { body: { staff: [staff()], page: page() } },
+    });
+    expect((await fetchMyConversations())[0]).toMatchObject({ unread: 0, lastBody: null, lastSenderId: null });
   });
 
   it("shows every chat as 'Someone at the school' for a person who may not read the staff list", async () => {
     boot({
-      [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, ANN)], page: page() } },
+      [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, ANN, "2026-11-24T10:00:00Z", { unread_count: 1, last_message: lastMsg("m1", ME, "hi") })], page: page() } },
       [`GET ${P}/staff`]: refused("forbidden", 403),
-      [`GET ${P}/chat/conversations/${C1}/messages`]: { body: { messages: [msg("m1", C1, ME, "hi")], page: page() } },
     });
     const [c] = await fetchMyConversations();
-    expect(c).toMatchObject({ otherName: UNKNOWN_PERSON, nameKnown: false, lastBody: "hi", lastSenderId: ME });
+    expect(c).toMatchObject({ otherName: UNKNOWN_PERSON, nameKnown: false, lastBody: "hi", lastSenderId: ME, unread: 1 });
   });
 
   it("does not hide a real failure of the staff list as 'not allowed'", async () => {
@@ -126,24 +141,15 @@ describe("fetchMyConversations on the API", () => {
     expect((await fetchMyConversations()).map((c) => c.id)).toEqual([C1, C2]);
   });
 
-  it("looks up the preview of only the newest 30 chats, and a failed preview leaves that chat without one", async () => {
-    const many = Array.from({ length: 35 }, (_, i) => conv(`d${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`, ANN));
+  it("keeps each chat's own count and preview across the list's pages", async () => {
     boot({
-      [`GET ${P}/chat/conversations`]: { body: { conversations: many, page: page() } },
-      [`GET ${P}/staff`]: { body: { staff: [staff()], page: page() } },
+      [`GET ${P}/chat/conversations`]: (call) => (call.query.get("cursor") === "p2"
+        ? { body: { conversations: [conv(C2, BOB, "2026-11-23T10:00:00Z", { unread_count: 5, last_message: lastMsg("m9", BOB, "second page") })], page: page() } }
+        : { body: { conversations: [conv(C1, ANN, "2026-11-24T10:00:00Z", { unread_count: 3, last_message: lastMsg("m8", ANN, "first page") })], page: page("p2") } }),
+      [`GET ${P}/staff`]: { body: { staff: [], page: page() } },
     });
-    api.on(`GET ${P}/chat/conversations/${many[0]!.id}/messages`, refused("internal", 500));
-    // every other chat's route is the generic 404 of the fake; register them to answer
-    for (const c of many.slice(1)) api.on(`GET ${P}/chat/conversations/${c.id}/messages`, { body: { messages: [msg("m", c.id, ANN, "x")], page: page() } });
     const list = await fetchMyConversations();
-    expect(PREVIEW_CHATS).toBe(30);
-    expect(list).toHaveLength(35);
-    const asked = api.calls.filter((c) => c.path.endsWith("/messages"));
-    expect(asked).toHaveLength(30);
-    expect(list[0]!.lastBody).toBeNull();
-    expect(list[1]!.lastBody).toBe("x");
-    expect(list[29]!.lastBody).toBe("x");
-    expect(list[30]!.lastBody).toBeNull();
+    expect(list.map((c) => [c.id, c.unread, c.lastBody])).toEqual([[C1, 3, "first page"], [C2, 5, "second page"]]);
   });
 
   it("keeps the staff list for a minute, so a polled list does not ask for it each time", async () => {
@@ -293,10 +299,41 @@ describe("startConversation, people and messages on the API", () => {
   });
 });
 
-describe("what the API cannot do, in chat.ts", () => {
-  it("has no unread count (0), no push to ask for, and nothing to remove", async () => {
-    boot({});
+describe("fetchChatUnreadCount on the API (the sidebar badge)", () => {
+  it("is the sum of every chat's unread_count, over all the list's pages", async () => {
+    boot({
+      [`GET ${P}/chat/conversations`]: (call) => (call.query.get("cursor") === "p2"
+        ? { body: { conversations: [conv(C2, BOB, "2026-11-23T10:00:00Z", { unread_count: 4 })], page: page() } }
+        : { body: { conversations: [conv(C1, ANN, "2026-11-24T10:00:00Z", { unread_count: 3 })], page: page("p2") } }),
+    });
+    expect(await fetchChatUnreadCount()).toBe(7);
+    expect(api.callsTo(`GET ${P}/chat/conversations`)).toHaveLength(2);
+    // It reads no thread and no staff list: the counts are on the list.
+    expect(api.calls.filter((c) => c.path.endsWith("/messages") || c.path.endsWith("/staff"))).toHaveLength(0);
+  });
+
+  it("is 0 with no chats, and for chats that report no count", async () => {
+    boot({ [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, ANN)], page: page() } } });
     expect(await fetchChatUnreadCount()).toBe(0);
+    boot({ [`GET ${P}/chat/conversations`]: { body: { conversations: [], page: page() } } });
+    expect(await fetchChatUnreadCount()).toBe(0);
+  });
+
+  it("drops once a chat is marked read, as the server answers 0 for it", async () => {
+    let c1 = 3;
+    boot({
+      [`GET ${P}/chat/conversations`]: () => ({ body: { conversations: [conv(C1, ANN, "2026-11-24T10:00:00Z", { unread_count: c1 }), conv(C2, BOB, "2026-11-23T10:00:00Z", { unread_count: 2 })], page: page() } }),
+      [`POST ${P}/chat/conversations/${C1}/read`]: () => { c1 = 0; return { status: 204 }; },
+    });
+    expect(await fetchChatUnreadCount()).toBe(5);
+    await markConversationRead(C1);
+    expect(await fetchChatUnreadCount()).toBe(2);
+  });
+});
+
+describe("what the API cannot do, in chat.ts", () => {
+  it("has no push to ask for, and nothing to remove", async () => {
+    boot({});
     await pushChatMessage("m1");
     await removeUnsentChatFile("a/b.pdf");
     expect(api.calls).toHaveLength(0);
@@ -403,8 +440,7 @@ describe("parent chats on the API", () => {
         },
       },
       [`GET ${P}/staff`]: refused("forbidden", 403),
-      [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, ANN)], page: page() } },
-      [`GET ${P}/chat/conversations/${C1}/messages`]: { body: { messages: [msg("m1", C1, ANN, "Good morning")], page: page() } },
+      [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, ANN, "2026-11-24T10:00:00Z", { unread_count: 1, last_message: lastMsg("m1", ANN, "Good morning") })], page: page() } },
     });
 
     expect(await fetchChatContacts("parent")).toEqual([
@@ -413,7 +449,7 @@ describe("parent chats on the API", () => {
     ]);
 
     const convs = await fetchMyConversations("parent");
-    expect(convs[0]).toMatchObject({ id: C1, otherName: "Ann Mwangi", nameKnown: true, lastBody: "Good morning" });
+    expect(convs[0]).toMatchObject({ id: C1, otherName: "Ann Mwangi", nameKnown: true, lastBody: "Good morning", unread: 1 });
 
     const people = await fetchConversationPeople(C1, "parent");
     expect(people).toEqual([{ profileId: ANN, name: "Ann Mwangi", role: "teacher", avatarUrl: null }]);
