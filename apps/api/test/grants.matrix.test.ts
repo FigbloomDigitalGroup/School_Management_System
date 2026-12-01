@@ -66,6 +66,7 @@ const EXPECTED: Record<string, string[]> = {
   he_courses: ["INSERT", "SELECT"],
   he_sections: ["INSERT", "SELECT"],
   he_enrolments: ["INSERT", "SELECT"],
+  he_section_meetings: ["INSERT", "SELECT"],
   he_grades: ["INSERT", "SELECT"],
   online_exam_papers: ["INSERT", "SELECT"],
   online_exam_attempts: ["INSERT", "SELECT"],
@@ -341,8 +342,13 @@ const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
   ],
   // Migration 134 adds cleared_at / cleared_by: a rating is cleared, never deleted (W1.10c).
   learner_competency_ratings: ["cleared_at", "cleared_by", "level_code", "rated_at", "rated_by", "row_version"],
-  // Migration 107: a higher-education section's instructor, and nothing else about the section.
-  he_sections: ["instructor_staff_id"],
+  // Migration 107: a higher-education section's instructor. Migration 132 (W1.8): its room and capacity, and nothing else about the
+  // section; a course's title and department (never the code or the credit hours); an enrolment's withdrawal (status, who, when);
+  // a section meeting's weekday, times, label, room and archive state.
+  he_courses: ["department", "title"],
+  he_sections: ["capacity", "instructor_staff_id", "room"],
+  he_enrolments: ["status", "withdrawn_at", "withdrawn_by"],
+  he_section_meetings: ["active", "archived_at", "day_of_week", "ends_at", "label", "room", "starts_at", "updated_at"],
   homework_items: ["archived_at", "archived_by", "body", "class_id", "due_on", "hand_in", "parent_guide", "subject_id", "title", "updated_at"],
   assessments: ["archived_at", "published_at", "status", "title", "updated_at", "version"],
   online_exam_papers: ["archived_at", "max_score", "published_at", "questions", "title"],
@@ -363,7 +369,10 @@ const ACADEMICS_079_NEVER_UPDATABLE: Record<string, string[]> = {
   cbe_assessments: ["id", "tenant_id", "class_id", "learning_area_id", "term_id", "created_at", "created_by"],
   cbe_results: ["id", "tenant_id", "cbe_assessment_id", "learner_id", "strand_id", "learning_outcome_id", "created_at"],
   learner_competency_ratings: ["id", "tenant_id", "term_id", "learner_id", "kind", "item", "created_at"],
+  he_courses: ["id", "tenant_id", "code", "credit_hours", "created_at", "created_by"],
   he_sections: ["id", "tenant_id", "course_id", "term_id", "label", "created_at", "created_by"],
+  he_enrolments: ["id", "tenant_id", "section_id", "learner_id", "created_at", "created_by"],
+  he_section_meetings: ["id", "tenant_id", "section_id", "created_at", "created_by"],
   homework_items: ["id", "tenant_id", "term_id", "created_by", "created_at"],
   assessments: ["id", "tenant_id", "class_id", "subject_id", "term_id", "kind", "max_score", "created_by", "created_at"],
   online_exam_papers: ["id", "tenant_id", "class_id", "subject_id", "created_by", "created_at"],

@@ -455,6 +455,8 @@ describe("higher-education section instructor, and a lecturer's own sections and
         term_id: id.t1,
         term_label: "Semester 1 2026",
         label: "A",
+        room: null, // W1.8 (migration 132): the section's room and capacity, null until set
+        capacity: null,
         enrolled_count: 2, // Ada and Ben: Cy withdrew, Dee was archived
       });
       expect(rows[1]).toMatchObject({ id: id.S2, term_label: "Semester 2 2026", enrolled_count: 1 });
