@@ -1,8 +1,7 @@
 import { apiFetchClassSizes } from "./api/examPapersApi";
 import { apiArchiveHomework, apiCreateHomework, apiFetchHomeworkSubjectsForClass, apiFetchMyHomework, apiUpdateHomework } from "./api/homeworkApi";
-import { apiLoadParentHomework } from "./api/parentApi";
+import { apiLoadParentHomework, apiSetHomeworkDone } from "./api/parentApi";
 import { onApi } from "./backend";
-import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
 import { formatShortDate } from "./parentData";
 import { fetchTeacherSubjectsForClass, sendClassMessage } from "./teacherData";
@@ -591,9 +590,11 @@ export function doneByWords(doneBy: HomeworkItem["doneBy"], childFirst: string):
  * (may_mark_submission) decides who may: the learner, staff, or a parent of
  * a PP1–Grade 3 learner. Undo never removes a row with an uploaded file —
  * that row is the only record of the file.
+ * On the API the same rule is applied by the server (`PUT .../homework/{id}/done`: the learner, or a parent only for a young class);
+ * an undo keeps the row and stamps it cleared, and no mark holds a file yet.
  */
 export async function setHomeworkDone(assignmentId: string, studentId: string, done: boolean): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Marking homework done");
+  if (onApi()) return apiSetHomeworkDone(assignmentId, studentId, done);
   if (done) {
     const { error } = await supabase()
       .from("assignment_submissions")
