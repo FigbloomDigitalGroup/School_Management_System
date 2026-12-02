@@ -1,7 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
-import { requirePermission } from "../../modules/rbac/authorize.js";
+import { hasPermission, requirePermission } from "../../modules/rbac/authorize.js";
+import {
+  listRouteRiders,
+  listRouteStops,
+  listVehicleAssignments,
+  parseFleetListQuery,
+} from "../../modules/transport/fleetReads.js";
 import {
   addRouteStop,
   assignDriver,
@@ -119,6 +125,45 @@ export async function registerTransportRoutes(app: FastifyInstance, pool: AppPoo
       });
     });
     return reply.status(201).send({ stop });
+  });
+
+  // W2.5 (docs/FLEET-READS.md). A route's stops: the office (transport.read), or a driver for the route of their own vehicle or trip.
+  // The permission is checked before the path id and the query are read, so a refused caller never learns a 400.
+  app.get(`${P}/transport-routes/:routeId/stops`, async (request) => {
+    const params = request.params as { tenantId: string; routeId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      const office = await hasPermission(tx, auth.authz, "resource.transport.read");
+      if (!office) await requirePermission(tx, auth.authz, "resource.transport.drive", { ip, deferAudit: true });
+      assertUuid(params.routeId, "routeId");
+      const page = parseFleetListQuery(request.query);
+      return listRouteStops(tx, {
+        tenantId: params.tenantId,
+        routeId: params.routeId,
+        reader: office ? { mode: "office" } : { mode: "driver", userId: auth.user.id },
+        page,
+      });
+    });
+  });
+
+  // The learners on a route (ids only; a name needs the People area). The office only.
+  app.get(`${P}/transport-routes/:routeId/riders`, async (request) => {
+    const params = request.params as { tenantId: string; routeId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.transport.read", { ip, deferAudit: true });
+      assertUuid(params.routeId, "routeId");
+      const page = parseFleetListQuery(request.query);
+      return listRouteRiders(tx, { tenantId: params.tenantId, routeId: params.routeId, page });
+    });
+  });
+
+  // Who drives which vehicle: the current assignment of each vehicle. The office only; a driver reads their own at /driver/assignments.
+  app.get(`${P}/vehicle-assignments`, async (request) => {
+    const params = request.params as { tenantId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.transport.read", { ip, deferAudit: true });
+      const page = parseFleetListQuery(request.query);
+      return listVehicleAssignments(tx, { tenantId: params.tenantId, page });
+    });
   });
 
   app.post(`${P}/vehicles/:vehicleId/assignments`, async (request, reply) => {

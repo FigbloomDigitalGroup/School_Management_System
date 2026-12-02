@@ -142,6 +142,8 @@ const EXPECTED: Record<string, string[]> = {
   learner_transport: ["INSERT", "SELECT"],
   trips: ["INSERT", "SELECT"],
   trip_events: ["INSERT", "SELECT"],
+  // Migration 139 (W2.5): a child's mark taken back is a row beside the event, never an edit of it: append-only like the ledger.
+  trip_event_corrections: ["INSERT", "SELECT"],
   transport_notifications: ["SELECT"],
   notification_outbox: ["INSERT", "SELECT"],
   notifications: ["SELECT"],
@@ -464,7 +466,8 @@ describe("migration 009 grants and policies", () => {
       conversations: ["id", "tenant_id", "pair_key", "created_by", "created_at"],
       conversation_members: ["conversation_id", "tenant_id", "user_id"],
       medical_settings: ["tenant_id"],
-      medical_notices: ["id", "tenant_id", "visit_id", "guardian_user_id", "learner_id", "outcome", "summary"],
+      // 138 (W2.4) adds `title`: written once by the emit function, never updatable by the application (only `read_at` is).
+      medical_notices: ["id", "tenant_id", "visit_id", "guardian_user_id", "learner_id", "outcome", "summary", "title", "created_at"],
       notification_preferences: ["user_id"],
       gate_visits: ["id", "tenant_id", "recorded_by", "arrived_at"],
       sick_bay_visits: ["id", "tenant_id", "learner_id", "logged_by"],

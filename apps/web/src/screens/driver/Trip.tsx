@@ -6,7 +6,7 @@ import { useAsync } from "../../lib/useAsync";
 import { useOnline } from "../../lib/useOnline";
 import { queue } from "../../lib/queue";
 import {
-  busFromAssignment, endTrip, enqueueLocationPing, fmtDistance, listBusesOnRoutes, myActiveTrip, myAssignment, pingLocation, routeProgress, startTrip, stopsInTravelOrder,
+  busFromAssignment, endTrip, enqueueLocationPing, fmtDistance, listBusesOnRoutes, listRouteStops, myActiveTrip, myAssignment, pingLocation, routeProgress, startTrip, stopsInTravelOrder,
   type AssignmentRow, type BusOnRoute,
 } from "@figbloom/shared";
 import { confirmDialog } from "../../components/ui/Confirm";
@@ -32,7 +32,13 @@ async function loadDriverState(driverId: string, tenantId: string): Promise<Driv
   // A driver may not read the fleet on the new system (the Transport area does): the bus is their own assignment, and the phone's position is the bus's.
   if (!fleetCapabilities().driverLiveFeed) {
     const activeTrip = await myActiveTrip(driverId);
-    return { assignment, activeTrip, bus: busFromAssignment(assignment, activeTrip?.direction ?? null) };
+    const bus = busFromAssignment(assignment, activeTrip?.direction ?? null);
+    // A driver reads the stops of their own route (the office reads any), so "Next stop" works without the fleet. No stops, no "Next stop".
+    if (fleetCapabilities().routeStops && assignment.route_id) {
+      const stops = await listRouteStops(assignment.route_id).catch(() => []);
+      return { assignment, activeTrip, bus: { ...bus, stops } };
+    }
+    return { assignment, activeTrip, bus };
   }
   const [activeTrip, buses] = await Promise.all([myActiveTrip(driverId), listBusesOnRoutes(tenantId)]);
   return { assignment, activeTrip, bus: buses.find((b) => b.vehicle.id === assignment.vehicle_id) ?? null };

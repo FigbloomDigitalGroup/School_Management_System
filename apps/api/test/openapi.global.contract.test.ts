@@ -179,6 +179,9 @@ describe("Global OpenAPI parity, static schema completeness & Stage 12–16 runt
       "/v1/tenants/{tenantId}/activities/{activityId}/members",
       "/v1/tenants/{tenantId}/vehicles",
       "/v1/tenants/{tenantId}/transport-routes",
+      "/v1/tenants/{tenantId}/transport-routes/{routeId}/stops",
+      "/v1/tenants/{tenantId}/transport-routes/{routeId}/riders",
+      "/v1/tenants/{tenantId}/vehicle-assignments",
     ];
     for (const p of pagingPaths) {
       const op = spec.paths[p]?.get;
@@ -314,6 +317,26 @@ describe("Global OpenAPI parity, static schema completeness & Stage 12–16 runt
     });
     expect(sbPatch.statusCode).toBe(200);
     check("PATCH", "/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}", 200, sbPatch.json());
+
+    // W2.4 (docs/SICK-BAY-NOTICES.md): the guardian's unread count, and the two health reads the server now audits (their answers are as
+    // before). The list and the mark-read routes, with real notices, are checked against the same schemas in test/sickBay.notices.test.ts.
+    const parentToken = (
+      await ctx.app.inject({ method: "POST", url: "/v1/auth/login/login-id", payload: { tenantId: ids.tenantA, loginId: "PT-0001", password: PASSWORD } })
+    ).json().token as string;
+    const unread = await ctx.app.inject({
+      method: "GET",
+      url: `/v1/tenants/${ids.tenantA}/me/health/notices/unread-count`,
+      headers: { authorization: `Bearer ${parentToken}`, "x-tenant-id": ids.tenantA },
+    });
+    expect(unread.statusCode, unread.body).toBe(200);
+    expect(unread.json()).toEqual({ unread: 0 });
+    check("GET", "/v1/tenants/{tenantId}/me/health/notices/unread-count", 200, unread.json());
+    const profileRead = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/health/learners/${learnerId}/profile`, headers });
+    expect(profileRead.statusCode, profileRead.body).toBe(200);
+    check("GET", "/v1/tenants/{tenantId}/health/learners/{learnerId}/profile", 200, profileRead.json());
+    const marRead = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/health/learners/${learnerId}/medications/mar`, headers });
+    expect(marRead.statusCode, marRead.body).toBe(200);
+    check("GET", "/v1/tenants/{tenantId}/health/learners/{learnerId}/medications/mar", 200, marRead.json());
 
     // W2.3 (docs/SICK-BAY-VISIT.md): a visit logged with its own time in, a medicine given at it, and the nurse's stock picker. The
     // register mark and the stock-linked medicine are checked against the same schemas in test/sickBay.visit.test.ts.
@@ -622,6 +645,21 @@ describe("Global OpenAPI parity, static schema completeness & Stage 12–16 runt
     });
     expect(tripStart.statusCode).toBe(201);
     check("POST", "/v1/tenants/{tenantId}/trips", 201, tripStart.json());
+
+    // W2.5 (docs/FLEET-READS.md): a route's stops and riders and who drives which vehicle. The undo is checked against the same
+    // schemas in test/fleet.reads.test.ts.
+    const fleetStops = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/transport-routes/${rtId}/stops`, headers });
+    expect(fleetStops.statusCode, fleetStops.body).toBe(200);
+    check("GET", "/v1/tenants/{tenantId}/transport-routes/{routeId}/stops", 200, fleetStops.json());
+    expect(fleetStops.json().stops.map((x: { id: string }) => x.id)).toEqual([stopCreate.json().stop.id]);
+    const fleetRiders = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/transport-routes/${rtId}/riders`, headers });
+    expect(fleetRiders.statusCode, fleetRiders.body).toBe(200);
+    check("GET", "/v1/tenants/{tenantId}/transport-routes/{routeId}/riders", 200, fleetRiders.json());
+    expect(fleetRiders.json().riders.map((x: { learner_id: string }) => x.learner_id)).toEqual([learnerId]);
+    const fleetAssignments = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/vehicle-assignments`, headers });
+    expect(fleetAssignments.statusCode, fleetAssignments.body).toBe(200);
+    check("GET", "/v1/tenants/{tenantId}/vehicle-assignments", 200, fleetAssignments.json());
+    expect(fleetAssignments.json().assignments.map((x: { vehicle_id: string }) => x.vehicle_id)).toEqual([vehId]);
 
     // Reporting
     const repOv = await ctx.app.inject({
