@@ -6,6 +6,7 @@ import {
   readParentGuide,
   type HomeworkHandIn,
   type HomeworkParentGuide,
+  type MarkAbsence,
 } from "../academics/assessments.js";
 import { schoolToday } from "../tenancy/schoolClock.js";
 import { currentClasses } from "./children.js";
@@ -117,7 +118,8 @@ export interface ChildResults {
     status: "published" | "closed";
     published_at: string | null;
     max_score: string;
-    score: string;
+    score: string | null;
+    absence: MarkAbsence | null;
     grade: string | null;
     class_mean: string | null;
     subject: { id: string; name: string };
@@ -147,7 +149,8 @@ export async function childResults(tx: Tx, input: { tenantId: string; learnerId:
     status: "published" | "closed";
     published_at: Date | null;
     max_score: string;
-    score: string;
+    score: string | null;
+    absence: MarkAbsence | null;
     grade: string | null;
     class_mean: string | null;
     subject_id: string;
@@ -156,9 +159,11 @@ export async function childResults(tx: Tx, input: { tenantId: string; learnerId:
     term_label: string;
   }>(
     `SELECT a.id AS assessment_id, a.title, a.kind, a.status, a.published_at, a.max_score::text AS max_score,
-            m.score::text AS score, m.grade,
-            (SELECT CASE WHEN count(*) >= $4 THEN round(avg(x.score), 2)::text END
-               FROM mark_entries x WHERE x.tenant_id = a.tenant_id AND x.assessment_id = a.id) AS class_mean,
+            m.score::text AS score, m.absence, m.grade,
+            CASE WHEN m.score IS NULL THEN NULL ELSE
+              (SELECT CASE WHEN count(x.score) >= $4 THEN round(avg(x.score), 2)::text END
+                 FROM mark_entries x WHERE x.tenant_id = a.tenant_id AND x.assessment_id = a.id AND x.score IS NOT NULL)
+            END AS class_mean,
             s.id AS subject_id, s.name AS subject_name, t.id AS term_id, t.label AS term_label
        FROM mark_entries m
        JOIN assessments a ON a.tenant_id = m.tenant_id AND a.id = m.assessment_id AND a.status IN ('published', 'closed') AND a.archived_at IS NULL
@@ -207,6 +212,7 @@ export async function childResults(tx: Tx, input: { tenantId: string; learnerId:
       published_at: r.published_at ? r.published_at.toISOString() : null,
       max_score: r.max_score,
       score: r.score,
+      absence: r.absence,
       grade: r.grade,
       class_mean: r.class_mean,
       subject: { id: r.subject_id, name: r.subject_name },

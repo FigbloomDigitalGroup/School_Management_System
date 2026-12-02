@@ -277,7 +277,7 @@ export function classPerformanceRows(input: PerformanceInput): ClassPerformanceR
   const rows: ClassPerformanceRow[] = [];
   for (const p of input.papers) {
     const max = numberOf(p.max_score);
-    const scores = (input.marks.get(p.id) ?? []).map((m) => round1(percent(numberOf(m.score), max))).sort((a, b) => a - b);
+    const scores = (input.marks.get(p.id) ?? []).filter((m) => m.score !== null).map((m) => round1(percent(numberOf(m.score!), max))).sort((a, b) => a - b);
     if (scores.length === 0) continue;
     const term = input.terms.get(p.term_id);
     const teacher = input.teachers.get(`${p.class_id}|${p.subject_id}`);
@@ -299,7 +299,7 @@ export function learnerMeanRows(papers: readonly ApiAssessment[], marks: Readonl
     const max = numberOf(p.max_score);
     const examId = examIdOf(p.term_id, p.title);
     for (const m of marks.get(p.id) ?? []) {
-      if (!names.has(m.learner_id)) continue;
+      if (m.score === null || !names.has(m.learner_id)) continue;
       const key = `${examId}|${m.learner_id}`;
       const cur = byKey.get(key) ?? { exam_id: examId, student_id: m.learner_id, scores: [] };
       cur.scores.push(percent(numberOf(m.score), max));
@@ -320,9 +320,9 @@ export function learnerHistoryRows(
   const firstOut = publishedAtByExam(papers);
   const rows: LearnerHistoryRow[] = [];
   for (const p of papers) {
-    const all = marks.get(p.id) ?? [];
-    const mine = all.find((m) => m.learner_id === learnerId);
-    if (!mine) continue;
+    const scored = (marks.get(p.id) ?? []).filter((m) => m.score !== null);
+    const mine = scored.find((m) => m.learner_id === learnerId);
+    if (!mine || mine.score === null) continue;
     const max = numberOf(p.max_score);
     const term = terms.get(p.term_id);
     rows.push({
@@ -330,7 +330,7 @@ export function learnerHistoryRows(
       published_at: firstOut.get(examIdOf(p.term_id, p.title)) ?? p.published_at,
       subject_id: p.subject_id, subject_name: subjectNames.get(p.subject_id) ?? "Subject",
       score: round1(percent(numberOf(mine.score), max)),
-      class_mean: round1(all.reduce((a, m) => a + percent(numberOf(m.score), max), 0) / all.length),
+      class_mean: round1(scored.reduce((a, m) => a + percent(numberOf(m.score!), max), 0) / scored.length),
     });
   }
   return rows;
@@ -341,7 +341,7 @@ export function learnerHistoryRows(
  * The family contract omits term start dates, so the existing chart orders these rows by publication date.
  */
 export function learnerHistoryRowsFromFamilyResults(results: FamilyResults): LearnerHistoryRow[] {
-  const marks = results.marks.filter((mark) => mark.kind === "exam");
+  const marks = results.marks.filter((mark) => mark.kind === "exam" && mark.score !== null);
   const firstOut = new Map<string, string>();
   for (const mark of marks) {
     if (!mark.published_at) continue;
@@ -363,7 +363,7 @@ export function learnerHistoryRowsFromFamilyResults(results: FamilyResults): Lea
       published_at: firstOut.get(id) ?? mark.published_at,
       subject_id: mark.subject.id,
       subject_name: mark.subject.name,
-      score: toPercent(mark.score),
+      score: toPercent(mark.score!),
       class_mean: mark.class_mean === null ? null : toPercent(mark.class_mean),
     };
   });

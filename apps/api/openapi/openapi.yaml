@@ -27505,6 +27505,7 @@ components:
         - assessment_id
         - learner_id
         - score
+        - absence
         - grade
         - marked_at
         - marked_by
@@ -27523,8 +27524,19 @@ components:
           type: string
           format: uuid
         score:
-          type: string
-          description: Decimal number as text (exact PostgreSQL numeric).
+          type:
+            - string
+            - "null"
+          description: Decimal number as text (exact PostgreSQL numeric), or null when `absence` is set.
+        absence:
+          type:
+            - string
+            - "null"
+          enum:
+            - missed
+            - excused
+            - null
+          description: Why the learner has no score (`missed` or `excused`), or null when `score` is set.
         grade:
           type:
             - string
@@ -27550,8 +27562,10 @@ components:
         - learner_id
         - previous_score
         - previous_grade
+        - previous_absence
         - new_score
         - new_grade
+        - new_absence
         - resulting_row_version
         - reason
         - corrected_by
@@ -27573,18 +27587,36 @@ components:
           type:
             - string
             - "null"
-          description: null when the correction added a missing mark
+          description: null when the correction added a missing mark or the previous mark was an absence
         previous_grade:
           type:
             - string
             - "null"
+        previous_absence:
+          type:
+            - string
+            - "null"
+          enum:
+            - missed
+            - excused
+            - null
         new_score:
-          type: string
-          description: Decimal number as text (exact PostgreSQL numeric).
+          type:
+            - string
+            - "null"
+          description: Decimal number as text (exact PostgreSQL numeric), or null when `new_absence` is set.
         new_grade:
           type:
             - string
             - "null"
+        new_absence:
+          type:
+            - string
+            - "null"
+          enum:
+            - missed
+            - excused
+            - null
         resulting_row_version:
           type: integer
           minimum: 1
@@ -29773,7 +29805,16 @@ components:
           format: uuid
           pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
         score:
-          type: number
+          type:
+            - number
+            - "null"
+        absence:
+          anyOf:
+            - type: string
+              enum:
+                - missed
+                - excused
+            - type: "null"
         grade:
           anyOf:
             - type: string
@@ -29787,7 +29828,6 @@ components:
             - type: "null"
       required:
         - learner_id
-        - score
       additionalProperties: false
     PostAssessmentsMarkCorrectionsRequest:
       type: object
@@ -29797,7 +29837,16 @@ components:
           format: uuid
           pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
         score:
-          type: number
+          type:
+            - number
+            - "null"
+        absence:
+          anyOf:
+            - type: string
+              enum:
+                - missed
+                - excused
+            - type: "null"
         grade:
           anyOf:
             - type: string
@@ -29813,7 +29862,6 @@ components:
           maximum: 9007199254740991
       required:
         - learner_id
-        - score
         - reason
         - row_version
       additionalProperties: false
@@ -36475,7 +36523,7 @@ components:
           type: array
           items:
             type: object
-            required: [assessment_id, title, kind, status, published_at, max_score, score, grade, class_mean, subject, term]
+            required: [assessment_id, title, kind, status, published_at, max_score, score, absence, grade, class_mean, subject, term]
             additionalProperties: false
             properties:
               assessment_id:
@@ -36496,13 +36544,17 @@ components:
                 type: string
                 description: Decimal as text
               score:
-                type: string
-                description: Decimal as text
+                type: [string, "null"]
+                description: Decimal as text, or null when `absence` is set
+              absence:
+                type: [string, "null"]
+                enum: [missed, excused, null]
+                description: Why the learner has no score (`missed` or `excused`), or null when `score` is set
               grade:
                 type: [string, "null"]
               class_mean:
                 type: [string, "null"]
-                description: Mean of the assessment's marks (2 decimals, as text); null unless at least 3 learners have a mark
+                description: Mean of the assessment's scored marks (2 decimals, as text); null on an absent/excused mark or unless at least 3 learners have a numeric score
               subject:
                 $ref: "#/components/schemas/FamilyRef"
               term:
