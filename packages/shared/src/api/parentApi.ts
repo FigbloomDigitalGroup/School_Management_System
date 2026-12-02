@@ -2,6 +2,7 @@ import type { ActivityCategory, ActivityRow, LearnerActivities } from "../activi
 import { attendanceFigures, countAttendance, type SessionEntry, type SignOutDay } from "../attendanceSession";
 import type { CbeLearningAreaResult } from "../cbeData";
 import type { EarlySignOut } from "../earlySignOut";
+import type { MarkAbsence } from "../examExtensions";
 import type { ExamSubject, PublishedExam } from "../examResults";
 import { receiptRef } from "../fees";
 import type { FeeCharge } from "../feeCharges";
@@ -152,6 +153,19 @@ export function groupExams(marks: FamilyResults["marks"]): ExamGroup[] {
 export async function apiFetchExamSubjects(studentId: string, examId: string): Promise<ExamSubject[]> {
   const results = await apiFetchChildResults(studentId);
   return groupExams(results.marks).find((g) => g.exam.id === examId)?.subjects.map((s) => ({ name: s.name, score: s.score, classMean: s.classMean })) ?? [];
+}
+
+/** Subjects of one exam where the learner has an absence (`missed` or `excused`, no numeric score), sorted by subject name. */
+export function examAbsencesFromMarks(marks: FamilyResults["marks"], examId: string): { name: string; absence: MarkAbsence }[] {
+  return marks
+    .flatMap((m) => (m.absence && `${m.term.id}|${m.kind}|${m.title}` === examId ? [{ name: m.subject.name, absence: m.absence }] : []))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** One child's missed or excused subjects for one published exam (W2.14): the API side of `fetchExamAbsences`. */
+export async function apiFetchExamAbsences(studentId: string, examId: string): Promise<{ name: string; absence: MarkAbsence }[]> {
+  const results = await apiFetchChildResults(studentId);
+  return examAbsencesFromMarks(results.marks, examId);
 }
 
 // ---------------------------------------------------------------- CBE results

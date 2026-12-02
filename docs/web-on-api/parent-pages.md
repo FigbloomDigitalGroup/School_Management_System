@@ -59,7 +59,7 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
 | Worksheets and videos on a piece of work | files wait on A5 (the done state and Mark done are on the API build since W2.1: a parent may mark work only for a learner in a young class, and "Undo" is offered for what the parent marked) |
 | Open a material's file | files wait on A5: the title, subject, date and the teacher's note are shown, with a note saying so |
 | Report card PDF | the family read gives the child's own summary, not the subject rows; the PDF is made per class |
-| Online exam papers and tests; missed or excused papers | not in the family read |
+| Online exam papers and tests | not in the family read (missed or excused papers are: they show under an exam since W2.14, never as a 0) |
 | Fixtures, trips and awards under activities | the family read has clubs and teams only |
 | Bio data, health details and home address (Home); live-class banner; call the school | not in the API (C13 for calls and online classes); a parent cannot change health details on the API yet |
 | Ask the nurse to give a medicine; notices from the sick bay | parents have no such write, and the sick bay never writes notices (finding 15) |
@@ -105,7 +105,8 @@ parent-4. **There is no "current term" for a parent.** `FamilyTermRef` has `id` 
     invoice that is not voided, and a past term's balance can stand in until the new term is billed. `is_current` on the term (or a
     `current_term` in `/me/children`) would settle it.
 parent-5. **The family reads leave out** (the homework parts are resolved: the teacher's name and hand-in method in W1.1, the done state and who may mark in W2.1) the school's attendance counting
-    mode, missed or excused papers, fixtures and awards for activities, and the route's stops. Each is a hidden control above.
+    mode, fixtures and awards for activities, and the route's stops. Each is a hidden control above. (Missed or excused papers are
+    resolved in W2.14: `absence` on the results read, `Parent.examAbsences` on.)
 parent-6. **Paying reads the payment back through the child's fees.** A parent may start a prompt but not read `GET /finance/payments/{id}`
     (the office's read), so the web re-reads the whole fees list every 3 seconds for up to 90 seconds. A family read of one payment
     would be one small call.
