@@ -1,4 +1,4 @@
-import { apiFetchChildMedical, type FamilyHealthView } from "./api/parentHealthApi";
+import { apiFetchChildMedical, apiFetchUnreadMedicalNotices, apiMarkMedicalNoticesRead, type FamilyHealthView } from "./api/parentHealthApi";
 import { onApi } from "./backend";
 import { FULL_MEDICAL_ACCESS, NotOnApiError, type MedicalAccess } from "./capabilities";
 import * as medicalApi from "./api/medicalApi";
@@ -773,7 +773,7 @@ export async function fetchChildMedical(studentId: string): Promise<ChildMedical
 
 /** Unread sick bay notices for this guardian, across their children: the badge. */
 export async function fetchUnreadMedicalNotices(profileId: string): Promise<number> {
-  if (onApi()) throw new NotOnApiError("Unread medical notices");
+  if (onApi()) return apiFetchUnreadMedicalNotices();
   const { count, error } = await supabase().from("medical_notices").select("id", { count: "exact", head: true })
     .eq("profile_id", profileId).is("read_at", null);
   if (error) throw new Error(error.message);
@@ -781,7 +781,7 @@ export async function fetchUnreadMedicalNotices(profileId: string): Promise<numb
 }
 
 export async function markMedicalNoticesRead(studentId: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Marking medical notices read");
+  if (onApi()) return apiMarkMedicalNoticesRead(studentId);
   const { error } = await supabase().rpc("mark_medical_notices_read", { p_student_id: studentId });
   if (error) throw new Error(error.message);
 }

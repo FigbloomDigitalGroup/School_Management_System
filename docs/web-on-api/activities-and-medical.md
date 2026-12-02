@@ -72,7 +72,6 @@ told. Since W2.2 (web half; the API half is `GET /health/sick-bay/visits`, `apps
 | The medication round, the overdue-doses banner and Requests | the API's medication flow is different (the school asks, the family consents, the office approves, a schedule, then one record per dose) from the one these screens are built on (the family asks, the nurse approves, and the screen adds and stops schedules itself). The school-wide lists exist now (W2.2) but only school administrators may read them, so this waits on the owner's decision on the flow (`SICK-BAY-LISTS.md`, "What the web half can and cannot show") |
 | The medication compliance figure and table on Reports ("Doses given") | they need the schedules, authorizations and dose records, which only school administrators may read (`resource.medication.read`); not built on the API lists yet |
 | Doctor, support needs, emergency contact and "medicines taken" on a health record | the API's health record holds a blood group, allergies, conditions, diet notes and emergency notes only. `saveStudentHealth` refuses a form that fills in anything else, and names it |
-| "Opening this record is noted in the audit trail" | reading a learner's health record or dose records writes no audit event |
 | The People page's Health editor (`admin/people`) | it stays hidden: it asks for the fields above |
 
 **Since W2.3 (web half; the API half is `apps/api/docs/SICK-BAY-VISIT.md`, migration 137)** the visit window has the three controls that were hidden:
@@ -101,6 +100,12 @@ told. Since W2.2 (web half; the API half is `GET /health/sick-bay/visits`, `apps
 | Medicine given shown to parents | the parent's health read on the API does not carry it (parent pages are W2.4 and later) |
 | Moving a visit's time in past a medicine already given | the API does not check a corrected time in against the medicines of the visit |
 
+**Since W2.4** opening a learner's record is recorded by the server (the profile read and the dose-record read each write an event), so the
+record window says "Opening this record is recorded by the system. The school's own audit log does not list it." That is deliberate: the
+API hides every `viewed` event from the school's own audit log (`Medical.recordOpenAuditVisibleToSchool` is off on the API build), so the
+window does not promise what the school cannot see. Making these events visible to the school is an owner decision. Only a school
+administrator can open a record at all on the API (the Medical area lacks `resource.medication.read`, finding am-1).
+
 How the model is mapped (`medicalApi.ts`):
 
 - A visit carries a learner id only, so the board reads each learner by id (a few visits cost a few calls; the whole school's learners
@@ -119,8 +124,11 @@ How the model is mapped (`medicalApi.ts`):
   correction of a record replaces its outcome. `held` and `exception` are counted on their own ("held back or noted as an
   exception"). Only the last 60 days show.
 - The learner box uses the API's own search (`q`, eight at most) and does not read the whole school on each key.
-- Telling families: the choice is saved, but the API reports `guardian_notices_available: false`, so the page says notices are not
-  sent yet (finding 15).
+- Telling families (W2.4): the choice is saved and now acts. When a visit's outcome is set or changes, the learner's guardians who
+  have an account are told in the app and by a push, if the school's setting covers that outcome ("serious" is sent home, referred or
+  admitted; "all" is every outcome). A guardian with no account cannot be told, and the page does not say how many there are. It applies
+  to the next outcome; nothing already sent is sent again. A notice names the child's first name and where they went, never the
+  complaint or the nurse's notes.
 
 ## Checked on a real API, by role
 

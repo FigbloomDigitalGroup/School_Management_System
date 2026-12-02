@@ -4,6 +4,7 @@ import {
   FULL_MEDICAL_ACCESS, MEDICAL_HEALTH_HIDDEN, MEDICAL_LEARNERS_HIDDEN, medicalAccessNotes, medicalCapabilities, NotOnApiError,
 } from "../capabilities";
 import {
+  fetchChildMedical,
   addVisitMedication, approveRequest, declineRequest, fetchDoses, fetchMedicalAccess, fetchMedicalStock, fetchNotifyPolicy,
   fetchOpenVisits, fetchPendingRequests, fetchSchedules, fetchUnreadMedicalNotices, fetchVisits, findMedicalLearners, logVisit,
   markMedicalNoticesRead, markVisitAttendance, openMedicalRecord, pushMedicalNotices, recordDose, requestMedication, saveNotifyPolicy,
@@ -93,13 +94,15 @@ describe("what the sick bay screen offers", () => {
     expect(medicalCapabilities()).toEqual({
       visitHistory: true, closedVisitNeedsReason: false, timeInNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
       medicationRound: true, medicationRequests: true, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
+      recordOpenAuditVisibleToSchool: true,
     });
     // W2.2 and W2.3: the visit history, the visit half of the reports, the time in, the medicine given and the register mark are on;
     // the round, the requests and the compliance report are not.
     initBackend({ kind: "api", apiUrl: BASE });
     expect(medicalCapabilities()).toEqual({
       visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-      medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: false, recordOpenAudited: false,
+      medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: true, recordOpenAudited: true,
+      recordOpenAuditVisibleToSchool: false,
     });
   });
 
@@ -384,8 +387,8 @@ describe("one learner's medical record", () => {
 describe("telling families", () => {
   it("reads and saves the policy", async () => {
     boot({
-      [`GET ${H}/medical-settings`]: { body: { settings: { notify_guardians: "all", guardian_notices_available: false } } },
-      [`PUT ${H}/medical-settings`]: { body: { settings: { notify_guardians: "serious", guardian_notices_available: false } } },
+      [`GET ${H}/medical-settings`]: { body: { settings: { notify_guardians: "all", guardian_notices_available: true } } },
+      [`PUT ${H}/medical-settings`]: { body: { settings: { notify_guardians: "serious", guardian_notices_available: true } } },
     });
     expect(await fetchNotifyPolicy(T)).toBe("all");
     await saveNotifyPolicy(T, "serious");
@@ -660,6 +663,56 @@ describe("the visit: time in, medicine given, the stock picker and the register 
   });
 });
 
+describe("sick bay notices to guardians (W2.4)", () => {
+  const NOTICE = (o: Record<string, unknown> = {}) => ({
+    id: "b1111111-1111-4111-8111-111111111111", learner_id: L1, visit_id: V1, outcome: "home", title: "Amina visited the sick bay",
+    body: "Amina was seen by the school nurse at 09:30 and is being sent home. Please arrange to collect them. Open Health for the details.",
+    created_at: "2026-11-24T06:31:00Z", read_at: null, ...o,
+  });
+  const FAMILY_HEALTH = { profile: null, sick_bay_visits: [], medication_authorizations: [], medication_schedules: [], medication_administrations: [] };
+
+  it("shows a child's notices on the Health page, newest first as the server sends them, with the learner as the student", async () => {
+    boot({
+      [`GET ${P}/me/children/${L1}/health`]: { body: { health: FAMILY_HEALTH } },
+      [`GET ${P}/me/children/${L1}/health/notices`]: list("notices", [NOTICE(), NOTICE({ id: "b2222222-2222-4222-8222-222222222222", outcome: "rest", read_at: "2026-11-24T07:00:00Z" })]),
+    });
+    const m = await fetchChildMedical(L1);
+    expect(m.notices).toEqual([
+      { id: "b1111111-1111-4111-8111-111111111111", student_id: L1, visit_id: V1, outcome: "home", title: "Amina visited the sick bay", body: expect.stringContaining("is being sent home"), created_at: "2026-11-24T06:31:00Z", read_at: null },
+      expect.objectContaining({ outcome: "rest", read_at: "2026-11-24T07:00:00Z" }),
+    ]);
+    expect(api.callsTo(`GET ${P}/me/children/${L1}/health/notices`)[0]!.query.get("limit")).toBe("20");
+  });
+
+  it("shows no notices, and does not fail the page, when the notices read is refused or the API has no such route", async () => {
+    boot({
+      [`GET ${P}/me/children/${L1}/health`]: { body: { health: FAMILY_HEALTH } },
+      [`GET ${P}/me/children/${L1}/health/notices`]: refused("not_found", 404),
+    });
+    expect((await fetchChildMedical(L1)).notices).toEqual([]);
+  });
+
+  it("reads the unread count across the children, and 0 when the API cannot say", async () => {
+    boot({ [`GET ${P}/me/health/notices/unread-count`]: { body: { unread: 3 } } });
+    expect(await fetchUnreadMedicalNotices(U1)).toBe(3);
+    boot({ [`GET ${P}/me/health/notices/unread-count`]: refused("forbidden", 403) });
+    expect(await fetchUnreadMedicalNotices(U1)).toBe(0);
+  });
+
+  it("marks one child's notices read with a fresh idempotency key each time, and passes a refusal on", async () => {
+    boot({ [`POST ${P}/me/children/${L1}/health/notices/read`]: { body: { marked: 2 } } });
+    await markMedicalNoticesRead(L1);
+    await markMedicalNoticesRead(L1);
+    const calls = api.callsTo(`POST ${P}/me/children/${L1}/health/notices/read`);
+    expect(calls).toHaveLength(2);
+    const keys = calls.map((c) => Object.entries(c.headers).find(([k]) => k.toLowerCase() === "idempotency-key")?.[1]);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[0]).not.toBe(keys[1]);
+    boot({ [`POST ${P}/me/children/${L1}/health/notices/read`]: refused("not_found", 404) });
+    await expect(markMedicalNoticesRead(L1)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
 describe("what the API cannot do, which throws before any call", () => {
   it.each([
     ["medication schedules", () => fetchSchedules(T, "2026-11-01", "2026-11-30")],
@@ -670,8 +723,6 @@ describe("what the API cannot do, which throws before any call", () => {
     ["pending medication requests", () => fetchPendingRequests(T)],
     ["approving a request", () => approveRequest("r1", { drug: "x", dose: "y", times: ["08:00"], starts_on: "2026-11-24", ends_on: null, notes: "" })],
     ["declining a request", () => declineRequest("r1", "no")],
-    ["unread medical notices", () => fetchUnreadMedicalNotices(U1)],
-    ["marking notices read", () => markMedicalNoticesRead(L1)],
     ["asking for medication", () => requestMedication(T, L1, {} as never, null)],
     ["withdrawing a request", () => withdrawMedicationRequest("r1")],
   ])("%s", async (_what, run) => {

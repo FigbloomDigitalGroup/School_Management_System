@@ -548,7 +548,7 @@ export interface ParentCapabilities {
   activityEvents: boolean;
   /** Ask the nurse to give a medicine, and withdraw a request (parents have no such write on the API). */
   medicationRequests: boolean;
-  /** Notices from the sick bay (never written by the API: finding 15). */
+  /** Notices from the sick bay: what the school told the family about a visit (written by the API since W2.4; the Health page, the badge). */
   sickBayNotices: boolean;
   /** API only: the health details on file and the medicines waiting for a guardian's consent. */
   medicationConsent: boolean;
@@ -648,20 +648,30 @@ export interface MedicalCapabilities {
    * on the API lists yet: they are read by school administrators only (`resource.medication.read`), not the Medical area.
    */
   medicationCompliance: boolean;
-  /** Whether sick-bay notices are emitted to guardians (the API persists the policy but reports guardian_notices_available: false). */
+  /**
+   * Whether sick-bay notices are emitted to guardians: on the API (W2.4) a visit's outcome that is set or changes tells the learner's
+   * guardians who have an account (in the app, and a push), under the school's setting. A guardian with no account is not told.
+   */
   guardianNoticesEmitted: boolean;
-  /** Whether opening a learner's medical record is written to the audit trail (the API's profile and dose-record reads write no audit event). */
+  /** Whether opening a learner's medical record is written to the audit trail (on the API the server records the profile and dose-record reads). */
   recordOpenAudited: boolean;
+  /**
+   * Whether the school's own audit log lists those reads. Supabase: yes. API: no, the server records them but hides `viewed` events from
+   * the school's log by design, so the record window must not promise the school can see them (apps/api/docs/SICK-BAY-NOTICES.md).
+   */
+  recordOpenAuditVisibleToSchool: boolean;
 }
 
 const MEDICAL_ON_SUPABASE: MedicalCapabilities = {
   visitHistory: true, closedVisitNeedsReason: false, timeInNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
   medicationRound: true, medicationRequests: true, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
+  recordOpenAuditVisibleToSchool: true,
 };
 
 const MEDICAL_ON_API: MedicalCapabilities = {
   visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-  medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: false, recordOpenAudited: false,
+  medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: true, recordOpenAudited: true,
+  recordOpenAuditVisibleToSchool: false,
 };
 
 export function medicalCapabilities(): MedicalCapabilities {
