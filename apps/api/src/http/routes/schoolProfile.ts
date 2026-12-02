@@ -11,7 +11,14 @@ import {
   CONTACT_EMAIL_PATTERN,
   CONTACT_PHONE_PATTERN,
 } from "../../modules/directory/contact.js";
-import { getSchoolProfile, patchSchoolProfile } from "../../modules/directory/schoolProfile.js";
+import {
+  getSchoolProfile,
+  patchSchoolProfile,
+  PAYMENT_FIELDS,
+  PAYMENT_NUMBER_PATTERN,
+  PAYMENT_TEXT_FORBIDDEN,
+  PAYMENT_TEXT_MAX_LENGTH,
+} from "../../modules/directory/schoolProfile.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
 import { clientIp } from "../clientIp.js";
 import { forbidden, validationError } from "../errors.js";
@@ -19,6 +26,16 @@ import { withTenantRequest } from "../tenantRequest.js";
 import { parseOrThrow } from "../validation.js";
 
 const UuidParam = uuidString;
+
+// How the school asks to be paid (docs/SCHOOL-PAYMENT-DETAILS.md). `null` clears a value. The two M-Pesa numbers are exactly 5 to 7 digits (no
+// spaces, no letters). Bank details and notes are trimmed first, then must be 1 to 500 characters with no control characters but tab and line breaks.
+const paymentNumber = z.string().regex(new RegExp(PAYMENT_NUMBER_PATTERN)).nullable().optional();
+const paymentText = z
+  .string()
+  .transform((v) => v.trim())
+  .pipe(z.string().min(1).max(PAYMENT_TEXT_MAX_LENGTH).refine((v) => !PAYMENT_TEXT_FORBIDDEN.test(v)))
+  .nullable()
+  .optional();
 
 const PatchSchema = z
   .strictObject({
@@ -39,6 +56,10 @@ const PatchSchema = z
     contact_phone: z.string().regex(new RegExp(CONTACT_PHONE_PATTERN)).nullable().optional(),
     moe_registration: z.string().min(1).max(64).nullable().optional(),
     accent: z.string().regex(new RegExp(ACCENT_PATTERN)).nullable().optional(),
+    payment_paybill: paymentNumber,
+    payment_till: paymentNumber,
+    payment_bank_details: paymentText,
+    payment_notes: paymentText,
   })
   .refine((v) => Object.keys(v).length > 0, { message: "At least one field is required" });
 
@@ -83,9 +104,24 @@ export async function registerSchoolProfileRoutes(app: FastifyInstance, pool: Ap
         });
         throw err;
       }
+      // Where parents are told to send the school's money is the same kind of power as the school's identity: full-administrator-only (the safest
+      // default; the owner may widen it to the bursar later), and it needs a recent sign-in below. The detail names the field group, never a value.
+      const touchesPayment = PAYMENT_FIELDS.some((f) => parsed[f] !== undefined);
+      if (touchesPayment && !mayAdminister(auth.authz)) {
+        const err = forbidden("Only a school administrator can change how the school asks to be paid");
+        attachDenialAudit(err, {
+          eventType: "rbac.permission.denied",
+          actorUserId: auth.authz.userId,
+          tenantId: auth.authz.tenantId,
+          detail: { permission: "school.payment_details.write", role: auth.authz.role },
+          ip: clientIp(request),
+        });
+        throw err;
+      }
       // The school's identity and clock (name, timezone: the timezone defines every school-local date) need recent authentication.
       // Other profile fields (address, county, contacts, logo key) are ordinary content and are deliberately not gated.
-      if (parsed.name !== undefined || parsed.timezone !== undefined) await assertRecentAuth(tx, app.appConfig, auth.session.id);
+      // The payment details are gated the same way: a stolen session must not be able to point every parent's payment at another account.
+      if (parsed.name !== undefined || parsed.timezone !== undefined || touchesPayment) await assertRecentAuth(tx, app.appConfig, auth.session.id);
       const schoolProfile = await patchSchoolProfile(tx, {
         tenantId: params.tenantId,
         actorUserId: auth.user.id,

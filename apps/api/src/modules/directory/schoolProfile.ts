@@ -10,6 +10,18 @@ import {
 
 export type InstitutionType = "k12" | "higher_ed";
 
+/**
+ * How the school asks to be paid (docs/SCHOOL-PAYMENT-DETAILS.md, migration 142). Paybill and till are the M-Pesa numbers (5 to 7 digits);
+ * bank details and notes are free text of 1 to 500 characters once trimmed. Each is `null` until a school administrator sets it. The same
+ * rules are CHECK constraints on `school_profiles`, so a value that skips this module is still refused by the database.
+ */
+export const PAYMENT_NUMBER_PATTERN = "^[0-9]{5,7}$";
+export const PAYMENT_TEXT_MAX_LENGTH = 500;
+/** Every control character except tab, line feed and carriage return (a bank's details may run over a few lines). */
+export const PAYMENT_TEXT_FORBIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+export const PAYMENT_FIELDS = ["payment_paybill", "payment_till", "payment_bank_details", "payment_notes"] as const;
+export type PaymentField = (typeof PAYMENT_FIELDS)[number];
+
 export interface PublicSchoolProfile {
   tenantId: string;
   name: string;
@@ -27,6 +39,10 @@ export interface PublicSchoolProfile {
   // P3-AUDIT-005: no logo storage key is accepted from, or returned to, a client. A server-assigned
   // key will be introduced with the storage integration (same contract as directory documents).
   accent: string | null;
+  payment_paybill: string | null;
+  payment_till: string | null;
+  payment_bank_details: string | null;
+  payment_notes: string | null;
   updated_at: string | null;
 }
 
@@ -43,6 +59,10 @@ export interface PatchSchoolProfileInput {
   contact_phone?: string | null;
   moe_registration?: string | null;
   accent?: string | null;
+  payment_paybill?: string | null;
+  payment_till?: string | null;
+  payment_bank_details?: string | null;
+  payment_notes?: string | null;
   ip?: string | null;
 }
 
@@ -92,6 +112,24 @@ function validateProfileFields(input: {
   }
 }
 
+/**
+ * The payment details of the resulting record (docs/SCHOOL-PAYMENT-DETAILS.md). The route has already trimmed and checked what a client
+ * sent; this checks the record that will be stored, so a stray value cannot be carried forward by a PATCH that touches something else.
+ */
+function validatePaymentFields(next: Record<PaymentField, string | null>): void {
+  for (const field of ["payment_paybill", "payment_till"] as const) {
+    const v = next[field];
+    if (v != null && !new RegExp(PAYMENT_NUMBER_PATTERN).test(v)) throw validationError(`${field} must be 5 to 7 digits`);
+  }
+  for (const field of ["payment_bank_details", "payment_notes"] as const) {
+    const v = next[field];
+    if (v == null) continue;
+    if (v.length < 1 || v.length > PAYMENT_TEXT_MAX_LENGTH || v !== v.trim() || PAYMENT_TEXT_FORBIDDEN.test(v)) {
+      throw validationError(`${field} must be 1 to ${PAYMENT_TEXT_MAX_LENGTH} characters of text, with no leading or trailing space`);
+    }
+  }
+}
+
 export async function getSchoolProfile(
   db: Tx,
   input: { tenantId: string },
@@ -111,12 +149,16 @@ export async function getSchoolProfile(
     contact_phone: string | null;
     moe_registration: string | null;
     accent: string | null;
+    payment_paybill: string | null;
+    payment_till: string | null;
+    payment_bank_details: string | null;
+    payment_notes: string | null;
     updated_at: Date | string | null;
   }>(
     `SELECT t.id, t.name, t.slug, t.status, t.timezone, t.organization_id,
             p.county, p.country, p.level, p.institution_type,
             p.contact_email, p.contact_phone, p.moe_registration,
-            p.accent, p.updated_at
+            p.accent, p.payment_paybill, p.payment_till, p.payment_bank_details, p.payment_notes, p.updated_at
        FROM tenants t
        LEFT JOIN school_profiles p ON p.tenant_id = t.id
       WHERE t.id = $1`,
@@ -139,6 +181,10 @@ export async function getSchoolProfile(
     contact_phone: row.contact_phone,
     moe_registration: row.moe_registration,
     accent: row.accent,
+    payment_paybill: row.payment_paybill,
+    payment_till: row.payment_till,
+    payment_bank_details: row.payment_bank_details,
+    payment_notes: row.payment_notes,
     updated_at: isoStamp(row.updated_at),
   };
 }
@@ -223,10 +269,17 @@ export async function patchSchoolProfile(
   const moe_registration =
     input.moe_registration !== undefined ? input.moe_registration : current.moe_registration;
   const accent = input.accent !== undefined ? input.accent : current.accent;
+  const payment: Record<PaymentField, string | null> = {
+    payment_paybill: input.payment_paybill !== undefined ? input.payment_paybill : current.payment_paybill,
+    payment_till: input.payment_till !== undefined ? input.payment_till : current.payment_till,
+    payment_bank_details: input.payment_bank_details !== undefined ? input.payment_bank_details : current.payment_bank_details,
+    payment_notes: input.payment_notes !== undefined ? input.payment_notes : current.payment_notes,
+  };
 
   // Validate the resulting record, not just the submitted fields, so a value that predates this
   // rule cannot be silently carried forward by a PATCH that touches something else.
   validateProfileFields({ contact_email, contact_phone, accent });
+  validatePaymentFields(payment);
 
   // logo_object_key is intentionally not written here (P3-AUDIT-005).
   // The row is guaranteed to exist and be locked by ensureProfileRowLocked; the ON CONFLICT arm
@@ -234,8 +287,9 @@ export async function patchSchoolProfile(
   await db.query(
     `INSERT INTO school_profiles (
        tenant_id, county, country, level, institution_type,
-       contact_email, contact_phone, moe_registration, accent, updated_at
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())
+       contact_email, contact_phone, moe_registration, accent,
+       payment_paybill, payment_till, payment_bank_details, payment_notes, updated_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now())
      ON CONFLICT (tenant_id) DO UPDATE SET
        county = EXCLUDED.county,
        country = EXCLUDED.country,
@@ -245,6 +299,10 @@ export async function patchSchoolProfile(
        contact_phone = EXCLUDED.contact_phone,
        moe_registration = EXCLUDED.moe_registration,
        accent = EXCLUDED.accent,
+       payment_paybill = EXCLUDED.payment_paybill,
+       payment_till = EXCLUDED.payment_till,
+       payment_bank_details = EXCLUDED.payment_bank_details,
+       payment_notes = EXCLUDED.payment_notes,
        updated_at = now()`,
     [
       input.tenantId,
@@ -256,6 +314,10 @@ export async function patchSchoolProfile(
       contact_phone,
       moe_registration,
       accent,
+      payment.payment_paybill,
+      payment.payment_till,
+      payment.payment_bank_details,
+      payment.payment_notes,
     ],
   );
 
@@ -268,6 +330,19 @@ export async function patchSchoolProfile(
     },
     ip: input.ip ?? null,
   });
+
+  // A change to how the school asks to be paid is a financial event of its own (classified `financial`, migration 106's `^finance\.`). The
+  // detail names the fields and never carries a number, a bank detail or a note, as `directory.school_profile.updated` above never does.
+  const changedPayment = PAYMENT_FIELDS.filter((f) => payment[f] !== current[f]);
+  if (changedPayment.length > 0) {
+    await recordSecurityEvent(db, {
+      eventType: "finance.payment_details.updated",
+      actorUserId: input.actorUserId,
+      tenantId: input.tenantId,
+      detail: { fields: changedPayment, cleared: changedPayment.filter((f) => payment[f] === null) },
+      ip: input.ip ?? null,
+    });
+  }
 
   return getSchoolProfile(db, { tenantId: input.tenantId });
 }
