@@ -12,6 +12,7 @@ import {
   publishAnnouncement,
   type AnnouncementChannel,
 } from "../../modules/communications/announcements.js";
+import { getAnnouncementReach } from "../../modules/communications/reach.js";
 import { notFound } from "../errors.js";
 import { assertUuid, inTenant, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
@@ -63,6 +64,15 @@ export async function registerCommunicationsRoutes(app: FastifyInstance, pool: A
         limit: page.limit,
         rawCursor: page.rawCursor,
       });
+    });
+  });
+
+  // How many accounts an announcement to each audience reaches: the composer's "Reaches N people". Counts only, so no audit event.
+  app.get(`${P}/announcements/reach`, async (request) => {
+    const params = request.params as { tenantId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.announcement.write", { ip, deferAudit: true });
+      return { reach: await getAnnouncementReach(tx) };
     });
   });
 

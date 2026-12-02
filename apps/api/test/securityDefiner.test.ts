@@ -439,6 +439,11 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
     grantees: ["figbloom_app"],
     why: "audience membership for inbox visibility; reads school_memberships as owner with fixed search_path; class/form_level deferred until account linking",
   },
+  "communications_announcement_reach()": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "announcement reach (140): communications_audience_reaches counted for the whole school; guardian_accounts and learner_accounts are owner-only, read the way family_my_children() and student_my_learner() read them; no argument, school and person from the transaction (42501 without them); answers counts and class ids only",
+  },
   "communications_announcements_guard()": {
     secdef: false,
     grantees: [],
@@ -638,6 +643,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "jobs_operator_cancel(uuid,uuid,text,inet)",
   "finance_mpesa_quarantine_has_receipt(text,text)",
   "communications_audience_reaches(uuid,jsonb,uuid)",
+  "communications_announcement_reach()",
   "device_tokens_register(uuid,text,text)",
   "device_tokens_revoke(uuid,text)",
   "medication_learner_guardian_users(uuid)",

@@ -13761,6 +13761,53 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/communications/announcements/reach:
+    get:
+      tags:
+        - communications
+      summary: How many accounts an announcement reaches
+      description: >
+        For the composer's "Reaches N people". It is the rule that decides what each person sees, counted for the whole school,
+        so the number is the number of accounts that would see an announcement to that audience: `everyone` and `roles` count
+        accounts with a live membership; for each active class and each form level, the parent accounts, the learner accounts and
+        the staff accounts (a class teacher or a teacher assigned to the class) it reaches. A parent or learner is an account
+        with a live link to a learner on the class roll; a guardian or learner with no account is not counted, because nobody can
+        see the announcement for them. Form levels count the current academic year for parents and learners, and match the
+        form level number only (Grade 1 and Form 1 are both level 1), as the server does. The `recipients` field some
+        composers put in an audience is not read by the server: a class or form-level announcement reaches parents, learners and
+        staff alike. Counts and class ids only; no person is named. Requires `resource.announcement.write`.
+      operationId: communicationsAnnouncementReach
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.announcement.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - reach
+                properties:
+                  reach:
+                    $ref: "#/components/schemas/AnnouncementReach"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /v1/tenants/{tenantId}/communications/announcements/inbox:
     get:
       tags:
@@ -32321,6 +32368,81 @@ components:
         - term_id
         - opted_in
       additionalProperties: false
+    AnnouncementReach:
+      type: object
+      additionalProperties: false
+      required:
+        - everyone
+        - roles
+        - classes
+        - form_levels
+      properties:
+        everyone:
+          type: integer
+          minimum: 0
+          description: Accounts with a live membership at the school, of any role.
+        roles:
+          type: array
+          description: The same, by role. Only roles that have at least one account.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - role
+              - accounts
+            properties:
+              role:
+                type: string
+              accounts:
+                type: integer
+                minimum: 0
+        classes:
+          type: array
+          description: Every active class, with the accounts an announcement to that class reaches.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - class_id
+              - parents
+              - students
+              - staff
+            properties:
+              class_id:
+                type: string
+                format: uuid
+              parents:
+                type: integer
+                minimum: 0
+              students:
+                type: integer
+                minimum: 0
+              staff:
+                type: integer
+                minimum: 0
+        form_levels:
+          type: array
+          description: Every form level that has an active class, with the accounts an announcement to that form level reaches.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - form_level
+              - parents
+              - students
+              - staff
+            properties:
+              form_level:
+                type: integer
+              parents:
+                type: integer
+                minimum: 0
+              students:
+                type: integer
+                minimum: 0
+              staff:
+                type: integer
+                minimum: 0
     CommunicationsAnnouncement:
       type: object
       additionalProperties: false
