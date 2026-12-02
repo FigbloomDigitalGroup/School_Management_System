@@ -1,6 +1,8 @@
-import type { ChildMedical, DoseStatus, MedicationDose, MedicationSchedule, SickBayVisit, VisitOutcome } from "../medical";
+import type { ChildMedical, DoseStatus, MedicalNotice, MedicationDose, MedicationSchedule, SickBayVisit, VisitOutcome } from "../medical";
 import { VISIT_OUTCOMES } from "../medical";
+import { newIdempotencyKey } from "../queue";
 import { apiClient } from "./client";
+import { isApiError } from "./errors";
 import { familyTenantId } from "./parentApi";
 import type { components } from "./schema";
 
@@ -12,11 +14,13 @@ import type { components } from "./schema";
  * consents to; the nurse's rounds are *administrations*. So:
  *  - visits, schedules and doses are mapped onto the types the Health page already shows;
  *  - the health profile and the authorizations (with the consent a guardian is asked for) come as `family`, which only the API has;
- *  - there are no sick-bay notices to guardians (finding 15) and no parent-made medicine requests, so `notices` and `requests` are empty
- *    and `parentCapabilities()` hides what would have used them.
+ *  - the school's notices about a visit (W2.4) come from `GET .../me/children/{learnerId}/health/notices`, newest first; there are no
+ *    parent-made medicine requests, so `requests` is empty and `parentCapabilities()` hides what would have used them. Against an
+ *    API without the notices routes, or when they are refused, there are none to show and the badge reads 0.
  */
 
 type FamilyHealth = components["schemas"]["FamilyHealth"];
+type ApiNotice = components["schemas"]["FamilyHealthNotice"];
 export type MedicationAuthorizationView = {
   id: string;
   medication: string;
@@ -115,10 +119,50 @@ export function medicalFromFamily(h: FamilyHealth, studentId: string, tenantId: 
   };
 }
 
+export function noticeFromApi(n: ApiNotice): MedicalNotice {
+  return { id: n.id, student_id: n.learner_id, visit_id: n.visit_id, outcome: n.outcome, title: n.title, body: n.body, created_at: n.created_at, read_at: n.read_at };
+}
+
+/** The notices the page shows: the newest ones. An API without the route, or a refusal, means there are none to show. */
+const NOTICES_SHOWN = 20;
+async function readChildNotices(tenantId: string, studentId: string): Promise<MedicalNotice[]> {
+  try {
+    const res = await apiClient().get("/v1/tenants/{tenantId}/me/children/{learnerId}/health/notices", {
+      path: { tenantId, learnerId: studentId }, query: { limit: NOTICES_SHOWN }, tenantId,
+    });
+    return res.notices.map(noticeFromApi);
+  } catch (err) {
+    if (isApiError(err)) return [];
+    throw err;
+  }
+}
+
 export async function apiFetchChildMedical(studentId: string): Promise<ChildMedical> {
   const tenantId = familyTenantId();
-  const res = await apiClient().get("/v1/tenants/{tenantId}/me/children/{learnerId}/health", { path: { tenantId, learnerId: studentId }, tenantId });
-  return medicalFromFamily(res.health, studentId, tenantId);
+  const [res, notices] = await Promise.all([
+    apiClient().get("/v1/tenants/{tenantId}/me/children/{learnerId}/health", { path: { tenantId, learnerId: studentId }, tenantId }),
+    readChildNotices(tenantId, studentId),
+  ]);
+  return { ...medicalFromFamily(res.health, studentId, tenantId), notices };
+}
+
+/** A guardian's unread sick bay notices across their current children: the Health badge. 0 when the API cannot say. */
+export async function apiFetchUnreadMedicalNotices(): Promise<number> {
+  const tenantId = familyTenantId();
+  try {
+    return (await apiClient().get("/v1/tenants/{tenantId}/me/health/notices/unread-count", { path: { tenantId }, tenantId })).unread;
+  } catch (err) {
+    if (isApiError(err)) return 0;
+    throw err;
+  }
+}
+
+/** Marks the caller's notices about one child read (opening the child's Health page does it). */
+export async function apiMarkMedicalNoticesRead(studentId: string): Promise<void> {
+  const tenantId = familyTenantId();
+  await apiClient().post("/v1/tenants/{tenantId}/me/children/{learnerId}/health/notices/read", {
+    path: { tenantId, learnerId: studentId }, tenantId, idempotencyKey: newIdempotencyKey(),
+  });
 }
 
 /** A guardian's answer to one medicine the school asked consent for (the existing consent endpoint; a parent may answer for their own child only). */

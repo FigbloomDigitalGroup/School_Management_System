@@ -4,7 +4,7 @@ import { initBackend } from "../backend";
 import { announcementsCapabilities } from "../capabilities";
 import { publishAnnouncement } from "../materials";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
-import { activeApiChannels, recentAnnouncementFromApi } from "./announcementsApi";
+import { activeApiChannels, reachFromApi, recentAnnouncementFromApi } from "./announcementsApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -49,14 +49,14 @@ afterEach(() => {
 });
 
 describe("capabilities & helpers", () => {
-  it("hides reachCounts, attachments, signatures, aiHelper and smsAndEmail on the API, and enables all on Supabase", () => {
+  it("shows the reach counts but not the parents/learners/both choice on the API (the server ignores it), hides attachments, signatures, aiHelper and smsAndEmail, and enables all on Supabase", () => {
     initBackend({ kind: "supabase" });
     expect(announcementsCapabilities()).toEqual({
-      reachCounts: true, attachments: true, signatures: true, aiHelper: true, smsAndEmail: true,
+      reachCounts: true, recipientsChoice: true, attachments: true, signatures: true, aiHelper: true, smsAndEmail: true,
     });
     initBackend({ kind: "api", apiUrl: BASE });
     expect(announcementsCapabilities()).toEqual({
-      reachCounts: false, attachments: false, signatures: false, aiHelper: false, smsAndEmail: false,
+      reachCounts: true, recipientsChoice: false, attachments: false, signatures: false, aiHelper: false, smsAndEmail: false,
     });
   });
 
@@ -103,6 +103,75 @@ describe("fetchAnnouncementsData on API", () => {
     const d = await fetchAnnouncementsData(T);
     expect(d.classes).toEqual([]);
     expect(d.years).toEqual([]);
+    expect(d.recent).toHaveLength(1);
+  });
+});
+
+const REACH = {
+  everyone: 100,
+  roles: [
+    { role: "parent", accounts: 60 }, { role: "school_admin", accounts: 2 }, { role: "staff", accounts: 3 },
+    { role: "student", accounts: 20 }, { role: "teacher", accounts: 10 },
+  ],
+  classes: [
+    { class_id: C1, parents: 12, students: 9, staff: 3 },
+    { class_id: C2, parents: 0, students: 0, staff: 1 },
+  ],
+  form_levels: [
+    { form_level: 1, parents: 25, students: 18, staff: 4 },
+    { form_level: 2, parents: 30, students: 22, staff: 5 },
+  ],
+};
+
+describe("reach counts (W2.18)", () => {
+  it("maps accounts by role, and a class or year group as parents + learners + staff (the server sends to all of them)", () => {
+    const years = [{ key: "primary:1", level: "primary", year: 1 }, { key: "secondary:2", level: "secondary", year: 2 }] as never;
+    const r = reachFromApi(REACH, years);
+    expect(r.byRole).toEqual({ everyone: 100, parents: 60, students: 20, teachers: 10, staff: 15 });
+    expect(r.reachByClass.get(C1)).toEqual({ guardians: 12, students: 9, both: 24 });
+    expect(r.reachByClass.get(C2)).toEqual({ guardians: 0, students: 0, both: 1 });
+    // the server matches a year group on its number only: Grade 1 and Form 1 would both be level 1
+    expect(r.reachByYear.get("primary:1")).toEqual({ guardians: 25, students: 18, both: 47 });
+    expect(r.reachByYear.get("secondary:2")).toEqual({ guardians: 30, students: 22, both: 57 });
+  });
+
+  it("leaves a year group with no reach row out, and counts staff as every role the composer's All staff sends to (teachers included)", () => {
+    const years = [{ key: "primary:5", level: "primary", year: 5 }] as never;
+    const r = reachFromApi({ ...REACH, roles: [{ role: "driver", accounts: 4 }, { role: "teacher", accounts: 7 }, { role: "parent", accounts: 1 }] }, years);
+    expect(r.reachByYear.size).toBe(0);
+    expect(r.byRole.staff).toBe(11);
+    expect(r.byRole.teachers).toBe(7);
+  });
+
+  it("reads the reach with the composer's data, and marks it known", async () => {
+    boot({
+      [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+      [`GET ${P}/classes`]: list("classes", [
+        klass({ id: C1, name: "Form 2 West", form_level: 2, education_level: "secondary" }),
+        klass({ id: C2, name: "Grade 1 East", form_level: 1, education_level: "primary" }),
+      ]),
+      [`GET ${P}/communications/announcements`]: list("announcements", [announcement()]),
+      [`GET ${P}/communications/announcements/reach`]: { body: { reach: REACH } },
+    });
+    const d = await fetchAnnouncementsData(T);
+    expect(d.reachKnown).toBe(true);
+    expect(d.byRole.everyone).toBe(100);
+    expect(d.reachByClass.get(C1)?.both).toBe(24);
+    expect(d.reachByYear.get("secondary:2")?.both).toBe(57);
+    expect(api.callsTo(`GET ${P}/communications/announcements/reach`)).toHaveLength(1);
+  });
+
+  it("shows no number, not a zero, when the reach is refused, and still loads everything else", async () => {
+    boot({
+      [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+      [`GET ${P}/classes`]: list("classes", [klass()]),
+      [`GET ${P}/communications/announcements`]: list("announcements", [announcement()]),
+      [`GET ${P}/communications/announcements/reach`]: refused("forbidden", 403, "Missing permission"),
+    });
+    const d = await fetchAnnouncementsData(T);
+    expect(d.reachKnown).toBe(false);
+    expect(d.byRole.everyone).toBe(0);
+    expect(d.classes).toHaveLength(1);
     expect(d.recent).toHaveLength(1);
   });
 });
