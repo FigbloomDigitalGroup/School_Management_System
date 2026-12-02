@@ -315,6 +315,35 @@ describe("Global OpenAPI parity, static schema completeness & Stage 12–16 runt
     expect(sbPatch.statusCode).toBe(200);
     check("PATCH", "/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}", 200, sbPatch.json());
 
+    // W2.3 (docs/SICK-BAY-VISIT.md): a visit logged with its own time in, a medicine given at it, and the nurse's stock picker. The
+    // register mark and the stock-linked medicine are checked against the same schemas in test/sickBay.visit.test.ts.
+    const sbOpen = await ctx.app.inject({
+      method: "POST",
+      url: `/v1/tenants/${ids.tenantA}/health/sick-bay/visits`,
+      headers,
+      payload: { learner_id: learnerId, complaint: "Sore throat", time_in: new Date(Date.now() - 3_600_000).toISOString() },
+    });
+    expect(sbOpen.statusCode, sbOpen.body).toBe(201);
+    check("POST", "/v1/tenants/{tenantId}/health/sick-bay/visits", 201, sbOpen.json());
+    const sbMed = await ctx.app.inject({
+      method: "POST",
+      url: `/v1/tenants/${ids.tenantA}/health/sick-bay/visits/${sbOpen.json().visit.id}/medications`,
+      headers,
+      payload: { drug: "Paracetamol", dose: "500 mg" },
+    });
+    expect(sbMed.statusCode, sbMed.body).toBe(201);
+    check("POST", "/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}/medications", 201, sbMed.json());
+    const sbOpenAgain = await ctx.app.inject({
+      method: "GET",
+      url: `/v1/tenants/${ids.tenantA}/health/sick-bay/visits/${sbOpen.json().visit.id}`,
+      headers,
+    });
+    check("GET", "/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}", 200, sbOpenAgain.json());
+    expect(sbOpenAgain.json().visit.medications.map((m: { id: string }) => m.id)).toEqual([sbMed.json().medication.id]);
+    const sbStock = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/health/medical-stock`, headers });
+    expect(sbStock.statusCode, sbStock.body).toBe(200);
+    check("GET", "/v1/tenants/{tenantId}/health/medical-stock", 200, sbStock.json());
+
     // The visit list over a date range (docs/SICK-BAY-LISTS.md): the discharged visit is in it; today's range in the school's own zone
     const sbToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
     const sbList = await ctx.app.inject({

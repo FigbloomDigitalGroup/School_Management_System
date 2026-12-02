@@ -14110,6 +14110,10 @@ paths:
       tags:
         - health_services
       summary: Log a sick-bay visit
+      description: "Logs a learner into the sick bay. `time_in` is optional: the time the learner came in, if it is not now (an
+        ISO-8601 time with an offset, no later than 5 minutes ahead and no earlier than 366 days back, else `400`). Like every
+        visit this route returns, the new visit carries `medications` (empty). Audited `health.sick_bay.visit_created`
+        (`timeInSupplied` says whether a time was sent). See apps/api/docs/SICK-BAY-VISIT.md."
       operationId: sickBayVisitCreate
       security:
         - bearerAuth: []
@@ -14244,6 +14248,13 @@ paths:
       tags:
         - health_services
       summary: Update a sick-bay visit
+      description: "A discharged visit is final: any change needs a `correction_reason` of 3 characters or more in the same request
+        (else `409`), is recorded in the visit's correction history, and a visit cannot be reopened. `time_in` (an ISO-8601 time with an
+        offset, no later than 5 minutes ahead, no earlier than 366 days back, and not after `time_out`) may be corrected, open or
+        discharged, but a CHANGE of it always needs `correction_reason` in the same request (else `400` on an open visit; the `409`
+        above comes first on a discharged one). A `time_in` equal to the current one, to the millisecond, is no change: no reason is
+        needed and it is not in `changedFields`. The history keeps the reason, the time it was and the time it is. The audit event
+        lists `time_in` in `changedFields`. The visit carries its `medications`. See apps/api/docs/SICK-BAY-VISIT.md."
       operationId: sickBayVisitPatch
       security:
         - bearerAuth: []
@@ -14293,6 +14304,191 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}/medications:
+    post:
+      tags:
+        - health_services
+      summary: Record a medicine given at an open sick-bay visit
+      description: "Adds one medicine (drug, dose, when) to an OPEN visit; a discharged visit is final and answers `409`. A medicine
+        given is never edited or removed. `given_at` defaults to now and may be at most 5 minutes ahead and not before the visit's
+        `time_in` (else `400`). With `inventory_item_id` and `stock_quantity` (both or neither) the units come off that Medical stock
+        line in the same transaction, through a real `used` inventory movement (purpose `Sick bay`; no learner, drug or dose in it):
+        the item must be a Medical stock line of this school (`400` otherwise), not written off (`409`), and have that many left
+        (`409`); any refusal leaves no medicine row and no movement. An unknown visit or item, or another school's, is `404`. Needs
+        `resource.medical.write`. A retry with the same `Idempotency-Key` answers the original medicine and does not take stock a
+        second time. Audited `health.sick_bay.medication_given` (ids, whether stock was used, the units; never the drug or dose). See
+        apps/api/docs/SICK-BAY-VISIT.md."
+      operationId: sickBayVisitMedicationCreate
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.medical.write
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: visitId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SickBayMedicationCreateRequest"
+      responses:
+        "201":
+          description: The medicine as recorded (a replay with the same Idempotency-Key answers the same medicine)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - medication
+                properties:
+                  medication:
+                    $ref: "#/components/schemas/SickBayVisitMedication"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}/attendance:
+    post:
+      tags:
+        - health_services
+      summary: Mark the register from a sick-bay visit
+      description: "Marks the learner excused or absent for the school day of the visit (the day of `time_out`, else of `time_in`, in
+        the school's time zone) in the attendance register, with the note `Sick bay: sent home`, `Sick bay: referred to hospital` or
+        `Sick bay: admitted`, and stamps the visit's `attendance_mark` and `attendance_marked_at`. Only a visit whose outcome is
+        `home`, `hospital` or `admitted` can be marked (`409` otherwise), the learner must be in a class and a term must cover the day
+        (`409` otherwise). The morning register is written when the moment is before 12:00 school time or the school takes no
+        afternoon register; the afternoon register is written whenever the school takes one (so a morning mark is carried into it).
+        Marking again replaces the mark. Needs `resource.medical.write` only: the nurse needs no attendance area for this one
+        learner-day. On a discharged visit the stamp leaves one line in the visit's correction history (`Marked in the register from
+        the sick bay`). A retry with the same `Idempotency-Key` answers the current state. Audited
+        `health.sick_bay.attendance_marked` (and the usual `attendance.register.upserted`). See apps/api/docs/SICK-BAY-VISIT.md."
+      operationId: sickBayVisitAttendanceMark
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.medical.write
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: visitId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SickBayAttendanceRequest"
+      responses:
+        "200":
+          description: The visit as stamped, and the register entry that was written
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SickBayAttendanceResult"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/health/medical-stock:
+    get:
+      tags:
+        - health_services
+      summary: The school's Medical stock lines, for the nurse's picker
+      description: "The school's live stock lines in the Medical category (tracking `stock`, not written off) with what is left, by
+        name then id. The Medical area does not hold the inventory permissions, so this is its own door onto the register; it shows
+        nothing a picker does not need (no price, location or notes). `limit` is 1 to 200 and defaults to 200; the cursor is bound to
+        the school. A parameter that is not listed is `400` (checked after the permission). Not audited: no health data and no person
+        is in it. Needs `resource.medical.read`. See apps/api/docs/SICK-BAY-VISIT.md."
+      operationId: sickBayMedicalStock
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.medical.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 200. Default 200 (a school has a few dozen Medical lines; a picker wants them in one go).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 200
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: Medical stock lines
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                  - page
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MedicalStockItem"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /v1/tenants/{tenantId}/chat/conversations:
     get:
       tags:
@@ -32473,6 +32669,7 @@ components:
         - complaint
         - row_version
         - updated_at
+        - medications
       properties:
         id:
           type: string
@@ -32561,6 +32758,11 @@ components:
         updated_at:
           type: string
           format: date-time
+        medications:
+          type: array
+          description: "The medicines given at this visit, oldest first (by `given_at`, then id). Empty when none. Every route that returns a visit carries it."
+          items:
+            $ref: "#/components/schemas/SickBayVisitMedication"
     SickBayVisitCreateRequest:
       type: object
       additionalProperties: false
@@ -32575,6 +32777,10 @@ components:
           type: string
           minLength: 1
           maxLength: 300
+        time_in:
+          type: string
+          format: date-time
+          description: "When the learner came in, if not now (an ISO-8601 time with an offset; at most 5 minutes ahead, at most 366 days back). Default now."
         temperature_c:
           type:
             - number
@@ -32672,6 +32878,147 @@ components:
             - string
             - "null"
           maxLength: 2000
+        time_in:
+          type: string
+          format: date-time
+          description: "Corrects when the learner came in (an ISO-8601 time with an offset; at most 5 minutes ahead, at most 366 days
+            back, not after `time_out`). A CHANGE needs `correction_reason` in the same request; the same time as now is no change."
+    SickBayMedicationCreateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - drug
+        - dose
+      properties:
+        drug:
+          type: string
+          minLength: 1
+          maxLength: 120
+        dose:
+          type: string
+          minLength: 1
+          maxLength: 120
+        given_at:
+          type: string
+          format: date-time
+          description: "When it was given (an ISO-8601 time with an offset). Default now; at most 5 minutes ahead and not before the visit's `time_in`."
+        inventory_item_id:
+          type: string
+          format: uuid
+          description: "The Medical stock line it came out of. Send it with `stock_quantity`, or send neither."
+        stock_quantity:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: "How many units come off the stock line (a `used` movement for the school's day of `given_at`). Send it with `inventory_item_id`, or send neither."
+    SickBayVisitMedication:
+      type: object
+      additionalProperties: false
+      description: "One medicine given at a visit. Never edited or removed. The stock movement it caused, and any name, are not shown."
+      required:
+        - id
+        - visit_id
+        - drug
+        - dose
+        - given_at
+        - given_by
+        - inventory_item_id
+        - stock_quantity
+      properties:
+        id:
+          type: string
+          format: uuid
+        visit_id:
+          type: string
+          format: uuid
+        drug:
+          type: string
+        dose:
+          type: string
+        given_at:
+          type: string
+          format: date-time
+        given_by:
+          type:
+            - string
+            - "null"
+          format: uuid
+        inventory_item_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        stock_quantity:
+          type:
+            - integer
+            - "null"
+    SickBayAttendanceRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mark
+      properties:
+        mark:
+          type: string
+          enum:
+            - excused
+            - absent
+    SickBayAttendanceResult:
+      type: object
+      additionalProperties: false
+      required:
+        - visit
+        - register
+      properties:
+        visit:
+          $ref: "#/components/schemas/SickBayVisit"
+        register:
+          type: object
+          additionalProperties: false
+          description: "What was written to the register: the school day, the register(s) (morning, afternoon or both) and the mark."
+          required:
+            - taken_on
+            - sessions
+            - mark
+          properties:
+            taken_on:
+              type: string
+              format: date
+            sessions:
+              type: array
+              items:
+                type: string
+                enum:
+                  - morning
+                  - afternoon
+            mark:
+              type: string
+              enum:
+                - excused
+                - absent
+    MedicalStockItem:
+      type: object
+      additionalProperties: false
+      description: "One live Medical stock line, for the picker."
+      required:
+        - id
+        - name
+        - quantity
+        - unit
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        quantity:
+          type: integer
+          minimum: 0
+          description: What is left.
+        unit:
+          type:
+            - string
+            - "null"
     MedicationAuthorization:
       type: object
       additionalProperties: false

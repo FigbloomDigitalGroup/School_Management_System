@@ -148,10 +148,16 @@ No new permission: `resource.inventory.read` and `.write` already mean "the regi
    those either. On Supabase, closing an issue as lost takes the copies off the count, and a damaged return is back on the
    shelf, so only `out` counts. The rule is the same (stock never below what the register owes to issues); the accounting
    underneath is the API's own. For a consumable this almost never matters: kitchen food is not issued.
-3. **Sick-bay medicine is not counted as use.** Supabase's ledger adds medicine the sick bay gave from a Medical stock line
-   (`visit_medications`) as `used` for "Sick bay". The API's sick bay does not take medicine from stock (migration 052
-   deferred it), so there is nothing to count: on the API clinic use must be recorded as `used` movements. Stock levels and
-   the S1b reports therefore read movements only. (The weekly clinic flags still use sick-bay visits as their driver.)
+3. **Sick-bay medicine is counted as use, through the movement (W2.3).** Supabase's ledger adds medicine the sick bay gave from
+   a Medical stock line (`visit_medications`) as `used` for "Sick bay", as a second source next to the movements. The API
+   does it the other way round: `POST /health/sick-bay/visits/{visitId}/medications` with a stock line calls
+   `recordStockMovement` in the same transaction and posts a real `used` movement (purpose `Sick bay`, no learner, drug or dose
+   in it; `SICK-BAY-VISIT.md`). So the ledger, usage, stock levels, cost reports and flags count it **once**, because they read
+   movements only and nothing reads `visit_medications` for stock. A medicine given **without** a stock line moves no stock
+   (it is a record of care). Before W2.3 (migration 052 had deferred it) clinic use had to be recorded by hand as `used`
+   movements; that still works, and a hand-recorded `used` movement for a medicine that was also entered on a visit would count
+   twice, so a school should use one or the other for a given dose. (The weekly clinic flags still use sick-bay visits as their
+   driver.)
 4. **The trigger runs as the caller** (SECURITY INVOKER; Supabase: SECURITY DEFINER). Row security then decides which item it
    can lock and move, and the runtime role already holds the column grants it needs (`UPDATE` of `quantity`,
    `unit_cost_cents`). No owner rights are lent.
