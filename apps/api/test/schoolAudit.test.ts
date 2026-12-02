@@ -103,7 +103,7 @@ describe("school audit log", () => {
     "auth.login.success", "auth.login.failure", "auth.logout", "auth.mfa.enrolled", "auth.password.changed",
     "rbac.permission.denied", "rbac.staff_areas.denied", "rbac.org_delegation.denied", "family.child.denied", "ai.bloom.denied", "ai.bloom.queried",
     "notifications.outbox.enqueued", "identity.external.linked",
-    "health.sick_bay.visit_viewed", "health.sick_bay.board_viewed", "health.sick_bay.visit_list_viewed", "health.medication.list_viewed", "communications.visit.viewed", "communications.visit.list_viewed",
+    "health.sick_bay.visit_viewed", "health.sick_bay.board_viewed", "health.sick_bay.visit_list_viewed", "health.medication.list_viewed", "health.learner_profile.viewed", "health.medication_record.viewed", "communications.visit.viewed", "communications.visit.list_viewed",
     "communications.chat.started", "communications.notification_preferences.updated",
     "finance.mpesa.operator_inconclusive", "storage.object.upload_initiated", "storage.object.download_authorized",
     "attendance.register.stale_ignored",
