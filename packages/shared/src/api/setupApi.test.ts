@@ -14,6 +14,7 @@ import { classGroupFromApi, subjectFromApi, termFromApi, yearNumberOf } from "./
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
+const CURRENT_TERM = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const YEAR = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OLD_YEAR = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const C1 = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
@@ -25,7 +26,8 @@ const TEACHER2 = "7f7f7f7f-7f7f-47f7-87f7-7f7f7f7f7f7f";
 
 const stamp = { created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" };
 const year = (o: Record<string, unknown> = {}) => ({ id: YEAR, tenantId: T, label: "2026", starts_on: "2026-01-01", ends_on: "2026-12-31", is_current: true, ...stamp, ...o });
-const term = (o: Record<string, unknown> = {}) => ({ id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", tenantId: T, academic_year_id: YEAR, index: 2, label: "Term 2, 2026", starts_on: "2026-05-01", ends_on: "2026-08-01", is_current: true, ...stamp, ...o });
+const term = (o: Record<string, unknown> = {}) => ({ id: CURRENT_TERM, tenantId: T, academic_year_id: YEAR, index: 2, label: "Term 2, 2026", starts_on: "2026-05-01", ends_on: "2026-08-01", is_current: true, ...stamp, ...o });
+const feeItem = (n: number, o: Record<string, unknown> = {}) => ({ id: `f-${n}`, tenantId: T, term_id: CURRENT_TERM, name: `Fee ${n}`, amount_minor: 100_000, currency: "KES", applies_to: "all", form_level: null, active: true, archived_at: null, ...stamp, ...o });
 const klass = (o: Record<string, unknown> = {}) => ({ id: C1, tenantId: T, academic_year_id: YEAR, name: "Form 2 West", form_level: 2, education_level: "secondary", pathway: null, stream: "West", class_teacher_staff_id: TEACHER, room: null, active: true, archived_at: null, ...stamp, ...o });
 const subject = (o: Record<string, unknown> = {}) => ({ id: S1, tenantId: T, code: "ENG", name: "English", education_level: null, min_form_level: null, max_form_level: null, is_core: true, active: true, archived_at: null, ...stamp, ...o });
 const staff = (o: Record<string, unknown> = {}) => ({ id: TEACHER, tenantId: T, full_name: "Tabitha Teacher", staff_title: null, classification: "teacher", phone: null, email: null, userId: null, active: true, archived_at: null, ...stamp, ...o });
@@ -278,6 +280,7 @@ describe("the term and the school's details", () => {
     [`GET ${P}/staff`]: list("staff", [staff()]),
     [`GET ${P}/class-memberships`]: list("memberships", [membership(C1, 1), membership(C1, 2), membership(C2, 3)]),
     [`GET ${P}/learners`]: list("learners", [learner(1), learner(2), learner(3)]),
+    [`GET ${P}/finance/fee-items`]: list("fee_items", [feeItem(1), feeItem(2), feeItem(3)]),
     ...extra,
   });
 
@@ -288,7 +291,7 @@ describe("the term and the school's details", () => {
     expect(d.classes.map((c) => c.name)).toEqual(["Form 2 West"]);
     expect(d.subjectsCount).toBe(2);
     expect(d.activeStudents).toBe(2);
-    expect(d.feeItemsCount).toBe(0);
+    expect(d.feeItemsCount).toBe(3);
     expect(d.teacherOptions).toEqual([{ id: TEACHER, full_name: "Tabitha Teacher" }]);
   });
 
@@ -300,6 +303,53 @@ describe("the term and the school's details", () => {
   it("has no term when none is current", async () => {
     boot(setup({ [`GET ${P}/academic-terms`]: list("terms", [term({ is_current: false })]) }));
     expect((await fetchTermSetup(T)).term).toBeNull();
+  });
+
+  describe("the fee structure step's count of fee items", () => {
+    const feeCalls = () => api.callsTo(`GET ${P}/finance/fee-items`);
+
+    it("counts the current term's active fee items, asking for that term only", async () => {
+      boot(setup());
+      expect((await fetchTermSetup(T)).feeItemsCount).toBe(3);
+      expect(feeCalls()).toHaveLength(1);
+      expect(feeCalls()[0]!.query.get("termId")).toBe(CURRENT_TERM);
+      expect(feeCalls()[0]!.query.get("active")).toBe("true");
+      expect(feeCalls()[0]!.query.get("limit")).toBe("200");
+    });
+
+    it("is 0 for a term with no fee items", async () => {
+      boot(setup({ [`GET ${P}/finance/fee-items`]: list("fee_items", []) }));
+      expect((await fetchTermSetup(T)).feeItemsCount).toBe(0);
+    });
+
+    it("follows the pages to the end, so a long fee structure is counted whole", async () => {
+      boot(setup({
+        [`GET ${P}/finance/fee-items`]: (call) => (call.query.get("cursor") === "p2"
+          ? list("fee_items", [feeItem(4), feeItem(5)])
+          : list("fee_items", [feeItem(1), feeItem(2), feeItem(3)], "p2")),
+      }));
+      expect((await fetchTermSetup(T)).feeItemsCount).toBe(5);
+      expect(feeCalls().map((c) => c.query.get("cursor"))).toEqual([null, "p2"]);
+    });
+
+    it("asks nothing and counts 0 when the school has no current term", async () => {
+      boot(setup({ [`GET ${P}/academic-terms`]: list("terms", [term({ is_current: false })]) }));
+      expect((await fetchTermSetup(T)).feeItemsCount).toBe(0);
+      expect(feeCalls()).toHaveLength(0);
+    });
+
+    it("is null, not 0, when the person may not read fee items, and the rest of the checklist still loads", async () => {
+      boot(setup({ [`GET ${P}/finance/fee-items`]: refused("forbidden", 403, "You do not have permission") }));
+      const d = await fetchTermSetup(T);
+      expect(d.feeItemsCount).toBeNull();
+      expect(d.subjectsCount).toBe(2);
+      expect(d.term).toMatchObject({ name: "Term 2, 2026" });
+    });
+
+    it("raises any other failure, as the other lists do, rather than showing it as 0", async () => {
+      boot(setup({ [`GET ${P}/finance/fee-items`]: refused("internal_error", 500, "boom") }));
+      await expect(fetchTermSetup(T)).rejects.toMatchObject({ code: "internal_error" });
+    });
   });
 
   it("starts a term in a year that does not exist yet: makes the year, sets it current, makes the term, sets it current", async () => {
@@ -362,6 +412,37 @@ describe("the term and the school's details", () => {
     boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
     await saveSchoolAccent(T, "#112233");
     expect(api.callsTo(`PATCH ${P}/school-profile`)[0]!.body).toEqual({ accent: "#112233" });
+  });
+
+  describe("how the school asks to be paid (W2.20)", () => {
+    it("sends all four values trimmed, and a blank as none (which clears it)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      await saveSchoolPaymentMethods(T, { paybill: " 522522 ", till: "", bankDetails: "  Equity Bank, Acc 0123\nBranch: Kiambu ", notes: "   " });
+      await saveSchoolPaymentMethods(T, { paybill: "", till: "123456", bankDetails: "", notes: "Use the admission number" });
+      const [a, b] = api.callsTo(`PATCH ${P}/school-profile`);
+      expect(a!.body).toEqual({ payment_paybill: "522522", payment_till: null, payment_bank_details: "Equity Bank, Acc 0123\nBranch: Kiambu", payment_notes: null });
+      expect(b!.body).toEqual({ payment_paybill: null, payment_till: "123456", payment_bank_details: null, payment_notes: "Use the admission number" });
+    });
+
+    it("says in words what is wrong with a number or a text before sending anything", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      const blank = { paybill: "", till: "", bankDetails: "", notes: "" };
+      await expect(saveSchoolPaymentMethods(T, { ...blank, paybill: "5225" })).rejects.toThrow("The paybill number is 5 to 7 digits");
+      await expect(saveSchoolPaymentMethods(T, { ...blank, paybill: "522 522" })).rejects.toThrow("The paybill number is 5 to 7 digits");
+      await expect(saveSchoolPaymentMethods(T, { ...blank, paybill: "12345678" })).rejects.toThrow("The paybill number is 5 to 7 digits");
+      await expect(saveSchoolPaymentMethods(T, { ...blank, till: "abc123" })).rejects.toThrow("The till number is 5 to 7 digits");
+      await expect(saveSchoolPaymentMethods(T, { ...blank, bankDetails: "x".repeat(501) })).rejects.toThrow("Keep the bank details to 500 characters or fewer.");
+      await expect(saveSchoolPaymentMethods(T, { ...blank, notes: "x".repeat(501) })).rejects.toThrow("Keep the note to 500 characters or fewer.");
+      expect(api.calls).toHaveLength(0);
+      // The limits themselves are allowed.
+      await saveSchoolPaymentMethods(T, { paybill: "12345", till: "1234567", bankDetails: "x".repeat(500), notes: "y".repeat(500) });
+      expect(api.callsTo(`PATCH ${P}/school-profile`)).toHaveLength(1);
+    });
+
+    it("passes the API's refusal on (only a school administrator may change it)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { status: 403, body: { error: { code: "forbidden", message: "Only a school administrator can change how the school asks to be paid" } } } });
+      await expect(saveSchoolPaymentMethods(T, { paybill: "522522", till: "", bankDetails: "", notes: "" })).rejects.toMatchObject({ code: "forbidden" });
+    });
   });
 });
 
@@ -550,7 +631,7 @@ describe("what the API cannot do yet", () => {
   it("throws NotOnApiError rather than doing nothing", async () => {
     boot({});
     const attempts = [
-      () => saveSchoolPaymentMethods(T, { paybill: "1", till: "", bankDetails: "", notes: "" }), () => saveSchoolLogo(T, "https://x/logo.png"),
+      () => saveSchoolLogo(T, "https://x/logo.png"),
       () => fetchLatestExamMeans(T, ["a"]), () => markLearnersLeft(["a"]), () => moveLearnersToClass(C2, ["a"]), () => fetchPromotionRoster(C1),
     ];
     for (const attempt of attempts) {
@@ -566,8 +647,10 @@ describe("setupCapabilities", () => {
     initBackend({ kind: "supabase" });
     const caps = setupCapabilities();
     expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore"]);
-    // The Supabase screens keep the KICD catalogue and every wording they had.
+    // The Supabase screens keep the KICD catalogue and every wording they had, and both fee steps.
     expect(caps.kicdCatalogue).toBe(true);
+    expect(caps.feeSetup).toBe(true);
+    expect(caps.paymentMethods).toBe(true);
     expect(caps.deleteClass).toBe(true);
   });
 
@@ -579,8 +662,11 @@ describe("setupCapabilities", () => {
       expect(caps[name], name).toBe(true);
     }
     // Not backed, each for its own slice: the KICD catalogue needs a subject-to-learning-area link; the rest are other slices.
-    for (const name of ["kicdCatalogue", "promoteClass", "feeSetup", "schoolCrest", "aiSettings"] as const) {
+    for (const name of ["kicdCatalogue", "promoteClass", "schoolCrest", "aiSettings"] as const) {
       expect(caps[name], name).toBe(false);
     }
+    // W2.20: the fee structure step counts the term's fee items from the finance list, and the payment methods form saves to the school profile.
+    expect(caps.feeSetup).toBe(true);
+    expect(caps.paymentMethods).toBe(true);
   });
 });

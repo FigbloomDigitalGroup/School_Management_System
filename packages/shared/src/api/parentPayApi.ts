@@ -1,8 +1,11 @@
 import type { PayInput, PayOptions, PayResult } from "../mpesaPay";
 import { outcomeOf } from "../mpesaPay";
+import type { ParsedPaymentSms } from "../paymentSms";
+import { newIdempotencyKey } from "../queue";
 import { apiClient } from "./client";
 import { isApiError, userMessage } from "./errors";
 import { apiFetchChildFees, apiFetchChildren, familyTenantId } from "./parentApi";
+import type { components } from "./schema";
 
 /**
  * Paying a fee by M-Pesa from a parent's account on apps/api (the API side of `payWithMpesa`).
@@ -68,5 +71,59 @@ export async function apiPayWithMpesa(input: PayInput, options: PayOptions = {})
     const outcome = payment ? outcomeOf({ status: payment.status, failure_reason: payment.failure_reason, mpesa_receipt: payment.mpesa_receipt }) : null;
     if (outcome) return outcome;
     if (Date.now() >= deadline) return { kind: "unconfirmed" };
+  }
+}
+
+// ---------------------------------------------------------------- a payment proof, pasted
+
+/** What the API accepts as a transaction code (`FinanceSubmitProofRequest.txn_code`). Every code `parsePaymentSms` reads fits it. */
+const TXN_CODE = /^[A-Za-z0-9][A-Za-z0-9.-]{3,40}$/;
+const SMS_MIN = 10;
+const SMS_MAX = 2000;
+const NOTE_MAX = 500;
+
+/**
+ * Sends a family's proof of payment from the confirmation message they pasted: `POST .../finance/proofs`, a fresh idempotency key per call.
+ * A parent may send it for a child they are linked to, a learner for their own invoice (anyone else is a 403 with the same words, and so
+ * is an invoice that does not exist); the server decides which, from the sign-in, and records who sent it. The proof is a pasted message only: the API
+ * keeps no file (no object storage yet), so none is sent here, and the caller must not offer one (`paymentProofFiles`). The school's
+ * statement is still checked by the office, which confirms a proof only by recording its payment.
+ *
+ * The server's refusals are written for people and are used as they are: the invoice is voided, the code is already recorded as a
+ * payment, the same code is already waiting for review (409), the account is not linked to the learner (403). What the screen could
+ * already know is said before anything is sent. Nothing is sent without a transaction code: it is what the office looks up.
+ */
+export async function apiSubmitPaymentProof(input: {
+  invoiceId: string;
+  note?: string;
+  sms: { text: string; parsed: ParsedPaymentSms };
+}): Promise<void> {
+  const text = input.sms.text.trim();
+  const p = input.sms.parsed;
+  if (!p.code) throw new Error("There is no transaction code in that message.");
+  if (!TXN_CODE.test(p.code)) throw new Error("The transaction code in that message is not one the school can accept. Check you pasted the whole confirmation message.");
+  if (text.length < SMS_MIN) throw new Error("That message is too short to be a payment confirmation. Paste the whole message.");
+  if (text.length > SMS_MAX) throw new Error(`That message is too long (${SMS_MAX} characters at most). Paste only the confirmation message.`);
+  const note = input.note?.trim();
+  if (note && note.length > NOTE_MAX) throw new Error(`The note is too long (${NOTE_MAX} characters at most).`);
+
+  const tenantId = familyTenantId();
+  const body: components["schemas"]["FinanceSubmitProofRequest"] = {
+    invoice_id: input.invoiceId,
+    sms_text: text,
+    txn_source: p.source,
+    txn_code: p.code,
+    ...(note ? { note } : {}),
+    ...(p.amountCents !== null && p.amountCents > 0 ? { txn_amount_minor: p.amountCents } : {}),
+    ...(p.paidAt ? { txn_at: p.paidAt } : {}),
+    ...(p.payee ? { txn_payee: p.payee.slice(0, 120) } : {}),
+    ...(p.payeeNumber ? { txn_payee_number: p.payeeNumber.slice(0, 30) } : {}),
+    ...(p.account ? { txn_account: p.account.slice(0, 60) } : {}),
+  };
+  try {
+    await apiClient().post("/v1/tenants/{tenantId}/finance/proofs", { path: { tenantId }, body, tenantId, idempotencyKey: newIdempotencyKey() });
+  } catch (err) {
+    // The form shows `.message`; the API's own words for a refusal, ours for the failures that have none (offline, timed out).
+    throw new Error(isApiError(err) ? userMessage(err) : err instanceof Error ? err.message : "The proof could not be sent.");
   }
 }

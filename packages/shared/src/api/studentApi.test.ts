@@ -10,6 +10,8 @@ import { fetchOwnLearnerInventory } from "../inventory";
 import { askTutor } from "../ai";
 import { fetchChatContacts, fetchMyConversations } from "../chat";
 import { payWithMpesa } from "../mpesaPay";
+import { PAYMENT_PROOF_FILE_NOT_ON_API, sendPaymentProof } from "../paymentProofs";
+import { parsePaymentSms } from "../paymentSms";
 import { loadStudentData, loadStudentFeeData, markAssignmentHandedIn, markStudentNoticeRead } from "../studentData";
 import { currentPeriodIndex, fetchClassTimetable } from "../timetable";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -223,13 +225,18 @@ describe("what a learner cannot do on the API", () => {
   it("turns off the controls the API has no endpoint for", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(studentCapabilities()).toMatchObject({ homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false, progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true });
+    // A pasted payment proof can be sent on the API; a file with it cannot (no storage).
+    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: false });
     initBackend({ kind: "supabase" });
+    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: true });
     expect(Object.values(studentCapabilities()).filter((v) => v === false)).toEqual([false]);
     expect(studentCapabilities().familyReportCards).toBe(false);
     // The student flags mirror the parent's for the same reads.
     initBackend({ kind: "api", apiUrl: BASE });
     expect(studentCapabilities().homeworkDone).toBe(parentCapabilities().homeworkDone);
     expect(studentCapabilities().materialFiles).toBe(parentCapabilities().materialFiles);
+    expect(studentCapabilities().paymentProofSubmit).toBe(parentCapabilities().paymentProofSubmit);
+    expect(studentCapabilities().paymentProofFiles).toBe(parentCapabilities().paymentProofFiles);
   });
 
   it("fails loudly, without asking, when something calls for what is not there", async () => {
@@ -332,6 +339,53 @@ describe("the learner's own fees", () => {
     });
     expect(await payWithMpesa({ invoiceId: inv, amountCents: 100_000, msisdn: "254712345678" }, { intervalMs: 1 })).toMatchObject({ kind: "failed" });
     expect(api.callsTo(`GET ${P}/me/children`)).toHaveLength(0);
+  });
+});
+
+describe("a learner sending a payment proof for their own invoice (the pasted message only)", () => {
+  const SMS = "SJQ4ABC12D Confirmed. Ksh15,000.00 sent to ST MARYS SCHOOL for account ADM-1001 on 26/10/26 at 10:15 AM New M-PESA balance is Ksh1,000.00.";
+  const ROUTE = `POST ${P}/finance/proofs`;
+  const INV = "b1111111-1111-4111-8111-111111111111";
+  const send = (over: Partial<Parameters<typeof sendPaymentProof>[0]> = {}) =>
+    sendPaymentProof({ tenantId: T, invoiceId: INV, uploadedBy: "profile-s", sms: { text: SMS, parsed: parsePaymentSms(SMS) }, ...over });
+
+  it("posts the same pasted-message proof as a parent's, with a fresh idempotency key each time and no look up of children", async () => {
+    boot({ [ROUTE]: { status: 201, body: { proof: { id: "pr-new", status: "pending" } } } });
+    await send({ note: "From my own phone" });
+    await send();
+    const calls = api.callsTo(ROUTE);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.body).toEqual({
+      invoice_id: INV, note: "From my own phone", sms_text: SMS, txn_source: "mpesa", txn_code: "SJQ4ABC12D", txn_amount_minor: 1_500_000,
+      txn_at: "2026-10-26T10:15:00+03:00", txn_payee: "ST MARYS SCHOOL", txn_account: "ADM-1001",
+    });
+    expect(calls[0]!.body).not.toHaveProperty("file");
+    expect(calls[0]!.headers).toMatchObject({ authorization: "Bearer tok", "x-tenant-id": T });
+    expect(calls[0]!.headers["idempotency-key"]).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);
+    expect(calls[0]!.headers["idempotency-key"]).not.toBe(calls[1]!.headers["idempotency-key"]);
+    // A learner has no children list (a 403 for them): the proof needs none of it.
+    expect(api.calls.filter((c) => c.path.includes("/me/children"))).toHaveLength(0);
+  });
+
+  it("says the server's words when it refuses: another learner's invoice, a code already waiting or recorded", async () => {
+    const words: [number, string, string][] = [
+      [403, "forbidden", "This account is not linked to the learner as a guardian."],
+      [409, "conflict", "A proof with this transaction code is already waiting for review"],
+      [409, "conflict", "That transaction is already recorded as a payment"],
+    ];
+    for (const [status, code, message] of words) {
+      boot({ [ROUTE]: refused(status, code, message) });
+      const err = await send().then(() => null, (e: unknown) => e as Error);
+      expect(err, message).toBeInstanceOf(Error);
+      expect(err!.message).toBe(message);
+    }
+  });
+
+  it("refuses a file without asking, since the API keeps none", async () => {
+    boot({ [ROUTE]: { status: 201, body: { proof: {} } } });
+    const err = await send({ file: { uri: "x", name: "slip.pdf", type: "application/pdf", size: 10 } as never }).then(() => null, (e: unknown) => e as Error);
+    expect(err!.message).toBe(PAYMENT_PROOF_FILE_NOT_ON_API);
+    expect(api.callsTo(ROUTE)).toHaveLength(0);
   });
 });
 

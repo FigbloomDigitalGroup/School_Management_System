@@ -21,7 +21,9 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
   notice, and today's early sign-out (never the collector's ID or phone).
 - **Fees (reads):** balance, billed, paid, what the invoice is made of, charges, receipts, and the proofs already sent with their
   status and reason. **Pay with M-Pesa** asks `POST /finance/mpesa/prompts` (allowed for a linked parent) and reads the payment back from
-  the child's own fees until the provider says it settled; if M-Pesa is not set up for the school the dialog says so.
+  the child's own fees until the provider says it settled; if M-Pesa is not set up for the school the dialog says so. **Payment proof**
+  (W2.20): a parent can paste the confirmation SMS of a payment made at the bank, the paybill or the office and send it as a proof (see
+  "Payment proofs, pasted only" below); the list of proofs reloads with the child's fees.
 - **Results:** published exams by title and term, each mark with the school's own grade, the class mean (the server gives one only for
   3 or more marks) and "40 / 50" for a paper not marked out of 100; CBE strand results; the **published report cards** as a summary;
   progress over time from all terms in the family results read (up to 500 marks and 500 CBE rows), ordered by publication date.
@@ -53,8 +55,7 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
 
 | Hidden | Why |
 |---|---|
-| Send a proof of payment | its file needs object storage, which is not set up (A5, FIG-1873); the proofs already on the invoice are listed |
-| "How to pay" (paybill, till, bank) | a parent cannot read the school profile (403), and nothing else carries the school's payment details (finding `parent-3`) |
+| A photo or PDF of the slip with a proof of payment (`paymentProofFiles`) | its file needs object storage, which is not set up (A5, FIG-1873, F2); a parent sends the pasted confirmation message only (`paymentProofSubmit` is on, W2.20) |
 | Invoice and receipt signatures; documents to sign on Home | signatures wait on C12 (FIG-1880) |
 | Worksheets and videos on a piece of work | files wait on A5 (the done state and Mark done are on the API build since W2.1: a parent may mark work only for a learner in a young class, and "Undo" is offered for what the parent marked) |
 | Open a material's file | files wait on A5: the title, subject, date and the teacher's note are shown, with a note saying so |
@@ -68,6 +69,31 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
 | Chat file attachments, voice/video calls, unread badges, and chatting with learners | files wait on A5, calls on C13, unread counts are not reported, and learners have no accounts on the API yet |
 | Editing own name, phone or photo, and resetting a child's learner password (`parent/settings`) | `PATCH /v1/auth/me` and file storage (A5) do not exist yet, and learners have no sign-in accounts on the API yet (A4) |
 | Study helper monthly question counts and co-guardian names (`parent/study-helper`) | per-learner AI usage is not tracked yet, and the family read omits co-guardian user IDs (`aiCapabilities().studyHelperUsage`) |
+
+## Payment proofs, pasted only (W2.20, web half)
+
+- **Flags:** `Parent.paymentProofSubmit` and `Student.paymentProofSubmit` are on for the API build. The new flag `paymentProofFiles` (Supabase on, API off,
+  on the parent and student capabilities) keeps the file picker out of `PaymentProofForm`; the form then says a photo or PDF of a slip cannot be sent yet and
+  to show it at the school office. The Supabase build is unchanged.
+- **Call:** `apiSubmitPaymentProof` (`packages/shared/src/api/parentPayApi.ts`) is `POST /v1/tenants/{tenantId}/finance/proofs` with `invoice_id`, the pasted text
+  as `sms_text`, and what `parsePaymentSms` read (`txn_source`, `txn_code`, `txn_amount_minor`, `txn_at`, `txn_payee`, `txn_payee_number`, `txn_account`) and
+  the optional `note`; no `file`, and nothing about who is sending (the server decides: `guardian` for a parent, `learner` for a learner). A fresh
+  `Idempotency-Key` goes with every send. It is reached through `sendPaymentProof` (shared), which `uploadPaymentProof` (web) calls on the API build.
+- **Who may send:** a parent for a child they are linked to, a learner for their own invoice. Anyone else, and an invoice that does not exist, get the same 403
+  "This account is not linked to the learner as a guardian."
+- **What the person is told:** the server's own words for a refusal (409 "A proof with this transaction code is already waiting for review", 409 "That
+  transaction is already recorded as a payment", 409 "The invoice is voided", 400 "The transaction code does not appear in the message"), our words when there
+  was no answer. Before anything is sent the adapter refuses what it can already know: no transaction code, a message under 10 or over 2,000 characters, a
+  note over 500, a file.
+- **The list:** on the API the proofs come with the child's fees (`GET .../me/children/{learnerId}/fees`), so after a send the screen reads the fees again
+  (parent `reload()`, learner `reloadKey`), not the Supabase proof list.
+- **"How to pay" (`schoolPaymentDetails`, on):** the school's paybill, till, bank details and note come from `GET /v1/tenants/{tenantId}` (`paymentPaybill`, `paymentTill`,
+  `paymentBankDetails`, `paymentNotes`), which every member of the school may read, so `tenantFromApi` fills `tenant.payment_*` for a parent as for anyone else; Fees, the
+  M-Pesa dialog's offline fallback and the proof form's "wrong payee" check all read them from there. A school that has set none shows none (null, never a made-up
+  value). The school administrator sets them under Setup, "Payment methods" (`Setup.paymentMethods`, on): `saveSchoolPaymentMethods` sends all four in one
+  `PATCH /school-profile` (a blank clears a value; paybill and till are 5 to 7 digits, the two texts up to 500 characters, all said in words before sending), only a
+  full school administrator may, and the API asks for the password again (the client prompts and retries). The learner's Fees page reads the same fields.
+  The admin Fees collection's own `school` figures stay null on the API build: the screen reads `tenant`.
 
 ## How the model is mapped
 
@@ -98,7 +124,7 @@ parent-1. **A child's class carries no education level.** `FamilyChildClass` has
 parent-2. **`GET /me/transport` is untyped in the OpenAPI file** (`{ [key: string]: unknown }`) and has no coordinates for the child's stop
     and no list of the route's stops, so the family map shows the bus only and cannot say when it will arrive. Typing the answer and
     adding the route's stops (name, order, lat, lng) for the child's own route would bring the map and the arrival time back.
-parent-3. **A parent cannot read how to pay.** `GET /school-profile` is a 403 for a parent (and each page load makes that call and is
+parent-3. **(Resolved in W2.20: the details are on `GET /v1/tenants/{tenantId}`, readable by every member; the finding as first written follows.) A parent cannot read how to pay.** `GET /school-profile` is a 403 for a parent (and each page load makes that call and is
     audited as a denial), and no other read carries the school's paybill, till or bank details. A family-readable payment-methods
     read, or the details inside `/me/children/{id}/fees`, would show "How to pay" and the offline fallback of the M-Pesa dialog.
 parent-4. **There is no "current term" for a parent.** `FamilyTermRef` has `id` and `label` only, so "this term's invoice" is the newest

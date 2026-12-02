@@ -26,8 +26,8 @@ export function TermSetup() {
   const toast = useToast();
   const navigate = useNavigate();
   const { tenant } = useTenantSession();
-  // What the backend can do (capabilities.ts). On the new API there are no fees, payment methods, crest, AI settings or promotion here yet;
-  // a class's teacher can be set (the "Assign class teachers" step).
+  // What the backend can do (capabilities.ts). On the new API there are no payment methods, crest, AI settings or promotion here yet;
+  // a class's teacher can be set (the "Assign class teachers" step) and the fee structure step counts the term's fee items.
   const caps = setupCapabilities();
   const [open, setOpen] = useState<string | null>(caps.changeClassTeacher ? "teachers" : "term");
   const [reloadKey, setReloadKey] = useState(0);
@@ -209,10 +209,13 @@ export function TermSetup() {
             : `${assignedCount} of ${data.classes.length} assigned. ${unassigned.map((c) => c.name).join(" and ")} ${unassigned.length === 1 ? "is" : "are"} open.`,
         },
         {
-          id: "fees", label: "Fee structure", done: data.feeItemsCount > 0,
-          note: data.feeItemsCount > 0
-            ? `${data.feeItemsCount} fee items set up for ${data.term?.name ?? "this term"}.`
-            : "No fee items have been set up for this term yet.",
+          id: "fees", label: "Fee structure", done: (data.feeItemsCount ?? 0) > 0,
+          // null: the person may not read fee items, so there is nothing to count. Say that, not "none set up".
+          note: data.feeItemsCount === null
+            ? "Your account can't read fee items, so this can't be checked here. Someone with access to Fees can see them."
+            : data.feeItemsCount > 0
+              ? `${data.feeItemsCount} fee items set up for ${data.term?.name ?? "this term"}.`
+              : "No fee items have been set up for this term yet.",
         },
         {
           id: "branding", label: caps.schoolCrest ? "School crest and accent" : "School accent", done: caps.schoolCrest ? Boolean(logoUrl) : true,
@@ -236,7 +239,8 @@ export function TermSetup() {
     : [];
   // A step is shown only where the backend can do it.
   const hidden = new Set<string>([
-    ...(caps.feeSetup ? [] : ["fees", "payment"]),
+    ...(caps.feeSetup ? [] : ["fees"]),
+    ...(caps.paymentMethods ? [] : ["payment"]),
     ...(caps.changeClassTeacher ? [] : ["teachers"]),
     ...(caps.promoteClass ? [] : ["roll"]),
   ]);

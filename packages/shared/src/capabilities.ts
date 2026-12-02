@@ -53,8 +53,10 @@ export interface SetupCapabilities {
   kicdCatalogue: boolean;
   /** Change or clear who teaches a subject in a class once one is set. The new teacher must be an active member of staff (400 otherwise). */
   changeSubjectTeacher: boolean;
-  /** The fee structure step of the setup checklist, and the payment methods form. */
+  /** The fee structure step of the setup checklist (counts the term's fee items; on the API, reading them needs the Fees area, and a refused read is said, not shown as 0). */
   feeSetup: boolean;
+  /** The "Payment methods" step and form (paybill, till, bank details, a note). On the API only a school administrator may save it, and it asks for the password again (W2.20). */
+  paymentMethods: boolean;
   /** Upload the school's crest. */
   schoolCrest: boolean;
   /** The AI settings panel. */
@@ -64,13 +66,13 @@ export interface SetupCapabilities {
 const SETUP_ON_SUPABASE: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: false, promoteClass: true, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: false, kicdCatalogue: true, changeSubjectTeacher: true,
-  feeSetup: true, schoolCrest: true, aiSettings: true,
+  feeSetup: true, paymentMethods: true, schoolCrest: true, aiSettings: true,
 };
 
 const SETUP_ON_API: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: false, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: false, changeSubjectTeacher: true,
-  feeSetup: false, schoolCrest: false, aiSettings: false,
+  feeSetup: true, paymentMethods: true, schoolCrest: false, aiSettings: false,
 };
 
 export function setupCapabilities(): SetupCapabilities {
@@ -563,9 +565,11 @@ export interface ParentCapabilities {
   medicationConsent: boolean;
   /** The guardian's own transport notifications and mark-read action. */
   busUpdates: boolean;
-  /** Send a payment proof (a slip or the pasted message): the proof's file needs object storage that is not set up (A5). */
+  /** Send a payment proof. On the API it is the pasted confirmation message only (`POST .../finance/proofs`; W2.20). */
   paymentProofSubmit: boolean;
-  /** The school's own paybill, till and bank details under "How to pay" (a parent cannot read the school profile). */
+  /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
+  paymentProofFiles: boolean;
+  /** The school's own paybill, till and bank details under "How to pay" (W2.20: read from the school record, GET /v1/tenants/{tenantId}, which every member of the school may read). */
   schoolPaymentDetails: boolean;
   /** Reset a child's learner login password from the parent's account page (learners have no sign-in accounts on the API yet: A4). */
   childLogins: boolean;
@@ -574,14 +578,14 @@ export interface ParentCapabilities {
 const PARENT_ON_SUPABASE: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: true, signatures: true, calls: true, childProfile: true,
   progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: false, activityEvents: true,
-  medicationRequests: true, sickBayNotices: true, medicationConsent: false, busUpdates: true, paymentProofSubmit: true, schoolPaymentDetails: true,
+  medicationRequests: true, sickBayNotices: true, medicationConsent: false, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, schoolPaymentDetails: true,
   childLogins: true,
 };
 
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
   progressOverTime: true, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, activityEvents: false,
-  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: false, schoolPaymentDetails: false,
+  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, schoolPaymentDetails: true,
   childLogins: false,
 };
 
@@ -1190,8 +1194,10 @@ export interface StudentCapabilities {
   familyReportCards: boolean;
   /** Invoice and receipt signatures on Fees (signatures wait on C12 / FIG-1880). */
   signatures: boolean;
-  /** Send a proof of payment (a slip or the pasted message): the proof's file needs object storage that is not set up (A5). */
+  /** Send a proof of payment. On the API it is the pasted confirmation message only (`POST .../finance/proofs`; W2.20). */
   paymentProofSubmit: boolean;
+  /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
+  paymentProofFiles: boolean;
   /** "Your score", released results and a review of a marked paper under Exams & tests (the API marks a learner's attempt but tells them no score). */
   examScores: boolean;
   /** The study helper's checks of the learner's opt-in at an opt-in school and of an exam being open (the API's /ai/query does neither: student-6). */
@@ -1201,13 +1207,13 @@ export interface StudentCapabilities {
 const STUDENT_ON_SUPABASE: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: true, higherEdPages: true,
   progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: false,
-  signatures: true, paymentProofSubmit: true, examScores: true, studyHelperChecks: true,
+  signatures: true, paymentProofSubmit: true, paymentProofFiles: true, examScores: true, studyHelperChecks: true,
 };
 
 const STUDENT_ON_API: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
   progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true,
-  signatures: false, paymentProofSubmit: false, examScores: false, studyHelperChecks: false,
+  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, examScores: false, studyHelperChecks: false,
 };
 
 export function studentCapabilities(): StudentCapabilities {

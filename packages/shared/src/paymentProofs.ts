@@ -1,3 +1,5 @@
+import { apiSubmitPaymentProof } from "./api/parentPayApi";
+import { onApi } from "./backend";
 import { safeFileName } from "./materials";
 import type { ParsedPaymentSms } from "./paymentSms";
 import { deleteFiles } from "./files";
@@ -50,11 +52,18 @@ export function paymentProofFilePath(tenantId: string, invoiceId: string, fileNa
   return `${tenantId}/invoices/${invoiceId}/${now}-${safeFileName(fileName)}`;
 }
 
+/** What a family is told on the API build if a file reaches a send: the API keeps no file yet (`paymentProofFiles` is off, so no screen offers one). */
+export const PAYMENT_PROOF_FILE_NOT_ON_API = "Sending a photo or PDF of a slip is not available yet. Paste the confirmation message instead.";
+
 /**
  * Sends a proof: the pasted confirmation message (parsed is what
  * parsePaymentSms read from its text), a photo, or both. The database refuses
  * a transaction code already used for this school, and says so in its
  * message; a photo that went up without its proof is taken back out.
+ *
+ * On the API build it is the pasted message only (`apiSubmitPaymentProof`): the API has no file storage, so a file is refused here
+ * rather than dropped, and the server's own refusals (code already recorded or waiting, invoice voided, account not linked) are the
+ * error's message.
  */
 export async function sendPaymentProof(input: {
   tenantId: string; invoiceId: string; uploadedBy: string; note?: string;
@@ -63,6 +72,10 @@ export async function sendPaymentProof(input: {
 }): Promise<void> {
   if (!input.file && !input.sms) throw new Error("Add a photo or paste the confirmation message.");
   if (input.sms && !input.sms.parsed.code) throw new Error("There is no transaction code in that message.");
+  if (onApi()) {
+    if (input.file) throw new Error(PAYMENT_PROOF_FILE_NOT_ON_API);
+    return apiSubmitPaymentProof({ invoiceId: input.invoiceId, note: input.note, sms: input.sms! });
+  }
 
   let path: string | null = null;
   if (input.file) {

@@ -175,7 +175,9 @@ export function StudentFees() {
                 <h2 className="text-body font-semibold">Payment proof</h2>
                 <p className="mt-0.5 text-[12px] text-ink-faint">
                   {can.paymentProofSubmit
-                    ? "Paid to the school's paybill, by bank or at the office? Paste the confirmation SMS or upload the slip for the bursar to confirm."
+                    ? can.paymentProofFiles
+                      ? "Paid to the school's paybill, by bank or at the office? Paste the confirmation SMS or upload the slip for the bursar to confirm."
+                      : "Paid to the school's paybill, by bank or at the office? Paste the confirmation SMS for the bursar to confirm."
                     : "Proofs of payment the school has received for this invoice, and what became of them."}
                 </p>
               </header>
@@ -188,7 +190,9 @@ export function StudentFees() {
                   balanceCents={data.balance}
                   country={tenant.country}
                   school={{ paybill: tenant.payment_paybill, till: tenant.payment_till }}
-                  onSent={() => setProofReload((n) => n + 1)}
+                  files={can.paymentProofFiles}
+                  // On the API the proofs come with the learner's fees, so they are read again with them; Supabase asks for the list.
+                  onSent={() => { setProofReload((n) => n + 1); if (api) setReloadKey((k) => k + 1); }}
                 />
               ) : (
                 <p role="note" className="border-b border-line-soft bg-page px-4 py-3 text-[12.5px] leading-relaxed text-ink-muted">

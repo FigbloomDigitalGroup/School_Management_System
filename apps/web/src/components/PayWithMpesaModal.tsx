@@ -219,7 +219,11 @@ export function PayWithMpesaModal({ payeeName, payeeFirst, context, balanceCents
             <p className="text-[13px] text-ink-muted">Ask the school office how to pay.</p>
           )}
           <p className="text-[12px] leading-relaxed text-ink-faint">
-            {parentCapabilities().paymentProofSubmit ? "After you pay, upload your proof on the Fees page or show it at the office." : "After you pay, show your receipt at the office."} The school records the payment and {payeeFirst}'s balance updates.
+            {parentCapabilities().paymentProofSubmit
+              ? parentCapabilities().paymentProofFiles
+                ? "After you pay, upload your proof on the Fees page or show it at the office."
+                : "After you pay, paste your confirmation message on the Fees page or show it at the office."
+              : "After you pay, show your receipt at the office."} The school records the payment and {payeeFirst}'s balance updates.
           </p>
         </div>
       )}
