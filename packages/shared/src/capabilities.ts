@@ -146,8 +146,17 @@ export function peopleCapabilities(): PeopleCapabilities {
 
 /** The announcements composer screen (admin/announcements). */
 export interface AnnouncementsCapabilities {
-  /** Per-audience recipient headcounts and SMS cost preview (the API has no account-reach count endpoint yet). */
+  /**
+   * The headcount beside each audience, "Reaches N people" before sending and "Sent to N people" after. On the API (W2.18) it is the
+   * number of accounts that would see the announcement (`GET .../announcements/reach`), not of people. The SMS cost preview is
+   * `smsAndEmail`.
+   */
   reachCounts: boolean;
+  /**
+   * "Parents / Learners / Both" for a class or a year group. The API's audience rule does not read it: an announcement to a class
+   * reaches its parents, its learners and its teachers alike, so the API build does not offer the choice.
+   */
+  recipientsChoice: boolean;
   /** Attaching files to an announcement (waits on API file storage, A5 / FIG-1873). */
   attachments: boolean;
   /** Requiring guardian signatures on announcement attachments and showing signature status (waits on C12 / FIG-1880). */
@@ -159,11 +168,11 @@ export interface AnnouncementsCapabilities {
 }
 
 const ALL_ANNOUNCEMENTS: AnnouncementsCapabilities = {
-  reachCounts: true, attachments: true, signatures: true, aiHelper: true, smsAndEmail: true,
+  reachCounts: true, recipientsChoice: true, attachments: true, signatures: true, aiHelper: true, smsAndEmail: true,
 };
 
 const API_ANNOUNCEMENTS: AnnouncementsCapabilities = {
-  reachCounts: false, attachments: false, signatures: false, aiHelper: false, smsAndEmail: false,
+  reachCounts: true, recipientsChoice: false, attachments: false, signatures: false, aiHelper: false, smsAndEmail: false,
 };
 
 export function announcementsCapabilities(): AnnouncementsCapabilities {

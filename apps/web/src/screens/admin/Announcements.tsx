@@ -47,6 +47,8 @@ export function Announcements() {
   const effectiveClassId = classId || data?.classes[0]?.id || "";
   const reachFor = (id: AudienceChoice): number => (data ? announcementReach(data, id, recipients, formLevel, effectiveClassId) : 0);
   const reach = reachFor(audienceId);
+  // On the API build the number is accounts that would see it; if it could not be read, say nothing rather than 0.
+  const showReach = caps.reachCounts && data?.reachKnown !== false;
 
   const smsCost = caps.smsAndEmail && channels.sms ? smsCostCents(reach) : 0;
 
@@ -75,7 +77,7 @@ export function Announcements() {
         if (publish) await publishAnnouncement(announcementId, tenant.id);
       }
       createdId = null;
-      toast(publish ? (caps.reachCounts ? `Sent to ${reach.toLocaleString()} people` : "Announcement sent") : "Saved as a draft");
+      toast(publish ? (showReach ? `Sent to ${reach.toLocaleString()} ${caps.recipientsChoice ? "people" : "accounts"}` : "Announcement sent") : "Saved as a draft");
 
       if (publish && effectiveChannels.push) {
         await sendAnnouncementPush(announcementId).catch((pushErr: Error) => toast(`Sent, but push notifications failed: ${pushErr.message}`, "error"));
@@ -128,9 +130,9 @@ export function Announcements() {
                         <span className="block text-[13.5px] font-medium">{a.label}</span>
                         {a.hint && <span className="block text-[11.5px] text-ink-faint">{a.hint}</span>}
                       </span>
-                      {caps.reachCounts && (loading || count === null ? <Skeleton className="h-3 w-16" /> : <span className="font-mono text-[12px] text-ink-muted">{count.toLocaleString()} people</span>)}
+                      {showReach && (loading || count === null ? <Skeleton className="h-3 w-16" /> : <span className="font-mono text-[12px] text-ink-muted">{count.toLocaleString()} {caps.recipientsChoice ? "people" : "accounts"}</span>)}
                     </button>
-                    {audienceId === a.id && (a.id === "year" || a.id === "class") && (
+                    {caps.recipientsChoice && audienceId === a.id && (a.id === "year" || a.id === "class") && (
                       <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Send to">
                         {RECIPIENT_OPTIONS.map((r) => (
                           <button key={r.value} type="button" role="radio" aria-checked={recipients === r.value}
@@ -212,14 +214,17 @@ export function Announcements() {
             <div className="font-mono text-micro tracking-[0.12em] text-ink-faint">BEFORE YOU SEND</div>
             <dl className="mt-2.5 grid gap-2 text-[12.5px]">
               {/* reach is 0 until the counts land — never show that as the answer. */}
-              {caps.reachCounts && (
-                <div className="flex justify-between"><dt className="text-ink-muted">Reaches</dt><dd className="font-mono">{loading && !data ? <Skeleton className="h-3 w-16" /> : `${reach.toLocaleString()} people`}</dd></div>
+              {showReach && (
+                <div className="flex justify-between"><dt className="text-ink-muted">Reaches</dt><dd className="font-mono">{loading && !data ? <Skeleton className="h-3 w-16" /> : `${reach.toLocaleString()} ${caps.recipientsChoice ? "people" : "accounts"}`}</dd></div>
               )}
               {caps.smsAndEmail && (
                 <div className="flex justify-between"><dt className="text-ink-muted">SMS cost</dt><dd className="font-mono">{channels.sms && loading && !data ? <Skeleton className="h-3 w-16" /> : formatMoney(smsCost, tenant.country)}</dd></div>
               )}
               <div className="flex justify-between"><dt className="text-ink-muted">Cannot be unsent</dt><dd className="font-mono">correct</dd></div>
             </dl>
+            {showReach && !caps.recipientsChoice && (
+              <p className="mt-2 text-[11.5px] text-ink-faint">Counts are accounts that can sign in: families, learners and the teachers of a class. A parent or learner with no login is not counted.</p>
+            )}
             <div className="mt-3.5 grid gap-2">
               <Button block disabled={!subject.trim() || !body.trim() || sending} onClick={() => void submit(false)}>Save draft</Button>
               <Button variant="accent" block disabled={!subject.trim() || !body.trim() || sending}
