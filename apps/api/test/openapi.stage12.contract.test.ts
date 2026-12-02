@@ -82,7 +82,7 @@ describe("Stage 12 OpenAPI communications contract (OA-6)", () => {
       }
     }
     expect([...routed].sort()).toEqual(communicationsOps());
-    expect(communicationsOps().length).toBe(11);
+    expect(communicationsOps().length).toBe(12);
   });
 
   it("OA-6 runtime tour: every communications & gate-visits endpoint conforms to its OpenAPI 2xx response schema", async () => {
@@ -143,6 +143,15 @@ describe("Stage 12 OpenAPI communications contract (OA-6)", () => {
     });
     expect(inbox.statusCode).toBe(200);
     assertSchema("GET", "/v1/tenants/{tenantId}/communications/announcements/inbox", 200, inbox.json());
+
+    // 5b. GET /communications/announcements/reach (W2.18)
+    const reach = await ctx.app.inject({
+      method: "GET",
+      url: `/v1/tenants/${ids.tenantA}/communications/announcements/reach`,
+      headers,
+    });
+    expect(reach.statusCode).toBe(200);
+    assertSchema("GET", "/v1/tenants/{tenantId}/communications/announcements/reach", 200, reach.json());
 
     // 6. POST /communications/announcements/{announcementId}/read (204)
     const readAnn = await ctx.app.inject({
