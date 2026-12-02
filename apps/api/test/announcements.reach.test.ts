@@ -58,8 +58,8 @@ describe("announcement reach (W2.18)", () => {
   let admin: string;
   let year: string;
   let oldYear: string;
-  const cls: Record<string, string> = {};
-  const learners: Record<string, string> = {};
+  const cls = {} as { a2: string; b2: string; f3: string; g9: string; old: string; gone: string };
+  const learners = {} as { l1: string; l2: string; l3: string; l4: string; l5: string; l9: string; lx: string };
   const tokens: Record<string, string> = {}; // account name -> a token that can read the inbox
   let maths: string;
 
