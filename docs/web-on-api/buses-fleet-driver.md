@@ -52,12 +52,10 @@ A teacher who holds the Transport area lands in the admin console and gets the F
 
 | Hidden | Missing in the API |
 |---|---|
-| A route's stops on the maps, the stop editor, "Next stop" and its time on the driver's screen | no read of a route's stops (fleet-2) |
-| Who rides a route, "Rebuild stops from riders' homes" | no list of a route's riders, and a learner has no home pin (fleet-2) |
-| The "Driver & route" column, the "Assigned" count, "Currently ..." in Assign a driver | no read of assignments (fleet-3) |
+| The stop editor (rename, move, remove, reorder, add a stop on a route's card) | the API can add a stop and, since W2.5, read them, but cannot change, remove or reorder one (`DELETE` on stops is revoked on purpose: riders point at them). `Fleet.routeStopEditor` is off; a route's card lists its stops read only (fleet-2) |
+| Who rides a route with names and homes, "Rebuild stops from riders' homes" | the riders read (W2.5) lists ids only, a learner has no home pin (W2.7) and stops cannot be saved. `Fleet.routeRiders` stays off (fleet-2) |
 | Speeding and off-route alerts, the alert count in trip history | the API raises none. Breakdown reports are shown instead |
 | Edit or remove a vehicle or a route, make a vehicle inactive | no change or delete for either (B11) |
-| "Undo" on a child's mark | a trip event cannot be taken back (fleet-6) |
 | "Families are told" after a breakdown | an incident tells nobody (fleet-8) |
 | The driver's photo | needs file storage (A5); the API holds no photo |
 | Adding a learner to a route from People, "Home and bus" | the People slice hides it; `routePlanning.ts` throws `NotOnApiError` for it |
@@ -80,6 +78,13 @@ A write the server refuses for good (a 409 or 400) is set aside as "could not be
 and a 5xx are retried. A register held by a teacher on the old queue shape (a Supabase write) cannot be sent on the API build: it is
 set aside the same way, instead of being retried for ever and stopping the queue.
 
+## Since W2.5 (web half; the API half is `apps/api/docs/FLEET-READS.md`, migration 139)
+
+- **A route's stops** (`Fleet.routeStops`): read in order of sequence (stop 1 is the school end). They draw under the live maps and on a trip's replay, name the stops in the office's list of children on the buses, and give the driver's **Next stop** (a driver reads only their own route's stops; the screen reads them with the assignment). A route's card on the Fleet page lists its stops read only. A stop with no position is left out (nothing can be drawn or steered to it).
+- **Who drives which vehicle** (`Fleet.assignments`): the Driver & route column, the Assigned count and "Currently ..." in Assign a driver, and a bus with no trip now shows its driver, route and stops on the live map ("No route assigned" instead of "Not on a trip"). Only the office reads it; a driver's own screen still uses `GET /driver/assignments`.
+- **Undo** (`Fleet.undoRiderMark`): "Undo" returns on a child marked "Dropped off" (back on the bus) and "Not here" (waiting again) while the trip is in progress; "On the bus" cannot be taken back, as on Supabase. It is not a new mark: it takes back the mark in force by its event id (`TripRider.undo_event_id`, read with the list; read again if the list changed since), the original event is kept as history, and the child can be marked again. **It needs a signal**: an undo is never held in the offline queue ("Undo needs a signal"). Families are told nothing when a mark is taken back or made again, and a family told "dropped off" by mistake is not told again at the real drop-off (the live app's rule; see the API note).
+- The office's bus list reads each route's stops once, however many buses are on it; a person without access to the assignments or a route's stops still sees the buses, without drivers or stops.
+
 ## Things found in the API while doing this
 
 (Numbered `fleet-1` and so on, so that no other area shares a number: see "One file for each area".)
@@ -90,11 +95,11 @@ set aside the same way, instead of being retried for ever and stopping the queue
   above). `delayed` and `incident` events are **not** deduplicated, so a lost answer and a second tap makes two incidents, and two
   "delayed" notices to every family on the route. Ask: honour the header on the transport POSTs (at least events and trips), or
   give an event a client id.
-- **fleet-2. A route's stops cannot be read.** There is no `GET` for stops and `GET /transport-routes` carries none. They can be
+- **fleet-2. A route's stops cannot be read. THE READ IS FIXED in W2.5; changing a stop is not.** There is no `GET` for stops and `GET /transport-routes` carries none. They can be
   added (`POST .../stops`, with a sequence) but never listed, changed or removed. So there are no stops on any map, no editor, no
   next stop for the driver, and no list of a route's riders (`learner_transport` has no read). Ask: `stops` in the route, or
   `GET /transport-routes/{id}/stops`, plus a read of a route's riders.
-- **fleet-3. Who drives which vehicle cannot be read.** The only read of an assignment is a driver's own (`GET /driver/assignments`).
+- **fleet-3. Who drives which vehicle cannot be read. FIXED in W2.5 (the office's read).** The only read of an assignment is a driver's own (`GET /driver/assignments`).
   The office cannot list assignments, so "Assigned", the Driver & route column and "Currently ..." are hidden, and a bus with no
   trip has no driver on the map. Ask: an assignment on each vehicle, or `GET /vehicle-assignments`.
 - **fleet-4. The vehicle list has no position and no inactive vehicles.** A position is one read per vehicle, so a page load costs
@@ -104,7 +109,7 @@ set aside the same way, instead of being retried for ever and stopping the queue
   admin role (migration 057); migration 086 took it from the driver. A plain teacher, as on Supabase, cannot see the buses, and a
   driver cannot see their own bus on the live feed. Ask: a read-only view for teachers (scoped, or the buses and their positions
   only), and the driver's own vehicle position.
-- **fleet-6. A trip event cannot be taken back and has no time of its own.** A child marked boarded cannot be un-boarded; "not here"
+- **fleet-6. A trip event cannot be taken back and has no time of its own. TAKING BACK "Dropped off" and "Not here" IS FIXED in W2.5; the time is still the server's.** A child marked boarded cannot be un-boarded; "not here"
   then "boarded" is refused by a trigger. The event's time is the server's `now()`, so a mark held offline and sent later is
   stamped late (and is refused if the trip has ended). Ask: `occurred_at` from the client (within limits) and a correction.
 - **fleet-7. A held position older than 10 minutes is refused**, and one older than the newest is a 409, so a stretch without signal

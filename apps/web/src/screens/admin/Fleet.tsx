@@ -242,7 +242,8 @@ export function Fleet() {
                       route={r}
                       tenantId={tenant.id}
                       open={openRouteId === r.id}
-                      canEditStops={caps.routeStops}
+                      canEditStops={caps.routeStopEditor}
+                      canSeeStops={caps.routeStops}
                       onToggle={() => setOpenRouteId(openRouteId === r.id ? null : r.id)}
                       toast={toast}
                       onSaved={() => { toast(`Stops saved for ${r.name}`); refresh(); }}
@@ -304,8 +305,8 @@ export function Fleet() {
   );
 }
 
-function RouteCard({ route, tenantId, open, canEditStops, onToggle, onSaved, toast }: {
-  route: Route; tenantId: string; open: boolean; canEditStops: boolean; onToggle: () => void; onSaved: () => void; toast: ToastFn;
+function RouteCard({ route, tenantId, open, canEditStops, canSeeStops, onToggle, onSaved, toast }: {
+  route: Route; tenantId: string; open: boolean; canEditStops: boolean; canSeeStops: boolean; onToggle: () => void; onSaved: () => void; toast: ToastFn;
 }) {
   // Bumped on every save, so both panels reload what the other one changed.
   const [version, setVersion] = useState(0);
@@ -329,6 +330,8 @@ function RouteCard({ route, tenantId, open, canEditStops, onToggle, onSaved, toa
                 <RouteRiders key={`riders-${version}`} routeId={route.id} toast={toast} onSaved={saved} />
               </div>
             </>
+          ) : canSeeStops ? (
+            <StopsList routeId={route.id} />
           ) : (
             <p className="text-[12.5px] text-ink-muted">
               A route's stops and riders cannot be shown or changed here yet: the new system can add a stop but cannot list them.
@@ -338,6 +341,36 @@ function RouteCard({ route, tenantId, open, canEditStops, onToggle, onSaved, toa
         </div>
       )}
     </li>
+  );
+}
+
+/**
+ * A route's stops in order, read only: the new system lists them but cannot change, remove or reorder one yet, so there is no editor.
+ * Stop 1 is the school end of the route.
+ */
+function StopsList({ routeId }: { routeId: string }) {
+  const { data: stops, loading, error } = useAsync(() => listRouteStops(routeId), [routeId]);
+  if (error) return <p className="text-[12.5px] text-warn-ink">Could not load stops: {error.message}</p>;
+  if (loading || !stops) return <Skeleton className="h-20 w-full" />;
+  return (
+    <div className="grid gap-2">
+      {stops.length === 0 ? (
+        <p className="text-[12.5px] text-ink-muted">No stops with a position yet.</p>
+      ) : (
+        <ol className="grid gap-1 text-[13px]">
+          {stops.map((s) => (
+            <li key={s.id} className="flex flex-wrap items-baseline gap-x-2">
+              <span className="w-6 shrink-0 text-right font-mono text-[11.5px] text-ink-faint">{s.sequence}</span>
+              <span className="font-medium">{s.name}</span>
+              <span className="font-mono text-[11.5px] text-ink-faint">{s.lat.toFixed(4)}, {s.lng.toFixed(4)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="text-[11.5px] text-ink-faint">
+        The new system lists a route's stops but cannot change or remove one yet. Stop 1 is the school end of the route.
+      </p>
+    </div>
   );
 }
 
@@ -551,7 +584,7 @@ function AddRouteModal({ open, onClose, tenantId, toast, onCreated }: {
       onClose={onClose}
       eyebrow="Fleet"
       title="Add a route"
-      blurb={fleetCapabilities().routeStops ? "Add stops once the route exists." : "The new system cannot show or change a route's stops yet."}
+      blurb={fleetCapabilities().routeStopEditor ? "Add stops once the route exists." : fleetCapabilities().routeStops ? "A route's stops are listed on its card. The new system cannot add or change them here yet." : "The new system cannot show or change a route's stops yet."}
       actions={
         <Button variant="primary" onClick={() => void submit()} disabled={saving || !name.trim()}>
           {saving ? "Adding…" : "Add route"}

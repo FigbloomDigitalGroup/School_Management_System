@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  arrangeRiders, breakdownAffected, enqueueRiderMark, fleetCapabilities, isApiError, riderMarkedAt, listTripRiders, markRider, pushRiderUpdates, reportBreakdown, stopsOfRiders,
+  arrangeRiders, breakdownAffected, enqueueRiderMark, fleetCapabilities, isApiError, onApi, riderMarkedAt, listTripRiders, markRider, pushRiderUpdates, reportBreakdown, stopsOfRiders, undoRiderMark,
   type ArrangedRider, type RiderStatus, type Trip, type TripRider,
 } from "@figbloom/shared";
 import { queue } from "../../lib/queue";
@@ -20,7 +20,7 @@ const PLACE_NOTE: Record<ArrangedRider["place"], string | null> = {
 /** The one or two things a driver can do with a child, by where they are. "Undo" fixes a mis-tap. */
 function actionsFor(r: ArrangedRider): { label: string; status: RiderStatus; primary?: boolean }[] {
   if (r.status === "boarded") return [{ label: "Got off", status: "alighted", primary: true }];
-  // The new system cannot take a mark back, so there is no Undo there: a child marked "not here" stays so for the trip.
+  // "Undo" fixes a mis-tap on "Dropped off" and "Not here" (the new system takes those two back while the trip is in progress, and needs a signal to).
   if (r.status === "alighted") return fleetCapabilities().undoRiderMark ? [{ label: "Undo", status: "boarded" }] : [];
   if (r.status === "absent") return fleetCapabilities().undoRiderMark ? [{ label: "Undo", status: "expected" }] : [];
   // absent from class: no "not here" to tap, but they can still be marked on if they turn up
@@ -77,8 +77,16 @@ export function TripRiders({ trip, tenantId, stops, online, pos }: {
     setError(null);
     setBusy(r.student_id);
     const input = { tenantId, tripId: trip.id, studentId: r.student_id, stopId: r.stop_id, status, markedAt: new Date().toISOString() };
+    // On the new system an Undo is not a new mark: it takes back the mark in force, which needs the server's answer.
+    const undoing = onApi() && ((r.status === "alighted" && status === "boarded") || (r.status === "absent" && status === "expected"));
     try {
-      if (online) await markRider(input);
+      if (undoing) {
+        if (!online) throw new Error("Undo needs a signal. Try again when you are back in range.");
+        // The id of the mark in force is read with the list; after a new mark it has not been read yet, so read the list again.
+        const eventId = r.undo_event_id ?? (await listTripRiders(trip.id)).find((x) => x.student_id === r.student_id)?.undo_event_id;
+        if (!eventId) throw new Error("That mark could not be found. Reload the list and try again.");
+        await undoRiderMark({ tenantId, tripId: trip.id, eventId });
+      } else if (online) await markRider(input);
       else await enqueueRiderMark(queue, input);
       // the tap's own time, so "Dropped off 3:42 pm" shows straight away, not after a reload
       const at = input.markedAt;
@@ -86,6 +94,8 @@ export function TripRiders({ trip, tenantId, stops, online, pos }: {
         ...p, status,
         boarded_at: status === "boarded" ? p.boarded_at ?? at : status === "expected" ? null : p.boarded_at,
         alighted_at: status === "alighted" ? at : null,
+        // the mark in force is a new one now (or none): its id is read again when an Undo needs it
+        ...(onApi() ? { undo_event_id: null } : {}),
       } : p)) ?? prev);
     } catch (err) {
       setError(err instanceof Error ? `Could not mark ${r.full_name}: ${err.message}` : `Could not mark ${r.full_name}.`);
