@@ -176,7 +176,7 @@ jobs:
       - run: deno test --allow-env --config supabase/functions/deno.json supabase/functions
 
   database-and-browser:
-    # Three machines, each with its own throwaway Supabase stack, instead of one machine running the
+    # Five machines, each with its own throwaway Supabase stack, instead of one machine running the
     # SQL checks and then the browser tests (13 to 24 minutes in a row). Separate stacks also mean
     # tenant_matrix.sql no longer stalls the other scripts or the browser tests.
     name: ${{ matrix.name }} (local Supabase)
@@ -189,14 +189,26 @@ jobs:
         include:
           - name: Browser tests
             part: browser
-          # The slowest script by far, so it has a machine to itself.
-          - name: RLS checks, tenant matrix
+          # The slowest script by far (6 minutes alone on CI), in two parts on two machines: part 1
+          # is the real run (every actor against the other school), part 2 everything after it
+          # (the org admin, the SECURITY DEFINER functions, ...). See the header of the script.
+          - name: RLS checks, tenant matrix 1/2
             part: rls
             scripts: supabase/rls-checks/tenant_matrix.sql
-          # Every other script, worked out at run time so that a new script is never left out.
+            psql_vars: -v part=1 -v parts=2
+          - name: RLS checks, tenant matrix 2/2
+            part: rls
+            scripts: supabase/rls-checks/tenant_matrix.sql
+            psql_vars: -v part=2 -v parts=2
+          # The next slowest (about 3 minutes): every user against every storage path.
+          - name: RLS checks, file access
+            part: rls
+            scripts: supabase/rls-checks/file_access.sql
+          # Every other script (about 1.5 minutes together), worked out at run time so that a new
+          # script is never left out.
           - name: RLS checks, all other scripts
             part: rls
-            scripts: $(ls supabase/rls-checks/*.sql | grep -vxF supabase/rls-checks/tenant_matrix.sql)
+            scripts: $(ls supabase/rls-checks/*.sql | grep -vxF -e supabase/rls-checks/tenant_matrix.sql -e supabase/rls-checks/file_access.sql)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -230,9 +242,15 @@ jobs:
       - run: npm run db:seed
       - run: npm run db:seed-org
       - if: matrix.part == 'rls'
+        env:
+          RLS_PSQL_VARS: ${{ matrix.psql_vars }}
         run: sh scripts/run-rls-checks.sh ${{ matrix.scripts }}
+      # Without --with-deps: the runner image already has every library Chromium needs, and on
+      # this image --with-deps only adds nine font packages from the Ubuntu mirror, which once took
+      # five minutes at 60 kB/s. The flows compare no screenshots, so fonts don't matter. If
+      # Playwright ever reports missing host libraries here, put --with-deps back.
       - if: matrix.part == 'browser'
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
       # The five critical flows. The longer specs (accessibility walk, usability, reports) take
       # about an hour together and run by hand: npx playwright test
       - if: matrix.part == 'browser'

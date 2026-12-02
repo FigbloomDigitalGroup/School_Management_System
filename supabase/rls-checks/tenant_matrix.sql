@@ -30,9 +30,33 @@
 --
 --   docker exec -i supabase_db_figbloom psql -U postgres -d postgres -q < supabase/rls-checks/tenant_matrix.sql
 --   add  -v cells=1  to also print every single cell as  run|school attacked|actor|table|operation|status|detail
+--
+-- To share the work between machines (CI does), run it once per part with  -v part=N -v parts=M  (N = 1..M).
+-- Every part makes the fixtures and runs the canary. The real run, the slow part, is shared out by actor among parts
+-- 1..M-1 (every actor in exactly one of them); part M runs everything else: the tables without a tenant_id, the org
+-- admin, the SECURITY DEFINER functions and the positive control. With M = 1, or without the variables, one run does
+-- all of it, as before. Most of the time goes on the other school's attendance rows, whose policy is checked row by row.
 
 \set ON_ERROR_STOP 1
+\if :{?part}
+\else
+  \set part 1
+\endif
+\if :{?parts}
+\else
+  \set parts 1
+\endif
 begin;
+select set_config('qa.part', :'part', true) as part, set_config('qa.parts', :'parts', true) as parts \gset qa_cfg_
+do $$ begin
+  if current_setting('qa.part') !~ '^[1-9][0-9]*$' or current_setting('qa.parts') !~ '^[1-9][0-9]*$'
+     or current_setting('qa.part')::int > current_setting('qa.parts')::int then
+    raise exception 'QA03 setup: -v part=N -v parts=M needs 1 <= N <= M (got part=%, parts=%)',
+      current_setting('qa.part'), current_setting('qa.parts');
+  end if;
+end $$;
+-- the last part (or the only one) runs the checks that are not shared out
+select current_setting('qa.part')::int = current_setting('qa.parts')::int as qa_last_part \gset
 
 create temp table qa_actor   (actor text primary key, tenant_slug text, pgrole text, user_id uuid);
 create temp table qa_fixture (victim text, tbl text, kind text, reason text);
@@ -289,8 +313,15 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------- the real run
-select pg_temp.qa_attack('full', null, null, null);
+-- The actors are numbered in name order and dealt out like cards to parts 1..M-1 (or to the only part), so each actor
+-- attacks in exactly one part. An empty share is an empty array, never null (null would mean every actor).
+select pg_temp.qa_attack('full', null, (
+  select coalesce(array_agg(actor order by actor), '{}')
+    from (select actor, row_number() over (order by actor) as n from qa_actor) a,
+         (select current_setting('qa.part')::int as p, greatest(current_setting('qa.parts')::int - 1, 1) as shared) s
+   where s.p <= s.shared and (a.n - 1) % s.shared = s.p - 1), null);
 
+\if :qa_last_part
 -- ---------------------------------------------------------------- tables WITHOUT a tenant_id
 -- These hold school data reached through a parent row or a user (assignment_submissions, exam_questions, device_tokens, ...)
 -- or are platform-only. pred = "this row belongs to school %L". overrides point a synthetic fixture row at the school's own
@@ -725,7 +756,9 @@ begin
     raise notice 'INFO control %: neither the school admin nor platform staff can read the rows of (%), so cross-school reads of this table were checked against rows nobody can see', t.tbl, t.schools;
   end loop;
 end $$;
+\endif
 
+-- ---------------------------------------------------------------- the verdict (of whatever this part ran)
 do $$
 declare r record;
 begin
@@ -765,8 +798,10 @@ end $$;
   \pset fieldsep '|'
   select run, victim, actor, tbl, op, status, detail from qa_results order by run, tbl, op, victim, actor;
   select 'FIXTURE', victim, tbl, kind, reason from qa_fixture order by tbl, victim;
-  select 'FN', fn, volatility, victim, actor, status, detail from qa_fn order by fn, victim, actor;
-  select 'FNCTL', fn, victim, ok, owner from qa_fn_control order by fn, victim;
+  \if :qa_last_part
+    select 'FN', fn, volatility, victim, actor, status, detail from qa_fn order by fn, victim, actor;
+    select 'FNCTL', fn, victim, ok, owner from qa_fn_control order by fn, victim;
+  \endif
 \endif
 
 rollback;

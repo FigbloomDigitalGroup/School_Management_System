@@ -3,6 +3,8 @@
 #
 #   sh scripts/run-rls-checks.sh                          # every script
 #   sh scripts/run-rls-checks.sh supabase/rls-checks/fees.sql   # just those named
+#   RLS_PSQL_VARS='-v part=1 -v parts=3' sh scripts/run-rls-checks.sh supabase/rls-checks/tenant_matrix.sql
+#                                     # psql variables for the scripts (tenant_matrix.sql can run in parts)
 #
 # Needs `supabase start`, `npm run db:seed` and `npm run db:seed-org` (12 of the scripts read
 # the second school). Every script rolls back, so the database is left as it was; don't run it
@@ -24,7 +26,8 @@ trap 'rm -f "$out"' EXIT
 
 printf '%-38s %5s %5s %5s  %s\n' script PASS FAIL KNOWN result
 for f in $files; do
-  docker exec -i "$CONTAINER" psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 < "$f" > "$out" 2>&1
+  # shellcheck disable=SC2086 # RLS_PSQL_VARS is a list of psql arguments, split on purpose
+  docker exec -i "$CONTAINER" psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 ${RLS_PSQL_VARS:-} < "$f" > "$out" 2>&1
   code=$?
   pass=$(grep -c '^NOTICE:  PASS' "$out")
   bad=$(grep -c '^NOTICE:  FAIL' "$out")
