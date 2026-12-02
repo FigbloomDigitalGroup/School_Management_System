@@ -4156,9 +4156,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read medical settings */
+        /**
+         * Read medical settings
+         * @description `guardian_notices_available` is `true` since W2.4: a visit's outcome that is set or changes tells the learner's guardians who have an account, under `notify_guardians` (`serious` = outcomes `home`, `hospital` and `admitted`; `all` = every outcome). See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
         get: operations["healthMedicalSettingsGet"];
-        /** Update medical settings */
+        /**
+         * Update medical settings
+         * @description The setting applies to the next outcome set or changed; nothing already sent is sent again or taken back. `guardian_notices_available` is `true` since W2.4 (it is also in the audit event of the change). See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
         put: operations["healthMedicalSettingsPut"];
         post?: never;
         delete?: never;
@@ -4224,7 +4230,7 @@ export interface paths {
         head?: never;
         /**
          * Update a sick-bay visit
-         * @description A discharged visit is final: any change needs a `correction_reason` of 3 characters or more in the same request (else `409`), is recorded in the visit's correction history, and a visit cannot be reopened. `time_in` (an ISO-8601 time with an offset, no later than 5 minutes ahead, no earlier than 366 days back, and not after `time_out`) may be corrected, open or discharged, but a CHANGE of it always needs `correction_reason` in the same request (else `400` on an open visit; the `409` above comes first on a discharged one). A `time_in` equal to the current one, to the millisecond, is no change: no reason is needed and it is not in `changedFields`. The history keeps the reason, the time it was and the time it is. The audit event lists `time_in` in `changedFields`. The visit carries its `medications`. See apps/api/docs/SICK-BAY-VISIT.md.
+         * @description A discharged visit is final: any change needs a `correction_reason` of 3 characters or more in the same request (else `409`), is recorded in the visit's correction history, and a visit cannot be reopened. `time_in` (an ISO-8601 time with an offset, no later than 5 minutes ahead, no earlier than 366 days back, and not after `time_out`) may be corrected, open or discharged, but a CHANGE of it always needs `correction_reason` in the same request (else `400` on an open visit; the `409` above comes first on a discharged one). A `time_in` equal to the current one, to the millisecond, is no change: no reason is needed and it is not in `changedFields`. The history keeps the reason, the time it was and the time it is. The audit event lists `time_in` in `changedFields`. The visit carries its `medications`. When the request sets or CHANGES the outcome (a correction of a discharged visit included) and the school's `notify_guardians` covers it, the learner's guardians who have an account and a live link are told in the same transaction: one in-app notice each (`GET .../me/children/{learnerId}/health/notices`) and one push; the same outcome again tells nobody twice. The change and the notices are one transaction (both are saved or neither is), and no role that may change a visit is refused because of the notices. Audited `health.sick_bay.notices_emitted` (the visit, the outcome and how many guardians; never a name or the text). See apps/api/docs/SICK-BAY-VISIT.md and apps/api/docs/SICK-BAY-NOTICES.md.
          */
         patch: operations["sickBayVisitPatch"];
         trace?: never;
@@ -5748,7 +5754,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get learner health profile */
+        /**
+         * Get learner health profile
+         * @description An answered read is audited by the server as `health.learner_profile.viewed` (the learner id only), so a client cannot skip it; a refused request writes nothing. Like every `viewed` event it is hidden from the school's own audit log (`GET /audit-events`): the school cannot see who read a health profile. See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
         get: operations["getLearnerHealthProfile"];
         /** Create or update learner health profile */
         put: operations["upsertLearnerHealthProfile"];
@@ -5880,7 +5889,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List learner MAR records and auditable corrections */
+        /**
+         * List learner MAR records and auditable corrections
+         * @description An answered read is audited by the server as `health.medication_record.viewed` (the learner id and how many records came back; never a medicine), so a client cannot skip it; a refused request writes nothing. Like every `viewed` event it is hidden from the school's own audit log (`GET /audit-events`): the school cannot see who read a dose record. See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
         get: operations["listLearnerMar"];
         put?: never;
         post?: never;
@@ -6482,6 +6494,66 @@ export interface paths {
          * @description A parent answers a consent request through POST /health/medications/authorizations/{authorizationId}/consent. Parents only: a learner signed in with a student account is refused with 403 (no student page shows health; docs/STUDENT-ACCOUNTS.md).
          */
         get: operations["familyChildHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/me/children/{learnerId}/health/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the school told the caller about their child's sick-bay visits, newest first
+         * @description The caller's own notices about this child (the school tells each guardian who has an account when a visit's outcome is set or changes, under the school's `notify_guardians` setting; see apps/api/docs/SICK-BAY-NOTICES.md). A notice is the school's words only: a title, a body, the outcome, and the visit it is about; never the complaint or any clinical detail. Keyset paged (`limit` 1 to 200, default 50); `unread=true` keeps only the notices not yet read; a parameter that is not listed is `400` (checked after the gate, so a refused caller never learns a `400`). A child whose link was revoked answers `404`, as for every per-child read. Parents only: a learner signed in with a student account is refused with `403`.
+         */
+        get: operations["familyChildHealthNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/me/children/{learnerId}/health/notices/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark the caller's unread sick-bay notices about one child as read
+         * @description Marks the caller's OWN unread notices about this child read and answers how many it marked. Repeating it marks none (`{ marked: 0 }`): it is idempotent by nature. An optional `Idempotency-Key` is accepted as on the homework `PUT`; a replay marks nothing again and answers `{ marked: 0 }`. Another parent's notices are never touched. Parents only: a learner signed in with a student account is refused with `403`. See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
+        post: operations["familyChildHealthNoticesRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/me/health/notices/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many sick-bay notices the caller has not read, across their current children
+         * @description Counts the caller's unread notices about their CURRENT children only: a child whose link was revoked or archived, or who has left the school, stops counting. Parents only: a learner signed in with a student account is refused with `403`. See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
+        get: operations["familyHealthNoticesUnreadCount"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10082,6 +10154,7 @@ export interface components {
         MedicalSettings: {
             /** @enum {string} */
             notify_guardians: "all" | "serious";
+            /** @description Always `true` since W2.4 (it was `false` while the API could not tell guardians). Kept so an older client that reads it still works. */
             guardian_notices_available: boolean;
         };
         MedicalSettingsPutRequest: {
@@ -11597,6 +11670,25 @@ export interface components {
          * @enum {string|null}
          */
         HomeworkDoneBy: "you" | "learner" | "family" | "school" | null;
+        /** @description What the school told the caller about one outcome of one sick-bay visit of their child (W2.4). The school's words only: no complaint, no clinical detail. There is one notice per guardian per outcome of a visit. */
+        FamilyHealthNotice: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            learner_id: string;
+            /** Format: uuid */
+            visit_id: string;
+            /** @enum {string} */
+            outcome: "class" | "rest" | "home" | "hospital" | "admitted";
+            /** @description For example `Amina visited the sick bay` (the child's first name only) */
+            title: string;
+            /** @description For example `Amina was seen by the school nurse at 09:30 and is being sent home. Please arrange to collect them. Open Health for the details.` (the time is in the school's time zone) */
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            read_at: string | null;
+        };
         /** @description One learner's mark on one piece of homework. done_by and marked_at are null when it is not done. */
         FamilyHomeworkDone: {
             /** Format: uuid */
@@ -28951,6 +29043,112 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    familyChildHealthNotices: {
+        parameters: {
+            query?: {
+                /** @description `true` keeps only the notices the caller has not read; `false` or absent lists them all */
+                unread?: "true" | "false";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                /** @description One of the caller's own children (GET /me/children); any other id answers 404 */
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's notices about the child, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        notices: components["schemas"]["FamilyHealthNotice"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    familyChildHealthNoticesRead: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                /** @description One of the caller's own children (GET /me/children); any other id answers 404 */
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many notices this call marked read */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        marked: number;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    familyHealthNoticesUnreadCount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The number of unread notices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        unread: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     familyChildAiHelper: {

@@ -180,7 +180,9 @@ No report query was changed.
 - Editing or removing a medicine given (a record of care; Supabase has no edit either).
 - Medicine on a discharged visit (decision 2); a per-learner list of medicines across visits (read `GET .../visits?learnerId=` with the
   range you need; each visit carries its `medications`).
-- Notifying a guardian that medicine was given (the sick bay notices are a separate, deferred feature, `guardian_notices_available`).
+- Notifying a guardian that medicine was given. (The sick bay notices to guardians were a separate feature, deferred when this slice was
+  built; **W2.4 built them** for a visit's outcome: `SICK-BAY-NOTICES.md`. A medicine given still tells nobody, and
+  `guardian_notices_available` is `true` since W2.4.)
 - A same-school key from `visit_medications` to the movement (above).
 - Changing `learner_id` or the person who logged a visit (still immutable).
 - `stock_insights` (unchanged; `INVENTORY-STOCK.md`).

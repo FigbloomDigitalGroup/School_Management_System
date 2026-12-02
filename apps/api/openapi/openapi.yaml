@@ -13999,6 +13999,9 @@ paths:
       tags:
         - health_services
       summary: Read medical settings
+      description: "`guardian_notices_available` is `true` since W2.4: a visit's outcome that is set or changes tells the learner's
+        guardians who have an account, under `notify_guardians` (`serious` = outcomes `home`, `hospital` and `admitted`; `all` = every
+        outcome). See apps/api/docs/SICK-BAY-NOTICES.md."
       operationId: healthMedicalSettingsGet
       security:
         - bearerAuth: []
@@ -14034,6 +14037,9 @@ paths:
       tags:
         - health_services
       summary: Update medical settings
+      description: "The setting applies to the next outcome set or changed; nothing already sent is sent again or taken back.
+        `guardian_notices_available` is `true` since W2.4 (it is also in the audit event of the change). See
+        apps/api/docs/SICK-BAY-NOTICES.md."
       operationId: healthMedicalSettingsPut
       security:
         - bearerAuth: []
@@ -14301,7 +14307,13 @@ paths:
         discharged, but a CHANGE of it always needs `correction_reason` in the same request (else `400` on an open visit; the `409`
         above comes first on a discharged one). A `time_in` equal to the current one, to the millisecond, is no change: no reason is
         needed and it is not in `changedFields`. The history keeps the reason, the time it was and the time it is. The audit event
-        lists `time_in` in `changedFields`. The visit carries its `medications`. See apps/api/docs/SICK-BAY-VISIT.md."
+        lists `time_in` in `changedFields`. The visit carries its `medications`. When the request sets or CHANGES the outcome (a
+        correction of a discharged visit included) and the school's `notify_guardians` covers it, the learner's guardians who have an
+        account and a live link are told in the same transaction: one in-app notice each (`GET .../me/children/{learnerId}/health/notices`)
+        and one push; the same outcome again tells nobody twice. The change and the notices are one transaction (both are saved or
+        neither is), and no role that may change a visit is refused because of the notices. Audited
+        `health.sick_bay.notices_emitted` (the visit, the outcome and how many guardians; never a name or the text). See
+        apps/api/docs/SICK-BAY-VISIT.md and apps/api/docs/SICK-BAY-NOTICES.md."
       operationId: sickBayVisitPatch
       security:
         - bearerAuth: []
@@ -19724,6 +19736,9 @@ paths:
       tags:
         - Health
       summary: Get learner health profile
+      description: "An answered read is audited by the server as `health.learner_profile.viewed` (the learner id only), so a client cannot
+        skip it; a refused request writes nothing. Like every `viewed` event it is hidden from the school's own audit log
+        (`GET /audit-events`): the school cannot see who read a health profile. See apps/api/docs/SICK-BAY-NOTICES.md."
       parameters:
         - name: tenantId
           in: path
@@ -20475,6 +20490,10 @@ paths:
       tags:
         - Health
       summary: List learner MAR records and auditable corrections
+      description: "An answered read is audited by the server as `health.medication_record.viewed` (the learner id and how many records
+        came back; never a medicine), so a client cannot skip it; a refused request writes nothing. Like every `viewed` event it is
+        hidden from the school's own audit log (`GET /audit-events`): the school cannot see who read a dose record. See
+        apps/api/docs/SICK-BAY-NOTICES.md."
       parameters:
         - name: tenantId
           in: path
@@ -22150,6 +22169,167 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/me/children/{learnerId}/health/notices:
+    get:
+      tags:
+        - family
+      summary: "What the school told the caller about their child's sick-bay visits, newest first"
+      description: "The caller's own notices about this child (the school tells each guardian who has an account when a visit's outcome
+        is set or changes, under the school's `notify_guardians` setting; see apps/api/docs/SICK-BAY-NOTICES.md). A notice is the
+        school's words only: a title, a body, the outcome, and the visit it is about; never the complaint or any clinical detail. Keyset
+        paged (`limit` 1 to 200, default 50); `unread=true` keeps only the notices not yet read; a parameter that is not listed is
+        `400` (checked after the gate, so a refused caller never learns a `400`). A child whose link was revoked answers `404`, as
+        for every per-child read. Parents only: a learner signed in with a student account is refused with `403`."
+      operationId: familyChildHealthNotices
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.family.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: path
+          required: true
+          description: One of the caller's own children (GET /me/children); any other id answers 404
+          schema:
+            type: string
+            format: uuid
+        - name: unread
+          in: query
+          required: false
+          description: "`true` keeps only the notices the caller has not read; `false` or absent lists them all"
+          schema:
+            type: string
+            enum: ["true", "false"]
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: "The caller's notices about the child, newest first"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notices, page]
+                additionalProperties: false
+                properties:
+                  notices:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FamilyHealthNotice"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/me/children/{learnerId}/health/notices/read:
+    post:
+      tags:
+        - family
+      summary: "Mark the caller's unread sick-bay notices about one child as read"
+      description: "Marks the caller's OWN unread notices about this child read and answers how many it marked. Repeating it marks none
+        (`{ marked: 0 }`): it is idempotent by nature. An optional `Idempotency-Key` is accepted as on the homework `PUT`; a replay marks
+        nothing again and answers `{ marked: 0 }`. Another parent's notices are never touched. Parents only: a learner signed in with
+        a student account is refused with `403`. See apps/api/docs/SICK-BAY-NOTICES.md."
+      operationId: familyChildHealthNoticesRead
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.family.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: path
+          required: true
+          description: One of the caller's own children (GET /me/children); any other id answers 404
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: How many notices this call marked read
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [marked]
+                additionalProperties: false
+                properties:
+                  marked:
+                    type: integer
+                    minimum: 0
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/me/health/notices/unread-count:
+    get:
+      tags:
+        - family
+      summary: "How many sick-bay notices the caller has not read, across their current children"
+      description: "Counts the caller's unread notices about their CURRENT children only: a child whose link was revoked or archived, or
+        who has left the school, stops counting. Parents only: a learner signed in with a student account is refused with `403`. See
+        apps/api/docs/SICK-BAY-NOTICES.md."
+      operationId: familyHealthNoticesUnreadCount
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.family.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The number of unread notices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unread]
+                additionalProperties: false
+                properties:
+                  unread:
+                    type: integer
+                    minimum: 0
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /v1/tenants/{tenantId}/me/children/{learnerId}/ai-helper:
     get:
       tags:
@@ -32769,6 +32949,7 @@ components:
             - serious
         guardian_notices_available:
           type: boolean
+          description: "Always `true` since W2.4 (it was `false` while the API could not tell guardians). Kept so an older client that reads it still works."
     MedicalSettingsPutRequest:
       type: object
       additionalProperties: false
@@ -36769,6 +36950,37 @@ components:
       description: "Who marked a piece of homework done, from the reader's side: you (the reader did), learner (the learner's own account did and the reader is not that learner), family (a parent did and the reader is not that person), school (staff did). Null when it is not done."
       type: [string, "null"]
       enum: [you, learner, family, school, null]
+    FamilyHealthNotice:
+      type: object
+      description: "What the school told the caller about one outcome of one sick-bay visit of their child (W2.4). The school's words only:
+        no complaint, no clinical detail. There is one notice per guardian per outcome of a visit."
+      required: [id, learner_id, visit_id, outcome, title, body, created_at, read_at]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        learner_id:
+          type: string
+          format: uuid
+        visit_id:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum: [class, rest, home, hospital, admitted]
+        title:
+          type: string
+          description: "For example `Amina visited the sick bay` (the child's first name only)"
+        body:
+          type: string
+          description: "For example `Amina was seen by the school nurse at 09:30 and is being sent home. Please arrange to collect them. Open Health for the details.` (the time is in the school's time zone)"
+        created_at:
+          type: string
+          format: date-time
+        read_at:
+          type: [string, "null"]
+          format: date-time
     FamilyHomeworkDone:
       type: object
       description: "One learner's mark on one piece of homework. done_by and marked_at are null when it is not done."
