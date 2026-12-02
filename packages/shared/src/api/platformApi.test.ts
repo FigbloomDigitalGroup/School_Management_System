@@ -182,6 +182,8 @@ describe("platformApi HTTP calls", () => {
           slug: "kijani-ridge",
           admin_email: "head@kijani.ac.ke",
           admin_name: "Grace Wanjiru",
+          // No organization chosen: the school's own name names its single-school organization (else the API 400s).
+          organization_name: "Kijani Ridge",
         });
         return {
           status: 201,
@@ -209,6 +211,35 @@ describe("platformApi HTTP calls", () => {
     expect(out.invitation.delivery).toBe("not_configured");
     expect(out.invitation.token).toBe("secret-invite-token-1234567890");
     expect(api.callsTo("POST /v1/platform/schools")).toHaveLength(1);
+  });
+
+  it("keeps a chosen existing organization and a chosen new organization name as given", async () => {
+    const seen: unknown[] = [];
+    boot({
+      "POST /v1/platform/schools": (req) => {
+        seen.push(req.body);
+        return {
+          status: 201,
+          body: {
+            school: { tenant_id: SCHOOL_A, organization_id: ORG_1 },
+            invitation: { id: "inv-2", role: "school_admin", expires_at: "2026-12-02T00:00:00.000Z", delivery: "sent" },
+          },
+        };
+      },
+    });
+
+    await apiProvisionSchool({ schoolName: "Kijani Ridge", slug: "kijani-ridge", adminEmail: "head@kijani.ac.ke", organizationId: ORG_1 });
+    await apiProvisionSchool({
+      schoolName: "Kijani Ridge",
+      slug: "kijani-ridge",
+      adminEmail: "head@kijani.ac.ke",
+      organizationName: " Kijani Group ",
+    });
+
+    expect(seen).toEqual([
+      { school_name: "Kijani Ridge", slug: "kijani-ridge", admin_email: "head@kijani.ac.ke", organization_id: ORG_1 },
+      { school_name: "Kijani Ridge", slug: "kijani-ridge", admin_email: "head@kijani.ac.ke", organization_name: "Kijani Group" },
+    ]);
   });
 
   it("fetches ops status without X-Tenant-Id", async () => {

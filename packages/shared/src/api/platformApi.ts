@@ -636,13 +636,18 @@ export interface ProvisionSchoolResult {
  * Requires recent password confirmation (handled automatically by the session guard's re-auth modal).
  */
 export async function apiProvisionSchool(input: ProvisionSchoolInput): Promise<ProvisionSchoolResult> {
+  const schoolName = input.schoolName.trim();
+  const organizationId = input.organizationId?.trim();
+  // The API needs an existing organization or a name for a new one (otherwise 400). With neither, this is the
+  // "single-school organization named after the school" case, so the school's own name names the organization.
+  const organizationName = input.organizationName?.trim() || (organizationId ? undefined : schoolName);
   const body = {
-    school_name: input.schoolName.trim(),
+    school_name: schoolName,
     slug: input.slug.trim().toLowerCase(),
     admin_email: input.adminEmail.trim(),
     ...(input.adminName?.trim() ? { admin_name: input.adminName.trim() } : {}),
-    ...(input.organizationId?.trim() ? { organization_id: input.organizationId.trim() } : {}),
-    ...(input.organizationName?.trim() ? { organization_name: input.organizationName.trim() } : {}),
+    ...(organizationId ? { organization_id: organizationId } : {}),
+    ...(organizationName ? { organization_name: organizationName } : {}),
   };
   const res = await apiClient().post("/v1/platform/schools", { body, tenantId: null });
   return {
