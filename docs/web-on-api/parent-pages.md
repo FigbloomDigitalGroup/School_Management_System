@@ -62,7 +62,7 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
 | Online exam papers and tests | not in the family read (missed or excused papers are: they show under an exam since W2.14, never as a 0) |
 | Fixtures, trips and awards under activities | the family read has clubs and teams only |
 | Bio data, health details and home address (Home); live-class banner; call the school | not in the API (C13 for calls and online classes); a parent cannot change health details on the API yet |
-| Ask the nurse to give a medicine; notices from the sick bay | parents have no such write, and the sick bay never writes notices (finding 15) |
+| Ask the nurse to give a medicine | parents have no such write (the school asks, the family consents) |
 | Request bus notifications with the notify button; arrival time on the map | there is no API opt-in endpoint, and the API sends no stop coordinates or route line (finding `parent-2`); existing notifications can be read above |
 | Inbox attachments and signature requests | files wait on A5 and signatures on C12 |
 | Chat file attachments, voice/video calls, unread badges, and chatting with learners | files wait on A5, calls on C13, unread counts are not reported, and learners have no accounts on the API yet |
@@ -111,8 +111,8 @@ parent-6. **Paying reads the payment back through the child's fees.** A parent m
     (the office's read), so the web re-reads the whole fees list every 3 seconds for up to 90 seconds. A family read of one payment
     would be one small call.
 parent-7. **Parents cannot ask for medicine or hear from the sick bay.** The consent endpoint answers a medicine the school started; the
-    old "ask the nurse to give a medicine" has no write, and `medical_notices` is never written (finding 15), so the Health page shows
-    visits and doses instead of notices.
+    old "ask the nurse to give a medicine" has no write. The school's notices about a visit now show on the Health page and in its
+    badge (W2.4, finding 15 fixed), next to the visits and doses.
 parent-8. **Study-helper opt-in write needed a family read.** `PUT /finance/ai-helper/optins` authorizes linked parents only
     (`assertMayPayFor`) and requires `term_id`, whereas `GET /finance/ai-helper/settings`, `GET /finance/ai-helper/optins` and
     `GET /academic-terms` all require staff permissions (403 for parents). Added `GET /me/children/{learnerId}/ai-helper` (`inChild` /

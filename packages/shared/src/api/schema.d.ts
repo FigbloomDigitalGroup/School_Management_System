@@ -4052,6 +4052,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/communications/announcements/reach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many accounts an announcement reaches
+         * @description For the composer's "Reaches N people". It is the rule that decides what each person sees, counted for the whole school, so the number is the number of accounts that would see an announcement to that audience: `everyone` and `roles` count accounts with a live membership; for each active class and each form level, the parent accounts, the learner accounts and the staff accounts (a class teacher or a teacher assigned to the class) it reaches. A parent or learner is an account with a live link to a learner on the class roll; a guardian or learner with no account is not counted, because nobody can see the announcement for them. Form levels count the current academic year for parents and learners, and match the form level number only (Grade 1 and Form 1 are both level 1), as the server does. The `recipients` field some composers put in an audience is not read by the server: a class or form-level announcement reaches parents, learners and staff alike. Counts and class ids only; no person is named. Requires `resource.announcement.write`.
+         */
+        get: operations["communicationsAnnouncementReach"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/communications/announcements/inbox": {
         parameters: {
             query?: never;
@@ -4136,9 +4156,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read medical settings */
+        /**
+         * Read medical settings
+         * @description `guardian_notices_available` is `true` since W2.4: a visit's outcome that is set or changes tells the learner's guardians who have an account, under `notify_guardians` (`serious` = outcomes `home`, `hospital` and `admitted`; `all` = every outcome). See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
         get: operations["healthMedicalSettingsGet"];
-        /** Update medical settings */
+        /**
+         * Update medical settings
+         * @description The setting applies to the next outcome set or changed; nothing already sent is sent again or taken back. `guardian_notices_available` is `true` since W2.4 (it is also in the audit event of the change). See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
         put: operations["healthMedicalSettingsPut"];
         post?: never;
         delete?: never;
@@ -4204,7 +4230,7 @@ export interface paths {
         head?: never;
         /**
          * Update a sick-bay visit
-         * @description A discharged visit is final: any change needs a `correction_reason` of 3 characters or more in the same request (else `409`), is recorded in the visit's correction history, and a visit cannot be reopened. `time_in` (an ISO-8601 time with an offset, no later than 5 minutes ahead, no earlier than 366 days back, and not after `time_out`) may be corrected, open or discharged, but a CHANGE of it always needs `correction_reason` in the same request (else `400` on an open visit; the `409` above comes first on a discharged one). A `time_in` equal to the current one, to the millisecond, is no change: no reason is needed and it is not in `changedFields`. The history keeps the reason, the time it was and the time it is. The audit event lists `time_in` in `changedFields`. The visit carries its `medications`. See apps/api/docs/SICK-BAY-VISIT.md.
+         * @description A discharged visit is final: any change needs a `correction_reason` of 3 characters or more in the same request (else `409`), is recorded in the visit's correction history, and a visit cannot be reopened. `time_in` (an ISO-8601 time with an offset, no later than 5 minutes ahead, no earlier than 366 days back, and not after `time_out`) may be corrected, open or discharged, but a CHANGE of it always needs `correction_reason` in the same request (else `400` on an open visit; the `409` above comes first on a discharged one). A `time_in` equal to the current one, to the millisecond, is no change: no reason is needed and it is not in `changedFields`. The history keeps the reason, the time it was and the time it is. The audit event lists `time_in` in `changedFields`. The visit carries its `medications`. When the request sets or CHANGES the outcome (a correction of a discharged visit included) and the school's `notify_guardians` covers it, the learner's guardians who have an account and a live link are told in the same transaction: one in-app notice each (`GET .../me/children/{learnerId}/health/notices`) and one push; the same outcome again tells nobody twice. The change and the notices are one transaction (both are saved or neither is), and no role that may change a visit is refused because of the notices. Audited `health.sick_bay.notices_emitted` (the visit, the outcome and how many guardians; never a name or the text). See apps/api/docs/SICK-BAY-VISIT.md and apps/api/docs/SICK-BAY-NOTICES.md.
          */
         patch: operations["sickBayVisitPatch"];
         trace?: never;
@@ -4836,10 +4862,65 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * A route's stops in order of sequence (the office, or a driver for the route of their own vehicle or trip)
+         * @description Paged by sequence (sequence 1 is the school end of the route). The office (`resource.transport.read`) reads any route of the
+         *     school. A driver (`resource.transport.drive`) reads only the route of their own active vehicle assignment or of their own
+         *     active trip; any other route, and a route of another school, is `404` exactly like a route that does not exist. A stop has no
+         *     planned time (the table has none). The permission is checked before the path id and the query are read; a parameter other
+         *     than `limit` and `cursor` is `400`.
+         */
+        get: operations["transportListRouteStops"];
         put?: never;
         /** Add route stop */
         post: operations["transportAddStop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/transport-routes/{routeId}/riders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The learners on a route, in the order of their stop (ids only)
+         * @description Paged. Each rider is the same record `PUT /learner-transport` answers (the learner, the route and the stop, by id; a name needs
+         *     the People area). Ordered by the stop's sequence (a learner with no stop last), then by id. A learner who has left the school
+         *     (archived) is not listed. The office only (`resource.transport.read`); a driver reads the learners of their own trip in the
+         *     trip's manifest. Another school's route is `404`. The permission is checked before the path id and the query are read; a
+         *     parameter other than `limit` and `cursor` is `400`.
+         */
+        get: operations["transportListRouteRiders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/vehicle-assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who drives which vehicle (the current assignment of each active vehicle)
+         * @description Paged by plate. One row per active vehicle that has an active assignment: the vehicle, the driver (the account and their name),
+         *     the route (or none) and since when. A vehicle with no assignment is not listed. The office only
+         *     (`resource.transport.read`); a driver reads only their own assignments at `GET /driver/assignments`. The permission is
+         *     checked before the query is read; a parameter other than `limit` and `cursor` is `400`.
+         */
+        get: operations["transportListVehicleAssignments"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5200,7 +5281,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Trip detail with learner manifest and event history (admin, or the trip's own driver) */
+        /**
+         * Trip detail with learner manifest and event history (admin, or the trip's own driver)
+         * @description `events` are the events in force. A child's drop-off or not-here mark that was taken back (`POST .../events/{eventId}/undo`) is
+         *     not in `events` and does not count in `manifest`; it is in `corrections` (the correction, the event it took back and when that
+         *     event was first recorded, `original_occurred_at`), oldest first.
+         */
         get: operations["transportGetTrip"];
         put?: never;
         post?: never;
@@ -5236,8 +5322,41 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record a trip event: stop arrival, boarding, drop-off, no-show, school arrival, delay, incident */
+        /**
+         * Record a trip event: stop arrival, boarding, drop-off, no-show, school arrival, delay, incident
+         * @description A child's mark (boarded, alighted, not boarded) is kept once per child per trip: a duplicate answers `200` with `replayed: true`
+         *     and no second notice. After a child's drop-off or not-here mark was taken back (`POST .../events/{eventId}/undo`) the same mark
+         *     can be recorded again (`201`, a new event); it tells no family anything, because the family heard that kind of mark once already.
+         */
         post: operations["transportRecordTripEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/trips/{tripId}/events/{eventId}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a child's "got off" or "not here" mark back while the trip is in progress
+         * @description The trip's driver (their own trip only; another driver's trip is `404`) or the office (`resource.transport.write`). Only a
+         *     child's `learner_alighted` (the child is on the bus again) or `learner_not_boarded` (the child is waiting again) event can be
+         *     taken back; any other event, including a child marked on the bus, is `409`. The trip must be active (`409` otherwise). The
+         *     event is not changed or deleted: a correction is kept beside it (who, in which role, when), the event stops counting (the
+         *     manifest, the family's own view, the afternoon trip's open-children check and `events` of `GET /trips/{tripId}` leave it out,
+         *     and `corrections` there lists it), and the child can be marked again. Taking back sends no notice to any family, and a mark
+         *     made again afterwards sends none either (a family hears each kind of mark once per child per trip). Taking back a mark that was
+         *     already taken back answers the first correction with `200` and `replayed: true` (one row, one audit event). An event of another
+         *     trip or another school is `404`. The permission is checked before the ids and the body are read.
+         */
+        post: operations["transportUndoTripEvent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5728,7 +5847,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get learner health profile */
+        /**
+         * Get learner health profile
+         * @description An answered read is audited by the server as `health.learner_profile.viewed` (the learner id only), so a client cannot skip it; a refused request writes nothing. Like every `viewed` event it is hidden from the school's own audit log (`GET /audit-events`): the school cannot see who read a health profile. See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
         get: operations["getLearnerHealthProfile"];
         /** Create or update learner health profile */
         put: operations["upsertLearnerHealthProfile"];
@@ -5860,7 +5982,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List learner MAR records and auditable corrections */
+        /**
+         * List learner MAR records and auditable corrections
+         * @description An answered read is audited by the server as `health.medication_record.viewed` (the learner id and how many records came back; never a medicine), so a client cannot skip it; a refused request writes nothing. Like every `viewed` event it is hidden from the school's own audit log (`GET /audit-events`): the school cannot see who read a dose record. See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
         get: operations["listLearnerMar"];
         put?: never;
         post?: never;
@@ -6462,6 +6587,66 @@ export interface paths {
          * @description A parent answers a consent request through POST /health/medications/authorizations/{authorizationId}/consent. Parents only: a learner signed in with a student account is refused with 403 (no student page shows health; docs/STUDENT-ACCOUNTS.md).
          */
         get: operations["familyChildHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/me/children/{learnerId}/health/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the school told the caller about their child's sick-bay visits, newest first
+         * @description The caller's own notices about this child (the school tells each guardian who has an account when a visit's outcome is set or changes, under the school's `notify_guardians` setting; see apps/api/docs/SICK-BAY-NOTICES.md). A notice is the school's words only: a title, a body, the outcome, and the visit it is about; never the complaint or any clinical detail. Keyset paged (`limit` 1 to 200, default 50); `unread=true` keeps only the notices not yet read; a parameter that is not listed is `400` (checked after the gate, so a refused caller never learns a `400`). A child whose link was revoked answers `404`, as for every per-child read. Parents only: a learner signed in with a student account is refused with `403`.
+         */
+        get: operations["familyChildHealthNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/me/children/{learnerId}/health/notices/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark the caller's unread sick-bay notices about one child as read
+         * @description Marks the caller's OWN unread notices about this child read and answers how many it marked. Repeating it marks none (`{ marked: 0 }`): it is idempotent by nature. An optional `Idempotency-Key` is accepted as on the homework `PUT`; a replay marks nothing again and answers `{ marked: 0 }`. Another parent's notices are never touched. Parents only: a learner signed in with a student account is refused with `403`. See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
+        post: operations["familyChildHealthNoticesRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/me/health/notices/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many sick-bay notices the caller has not read, across their current children
+         * @description Counts the caller's unread notices about their CURRENT children only: a child whose link was revoked or archived, or who has left the school, stops counting. Parents only: a learner signed in with a student account is refused with `403`. See apps/api/docs/SICK-BAY-NOTICES.md.
+         */
+        get: operations["familyHealthNoticesUnreadCount"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9874,6 +10059,30 @@ export interface components {
             term_id: string;
             opted_in: boolean;
         };
+        AnnouncementReach: {
+            /** @description Accounts with a live membership at the school, of any role. */
+            everyone: number;
+            /** @description The same, by role. Only roles that have at least one account. */
+            roles: {
+                role: string;
+                accounts: number;
+            }[];
+            /** @description Every active class, with the accounts an announcement to that class reaches. */
+            classes: {
+                /** Format: uuid */
+                class_id: string;
+                parents: number;
+                students: number;
+                staff: number;
+            }[];
+            /** @description Every form level that has an active class, with the accounts an announcement to that form level reaches. */
+            form_levels: {
+                form_level: number;
+                parents: number;
+                students: number;
+                staff: number;
+            }[];
+        };
         CommunicationsAnnouncement: {
             /** Format: uuid */
             id: string;
@@ -10049,6 +10258,7 @@ export interface components {
         MedicalSettings: {
             /** @enum {string} */
             notify_guardians: "all" | "serious";
+            /** @description Always `true` since W2.4 (it was `false` while the API could not tell guardians). Kept so an older client that reads it still works. */
             guardian_notices_available: boolean;
         };
         MedicalSettingsPutRequest: {
@@ -11115,6 +11325,46 @@ export interface components {
             lat?: number | null;
             lng?: number | null;
         };
+        VehicleAssignment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            vehicle_id: string;
+            plate_number: string;
+            /** Format: uuid */
+            driver_user_id: string;
+            driver_name: string | null;
+            /** Format: uuid */
+            route_id: string | null;
+            route_name: string | null;
+            /** Format: date-time */
+            since: string;
+        };
+        TripEventCorrection: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            trip_id: string;
+            /**
+             * Format: uuid
+             * @description The event that was taken back (it stays in the ledger, unchanged)
+             */
+            event_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            /** @enum {string} */
+            event_type: "learner_alighted" | "learner_not_boarded";
+            /** Format: uuid */
+            corrected_by: string | null;
+            /** @enum {string} */
+            corrected_by_mode: "driver" | "office";
+            /** Format: date-time */
+            created_at: string;
+        };
+        TripEventCorrectionResult: {
+            correction: components["schemas"]["TripEventCorrection"];
+            replayed: boolean;
+        };
         LearnerTransport: {
             /** Format: uuid */
             id: string;
@@ -11569,6 +11819,25 @@ export interface components {
          * @enum {string|null}
          */
         HomeworkDoneBy: "you" | "learner" | "family" | "school" | null;
+        /** @description What the school told the caller about one outcome of one sick-bay visit of their child (W2.4). The school's words only: no complaint, no clinical detail. There is one notice per guardian per outcome of a visit. */
+        FamilyHealthNotice: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            learner_id: string;
+            /** Format: uuid */
+            visit_id: string;
+            /** @enum {string} */
+            outcome: "class" | "rest" | "home" | "hospital" | "admitted";
+            /** @description For example `Amina visited the sick bay` (the child's first name only) */
+            title: string;
+            /** @description For example `Amina was seen by the school nurse at 09:30 and is being sent home. Please arrange to collect them. Open Health for the details.` (the time is in the school's time zone) */
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            read_at: string | null;
+        };
         /** @description One learner's mark on one piece of homework. done_by and marked_at are null when it is not done. */
         FamilyHomeworkDone: {
             /** Format: uuid */
@@ -21332,6 +21601,35 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    communicationsAnnouncementReach: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        reach: components["schemas"]["AnnouncementReach"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     communicationsAnnouncementInbox: {
         parameters: {
             query?: {
@@ -23370,6 +23668,44 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    transportListRouteStops: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                routeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stops */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        stops: components["schemas"]["RouteStop"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     transportAddStop: {
         parameters: {
             query?: never;
@@ -23405,6 +23741,80 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    transportListRouteRiders: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                routeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Riders */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        riders: components["schemas"]["LearnerTransport"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    transportListVehicleAssignments: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Assignments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        assignments: components["schemas"]["VehicleAssignment"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     transportAssignLearner: {
@@ -24610,6 +25020,51 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    transportUndoTripEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                tripId: string;
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Already taken back (the first correction, `replayed` true) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripEventCorrectionResult"];
+                };
+            };
+            /** @description Taken back */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripEventCorrectionResult"];
                 };
             };
             400: components["responses"]["ValidationError"];
@@ -28894,6 +29349,112 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    familyChildHealthNotices: {
+        parameters: {
+            query?: {
+                /** @description `true` keeps only the notices the caller has not read; `false` or absent lists them all */
+                unread?: "true" | "false";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                /** @description One of the caller's own children (GET /me/children); any other id answers 404 */
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's notices about the child, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        notices: components["schemas"]["FamilyHealthNotice"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    familyChildHealthNoticesRead: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                /** @description One of the caller's own children (GET /me/children); any other id answers 404 */
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many notices this call marked read */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        marked: number;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    familyHealthNoticesUnreadCount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The number of unread notices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        unread: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     familyChildAiHelper: {

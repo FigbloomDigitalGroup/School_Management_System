@@ -1,7 +1,8 @@
 import {
   apiAcknowledgeAlert, apiActiveDirections, apiAssignDriver, apiCreateRoute, apiCreateVehicle, apiEndTrip, apiFetchTripPath, apiListActiveTrips,
-  apiListAlerts, apiListBusesOnRoutes, apiListDrivers, apiListRoutes, apiListTripRiders, apiListTrips, apiListVehicles, apiMarkRider, apiMyActiveTrip,
-  apiMyAssignment, apiPingLocation, apiPollAlerts, apiPollVehiclePositions, apiReportBreakdown, apiStartTrip, locationBody, riderMarkEventBody,
+  apiListAlerts, apiListAssignments, apiListBusesOnRoutes, apiListDrivers, apiListRouteStops, apiListRoutes, apiListTripRiders, apiListTrips, apiListVehicles,
+  apiMarkRider, apiMyActiveTrip, apiMyAssignment, apiPingLocation, apiPollAlerts, apiPollVehiclePositions, apiReportBreakdown, apiStartTrip, apiUndoRiderMark,
+  locationBody, riderMarkEventBody,
 } from "./api/fleetApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
@@ -84,8 +85,9 @@ export async function createRoute(input: { tenantId: string; name: string; descr
 }
 
 export async function listRouteStops(routeId: string): Promise<RouteStop[]> {
-  // A route's stops can be added on the API but never read back (finding 34): screens check fleetCapabilities().routeStops first.
-  if (onApi()) throw new NotOnApiError("A route's stops");
+  // On the API a route's stops are read in order (W2.5, `GET .../transport-routes/{routeId}/stops`); a stop with no position is left out,
+  // because nothing can be drawn or steered to it. Saving them is not possible there (fleetCapabilities().routeStopEditor).
+  if (onApi()) return apiListRouteStops(routeId);
   const { data, error } = await supabase().from("route_stops").select("*").eq("route_id", routeId).order("sequence");
   if (error) throw error;
   return (data ?? []) as RouteStop[];
@@ -129,7 +131,7 @@ export interface AssignmentRow extends VehicleAssignment {
 }
 
 export async function listAssignments(tenantId: string): Promise<AssignmentRow[]> {
-  if (onApi()) throw new NotOnApiError("The list of who drives which vehicle");
+  if (onApi()) return apiListAssignments(tenantId);
   const { data, error } = await supabase()
     .from("vehicle_assignments")
     .select("*, vehicle:vehicles(plate_number), driver:profiles(id, full_name), route:routes(name)")
@@ -292,8 +294,13 @@ export interface TripRider {
   avatar_url?: string | null;
   /** Evening trips only: marked absent or excused in class today, so not expected at the bus. */
   absent_from_class: boolean;
-  /** API only: the name of the child's stop, from the trip's manifest (the API cannot list a route's stops). */
+  /** API only: the name of the child's stop, from the trip's manifest. */
   stop_name?: string | null;
+  /**
+   * API only: the id of the child's "got off" or "not here" mark in force, which "Undo" takes back (`undoRiderMark`). Null for any
+   * other state, and absent on Supabase, where Undo is just the earlier status written again.
+   */
+  undo_event_id?: string | null;
 }
 
 /** Everyone on, or assigned to, this trip's bus. */
@@ -393,6 +400,15 @@ export async function markRider(input: RiderMarkInput): Promise<void> {
   const { error, status } = await supabase().from("trip_riders").upsert(riderMarkRow(input), { onConflict: "trip_id,student_id" });
   if (error) throw writeErrorFrom(error, status);
   pushRiderUpdates(input.tripId);
+}
+
+/**
+ * API only: takes back a child's "Dropped off" or "Not here" mark (`TripRider.undo_event_id`) while the trip is in progress. The
+ * original event is kept; the child can be marked again. On Supabase "Undo" is `markRider` with the earlier status, so this throws there.
+ */
+export async function undoRiderMark(input: { tenantId: string; tripId: string; eventId: string }): Promise<void> {
+  if (!onApi()) throw new NotOnApiError("Taking a mark back by event");
+  return apiUndoRiderMark(input);
 }
 
 /** Tells the office and the affected families the bus has broken down. Returns how many children's families were told. */
@@ -696,7 +712,7 @@ export async function enqueueLocationPing(queue: Pick<WriteQueue, "enqueue" | "e
   });
 }
 
-/** Holds a child's mark for later (a mark cannot be taken back on the API, so "Undo" is not held). */
+/** Holds a child's mark for later. An "Undo" is never held: it needs the server's answer, so it needs a signal. */
 export async function enqueueRiderMark(queue: Pick<WriteQueue, "enqueue" | "enqueueApi">, input: RiderMarkInput): Promise<unknown> {
   if (!onApi()) return queue.enqueue("trip_riders", [riderMarkRow(input)]);
   return queue.enqueueApi("trip_riders", {

@@ -63,8 +63,10 @@ caller always learns `403` and never a `400`.
 
 All four reads are audited, hidden from schools like the board's: `health.sick_bay.visit_list_viewed` (count, range, status, whether
 one learner) and `health.medication.list_viewed` (which list and the count). Never a name, a complaint or a medicine. The single
-medication reads write no audit event (finding am-6) and that is unchanged; a school-wide list is a wider read, so these are audited.
-A refused or malformed request writes no view event.
+medication reads wrote no audit event when this slice was built (finding am-6); **since W2.4 the per-learner health profile and dose
+record reads are audited too** (`health.learner_profile.viewed`, `health.medication_record.viewed`, hidden from schools the same way;
+`SICK-BAY-NOTICES.md` section 3), so the single medication reads are audited now. A refused or malformed request writes no view
+event.
 
 ### Strict queries
 
@@ -102,7 +104,8 @@ decision above.**
 - Names, classes or health details in any list: the single reads have none; names need the People area.
 - Server-side "due now" or "overdue" slots and report aggregates: the web computes them from the lists (the slot rules are in
   `packages/shared/src/medical.ts`). A year of visits is at most a few thousand rows.
-- Paging for the per-learner dose record (it still answers its latest 200) and an audit event for the single medication reads.
+- Paging for the per-learner dose record (it still answers its latest 200). (An audit event for the single medication reads was not
+  built here; W2.4 added it, `SICK-BAY-NOTICES.md`.)
 
 ## Decisions and defaults
 
@@ -115,7 +118,7 @@ decision above.**
 5. Path under `/health/medications/...` (where the `POST`s are), not `/medications/...`.
 6. The extra `consent` filter on authorizations; `draft` and `expired` accepted as status values.
 7. Unknown query parameters are `400`; an empty or repeated parameter is `400`.
-8. The lists are audited (count only) though the single medication reads are not.
+8. The lists are audited (count only) though the single medication reads were not when this slice was built (they are since W2.4).
 9. A learner of another school in `learnerId` gives an empty list, not `404`.
 10. Corrections are returned for the page's own records, not paged on their own.
 11. Two indexes (migration 136) rather than no migration: the measurement is above.

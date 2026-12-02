@@ -1,5 +1,7 @@
 import { yearGroupsOf, yearSortKey } from "../levels";
-import type { AnnouncementDraft, AnnouncementsData, ChannelFlags, RecentAnnouncement } from "../adminAnnouncements";
+import type { AnnouncementDraft, AnnouncementsData, ChannelFlags, Reach, RecentAnnouncement } from "../adminAnnouncements";
+import { STAFF_ROLES } from "../audience";
+import type { YearGroup } from "../levels";
 import type { ClassGroup } from "../types";
 import { apiClient } from "./client";
 import { isApiError } from "./errors";
@@ -14,13 +16,16 @@ import { classGroupFromApi, currentAcademicYear } from "./setupApi";
  *  - Creating an announcement always makes a draft; sending now creates it and then calls POST .../publish.
  *  - Publishing enqueues push notifications on the server when "push" is among the channels, so sendAnnouncementPush is a no-op.
  *  - The API requires "in_app" among channels; SMS and email are deferred on the server (skipped_no_provider) and hidden by capabilities.
- *  - Account-level reach counts (profiles by role, linked guardian/student accounts per class) are not exposed by the API yet, so
- *    headcounts are zeroed here and hidden by announcementsCapabilities().reachCounts.
+ *  - Reach counts (W2.18) come from `GET .../announcements/reach`: the number of ACCOUNTS that would see an announcement to each
+ *    audience, by the server's own rule. A guardian or learner with no login is not in them, and the server does not read the
+ *    "parents / learners / both" choice, so for a class or year group the number is parents + learners + staff
+ *    (announcementsCapabilities().recipientsChoice is off). If the read fails the composer shows no number (`reachKnown: false`).
  *  - A teacher holding only the communication area may not read academic years or classes (403); the composer degrades cleanly to an
  *    empty class list so school-wide and role announcements still work.
  */
 
 type ApiAnnouncement = components["schemas"]["CommunicationsAnnouncement"];
+type ApiReach = components["schemas"]["AnnouncementReach"];
 type ApiChannel = "in_app" | "push" | "sms" | "email";
 
 const byYear = (a: Pick<ClassGroup, "level" | "form_level" | "name">, b: Pick<ClassGroup, "level" | "form_level" | "name">) =>
@@ -62,14 +67,51 @@ async function listClassesForComposer(tenantId: string): Promise<Pick<ClassGroup
   }
 }
 
+/**
+ * The composer's headcounts from the API's reach read. "Staff" is every role the composer's "All staff" sends to (teachers included,
+ * as on Supabase); a class or year group counts parents + learners + staff, because that is who the server shows it to.
+ */
+export function reachFromApi(r: ApiReach, years: YearGroup[]): Pick<AnnouncementsData, "byRole" | "reachByClass" | "reachByYear"> {
+  const roleCount = (role: string) => r.roles.find((x) => x.role === role)?.accounts ?? 0;
+  const staffRoles: string[] = STAFF_ROLES;
+  const reachOf = (x: { parents: number; students: number; staff: number }): Reach => ({ guardians: x.parents, students: x.students, both: x.parents + x.students + x.staff });
+  const byYear: [string, Reach][] = [];
+  for (const y of years) {
+    const f = r.form_levels.find((l) => l.form_level === y.year);
+    if (f) byYear.push([y.key, reachOf(f)]);
+  }
+  return {
+    byRole: {
+      everyone: r.everyone,
+      parents: roleCount("parent"),
+      students: roleCount("student"),
+      teachers: roleCount("teacher"),
+      staff: r.roles.filter((x) => staffRoles.includes(x.role)).reduce((n, x) => n + x.accounts, 0),
+    },
+    reachByClass: new Map(r.classes.map((c) => [c.class_id, reachOf(c)])),
+    reachByYear: new Map(byYear),
+  };
+}
+
+/** The reach read, or null when the server refuses or fails it: a count is a help for the sender, never a reason not to send. */
+async function readReach(tenantId: string): Promise<ApiReach | null> {
+  try {
+    return (await apiClient().get("/v1/tenants/{tenantId}/communications/announcements/reach", { path: { tenantId }, tenantId })).reach;
+  } catch (err) {
+    if (isApiError(err)) return null;
+    throw err;
+  }
+}
+
 export async function apiFetchAnnouncementsData(tenantId: string): Promise<AnnouncementsData> {
-  const [classes, recentRes] = await Promise.all([
+  const [classes, recentRes, reach] = await Promise.all([
     listClassesForComposer(tenantId),
     apiClient().get("/v1/tenants/{tenantId}/communications/announcements", {
       path: { tenantId },
       query: { published: "true", limit: 5 },
       tenantId,
     }),
+    readReach(tenantId),
   ]);
 
   const recent = recentRes.announcements
@@ -77,14 +119,11 @@ export async function apiFetchAnnouncementsData(tenantId: string): Promise<Annou
     .sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? ""))
     .slice(0, 5);
 
-  return {
-    classes,
-    byRole: { everyone: 0, parents: 0, students: 0, teachers: 0, staff: 0 },
-    reachByYear: new Map(),
-    years: yearGroupsOf(classes),
-    reachByClass: new Map(),
-    recent,
-  };
+  const years = yearGroupsOf(classes);
+  const counts = reach
+    ? reachFromApi(reach, years)
+    : { byRole: { everyone: 0, parents: 0, students: 0, teachers: 0, staff: 0 }, reachByYear: new Map<string, Reach>(), reachByClass: new Map<string, Reach>() };
+  return { classes, ...counts, years, recent, reachKnown: reach !== null };
 }
 
 export async function apiInsertAnnouncement(tenantId: string, draft: AnnouncementDraft, publishNow: boolean): Promise<string> {

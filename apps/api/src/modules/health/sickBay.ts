@@ -4,6 +4,7 @@ import type { PageInfo } from "../../http/pagination.js";
 import { pageQuery, type PageInput } from "../academics/pagination.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { inSchoolDays, type VisitListStatus } from "./listQuery.js";
+import { emitSickBayNotices } from "./sickBayNotices.js";
 import {
   assertNotInTheFuture,
   assertNotTooOld,
@@ -15,7 +16,10 @@ export type VisitOutcome = "class" | "rest" | "home" | "hospital" | "admitted";
 
 export interface MedicalSettings {
   notify_guardians: "all" | "serious";
-  /** S12-05: Guardian account-linking (OD-F1) is deferred; setting is persisted but guardian notices are not yet emitted. */
+  /**
+   * W2.4 (docs/SICK-BAY-NOTICES.md): the API tells a learner's guardians who have an account when a visit's outcome is set or changes,
+   * under this setting. Always true now (it was false until the notices were built); kept so an older client that reads it still works.
+   */
   guardian_notices_available: boolean;
 }
 
@@ -59,7 +63,7 @@ export async function getMedicalSettings(tx: Tx, tenantId: string): Promise<Medi
   );
   return {
     notify_guardians: res.rows[0]?.notify_guardians ?? "serious",
-    guardian_notices_available: false,
+    guardian_notices_available: true,
   };
 }
 
@@ -79,11 +83,11 @@ export async function putMedicalSettings(
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
     ip: input.ip,
-    detail: { notify_guardians: res.rows[0]!.notify_guardians, guardian_notices_available: false },
+    detail: { notify_guardians: res.rows[0]!.notify_guardians, guardian_notices_available: true },
   });
   return {
     notify_guardians: res.rows[0]!.notify_guardians,
-    guardian_notices_available: false,
+    guardian_notices_available: true,
   };
 }
 
@@ -349,6 +353,13 @@ export async function updateSickBayVisit(
       correctionReason: row.correction_reason,
     },
   });
+  // W2.4: a visit's outcome that was set or changed by THIS request tells the learner's guardians (docs/SICK-BAY-NOTICES.md), in the
+  // same transaction, so either both are saved or neither is. A correction that changes a discharged visit's
+  // outcome counts like any other change; an outcome sent back unchanged tells nobody. The database writes the notices through one
+  // narrow definer function, so the change succeeds for everyone who may make it (see migration 138).
+  if (row.outcome !== null && row.outcome !== current.outcome) {
+    await emitSickBayNotices(tx, { tenantId: input.tenantId, visitId: input.visitId, actorUserId: input.actorUserId, ip: input.ip });
+  }
   return (await withMedications(tx, input.tenantId, [row]))[0]!;
 }
 

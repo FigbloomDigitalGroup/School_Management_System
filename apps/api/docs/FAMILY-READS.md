@@ -77,6 +77,9 @@ times are ISO 8601.
 | `/me/children/{learnerId}/activities` | the child's non-archived clubs and teams: `name, category, meeting_schedule, active, role, joined_on, patrons (names)` | inactive activities are shown with `active: false`; archived activities are omitted |
 | `/me/children/{learnerId}/items` | items issued to the child: `item name, category, asset_tag, quantity, issued_at, due_on, status, closed_at, returned_condition` | none |
 | `/me/children/{learnerId}/health` | the health profile (`blood_group, allergies, chronic_conditions, dietary_notes, emergency_notes`), medication authorizations (with consent status, so the parent can consent through the existing consent endpoint), active schedules, administrations of the last 60 days, sick-bay visits (newest 100) | none |
+| `/me/children/{learnerId}/health/notices` | what the school told this guardian about a visit of the child (W2.4, `SICK-BAY-NOTICES.md`): the caller's own notices, newest first, keyset paged (`limit` 1 to 200, default 50; `unread=true`; a strict query): `id, learner_id, visit_id, outcome, title, body, created_at, read_at`. Parents only (a student gets the audited 403). Never the complaint or any staff-only data | a notice exists only once the nurse sets or changes a visit's outcome under the school's `notify_guardians` setting |
+| `/me/health/notices/unread-count` | `{ unread }`: the caller's unread notices about their CURRENT children only (a revoked or archived link stops counting). Parents only | as above |
+| `POST /me/children/{learnerId}/health/notices/read` | marks the caller's own unread notices about that child read; `{ marked }` (a second call marks 0; optional `Idempotency-Key`). Parents only | as above |
 | `/me/children/{learnerId}/ai-helper` | the school's study-helper settings (`school_on, access_mode, price_minor, currency, cancel_days, billing_enabled`), `current_term` (`id, label` or `null`, so the parent can call `PUT /finance/ai-helper/optins`), and this child's opt-in choice in that term (`opted_in, changed_at` or `null`; no co-guardian user id) | none |
 | `/me/children/{learnerId}/behaviour` | what the school shares about the child's behaviour (`BEHAVIOUR.md`, S2b): `settings` (mode, reset, thresholds, what families may see), `points` (this period; counts every entry that is not voided), and `entries` (newest first, at most 500; merits always, demerits and incidents only when the school turns them on; `id, kind, points, severity, note, occurred_on, category_name` and the incident record). Never the staff-only note, the recorder, or a voided entry. Shared with a learner's own record (`resource.student.self.read`) | the school's two switches |
 | `/me/chat-contacts` | who the parent may start a chat with: the school's administrators and the teachers of their children's current classes (`user_id, full_name, role, reason`) | none |
@@ -133,8 +136,10 @@ parent-only. `assertMayPayFor` also allows a learner for their own learner.
   medication, bio-data change requests, set the home address): not part of A1. (Marking homework done came later:
   `HOMEWORK-HAND-IN.md`, W2.1.)
 - Files (homework attachments, materials, proof uploads): wait on storage (A5, FIG-1873).
-- Medical notices to guardians (`medical_notices`): the sick-bay module does not emit them yet (`guardian_notices_available:
-  false`); the health read shows visits instead.
+- ~~Medical notices to guardians (`medical_notices`): the sick-bay module does not emit them yet (`guardian_notices_available:
+  false`); the health read shows visits instead.~~ Built in W2.4 (migration 138, `SICK-BAY-NOTICES.md`): the sick-bay module tells a
+  learner's guardians who have an account when a visit's outcome is set or changes, `guardian_notices_available` is `true`, and the three
+  notice routes above read them. The health read still shows the visits.
 - Report-card export (PDF) for a parent: the existing export is per class (all learners), so it is not opened to parents.
 - Push for a `class` or `form_level` announcement: the worker's eligibility count
   (`communications_announcement_push_eligible_count`, 063) still counts only whole-school, role, user and people
