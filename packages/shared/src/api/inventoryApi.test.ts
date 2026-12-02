@@ -111,7 +111,7 @@ describe("capabilities, mappers, and feeCharges guards", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(inventoryCapabilities()).toEqual({
       editItem: true, unretireItem: true, itemCostAndNotes: true, issueHistory: true, issueNote: true, chargeToFees: true, stockMovements: true,
-      stockInsights: false, sickBayUsesStock: false, reportMaxDays: 366, termDatesNeedAcademics: true,
+      stockInsights: false, sickBayUsesStock: true, reportMaxDays: 366, termDatesNeedAcademics: true,
     });
   });
 

@@ -130,7 +130,10 @@ export const CORRECTION_REASON_MIN = 3;
  * What is wrong with a draft, in words for the nurse; null when it can be saved. `needsReason` is true when the visit being saved
  * has already left the sick bay and the build asks why it is changed.
  */
-export function sickBayVisitProblem(d: SickBayVisitDraft, opts: { needsReason?: boolean } = {}): string | null {
+export function sickBayVisitProblem(
+  d: SickBayVisitDraft,
+  opts: { needsReason?: boolean; reasonIsForTimeIn?: boolean } = {},
+): string | null {
   if (!d.student_id) return "Pick the learner.";
   if (!d.complaint.trim()) return "Say what brought them in.";
   if (d.temperature_c != null && (d.temperature_c < 30 || d.temperature_c > 45)) return "Temperature should be in °C, between 30 and 45.";
@@ -138,7 +141,7 @@ export function sickBayVisitProblem(d: SickBayVisitDraft, opts: { needsReason?: 
   if (d.outcome === "hospital" && !d.referred_to.trim()) return "Say which hospital or clinic they were referred to.";
   if (d.time_out && d.time_out < d.time_in) return "They can't leave before they came in.";
   if (opts.needsReason && (d.correction_reason ?? "").trim().length < CORRECTION_REASON_MIN) {
-    return "Say why you are changing a visit that has left the sick bay.";
+    return opts.reasonIsForTimeIn ? "Say why you are changing the time they came in." : "Say why you are changing a visit that has left the sick bay.";
   }
   return null;
 }
@@ -541,22 +544,34 @@ function draftRow(d: SickBayVisitDraft) {
   };
 }
 
-export async function logVisit(tenantId: string, draft: SickBayVisitDraft): Promise<SickBayVisit> {
-  if (onApi()) return medicalApi.apiLogVisit(tenantId, draft);
+/**
+ * Things to do with a visit at the point where it is written. `beforeClose` runs once the visit exists and is still in the sick bay:
+ * on the API build a visit that has left the sick bay is final and takes no more medicine, and the API closes a visit with a second
+ * call, so the medicine given is added in between. On Supabase the visit is written in one statement and `beforeClose` runs after it.
+ */
+export interface VisitWriteHooks {
+  /** Adds what goes with the visit (the medicine given); answers how many it added, so the visit is read again if that changed it. */
+  beforeClose?: (visit: { id: string }) => Promise<number | void>;
+}
+
+export async function logVisit(tenantId: string, draft: SickBayVisitDraft, hooks: VisitWriteHooks = {}): Promise<SickBayVisit> {
+  if (onApi()) return medicalApi.apiLogVisit(tenantId, draft, hooks);
   const { data, error } = await supabase().from("sick_bay_visits").insert({ tenant_id: tenantId, ...draftRow(draft) })
     .select(VISIT_SELECT).single<SickBayVisit>();
   if (error) throw new Error(error.message);
+  await hooks.beforeClose?.(data);
   return data;
 }
 
-export async function updateVisit(id: string, draft: SickBayVisitDraft): Promise<SickBayVisit> {
-  if (onApi()) return medicalApi.apiUpdateVisit(id, draft);
+export async function updateVisit(id: string, draft: SickBayVisitDraft, hooks: VisitWriteHooks = {}): Promise<SickBayVisit> {
+  if (onApi()) return medicalApi.apiUpdateVisit(id, draft, hooks);
   // the learner is fixed once logged (the database refuses a move too)
   const row: Partial<ReturnType<typeof draftRow>> = draftRow(draft);
   delete row.student_id;
   const { data, error } = await supabase().from("sick_bay_visits").update(row).eq("id", id)
     .select(VISIT_SELECT).single<SickBayVisit>();
   if (error) throw new Error(error.message);
+  await hooks.beforeClose?.(data);
   return data;
 }
 
@@ -564,7 +579,7 @@ export async function updateVisit(id: string, draft: SickBayVisitDraft): Promise
 export async function addVisitMedication(tenantId: string, visitId: string, med: {
   drug: string; dose: string; given_at: string; inventory_item_id: string | null; stock_quantity: number | null;
 }): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Logging medicine given at a visit");
+  if (onApi()) return medicalApi.apiAddVisitMedication(tenantId, visitId, med);
   const { error } = await supabase().from("visit_medications").insert({ tenant_id: tenantId, visit_id: visitId, ...med });
   if (error) throw new Error(error.message);
 }
@@ -572,7 +587,7 @@ export async function addVisitMedication(tenantId: string, visitId: string, med:
 export interface MedicalStockLine { id: string; name: string; quantity: number }
 
 export async function fetchMedicalStock(tenantId: string): Promise<MedicalStockLine[]> {
-  if (onApi()) throw new NotOnApiError("Medical stock");
+  if (onApi()) return medicalApi.apiFetchMedicalStock(tenantId);
   const { data, error } = await supabase().rpc("medical_stock", { p_tenant_id: tenantId });
   if (error) throw new Error(error.message);
   return (data ?? []) as MedicalStockLine[];
@@ -580,7 +595,7 @@ export async function fetchMedicalStock(tenantId: string): Promise<MedicalStockL
 
 /** Marks a learner sent home, referred or admitted as excused (or absent) in that day's register. */
 export async function markVisitAttendance(visitId: string, mark: "excused" | "absent"): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Marking attendance from the sick bay");
+  if (onApi()) return medicalApi.apiMarkVisitAttendance(visitId, mark);
   const { error } = await supabase().rpc("medical_mark_attendance", { p_visit_id: visitId, p_mark: mark });
   if (error) throw new Error(error.message);
 }

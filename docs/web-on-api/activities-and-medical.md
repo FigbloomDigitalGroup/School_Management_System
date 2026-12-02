@@ -69,14 +69,37 @@ told. Since W2.2 (web half; the API half is `GET /health/sick-bay/visits`, `apps
 
 | Hidden on the API build | Missing in the API |
 |---|---|
-| Setting the time in | the server stamps `time_in` when the visit is logged and it cannot be changed |
-| Medicine given at a visit and the medical stock | no endpoint for either |
-| "Mark in today's register" after a visit | the visit has the columns and a database grant, but no endpoint writes them |
 | The medication round, the overdue-doses banner and Requests | the API's medication flow is different (the school asks, the family consents, the office approves, a schedule, then one record per dose) from the one these screens are built on (the family asks, the nurse approves, and the screen adds and stops schedules itself). The school-wide lists exist now (W2.2) but only school administrators may read them, so this waits on the owner's decision on the flow (`SICK-BAY-LISTS.md`, "What the web half can and cannot show") |
 | The medication compliance figure and table on Reports ("Doses given") | they need the schedules, authorizations and dose records, which only school administrators may read (`resource.medication.read`); not built on the API lists yet |
 | Doctor, support needs, emergency contact and "medicines taken" on a health record | the API's health record holds a blood group, allergies, conditions, diet notes and emergency notes only. `saveStudentHealth` refuses a form that fills in anything else, and names it |
 | "Opening this record is noted in the audit trail" | reading a learner's health record or dose records writes no audit event |
 | The People page's Health editor (`admin/people`) | it stays hidden: it asks for the fields above |
+
+**Since W2.3 (web half; the API half is `apps/api/docs/SICK-BAY-VISIT.md`, migration 137)** the visit window has the three controls that were hidden:
+
+- **Time in.** A new visit is logged at the time on the form (when the nurse began, or what they set), not the moment of saving, so a medicine
+  given while the form was open does not come before the visit. Changing the time in of a saved visit asks for a reason (`timeInNeedsReason`),
+  even while the learner is still in the sick bay; the old and the new time are kept in the visit's correction history. The same minute is the same
+  time (the time box has no seconds), so a visit sent back unchanged is never asked for a reason.
+- **Medicine given, optionally off the Medical stock** (`visitMedications`). The stock picker is `GET /health/medical-stock`, the Medical area's
+  own door onto the register (the nurse has no inventory access). A medicine taken from a stock line is a real "used" movement, so the stock
+  levels and the usage reports count it once and the Clinic page says it comes off by itself (`Inventory.sickBayUsesStock`). A medicine goes on
+  **before** a visit is closed: the API closes a visit with a second call, and a visit that has left the sick bay is final and takes no more
+  (the window says so and offers no medicine row for it). `logVisit` and `updateVisit` take a `beforeClose` hook for this; on Supabase it runs
+  after the one write. A medicine that is saved leaves the list at once, so saving again after a refusal never gives it twice. If a medicine is
+  refused (not enough stock, a line that is not Medical) on a **new** visit, the visit is already logged and the window says so and not to log it
+  again; the visit is open under "In the sick bay now" and can be finished there. The medicine given shows on the visit and, for a visit still in the
+  sick bay, in the learner's record ("Given: ..."): on the API build that record lists the open visits only.
+- **"Mark in today's register"** (`markVisitAttendance`) after a learner is sent home, referred or admitted. The API checks the same things as
+  Supabase (an outcome of home, hospital or admitted; the learner in a class; a term covering the day) and says which one is missing. On a visit
+  that has already left the sick bay, stamping the mark counts as a change to the visit (its version moves on and the correction history gets a line
+  "Marked in the register from the sick bay"), so the adapter keeps the version the answer carries.
+
+| Still missing | Why |
+|---|---|
+| A medicine on a visit that has left the sick bay | the API treats a discharged visit as final (Supabase allows it); a correction route for medicine does not exist |
+| Medicine given shown to parents | the parent's health read on the API does not carry it (parent pages are W2.4 and later) |
+| Moving a visit's time in past a medicine already given | the API does not check a corrected time in against the medicines of the visit |
 
 How the model is mapped (`medicalApi.ts`):
 
