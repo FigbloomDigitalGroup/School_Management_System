@@ -2,7 +2,7 @@ import { NotOnApiError } from "../capabilities";
 import type {
   AlertRow, AssignmentRow, BusOnRoute, DriverOption, DriverProfile, LocationPingInput, RiderMarkInput, RiderStatus, TripPoint, TripRider, TripRow,
 } from "../fleet";
-import type { Route, Trip, TripDirection, TripStatus, Vehicle, VehicleAlert } from "../types";
+import type { Route, RouteStop, Trip, TripDirection, TripStatus, Vehicle, VehicleAlert } from "../types";
 import { apiClient } from "./client";
 import { staffDirectory } from "./directoryApi";
 import { isApiError } from "./errors";
@@ -15,16 +15,16 @@ import type { components } from "./schema";
 /**
  * Buses, fleet and the driver's trip on apps/api: the API side of fleet.ts.
  *
- * What the API has: vehicles and routes (list and add), stops (add only), an assignment of a driver to a vehicle (make only),
- * trips (list; start, finish and cancel; events; a driver's own start, position and finish), a vehicle's recorded positions,
+ * What the API has: vehicles and routes (list and add), a route's stops (add, and since W2.5 read in order), an assignment of a
+ * driver to a vehicle (make, and since W2.5 the office's read of them all), trips (list; start, finish and cancel; events; a driver's
+ * own start, position and finish; since W2.5 taking back a child's "Dropped off" or "Not here"), a vehicle's recorded positions,
  * incidents of a trip, and a guardian's own `me/transport`. What it does not have, and so what this file cannot give the screens
  * (each is a flag in `fleetCapabilities()` or a `NotOnApiError`):
- *  - a read of a route's stops, so no stops on the maps and no stop editor; the driver's list of children carries the stop
- *    names of the trip's manifest and nothing else;
- *  - a read of who drives which vehicle (the office sees it only for a bus on a trip: the trip names its driver and route);
+ *  - a way to change, remove or reorder a stop (so no stop editor, and no "rebuild stops from riders' homes": `routeStopEditor`);
+ *  - a route's riders with names and home pins (the read lists ids only, and a learner has no home pin: `routeRiders`);
  *  - a vehicle's last position in the vehicle list (it is one read per vehicle: `GET /vehicles/{id}/locations`);
  *  - speeding and off-route alerts; a breakdown is an `incident` on the trip, which the office reads trip by trip;
- *  - a way to take a trip event back (a child marked on the bus stays on it), and a time for an event (the server stamps it).
+ *  - a way to take back a child's "On the bus" mark, and a time for an event (the server stamps it).
  *
  * Several answers are untyped in the OpenAPI file (`additionalProperties: true`), so they are read defensively here
  * (docs/WEB_ON_THE_NEW_API.md, finding 35).
@@ -198,31 +198,82 @@ export async function apiLatestLocation(tenantId: string, vehicleId: string): Pr
 const POSITION_READS = 4;
 
 /**
- * Every active vehicle with the trip it is on (its driver, route and direction) and its last position. No stops (the API cannot
- * list them). A bus with no trip has no driver or route here: the API does not say who is assigned to it.
+ * Every active vehicle with its driver and route, its direction when it is on a trip, its route's stops and its last position. The
+ * driver and route are the trip's while one is running, else the vehicle's assignment (`GET /vehicle-assignments`, W2.5); a bus with
+ * nobody assigned has none. A read that fails (a person without the Transport area, an older API) leaves its part empty: no
+ * assignment, or no stops.
  */
 export async function apiListBusesOnRoutes(tenantId: string): Promise<BusOnRoute[]> {
-  const [vehicles, routes, trips, directory] = await Promise.all([
+  const [vehicles, routes, trips, directory, assignments] = await Promise.all([
     apiListVehicles(tenantId), apiListRoutes(tenantId), apiListActiveTrips(tenantId), staffDirectory(tenantId),
+    apiListAssignments(tenantId).catch((err: unknown) => { if (isApiError(err)) return [] as AssignmentRow[]; throw err; }),
   ]);
   const active = vehicles.filter((v) => v.active);
-  const fixes = await settlePool(active, POSITION_READS, (v) => apiLatestLocation(tenantId, v.id));
   const tripOf = new Map(trips.map((t) => [t.vehicle_id, t]));
+  const assignmentOf = new Map(assignments.map((a) => [a.vehicle_id, a]));
+  const routeIdOf = (vehicleId: string) => tripOf.get(vehicleId)?.route_id ?? assignmentOf.get(vehicleId)?.route_id ?? null;
+  const routeIds = [...new Set(active.map((v) => routeIdOf(v.id)).filter((id): id is string => !!id))];
+  const [fixes, stopLists] = await Promise.all([
+    settlePool(active, POSITION_READS, (v) => apiLatestLocation(tenantId, v.id)),
+    settlePool(routeIds, POSITION_READS, (id) => apiListRouteStops(id)),
+  ]);
+  const stopsOf = new Map(routeIds.map((id, i) => [id, stopLists[i]!.ok ? stopLists[i]!.value : []]));
   return active.map((vehicle, i): BusOnRoute => {
     const fix = fixes[i]!.ok ? fixes[i]!.value : null;
     const trip = tripOf.get(vehicle.id) ?? null;
+    const assigned = assignmentOf.get(vehicle.id) ?? null;
     const person = trip ? directory?.get(trip.driver_id) : undefined;
-    const driver: DriverProfile | null = person ? { id: person.userId, name: person.name, avatarUrl: null, title: person.title } : null;
-    const route = trip?.route_id ? routes.find((r) => r.id === trip.route_id) : undefined;
+    const driver: DriverProfile | null = person
+      ? { id: person.userId, name: person.name, avatarUrl: null, title: person.title }
+      : assigned ? { id: assigned.driver_id, name: assigned.driver?.full_name ?? "", avatarUrl: null, title: null } : null;
+    const routeId = routeIdOf(vehicle.id);
+    const route = routeId ? routes.find((r) => r.id === routeId) : undefined;
     return {
       vehicle: fix ? { ...vehicle, last_lat: fix.lat, last_lng: fix.lng, last_ping_at: fix.recorded_at } : vehicle,
-      driverName: driver?.name ?? null,
-      driver,
+      driverName: driver?.name || null,
+      driver: driver && driver.name ? driver : null,
       route: route ? { id: route.id, name: route.name } : null,
-      stops: [],
+      stops: routeId ? stopsOf.get(routeId) ?? [] : [],
       direction: trip?.direction ?? null,
     };
   });
+}
+
+// ---------------------------------------------------------------- stops and assignments (W2.5)
+
+/**
+ * A route's stops in order of sequence (1 is the school end of the route), `GET .../transport-routes/{routeId}/stops`, every page. A
+ * stop with no position is left out: it can be neither drawn nor steered to. The office reads any route; a driver reads their own.
+ */
+export async function apiListRouteStops(routeId: string): Promise<RouteStop[]> {
+  const tenantId = activeTenantId();
+  const all = await listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/transport-routes/{routeId}/stops", {
+      path: { tenantId, routeId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId,
+    });
+    return { items: r.stops, page: r.page };
+  });
+  return all
+    .flatMap((s): RouteStop[] => (s.lat != null && s.lng != null
+      ? [{ id: s.id, tenant_id: s.tenant_id, route_id: s.route_id, name: s.name, lat: s.lat, lng: s.lng, sequence: s.sequence }]
+      : []))
+    .sort((a, b) => a.sequence - b.sequence);
+}
+
+/** Who drives which vehicle, as the office sees it (`GET .../vehicle-assignments`): one row per vehicle that has a driver. */
+export async function apiListAssignments(tenantId: string): Promise<AssignmentRow[]> {
+  const all = await listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/vehicle-assignments", {
+      path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId,
+    });
+    return { items: r.assignments, page: r.page };
+  });
+  return all.map((a): AssignmentRow => ({
+    id: a.id, tenant_id: tenantId, vehicle_id: a.vehicle_id, driver_id: a.driver_user_id, route_id: a.route_id, active: true,
+    vehicle: { plate_number: a.plate_number },
+    driver: { id: a.driver_user_id, full_name: a.driver_name ?? "" },
+    route: a.route_id ? { name: a.route_name ?? "" } : null,
+  }));
 }
 
 /**
@@ -266,21 +317,28 @@ export async function apiListTripRiders(tripId: string): Promise<TripRider[]> {
   const r = await apiClient().get("/v1/tenants/{tenantId}/trips/{tripId}", { path: { tenantId, tripId }, tenantId });
   const body = r as Record<string, unknown>;
   const at = new Map<string, string>();
+  // The marks "Undo" takes back (a child's "got off" and "not here"), by the id of the event in force. `events` leaves out a mark that
+  // was taken back, so the first one listed is the one in force.
+  const undoable = new Map<string, string>();
   for (const e of rows(body.events)) {
     const learner = str(e.learner_id);
     const type = str(e.event_type);
     const when = str(e.occurred_at);
     if (learner && type && when && !at.has(`${type}|${learner}`)) at.set(`${type}|${learner}`, when);
+    const id = str(e.id);
+    if (learner && id && (type === "learner_alighted" || type === "learner_not_boarded") && !undoable.has(`${type}|${learner}`)) undoable.set(`${type}|${learner}`, id);
   }
   const out: TripRider[] = [];
   for (const m of rows(body.manifest)) {
     const id = str(m.learner_id);
     if (!id) continue;
+    const status = RIDER_STATUS[str(m.status) ?? "waiting"] ?? "expected";
     out.push({
       student_id: id, full_name: str(m.full_name) ?? "", stop_id: str(m.stop_id), stop_name: str(m.stop_name),
-      status: RIDER_STATUS[str(m.status) ?? "waiting"] ?? "expected",
+      status,
       boarded_at: at.get(`learner_boarded|${id}`) ?? null, alighted_at: at.get(`learner_alighted|${id}`) ?? null,
       avatar_url: null, absent_from_class: false,
+      undo_event_id: status === "alighted" ? undoable.get(`learner_alighted|${id}`) ?? null : status === "absent" ? undoable.get(`learner_not_boarded|${id}`) ?? null : null,
     });
   }
   return out;
@@ -290,7 +348,7 @@ type MarkEventType = "learner_boarded" | "learner_alighted" | "learner_not_board
 
 const MARK_EVENT: Partial<Record<RiderStatus, MarkEventType>> = { boarded: "learner_boarded", alighted: "learner_alighted", absent: "learner_not_boarded" };
 
-/** The body of the trip event a child's mark becomes: what is held in the queue and what is sent. Throws for taking a mark back. */
+/** The body of the trip event a child's mark becomes: what is held in the queue and what is sent. Throws for taking a mark back (see `apiUndoRiderMark`). */
 export function riderMarkEventBody(input: Pick<RiderMarkInput, "studentId" | "stopId" | "status">): { event_type: MarkEventType; learner_id: string; stop_id: string | null } {
   const type = MARK_EVENT[input.status];
   if (!type) throw new NotOnApiError("Taking a child's mark back");
@@ -305,6 +363,19 @@ export async function apiMarkRider(input: RiderMarkInput): Promise<void> {
   await apiClient().post("/v1/tenants/{tenantId}/trips/{tripId}/events", {
     path: { tenantId: input.tenantId, tripId: input.tripId },
     body: riderMarkEventBody(input),
+    tenantId: input.tenantId,
+  });
+}
+
+/**
+ * Takes back a child's "Dropped off" or "Not here" mark (`POST .../trips/{tripId}/events/{eventId}/undo`) while the trip is in progress:
+ * `eventId` is the mark in force (`TripRider.undo_event_id`). The original event is kept as history and the child can be marked again.
+ * Taking back a mark already taken back answers the first correction, so a retry is safe.
+ */
+export async function apiUndoRiderMark(input: { tenantId: string; tripId: string; eventId: string }): Promise<void> {
+  await apiClient().post("/v1/tenants/{tenantId}/trips/{tripId}/events/{eventId}/undo", {
+    path: { tenantId: input.tenantId, tripId: input.tripId, eventId: input.eventId },
+    body: {},
     tenantId: input.tenantId,
   });
 }

@@ -770,17 +770,28 @@ export function aiCapabilities(): AiCapabilities {
  * so most of what the maps and tables show about a route stays hidden (docs/WEB_ON_THE_NEW_API.md, "Buses, fleet and driver").
  */
 export interface FleetCapabilities {
-  /** Reading and saving a route's stops: the stops under the maps, the stop editor, "Next stop" on the driver's screen (the API has no read of stops). */
+  /**
+   * Reading a route's stops (`GET .../transport-routes/{routeId}/stops`, W2.5): the stops under the maps and on a trip's replay, the stop
+   * names in the office's live list, "Next stop" on the driver's screen. Saving them is `routeStopEditor`.
+   */
   routeStops: boolean;
-  /** Who rides a route, and "Rebuild stops from riders' homes" (no list of a route's riders, no learner home on the API). */
+  /**
+   * The stop editor and "Rebuild stops from riders' homes": saving a route's whole ordered stop list. The API can add a stop and now
+   * read them, but cannot change, remove or reorder one (`DELETE` is revoked on stops: riders point at them), so this stays off there.
+   */
+  routeStopEditor: boolean;
+  /**
+   * Who rides a route, with names and homes, and "Rebuild stops from riders' homes". The API lists a route's riders (W2.5) by id only,
+   * and a learner has no home pin on it, so the panel stays off there.
+   */
   routeRiders: boolean;
-  /** Who drives which vehicle, as the office sees it: the Driver & route column, the Assigned count, "Currently ..." (the API has no read of assignments). */
+  /** Who drives which vehicle, as the office sees it: the Driver & route column, the Assigned count, "Currently ..." (`GET .../vehicle-assignments`, W2.5). */
   assignments: boolean;
   /** Speeding and off-route alerts raised by the server (the API raises none). */
   speedAlerts: boolean;
   /** API only: a driver's breakdown report (an "incident" on the trip) shown to the office as an alert. */
   tripIncidents: boolean;
-  /** "Undo" on a child's mark (the API's trip events cannot be taken back). */
+  /** "Undo" on a child's "Dropped off" or "Not here" mark while the trip is in progress (`POST .../trips/{tripId}/events/{eventId}/undo`, W2.5). Needs a signal: an undo is not held offline. */
   undoRiderMark: boolean;
   /** A breakdown report tells the families of the children affected (on the API only the office is told, and tells families itself). */
   breakdownTellsFamilies: boolean;
@@ -791,12 +802,12 @@ export interface FleetCapabilities {
 }
 
 const FLEET_ON_SUPABASE: FleetCapabilities = {
-  routeStops: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: false, undoRiderMark: true,
+  routeStops: true, routeStopEditor: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: false, undoRiderMark: true,
   breakdownTellsFamilies: true, driverLiveFeed: true, tripAlertCounts: true,
 };
 
 const FLEET_ON_API: FleetCapabilities = {
-  routeStops: false, routeRiders: false, assignments: false, speedAlerts: false, tripIncidents: true, undoRiderMark: false,
+  routeStops: true, routeStopEditor: false, routeRiders: false, assignments: true, speedAlerts: false, tripIncidents: true, undoRiderMark: true,
   breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: false,
 };
 

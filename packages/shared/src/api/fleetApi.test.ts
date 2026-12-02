@@ -5,7 +5,7 @@ import {
   acknowledgeAlert, activeDirections, assignDriver, busFromAssignment, createRoute, createVehicle, endTrip, enqueueLocationPing, enqueueRiderMark,
   fetchTripPath, listActiveTrips, listAlerts, listAssignments, listBusesOnRoutes, listDrivers, listRouteStops, listRoutes, listTrips, listTripRiders,
   listVehicles, markRider, myActiveTrip, myAssignment, pingLocation, replaceRouteStops, reportBreakdown, setVehicleActive, startTrip, stopsOfRiders,
-  subscribeVehiclePositions,
+  subscribeVehiclePositions, undoRiderMark,
 } from "../fleet";
 import { isRetryable, WriteQueue, type QueuedWrite } from "../queue";
 import { sendQueuedWrite } from "../queueSend";
@@ -44,6 +44,11 @@ const apiStaff = (o: Record<string, unknown> = {}) => ({
   id: "81111111-1111-4111-8111-111111111111", tenantId: T, full_name: "James Mwangi", staff_title: "Driver", classification: "driver",
   phone: null, email: null, userId: DRIVER, active: true, archived_at: null, ...stamp, updated_at: stamp.created_at, ...o,
 });
+const apiStop = (o: Record<string, unknown> = {}) => ({ id: S1, tenant_id: T, route_id: R1, name: "Kahawa", sequence: 2, lat: -1.18, lng: 36.93, ...o });
+const apiAssignment = (o: Record<string, unknown> = {}) => ({
+  id: "a2222222-2222-4222-8222-222222222222", vehicle_id: V1, plate_number: "KDA 214B", driver_user_id: DRIVER, driver_name: "James Mwangi",
+  route_id: R1, route_name: "Route A - Thika Road", since: "2026-11-20T08:00:00Z", ...o,
+});
 const apiFix = (o: Record<string, unknown> = {}) => ({
   id: "f1", tenant_id: T, vehicle_id: V1, trip_id: TRIP, lat: -1.2, lng: 36.8, speed_kmh: 30, heading: 90, recorded_at: "2026-11-24T05:40:00Z", expires_at: "2026-12-24T05:40:00Z", ...o,
 });
@@ -77,12 +82,14 @@ describe("capabilities and mappers", () => {
   it("offers everything on Supabase and hides what the API cannot read or undo", () => {
     initBackend({ kind: "supabase" });
     expect(fleetCapabilities()).toEqual({
-      routeStops: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: false, undoRiderMark: true,
+      routeStops: true, routeStopEditor: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: false, undoRiderMark: true,
       breakdownTellsFamilies: true, driverLiveFeed: true, tripAlertCounts: true,
     });
     initBackend({ kind: "api", apiUrl: BASE });
     expect(fleetCapabilities()).toEqual({
-      routeStops: false, routeRiders: false, assignments: false, speedAlerts: false, tripIncidents: true, undoRiderMark: false,
+      // W2.5: a route's stops can be read, who drives which vehicle is known, and "Dropped off" and "Not here" can be taken back; the
+      // stop editor and the riders panel (names and home pins) are not there.
+      routeStops: true, routeStopEditor: false, routeRiders: false, assignments: true, speedAlerts: false, tripIncidents: true, undoRiderMark: true,
       breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: false,
     });
   });
@@ -115,11 +122,9 @@ describe("capabilities and mappers", () => {
 });
 
 describe("what the API cannot do throws NotOnApiError, and nothing is asked", () => {
-  it("stops, assignments, a vehicle's active flag, a learner's route", async () => {
+  it("saving stops, a vehicle's active flag, a learner's route", async () => {
     boot({});
-    await expect(listRouteStops(R1)).rejects.toBeInstanceOf(NotOnApiError);
     await expect(replaceRouteStops(T, R1, [])).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(listAssignments(T)).rejects.toBeInstanceOf(NotOnApiError);
     await expect(setVehicleActive(V1, false)).rejects.toBeInstanceOf(NotOnApiError);
     await expect(setLearnerHome(L1, { lat: 1, lng: 2, landmark: null, address: null })).rejects.toBeInstanceOf(NotOnApiError);
     await expect(listRoutesWithStops(T)).rejects.toBeInstanceOf(NotOnApiError);
@@ -198,7 +203,7 @@ describe("trips and the office's live view", () => {
     expect([...(await activeDirections())]).toEqual([[V1, "to_school"], [V2, "from_school"]]);
   });
 
-  it("names the buses: driver and route from the running trip, position from the newest fix, no stops", async () => {
+  it("names the buses: driver and route from the running trip, position from the newest fix", async () => {
     boot({
       [`GET ${P}/vehicles`]: list("vehicles", [apiVehicle(), apiVehicle({ id: V2, plate_number: "KDB 100A" })]),
       [`GET ${P}/transport-routes`]: list("routes", [apiRoute()]),
@@ -214,7 +219,7 @@ describe("trips and the office's live view", () => {
       driverName: "James Mwangi", route: { id: R1, name: "Route A - Thika Road" }, direction: "to_school", stops: [],
     });
     expect(buses[0]!.driver).toEqual({ id: DRIVER, name: "James Mwangi", avatarUrl: null, title: "Driver" });
-    // not on a trip: the API does not say who is assigned to it
+    // not on a trip, and no assignment read here: nobody is shown for it (see the W2.5 tests for the assigned case)
     expect(buses[1]).toMatchObject({ vehicle: { id: V2, last_lat: null, last_ping_at: null }, driverName: null, route: null, direction: null, stops: [] });
     expect(api.callsTo(`GET ${P}/vehicles/${V1}/locations`)[0]!.query.get("limit")).toBe("1");
   });
@@ -254,6 +259,119 @@ describe("trips and the office's live view", () => {
     const rows = await listTrips(T, V2, 50);
     expect(rows.map((r) => r.id)).toEqual([TRIP2]);
     expect(rows[0]!.driver).toBeNull();
+  });
+});
+
+describe("a route's stops, who drives which vehicle, and taking a mark back (W2.5)", () => {
+  it("reads a route's stops in order of sequence, every page, and leaves out a stop with no position", async () => {
+    const S2 = "b2222222-2222-4222-8222-222222222222";
+    const S3 = "b3333333-3333-4333-8333-333333333333";
+    boot({
+      [`GET ${P}/transport-routes/${R1}/stops`]: (call) => (call.query.get("cursor") === "p2"
+        ? list("stops", [apiStop({ id: S3, name: "Roysambu", sequence: 3 })])
+        : list("stops", [apiStop({ id: S2, name: "Githurai", sequence: 4, lat: -1.2, lng: 36.9 }), apiStop({ id: S1, name: "Kahawa", sequence: 2 }), apiStop({ id: "b4444444-4444-4444-8444-444444444444", name: "No pin", sequence: 1, lat: null, lng: null })], "p2")),
+    });
+    const stops = await listRouteStops(R1);
+    expect(stops.map((s) => [s.sequence, s.name])).toEqual([[2, "Kahawa"], [3, "Roysambu"], [4, "Githurai"]]);
+    expect(stops[0]).toEqual({ id: S1, tenant_id: T, route_id: R1, name: "Kahawa", sequence: 2, lat: -1.18, lng: 36.93 });
+    expect(api.callsTo(`GET ${P}/transport-routes/${R1}/stops`)).toHaveLength(2);
+  });
+
+  it("passes on a refusal to read a route's stops", async () => {
+    boot({ [`GET ${P}/transport-routes/${R1}/stops`]: refused("not_found", 404) });
+    await expect(listRouteStops(R1)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("reads who drives which vehicle as the rows the fleet screen uses", async () => {
+    boot({ [`GET ${P}/vehicle-assignments`]: list("assignments", [apiAssignment(), apiAssignment({ id: "a3333333-3333-4333-8333-333333333333", vehicle_id: V2, plate_number: "KDB 100A", driver_name: null, route_id: null, route_name: null })]) });
+    const rows = await listAssignments(T);
+    expect(rows[0]).toEqual({
+      id: "a2222222-2222-4222-8222-222222222222", tenant_id: T, vehicle_id: V1, driver_id: DRIVER, route_id: R1, active: true,
+      vehicle: { plate_number: "KDA 214B" }, driver: { id: DRIVER, full_name: "James Mwangi" }, route: { name: "Route A - Thika Road" },
+    });
+    expect(rows[1]).toMatchObject({ vehicle_id: V2, route_id: null, route: null, driver: { full_name: "" } });
+  });
+
+  it("shows a bus with nobody on a trip its driver, route and stops from its assignment, and a bus on a trip the trip's route", async () => {
+    boot({
+      [`GET ${P}/vehicles`]: list("vehicles", [apiVehicle(), apiVehicle({ id: V2, plate_number: "KDB 100A" })]),
+      [`GET ${P}/transport-routes`]: list("routes", [apiRoute()]),
+      [`GET ${P}/trips`]: { body: { trips: [], page: page() } },
+      [`GET ${P}/staff`]: list("staff", [apiStaff()]),
+      [`GET ${P}/vehicle-assignments`]: list("assignments", [apiAssignment()]),
+      [`GET ${P}/transport-routes/${R1}/stops`]: list("stops", [apiStop()]),
+      [`GET ${P}/vehicles/${V1}/locations`]: { body: { locations: [], page: page() } },
+      [`GET ${P}/vehicles/${V2}/locations`]: { body: { locations: [], page: page() } },
+    });
+    const buses = await listBusesOnRoutes(T);
+    expect(buses[0]).toMatchObject({ driverName: "James Mwangi", route: { id: R1 }, direction: null });
+    expect(buses[0]!.driver).toEqual({ id: DRIVER, name: "James Mwangi", avatarUrl: null, title: null });
+    expect(buses[0]!.stops.map((s) => s.name)).toEqual(["Kahawa"]);
+    expect(buses[1]).toMatchObject({ driverName: null, driver: null, route: null, stops: [] });
+    // one stops read per route, however many buses are on it
+    expect(api.callsTo(`GET ${P}/transport-routes/${R1}/stops`)).toHaveLength(1);
+  });
+
+  it("lists the buses without drivers or stops when the assignments are closed to the reader or a route's stops cannot be read", async () => {
+    boot({
+      [`GET ${P}/vehicles`]: list("vehicles", [apiVehicle()]),
+      [`GET ${P}/transport-routes`]: list("routes", [apiRoute()]),
+      [`GET ${P}/trips`]: { body: { trips: [apiTrip()], page: page() } },
+      [`GET ${P}/staff`]: refused("forbidden", 403),
+      [`GET ${P}/vehicle-assignments`]: refused("forbidden", 403),
+      [`GET ${P}/transport-routes/${R1}/stops`]: refused("not_found", 404),
+      [`GET ${P}/vehicles/${V1}/locations`]: { body: { locations: [], page: page() } },
+    });
+    const [bus] = await listBusesOnRoutes(T);
+    expect(bus).toMatchObject({ driverName: null, route: { id: R1 }, direction: "to_school", stops: [] });
+  });
+
+  it("carries the id of a child's \"got off\" and \"not here\" marks in force, and no id for any other state", async () => {
+    const ALIGHT = "e5555555-5555-4555-8555-555555555555";
+    const ABSENT = "e6666666-6666-4666-8666-666666666666";
+    boot({ [`GET ${P}/trips/${TRIP}`]: { body: {
+      trip: apiTrip(),
+      manifest: [
+        { learner_id: L1, full_name: "Amina Ochieng", stop_id: S1, stop_name: "Kahawa", status: "boarded" },
+        { learner_id: L2, full_name: "Brian Otieno", stop_id: S1, stop_name: "Kahawa", status: "dropped_off" },
+        { learner_id: "54444444-4444-4444-8444-444444444444", full_name: "Dan Kioko", stop_id: S1, stop_name: "Kahawa", status: "not_boarded" },
+      ],
+      events: [
+        { id: "e4444444-4444-4444-8444-444444444444", event_type: "learner_boarded", learner_id: L1, occurred_at: "2026-11-24T05:50:00Z" },
+        { id: ALIGHT, event_type: "learner_alighted", learner_id: L2, occurred_at: "2026-11-24T06:10:00Z" },
+        { id: ABSENT, event_type: "learner_not_boarded", learner_id: "54444444-4444-4444-8444-444444444444", occurred_at: "2026-11-24T05:55:00Z" },
+      ],
+      corrections: [],
+    } } });
+    const riders = await listTripRiders(TRIP);
+    expect(riders.map((r) => [r.status, r.undo_event_id])).toEqual([["boarded", null], ["alighted", ALIGHT], ["absent", ABSENT]]);
+  });
+
+  it("takes a mark back with no body, and a second take-back is not an error", async () => {
+    const EV = "e5555555-5555-4555-8555-555555555555";
+    let n = 0;
+    boot({ [`POST ${P}/trips/${TRIP}/events/${EV}/undo`]: () => (++n === 1
+      ? { status: 201, body: { correction: { id: "c1" }, replayed: false } }
+      : { status: 200, body: { correction: { id: "c1" }, replayed: true } }) });
+    await undoRiderMark({ tenantId: T, tripId: TRIP, eventId: EV });
+    await undoRiderMark({ tenantId: T, tripId: TRIP, eventId: EV });
+    const calls = api.callsTo(`POST ${P}/trips/${TRIP}/events/${EV}/undo`);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.body).toEqual({});
+  });
+
+  it("passes on the server's refusal to take a mark back (trip ended, a mark that cannot be taken back, a missing event)", async () => {
+    const EV = "e5555555-5555-4555-8555-555555555555";
+    for (const [status, code, message] of [[409, "conflict", "The trip is not active"], [409, "conflict", "Only a child's drop-off or not-here mark can be taken back"], [404, "not_found", "Trip event not found"]] as const) {
+      boot({ [`POST ${P}/trips/${TRIP}/events/${EV}/undo`]: refused(code, status, message) });
+      const err = await undoRiderMark({ tenantId: T, tripId: TRIP, eventId: EV }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ status, code });
+    }
+  });
+
+  it("is API only: on Supabase an Undo is the earlier status written again", async () => {
+    initBackend({ kind: "supabase" });
+    await expect(undoRiderMark({ tenantId: T, tripId: TRIP, eventId: "x" })).rejects.toBeInstanceOf(NotOnApiError);
   });
 });
 
