@@ -142,6 +142,8 @@ const EXPECTED: Record<string, string[]> = {
   learner_transport: ["INSERT", "SELECT"],
   trips: ["INSERT", "SELECT"],
   trip_events: ["INSERT", "SELECT"],
+  // Migration 139 (W2.5): a child's mark taken back is a row beside the event, never an edit of it: append-only like the ledger.
+  trip_event_corrections: ["INSERT", "SELECT"],
   transport_notifications: ["SELECT"],
   notification_outbox: ["INSERT", "SELECT"],
   notifications: ["SELECT"],

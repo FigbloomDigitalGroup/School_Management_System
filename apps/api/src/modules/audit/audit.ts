@@ -241,6 +241,9 @@ export type SecurityEventType =
   | "ai.bloom.failed"
   | "transport.trip.cancelled"
   | "transport.trip.event"
+  // A child's drop-off or not-here mark taken back (docs/FLEET-READS.md, W2.5): the trip, the event, its kind, the child, the
+  // correction and who (driver or office), by id; never a name.
+  | "transport.trip.event_corrected"
   | "transport.location.rejected"
   | "attendance.coverage.assigned"
   | "attendance.coverage.cancelled"

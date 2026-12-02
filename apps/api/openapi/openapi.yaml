@@ -16742,6 +16742,66 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/transport-routes/{routeId}/stops:
+    get:
+      tags:
+        - transport
+      summary: A route's stops in order of sequence (the office, or a driver for the route of their own vehicle or trip)
+      description: |
+        Paged by sequence (sequence 1 is the school end of the route). The office (`resource.transport.read`) reads any route of the
+        school. A driver (`resource.transport.drive`) reads only the route of their own active vehicle assignment or of their own
+        active trip; any other route, and a route of another school, is `404` exactly like a route that does not exist. A stop has no
+        planned time (the table has none). The permission is checked before the path id and the query are read; a parameter other
+        than `limit` and `cursor` is `400`.
+      operationId: transportListRouteStops
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.transport.read
+      x-figbloom-alternative-permissions:
+        - resource.transport.drive
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: routeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: Stops
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - stops
+                  - page
+                properties:
+                  stops:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RouteStop"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     post:
       tags:
         - transport
@@ -16795,6 +16855,115 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/transport-routes/{routeId}/riders:
+    get:
+      tags:
+        - transport
+      summary: The learners on a route, in the order of their stop (ids only)
+      description: |
+        Paged. Each rider is the same record `PUT /learner-transport` answers (the learner, the route and the stop, by id; a name needs
+        the People area). Ordered by the stop's sequence (a learner with no stop last), then by id. A learner who has left the school
+        (archived) is not listed. The office only (`resource.transport.read`); a driver reads the learners of their own trip in the
+        trip's manifest. Another school's route is `404`. The permission is checked before the path id and the query are read; a
+        parameter other than `limit` and `cursor` is `400`.
+      operationId: transportListRouteRiders
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.transport.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: routeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: Riders
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - riders
+                  - page
+                properties:
+                  riders:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LearnerTransport"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/vehicle-assignments:
+    get:
+      tags:
+        - transport
+      summary: Who drives which vehicle (the current assignment of each active vehicle)
+      description: |
+        Paged by plate. One row per active vehicle that has an active assignment: the vehicle, the driver (the account and their name),
+        the route (or none) and since when. A vehicle with no assignment is not listed. The office only
+        (`resource.transport.read`); a driver reads only their own assignments at `GET /driver/assignments`. The permission is
+        checked before the query is read; a parameter other than `limit` and `cursor` is `400`.
+      operationId: transportListVehicleAssignments
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.transport.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: Assignments
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - assignments
+                  - page
+                properties:
+                  assignments:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/VehicleAssignment"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /v1/tenants/{tenantId}/learner-transport:
     put:
       tags:
@@ -18070,6 +18239,10 @@ paths:
       tags:
         - transport
       summary: Trip detail with learner manifest and event history (admin, or the trip's own driver)
+      description: |
+        `events` are the events in force. A child's drop-off or not-here mark that was taken back (`POST .../events/{eventId}/undo`) is
+        not in `events` and does not count in `manifest`; it is in `corrections` (the correction, the event it took back and when that
+        event was first recorded, `original_occurred_at`), oldest first.
       operationId: transportGetTrip
       security:
         - bearerAuth: []
@@ -18193,6 +18366,10 @@ paths:
       tags:
         - transport
       summary: "Record a trip event: stop arrival, boarding, drop-off, no-show, school arrival, delay, incident"
+      description: |
+        A child's mark (boarded, alighted, not boarded) is kept once per child per trip: a duplicate answers `200` with `replayed: true`
+        and no second notice. After a child's drop-off or not-here mark was taken back (`POST .../events/{eventId}/undo`) the same mark
+        can be recorded again (`201`, a new event); it tells no family anything, because the family heard that kind of mark once already.
       operationId: transportRecordTripEvent
       security:
         - bearerAuth: []
@@ -18260,6 +18437,80 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/trips/{tripId}/events/{eventId}/undo:
+    post:
+      tags:
+        - transport
+      summary: Take a child's "got off" or "not here" mark back while the trip is in progress
+      description: |
+        The trip's driver (their own trip only; another driver's trip is `404`) or the office (`resource.transport.write`). Only a
+        child's `learner_alighted` (the child is on the bus again) or `learner_not_boarded` (the child is waiting again) event can be
+        taken back; any other event, including a child marked on the bus, is `409`. The trip must be active (`409` otherwise). The
+        event is not changed or deleted: a correction is kept beside it (who, in which role, when), the event stops counting (the
+        manifest, the family's own view, the afternoon trip's open-children check and `events` of `GET /trips/{tripId}` leave it out,
+        and `corrections` there lists it), and the child can be marked again. Taking back sends no notice to any family, and a mark
+        made again afterwards sends none either (a family hears each kind of mark once per child per trip). Taking back a mark that was
+        already taken back answers the first correction with `200` and `replayed: true` (one row, one audit event). An event of another
+        trip or another school is `404`. The permission is checked before the ids and the body are read.
+      operationId: transportUndoTripEvent
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.transport.write
+      x-figbloom-alternative-permissions:
+        - resource.transport.drive
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: tripId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {}
+              additionalProperties: false
+      responses:
+        "200":
+          description: Already taken back (the first correction, `replayed` true)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TripEventCorrectionResult"
+        "201":
+          description: Taken back
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TripEventCorrectionResult"
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -35851,6 +36102,101 @@ components:
             - "null"
           minimum: -180
           maximum: 180
+    VehicleAssignment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - vehicle_id
+        - plate_number
+        - driver_user_id
+        - driver_name
+        - route_id
+        - route_name
+        - since
+      properties:
+        id:
+          type: string
+          format: uuid
+        vehicle_id:
+          type: string
+          format: uuid
+        plate_number:
+          type: string
+        driver_user_id:
+          type: string
+          format: uuid
+        driver_name:
+          type:
+            - string
+            - "null"
+        route_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        route_name:
+          type:
+            - string
+            - "null"
+        since:
+          type: string
+          format: date-time
+    TripEventCorrection:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - trip_id
+        - event_id
+        - learner_id
+        - event_type
+        - corrected_by
+        - corrected_by_mode
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        trip_id:
+          type: string
+          format: uuid
+        event_id:
+          type: string
+          format: uuid
+          description: The event that was taken back (it stays in the ledger, unchanged)
+        learner_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum:
+            - learner_alighted
+            - learner_not_boarded
+        corrected_by:
+          type:
+            - string
+            - "null"
+          format: uuid
+        corrected_by_mode:
+          type: string
+          enum:
+            - driver
+            - office
+        created_at:
+          type: string
+          format: date-time
+    TripEventCorrectionResult:
+      type: object
+      additionalProperties: false
+      required:
+        - correction
+        - replayed
+      properties:
+        correction:
+          $ref: "#/components/schemas/TripEventCorrection"
+        replayed:
+          type: boolean
     LearnerTransport:
       type: object
       additionalProperties: false

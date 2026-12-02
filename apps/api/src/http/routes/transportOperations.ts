@@ -20,6 +20,7 @@ import {
   resolveTransportIncident,
   startAssignedTrip,
   type TripActor,
+  undoLearnerMark,
 } from "../../modules/transport/operations.js";
 import { validationError } from "../errors.js";
 import type { RequestAuth } from "../middleware/authContext.js";
@@ -46,6 +47,8 @@ const TripEventBody = z.strictObject({
   note: z.string().max(500).nullable().optional(),
 });
 
+/** The undo takes no body; an empty object is accepted so a client that always sends JSON works. */
+const TripEventUndoBody = z.strictObject({});
 const TripCancelBody = z.strictObject({ reason: z.string().min(1).max(500) });
 const TripFinishBody = z.strictObject({ acknowledge_open_learners: z.boolean().optional() });
 const IncidentAckBody = z.strictObject({
@@ -64,6 +67,7 @@ export const TRANSPORT_OPERATIONS_REQUEST_SCHEMAS = {
   "POST /v1/tenants/{tenantId}/driver/trips": DriverTripBody,
   "POST /v1/tenants/{tenantId}/trips/{tripId}/driver-location": DriverLocationBody,
   "POST /v1/tenants/{tenantId}/trips/{tripId}/events": TripEventBody,
+  "POST /v1/tenants/{tenantId}/trips/{tripId}/events/{eventId}/undo": TripEventUndoBody,
   "POST /v1/tenants/{tenantId}/trips/{tripId}/cancel": TripCancelBody,
   "POST /v1/tenants/{tenantId}/trips/{tripId}/finish": TripFinishBody,
   "POST /v1/tenants/{tenantId}/trips/{tripId}/incidents/{incidentId}/acknowledge": IncidentAckBody,
@@ -156,6 +160,20 @@ export async function registerTransportOperationsRoutes(app: FastifyInstance, po
       });
     });
     return reply.status(out.replayed ? 200 : 201).send({ event: out.event, replayed: out.replayed });
+  });
+
+  // W2.5 (docs/FLEET-READS.md): a child's "got off" or "not here" mark taken back while the trip is in progress, by the trip's driver
+  // or the office. The permission is checked before the ids and the body are read. 201 the first time, 200 (replayed) after.
+  app.post(`${P}/trips/:tripId/events/:eventId/undo`, async (request, reply) => {
+    const params = request.params as { tenantId: string; tripId: string; eventId: string };
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      const actor = await tripActor(tx, auth, ip);
+      assertUuid(params.tripId, "tripId");
+      assertUuid(params.eventId, "eventId");
+      parseOrThrow(TripEventUndoBody, request.body ?? {}, "invalid body");
+      return undoLearnerMark(tx, { tenantId: params.tenantId, tripId: params.tripId, eventId: params.eventId, actor });
+    });
+    return reply.status(out.replayed ? 200 : 201).send({ correction: out.correction, replayed: out.replayed });
   });
 
   app.post(`${P}/trips/:tripId/cancel`, async (request, reply) => {

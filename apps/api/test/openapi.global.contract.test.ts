@@ -179,6 +179,9 @@ describe("Global OpenAPI parity, static schema completeness & Stage 12–16 runt
       "/v1/tenants/{tenantId}/activities/{activityId}/members",
       "/v1/tenants/{tenantId}/vehicles",
       "/v1/tenants/{tenantId}/transport-routes",
+      "/v1/tenants/{tenantId}/transport-routes/{routeId}/stops",
+      "/v1/tenants/{tenantId}/transport-routes/{routeId}/riders",
+      "/v1/tenants/{tenantId}/vehicle-assignments",
     ];
     for (const p of pagingPaths) {
       const op = spec.paths[p]?.get;
@@ -642,6 +645,21 @@ describe("Global OpenAPI parity, static schema completeness & Stage 12–16 runt
     });
     expect(tripStart.statusCode).toBe(201);
     check("POST", "/v1/tenants/{tenantId}/trips", 201, tripStart.json());
+
+    // W2.5 (docs/FLEET-READS.md): a route's stops and riders and who drives which vehicle. The undo is checked against the same
+    // schemas in test/fleet.reads.test.ts.
+    const fleetStops = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/transport-routes/${rtId}/stops`, headers });
+    expect(fleetStops.statusCode, fleetStops.body).toBe(200);
+    check("GET", "/v1/tenants/{tenantId}/transport-routes/{routeId}/stops", 200, fleetStops.json());
+    expect(fleetStops.json().stops.map((x: { id: string }) => x.id)).toEqual([stopCreate.json().stop.id]);
+    const fleetRiders = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/transport-routes/${rtId}/riders`, headers });
+    expect(fleetRiders.statusCode, fleetRiders.body).toBe(200);
+    check("GET", "/v1/tenants/{tenantId}/transport-routes/{routeId}/riders", 200, fleetRiders.json());
+    expect(fleetRiders.json().riders.map((x: { learner_id: string }) => x.learner_id)).toEqual([learnerId]);
+    const fleetAssignments = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/vehicle-assignments`, headers });
+    expect(fleetAssignments.statusCode, fleetAssignments.body).toBe(200);
+    check("GET", "/v1/tenants/{tenantId}/vehicle-assignments", 200, fleetAssignments.json());
+    expect(fleetAssignments.json().assignments.map((x: { vehicle_id: string }) => x.vehicle_id)).toEqual([vehId]);
 
     // Reporting
     const repOv = await ctx.app.inject({
