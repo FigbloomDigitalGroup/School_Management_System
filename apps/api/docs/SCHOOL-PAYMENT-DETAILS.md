@@ -47,8 +47,8 @@ The web half reads the details from `GET /v1/tenants/{tenantId}` (the one read e
   stored value is the trimmed one.
 - `null` clears a value. An unknown key (`payment_account`) is a 400 (the body is strict, as before). The error never echoes the submitted
   value (`parseOrThrow`).
-- The record that will be stored is checked again, not only the fields sent, and the database re-checks every rule with `CHECK`
-  constraints (a value that skips the API is refused with `23514`).
+- The record that will be stored is checked again, not only the fields sent, and the database re-checks the digit, length and trim rules
+  with `CHECK` constraints (a value that skips the API is refused with `23514`). The control-character rule is the API's alone.
 
 ## Who can read and write
 

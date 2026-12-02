@@ -12,13 +12,20 @@ export type InstitutionType = "k12" | "higher_ed";
 
 /**
  * How the school asks to be paid (docs/SCHOOL-PAYMENT-DETAILS.md, migration 142). Paybill and till are the M-Pesa numbers (5 to 7 digits);
- * bank details and notes are free text of 1 to 500 characters once trimmed. Each is `null` until a school administrator sets it. The same
- * rules are CHECK constraints on `school_profiles`, so a value that skips this module is still refused by the database.
+ * bank details and notes are free text of 1 to 500 characters once trimmed. Each is `null` until a school administrator sets it. The number,
+ * length and trim rules are also CHECK constraints on `school_profiles`, so a value that skips this module is still refused by the database.
  */
 export const PAYMENT_NUMBER_PATTERN = "^[0-9]{5,7}$";
 export const PAYMENT_TEXT_MAX_LENGTH = 500;
-/** Every control character except tab, line feed and carriage return (a bank's details may run over a few lines). */
-export const PAYMENT_TEXT_FORBIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+/** True for any control character but tab, line feed and carriage return (a bank's details may run over a few lines), and for delete. */
+export function hasForbiddenPaymentTextCharacter(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (c === 0x09 || c === 0x0a || c === 0x0d) continue;
+    if (c < 0x20 || c === 0x7f) return true;
+  }
+  return false;
+}
 export const PAYMENT_FIELDS = ["payment_paybill", "payment_till", "payment_bank_details", "payment_notes"] as const;
 export type PaymentField = (typeof PAYMENT_FIELDS)[number];
 
@@ -124,7 +131,7 @@ function validatePaymentFields(next: Record<PaymentField, string | null>): void 
   for (const field of ["payment_bank_details", "payment_notes"] as const) {
     const v = next[field];
     if (v == null) continue;
-    if (v.length < 1 || v.length > PAYMENT_TEXT_MAX_LENGTH || v !== v.trim() || PAYMENT_TEXT_FORBIDDEN.test(v)) {
+    if (v.length < 1 || v.length > PAYMENT_TEXT_MAX_LENGTH || v !== v.trim() || hasForbiddenPaymentTextCharacter(v)) {
       throw validationError(`${field} must be 1 to ${PAYMENT_TEXT_MAX_LENGTH} characters of text, with no leading or trailing space`);
     }
   }

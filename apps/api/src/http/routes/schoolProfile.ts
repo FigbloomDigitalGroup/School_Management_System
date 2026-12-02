@@ -16,7 +16,7 @@ import {
   patchSchoolProfile,
   PAYMENT_FIELDS,
   PAYMENT_NUMBER_PATTERN,
-  PAYMENT_TEXT_FORBIDDEN,
+  hasForbiddenPaymentTextCharacter,
   PAYMENT_TEXT_MAX_LENGTH,
 } from "../../modules/directory/schoolProfile.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
@@ -33,7 +33,7 @@ const paymentNumber = z.string().regex(new RegExp(PAYMENT_NUMBER_PATTERN)).nulla
 const paymentText = z
   .string()
   .transform((v) => v.trim())
-  .pipe(z.string().min(1).max(PAYMENT_TEXT_MAX_LENGTH).refine((v) => !PAYMENT_TEXT_FORBIDDEN.test(v)))
+  .pipe(z.string().min(1).max(PAYMENT_TEXT_MAX_LENGTH).refine((v) => !hasForbiddenPaymentTextCharacter(v)))
   .nullable()
   .optional();
 
