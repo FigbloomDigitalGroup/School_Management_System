@@ -27547,7 +27547,7 @@ components:
           pattern: ^[0-9]{5,7}$
         payment_till:
           description: >
-            The school's M-Pesa till number: 5 to 7 digits, or null when none is set.
+            The school's M-Pesa till number: 5 to 7 digits, or null to clear it.
           type:
             - string
             - "null"
@@ -27556,7 +27556,7 @@ components:
           pattern: ^[0-9]{5,7}$
         payment_bank_details:
           description: >
-            The school's bank details for fee payments, as the school wrote them (1 to 500 characters once trimmed), or null.
+            The school's bank details for fee payments, as the school wrote them (1 to 500 characters once trimmed; control characters other than tab and line breaks are refused), or null to clear it.
           type:
             - string
             - "null"
@@ -27564,7 +27564,7 @@ components:
           maxLength: 500
         payment_notes:
           description: >
-            A note for payers, such as the account to quote (1 to 500 characters once trimmed), or null.
+            A note for payers, such as the account to quote (1 to 500 characters once trimmed; control characters other than tab and line breaks are refused), or null to clear it.
           type:
             - string
             - "null"
