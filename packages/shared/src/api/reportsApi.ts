@@ -77,6 +77,7 @@ export function classMeans(input: {
     const max = numberOf(p.max_score);
     const cur = sums.get(p.class_id) ?? { sum: 0, count: 0, learners: new Set<string>() };
     for (const m of input.marks.get(p.id) ?? []) {
+      if (m.score === null) continue;
       cur.sum += max > 0 ? (numberOf(m.score) * 100) / max : 0;
       cur.count += 1;
       cur.learners.add(m.learner_id);

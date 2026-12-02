@@ -276,7 +276,7 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
     const subj = subjectById.get(assessment.subject_id);
     for (const m of marks) {
       if (!learnerIds.has(m.learner_id)) continue;
-      const numeric = Number(m.score);
+      const numeric = m.score === null ? NaN : Number(m.score);
       marksInput.push({
         studentId: m.learner_id,
         examId: assessment.id,

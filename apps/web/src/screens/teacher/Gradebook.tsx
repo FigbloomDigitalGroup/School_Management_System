@@ -101,14 +101,13 @@ export function Gradebook() {
     && existingMarksData.subjectId === subjectId && existingMarksData.rosterData === rosterData));
   const existingMarks = useMemo(() => (marksReady && existingMarksData ? existingMarksData.marks : {}), [marksReady, existingMarksData]);
 
-  // Learners an online paper recorded as missed or excused (send_exam_scores_to_gradebook): no score, and
-  // never a 0. Their mark shows as "abs" like any other blank, labelled with why.
+  // Learners recorded as missed or excused: no score, and never a 0. Their mark shows as "abs" like any other blank, labelled with why.
   const { data: absenceData } = useAsync(
     () => (examId && subjectId && rosterData && rosterData.length
-      ? fetchMarkAbsences(examId, subjectId, rosterData.map((s) => s.id))
+      ? fetchMarkAbsences(examId, subjectId, rosterData.map((s) => s.id), classId ?? undefined)
       : Promise.resolve({} as Record<string, MarkAbsence>))
       .then((absences) => ({ examId, subjectId, absences })),
-    [examId, subjectId, rosterData, marksVersion],
+    [examId, subjectId, rosterData, marksVersion, classId],
   );
   const absences = absenceData && absenceData.examId === examId && absenceData.subjectId === subjectId ? absenceData.absences : {};
 

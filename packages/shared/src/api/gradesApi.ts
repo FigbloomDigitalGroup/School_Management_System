@@ -1,4 +1,5 @@
 import { NotOnApiError, type GradesAccess } from "../capabilities";
+import type { MarkAbsence } from "../examExtensions";
 import type { Exam, Subject } from "../types";
 import { apiClient } from "./client";
 import { isApiError, userMessage } from "./errors";
@@ -20,7 +21,8 @@ import { listAcademicTerms, listApiSubjects, listClasses, subjectFromApi } from 
  *  - The paper's total is the assessment's `max_score`, not a fixed 100.
  *  - Publishing is final and needs the Academics area; a published paper's marks are locked (a recorded correction is the only
  *    change). So "Withdraw results" does not exist, and a teacher who only has their classes can save marks but not publish.
- *  - A mark is a number; there is no "absent" mark. An absent learner simply has no mark.
+ *  - A mark is a number, or (W2.14) no score with a reason: `absence` "missed" or "excused", never a 0. A blank score is saved as
+ *    "missed"; a learner already recorded as missed or excused is left as they are.
  *  - There is no bulk write: marks are sent a few at a time, and a failure says how many were saved.
  *  - Renaming and archiving an exam (W1.5, migration 129) each work on one assessment, so an exam (a title in a term) is changed with
  *    one call per paper, a few at a time. Both are idempotent in effect, so a run that stopped part way is finished by running it
@@ -390,15 +392,32 @@ export async function apiFetchMarksForExamSubject(
   const paper = await paperFor(tid, examId, classId, subjectId);
   const wanted = new Set(studentIds);
   const out: Record<string, number | null> = {};
-  for (const m of await listMarksOf(tid, paper.id)) if (wanted.has(m.learner_id)) out[m.learner_id] = numberOf(m.score);
+  for (const m of await listMarksOf(tid, paper.id)) if (wanted.has(m.learner_id)) out[m.learner_id] = m.score === null ? null : numberOf(m.score);
+  return out;
+}
+
+/**
+ * Learners recorded as missed or excused on one subject of an exam (W2.14), keyed by learner: the API side of `fetchMarkAbsences`. It only
+ * labels the "abs" the Gradebook already shows, so with no class to look in it answers none instead of refusing.
+ */
+export async function apiFetchMarkAbsences(
+  examId: string, subjectId: string, studentIds: string[], classId: string | undefined, tenantId?: string,
+): Promise<Record<string, MarkAbsence>> {
+  if (!studentIds.length || !classId) return {};
+  const tid = tenantIdOrThrow(tenantId);
+  const paper = await paperFor(tid, examId, classId, subjectId);
+  const wanted = new Set(studentIds);
+  const out: Record<string, MarkAbsence> = {};
+  for (const m of await listMarksOf(tid, paper.id)) if (m.absence && wanted.has(m.learner_id)) out[m.learner_id] = m.absence;
   return out;
 }
 
 export interface ApiMarkRow { student_id: string; exam_id: string; subject_id: string; score: number | null }
 
 /**
- * Saves a class's marks for one subject of an exam, as a draft. Marks that have not changed are not sent. A mark that was saved cannot be
- * taken back to "absent" (the API has no delete), and a published paper is locked; both are refused before anything is written.
+ * Saves a class's marks for one subject of an exam, as a draft. Marks that have not changed are not sent, and a published paper is locked
+ * (refused before anything is written). A blank score ("abs") is a learner who missed the paper: it is saved as `absence: "missed"`, never
+ * as a 0, over a saved mark too. A learner already recorded as missed or excused keeps that record (an excused learner stays excused).
  * The writes go a few at a time; if some fail, the sentence says how many were saved.
  */
 export async function apiSaveExamMarks(rows: readonly ApiMarkRow[], classId: string | undefined, tenantId?: string): Promise<void> {
@@ -411,15 +430,16 @@ export async function apiSaveExamMarks(rows: readonly ApiMarkRow[], classId: str
   const existing = new Map((await listMarksOf(tid, paper.id)).map((m) => [m.learner_id, m]));
   const max = numberOf(paper.max_score);
 
-  const writes: { learnerId: string; score: number; rowVersion: number | null }[] = [];
+  const writes: { learnerId: string; score: number | null; rowVersion: number | null }[] = [];
   for (const r of rows) {
     const had = existing.get(r.student_id);
     if (r.score === null) {
-      if (had) throw new Error("A mark that was saved cannot be changed back to absent on the new system. Put the real mark back, or leave it as it is.");
+      if (had && had.absence) continue;
+      writes.push({ learnerId: r.student_id, score: null, rowVersion: had ? had.row_version : null });
       continue;
     }
     if (r.score < 0 || r.score > max) throw new Error(`This paper is out of ${max}.`);
-    if (had && numberOf(had.score) === r.score) continue;
+    if (had && had.score !== null && numberOf(had.score) === r.score) continue;
     writes.push({ learnerId: r.student_id, score: r.score, rowVersion: had ? had.row_version : null });
   }
   if (!writes.length) return;
@@ -427,7 +447,10 @@ export async function apiSaveExamMarks(rows: readonly ApiMarkRow[], classId: str
   const settled = await settlePool(writes, MARK_WRITE_CONCURRENCY, async (w) => {
     await apiClient().post("/v1/tenants/{tenantId}/assessments/{assessmentId}/marks", {
       path: { tenantId: tid, assessmentId: paper.id },
-      body: { learner_id: w.learnerId, score: w.score, ...(w.rowVersion === null ? {} : { row_version: w.rowVersion }) },
+      body: {
+        learner_id: w.learnerId, ...(w.score === null ? { score: null, absence: "missed" as const } : { score: w.score }),
+        ...(w.rowVersion === null ? {} : { row_version: w.rowVersion }),
+      },
       tenantId: tid,
     });
   });
@@ -454,7 +477,7 @@ export async function apiCorrectPublishedMark(
   const max = numberOf(paper.max_score);
   if (!Number.isFinite(input.score) || input.score < 0 || input.score > max) throw new Error(`This paper is out of ${max}.`);
   const existing = (await listMarksOf(tid, paper.id)).find((mark) => mark.learner_id === input.learnerId);
-  if (existing && numberOf(existing.score) === input.score) throw new Error("Enter a different mark to record a correction.");
+  if (existing && existing.score !== null && numberOf(existing.score) === input.score) throw new Error("Enter a different mark to record a correction.");
   try {
     await apiClient().post("/v1/tenants/{tenantId}/assessments/{assessmentId}/mark-corrections", {
       path: { tenantId: tid, assessmentId: paper.id },

@@ -3,6 +3,8 @@ import { initBackend } from "../backend";
 import { loadPublishedCbeResults } from "../cbeData";
 import { NotOnApiError, parentCapabilities, studentCapabilities } from "../capabilities";
 import { fetchStudentSchedule } from "../courses";
+import { fetchExamAbsences } from "../examExtensions";
+import { fetchExamSubjects } from "../examResults";
 import { fetchStudentCourseResults } from "../courseGrades";
 import { fetchOwnLearnerInventory } from "../inventory";
 import { askTutor } from "../ai";
@@ -34,7 +36,7 @@ const learner = (over: Record<string, unknown> = {}) => ({
 });
 const term = { id: TERM, label: "Term 1, 2026" };
 const mark = (o: Record<string, unknown> = {}) => ({
-  assessment_id: "as-1", title: "Mid-term", kind: "exam", status: "published", published_at: "2026-11-10T08:00:00Z", max_score: "100", score: "72",
+  assessment_id: "as-1", title: "Mid-term", kind: "exam", status: "published", published_at: "2026-11-10T08:00:00Z", max_score: "100", score: "72", absence: null,
   grade: "B", class_mean: "60.50", subject: { id: SUBJ_MATH, name: "Mathematics" }, term, ...o,
 });
 const homework = (id: string, due: string, o: Record<string, unknown> = {}) => ({
@@ -120,6 +122,20 @@ describe("a learner in the shared child reads", () => {
     });
     const out = await loadPublishedCbeResults([L], "KE");
     expect(out.get(L)?.[0]).toMatchObject({ subjectName: "English", assessmentTitle: "Reading" });
+  });
+
+  it("gives the subjects the learner missed or was excused from, through their own id, and never counts them as a score", async () => {
+    const examId = `${TERM}|exam|Mid-term`;
+    boot({
+      [`GET ${P}/me/learner`]: ok({ learner: learner() }),
+      [per("results")]: ok({
+        marks: [mark(), mark({ assessment_id: "as-2", subject: { id: SUBJ_ENG, name: "English" }, score: null, grade: null, class_mean: null, absence: "excused" })],
+        cbe_results: [],
+      }),
+    });
+    expect(await fetchExamAbsences(L, examId)).toEqual([{ name: "English", absence: "excused" }]);
+    expect(api.callsTo(`GET ${P}/me/children`)).toHaveLength(0);
+    expect(await fetchExamSubjects(L, CLS, examId)).toEqual([{ name: "Mathematics", score: 72, classMean: 60.5 }]);
   });
 
   it("gives the issued items through the learner's own id", async () => {
@@ -208,7 +224,7 @@ describe("the timetable", () => {
 describe("what a learner cannot do on the API", () => {
   it("turns off the controls the API has no endpoint for", () => {
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(studentCapabilities()).toMatchObject({ homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false, progressOverTime: true, reportCardPdf: false, familyReportCards: true });
+    expect(studentCapabilities()).toMatchObject({ homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false, progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true });
     // A pasted payment proof can be sent on the API; a file with it cannot (no storage).
     expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: false });
     initBackend({ kind: "supabase" });

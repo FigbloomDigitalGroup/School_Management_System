@@ -291,8 +291,14 @@ select pg_temp.check('rice: no other weekday is flagged',
               and occurred_on not in (current_setting('t.spike')::date, current_setting('t.sports')::date)));
 select pg_temp.check('rice on a Saturday at a day school is flagged as a non-school day',
   exists (select 1 from f where kind = 'non_school_day' and item_name = 'Rice' and extract(isodow from occurred_on) = 6));
+-- The baseline is the 7 days ending 21 days before today (10 litres a day), scaled by the headcount now against then. The
+-- sports day (21 visitors, 125 heads against 104) is placed from "the last Tuesday", so whether it falls inside that baseline
+-- depends on the weekday this runs on: Thursday to Monday it does (the five baseline days average 108.2 heads, so the
+-- baseline is 10 x 104 / 108.2 = 9.6); on Tuesday and Wednesday it does not (nothing to adjust: 10.0). The flag is the same
+-- either way, and each case is checked to the decimal.
 select pg_temp.check('cooking oil: the slow creep is flagged as a trend (+30%) with baseline adjusted for visitors, and no single day is',
-  exists (select 1 from f where kind = 'usage_trend' and item_name = 'Cooking oil' and not explained and actual = 13 and expected = 9.6)
+  exists (select 1 from f where kind = 'usage_trend' and item_name = 'Cooking oil' and not explained and actual = 13
+          and expected = case when current_setting('t.sports')::date between current_date - 27 and current_date - 21 then 9.6 else 10.0 end)
   and not exists (select 1 from f where kind = 'usage_up' and item_name = 'Cooking oil'));
 select pg_temp.check('sugar: the 8 kg stock-take shortfall is flagged',
   exists (select 1 from f where kind = 'shrinkage' and item_name = 'Sugar' and actual = 8));

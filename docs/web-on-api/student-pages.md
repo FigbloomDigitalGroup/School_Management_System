@@ -84,7 +84,7 @@ read and every page says "No learner record". A learner with no class opens ever
 | Open a learning material's file | files wait on A5: the title, subject, date and note are shown, with a note saying so |
 | The live-class banner on Today | online classes are not on the API (C13) |
 | A higher-education learner's timetable and course results (credits, GPA) | no read of a learner's own sections or grades on the API (student-10, finding `student-web-4`); the two pages say so |
-| "Progress over time" under Results; missed or excused papers | no history read and no absence read for a learner |
+| "Progress over time" under Results | no history read for a learner (missed or excused papers are shown under an exam since W2.14: `absence` on the learner's own results read, `Student.examAbsences` on) |
 | Report card PDF | the read gives the learner's own summary, not the subject rows; the PDF is made per class |
 | Notice attachments | files wait on A5 (the learner's Notices page shows no unread marks on either build; the inbox's `read_at` would allow them) |
 | Fixtures, trips and awards under Sports & activities | the family read has clubs and teams only (finding `parent-5`) |

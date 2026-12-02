@@ -36,11 +36,19 @@ They are the Supabase app's own screens. The API side is `packages/shared/src/ap
   all of that, and that there is no restore. An archived exam's name can be used again for a new exam. Only assessments of kind
   `exam` are sent; homework or other kinds with the same title are never touched.
 - **"Marks entered" is the sum of the papers' `marks_entered`** (the number of stored marks of an assessment, on every
-  assessment the API lists). Supabase counts the exam's mark rows, which also include a learner marked absent; on the API an
-  absent learner has no mark, so the two builds agree except for absent learners. The "Papers" window still counts each paper
-  with its own read (it could use `marks_entered` too; left as it was).
-- **There is no "absent" mark.** `abs` saves nothing for that learner; a saved mark cannot be taken back to absent (the web
-  refuses before writing anything).
+  assessment the API lists). Supabase counts the exam's mark rows, which also include a learner marked absent; since W2.14 the
+  API counts a missed or excused learner too (an absence is a stored mark row), so the two builds agree. A learner nobody has
+  typed `abs` for still has no row. The "Papers" window still counts each paper with its own read (it could use `marks_entered`
+  too; left as it was).
+- **`abs` saves a missed paper, never a 0 (W2.14).** A blank score (`abs`, `absent` or `-`) is saved as `absence: "missed"` with
+  no score (`apiSaveExamMarks`), over a saved mark too (draft papers only; a published paper is still refused before anything
+  is written). A learner already recorded as missed or excused is left as they are, so an excused learner is never turned into
+  a missed one. The Gradebook labels them "Missed" or "Excused" (`apiFetchMarkAbsences`, one more read of the paper's marks per
+  load, the same read the marks use). Nothing in the Gradebook records "excused": the API accepts it, the web has no control for
+  it. A published absence can be corrected to a score through the correction dialog, but the dialog takes a score only, so a
+  published mark cannot be corrected *to* absent from the web. Family and learner results leave an absence out of the exam's
+  subjects, the count and every mean, and list it under the exam as "Missed" or "Excused" (`Parent.examAbsences`,
+  `Student.examAbsences`).
 - **No bulk write.** Marks are sent four at a time; only marks that changed are sent (with the `row_version` they were read at);
   a failure says how many were saved ("Saved 2 of 3 marks (1 failed: ...)").
 
@@ -99,7 +107,7 @@ Attendance page for a plain teacher (finding 23).
 24. **A teacher cannot publish their own marks.** Mark writes are open to the assigned teacher; `publish` and `close` need
     `resource.academics.write`. Supabase let each teacher publish their own class and subject. If that is wanted, `publish`
     could accept the assigned teacher, as the mark write does. Publication is also final (no withdraw), and a mark cannot be
-    deleted or saved as "absent" (`score` is required).
+    deleted (an absence can be saved since W2.14: `score` is `null` with `absence` set).
 25. **No per-class term figures.** Reports needs attendance, fees and marks by class for a term. Supabase did this in
     `term_class_figures`. On the API the web reads every attendance entry of the term (`/attendance-counted`, 200 a page): a
     school of 500 learners over a 60-day term is about 150 requests, one of 1,500 about 450. A `GET /reports/term-class-figures`

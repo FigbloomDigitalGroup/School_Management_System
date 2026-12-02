@@ -4,6 +4,7 @@ import { initBackend } from "../backend";
 import { loadPublishedCbeResults } from "../cbeData";
 import { NotOnApiError, parentCapabilities } from "../capabilities";
 import { fetchChildrenEarlySignOuts } from "../earlySignOut";
+import { fetchExamAbsences } from "../examExtensions";
 import { fetchExamSubjects } from "../examResults";
 import { loadParentHomework, setHomeworkDone } from "../homework";
 import { fetchLearnerInventory } from "../inventory";
@@ -17,7 +18,7 @@ import { fetchSignableAttachmentIds } from "../signatures";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import {
-  apiFetchChildMaterials, apiFetchChildReportCards, apiFetchChildren, groupExams, levelOfChildClass, receiptsFromInvoices, subjectFromMark,
+  apiFetchChildMaterials, apiFetchChildReportCards, apiFetchChildren, examAbsencesFromMarks, groupExams, levelOfChildClass, receiptsFromInvoices, subjectFromMark,
 } from "./parentApi";
 import { apiAnswerMedicationConsent, dayAndTime } from "./parentHealthApi";
 import { apiFetchFamilyRides, apiFetchTransportNotifications, apiMarkTransportNotificationRead, ridesFromTransport, rideStatusText } from "./parentBusApi";
@@ -42,7 +43,7 @@ const kid = (learner = K1, name = "Amina Ochieng", adm = "ADM-1001", cls: unknow
 });
 const term = (id = TERM1, label = "Term 1, 2026") => ({ id, label });
 const mark = (o: Record<string, unknown> = {}) => ({
-  assessment_id: "as-1", title: "Mid-term", kind: "exam", status: "published", published_at: "2026-11-10T08:00:00Z", max_score: "100", score: "72",
+  assessment_id: "as-1", title: "Mid-term", kind: "exam", status: "published", published_at: "2026-11-10T08:00:00Z", max_score: "100", score: "72", absence: null,
   grade: "B", class_mean: "60.50", subject: { id: SUBJ_MATH, name: "Mathematics" }, term: term(), ...o,
 });
 const invoice = (o: Record<string, unknown> = {}) => ({
@@ -238,6 +239,39 @@ describe("loadParentData on the API", () => {
     const exam = groupExams([mark(), mark({ title: "Opener", term: term(TERM2, "Term 2, 2026") })] as never).find((g) => g.exam.name.startsWith("Opener"))!;
     expect(await fetchExamSubjects(K1, CLS1, exam.exam.id)).toEqual([{ name: "Mathematics", score: 50, classMean: 60.5 }]);
     expect(await fetchExamSubjects(K1, CLS1, "no-such-exam")).toEqual([]);
+  });
+
+  describe("missed and excused papers (W2.14)", () => {
+    const MID_TERM = `${TERM1}|exam|Mid-term`;
+    const absent = (o: Record<string, unknown>) => mark({ score: null, grade: null, class_mean: null, ...o });
+    const results = {
+      marks: [
+        mark(),
+        absent({ assessment_id: "as-2", subject: { id: SUBJ_ENG, name: "English" }, absence: "missed" }),
+        absent({ assessment_id: "as-3", subject: { id: "e3333333-3333-4333-8333-333333333333", name: "Biology" }, absence: "excused" }),
+        absent({ assessment_id: "as-9", title: "Opener", subject: { id: SUBJ_ENG, name: "English" }, absence: "missed" }),
+      ],
+      cbe_results: [],
+    };
+
+    it("lists, by subject name, the subjects of one exam with no score and why, and never a scored one or another exam's", async () => {
+      expect(examAbsencesFromMarks(results.marks as never, MID_TERM)).toEqual([{ name: "Biology", absence: "excused" }, { name: "English", absence: "missed" }]);
+      expect(examAbsencesFromMarks(results.marks as never, `${TERM1}|exam|Opener`)).toEqual([{ name: "English", absence: "missed" }]);
+      expect(examAbsencesFromMarks(results.marks as never, "no-such-exam")).toEqual([]);
+      expect(examAbsencesFromMarks([mark()] as never, MID_TERM)).toEqual([]);
+    });
+
+    it("reads them from the child's family results through fetchExamAbsences", async () => {
+      boot({ [per(K1, "results")]: ok(results) });
+      expect(await fetchExamAbsences(K1, MID_TERM)).toEqual([{ name: "Biology", absence: "excused" }, { name: "English", absence: "missed" }]);
+      expect(api.callsTo(per(K1, "results"))).toHaveLength(1);
+    });
+
+    it("keeps an absence out of the exam's subjects and its count: it is not a score, and never a 0", async () => {
+      expect(groupExams(results.marks as never).map((g) => [g.exam.name, g.exam.subjectCount, g.subjects.map((s) => s.name)])).toEqual([["Mid-term", 1, ["Mathematics"]]]);
+      boot({ [per(K1, "results")]: ok(results) });
+      expect(await fetchExamSubjects(K1, CLS1, MID_TERM)).toEqual([{ name: "Mathematics", score: 72, classMean: 60.5 }]);
+    });
   });
 });
 
@@ -641,9 +675,9 @@ describe("what a parent can do on each backend", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     const on = parentCapabilities();
     // A pasted proof can be sent on the API; a file with it cannot (no storage). The school's payment details are read from the school record, which every member may read (W2.20).
-    expect(on).toMatchObject({ inbox: true, homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: false, schoolPaymentDetails: true, signatures: false, calls: false, childProfile: false, childLogins: false, examPapers: false, reportCardPdf: false, familyReportCards: true, medicationConsent: true });
+    expect(on).toMatchObject({ inbox: true, homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: false, schoolPaymentDetails: true, signatures: false, calls: false, childProfile: false, childLogins: false, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, medicationConsent: true });
     // Every flag the API turns on is supported on the API build.
-    expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["busUpdates", "familyReportCards", "homeworkDone", "inbox", "medicationConsent", "paymentProofSubmit", "progressOverTime", "schoolPaymentDetails"]);
+    expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["busUpdates", "examAbsences", "familyReportCards", "homeworkDone", "inbox", "medicationConsent", "paymentProofSubmit", "progressOverTime", "schoolPaymentDetails"]);
   });
 
   it("refuses Supabase-only learner login and password-reset queries on the API build", async () => {
