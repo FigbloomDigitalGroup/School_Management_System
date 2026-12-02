@@ -170,6 +170,7 @@
   "finance.mpesa.settlement_conflict": "financial",
   "finance.payment.recorded": "financial",
   "finance.payment.unapplied": "financial",
+  "finance.payment_details.updated": "financial",
   "finance.proof.confirmed": "financial",
   "finance.proof.rejected": "financial",
   "finance.proof.submitted": "financial",

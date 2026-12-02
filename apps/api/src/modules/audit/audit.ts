@@ -289,6 +289,8 @@ export type SecurityEventType =
   | "finance.bank_statement.imported"
   | "finance.bank_line.matched"
   | "finance.bank_line.ignored"
+  // How the school asks to be paid (paybill, till, bank details, notes) changed: field names only, never a value (docs/SCHOOL-PAYMENT-DETAILS.md).
+  | "finance.payment_details.updated"
   | "reporting.teacher_report.created"
   | "reporting.teacher_report.updated"
   | "reporting.teacher_report.reviewed"

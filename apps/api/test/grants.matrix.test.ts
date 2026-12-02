@@ -247,6 +247,7 @@ const FINANCE_NEVER_UPDATABLE: Array<[string, string[]]> = [
  * `created_by`, `uploaded_by`) and storage-contract columns (`storage_key`, `storage_status`,
  * `logo_object_key`) are absent from every list: no application path updates them, and the
  * privilege is now gone as well as the code. Widening any of these lists is a security change.
+ * Migration 142 adds the four `payment_*` columns of `school_profiles` (how the school asks to be paid).
  */
 const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
   learners: [
@@ -281,6 +282,10 @@ const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
     "institution_type",
     "level",
     "moe_registration",
+    "payment_bank_details",
+    "payment_notes",
+    "payment_paybill",
+    "payment_till",
     "updated_at",
   ],
   directory_documents: ["archived_at", "updated_at"],
