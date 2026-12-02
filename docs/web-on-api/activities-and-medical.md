@@ -88,8 +88,8 @@ told. Since W2.2 (web half; the API half is `GET /health/sick-bay/visits`, `apps
   (the window says so and offers no medicine row for it). `logVisit` and `updateVisit` take a `beforeClose` hook for this; on Supabase it runs
   after the one write. A medicine that is saved leaves the list at once, so saving again after a refusal never gives it twice. If a medicine is
   refused (not enough stock, a line that is not Medical) on a **new** visit, the visit is already logged and the window says so and not to log it
-  again; the visit is open under "In the sick bay now" and can be finished there. The medicine given shows on the visit and in the learner's
-  record ("Given: ...").
+  again; the visit is open under "In the sick bay now" and can be finished there. The medicine given shows on the visit and, for a visit still in the
+  sick bay, in the learner's record ("Given: ..."): on the API build that record lists the open visits only.
 - **"Mark in today's register"** (`markVisitAttendance`) after a learner is sent home, referred or admitted. The API checks the same things as
   Supabase (an outcome of home, hospital or admitted; the learner in a class; a term covering the day) and says which one is missing. On a visit
   that has already left the sick bay, stamping the mark counts as a change to the visit (its version moves on and the correction history gets a line
