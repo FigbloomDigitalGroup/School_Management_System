@@ -390,7 +390,7 @@ export async function apiFetchMarksForExamSubject(
   const paper = await paperFor(tid, examId, classId, subjectId);
   const wanted = new Set(studentIds);
   const out: Record<string, number | null> = {};
-  for (const m of await listMarksOf(tid, paper.id)) if (wanted.has(m.learner_id)) out[m.learner_id] = numberOf(m.score);
+  for (const m of await listMarksOf(tid, paper.id)) if (wanted.has(m.learner_id)) out[m.learner_id] = m.score === null ? null : numberOf(m.score);
   return out;
 }
 
@@ -419,7 +419,7 @@ export async function apiSaveExamMarks(rows: readonly ApiMarkRow[], classId: str
       continue;
     }
     if (r.score < 0 || r.score > max) throw new Error(`This paper is out of ${max}.`);
-    if (had && numberOf(had.score) === r.score) continue;
+    if (had && had.score !== null && numberOf(had.score) === r.score) continue;
     writes.push({ learnerId: r.student_id, score: r.score, rowVersion: had ? had.row_version : null });
   }
   if (!writes.length) return;
@@ -454,7 +454,7 @@ export async function apiCorrectPublishedMark(
   const max = numberOf(paper.max_score);
   if (!Number.isFinite(input.score) || input.score < 0 || input.score > max) throw new Error(`This paper is out of ${max}.`);
   const existing = (await listMarksOf(tid, paper.id)).find((mark) => mark.learner_id === input.learnerId);
-  if (existing && numberOf(existing.score) === input.score) throw new Error("Enter a different mark to record a correction.");
+  if (existing && existing.score !== null && numberOf(existing.score) === input.score) throw new Error("Enter a different mark to record a correction.");
   try {
     await apiClient().post("/v1/tenants/{tenantId}/assessments/{assessmentId}/mark-corrections", {
       path: { tenantId: tid, assessmentId: paper.id },

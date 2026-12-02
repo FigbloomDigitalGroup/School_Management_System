@@ -131,9 +131,10 @@ interface ExamGroup { exam: PublishedExam; subjects: ChildSubject[]; publishedAt
 
 /** An exam is the assessments of one title in one term. Newest first (by when the first of them went out), then by name. */
 export function groupExams(marks: FamilyResults["marks"]): ExamGroup[] {
-  const terms = new Set(marks.map((m) => m.term.id));
+  const scored = marks.filter((m) => m.score !== null);
+  const terms = new Set(scored.map((m) => m.term.id));
   const groups = new Map<string, ExamGroup>();
-  for (const m of marks) {
+  for (const m of scored) {
     const id = `${m.term.id}|${m.kind}|${m.title}`;
     const published = m.published_at ?? "";
     const g = groups.get(id) ?? { exam: { id, name: terms.size > 1 ? `${m.title}, ${m.term.label}` : m.title, subjectCount: 0 }, subjects: [], publishedAt: published };

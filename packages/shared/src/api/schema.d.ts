@@ -8498,8 +8498,13 @@ export interface components {
             assessment_id: string;
             /** Format: uuid */
             learner_id: string;
-            /** @description Decimal number as text (exact PostgreSQL numeric). */
-            score: string;
+            /** @description Decimal number as text (exact PostgreSQL numeric), or null when `absence` is set. */
+            score: string | null;
+            /**
+             * @description Why the learner has no score (`missed` or `excused`), or null when `score` is set.
+             * @enum {string|null}
+             */
+            absence: "missed" | "excused" | null;
             grade: string | null;
             /** Format: date-time */
             marked_at: string;
@@ -8516,12 +8521,16 @@ export interface components {
             assessment_id: string;
             /** Format: uuid */
             learner_id: string;
-            /** @description null when the correction added a missing mark */
+            /** @description null when the correction added a missing mark or the previous mark was an absence */
             previous_score: string | null;
             previous_grade: string | null;
-            /** @description Decimal number as text (exact PostgreSQL numeric). */
-            new_score: string;
+            /** @enum {string|null} */
+            previous_absence: "missed" | "excused" | null;
+            /** @description Decimal number as text (exact PostgreSQL numeric), or null when `new_absence` is set. */
+            new_score: string | null;
             new_grade: string | null;
+            /** @enum {string|null} */
+            new_absence: "missed" | "excused" | null;
             resulting_row_version: number;
             reason: string;
             /** Format: uuid */
@@ -9302,14 +9311,16 @@ export interface components {
         PostAssessmentsMarksRequest: {
             /** Format: uuid */
             learner_id: string;
-            score: number;
+            score?: number | null;
+            absence?: ("missed" | "excused") | null;
             grade?: string | null;
             row_version?: number | null;
         };
         PostAssessmentsMarkCorrectionsRequest: {
             /** Format: uuid */
             learner_id: string;
-            score: number;
+            score?: number | null;
+            absence?: ("missed" | "excused") | null;
             grade?: string | null;
             reason: string;
             row_version: number;
@@ -11722,10 +11733,15 @@ export interface components {
                 published_at: string | null;
                 /** @description Decimal as text */
                 max_score: string;
-                /** @description Decimal as text */
-                score: string;
+                /** @description Decimal as text, or null when `absence` is set */
+                score: string | null;
+                /**
+                 * @description Why the learner has no score (`missed` or `excused`), or null when `score` is set
+                 * @enum {string|null}
+                 */
+                absence: "missed" | "excused" | null;
                 grade: string | null;
-                /** @description Mean of the assessment's marks (2 decimals, as text); null unless at least 3 learners have a mark */
+                /** @description Mean of the assessment's scored marks (2 decimals, as text); null on an absent/excused mark or unless at least 3 learners have a numeric score */
                 class_mean: string | null;
                 subject: components["schemas"]["FamilyRef"];
                 term: components["schemas"]["FamilyTermRef"];
