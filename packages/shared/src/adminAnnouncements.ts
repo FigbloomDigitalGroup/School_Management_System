@@ -78,6 +78,11 @@ export interface AnnouncementsData {
   years: YearGroup[];
   reachByClass: Map<string, Reach>;
   recent: RecentAnnouncement[];
+  /**
+   * False when the headcounts could not be read (the API build, when the reach read is refused or fails): the composer then shows no
+   * number rather than a zero. Absent means known.
+   */
+  reachKnown?: boolean;
 }
 
 /** Distinct parent and learner accounts behind a set of learners. */
