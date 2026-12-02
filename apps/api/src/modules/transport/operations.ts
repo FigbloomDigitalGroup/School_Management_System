@@ -61,6 +61,32 @@ export interface TripEvent {
 const TRIP_COLS = `id, tenant_id, vehicle_id, route_id, driver_user_id, direction, status, started_at, ended_at, cancel_reason`;
 const EVENT_COLS = `id, trip_id, event_type, learner_id, stop_id, actor_user_id, note, occurred_at`;
 
+/**
+ * SQL: the trip event aliased `alias` was not taken back (migration 139, `trip_event_corrections`). A child's drop-off or not-here
+ * mark that has a correction is history only: it is not the child's state, and it is not shown as an event of the trip.
+ */
+function notTakenBack(alias: string): string {
+  return `NOT EXISTS (SELECT 1 FROM trip_event_corrections c WHERE c.event_id = ${alias}.id AND c.tenant_id = ${alias}.tenant_id)`;
+}
+
+/** The two marks a trip's driver or the office can take back, as on the live app (a child marked on the bus cannot be taken back). */
+export const UNDOABLE_MARKS = ["learner_alighted", "learner_not_boarded"] as const;
+
+export interface TripEventCorrection {
+  id: string;
+  trip_id: string;
+  event_id: string;
+  learner_id: string;
+  event_type: string;
+  corrected_by: string | null;
+  corrected_by_mode: "driver" | "office";
+  created_at: string;
+}
+
+const CORRECTION_COLS = `id, trip_id, event_id, learner_id, event_type, corrected_by, corrected_by_mode, created_at`;
+/** A correction as the database answers it (a timestamp is a Date). */
+type CorrectionRow = Omit<TripEventCorrection, "created_at"> & { created_at: Date };
+
 async function lockTrip(tx: Tx, tenantId: string, tripId: string, actor: TripActor): Promise<TripRow> {
   const res = await tx.query<TripRow>(`SELECT ${TRIP_COLS} FROM trips WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [
     tenantId,
@@ -129,20 +155,27 @@ async function insertEvent(
   },
 ): Promise<{ event: TripEvent; replayed: boolean }> {
   let inserted: TripEvent | undefined;
+  let markRound = 0;
   try {
-    const res = await tx.query<TripEvent>(
+    const res = await tx.query<TripEvent & { mark_round: number }>(
       `INSERT INTO trip_events (tenant_id, trip_id, event_type, learner_id, stop_id, note, actor_user_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT DO NOTHING
-       RETURNING ${EVENT_COLS}`,
+       RETURNING ${EVENT_COLS}, mark_round`,
       [input.tenantId, input.tripId, input.type, input.learnerId ?? null, input.stopId ?? null, input.note ?? null, input.actorUserId],
     );
-    inserted = res.rows[0];
+    if (res.rows[0]) {
+      const { mark_round, ...event } = res.rows[0];
+      inserted = event;
+      markRound = mark_round;
+    }
   } catch (err) {
     mapGuardError(err);
   }
   if (inserted) {
-    if (NOTIFYING_EVENTS.has(input.type)) await fanout(tx, input.tenantId, inserted.id, input.actorUserId);
+    // A child's mark made again after it was taken back (round 1 and up) is recorded but tells nobody: the family heard this kind of
+    // mark once for this child on this trip, as on the live app, which never sends one kind twice. Taking a mark back sends nothing.
+    if (NOTIFYING_EVENTS.has(input.type) && markRound === 0) await fanout(tx, input.tenantId, inserted.id, input.actorUserId);
     if (input.type === "incident") {
       await tx.query(
         `INSERT INTO transport_incidents (tenant_id, trip_id, event_id, severity, summary, status, reported_by)
@@ -153,12 +186,14 @@ async function insertEvent(
     }
     return { event: inserted, replayed: false };
   }
-  // Duplicate: return the original event unchanged (idempotent replay, no second notification).
+  // Duplicate: return the original event unchanged (idempotent replay, no second notification). A mark that was taken back is not
+  // "the original": the duplicate is of the mark now in force.
   const existing = await tx.query<TripEvent>(
-    `SELECT ${EVENT_COLS} FROM trip_events
-      WHERE tenant_id = $1 AND trip_id = $2 AND event_type = $3
-        AND learner_id IS NOT DISTINCT FROM $4 AND ($5::uuid IS NULL OR stop_id IS NOT DISTINCT FROM $5)
-      ORDER BY occurred_at LIMIT 1`,
+    `SELECT ${EVENT_COLS} FROM trip_events e
+      WHERE e.tenant_id = $1 AND e.trip_id = $2 AND e.event_type = $3
+        AND e.learner_id IS NOT DISTINCT FROM $4 AND ($5::uuid IS NULL OR e.stop_id IS NOT DISTINCT FROM $5)
+        AND ${notTakenBack("e")}
+      ORDER BY e.occurred_at LIMIT 1`,
     [input.tenantId, input.tripId, input.type, input.learnerId ?? null, input.stopId ?? null],
   );
   if (!existing.rows[0]) throw conflict("Trip event could not be recorded");
@@ -227,6 +262,62 @@ export async function recordTripEvent(
   return out;
 }
 
+/**
+ * Takes a child's "got off" or "not here" mark back while the trip is in progress (docs/FLEET-READS.md). The driver of the trip or the
+ * office can; another driver's trip is "not found". The mark stays in the ledger with a correction beside it (an append-only row, the
+ * original event is never touched) and no longer counts, so the child can be marked again. It tells no family anything, and a mark
+ * made again afterwards tells none either (see `insertEvent`). Taking back the same mark twice is one correction: the second answer is
+ * the first (`replayed`). A child marked on the bus cannot be taken back, as on the live app.
+ */
+export async function undoLearnerMark(
+  tx: Tx,
+  input: { tenantId: string; tripId: string; eventId: string; actor: TripActor },
+): Promise<{ correction: TripEventCorrection; replayed: boolean }> {
+  const trip = await lockTrip(tx, input.tenantId, input.tripId, input.actor);
+  if (trip.status !== "active") throw conflict("The trip is not active");
+  const found = await tx.query<TripEvent>(`SELECT ${EVENT_COLS} FROM trip_events WHERE tenant_id = $1 AND trip_id = $2 AND id = $3`, [
+    input.tenantId,
+    input.tripId,
+    input.eventId,
+  ]);
+  const event = found.rows[0];
+  // An event of another trip or another school is the same answer as an event that does not exist.
+  if (!event) throw notFound("Trip event not found");
+  if (!(UNDOABLE_MARKS as readonly string[]).includes(event.event_type) || !event.learner_id) {
+    throw conflict("Only a child's drop-off or not-here mark can be taken back");
+  }
+  const mapOut = (row: CorrectionRow): TripEventCorrection => ({
+    ...row,
+    created_at: new Date(row.created_at).toISOString(),
+  });
+  const already = await tx.query<CorrectionRow>(
+    `SELECT ${CORRECTION_COLS} FROM trip_event_corrections WHERE tenant_id = $1 AND event_id = $2`,
+    [input.tenantId, input.eventId],
+  );
+  if (already.rows[0]) return { correction: mapOut(already.rows[0]), replayed: true };
+  let made: CorrectionRow | undefined;
+  try {
+    const res = await tx.query<CorrectionRow>(
+      `INSERT INTO trip_event_corrections (tenant_id, trip_id, event_id, learner_id, event_type, corrected_by, corrected_by_mode)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ${CORRECTION_COLS}`,
+      [input.tenantId, input.tripId, event.id, event.learner_id, event.event_type, input.actor.userId, input.actor.mode === "admin" ? "office" : "driver"],
+    );
+    made = res.rows[0];
+  } catch (err) {
+    const e = err as { code?: string };
+    if (e.code === "23505") throw conflict("This mark was already taken back");
+    mapGuardError(err);
+  }
+  if (!made) throw conflict("The mark could not be taken back");
+  await recordSecurityEvent(tx, {
+    eventType: "transport.trip.event_corrected",
+    actorUserId: input.actor.userId,
+    tenantId: input.tenantId,
+    detail: { tripId: input.tripId, eventId: event.id, eventType: event.event_type, learnerId: event.learner_id, correctionId: made.id, mode: made.corrected_by_mode },
+  });
+  return { correction: mapOut(made), replayed: false };
+}
+
 export async function finishTrip(
   tx: Tx,
   input: { tenantId: string; tripId: string; actor: TripActor; acknowledgeOpenLearners?: boolean },
@@ -237,7 +328,8 @@ export async function finishTrip(
     const open = await tx.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM trip_events b
         WHERE b.tenant_id = $1 AND b.trip_id = $2 AND b.event_type = 'learner_boarded'
-          AND NOT EXISTS (SELECT 1 FROM trip_events a WHERE a.trip_id = b.trip_id AND a.learner_id = b.learner_id AND a.event_type = 'learner_alighted')`,
+          AND NOT EXISTS (SELECT 1 FROM trip_events a WHERE a.trip_id = b.trip_id AND a.learner_id = b.learner_id AND a.event_type = 'learner_alighted'
+                            AND ${notTakenBack("a")})`,
       [input.tenantId, input.tripId],
     );
     if ((open.rows[0]?.n ?? 0) > 0 && !input.acknowledgeOpenLearners) {
@@ -358,9 +450,9 @@ export async function getTripDetail(tx: Tx, tenantId: string, tripId: string, ac
   const manifest = trip.route_id
     ? await tx.query<ManifestEntry>(
         `SELECT lt.learner_id, l.full_name, lt.stop_id, s.name AS stop_name,
-                CASE WHEN EXISTS (SELECT 1 FROM trip_events e WHERE e.trip_id = $3 AND e.learner_id = lt.learner_id AND e.event_type = 'learner_alighted') THEN 'dropped_off'
+                CASE WHEN EXISTS (SELECT 1 FROM trip_events e WHERE e.trip_id = $3 AND e.learner_id = lt.learner_id AND e.event_type = 'learner_alighted' AND ${notTakenBack("e")}) THEN 'dropped_off'
                      WHEN EXISTS (SELECT 1 FROM trip_events e WHERE e.trip_id = $3 AND e.learner_id = lt.learner_id AND e.event_type = 'learner_boarded') THEN 'boarded'
-                     WHEN EXISTS (SELECT 1 FROM trip_events e WHERE e.trip_id = $3 AND e.learner_id = lt.learner_id AND e.event_type = 'learner_not_boarded') THEN 'not_boarded'
+                     WHEN EXISTS (SELECT 1 FROM trip_events e WHERE e.trip_id = $3 AND e.learner_id = lt.learner_id AND e.event_type = 'learner_not_boarded' AND ${notTakenBack("e")}) THEN 'not_boarded'
                      ELSE 'waiting' END AS status
            FROM learner_transport lt
            JOIN learners l ON l.id = lt.learner_id AND l.tenant_id = lt.tenant_id AND l.archived_at IS NULL
@@ -370,11 +462,30 @@ export async function getTripDetail(tx: Tx, tenantId: string, tripId: string, ac
         [tenantId, trip.route_id, tripId],
       )
     : { rows: [] as ManifestEntry[] };
+  // The events are the ones in force: a mark that was taken back is not here, it is in `corrections` (so nothing that reads the first
+  // "got off" of a child can be misled by a mark that was taken back).
   const events = await tx.query<TripEvent>(
-    `SELECT ${EVENT_COLS} FROM trip_events WHERE tenant_id = $1 AND trip_id = $2 ORDER BY occurred_at, id LIMIT 1000`,
+    `SELECT ${EVENT_COLS} FROM trip_events e WHERE e.tenant_id = $1 AND e.trip_id = $2 AND ${notTakenBack("e")} ORDER BY e.occurred_at, e.id LIMIT 1000`,
     [tenantId, tripId],
   );
-  return { trip, manifest: manifest.rows, events: events.rows };
+  const corrections = await tx.query<CorrectionRow & { original_occurred_at: Date }>(
+    `SELECT c.id, c.trip_id, c.event_id, c.learner_id, c.event_type, c.corrected_by, c.corrected_by_mode, c.created_at,
+            e.occurred_at AS original_occurred_at
+       FROM trip_event_corrections c
+       JOIN trip_events e ON e.id = c.event_id AND e.tenant_id = c.tenant_id
+      WHERE c.tenant_id = $1 AND c.trip_id = $2 ORDER BY c.created_at, c.id LIMIT 1000`,
+    [tenantId, tripId],
+  );
+  return {
+    trip,
+    manifest: manifest.rows,
+    events: events.rows,
+    corrections: corrections.rows.map((c) => ({
+      ...c,
+      created_at: c.created_at.toISOString(),
+      original_occurred_at: c.original_occurred_at.toISOString(),
+    })),
+  };
 }
 
 export async function listTrips(
@@ -441,6 +552,7 @@ export async function myTransport(tx: Tx, tenantId: string) {
                 e.occurred_at AS at
            FROM trip_events e
           WHERE e.trip_id = tr.id AND e.learner_id = le.id AND e.event_type IN ('learner_boarded', 'learner_alighted', 'learner_not_boarded')
+            AND ${notTakenBack("e")}
           ORDER BY CASE e.event_type WHEN 'learner_alighted' THEN 3 WHEN 'learner_not_boarded' THEN 2 ELSE 1 END DESC LIMIT 1) ls ON true
        LEFT JOIN LATERAL (
          SELECT vl.lat, vl.lng, vl.recorded_at FROM vehicle_locations vl

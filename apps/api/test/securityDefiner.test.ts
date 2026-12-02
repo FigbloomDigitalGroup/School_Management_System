@@ -38,7 +38,9 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "worker_housekeeping(text)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded retention cleanup; never touches money, reconciliation, audit or job rows" },
   // Migration 086: transport operations. Guard triggers are invokers; the two functions below are narrow definers.
   "trips_terminal_guard()": { secdef: false, grantees: [], why: "trigger; a completed or cancelled trip is final and its route is frozen once boarding events exist" },
-  "trip_events_guard()": { secdef: false, grantees: [], why: "trigger; learner on route, boarded-before-dropped-off, exclusive no-show, stop on route, trip active" },
+  "trip_events_guard()": { secdef: false, grantees: [], why: "trigger; learner on route, boarded-before-dropped-off, exclusive no-show (unless taken back, 139), stop on route, trip active; sets mark_round (139)" },
+  // Migration 139 (W2.5): taking a child's mark back. An invoker trigger, no definer.
+  "trip_event_corrections_guard()": { secdef: false, grantees: [], why: "trigger; a correction is of a drop-off or not-boarded event of the same trip and child, and only while the trip is active" },
   "transport_my_children()": { secdef: true, grantees: ["figbloom_app"], why: "guardian_accounts is owner-only: resolves only the calling guardian account's linked, active learners in the current tenant" },
   // Migration 099: family reads (docs/FAMILY-READS.md)
   "family_my_children()": { secdef: true, grantees: ["figbloom_app"], why: "guardian_accounts is owner-only: the calling account's children in the current school (live link, active account, parent membership, active guardian record, live relationship, active learner); no argument, so no other account can be asked about" },

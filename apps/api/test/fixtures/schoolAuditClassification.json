@@ -288,6 +288,7 @@
   "transport.trip.cancelled": "transport",
   "transport.trip.completed": "transport",
   "transport.trip.event": "transport",
+  "transport.trip.event_corrected": "transport",
   "transport.trip.started": "transport",
   "transport.vehicle.created": "transport",
   "worker.housekeeping.run": "hidden"

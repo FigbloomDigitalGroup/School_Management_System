@@ -4836,10 +4836,65 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * A route's stops in order of sequence (the office, or a driver for the route of their own vehicle or trip)
+         * @description Paged by sequence (sequence 1 is the school end of the route). The office (`resource.transport.read`) reads any route of the
+         *     school. A driver (`resource.transport.drive`) reads only the route of their own active vehicle assignment or of their own
+         *     active trip; any other route, and a route of another school, is `404` exactly like a route that does not exist. A stop has no
+         *     planned time (the table has none). The permission is checked before the path id and the query are read; a parameter other
+         *     than `limit` and `cursor` is `400`.
+         */
+        get: operations["transportListRouteStops"];
         put?: never;
         /** Add route stop */
         post: operations["transportAddStop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/transport-routes/{routeId}/riders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The learners on a route, in the order of their stop (ids only)
+         * @description Paged. Each rider is the same record `PUT /learner-transport` answers (the learner, the route and the stop, by id; a name needs
+         *     the People area). Ordered by the stop's sequence (a learner with no stop last), then by id. A learner who has left the school
+         *     (archived) is not listed. The office only (`resource.transport.read`); a driver reads the learners of their own trip in the
+         *     trip's manifest. Another school's route is `404`. The permission is checked before the path id and the query are read; a
+         *     parameter other than `limit` and `cursor` is `400`.
+         */
+        get: operations["transportListRouteRiders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/vehicle-assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who drives which vehicle (the current assignment of each active vehicle)
+         * @description Paged by plate. One row per active vehicle that has an active assignment: the vehicle, the driver (the account and their name),
+         *     the route (or none) and since when. A vehicle with no assignment is not listed. The office only
+         *     (`resource.transport.read`); a driver reads only their own assignments at `GET /driver/assignments`. The permission is
+         *     checked before the query is read; a parameter other than `limit` and `cursor` is `400`.
+         */
+        get: operations["transportListVehicleAssignments"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5200,7 +5255,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Trip detail with learner manifest and event history (admin, or the trip's own driver) */
+        /**
+         * Trip detail with learner manifest and event history (admin, or the trip's own driver)
+         * @description `events` are the events in force. A child's drop-off or not-here mark that was taken back (`POST .../events/{eventId}/undo`) is
+         *     not in `events` and does not count in `manifest`; it is in `corrections` (the correction, the event it took back and when that
+         *     event was first recorded, `original_occurred_at`), oldest first.
+         */
         get: operations["transportGetTrip"];
         put?: never;
         post?: never;
@@ -5236,8 +5296,41 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record a trip event: stop arrival, boarding, drop-off, no-show, school arrival, delay, incident */
+        /**
+         * Record a trip event: stop arrival, boarding, drop-off, no-show, school arrival, delay, incident
+         * @description A child's mark (boarded, alighted, not boarded) is kept once per child per trip: a duplicate answers `200` with `replayed: true`
+         *     and no second notice. After a child's drop-off or not-here mark was taken back (`POST .../events/{eventId}/undo`) the same mark
+         *     can be recorded again (`201`, a new event); it tells no family anything, because the family heard that kind of mark once already.
+         */
         post: operations["transportRecordTripEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/trips/{tripId}/events/{eventId}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a child's "got off" or "not here" mark back while the trip is in progress
+         * @description The trip's driver (their own trip only; another driver's trip is `404`) or the office (`resource.transport.write`). Only a
+         *     child's `learner_alighted` (the child is on the bus again) or `learner_not_boarded` (the child is waiting again) event can be
+         *     taken back; any other event, including a child marked on the bus, is `409`. The trip must be active (`409` otherwise). The
+         *     event is not changed or deleted: a correction is kept beside it (who, in which role, when), the event stops counting (the
+         *     manifest, the family's own view, the afternoon trip's open-children check and `events` of `GET /trips/{tripId}` leave it out,
+         *     and `corrections` there lists it), and the child can be marked again. Taking back sends no notice to any family, and a mark
+         *     made again afterwards sends none either (a family hears each kind of mark once per child per trip). Taking back a mark that was
+         *     already taken back answers the first correction with `200` and `replayed: true` (one row, one audit event). An event of another
+         *     trip or another school is `404`. The permission is checked before the ids and the body are read.
+         */
+        post: operations["transportUndoTripEvent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11103,6 +11196,46 @@ export interface components {
             sequence: number;
             lat?: number | null;
             lng?: number | null;
+        };
+        VehicleAssignment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            vehicle_id: string;
+            plate_number: string;
+            /** Format: uuid */
+            driver_user_id: string;
+            driver_name: string | null;
+            /** Format: uuid */
+            route_id: string | null;
+            route_name: string | null;
+            /** Format: date-time */
+            since: string;
+        };
+        TripEventCorrection: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            trip_id: string;
+            /**
+             * Format: uuid
+             * @description The event that was taken back (it stays in the ledger, unchanged)
+             */
+            event_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            /** @enum {string} */
+            event_type: "learner_alighted" | "learner_not_boarded";
+            /** Format: uuid */
+            corrected_by: string | null;
+            /** @enum {string} */
+            corrected_by_mode: "driver" | "office";
+            /** Format: date-time */
+            created_at: string;
+        };
+        TripEventCorrectionResult: {
+            correction: components["schemas"]["TripEventCorrection"];
+            replayed: boolean;
         };
         LearnerTransport: {
             /** Format: uuid */
@@ -23354,6 +23487,44 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    transportListRouteStops: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                routeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stops */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        stops: components["schemas"]["RouteStop"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     transportAddStop: {
         parameters: {
             query?: never;
@@ -23389,6 +23560,80 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    transportListRouteRiders: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                routeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Riders */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        riders: components["schemas"]["LearnerTransport"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    transportListVehicleAssignments: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Assignments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        assignments: components["schemas"]["VehicleAssignment"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     transportAssignLearner: {
@@ -24594,6 +24839,51 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    transportUndoTripEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                tripId: string;
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Already taken back (the first correction, `replayed` true) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripEventCorrectionResult"];
+                };
+            };
+            /** @description Taken back */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripEventCorrectionResult"];
                 };
             };
             400: components["responses"]["ValidationError"];

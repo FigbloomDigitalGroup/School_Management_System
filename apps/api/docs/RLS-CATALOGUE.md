@@ -120,6 +120,7 @@ no mode GUC and no application-settable bypass.
 | `learner_transport` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial` |
 | `trips` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial` |
 | `trip_events` | tenant (append-only: `SELECT, INSERT` only) | same | 086 | `transport.operations` |
+| `trip_event_corrections` | tenant (append-only: `SELECT, INSERT` only; a child's drop-off or not-here mark taken back; `UNIQUE (event_id)`; composite keys to the trip, the event and the learner) | same | 139 | `fleet.reads` |
 | `transport_notifications` | tenant + user-scoped (`AS RESTRICTIVE` recipient `SELECT`/`UPDATE (in_app_read_at)`; rows inserted only by a definer function) | tenant + restrictive recipient policy | 086 | `transport.operations` |
 | `notification_outbox` | tenant (`SELECT, INSERT` for app; worker updates status/attempts) | tenant + worker | 089 | `notifications.engine` |
 | `notifications` | tenant + user-scoped (`AS RESTRICTIVE` `recipient_user_id = app_current_user_id()`; `SELECT` + `UPDATE (read_at)` for app; worker inserts) | tenant + restrictive own-recipient + worker | 089 | `notifications.engine` |
@@ -187,6 +188,15 @@ Homework hand-in (W2.1, migration 135, `HOMEWORK-HAND-IN.md`) adds one table, `h
 policies, `SELECT, INSERT` and a column-level `UPDATE` grant (no `DELETE`: marking undone keeps the row), and no trigger, no definer
 function and no policy that calls `has_perm`. Who may mark (a learner for their own learner, a parent for a young learner) is application
 code, behind the same family and learner gate as the per-learner reads; the policies only keep a row inside one school.
+
+Buses: reads and undo (W2.5, migration 139, `FLEET-READS.md`) adds one table, `trip_event_corrections`, with the standard tenant and owner
+policies and `SELECT, INSERT` only (no `UPDATE`, not even a column grant, no `DELETE`): taking a child's mark back writes a row beside the
+event and never edits the append-only `trip_events`. It adds the column `trip_events.mark_round` (set by the guard, covered by the INSERT
+grant the table already has), replaces the unique index `trip_events_learner_once` and the invoker guard function `trip_events_guard()`
+(`CREATE OR REPLACE`, same signature), and adds one invoker trigger function, `trip_event_corrections_guard()` (fixed `search_path`). It
+adds no definer function (`transport_fanout_notifications` is unchanged) and no policy that calls `has_perm`. The three new reads (a
+route's stops, a route's riders, who drives which vehicle) need no database object. Who may read or take a mark back is application code
+(`resource.transport.read`, `.write` and `.drive`); the policies only keep a row inside one school.
 
 The sick bay visit (W2.3, migration 137, `SICK-BAY-VISIT.md`) adds one table, `visit_medications`, with the standard tenant and owner
 policies and `SELECT, INSERT` only (no `UPDATE`, no `DELETE`, not even a column grant), and no trigger, no definer function and no
