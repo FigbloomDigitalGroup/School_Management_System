@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import {
   canChargeToFees, capRange, fetchConsumptionFlags, fetchCostPerMeal, fetchCurrentTermDates, fetchHeadcount, fetchIssueCharges, fetchItemIndex, fetchSpendByMonth,
-  fetchStockLevels, fetchUniformIssues, fetchUsage, inventoryCapabilities, monthsBack, onApi, periodRange, STORES, todayIso,
+  fetchStockLevels, fetchUniformIssues, fetchUsage, flagWindow, inventoryCapabilities, monthsBack, onApi, periodRange, STORES, todayIso,
   type CostPerMealRow, type ItemIndexRow, type ReportPeriod, type StoreKey, type UsageRow,
 } from "@figbloom/shared";
 import { invalidate, useQuery } from "../../lib/queryCache";
@@ -69,12 +69,23 @@ export function useStockRange(tenantId: string, period: ReportPeriod) {
   const { reportMaxDays, termDatesNeedAcademics } = inventoryCapabilities();
   const asked = periodRange(period, new Date(), term.data);
   const range = reportMaxDays ? capRange(asked, reportMaxDays) : asked;
-  // the flags look at a window long enough for a baseline and a 4-week trend, even for "this week"
-  const flagFrom = period === "week" ? todayIso(new Date(Date.now() - 27 * 86_400_000)) : range.from;
+  // the flags always look at the last eight weeks up to the period's end, whatever the period:
+  // long enough for a baseline and a 4-week trend, short enough to stay quick (a whole year timed out)
+  const flags = flagWindow(range.to);
   // On the API a person who holds only the Inventory area may not read the term's dates, so "This term" is offered only when they are known
   // (the Supabase build always offers it, as before).
   const termAvailable = !termDatesNeedAcademics || term.loading || !!term.data;
-  return { ready, range, flagFrom, termAvailable };
+  return { ready, range, flagFrom: flags.from, flagTo: flags.to, termAvailable };
+}
+
+/** A read that failed and how to try it again. */
+export interface Failure { error: Error; retry: () => void }
+
+/** The first of these reads that failed (its retry fetches all of the failed ones again), or null. */
+export function firstFailure(...qs: { error: Error | null; retry: () => void }[]): Failure | null {
+  const failed = qs.filter((q) => q.error);
+  if (!failed.length) return null;
+  return { error: failed[0]!.error!, retry: () => { for (const q of failed) q.retry(); } };
 }
 
 export function useItemIndex(tenantId: string) {
