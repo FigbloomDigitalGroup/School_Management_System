@@ -547,7 +547,7 @@ export interface ParentCapabilities {
   progressOverTime: boolean;
   /** Online exam papers and tests under Results (not in the family read). */
   examPapers: boolean;
-  /** Missed or excused papers under an exam (not in the family read). */
+  /** Missed or excused papers under an exam (W2.14: `absence` on the family results read; never counted as 0). */
   examAbsences: boolean;
   /** Download a report card as a PDF (the family read gives a summary, not the subject rows). */
   reportCardPdf: boolean;
@@ -580,7 +580,7 @@ const PARENT_ON_SUPABASE: ParentCapabilities = {
 
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
-  progressOverTime: true, examPapers: false, examAbsences: false, reportCardPdf: false, familyReportCards: true, activityEvents: false,
+  progressOverTime: true, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, activityEvents: false,
   medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: false, schoolPaymentDetails: false,
   childLogins: false,
 };
@@ -1182,7 +1182,7 @@ export interface StudentCapabilities {
   higherEdPages: boolean;
   /** Published results over time from the learner's own family-scoped results read (up to 500 rows across terms). */
   progressOverTime: boolean;
-  /** Missed or excused papers under an exam (not in the learner's read). */
+  /** Missed or excused papers under an exam (W2.14: `absence` on the learner's results read; never counted as 0). */
   examAbsences: boolean;
   /** Download a report card as a PDF (the learner read gives a summary, not the subject rows; the PDF is made per class). */
   reportCardPdf: boolean;
@@ -1206,7 +1206,7 @@ const STUDENT_ON_SUPABASE: StudentCapabilities = {
 
 const STUDENT_ON_API: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
-  progressOverTime: true, examAbsences: false, reportCardPdf: false, familyReportCards: true,
+  progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true,
   signatures: false, paymentProofSubmit: false, examScores: false, studyHelperChecks: false,
 };
 
