@@ -269,7 +269,8 @@ describe("Stage 12 adversarial security, RLS & concurrency suite (S12-02..S12-10
       headers: headers(adminToken),
     });
     expect(settingsRes.statusCode).toBe(200);
-    expect(settingsRes.json().settings.guardian_notices_available).toBe(false);
+    // W2.4 (docs/SICK-BAY-NOTICES.md): the API now tells guardians who have an account, so the flag is true (it was false while it could not).
+    expect(settingsRes.json().settings.guardian_notices_available).toBe(true);
 
     const created = await ctx.app.inject({
       method: "POST",
