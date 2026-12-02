@@ -359,12 +359,15 @@ export async function archiveExam(
   return getAssessmentById(tx, { tenantId: input.tenantId, assessmentId: input.assessmentId, includeArchived: true });
 }
 
+export type MarkAbsence = "missed" | "excused";
+
 export interface PublicMark {
   id: string;
   tenantId: string;
   assessment_id: string;
   learner_id: string;
-  score: string;
+  score: string | null;
+  absence: MarkAbsence | null;
   grade: string | null;
   marked_at: string;
   marked_by: string | null;
@@ -376,7 +379,8 @@ function mapMark(row: {
   tenant_id: string;
   assessment_id: string;
   learner_id: string;
-  score: string;
+  score: string | null;
+  absence: MarkAbsence | null;
   grade: string | null;
   marked_at: Date | string;
   marked_by: string | null;
@@ -388,6 +392,7 @@ function mapMark(row: {
     assessment_id: row.assessment_id,
     learner_id: row.learner_id,
     score: row.score,
+    absence: row.absence,
     grade: row.grade,
     marked_at: isoStamp(row.marked_at)!,
     marked_by: row.marked_by,
@@ -395,8 +400,31 @@ function mapMark(row: {
   };
 }
 
-const MARK_RETURNING = `id, tenant_id, assessment_id, learner_id, score::text AS score, grade,
+const MARK_RETURNING = `id, tenant_id, assessment_id, learner_id, score::text AS score, absence, grade,
   marked_at, marked_by, row_version`;
+
+function normaliseMarkValue(input: {
+  score?: number | null;
+  absence?: MarkAbsence | null;
+  grade?: string | null;
+}): { score: number | null; absence: MarkAbsence | null; grade: string | null } {
+  const score = input.score === undefined ? null : input.score;
+  const absence = input.absence === undefined ? null : input.absence;
+  if (score !== null && absence !== null) {
+    throw validationError("Provide either score or absence, not both");
+  }
+  if (score === null && absence === null) {
+    throw validationError("Provide either score or absence");
+  }
+  const grade =
+    input.grade === undefined || input.grade === null || input.grade.trim() === ""
+      ? null
+      : trim(input.grade, "grade", 16);
+  if (absence !== null && grade !== null) {
+    throw validationError("An absent or excused mark cannot have a grade");
+  }
+  return { score, absence, grade };
+}
 
 export async function upsertMark(
   tx: Tx,
@@ -405,7 +433,8 @@ export async function upsertMark(
     actorUserId: string;
     assessmentId: string;
     learner_id: string;
-    score: number;
+    score?: number | null;
+    absence?: MarkAbsence | null;
     grade?: string | null;
     /** Required when a row already exists. 0 or omitted creates. */
     rowVersion: number | null;
@@ -423,15 +452,14 @@ export async function upsertMark(
     throw conflict("Marks of a published assessment are locked. Record a correction instead.");
   }
   if (assessment.archived_at !== null) throw notFound("Assessment not found");
-  const grade =
-    input.grade === undefined || input.grade === null || input.grade.trim() === ""
-      ? null
-      : trim(input.grade, "grade", 16);
-  const scoreOk = await tx.query<{ ok: boolean }>(
-    `SELECT ($1::numeric >= 0 AND $1::numeric <= $2::numeric) AS ok`,
-    [input.score, assessment.max_score],
-  );
-  if (!scoreOk.rows[0]?.ok) throw validationError("score must be between 0 and the assessment max_score");
+  const { score, absence, grade } = normaliseMarkValue(input);
+  if (score !== null) {
+    const scoreOk = await tx.query<{ ok: boolean }>(
+      `SELECT ($1::numeric >= 0 AND $1::numeric <= $2::numeric) AS ok`,
+      [score, assessment.max_score],
+    );
+    if (!scoreOk.rows[0]?.ok) throw validationError("score must be between 0 and the assessment max_score");
+  }
 
   const learner = await tx.query(
     `SELECT id FROM learners WHERE tenant_id = $1 AND id = $2 AND active = true`,
@@ -460,10 +488,10 @@ export async function upsertMark(
       }
       const inserted = await tx.query(
         `INSERT INTO mark_entries
-           (tenant_id, assessment_id, learner_id, score, grade, marked_by, row_version)
-         VALUES ($1, $2, $3, $4, $5, $6, 1)
+           (tenant_id, assessment_id, learner_id, score, absence, grade, marked_by, row_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 1)
          RETURNING ${MARK_RETURNING}`,
-        [input.tenantId, input.assessmentId, input.learner_id, input.score, grade, input.actorUserId],
+        [input.tenantId, input.assessmentId, input.learner_id, score, absence, grade, input.actorUserId],
       );
       const row = inserted.rows[0] as Parameters<typeof mapMark>[0];
       await recordSecurityEvent(tx, {
@@ -480,10 +508,10 @@ export async function upsertMark(
     }
     const updated = await tx.query(
       `UPDATE mark_entries
-          SET score = $3, grade = $4, marked_at = now(), marked_by = $5, row_version = row_version + 1
+          SET score = $3, absence = $4, grade = $5, marked_at = now(), marked_by = $6, row_version = row_version + 1
         WHERE id = $1 AND row_version = $2
         RETURNING ${MARK_RETURNING}`,
-      [current.id, input.rowVersion, input.score, grade, input.actorUserId],
+      [current.id, input.rowVersion, score, absence, grade, input.actorUserId],
     );
     const row = updated.rows[0] as Parameters<typeof mapMark>[0] | undefined;
     if (!row) throw conflict("The mark was updated by someone else");
@@ -535,8 +563,10 @@ export interface PublicMarkCorrection {
   learner_id: string;
   previous_score: string | null;
   previous_grade: string | null;
-  new_score: string;
+  previous_absence: MarkAbsence | null;
+  new_score: string | null;
   new_grade: string | null;
+  new_absence: MarkAbsence | null;
   resulting_row_version: number;
   reason: string;
   corrected_by: string;
@@ -550,8 +580,10 @@ type CorrectionRow = {
   learner_id: string;
   previous_score: string | null;
   previous_grade: string | null;
-  new_score: string;
+  previous_absence: MarkAbsence | null;
+  new_score: string | null;
   new_grade: string | null;
+  new_absence: MarkAbsence | null;
   resulting_row_version: number;
   reason: string;
   corrected_by: string;
@@ -559,7 +591,8 @@ type CorrectionRow = {
 };
 
 const CORRECTION_COLS = `id, tenant_id, assessment_id, learner_id, previous_score::text AS previous_score,
-  previous_grade, new_score::text AS new_score, new_grade, resulting_row_version, reason, corrected_by, corrected_at`;
+  previous_grade, previous_absence, new_score::text AS new_score, new_grade, new_absence, resulting_row_version,
+  reason, corrected_by, corrected_at`;
 
 function mapCorrection(row: CorrectionRow): PublicMarkCorrection {
   return {
@@ -569,8 +602,10 @@ function mapCorrection(row: CorrectionRow): PublicMarkCorrection {
     learner_id: row.learner_id,
     previous_score: row.previous_score,
     previous_grade: row.previous_grade,
+    previous_absence: row.previous_absence,
     new_score: row.new_score,
     new_grade: row.new_grade,
+    new_absence: row.new_absence,
     resulting_row_version: row.resulting_row_version,
     reason: row.reason,
     corrected_by: row.corrected_by,
@@ -583,7 +618,7 @@ function mapCorrection(row: CorrectionRow): PublicMarkCorrection {
  * edited directly), only by academics writers (the route enforces resource.academics.write; class
  * assessors cannot correct), with a reason, against the current row_version (0 when the learner has
  * no mark yet). The original value stays in mark_corrections; the database refuses any change to a
- * published mark that has no matching correction row (migration 035).
+ * published mark that has no matching correction row (migration 035, extended for absence in 141).
  */
 export async function correctMark(
   tx: Tx,
@@ -592,7 +627,8 @@ export async function correctMark(
     actorUserId: string;
     assessmentId: string;
     learner_id: string;
-    score: number;
+    score?: number | null;
+    absence?: MarkAbsence | null;
     grade?: string | null;
     reason: string;
     rowVersion: number;
@@ -610,23 +646,28 @@ export async function correctMark(
   if (assessment.archived_at !== null) throw notFound("Assessment not found");
   const reason = input.reason.trim();
   if (reason.length < 5 || reason.length > 500) throw validationError("reason must be 5–500 characters");
-  const grade =
-    input.grade === undefined || input.grade === null || input.grade.trim() === ""
-      ? null
-      : trim(input.grade, "grade", 16);
-  const scoreOk = await tx.query<{ ok: boolean }>(
-    `SELECT ($1::numeric >= 0 AND $1::numeric <= $2::numeric) AS ok`,
-    [input.score, assessment.max_score],
-  );
-  if (!scoreOk.rows[0]?.ok) throw validationError("score must be between 0 and the assessment max_score");
+  const { score, absence, grade } = normaliseMarkValue(input);
+  if (score !== null) {
+    const scoreOk = await tx.query<{ ok: boolean }>(
+      `SELECT ($1::numeric >= 0 AND $1::numeric <= $2::numeric) AS ok`,
+      [score, assessment.max_score],
+    );
+    if (!scoreOk.rows[0]?.ok) throw validationError("score must be between 0 and the assessment max_score");
+  }
   const member = await tx.query(
     `SELECT 1 FROM class_memberships WHERE tenant_id = $1 AND learner_id = $2 AND class_id = $3 LIMIT 1`,
     [input.tenantId, input.learner_id, assessment.class_id],
   );
   if (member.rowCount === 0) throw validationError("learner_id is not a member of the assessment's class");
 
-  const current = await tx.query<{ id: string; score: string; grade: string | null; row_version: number }>(
-    `SELECT id, score::text AS score, grade, row_version FROM mark_entries
+  const current = await tx.query<{
+    id: string;
+    score: string | null;
+    absence: MarkAbsence | null;
+    grade: string | null;
+    row_version: number;
+  }>(
+    `SELECT id, score::text AS score, absence, grade, row_version FROM mark_entries
       WHERE tenant_id = $1 AND assessment_id = $2 AND learner_id = $3
       FOR UPDATE`,
     [input.tenantId, input.assessmentId, input.learner_id],
@@ -635,20 +676,24 @@ export async function correctMark(
   const currentVersion = existing ? existing.row_version : 0;
   if (input.rowVersion !== currentVersion) throw conflict("The mark was updated by someone else");
   if (existing) {
-    const same = await tx.query<{ same: boolean }>(`SELECT ($1::numeric = $2::numeric) AS same`, [
-      existing.score,
-      input.score,
-    ]);
-    if (same.rows[0]?.same && existing.grade === grade) {
+    let sameScore = existing.score === null && score === null;
+    if (existing.score !== null && score !== null) {
+      const same = await tx.query<{ same: boolean }>(`SELECT ($1::numeric = $2::numeric) AS same`, [
+        existing.score,
+        score,
+      ]);
+      sameScore = Boolean(same.rows[0]?.same);
+    }
+    if (sameScore && existing.grade === grade && existing.absence === absence) {
       throw validationError("The correction does not change the mark");
     }
   }
   try {
     const correction = await tx.query<CorrectionRow>(
       `INSERT INTO mark_corrections
-         (tenant_id, assessment_id, learner_id, previous_score, previous_grade, new_score, new_grade,
-          resulting_row_version, reason, corrected_by)
-       VALUES ($1, $2, $3, $4::numeric, $5, $6, $7, $8, $9, $10)
+         (tenant_id, assessment_id, learner_id, previous_score, previous_grade, previous_absence,
+          new_score, new_grade, new_absence, resulting_row_version, reason, corrected_by)
+       VALUES ($1, $2, $3, $4::numeric, $5, $6, $7::numeric, $8, $9, $10, $11, $12)
        RETURNING ${CORRECTION_COLS}`,
       [
         input.tenantId,
@@ -656,8 +701,10 @@ export async function correctMark(
         input.learner_id,
         existing ? existing.score : null,
         existing ? existing.grade : null,
-        input.score,
+        existing ? existing.absence : null,
+        score,
         grade,
+        absence,
         currentVersion + 1,
         reason,
         input.actorUserId,
@@ -666,16 +713,16 @@ export async function correctMark(
     const markRes = existing
       ? await tx.query(
           `UPDATE mark_entries
-              SET score = $3, grade = $4, marked_at = now(), marked_by = $5, row_version = row_version + 1
+              SET score = $3, absence = $4, grade = $5, marked_at = now(), marked_by = $6, row_version = row_version + 1
             WHERE id = $1 AND row_version = $2
             RETURNING ${MARK_RETURNING}`,
-          [existing.id, currentVersion, input.score, grade, input.actorUserId],
+          [existing.id, currentVersion, score, absence, grade, input.actorUserId],
         )
       : await tx.query(
-          `INSERT INTO mark_entries (tenant_id, assessment_id, learner_id, score, grade, marked_by, row_version)
-           VALUES ($1, $2, $3, $4, $5, $6, 1)
+          `INSERT INTO mark_entries (tenant_id, assessment_id, learner_id, score, absence, grade, marked_by, row_version)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 1)
            RETURNING ${MARK_RETURNING}`,
-          [input.tenantId, input.assessmentId, input.learner_id, input.score, grade, input.actorUserId],
+          [input.tenantId, input.assessmentId, input.learner_id, score, absence, grade, input.actorUserId],
         );
     const markRow = markRes.rows[0] as Parameters<typeof mapMark>[0] | undefined;
     if (!markRow) throw conflict("The mark was updated by someone else");
@@ -745,6 +792,7 @@ export async function getMarkCorrectionById(
       assessment_id: row.assessment_id,
       learner_id: row.learner_id,
       score: row.new_score,
+      absence: row.new_absence,
       grade: row.new_grade,
       marked_at: correction.corrected_at,
       marked_by: row.corrected_by,
@@ -1634,12 +1682,13 @@ export async function publishReportCard(
   }>(
     `SELECT m.learner_id,
             SUM(m.score)::text AS sum,
-            COUNT(*)::int AS count,
+            COUNT(m.score)::int AS count,
             ROUND(AVG(m.score), 2)::text AS average,
             ARRAY_AGG(a.id ORDER BY a.id) AS assessment_ids
        FROM assessments a
        JOIN mark_entries m ON m.assessment_id = a.id AND m.tenant_id = a.tenant_id
       WHERE a.tenant_id = $1 AND a.class_id = $2 AND a.term_id = $3 AND a.status = 'published' AND a.archived_at IS NULL
+        AND m.score IS NOT NULL
       GROUP BY m.learner_id
       ORDER BY m.learner_id`,
     [input.tenantId, input.classId, input.termId],

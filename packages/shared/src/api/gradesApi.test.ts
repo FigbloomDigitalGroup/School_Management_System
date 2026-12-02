@@ -30,8 +30,8 @@ const paper = (o: Record<string, unknown> = {}) => ({
   id: "p0000001-1111-4111-8111-111111111111", tenantId: T, class_id: C1, subject_id: S1, term_id: TERM, title: "Mock 1", kind: "exam", max_score: "50.00",
   status: "draft", published_at: null, archived_at: null, marks_entered: 0, version: 1, ...stamp, ...o,
 });
-const mark = (learner: string, score: string, rowVersion = 1) => ({
-  id: `m-${learner}`, tenantId: T, assessment_id: "p0000001-1111-4111-8111-111111111111", learner_id: learner, score, grade: null,
+const mark = (learner: string, score: string | null, rowVersion = 1, absence: "missed" | "excused" | null = null) => ({
+  id: `m-${learner}`, tenantId: T, assessment_id: "p0000001-1111-4111-8111-111111111111", learner_id: learner, score, absence, grade: null,
   marked_at: "2026-05-02T08:00:00Z", marked_by: USER, row_version: rowVersion,
 });
 const page = (next: string | null = null) => ({ limit: 200, next_cursor: next });
@@ -435,18 +435,30 @@ describe("the Gradebook", () => {
     expect(posted()).toEqual([{ learner_id: L2, score: 5 }]);
   });
 
-  it("sends nothing for an absent learner, and nothing at all for no rows", async () => {
+  it("saves a blank score as missed, never as a 0, and sends nothing at all for no rows", async () => {
     boot(saveRoutes());
     await saveExamMarks([row(L1, null), row(L2, 5)], C1);
-    expect(posted()).toEqual([{ learner_id: L2, score: 5 }]);
+    expect(posted()).toEqual([{ learner_id: L1, score: null, absence: "missed" }, { learner_id: L2, score: 5 }]);
     api.calls.length = 0;
     await saveExamMarks([], C1);
     expect(api.calls).toHaveLength(0);
   });
 
-  it("refuses to change a saved mark back to absent, before writing anything", async () => {
-    boot(saveRoutes({}, [mark(L1, "40", 1)]));
-    await expect(saveExamMarks([row(L2, 5), row(L1, null)], C1)).rejects.toThrow(/cannot be changed back to absent/);
+  it("takes a saved mark back to missed with the version it was read at, and a missed learner back to a score", async () => {
+    boot(saveRoutes({}, [mark(L1, "40", 4), mark(L2, null, 2, "missed")]));
+    await saveExamMarks([row(L1, null), row(L2, 12)], C1);
+    expect(posted()).toEqual([{ learner_id: L1, score: null, absence: "missed", row_version: 4 }, { learner_id: L2, score: 12, row_version: 2 }]);
+  });
+
+  it("leaves a learner already recorded as missed or excused as they are (an excused learner stays excused)", async () => {
+    boot(saveRoutes({}, [mark(L1, null, 3, "excused"), mark(L2, null, 1, "missed")]));
+    await saveExamMarks([row(L1, null), row(L2, null)], C1);
+    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
+  it("refuses a published paper before writing a missed mark", async () => {
+    boot(saveRoutes({}, [], "published"));
+    await expect(saveExamMarks([row(L1, null)], C1)).rejects.toThrow(/published marks are final/);
     expect(posted()).toEqual([]);
   });
 
@@ -518,10 +530,27 @@ describe("the Gradebook", () => {
     expect(api.calls).toHaveLength(0);
   });
 
-  it("has no absence records on the API", async () => {
+  it("reads who missed or was excused from the paper's marks, for the learners asked about only", async () => {
+    boot({
+      [`GET ${P}/assessments`]: list("assessments", [paper({ status: "published" })]),
+      [`GET ${P}/assessments/${PAPER}/marks`]: list("marks", [mark(L1, "40"), mark(L2, null, 1, "missed"), mark(L3, null, 1, "excused")]),
+    });
+    expect(await fetchMarkAbsences(examIdOf(TERM, "Mock 1"), S1, [L1, L2], C1)).toEqual({ [L2]: "missed" });
+    expect(await fetchMarkAbsences(examIdOf(TERM, "Mock 1"), S1, [L1, L2, L3], C1)).toEqual({ [L2]: "missed", [L3]: "excused" });
+    const asked = api.callsTo(`GET ${P}/assessments`)[0]!.query;
+    expect([asked.get("classId"), asked.get("termId")]).toEqual([C1, TERM]);
+  });
+
+  it("only labels the Gradebook, so with no class or no learners it reads nothing and refuses nothing", async () => {
     boot({});
     expect(await fetchMarkAbsences(examIdOf(TERM, "Mock 1"), S1, [L1])).toEqual({});
+    expect(await fetchMarkAbsences(examIdOf(TERM, "Mock 1"), S1, [], C1)).toEqual({});
     expect(api.calls).toHaveLength(0);
+  });
+
+  it("says there is no paper when the class has none for that subject", async () => {
+    boot({ [`GET ${P}/assessments`]: list("assessments", [paper({ subject_id: S2 })]) });
+    await expect(fetchMarkAbsences(examIdOf(TERM, "Mock 1"), S1, [L1], C1)).rejects.toThrow(/no "Mock 1" paper for this class and subject yet/);
   });
 
   it("finds a teacher's subjects in a class from their own teaching assignments", async () => {

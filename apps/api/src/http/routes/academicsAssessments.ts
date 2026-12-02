@@ -70,13 +70,15 @@ const AssessmentBody = z.strictObject({
 const ExamPatch = z.strictObject({ title: z.string().min(1).max(160) });
 const MarkBody = z.strictObject({
   learner_id: z.guid(),
-  score: z.number(),
+  score: z.number().nullable().optional(),
+  absence: z.enum(["missed", "excused"]).nullable().optional(),
   grade: z.string().max(16).nullable().optional(),
   row_version: z.number().int().nonnegative().nullable().optional(),
 });
 const CorrectionBody = z.strictObject({
   learner_id: z.guid(),
-  score: z.number(),
+  score: z.number().nullable().optional(),
+  absence: z.enum(["missed", "excused"]).nullable().optional(),
   grade: z.string().max(16).nullable().optional(),
   reason: z.string().min(5).max(500),
   row_version: z.number().int().nonnegative(),
@@ -350,7 +352,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
   app.post("/v1/tenants/:tenantId/assessments/:assessmentId/marks", async (request, reply) => {
     const params = request.params as { tenantId: string; assessmentId: string };
     assertUuid(params.assessmentId, "assessmentId");
-    const parsed = parseOrThrow(MarkBody, request.body, "learner_id and score are required");
+    const parsed = parseOrThrow(MarkBody, request.body, "learner_id and score or absence are required");
     const rowVersion = expectedRowVersion(request, parsed.row_version);
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await assessmentForMarkWrite(tx, auth, ip, params.tenantId, params.assessmentId);
@@ -367,6 +369,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
             assessmentId: params.assessmentId,
             learner_id: parsed.learner_id,
             score: parsed.score,
+            absence: parsed.absence,
             grade: parsed.grade,
             rowVersion,
             ip,
@@ -399,7 +402,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
   app.post("/v1/tenants/:tenantId/assessments/:assessmentId/mark-corrections", async (request, reply) => {
     const params = request.params as { tenantId: string; assessmentId: string };
     assertUuid(params.assessmentId, "assessmentId");
-    const parsed = parseOrThrow(CorrectionBody, request.body, "learner_id, score, reason and row_version are required");
+    const parsed = parseOrThrow(CorrectionBody, request.body, "learner_id, score or absence, reason and row_version are required");
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
       return runIdempotent(tx, {
@@ -415,6 +418,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
             assessmentId: params.assessmentId,
             learner_id: parsed.learner_id,
             score: parsed.score,
+            absence: parsed.absence,
             grade: parsed.grade,
             reason: parsed.reason,
             rowVersion: parsed.row_version,
