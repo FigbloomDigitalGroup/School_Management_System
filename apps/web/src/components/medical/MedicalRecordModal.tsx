@@ -26,7 +26,7 @@ export function MedicalRecordModal({ studentId, name, onClose }: { studentId: st
 
   return (
     <Modal open onClose={onClose} eyebrow="Medical record" title={name} width={760}
-      footNote={caps.recordOpenAudited ? "Opening this record is noted in the school's audit trail." : undefined}
+      footNote={caps.recordOpenAudited ? (caps.recordOpenAuditVisibleToSchool ? "Opening this record is noted in the school's audit trail." : "Opening this record is recorded by the system. The school's own audit log does not list it.") : undefined}
       actions={<Button onClick={onClose}>Close</Button>}>
       {error ? <ErrorLine what="the record" error={error} /> : loading || !data ? (
         <div className="grid gap-2"><Skeleton className="h-12 w-full" /><Skeleton className="h-24 w-full" /></div>

@@ -146,8 +146,17 @@ export function peopleCapabilities(): PeopleCapabilities {
 
 /** The announcements composer screen (admin/announcements). */
 export interface AnnouncementsCapabilities {
-  /** Per-audience recipient headcounts and SMS cost preview (the API has no account-reach count endpoint yet). */
+  /**
+   * The headcount beside each audience, "Reaches N people" before sending and "Sent to N people" after. On the API (W2.18) it is the
+   * number of accounts that would see the announcement (`GET .../announcements/reach`), not of people. The SMS cost preview is
+   * `smsAndEmail`.
+   */
   reachCounts: boolean;
+  /**
+   * "Parents / Learners / Both" for a class or a year group. The API's audience rule does not read it: an announcement to a class
+   * reaches its parents, its learners and its teachers alike, so the API build does not offer the choice.
+   */
+  recipientsChoice: boolean;
   /** Attaching files to an announcement (waits on API file storage, A5 / FIG-1873). */
   attachments: boolean;
   /** Requiring guardian signatures on announcement attachments and showing signature status (waits on C12 / FIG-1880). */
@@ -159,11 +168,11 @@ export interface AnnouncementsCapabilities {
 }
 
 const ALL_ANNOUNCEMENTS: AnnouncementsCapabilities = {
-  reachCounts: true, attachments: true, signatures: true, aiHelper: true, smsAndEmail: true,
+  reachCounts: true, recipientsChoice: true, attachments: true, signatures: true, aiHelper: true, smsAndEmail: true,
 };
 
 const API_ANNOUNCEMENTS: AnnouncementsCapabilities = {
-  reachCounts: false, attachments: false, signatures: false, aiHelper: false, smsAndEmail: false,
+  reachCounts: true, recipientsChoice: false, attachments: false, signatures: false, aiHelper: false, smsAndEmail: false,
 };
 
 export function announcementsCapabilities(): AnnouncementsCapabilities {
@@ -548,7 +557,7 @@ export interface ParentCapabilities {
   activityEvents: boolean;
   /** Ask the nurse to give a medicine, and withdraw a request (parents have no such write on the API). */
   medicationRequests: boolean;
-  /** Notices from the sick bay (never written by the API: finding 15). */
+  /** Notices from the sick bay: what the school told the family about a visit (written by the API since W2.4; the Health page, the badge). */
   sickBayNotices: boolean;
   /** API only: the health details on file and the medicines waiting for a guardian's consent. */
   medicationConsent: boolean;
@@ -648,20 +657,30 @@ export interface MedicalCapabilities {
    * on the API lists yet: they are read by school administrators only (`resource.medication.read`), not the Medical area.
    */
   medicationCompliance: boolean;
-  /** Whether sick-bay notices are emitted to guardians (the API persists the policy but reports guardian_notices_available: false). */
+  /**
+   * Whether sick-bay notices are emitted to guardians: on the API (W2.4) a visit's outcome that is set or changes tells the learner's
+   * guardians who have an account (in the app, and a push), under the school's setting. A guardian with no account is not told.
+   */
   guardianNoticesEmitted: boolean;
-  /** Whether opening a learner's medical record is written to the audit trail (the API's profile and dose-record reads write no audit event). */
+  /** Whether opening a learner's medical record is written to the audit trail (on the API the server records the profile and dose-record reads). */
   recordOpenAudited: boolean;
+  /**
+   * Whether the school's own audit log lists those reads. Supabase: yes. API: no, the server records them but hides `viewed` events from
+   * the school's log by design, so the record window must not promise the school can see them (apps/api/docs/SICK-BAY-NOTICES.md).
+   */
+  recordOpenAuditVisibleToSchool: boolean;
 }
 
 const MEDICAL_ON_SUPABASE: MedicalCapabilities = {
   visitHistory: true, closedVisitNeedsReason: false, timeInNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
   medicationRound: true, medicationRequests: true, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
+  recordOpenAuditVisibleToSchool: true,
 };
 
 const MEDICAL_ON_API: MedicalCapabilities = {
   visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-  medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: false, recordOpenAudited: false,
+  medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: true, recordOpenAudited: true,
+  recordOpenAuditVisibleToSchool: false,
 };
 
 export function medicalCapabilities(): MedicalCapabilities {

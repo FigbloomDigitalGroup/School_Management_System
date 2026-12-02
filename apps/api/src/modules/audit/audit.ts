@@ -182,6 +182,13 @@ export type SecurityEventType =
   // drug, the dose or a name. The register marked from a visit: the visit, the mark, the registers written and the day.
   | "health.sick_bay.medication_given"
   | "health.sick_bay.attendance_marked"
+  // Guardian notices from the sick bay (docs/SICK-BAY-NOTICES.md, W2.4). `notices_emitted`: the visit, the outcome and HOW MANY guardians
+  // were told, written only when at least one was; never a name and never the text. The two `viewed` events are written by the server when
+  // a learner's health profile or dose record is read (so a client cannot skip them): the learner id, and for the dose record the number
+  // of records. Like every `*.viewed` event they are hidden from the school's own audit log (migration 106 hides `[._]viewed`).
+  | "health.sick_bay.notices_emitted"
+  | "health.learner_profile.viewed"
+  | "health.medication_record.viewed"
   | "communications.chat.started"
   // Behaviour log (docs/BEHAVIOUR.md). Detail: ids, counts and the kind or mode, never a note or a name.
   | "academics.behaviour.settings_updated"

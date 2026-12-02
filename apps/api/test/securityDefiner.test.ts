@@ -102,6 +102,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "worker_cleanup_abandoned_uploads(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded cleanup of abandoned pending uploads and expired artifacts" },
   "worker_expire_export_jobs(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded expiry of completed export jobs past retention" },
   "medication_learner_guardian_users(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "resolves active linked guardian user_ids for a learner in app_current_tenant_id()" },
+  // Migration 138: guardian notices from the sick bay (docs/SICK-BAY-NOTICES.md, W2.4).
+  "medical_notices_emit(uuid,text,text,text)": { secdef: true, grantees: ["figbloom_app"], why: "the INSERT policy on medical_notices (066) refuses a super administrator and a delegated organisation administrator, who may hold resource.medical.write, and a refused statement aborts the outcome change: writes the notices of ONE visit outcome as the owner. Only a visit of the school in the request, with the outcome named, changed in this very transaction (updated_at = now()), when the school's setting covers it (medical_outcome_notifies); the recipients are not an argument: the learner's guardian accounts that are live by the rule of family_my_children(); ON CONFLICT DO NOTHING on (visit, guardian, outcome); answers only the opaque ids newly told; refuses (42501) without a school and a person" },
   "medication_authorizations_guard()": { secdef: false, grantees: [], why: "trigger; enforces explicit guardian consent before medication authorization approval" },
   "medication_mar_guard()": { secdef: false, grantees: [], why: "trigger (095); MAR slot, date range, schedule/learner consistency, approved+consented authorization for given doses" },
   "medication_authorizations_stop_schedules()": { secdef: false, grantees: [], why: "trigger (095); stops schedules when consent is revoked or approval is lost" },
@@ -439,6 +441,11 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
     grantees: ["figbloom_app"],
     why: "audience membership for inbox visibility; reads school_memberships as owner with fixed search_path; class/form_level deferred until account linking",
   },
+  "communications_announcement_reach()": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "announcement reach (140): communications_audience_reaches counted for the whole school; guardian_accounts and learner_accounts are owner-only, read the way family_my_children() and student_my_learner() read them; no argument, school and person from the transaction (42501 without them); answers counts and class ids only",
+  },
   "communications_announcements_guard()": {
     secdef: false,
     grantees: [],
@@ -638,9 +645,11 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "jobs_operator_cancel(uuid,uuid,text,inet)",
   "finance_mpesa_quarantine_has_receipt(text,text)",
   "communications_audience_reaches(uuid,jsonb,uuid)",
+  "communications_announcement_reach()",
   "device_tokens_register(uuid,text,text)",
   "device_tokens_revoke(uuid,text)",
   "medication_learner_guardian_users(uuid)",
+  "medical_notices_emit(uuid,text,text,text)",
   "curriculum_catalogue_import_entry(uuid,uuid,text,text,text,text,text,text,text,text,text,text,text,text,date,text)",
   "curriculum_catalogue_transition(uuid,text,text)",
   "curriculum_catalogue_supersede(uuid,text,text,text,text)",
