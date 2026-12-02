@@ -106,6 +106,16 @@ export async function registerMedicationRoutes(app: FastifyInstance, pool: AppPo
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.medication.read", { ip, deferAudit: true });
       const profile = await getLearnerHealthProfile(tx, params.tenantId, params.learnerId);
+      // W2.4 (docs/SICK-BAY-NOTICES.md): the server records that a learner's health profile was read, so a client cannot skip it. Only
+      // an answered read gets here (a refused caller never does). The learner id only; hidden from the school's own log like every
+      // `viewed` event, so the web must not promise the school's audit trail shows it.
+      await recordSecurityEvent(tx, {
+        eventType: "health.learner_profile.viewed",
+        actorUserId: auth.user.id,
+        tenantId: params.tenantId,
+        ip,
+        detail: { learnerId: params.learnerId },
+      });
       return { profile };
     });
   });
@@ -245,7 +255,17 @@ export async function registerMedicationRoutes(app: FastifyInstance, pool: AppPo
     assertUuid(params.learnerId, "learnerId");
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.medication.read", { ip, deferAudit: true });
-      return listLearnerMar(tx, params.tenantId, params.learnerId);
+      const out = await listLearnerMar(tx, params.tenantId, params.learnerId);
+      // W2.4 (docs/SICK-BAY-NOTICES.md): the server records that a learner's dose record was read (the learner and how many records came
+      // back; never a medicine or a name). Only an answered read gets here. Hidden from the school's own log like every `viewed` event.
+      await recordSecurityEvent(tx, {
+        eventType: "health.medication_record.viewed",
+        actorUserId: auth.user.id,
+        tenantId: params.tenantId,
+        ip,
+        detail: { learnerId: params.learnerId, count: out.records.length },
+      });
+      return out;
     });
   });
 

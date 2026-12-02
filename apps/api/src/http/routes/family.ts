@@ -17,12 +17,14 @@ import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/id
 import { familyBehaviour } from "../../modules/behaviour/behaviour.js";
 import { childAiHelper, childFees } from "../../modules/family/fees.js";
 import { childActivities, childHealth, childItems } from "../../modules/family/life.js";
+import { countUnreadNotices, listChildNotices, markChildNoticesRead } from "../../modules/family/healthNotices.js";
+import { assertKnownQuery } from "../../modules/health/listQuery.js";
 import { myChatContacts, studentChatContacts } from "../../modules/family/contacts.js";
 import { assertMyOwnLearner } from "../../modules/student/self.js";
 import type { AuthzContext } from "../../modules/rbac/authorize.js";
 import { validationError } from "../errors.js";
 import type { RequestAuth } from "../middleware/authContext.js";
-import { assertUuid, inTenant, optionalUuid } from "../routeKit.js";
+import { assertUuid, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
 import { isRealCalendarDate } from "../schemas.js";
 import { parseOrThrow } from "../validation.js";
 
@@ -215,6 +217,61 @@ export async function registerFamilyRoutes(app: FastifyInstance, pool: AppPool):
       { studentAllowed: false },
     ),
   );
+
+  // Sick bay notices (docs/SICK-BAY-NOTICES.md, W2.4): what the school told this guardian about a visit of their child. Parents only,
+  // like the health read (no student page shows health), so a student gets the audited 403. Gated like every per-child read: the
+  // family permission, then assertMyChild (404 for another family's child, a revoked link and every other cause).
+  app.get(`${C}/health/notices`, async (request) => {
+    const q = (request.query ?? {}) as Record<string, unknown>;
+    return inChild(
+      app,
+      pool,
+      request,
+      async ({ tx, auth, tenantId, learnerId }) => {
+        // Read after the gate, so a refused caller never learns a 400. Strict: a misspelt filter must not silently mean "everything".
+        assertKnownQuery(q, ["unread"]);
+        if (q.unread !== undefined && q.unread !== "true" && q.unread !== "false") throw validationError("unread must be true or false");
+        return listChildNotices(tx, { tenantId, userId: auth.user.id, learnerId, unreadOnly: q.unread === "true", page: pageFrom(request) });
+      },
+      { studentAllowed: false },
+    );
+  });
+
+  // How many notices the caller has not read, across their CURRENT children (a revoked link stops counting): the badge.
+  app.get(`${P}/health/notices/unread-count`, async (request) => {
+    const params = request.params as { tenantId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, FAMILY_READ, { ip, deferAudit: true });
+      return { unread: await countUnreadNotices(tx, { tenantId: params.tenantId, userId: auth.user.id }) };
+    });
+  });
+
+  // Marks the caller's own unread notices about one child read. Idempotent by nature (a second call marks none); an Idempotency-Key is
+  // accepted like on the homework PUT, and a replay marks nothing again and answers `{ marked: 0 }`.
+  app.post(`${C}/health/notices/read`, async (request, reply) => {
+    const params = request.params as { tenantId: string; learnerId: string };
+    const out = await inChild(
+      app,
+      pool,
+      request,
+      async ({ tx, auth, tenantId, learnerId }) =>
+        runIdempotent(tx, {
+          key: parseIdempotencyKey(request.headers["idempotency-key"]),
+          config: app.appConfig,
+          routeTemplate: "POST /v1/tenants/:tenantId/me/children/:learnerId/health/notices/read",
+          fingerprintInput: { params },
+          status: 200,
+          execute: async () => {
+            const marked = await markChildNoticesRead(tx, { tenantId, userId: auth.user.id, learnerId });
+            return { value: { marked }, resourceType: "family_health_notices_read", resourceId: learnerId };
+          },
+          replay: async () => ({ marked: 0 }),
+        }),
+      { studentAllowed: false },
+    );
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
+  });
 
   // The guardian's opt-in for the child's study helper (parent/study-helper). A learner does not read it: whether the student
   // helper must check that opt-in is an open owner question (student-5 in docs/STUDENT-ACCOUNTS.md), so a student gets the audited 403.
