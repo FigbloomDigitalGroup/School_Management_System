@@ -136,17 +136,19 @@ export interface TermSetupData {
   term: Term | null;
   classes: SetupClassRow[];
   subjectsCount: number;
-  feeItemsCount: number;
+  /** Null (API only) when the person may not read fee items: the checklist says it cannot check, and never shows a 0. */
+  feeItemsCount: number | null;
   teacherOptions: Pick<Profile, "id" | "full_name">[];
   activeStudents: number;
 }
 
 /**
- * The setup checklist's figures. A part that cannot be read counts as nothing (no error is raised), as the screen
- * always did.
+ * The setup checklist's figures. On Supabase a part that cannot be read counts as nothing (no error is raised), as the screen
+ * always did. On the API the fee items are counted from the term's own list (`apiCountFeeItems`); where the person may not read
+ * them the count is null, which the screen words as "cannot be checked here", never as 0.
  */
 export async function fetchTermSetup(tenantId: string): Promise<TermSetupData> {
-  if (onApi()) return { ...(await apiFetchTermSetup(tenantId)), feeItemsCount: 0 };
+  if (onApi()) return apiFetchTermSetup(tenantId);
   const sb = supabase();
   const { data: term } = await sb.from("terms").select("*").eq("tenant_id", tenantId).eq("is_current", true).maybeSingle<Term>();
   const termId = term?.id ?? null;

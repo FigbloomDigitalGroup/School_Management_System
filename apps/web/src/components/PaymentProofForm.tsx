@@ -20,9 +20,10 @@ const FAMILY_FLAG: Partial<Record<PaymentSmsFlag, string>> = {
  * the slip, the confirmation SMS pasted as text, or both. What we read from
  * a pasted message is shown before it is sent, so a family can see we got
  * the code and amount right; the bursar still checks it against the school's
- * statement.
+ * statement. `files` false (the API build: no file storage yet) leaves out the
+ * file picker, and the form is the pasted message only.
  */
-export function PaymentProofForm({ tenantId, invoiceId, uploadedBy, balanceCents, country, school, disabled, onSent }: {
+export function PaymentProofForm({ tenantId, invoiceId, uploadedBy, balanceCents, country, school, disabled, files, onSent }: {
   tenantId: string;
   invoiceId: string | null;
   uploadedBy: string;
@@ -30,6 +31,8 @@ export function PaymentProofForm({ tenantId, invoiceId, uploadedBy, balanceCents
   country: string;
   school: { paybill: string | null; till: string | null };
   disabled?: boolean;
+  /** Offer a photo or PDF of the slip (`paymentProofFiles`). */
+  files: boolean;
   onSent: () => void;
 }) {
   const toast = useToast();
@@ -43,7 +46,7 @@ export function PaymentProofForm({ tenantId, invoiceId, uploadedBy, balanceCents
   const flags = parsed ? paymentSmsFlags(parsed, { balanceCents, ...school }) : [];
   // A pasted message is only worth sending with its code: the code is what the bursar looks up.
   const smsUsable = !!parsed?.code;
-  const ready = !!invoiceId && !disabled && !sending && (file !== null || smsUsable) && (!sms.trim() || smsUsable);
+  const ready = !!invoiceId && !disabled && !sending && ((files && file !== null) || smsUsable) && (!sms.trim() || smsUsable);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -53,7 +56,7 @@ export function PaymentProofForm({ tenantId, invoiceId, uploadedBy, balanceCents
       await uploadPaymentProof({
         tenantId, invoiceId, uploadedBy,
         note: note.trim() || undefined,
-        file: file ?? undefined,
+        file: files ? (file ?? undefined) : undefined,
         sms: parsed && smsUsable ? { text: sms, parsed } : undefined,
       });
       toast("Payment proof sent. The bursar will review it.");
@@ -81,7 +84,10 @@ export function PaymentProofForm({ tenantId, invoiceId, uploadedBy, balanceCents
           placeholder="e.g. SJQ4ABC12D Confirmed. Ksh15,000.00 sent to … for account … on 26/10/26 at 10:15 AM …"
           className="w-full resize-y rounded-md border border-[#D3DAD5] px-3 py-2 font-mono text-[12px] outline-none"
         />
-        <span className="mt-1 block text-[11.5px] text-ink-faint">The M-Pesa, Airtel Money or bank SMS, copied whole. No screenshot needed.</span>
+        <span className="mt-1 block text-[11.5px] text-ink-faint">
+          The M-Pesa, Airtel Money or bank SMS, copied whole. No screenshot needed.
+          {!files && " A photo or PDF of a slip can't be sent yet: if you only have the slip, show it at the school office."}
+        </span>
       </label>
 
       {parsed && (
@@ -102,23 +108,25 @@ export function PaymentProofForm({ tenantId, invoiceId, uploadedBy, balanceCents
             </>
           ) : (
             <p className="text-[12px] text-warn-ink">
-              We couldn't find a transaction code in that message. Paste the whole confirmation SMS, starting with the code (e.g. SJQ4ABC12D Confirmed…), or upload a photo instead.
+              We couldn't find a transaction code in that message. Paste the whole confirmation SMS, starting with the code (e.g. SJQ4ABC12D Confirmed…){files ? ", or upload a photo instead" : ""}.
             </p>
           )}
         </div>
       )}
 
       <div className="flex flex-wrap items-end gap-3">
-        <label className="block">
-          <span className="mb-1.5 block text-[12px] font-semibold">Or a file (optional)</span>
-          <input
-            key={fileKey}
-            type="file"
-            accept="image/*,.pdf"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block text-[12.5px]"
-          />
-        </label>
+        {files && (
+          <label className="block">
+            <span className="mb-1.5 block text-[12px] font-semibold">Or a file (optional)</span>
+            <input
+              key={fileKey}
+              type="file"
+              accept="image/*,.pdf"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="block text-[12.5px]"
+            />
+          </label>
+        )}
         <label className="block min-w-[200px] flex-1">
           <span className="mb-1.5 block text-[12px] font-semibold">Note (optional)</span>
           <input

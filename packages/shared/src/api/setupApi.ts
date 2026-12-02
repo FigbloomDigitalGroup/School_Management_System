@@ -261,8 +261,30 @@ export interface ApiTermSetup {
   term: Term | null;
   classes: Pick<ClassGroup, "id" | "name" | "level" | "form_level" | "class_teacher_id">[];
   subjectsCount: number;
+  /** The term's active fee items, or null when the person may not read them (the setup screen says so: it is never shown as 0). */
+  feeItemsCount: number | null;
   teacherOptions: TeacherOption[];
   activeStudents: number;
+}
+
+/**
+ * How many fee items the term has: `GET .../finance/fee-items?termId=&active=true`, every page. An archived item is not part of the
+ * structure, so it is not counted. The read needs `resource.finance.read` (school administrators and the Fees area): a person without
+ * it gets null, not 0, because 0 would say "no fee structure" about something they were not allowed to look at. Any other failure is
+ * raised. No term: nothing to count (0), nothing asked.
+ */
+export async function apiCountFeeItems(tenantId: string, termId: string | null): Promise<number | null> {
+  if (!termId) return 0;
+  try {
+    const items = await listAllPages(async (cursor) => {
+      const r = await apiClient().get("/v1/tenants/{tenantId}/finance/fee-items", { path: { tenantId }, query: { termId, active: true, limit: API_PAGE_LIMIT, cursor }, tenantId });
+      return { items: r.fee_items, page: r.page };
+    });
+    return items.length;
+  } catch (err) {
+    if (isApiError(err) && err.code === "forbidden") return null;
+    throw err;
+  }
 }
 
 export async function apiFetchTermSetup(tenantId: string): Promise<ApiTermSetup> {
@@ -276,10 +298,12 @@ export async function apiFetchTermSetup(tenantId: string): Promise<ApiTermSetup>
   const ids = new Set(yearClasses.map((c) => c.id));
   let activeStudents = 0;
   for (const [id, n] of counts) if (ids.has(id)) activeStudents += n;
+  const feeItemsCount = await apiCountFeeItems(tenantId, current?.id ?? null);
   return {
     term: current ? termFromApi(current, years.find((y) => y.id === current.academic_year_id), tenantId) : null,
     classes: yearClasses.map((c) => classGroupFromApi(c, tenantId)).sort(byYear),
     subjectsCount: subjects.length,
+    feeItemsCount,
     teacherOptions: teachers,
     activeStudents,
   };

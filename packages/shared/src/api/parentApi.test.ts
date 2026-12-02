@@ -11,6 +11,8 @@ import { fetchChildMedical } from "../medical";
 import { payWithMpesa } from "../mpesaPay";
 import { fetchParentUnreadCount, loadParentData, markMessageRead } from "../parentData";
 import { fetchChildLogins, fetchOpenPasswordResetRequests } from "../passwordReset";
+import { PAYMENT_PROOF_FILE_NOT_ON_API, sendPaymentProof } from "../paymentProofs";
+import { parsePaymentSms } from "../paymentSms";
 import { fetchSignableAttachmentIds } from "../signatures";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
@@ -554,16 +556,94 @@ describe("paying by M-Pesa from a parent's account", () => {
   });
 });
 
+describe("sending a payment proof from a parent's account (the pasted message only)", () => {
+  const SMS = "SJQ4ABC12D Confirmed. Ksh15,000.00 sent to ST MARYS SCHOOL for account ADM-1001 on 26/10/26 at 10:15 AM New M-PESA balance is Ksh1,000.00.";
+  const ROUTE = `POST ${P}/finance/proofs`;
+  const created = { status: 201, body: { proof: { id: "pr-new", status: "pending" } } };
+  const send = (over: Partial<Parameters<typeof sendPaymentProof>[0]> = {}) =>
+    sendPaymentProof({ tenantId: T, invoiceId: INV1, uploadedBy: "profile-1", sms: { text: SMS, parsed: parsePaymentSms(SMS) }, ...over });
+  const said = async (p: Promise<unknown>) => (await p.then(() => null, (e: unknown) => e) as Error | null);
+
+  it("posts the message and what was read from it, with no file and no name for the sender", async () => {
+    boot({ [ROUTE]: created });
+    await send({ note: "  Paid at the bank  " });
+    const [call] = api.callsTo(ROUTE);
+    expect(call!.body).toEqual({
+      invoice_id: INV1, note: "Paid at the bank", sms_text: SMS, txn_source: "mpesa", txn_code: "SJQ4ABC12D", txn_amount_minor: 1_500_000,
+      txn_at: "2026-10-26T10:15:00+03:00", txn_payee: "ST MARYS SCHOOL", txn_account: "ADM-1001",
+    });
+    // No file (the API keeps none), and who sent it is the server's to say, not ours.
+    expect(call!.body).not.toHaveProperty("file");
+    expect(JSON.stringify(call!.body)).not.toMatch(/uploaded_by|profile-1/);
+    expect(call!.headers).toMatchObject({ authorization: "Bearer tok", "x-tenant-id": T });
+  });
+
+  it("leaves out the note when it is blank, and what the message did not say", async () => {
+    boot({ [ROUTE]: created });
+    const text = "Ref: FT24300ABC12 received for school fees, thank you.";
+    await send({ note: "   ", sms: { text, parsed: parsePaymentSms(text) } });
+    expect(api.callsTo(ROUTE)[0]!.body).toEqual({ invoice_id: INV1, sms_text: text, txn_source: "unknown", txn_code: "FT24300ABC12" });
+  });
+
+  it("uses a fresh idempotency key for each send, of a shape the API accepts", async () => {
+    boot({ [ROUTE]: created });
+    await send();
+    await send();
+    const keys = api.callsTo(ROUTE).map((c) => c.headers["idempotency-key"]);
+    expect(keys).toHaveLength(2);
+    for (const k of keys) expect(k).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
+
+  it("says the server's own words when it refuses, as an Error the form can show", async () => {
+    const words: [number, string, string][] = [
+      [403, "forbidden", "This account is not linked to the learner as a guardian."],
+      [409, "conflict", "A proof with this transaction code is already waiting for review"],
+      [409, "conflict", "That transaction is already recorded as a payment"],
+      [409, "conflict", "The invoice is voided"],
+      [400, "validation_error", "The transaction code does not appear in the message"],
+    ];
+    for (const [status, code, message] of words) {
+      boot({ [ROUTE]: { status, body: { error: { code, message } } } });
+      const err = await said(send());
+      expect(err, message).toBeInstanceOf(Error);
+      expect(err!.message).toBe(message);
+    }
+  });
+
+  it("says it in our words when the server could not be reached or the session ended", async () => {
+    boot({ [ROUTE]: { networkError: true } });
+    expect((await said(send()))!.message).toBe("Can't reach the server. Check your connection and try again.");
+    boot({ [ROUTE]: { status: 401, body: { error: { code: "unauthorized", message: "x" } } } });
+    expect((await said(send()))!.message).toBe("Your session has ended. Sign in again.");
+  });
+
+  it("sends nothing for what can be told at once: no code, a message too short or too long, a note too long, a file", async () => {
+    boot({ [ROUTE]: created });
+    const noCode = "Thank you for your payment of Ksh 1,000";
+    expect((await said(send({ sms: { text: noCode, parsed: parsePaymentSms(noCode) } })))!.message).toBe("There is no transaction code in that message.");
+    expect((await said(send({ sms: { text: "ABC1234567", parsed: { ...parsePaymentSms(SMS), code: "AB1" } } })))!.message).toMatch(/not one the school can accept/);
+    expect((await said(send({ sms: { text: "SJQ4ABC12", parsed: parsePaymentSms("SJQ4ABC12D Confirmed.") } })))!.message).toMatch(/too short/);
+    const long = `${SMS} ${"x".repeat(2000)}`;
+    expect((await said(send({ sms: { text: long, parsed: parsePaymentSms(SMS) } })))!.message).toMatch(/too long/);
+    expect((await said(send({ note: "n".repeat(501) })))!.message).toMatch(/note is too long/);
+    expect((await said(send({ file: { uri: "x", name: "slip.png", type: "image/png", size: 10 } as never })))!.message).toBe(PAYMENT_PROOF_FILE_NOT_ON_API);
+    expect((await said(send({ sms: undefined })))!.message).toBe("Add a photo or paste the confirmation message.");
+    expect(api.callsTo(ROUTE)).toHaveLength(0);
+  });
+});
+
 describe("what a parent can do on each backend", () => {
   it("hides on the API what its family reads do not carry", () => {
     initBackend({ kind: "supabase" });
     const sb = parentCapabilities();
-    expect(sb).toMatchObject({ homeworkDone: true, paymentProofSubmit: true, signatures: true, calls: true, childLogins: true, familyReportCards: false, medicationConsent: false });
+    expect(sb).toMatchObject({ homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: true, schoolPaymentDetails: true, signatures: true, calls: true, childLogins: true, familyReportCards: false, medicationConsent: false });
     initBackend({ kind: "api", apiUrl: BASE });
     const on = parentCapabilities();
-    expect(on).toMatchObject({ inbox: true, homeworkDone: true, paymentProofSubmit: false, signatures: false, calls: false, childProfile: false, childLogins: false, examPapers: false, reportCardPdf: false, familyReportCards: true, medicationConsent: true });
+    // A pasted proof can be sent on the API; a file with it cannot (no storage), and the school's payment details are not readable by a family yet (W2.20 API half).
+    expect(on).toMatchObject({ inbox: true, homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: false, schoolPaymentDetails: false, signatures: false, calls: false, childProfile: false, childLogins: false, examPapers: false, reportCardPdf: false, familyReportCards: true, medicationConsent: true });
     // Every flag the API turns on is supported on the API build.
-    expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["busUpdates", "familyReportCards", "homeworkDone", "inbox", "medicationConsent", "progressOverTime"]);
+    expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["busUpdates", "familyReportCards", "homeworkDone", "inbox", "medicationConsent", "paymentProofSubmit", "progressOverTime"]);
   });
 
   it("refuses Supabase-only learner login and password-reset queries on the API build", async () => {

@@ -1,6 +1,7 @@
 import {
   deleteFiles, examPaperFilePath, insertPaymentProofRecord, insertStudentDocument, listPaymentProofs as sharedListPaymentProofs,
-  listStudentDocuments as sharedListStudentDocuments, paperImportPath, privateDocumentUrl, publicFileUrl, storeFile, upsertAssignmentSubmission,
+  listStudentDocuments as sharedListStudentDocuments, onApi, PAYMENT_PROOF_FILE_NOT_ON_API, paperImportPath, privateDocumentUrl, publicFileUrl,
+  sendPaymentProof, storeFile, upsertAssignmentSubmission,
   type ParsedPaymentSms, type PaymentProof, type StudentDocumentRecord,
 } from "@figbloom/shared";
 
@@ -92,13 +93,18 @@ export type { PaymentProof };
 /**
  * Proof against one invoice — guardians and learners send their own, staff
  * can too. A bank-slip/receipt photo, the confirmation SMS pasted as text
- * (parsed by parsePaymentSms), or both.
+ * (parsed by parsePaymentSms), or both. On the API build it is the pasted message only (the API has no file
+ * storage): a file is refused, never dropped, and the form (`paymentProofFiles` off) does not offer one.
  */
 export async function uploadPaymentProof(input: {
   tenantId: string; invoiceId: string; uploadedBy: string; note?: string; file?: File;
   sms?: { text: string; parsed: ParsedPaymentSms };
 }): Promise<void> {
   if (!input.file && !input.sms) throw new Error("Add a file or paste the confirmation message.");
+  if (onApi()) {
+    if (input.file) throw new Error(PAYMENT_PROOF_FILE_NOT_ON_API);
+    return sendPaymentProof({ tenantId: input.tenantId, invoiceId: input.invoiceId, uploadedBy: input.uploadedBy, note: input.note, sms: input.sms });
+  }
   let path: string | null = null;
   if (input.file) {
     path = `${input.tenantId}/invoices/${input.invoiceId}/${Date.now()}-${input.file.name}`;

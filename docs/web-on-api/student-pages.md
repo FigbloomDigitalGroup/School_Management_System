@@ -57,7 +57,9 @@ The code is `packages/shared/src/api/schoolLookupApi.ts` (`apiLookupSchool`, `ap
   what it is made of (the invoice's lines stand in for the term's fee structure, which a learner cannot read), charges, receipts and the proofs of
   payment already sent with their status and reason. **Pay with M-Pesa** asks `POST /finance/mpesa/prompts` for the learner's own invoice (allowed
   for the learner only, by decision 4) and reads the payment back from their own fees (`me/children/{l}/fees`) until the provider says it settled; where
-  M-Pesa is not set up for the school the dialog says so and shows nothing was charged.
+  M-Pesa is not set up for the school the dialog says so and shows nothing was charged. A learner can also paste the confirmation SMS of a payment made another
+  way and send it as a **payment proof** for their own invoice (W2.20: the same call and wording as a parent's, see "Payment proofs, pasted only" in
+  `parent-pages.md`; no file, since `paymentProofFiles` is off on the API build).
 - **Exams & tests:** the online papers **published** for the learner's own class (`GET /me/learner/online-exams`; another class's paper is never listed).
   **Start** makes the learner's own attempt, the questions load without the answer key, the answers save as the learner goes (Save and leave, Carry on),
   and **Hand in** submits them; the server marks them against the key and tells the learner no score. One attempt per paper.
@@ -86,7 +88,7 @@ read and every page says "No learner record". A learner with no class opens ever
 | Report card PDF | the read gives the learner's own summary, not the subject rows; the PDF is made per class |
 | Notice attachments | files wait on A5 (the learner's Notices page shows no unread marks on either build; the inbox's `read_at` would allow them) |
 | Fixtures, trips and awards under Sports & activities | the family read has clubs and teams only (finding `parent-5`) |
-| Send a proof of payment (Fees) | the proof's file needs object storage (A5); the proofs already on the invoice are listed, and the page says why it cannot send one |
+| A photo or PDF with a proof of payment (Fees, `paymentProofFiles`) | the proof's file needs object storage (A5, F2); the pasted message is sent (`paymentProofSubmit` is on since W2.20), and the form says a slip cannot be sent yet |
 | "How to pay" (paybill, till, bank) and invoice and receipt signatures (Fees) | a learner cannot read the school profile (finding `student-web-2`); signatures wait on C12 (FIG-1880) |
 | An exam's window, time limit, deadline, "missed", resits and extra time; read-only PDF and typed papers; a paper's kind | the API's online exam has none of them (finding `student-web-7`); a paper is open once published and has one attempt |
 | "Your score", released results and a review of a marked paper (Exams & tests) | the API marks the attempt and gives the learner no score; the page says "Your teacher has your answers" instead |
