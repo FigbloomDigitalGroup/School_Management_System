@@ -45,19 +45,28 @@ All of them need `resource.academics.write`. The error sentences come from the A
 |---|---|
 | `kicdCatalogue` ("Add from KICD") | a subject on the API has no link to a KICD learning area (needs the subject-to-learning-area link and owner decision D6). It was part of `subjectDetails` and is now its own flag, false here. `createSubject` refuses a call that carries a learning area (NotOnApiError) instead of dropping the link. |
 | `promoteClass` | no bulk move or promote endpoint (end memberships, place learners in the next year's class) |
-| `paymentMethods` (the "Payment methods" step and form) | no payment-method fields (paybill, till, bank) on the school profile yet: the W2.20 API half. `saveSchoolPaymentMethods` still throws `NotOnApiError` on the API. Turn on with `Parent.schoolPaymentDetails` when that lands |
 | `schoolCrest` | needs file storage |
 | `aiSettings` | the API has no explicit Bloom on/off setting |
 
 ## The fee structure step (`feeSetup`, on since W2.20, web half)
 
 `feeSetup` is on for the API build and now means only the "Fee structure" step (and the note about what parents see once learners are billed). The "Payment methods"
-step and form moved to their own flag, `paymentMethods`, which stays off on the API. `fetchTermSetup` no longer says 0: `apiCountFeeItems` reads
+step and form moved to their own flag, `paymentMethods`, which is on too (see "The payment methods step" below). `fetchTermSetup` no longer says 0: `apiCountFeeItems` reads
 `GET /v1/tenants/{tenantId}/finance/fee-items?termId=<current term>&active=true` (every page, 200 to a page) and counts the active items (an archived item is not
 part of the structure). The read needs `resource.finance.read` (school administrators and the Fees area). Where the person may not read it (403) the count is
 **null**, not 0: the step shows "Your account can't read fee items, so this can't be checked here. Someone with access to Fees can see them." and is not ticked;
 any other failure (a 5xx, no network) is raised like the other lists. No current term: 0, with no call. `TermSetupData.feeItemsCount` is `number | null` (always a
 number on Supabase).
+
+## The payment methods step (`paymentMethods`, on since W2.20)
+
+The "Payment methods" form (paybill, till, bank details, a note) saves with `apiSaveSchoolPaymentMethods`: one `PATCH /v1/tenants/{tenantId}/school-profile` carrying all four
+fields (`payment_paybill`, `payment_till`, `payment_bank_details`, `payment_notes`), so the form always saves exactly what it shows, and a blank is sent as `null`, which clears
+the value. The paybill and the till must be 5 to 7 digits, and each text at most 500 characters; the web says so in words before sending (the API checks the same, and
+also refuses control characters). Only a full school administrator may save it (anyone else gets the API's 403 sentence), the API asks for the password again (the client
+prompts and retries once, as for the school's name), and the change is audited by field name, never by value. The page's own copy of the school (`tenant.payment_*`) is
+filled on sign-in from `GET /v1/tenants/{tenantId}` for every member, which is also what shows "How to pay" to parents and learners. The page's copy is not refreshed
+after a save: another screen of the same tab shows the new details after a reload, as on the Supabase build.
 
 ## How the model is mapped
 

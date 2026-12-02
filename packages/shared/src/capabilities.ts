@@ -55,7 +55,7 @@ export interface SetupCapabilities {
   changeSubjectTeacher: boolean;
   /** The fee structure step of the setup checklist (counts the term's fee items; on the API, reading them needs the Fees area, and a refused read is said, not shown as 0). */
   feeSetup: boolean;
-  /** The "Payment methods" step and form (paybill, till, bank details). Not on the API: the school profile has no such fields yet (W2.20 API half). */
+  /** The "Payment methods" step and form (paybill, till, bank details, a note). On the API only a school administrator may save it, and it asks for the password again (W2.20). */
   paymentMethods: boolean;
   /** Upload the school's crest. */
   schoolCrest: boolean;
@@ -72,7 +72,7 @@ const SETUP_ON_SUPABASE: SetupCapabilities = {
 const SETUP_ON_API: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: false, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: false, changeSubjectTeacher: true,
-  feeSetup: true, paymentMethods: false, schoolCrest: false, aiSettings: false,
+  feeSetup: true, paymentMethods: true, schoolCrest: false, aiSettings: false,
 };
 
 export function setupCapabilities(): SetupCapabilities {
@@ -569,7 +569,7 @@ export interface ParentCapabilities {
   paymentProofSubmit: boolean;
   /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
   paymentProofFiles: boolean;
-  /** The school's own paybill, till and bank details under "How to pay" (a parent cannot read the school profile). */
+  /** The school's own paybill, till and bank details under "How to pay" (W2.20: read from the school record, GET /v1/tenants/{tenantId}, which every member of the school may read). */
   schoolPaymentDetails: boolean;
   /** Reset a child's learner login password from the parent's account page (learners have no sign-in accounts on the API yet: A4). */
   childLogins: boolean;
@@ -585,7 +585,7 @@ const PARENT_ON_SUPABASE: ParentCapabilities = {
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
   progressOverTime: true, examPapers: false, examAbsences: false, reportCardPdf: false, familyReportCards: true, activityEvents: false,
-  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, schoolPaymentDetails: false,
+  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, schoolPaymentDetails: true,
   childLogins: false,
 };
 

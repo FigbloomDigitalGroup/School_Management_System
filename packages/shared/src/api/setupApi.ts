@@ -348,6 +348,32 @@ export async function apiSaveSchoolAccent(tenantId: string, accent: string): Pro
   await apiClient().patch("/v1/tenants/{tenantId}/school-profile", { path: { tenantId }, tenantId, body: { accent } });
 }
 
+/** The same limits the API enforces (W2.20, apps/api/docs/SCHOOL-PAYMENT-DETAILS.md), so a slip is said in words before anything is sent. */
+const PAYMENT_NUMBER = /^[0-9]{5,7}$/;
+const PAYMENT_TEXT_MAX = 500;
+
+/**
+ * Saves how the school asks to be paid: paybill, till, bank details and a note (W2.20). A blank clears the value. Only a school
+ * administrator may (the API says 403 to anyone else) and it asks for the password again (the client prompts and retries by itself).
+ * All four are sent every time, so the form always saves exactly what it shows.
+ */
+export async function apiSaveSchoolPaymentMethods(
+  tenantId: string, m: { paybill: string; till: string; bankDetails: string; notes: string },
+): Promise<void> {
+  const paybill = blankToNull(m.paybill);
+  const till = blankToNull(m.till);
+  const bankDetails = blankToNull(m.bankDetails);
+  const notes = blankToNull(m.notes);
+  if (paybill !== null && !PAYMENT_NUMBER.test(paybill)) throw new Error("The paybill number is 5 to 7 digits, with no spaces or letters.");
+  if (till !== null && !PAYMENT_NUMBER.test(till)) throw new Error("The till number is 5 to 7 digits, with no spaces or letters.");
+  if (bankDetails !== null && bankDetails.length > PAYMENT_TEXT_MAX) throw new Error(`Keep the bank details to ${PAYMENT_TEXT_MAX} characters or fewer.`);
+  if (notes !== null && notes.length > PAYMENT_TEXT_MAX) throw new Error(`Keep the note to ${PAYMENT_TEXT_MAX} characters or fewer.`);
+  await apiClient().patch("/v1/tenants/{tenantId}/school-profile", {
+    path: { tenantId }, tenantId,
+    body: { payment_paybill: paybill, payment_till: till, payment_bank_details: bankDetails, payment_notes: notes },
+  });
+}
+
 // ---------------------------------------------------------------- subjects, and who teaches them
 
 export async function apiFetchSubjects(tenantId: string): Promise<Subject[]> {

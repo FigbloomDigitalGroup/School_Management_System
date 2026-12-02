@@ -413,6 +413,37 @@ describe("the term and the school's details", () => {
     await saveSchoolAccent(T, "#112233");
     expect(api.callsTo(`PATCH ${P}/school-profile`)[0]!.body).toEqual({ accent: "#112233" });
   });
+
+  describe("how the school asks to be paid (W2.20)", () => {
+    it("sends all four values trimmed, and a blank as none (which clears it)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      await saveSchoolPaymentMethods(T, { paybill: " 522522 ", till: "", bankDetails: "  Equity Bank, Acc 0123\nBranch: Kiambu ", notes: "   " });
+      await saveSchoolPaymentMethods(T, { paybill: "", till: "123456", bankDetails: "", notes: "Use the admission number" });
+      const [a, b] = api.callsTo(`PATCH ${P}/school-profile`);
+      expect(a!.body).toEqual({ payment_paybill: "522522", payment_till: null, payment_bank_details: "Equity Bank, Acc 0123\nBranch: Kiambu", payment_notes: null });
+      expect(b!.body).toEqual({ payment_paybill: null, payment_till: "123456", payment_bank_details: null, payment_notes: "Use the admission number" });
+    });
+
+    it("says in words what is wrong with a number or a text before sending anything", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      const blank = { paybill: "", till: "", bankDetails: "", notes: "" };
+      await expect(saveSchoolPaymentMethods(T, { ...blank, paybill: "5225" })).rejects.toThrow("The paybill number is 5 to 7 digits");
+      await expect(saveSchoolPaymentMethods(T, { ...blank, paybill: "522 522" })).rejects.toThrow("The paybill number is 5 to 7 digits");
+      await expect(saveSchoolPaymentMethods(T, { ...blank, paybill: "12345678" })).rejects.toThrow("The paybill number is 5 to 7 digits");
+      await expect(saveSchoolPaymentMethods(T, { ...blank, till: "abc123" })).rejects.toThrow("The till number is 5 to 7 digits");
+      await expect(saveSchoolPaymentMethods(T, { ...blank, bankDetails: "x".repeat(501) })).rejects.toThrow("Keep the bank details to 500 characters or fewer.");
+      await expect(saveSchoolPaymentMethods(T, { ...blank, notes: "x".repeat(501) })).rejects.toThrow("Keep the note to 500 characters or fewer.");
+      expect(api.calls).toHaveLength(0);
+      // The limits themselves are allowed.
+      await saveSchoolPaymentMethods(T, { paybill: "12345", till: "1234567", bankDetails: "x".repeat(500), notes: "y".repeat(500) });
+      expect(api.callsTo(`PATCH ${P}/school-profile`)).toHaveLength(1);
+    });
+
+    it("passes the API's refusal on (only a school administrator may change it)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { status: 403, body: { error: { code: "forbidden", message: "Only a school administrator can change how the school asks to be paid" } } } });
+      await expect(saveSchoolPaymentMethods(T, { paybill: "522522", till: "", bankDetails: "", notes: "" })).rejects.toMatchObject({ code: "forbidden" });
+    });
+  });
 });
 
 describe("subjects and who teaches them", () => {
@@ -600,7 +631,7 @@ describe("what the API cannot do yet", () => {
   it("throws NotOnApiError rather than doing nothing", async () => {
     boot({});
     const attempts = [
-      () => saveSchoolPaymentMethods(T, { paybill: "1", till: "", bankDetails: "", notes: "" }), () => saveSchoolLogo(T, "https://x/logo.png"),
+      () => saveSchoolLogo(T, "https://x/logo.png"),
       () => fetchLatestExamMeans(T, ["a"]), () => markLearnersLeft(["a"]), () => moveLearnersToClass(C2, ["a"]), () => fetchPromotionRoster(C1),
     ];
     for (const attempt of attempts) {
@@ -631,10 +662,11 @@ describe("setupCapabilities", () => {
       expect(caps[name], name).toBe(true);
     }
     // Not backed, each for its own slice: the KICD catalogue needs a subject-to-learning-area link; the rest are other slices.
-    for (const name of ["kicdCatalogue", "promoteClass", "paymentMethods", "schoolCrest", "aiSettings"] as const) {
+    for (const name of ["kicdCatalogue", "promoteClass", "schoolCrest", "aiSettings"] as const) {
       expect(caps[name], name).toBe(false);
     }
-    // The fee structure step counts the term's fee items from the finance list (W2.20); the payment methods step waits for the school profile's fields.
+    // W2.20: the fee structure step counts the term's fee items from the finance list, and the payment methods form saves to the school profile.
     expect(caps.feeSetup).toBe(true);
+    expect(caps.paymentMethods).toBe(true);
   });
 });

@@ -56,7 +56,6 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
 | Hidden | Why |
 |---|---|
 | A photo or PDF of the slip with a proof of payment (`paymentProofFiles`) | its file needs object storage, which is not set up (A5, FIG-1873, F2); a parent sends the pasted confirmation message only (`paymentProofSubmit` is on, W2.20) |
-| "How to pay" (paybill, till, bank) | a parent cannot read the school profile (403), and nothing else carries the school's payment details (finding `parent-3`) |
 | Invoice and receipt signatures; documents to sign on Home | signatures wait on C12 (FIG-1880) |
 | Worksheets and videos on a piece of work | files wait on A5 (the done state and Mark done are on the API build since W2.1: a parent may mark work only for a learner in a young class, and "Undo" is offered for what the parent marked) |
 | Open a material's file | files wait on A5: the title, subject, date and the teacher's note are shown, with a note saying so |
@@ -88,9 +87,13 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
   note over 500, a file.
 - **The list:** on the API the proofs come with the child's fees (`GET .../me/children/{learnerId}/fees`), so after a send the screen reads the fees again
   (parent `reload()`, learner `reloadKey`), not the Supabase proof list.
-- **Still off:** `Parent.schoolPaymentDetails` (the school's paybill, till and bank under "How to pay") waits for the W2.20 API half: those fields on a school
-  profile a family may read. When it lands, turn `schoolPaymentDetails` and `Setup.paymentMethods` on together and wire `saveSchoolPaymentMethods` and the
-  tenant read.
+- **"How to pay" (`schoolPaymentDetails`, on):** the school's paybill, till, bank details and note come from `GET /v1/tenants/{tenantId}` (`paymentPaybill`, `paymentTill`,
+  `paymentBankDetails`, `paymentNotes`), which every member of the school may read, so `tenantFromApi` fills `tenant.payment_*` for a parent as for anyone else; Fees, the
+  M-Pesa dialog's offline fallback and the proof form's "wrong payee" check all read them from there. A school that has set none shows none (null, never a made-up
+  value). The school administrator sets them under Setup, "Payment methods" (`Setup.paymentMethods`, on): `saveSchoolPaymentMethods` sends all four in one
+  `PATCH /school-profile` (a blank clears a value; paybill and till are 5 to 7 digits, the two texts up to 500 characters, all said in words before sending), only a
+  full school administrator may, and the API asks for the password again (the client prompts and retries). The learner's Fees page reads the same fields.
+  The admin Fees collection's own `school` figures stay null on the API build: the screen reads `tenant`.
 
 ## How the model is mapped
 
@@ -121,7 +124,7 @@ parent-1. **A child's class carries no education level.** `FamilyChildClass` has
 parent-2. **`GET /me/transport` is untyped in the OpenAPI file** (`{ [key: string]: unknown }`) and has no coordinates for the child's stop
     and no list of the route's stops, so the family map shows the bus only and cannot say when it will arrive. Typing the answer and
     adding the route's stops (name, order, lat, lng) for the child's own route would bring the map and the arrival time back.
-parent-3. **A parent cannot read how to pay.** `GET /school-profile` is a 403 for a parent (and each page load makes that call and is
+parent-3. **(Resolved in W2.20: the details are on `GET /v1/tenants/{tenantId}`, readable by every member; the finding as first written follows.) A parent cannot read how to pay.** `GET /school-profile` is a 403 for a parent (and each page load makes that call and is
     audited as a denial), and no other read carries the school's paybill, till or bank details. A family-readable payment-methods
     read, or the details inside `/me/children/{id}/fees`, would show "How to pay" and the offline fallback of the M-Pesa dialog.
 parent-4. **There is no "current term" for a parent.** `FamilyTermRef` has `id` and `label` only, so "this term's invoice" is the newest

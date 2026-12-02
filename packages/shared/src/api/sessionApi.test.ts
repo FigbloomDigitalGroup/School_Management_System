@@ -64,6 +64,18 @@ describe("mapping", () => {
     expect(t).toMatchObject({ id: SCHOOL, name: "Alliance High", slug: "alliance", county: "Kiambu", country: "KE", level: "secondary", institution_type: "k12", accent: "#112233", moe_registration: "MOE-1", status: "active", timezone: "Africa/Nairobi" });
   });
 
+  it("carries how the school asks to be paid from the school record, which every member may read (W2.20)", () => {
+    const paid = { paymentPaybill: "522522", paymentTill: "123456", paymentBankDetails: "Equity Bank, Acc 0123", paymentNotes: "Use the admission number" };
+    expect(tenantFromApi(tenant(paid), null)).toMatchObject({
+      payment_paybill: "522522", payment_till: "123456", payment_bank_details: "Equity Bank, Acc 0123", payment_notes: "Use the admission number",
+    });
+    // A school that has set none of them has none: null, never an empty string or a made-up value.
+    expect(tenantFromApi(tenant(), null)).toMatchObject({ payment_paybill: null, payment_till: null, payment_bank_details: null, payment_notes: null });
+    expect(tenantFromApi(tenant({ paymentPaybill: null, paymentNotes: null }), null)).toMatchObject({ payment_paybill: null, payment_notes: null });
+    // The administrator's profile read carries them too, and fills what the record lacks.
+    expect(tenantFromApi(tenant(), { ...profile().schoolProfile, payment_paybill: "400200", payment_bank_details: "KCB 1" } as never)).toMatchObject({ payment_paybill: "400200", payment_bank_details: "KCB 1" });
+  });
+
   it("fills a school the person may not read the profile of with plain defaults", () => {
     const t = tenantFromApi(tenant({ status: "weird" }), null);
     expect(t).toMatchObject({ county: "", country: "KE", level: "secondary", institution_type: "k12", accent: "#1B4D2E", moe_registration: null, status: "active", licensed_seats: 0, logo_url: null });

@@ -1,6 +1,6 @@
 import {
   apiArchiveClass, apiCreateClass, apiCreateClasses, apiCreateSubject, apiCreateSubjects, apiFetchClassSubjects, apiFetchClassesOverview, apiFetchSubjects,
-  apiFetchTermSetup, apiSaveSchoolAccent, apiSaveSchoolDetails, apiSetClassRoom, apiSetClassSubjectTeacher, apiSetClassTeacher, apiStartTerm,
+  apiFetchTermSetup, apiSaveSchoolAccent, apiSaveSchoolDetails, apiSaveSchoolPaymentMethods, apiSetClassRoom, apiSetClassSubjectTeacher, apiSetClassTeacher, apiStartTerm,
   apiUpdateSubject,
 } from "./api/setupApi";
 import { onApi } from "./backend";
@@ -200,7 +200,7 @@ export async function saveSchoolPaymentMethods(
   tenantId: string,
   methods: { paybill: string; till: string; bankDetails: string; notes: string },
 ): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Payment methods");
+  if (onApi()) return apiSaveSchoolPaymentMethods(tenantId, methods);
   const { error } = await supabase().rpc("set_school_payment_methods", {
     p_tenant_id: tenantId,
     p_paybill: methods.paybill,

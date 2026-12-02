@@ -640,10 +640,10 @@ describe("what a parent can do on each backend", () => {
     expect(sb).toMatchObject({ homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: true, schoolPaymentDetails: true, signatures: true, calls: true, childLogins: true, familyReportCards: false, medicationConsent: false });
     initBackend({ kind: "api", apiUrl: BASE });
     const on = parentCapabilities();
-    // A pasted proof can be sent on the API; a file with it cannot (no storage), and the school's payment details are not readable by a family yet (W2.20 API half).
-    expect(on).toMatchObject({ inbox: true, homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: false, schoolPaymentDetails: false, signatures: false, calls: false, childProfile: false, childLogins: false, examPapers: false, reportCardPdf: false, familyReportCards: true, medicationConsent: true });
+    // A pasted proof can be sent on the API; a file with it cannot (no storage). The school's payment details are read from the school record, which every member may read (W2.20).
+    expect(on).toMatchObject({ inbox: true, homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: false, schoolPaymentDetails: true, signatures: false, calls: false, childProfile: false, childLogins: false, examPapers: false, reportCardPdf: false, familyReportCards: true, medicationConsent: true });
     // Every flag the API turns on is supported on the API build.
-    expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["busUpdates", "familyReportCards", "homeworkDone", "inbox", "medicationConsent", "paymentProofSubmit", "progressOverTime"]);
+    expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["busUpdates", "familyReportCards", "homeworkDone", "inbox", "medicationConsent", "paymentProofSubmit", "progressOverTime", "schoolPaymentDetails"]);
   });
 
   it("refuses Supabase-only learner login and password-reset queries on the API build", async () => {

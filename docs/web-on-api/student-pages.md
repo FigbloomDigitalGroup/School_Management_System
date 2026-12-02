@@ -89,7 +89,7 @@ read and every page says "No learner record". A learner with no class opens ever
 | Notice attachments | files wait on A5 (the learner's Notices page shows no unread marks on either build; the inbox's `read_at` would allow them) |
 | Fixtures, trips and awards under Sports & activities | the family read has clubs and teams only (finding `parent-5`) |
 | A photo or PDF with a proof of payment (Fees, `paymentProofFiles`) | the proof's file needs object storage (A5, F2); the pasted message is sent (`paymentProofSubmit` is on since W2.20), and the form says a slip cannot be sent yet |
-| "How to pay" (paybill, till, bank) and invoice and receipt signatures (Fees) | a learner cannot read the school profile (finding `student-web-2`); signatures wait on C12 (FIG-1880) |
+| Invoice and receipt signatures (Fees) | signatures wait on C12 (FIG-1880). ("How to pay" is shown since W2.20: a learner reads the school's paybill, till and bank details from the school record, `GET /v1/tenants/{tenantId}`, which every member may read.) |
 | An exam's window, time limit, deadline, "missed", resits and extra time; read-only PDF and typed papers; a paper's kind | the API's online exam has none of them (finding `student-web-7`); a paper is open once published and has one attempt |
 | "Your score", released results and a review of a marked paper (Exams & tests) | the API marks the attempt and gives the learner no score; the page says "Your teacher has your answers" instead |
 | The study helper's opt-in check at an opt-in school, and its lock while an exam is open | `/ai/query` does neither (finding `student-web-8`) |
@@ -172,6 +172,6 @@ student-web-9. **The chat notice "The school's administrators can read this chat
     not in, for any role. Either the words change or an audited oversight read is built: an owner decision.
 student-web-10. **A learner cannot chat with their guardians** (owner default, `student-1`): the chat wording on the API build lists class teachers and the school office only. Owner question whether
     a learner may also reach their own guardians, and whether office staff (role `staff`) count as "the office" (`student-2`).
-student-web-11. **A learner has no read of the school's payment details, and no term.** "How to pay" is not shown (finding `parent-3`), and "this term's invoice" is the newest invoice that is not
+student-web-11. **A learner has no term.** ("How to pay" is shown since W2.20, from the school record; finding `parent-3` is resolved.) "This term's invoice" is the newest invoice that is not
     voided, so a past term's balance can stand in until the new term is billed (finding `parent-4`). Paying reads the payment back by re-reading the learner's fees every 3
     seconds for up to 90 (finding `parent-6`).
