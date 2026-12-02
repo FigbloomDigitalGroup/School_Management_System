@@ -23,8 +23,9 @@ Things found while doing it:
     makes a `student` membership. It needs owner decisions first (who makes the login, how a child without e-mail gets
     a password, session length, MFA, chat); see "Student accounts" in `apps/api/docs/FAMILY-READS.md`. The student
     pages stay on Supabase until then.
-15. **Sick-bay notices to guardians are never written.** `medical_notices` exists and parents could read it, but the
-    sick-bay module still reports `guardian_notices_available: false` and emits none. The family health read shows the
-    visits instead.
+15. **Sick-bay notices to guardians were never written. FIXED in W2.4.** `medical_notices` existed and nothing wrote it. Since
+    W2.4 (`apps/api/docs/SICK-BAY-NOTICES.md`, migration 138) a visit's outcome that is set or changes tells the learner's guardians
+    who have an account (in the app, and a push), and a parent reads them from `GET .../me/children/{learnerId}/health/notices`,
+    the unread count and the mark-read route. The family health read still shows the visits.
 16. **Push for class and form-level announcements counts nobody.** The worker's eligibility count covers only
     whole-school, role, user and people audiences (migration 063), for staff and parents alike.
