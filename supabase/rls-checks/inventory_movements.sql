@@ -193,7 +193,8 @@ select pg_temp.check('anon cannot run the flags at all',
 -- ---------------------------------------------------------------- the scenario (as postgres, like the seeder)
 -- Weekdays only (a day school). Anchors: the Tuesday before last for the rice spike, the Thursday two weeks before
 -- that for a sports day with 21 visitors (heads 100 learners + 4 staff = 104, so +20%).
--- The sports day falls in the trend baseline week: 10 litres * 104 current heads / 108.2 baseline heads rounds to 9.6 litres expected.
+-- The sports day falls in the trend baseline week on Thursday to Monday (not Tuesday or Wednesday): 10 litres * 104 current heads / 108.2
+-- baseline heads rounds to 9.6 litres expected then, and 10.0 when it does not (see the cooking-oil check).
 select set_config('t.spike', (current_date - 7 - ((extract(isodow from current_date)::int - 2 + 7) % 7))::text, true);
 select set_config('t.sports', (current_setting('t.spike')::date - 12)::text, true);
 -- visits_stamp sets arrived_at to now() on every insert; triggers are off for this one back-dated insert
@@ -295,7 +296,8 @@ select pg_temp.check('rice on a Saturday at a day school is flagged as a non-sch
 -- sports day (21 visitors, 125 heads against 104) is placed from "the last Tuesday", so whether it falls inside that baseline
 -- depends on the weekday this runs on: Thursday to Monday it does (the five baseline days average 108.2 heads, so the
 -- baseline is 10 x 104 / 108.2 = 9.6); on Tuesday and Wednesday it does not (nothing to adjust: 10.0). The flag is the same
--- either way, and each case is checked to the decimal.
+-- either way, and each case is checked to the decimal (main's looser `round(expected) = 10` for the same weekday problem is
+-- implied by this: 9.6 and 10.0 both round to 10).
 select pg_temp.check('cooking oil: the slow creep is flagged as a trend (+30%) with baseline adjusted for visitors, and no single day is',
   exists (select 1 from f where kind = 'usage_trend' and item_name = 'Cooking oil' and not explained and actual = 13
           and expected = case when current_setting('t.sports')::date between current_date - 27 and current_date - 21 then 9.6 else 10.0 end)
