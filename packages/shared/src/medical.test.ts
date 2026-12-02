@@ -57,6 +57,11 @@ describe("outcomes", () => {
 
 describe("sickBayVisitProblem", () => {
   it("accepts a complete draft", () => expect(sickBayVisitProblem(draft())).toBeNull());
+  it("asks why the time they came in is changed, in words about the time", () => {
+    const reason = "Say why you are changing the time they came in.";
+    expect(sickBayVisitProblem(draft(), { needsReason: true, reasonIsForTimeIn: true })).toBe(reason);
+    expect(sickBayVisitProblem(draft({ correction_reason: "Wrote the wrong time" }), { needsReason: true, reasonIsForTimeIn: true })).toBeNull();
+  });
   it("asks why a visit that has left the sick bay is changed, only when the build says so", () => {
     const reason = "Say why you are changing a visit that has left the sick bay.";
     expect(sickBayVisitProblem(draft(), { needsReason: true })).toBe(reason);

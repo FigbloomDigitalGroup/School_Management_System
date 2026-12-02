@@ -355,8 +355,9 @@ export interface InventoryCapabilities {
   /** The AI briefing on the flags ("AI insights"): the `stock_insights` task is not in the API's Bloom contract (INVENTORY-STOCK.md, "stock_insights"). */
   stockInsights: boolean;
   /**
-   * Medicine given in the sick bay coming off a Medical stock line by itself, and counting as use in the reports. The API's sick bay does
-   * not take medicine from stock, so there every use is recorded by hand (INVENTORY-STOCK.md, "What differs", 3).
+   * Medicine given in the sick bay coming off a Medical stock line by itself, and counting as use in the reports. On the API (W2.3) a
+   * medicine given from a stock line posts a real "used" movement, so the reports count it once; only medicine given without picking
+   * a stock line, and other use, is recorded by hand (INVENTORY-STOCK.md, "What differs", 3).
    */
   sickBayUsesStock: boolean;
   /**
@@ -395,7 +396,7 @@ const INVENTORY_ON_API: InventoryCapabilities = {
   chargeToFees: true,
   stockMovements: true,
   stockInsights: false,
-  sickBayUsesStock: false,
+  sickBayUsesStock: true,
   reportMaxDays: 366,
   termDatesNeedAcademics: true,
 };
@@ -616,11 +617,19 @@ export interface MedicalCapabilities {
    * the API build only; on Supabase a visit can be edited without one.
    */
   closedVisitNeedsReason: boolean;
-  /** Set or edit a visit's time_in (server-stamped on create, not patchable). */
+  /**
+   * Changing the time a learner came in needs a reason (`correction_reason`), even for a visit still in the sick bay: the API keeps the
+   * old and the new time in the visit's correction history (W2.3). True on the API build only; on Supabase the time is just edited.
+   */
+  timeInNeedsReason: boolean;
+  /** Set a visit's time in when logging it, or correct it later (W2.3 on the API; with a reason, see `timeInNeedsReason`). */
   editVisitTimeIn: boolean;
-  /** Log medicine given at a visit or deduct from medical stock (no visit_medications or medical_stock endpoints). */
+  /**
+   * Log medicine given at a visit, optionally off a Medical stock line (`POST .../visits/{id}/medications`, `GET .../medical-stock`; W2.3).
+   * On the API build only a visit still in the sick bay takes medicine: a discharged visit is final.
+   */
   visitMedications: boolean;
-  /** Mark a learner excused or absent in today's attendance register from a visit (no medical_mark_attendance endpoint). */
+  /** Mark a learner excused or absent in that day's register from a visit (`POST .../visits/{id}/attendance`, W2.3). */
   markVisitAttendance: boolean;
   /**
    * School-wide medication round, schedules, doses and overdue banner. The API has the school-wide lists now (W2.2, administrators
@@ -646,12 +655,12 @@ export interface MedicalCapabilities {
 }
 
 const MEDICAL_ON_SUPABASE: MedicalCapabilities = {
-  visitHistory: true, closedVisitNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
+  visitHistory: true, closedVisitNeedsReason: false, timeInNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
   medicationRound: true, medicationRequests: true, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
 };
 
 const MEDICAL_ON_API: MedicalCapabilities = {
-  visitHistory: true, closedVisitNeedsReason: true, editVisitTimeIn: false, visitMedications: false, markVisitAttendance: false,
+  visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
   medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: false, recordOpenAudited: false,
 };
 

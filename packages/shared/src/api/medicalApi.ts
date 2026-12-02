@@ -3,12 +3,14 @@ import type {
   DoseStatus,
   LearnerHit,
   MedicalRecord,
+  MedicalStockLine,
   MedicationDose,
   NotifyPolicy,
   SickBayVisit,
   SickBayVisitDraft,
   VisitLearnerRef,
   VisitOutcome,
+  VisitWriteHooks,
 } from "../medical";
 import {
   BLOOD_GROUPS,
@@ -19,6 +21,7 @@ import {
 } from "../studentHealth";
 import { apiClient } from "./client";
 import { isApiError } from "./errors";
+import { newIdempotencyKey } from "../queue";
 import { classNamesFor, fetchLearnersById, tolerantRead } from "./learnerNamesApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import { activeTenantId } from "./peopleApi";
@@ -84,13 +87,17 @@ interface ApiMarCorrection {
 export const HIDDEN_LEARNER: VisitLearnerRef = { full_name: "Name not shown", admission_no: "", classes: null };
 
 const visitRowVersions = new Map<string, number>();
+/** When each visit came in, as the API last said (milliseconds), to tell whether the nurse changed it. */
+const visitTimeIns = new Map<string, number>();
 
 export function resetMedicalApiCache(): void {
   visitRowVersions.clear();
+  visitTimeIns.clear();
 }
 
 export function sickBayVisitFromApi(v: ApiSickBayVisit, learner?: VisitLearnerRef | null): SickBayVisit {
   visitRowVersions.set(v.id, v.row_version);
+  visitTimeIns.set(v.id, Date.parse(v.time_in));
   return {
     id: v.id,
     tenant_id: v.tenant_id,
@@ -111,7 +118,10 @@ export function sickBayVisitFromApi(v: ApiSickBayVisit, learner?: VisitLearnerRe
     logged_by: v.logged_by ?? null,
     updated_at: v.updated_at,
     students: learner ?? null,
-    visit_medications: [],
+    visit_medications: (v.medications ?? []).map((m) => ({
+      id: m.id, visit_id: m.visit_id, drug: m.drug, dose: m.dose, given_at: m.given_at, given_by: m.given_by ?? null,
+      inventory_item_id: m.inventory_item_id ?? null, stock_quantity: m.stock_quantity ?? null,
+    })),
   };
 }
 
@@ -254,12 +264,24 @@ function partialVisitError(err: unknown): Error {
   return new Error(`The visit was logged, but where the learner went could not be saved (${why}). Close this window and open the visit from "In the sick bay now" to finish it. Do not log it again.`);
 }
 
-export async function apiLogVisit(tenantId: string, draft: SickBayVisitDraft): Promise<SickBayVisit> {
+/** Two times in the same minute are the same time to the nurse (the time box has no seconds). */
+const sameMinute = (a: number, b: number) => Math.floor(a / 60_000) === Math.floor(b / 60_000);
+
+function afterHookError(err: unknown): Error {
+  const why = err instanceof Error && err.message ? err.message.replace(/\.$/, "") : "the server refused it";
+  return new Error(`The visit was logged, but a medicine could not be saved (${why}). Any medicine before it was saved. Close this window and open the visit from "In the sick bay now" to see what is there and finish it. Do not log it again.`);
+}
+
+export async function apiLogVisit(tenantId: string, draft: SickBayVisitDraft, hooks: VisitWriteHooks = {}): Promise<SickBayVisit> {
   if (!draft.student_id) throw new Error("Pick the learner.");
+  // The time in is the one on the form (when the nurse began, or what they set), not the moment of saving: a medicine given while the
+  // form was open must not come before the visit began. The API accepts up to five minutes ahead of its own clock.
+  const timeIn = Date.parse(draft.time_in);
   const created = await apiClient().post("/v1/tenants/{tenantId}/health/sick-bay/visits", {
     path: { tenantId },
     body: {
       learner_id: draft.student_id,
+      ...(Number.isNaN(timeIn) ? {} : { time_in: new Date(timeIn).toISOString() }),
       complaint: draft.complaint.trim(),
       temperature_c: draft.temperature_c,
       pulse_bpm: draft.pulse_bpm,
@@ -270,6 +292,16 @@ export async function apiLogVisit(tenantId: string, draft: SickBayVisitDraft): P
     tenantId,
   });
   let visit = created.visit;
+  let added: number | void = 0;
+  if (hooks.beforeClose) {
+    // The visit is open now. Medicine goes on before it is closed: a visit that has left the sick bay takes no more.
+    sickBayVisitFromApi(visit);
+    try {
+      added = await hooks.beforeClose({ id: visit.id });
+    } catch (err) {
+      throw afterHookError(err);
+    }
+  }
   const hasPatchFields = draft.outcome != null || Boolean(draft.referred_to.trim()) || draft.time_out != null || Boolean(draft.follow_up.trim());
   if (hasPatchFields) {
     // The server stamps the time in, and a time out may not be earlier than it (a database rule): a slow clock here must not break that.
@@ -290,17 +322,26 @@ export async function apiLogVisit(tenantId: string, draft: SickBayVisitDraft): P
     } catch (err) {
       throw partialVisitError(err);
     }
+  } else if (added) {
+    // Nothing closed it, so the medicines just added are only in the database: read the visit again to show them.
+    visit = (await apiClient().get("/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}", { path: { tenantId, visitId: visit.id }, tenantId })).visit;
   }
   return sickBayVisitFromApi(visit);
 }
 
-export async function apiUpdateVisit(id: string, draft: SickBayVisitDraft): Promise<SickBayVisit> {
+export async function apiUpdateVisit(id: string, draft: SickBayVisitDraft, hooks: VisitWriteHooks = {}): Promise<SickBayVisit> {
   const tenantId = activeTenantId();
   const rowVersion = visitRowVersions.get(id);
+  const wasIn = visitTimeIns.get(id);
+  // The time in is sent only when the nurse changed it: the API wants a reason for that, and none for a visit sent back as it was.
+  const timeInChanged = wasIn !== undefined && Boolean(draft.time_in) && !sameMinute(Date.parse(draft.time_in), wasIn);
+  // Medicine goes on while the visit is still open, before this call closes it.
+  if (hooks.beforeClose) await hooks.beforeClose({ id });
   const res = await apiClient().patch("/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}", {
     path: { tenantId, visitId: id },
     body: {
       ...(rowVersion !== undefined ? { row_version: rowVersion } : {}),
+      ...(timeInChanged ? { time_in: new Date(draft.time_in).toISOString() } : {}),
       complaint: draft.complaint.trim(),
       temperature_c: draft.temperature_c,
       pulse_bpm: draft.pulse_bpm,
@@ -317,6 +358,59 @@ export async function apiUpdateVisit(id: string, draft: SickBayVisitDraft): Prom
     tenantId,
   });
   return sickBayVisitFromApi(res.visit);
+}
+
+// ---------------------------------------------------------------- medicine given, the stock picker and the register (W2.3)
+
+/**
+ * Medicine given at a visit that is still in the sick bay (`POST .../visits/{visitId}/medications`). Picking a Medical stock line takes
+ * the units off it through a real "used" movement in the same call; the API refuses (409) more than is left, and a visit that has
+ * already left the sick bay. A medicine given is never edited afterwards. The call carries a fresh idempotency key.
+ */
+export async function apiAddVisitMedication(tenantId: string, visitId: string, med: {
+  drug: string; dose: string; given_at: string; inventory_item_id: string | null; stock_quantity: number | null;
+}): Promise<void> {
+  const fromStock = med.inventory_item_id != null && med.stock_quantity != null;
+  await apiClient().post("/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}/medications", {
+    path: { tenantId, visitId },
+    body: {
+      drug: med.drug.trim(),
+      dose: med.dose.trim(),
+      given_at: med.given_at,
+      ...(fromStock ? { inventory_item_id: med.inventory_item_id!, stock_quantity: med.stock_quantity! } : {}),
+    },
+    tenantId,
+    idempotencyKey: newIdempotencyKey(),
+  });
+}
+
+/** The school's Medical stock lines for the nurse's picker (`GET /health/medical-stock`, the Medical area's own door onto the register). */
+export async function apiFetchMedicalStock(tenantId: string): Promise<MedicalStockLine[]> {
+  const items = await listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/health/medical-stock", {
+      path: { tenantId },
+      query: { limit: API_PAGE_LIMIT, cursor },
+      tenantId,
+    });
+    return { items: r.items, page: r.page };
+  });
+  return items.map((i) => ({ id: i.id, name: i.name, quantity: i.quantity }));
+}
+
+/**
+ * Marks a learner sent home, referred or admitted as excused or absent in that day's register (`POST .../visits/{visitId}/attendance`).
+ * The API stamps the visit too, and on a visit that has already left the sick bay that counts as a change (the visit's version moves
+ * on), so the version kept for the next save is the one the answer carries.
+ */
+export async function apiMarkVisitAttendance(visitId: string, mark: "excused" | "absent"): Promise<void> {
+  const tenantId = activeTenantId();
+  const res = await apiClient().post("/v1/tenants/{tenantId}/health/sick-bay/visits/{visitId}/attendance", {
+    path: { tenantId, visitId },
+    body: { mark },
+    tenantId,
+    idempotencyKey: newIdempotencyKey(),
+  });
+  sickBayVisitFromApi(res.visit);
 }
 
 // ---------------------------------------------------------------- a learner's health record

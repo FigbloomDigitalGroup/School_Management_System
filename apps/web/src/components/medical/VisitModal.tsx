@@ -33,6 +33,8 @@ function draftFrom(v: SickBayVisit | null): SickBayVisitDraft {
 }
 
 interface MedLine { drug: string; dose: string; time: string; stockId: string; qty: string }
+/** Two times in the same minute are the same time to the nurse (the time boxes have no seconds). */
+const sameMinute = (a: number, b: number) => Math.floor(a / 60_000) === Math.floor(b / 60_000);
 const blankMed = (): MedLine => ({ drug: "", dose: "", time: hm(new Date().toISOString()), stockId: "", qty: "1" });
 
 /**
@@ -64,8 +66,11 @@ export function VisitModal({ visit, onClose, onSaved }: { visit: SickBayVisit | 
   );
 
   const set = (patch: Partial<SickBayVisitDraft>) => setD((x) => ({ ...x, ...patch }));
-  // A visit that has already left the sick bay is final on the new system: changing one needs a reason, fresh each time.
-  const needsReason = caps.closedVisitNeedsReason && !!saved?.time_out;
+  // A visit that has already left the sick bay is final on the new system: changing one needs a reason, fresh each time, and it takes
+  // no more medicine. Changing the time they came in needs a reason too, even while they are still here.
+  const closedVisit = caps.closedVisitNeedsReason && !!saved?.time_out;
+  const timeInChanged = caps.timeInNeedsReason && !!saved && !sameMinute(new Date(d.time_in).getTime(), new Date(saved.time_in).getTime());
+  const needsReason = closedVisit || timeInChanged;
   function setOutcome(outcome: VisitOutcome | null) {
     // leaving the sick bay stamps the time out; staying clears it
     const closes = outcomeClosesVisit(outcome, d.referred_to);
@@ -74,22 +79,32 @@ export function VisitModal({ visit, onClose, onSaved }: { visit: SickBayVisit | 
 
   async function save() {
     const draft = { ...d, student_id: learner?.id ?? null };
-    const p = sickBayVisitProblem(draft, { needsReason });
+    const p = sickBayVisitProblem(draft, { needsReason, reasonIsForTimeIn: timeInChanged && !closedVisit });
     const badMed = meds.find((m) => (m.drug.trim() || m.dose.trim()) && (!m.drug.trim() || !m.dose.trim() || !/^\d\d:\d\d$/.test(m.time)));
     if (p || badMed) { setProblem(p ?? "Each medicine needs a name, a dose and the time given."); return; }
     setProblem(null);
     setBusy(true);
     try {
-      const row = saved ? await updateVisit(saved.id, draft) : await logVisit(tenant.id, draft);
-      // a time given is on the day of the visit
-      const day = new Date(row.time_in);
-      for (const m of meds.filter((x) => x.drug.trim())) {
-        const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Number(m.time.slice(0, 2)), Number(m.time.slice(3, 5)));
-        const qty = m.stockId ? Math.max(1, Math.round(Number(m.qty) || 1)) : null;
-        await addVisitMedication(tenant.id, row.id, {
-          drug: m.drug, dose: m.dose, given_at: at.toISOString(), inventory_item_id: m.stockId || null, stock_quantity: qty,
-        });
-      }
+      // Medicine goes on while the visit is still in the sick bay: on the new system the visit is closed by a second call, and a closed
+      // visit takes no more. A medicine that is saved leaves the list at once, so saving again after a failure never gives it twice.
+      const addMeds = async (v: { id: string }) => {
+        const timeIn = new Date(draft.time_in);
+        let added = 0;
+        for (const m of meds.filter((x) => x.drug.trim())) {
+          // a time given is on the day of the visit
+          let at = new Date(timeIn.getFullYear(), timeIn.getMonth(), timeIn.getDate(), Number(m.time.slice(0, 2)), Number(m.time.slice(3, 5)));
+          // a medicine cannot be given before the visit began; the minute the time box shows is the minute it began
+          if (at.getTime() < timeIn.getTime() && sameMinute(at.getTime(), timeIn.getTime())) at = timeIn;
+          const qty = m.stockId ? Math.max(1, Math.round(Number(m.qty) || 1)) : null;
+          await addVisitMedication(tenant.id, v.id, {
+            drug: m.drug, dose: m.dose, given_at: at.toISOString(), inventory_item_id: m.stockId || null, stock_quantity: qty,
+          });
+          setMeds((cur) => cur.filter((x) => x !== m));
+          added += 1;
+        }
+        return added;
+      };
+      const row = saved ? await updateVisit(saved.id, draft, { beforeClose: addMeds }) : await logVisit(tenant.id, draft, { beforeClose: addMeds });
       if (row.outcome && row.outcome !== saved?.outcome) void pushMedicalNotices(row.id);
       setSaved(row);
       setMeds([]);
@@ -144,8 +159,8 @@ export function VisitModal({ visit, onClose, onSaved }: { visit: SickBayVisit | 
         )}
         {needsReason && (
           <label className="block">
-            <span className={label}>Why are you changing a visit that has left the sick bay?</span>
-            <input className={input} maxLength={300} value={d.correction_reason ?? ""} onChange={(e) => set({ correction_reason: e.target.value })} placeholder="e.g. Temperature was entered wrongly" />
+            <span className={label}>{closedVisit ? "Why are you changing a visit that has left the sick bay?" : "Why are you changing the time they came in?"}</span>
+            <input className={input} maxLength={300} value={d.correction_reason ?? ""} onChange={(e) => set({ correction_reason: e.target.value })} placeholder={closedVisit ? "e.g. Temperature was entered wrongly" : "e.g. Wrote the wrong time when they came in"} />
             <span className="mt-0.5 block text-[11px] text-ink-faint">The reason is kept with the correction. Say it again if you change the visit again.</span>
           </label>
         )}
@@ -159,6 +174,7 @@ export function VisitModal({ visit, onClose, onSaved }: { visit: SickBayVisit | 
             <input type="datetime-local" className={input} disabled={!caps.editVisitTimeIn} value={toLocalInput(d.time_in)}
               onChange={(e) => e.target.value && set({ time_in: fromLocalInput(e.target.value) })} />
             {!caps.editVisitTimeIn && <span className="mt-0.5 block text-[11px] text-ink-faint">Set by the system when the visit is logged.</span>}
+            {caps.editVisitTimeIn && caps.timeInNeedsReason && !!saved && <span className="mt-0.5 block text-[11px] text-ink-faint">Changing it asks for a reason, which is kept with the visit.</span>}
           </label>
           <label className="block">
             <span className={label}>Complaint</span>
@@ -189,7 +205,8 @@ export function VisitModal({ visit, onClose, onSaved }: { visit: SickBayVisit | 
               ))}
             </ul>
           )}
-          {meds.map((m, i) => (
+          {closedVisit && <p className="mt-1.5 text-[12px] text-ink-faint">This visit has left the sick bay, so it takes no more medicine.</p>}
+          {!closedVisit && meds.map((m, i) => (
             <div key={i} className="mt-2 grid items-end gap-2" style={{ gridTemplateColumns: "1.4fr 1fr 0.7fr 1.4fr 0.5fr auto" }}>
               <input aria-label="Medicine" className={input} placeholder="Medicine" value={m.drug} onChange={(e) => setMeds(meds.map((x, j) => (j === i ? { ...x, drug: e.target.value } : x)))} />
               <input aria-label="Dose" className={input} placeholder="Dose, e.g. 500mg" value={m.dose} onChange={(e) => setMeds(meds.map((x, j) => (j === i ? { ...x, dose: e.target.value } : x)))} />
@@ -202,10 +219,12 @@ export function VisitModal({ visit, onClose, onSaved }: { visit: SickBayVisit | 
               <button type="button" aria-label="Remove" className="px-1.5 text-ink-muted" onClick={() => setMeds(meds.filter((_, j) => j !== i))}>✕</button>
             </div>
           ))}
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button onClick={() => setMeds([...meds, blankMed()])}>Add a medicine</Button>
-            <span className="text-[11.5px] text-ink-faint">Saved with the visit. Medicine given can't be edited afterwards; add a note to correct one.</span>
-          </div>
+          {!closedVisit && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button onClick={() => setMeds([...meds, blankMed()])}>Add a medicine</Button>
+              <span className="text-[11.5px] text-ink-faint">Saved with the visit. Medicine given can't be edited afterwards; add a note to correct one.</span>
+            </div>
+          )}
         </section>
         )}
 

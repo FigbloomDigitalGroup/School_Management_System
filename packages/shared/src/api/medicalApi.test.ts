@@ -33,8 +33,16 @@ const refused = (code: string, status: number, message = "no"): FakeReply => ({ 
 const apiVisit = (o: Record<string, unknown> = {}) => ({
   id: V1, tenant_id: T, learner_id: L1, time_in: "2026-11-24T08:00:00Z", complaint: "Headache", temperature_c: "38.5", pulse_bpm: 90,
   observations: null, assessment: null, treatment: null, outcome: null, referred_to: null, time_out: null, follow_up: null,
-  attendance_mark: null, attendance_marked_at: null, logged_by: U1, row_version: 1, correction_reason: null, updated_at: "2026-11-24T08:00:00Z", ...o,
+  attendance_mark: null, attendance_marked_at: null, logged_by: U1, row_version: 1, correction_reason: null, updated_at: "2026-11-24T08:00:00Z",
+  medications: [], ...o,
 });
+const M1 = "81111111-1111-4111-8111-111111111111";
+const ITEM = "91111111-1111-4111-8111-111111111111";
+const apiMedication = (o: Record<string, unknown> = {}) => ({
+  id: M1, visit_id: V1, drug: "Paracetamol", dose: "500mg", given_at: "2026-11-24T08:30:00Z", given_by: U1, inventory_item_id: null, stock_quantity: null, ...o,
+});
+const idempotencyKeyOf = (call: { headers: Record<string, string> }) =>
+  Object.entries(call.headers).find(([k]) => k.toLowerCase() === "idempotency-key")?.[1];
 const apiLearner = (o: Record<string, unknown> = {}) => ({
   id: L1, tenantId: T, admission_no: "ADM-1001", full_name: "Amina Ochieng", gender: "female", date_of_birth: "2011-03-14",
   boarding: false, active: true, archived_at: null, ...stamp, ...o,
@@ -83,14 +91,15 @@ describe("what the sick bay screen offers", () => {
   it("offers everything on Supabase and hides what the API has no endpoint for", () => {
     initBackend({ kind: "supabase" });
     expect(medicalCapabilities()).toEqual({
-      visitHistory: true, closedVisitNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true, medicationRound: true,
-      medicationRequests: true, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
+      visitHistory: true, closedVisitNeedsReason: false, timeInNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
+      medicationRound: true, medicationRequests: true, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
     });
-    // W2.2: the visit history and the visit half of the reports are on; the round, the requests and the compliance report are not.
+    // W2.2 and W2.3: the visit history, the visit half of the reports, the time in, the medicine given and the register mark are on;
+    // the round, the requests and the compliance report are not.
     initBackend({ kind: "api", apiUrl: BASE });
     expect(medicalCapabilities()).toEqual({
-      visitHistory: true, closedVisitNeedsReason: true, editVisitTimeIn: false, visitMedications: false, markVisitAttendance: false, medicationRound: false,
-      medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: false, recordOpenAudited: false,
+      visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
+      medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: false, recordOpenAudited: false,
     });
   });
 
@@ -190,11 +199,11 @@ describe("the board and finding a learner", () => {
 });
 
 describe("logging and changing a visit", () => {
-  it("logs a visit that is still being seen with one call, trimmed, and the server's own time in", async () => {
+  it("logs a visit that is still being seen with one call, trimmed, at the time on the form", async () => {
     boot({ [`POST ${H}/sick-bay/visits`]: { status: 201, body: { visit: apiVisit({ time_in: "2026-11-24T08:00:03Z" }) } } });
     const v = await logVisit(T, draft());
     expect(api.callsTo(`POST ${H}/sick-bay/visits`)[0]!.body).toEqual({
-      learner_id: L1, complaint: "Headache", temperature_c: 38.5, pulse_bpm: 90, observations: null, assessment: null, treatment: null,
+      learner_id: L1, time_in: "2026-11-24T08:00:00.000Z", complaint: "Headache", temperature_c: 38.5, pulse_bpm: 90, observations: null, assessment: null, treatment: null,
     });
     expect(api.callsTo(`PATCH ${H}/sick-bay/visits/${V1}`)).toHaveLength(0);
     expect(v.time_in).toBe("2026-11-24T08:00:03Z");
@@ -483,11 +492,176 @@ describe("visit history over a range of days", () => {
   });
 });
 
+describe("the visit: time in, medicine given, the stock picker and the register (W2.3)", () => {
+  const hook = (adds: number, seen: string[] = []) => async (v: { id: string }) => { seen.push(v.id); return adds; };
+
+  it("shows the medicine given at a visit, oldest first as the server sends it, on the board and in the visit lists", async () => {
+    boot({
+      [`GET ${H}/sick-bay/board`]: list("visits", [apiVisit({ medications: [apiMedication(), apiMedication({ id: "82222222-2222-4222-8222-222222222222", drug: "ORS", dose: "1 sachet", inventory_item_id: ITEM, stock_quantity: 1 })] })]),
+      [`GET ${P}/learners/${L1}`]: refused("forbidden", 403),
+    });
+    const [v] = await fetchOpenVisits(T);
+    expect(v!.visit_medications).toEqual([
+      { id: M1, visit_id: V1, drug: "Paracetamol", dose: "500mg", given_at: "2026-11-24T08:30:00Z", given_by: U1, inventory_item_id: null, stock_quantity: null },
+      { id: "82222222-2222-4222-8222-222222222222", visit_id: V1, drug: "ORS", dose: "1 sachet", given_at: "2026-11-24T08:30:00Z", given_by: U1, inventory_item_id: ITEM, stock_quantity: 1 },
+    ]);
+  });
+
+  it("adds the medicine to a new visit after it is logged and before it is closed, then closes it at the version the server gave", async () => {
+    const order: string[] = [];
+    boot({
+      [`POST ${H}/sick-bay/visits`]: () => { order.push("create"); return { status: 201, body: { visit: apiVisit({ row_version: 1 }) } }; },
+      [`POST ${H}/sick-bay/visits/${V1}/medications`]: () => { order.push("medicine"); return { status: 201, body: { medication: apiMedication() } }; },
+      [`PATCH ${H}/sick-bay/visits/${V1}`]: () => { order.push("close"); return { body: { visit: apiVisit({ outcome: "home", time_out: "2026-11-24T09:00:00Z", row_version: 2, medications: [apiMedication()] }) } }; },
+    });
+    const seen: string[] = [];
+    const v = await logVisit(T, draft({ outcome: "home", time_out: "2026-11-24T09:00:00Z" }), { beforeClose: async (visit) => {
+      seen.push(visit.id);
+      await addVisitMedication(T, visit.id, { drug: " Paracetamol ", dose: " 500mg ", given_at: "2026-11-24T08:30:00.000Z", inventory_item_id: null, stock_quantity: null });
+      return 1;
+    } });
+    expect(order).toEqual(["create", "medicine", "close"]);
+    expect(seen).toEqual([V1]);
+    expect(api.callsTo(`PATCH ${H}/sick-bay/visits/${V1}`)[0]!.body).toMatchObject({ row_version: 1, outcome: "home" });
+    expect(v.visit_medications).toHaveLength(1);
+  });
+
+  it("reads a new visit again when the medicine was added and nothing closed it, so the screen shows it", async () => {
+    boot({
+      [`POST ${H}/sick-bay/visits`]: { status: 201, body: { visit: apiVisit() } },
+      [`GET ${H}/sick-bay/visits/${V1}`]: { body: { visit: apiVisit({ medications: [apiMedication()] }) } },
+    });
+    const v = await logVisit(T, draft(), { beforeClose: hook(1) });
+    expect(v.visit_medications).toHaveLength(1);
+    expect(api.callsTo(`GET ${H}/sick-bay/visits/${V1}`)).toHaveLength(1);
+  });
+
+  it("does not read the visit again when nothing was added", async () => {
+    boot({ [`POST ${H}/sick-bay/visits`]: { status: 201, body: { visit: apiVisit() } } });
+    await logVisit(T, draft(), { beforeClose: hook(0) });
+    expect(api.callsTo(`GET ${H}/sick-bay/visits/${V1}`)).toHaveLength(0);
+  });
+
+  it("says the visit was logged when a medicine is refused, closes nothing and tells the nurse not to log it again", async () => {
+    boot({
+      [`POST ${H}/sick-bay/visits`]: { status: 201, body: { visit: apiVisit() } },
+      [`POST ${H}/sick-bay/visits/${V1}/medications`]: refused("conflict", 409, "Only 2 of Paracetamol in stock"),
+    });
+    const err = await logVisit(T, draft({ outcome: "home", time_out: "2026-11-24T09:00:00Z" }), { beforeClose: async (v) => {
+      await addVisitMedication(T, v.id, { drug: "Paracetamol", dose: "500mg", given_at: "2026-11-24T08:30:00Z", inventory_item_id: ITEM, stock_quantity: 5 });
+      return 1;
+    } }).catch((e: unknown) => e);
+    expect((err as Error).message).toContain("The visit was logged");
+    expect((err as Error).message).toContain("Only 2 of Paracetamol in stock");
+    expect((err as Error).message).toContain("Do not log it again");
+    expect(api.callsTo(`PATCH ${H}/sick-bay/visits/${V1}`)).toHaveLength(0);
+    expect(api.callsTo(`POST ${H}/sick-bay/visits`)).toHaveLength(1);
+  });
+
+  it("adds medicine to a visit being carried on before the change that closes it", async () => {
+    const order: string[] = [];
+    boot({
+      [`GET ${H}/sick-bay/board`]: list("visits", [apiVisit({ row_version: 3 })]),
+      [`GET ${P}/learners/${L1}`]: refused("forbidden", 403),
+      [`POST ${H}/sick-bay/visits/${V1}/medications`]: () => { order.push("medicine"); return { status: 201, body: { medication: apiMedication() } }; },
+      [`PATCH ${H}/sick-bay/visits/${V1}`]: () => { order.push("close"); return { body: { visit: apiVisit({ row_version: 4, outcome: "home", time_out: "2026-11-24T09:00:00Z" }) } }; },
+    });
+    await fetchOpenVisits(T);
+    await updateVisit(V1, draft({ outcome: "home", time_out: "2026-11-24T09:00:00Z" }), { beforeClose: async (v) => {
+      await addVisitMedication(T, v.id, { drug: "Paracetamol", dose: "500mg", given_at: "2026-11-24T08:30:00Z", inventory_item_id: null, stock_quantity: null });
+      return 1;
+    } });
+    expect(order).toEqual(["medicine", "close"]);
+  });
+
+  it("sends a medicine trimmed, with its stock line and units only when it came off stock, and a fresh idempotency key each call", async () => {
+    boot({ [`POST ${H}/sick-bay/visits/${V1}/medications`]: { status: 201, body: { medication: apiMedication() } } });
+    await addVisitMedication(T, V1, { drug: " Paracetamol ", dose: " 500mg ", given_at: "2026-11-24T08:30:00.000Z", inventory_item_id: ITEM, stock_quantity: 2 });
+    await addVisitMedication(T, V1, { drug: "ORS", dose: "1 sachet", given_at: "2026-11-24T08:40:00.000Z", inventory_item_id: null, stock_quantity: null });
+    const calls = api.callsTo(`POST ${H}/sick-bay/visits/${V1}/medications`);
+    expect(calls[0]!.body).toEqual({ drug: "Paracetamol", dose: "500mg", given_at: "2026-11-24T08:30:00.000Z", inventory_item_id: ITEM, stock_quantity: 2 });
+    expect(calls[1]!.body).toEqual({ drug: "ORS", dose: "1 sachet", given_at: "2026-11-24T08:40:00.000Z" });
+    expect(idempotencyKeyOf(calls[0]!)).toBeTruthy();
+    expect(idempotencyKeyOf(calls[1]!)).toBeTruthy();
+    expect(idempotencyKeyOf(calls[0]!)).not.toBe(idempotencyKeyOf(calls[1]!));
+  });
+
+  it("passes on the API's refusals of a medicine: not enough stock, a visit that has left the sick bay, a line that is not Medical", async () => {
+    for (const [status, code, message] of [[409, "conflict", "Only 1 of Paracetamol in stock"], [409, "conflict", "A discharged sick bay visit is final"], [400, "validation_error", "Pick a Medical stock line from this school's inventory"]] as const) {
+      boot({ [`POST ${H}/sick-bay/visits/${V1}/medications`]: refused(code, status, message) });
+      const err = await addVisitMedication(T, V1, { drug: "x", dose: "y", given_at: "2026-11-24T08:30:00Z", inventory_item_id: ITEM, stock_quantity: 1 }).catch((e: unknown) => e);
+      expect(isApiError(err) && [err.status, err.code, err.message]).toEqual([status, code, message]);
+    }
+  });
+
+  it("lists the Medical stock lines, every page, as the picker needs them", async () => {
+    boot({
+      [`GET ${H}/medical-stock`]: (call) => (call.query.get("cursor") === "p2"
+        ? list("items", [{ id: "92222222-2222-4222-8222-222222222222", name: "ORS", quantity: 40, unit: "sachets" }])
+        : list("items", [{ id: ITEM, name: "Paracetamol 500mg", quantity: 120, unit: "tablets" }], "p2")),
+    });
+    expect(await fetchMedicalStock(T)).toEqual([
+      { id: ITEM, name: "Paracetamol 500mg", quantity: 120 },
+      { id: "92222222-2222-4222-8222-222222222222", name: "ORS", quantity: 40 },
+    ]);
+    expect(api.callsTo(`GET ${H}/medical-stock`)).toHaveLength(2);
+  });
+
+  it("marks the register from a visit, and the next change to that visit goes at the version the mark left", async () => {
+    boot({
+      [`GET ${H}/sick-bay/board`]: list("visits", [apiVisit({ row_version: 2, outcome: "home", time_out: "2026-11-24T09:00:00Z" })]),
+      [`GET ${P}/learners/${L1}`]: refused("forbidden", 403),
+      [`POST ${H}/sick-bay/visits/${V1}/attendance`]: { body: { visit: apiVisit({ row_version: 3, outcome: "home", time_out: "2026-11-24T09:00:00Z", attendance_mark: "excused", attendance_marked_at: "2026-11-24T09:05:00Z" }), register: { taken_on: "2026-11-24", sessions: ["morning"], mark: "excused" } } },
+      [`PATCH ${H}/sick-bay/visits/${V1}`]: { body: { visit: apiVisit({ row_version: 4 }) } },
+    });
+    await fetchOpenVisits(T);
+    await markVisitAttendance(V1, "excused");
+    const call = api.callsTo(`POST ${H}/sick-bay/visits/${V1}/attendance`)[0]!;
+    expect(call.body).toEqual({ mark: "excused" });
+    expect(idempotencyKeyOf(call)).toBeTruthy();
+    await updateVisit(V1, draft({ outcome: "home", time_out: "2026-11-24T09:00:00Z", correction_reason: "Added the follow-up" }));
+    expect((api.callsTo(`PATCH ${H}/sick-bay/visits/${V1}`)[0]!.body as { row_version: number }).row_version).toBe(3);
+  });
+
+  it("passes on the API's refusal to mark the register (no class, no term, an outcome that is not sent home)", async () => {
+    boot({ [`POST ${H}/sick-bay/visits/${V1}/attendance`]: refused("conflict", 409, "No term at this school covers 2026-11-24.") });
+    const err = await markVisitAttendance(V1, "absent").catch((e: unknown) => e);
+    expect(isApiError(err) && err.message).toBe("No term at this school covers 2026-11-24.");
+  });
+
+  it("sends a changed time in with the reason, and says nothing about the time when the nurse left it", async () => {
+    boot({
+      [`GET ${H}/sick-bay/board`]: list("visits", [apiVisit({ time_in: "2026-11-24T08:00:23.456Z", row_version: 1 })]),
+      [`GET ${P}/learners/${L1}`]: refused("forbidden", 403),
+      [`PATCH ${H}/sick-bay/visits/${V1}`]: { body: { visit: apiVisit({ row_version: 2 }) } },
+    });
+    await fetchOpenVisits(T);
+    // untouched: the same string the visit came with
+    await updateVisit(V1, draft({ time_in: "2026-11-24T08:00:23.456Z" }));
+    // the time box only has minutes: the same minute is the same time
+    await updateVisit(V1, draft({ time_in: "2026-11-24T08:00:00.000Z" }));
+    // changed to another minute: sent, with the reason
+    await updateVisit(V1, draft({ time_in: "2026-11-24T07:45:00.000Z", correction_reason: "  Wrote the wrong time  " }));
+    const bodies = api.callsTo(`PATCH ${H}/sick-bay/visits/${V1}`).map((c) => c.body as Record<string, unknown>);
+    expect("time_in" in bodies[0]!).toBe(false);
+    expect("time_in" in bodies[1]!).toBe(false);
+    expect(bodies[2]).toMatchObject({ time_in: "2026-11-24T07:45:00.000Z", correction_reason: "Wrote the wrong time" });
+  });
+
+  it("passes on the API's refusal of a time in (no reason, in the future, after the time out)", async () => {
+    boot({
+      [`GET ${H}/sick-bay/board`]: list("visits", [apiVisit()]),
+      [`GET ${P}/learners/${L1}`]: refused("forbidden", 403),
+      [`PATCH ${H}/sick-bay/visits/${V1}`]: refused("validation_error", 400, "correction_reason (3 characters or more) is required to change time_in"),
+    });
+    await fetchOpenVisits(T);
+    const err = await updateVisit(V1, draft({ time_in: "2026-11-24T07:00:00.000Z" })).catch((e: unknown) => e);
+    expect(isApiError(err) && err.status).toBe(400);
+  });
+});
+
 describe("what the API cannot do, which throws before any call", () => {
   it.each([
-    ["medicine given at a visit", () => addVisitMedication(T, V1, { drug: "Paracetamol", dose: "500mg", given_at: "2026-11-24T08:00:00Z", inventory_item_id: null, stock_quantity: null })],
-    ["medical stock", () => fetchMedicalStock(T)],
-    ["marking the register from a visit", () => markVisitAttendance(V1, "excused")],
     ["medication schedules", () => fetchSchedules(T, "2026-11-01", "2026-11-30")],
     ["medication doses", () => fetchDoses(T, "2026-11-01", "2026-11-30")],
     ["saving a schedule", () => saveSchedule(T, {} as never)],
