@@ -6,7 +6,7 @@ import {
 } from "../session";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { apiClient, resetApiClient, setApiTokenStore } from "./client";
-import { adminAreasFromPermissions, accentFromApi, forgetApiSchools, profileFromApi, roleOutsideSchools, tenantFromApi, viewOfMe, type MeView } from "./sessionApi";
+import { adminAreasFromPermissions, accentFromApi, forgetApiSchools, forgetPermissionCodes, permissionCodes, profileFromApi, roleOutsideSchools, tenantFromApi, viewOfMe, type MeView } from "./sessionApi";
 import { createMemoryTokenStore, type TokenStore } from "./tokenStore";
 import { fetchTenantSlug } from "../platform";
 
@@ -175,6 +175,22 @@ describe("loadSchoolSession on the API", () => {
     expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(0);
   });
 
+  it("asks only a school administrator for the school profile: anyone else would be refused, and the refusal is audited on every page load", async () => {
+    for (const role of ["parent", "student", "driver", "teacher", "staff"]) {
+      boot(school({
+        "GET /v1/auth/me": { body: me({ memberships: [membership({ role })] }) },
+        "GET /v1/rbac/permissions": { body: { items: [], page: { limit: 200, next_cursor: null } } },
+      }));
+      const s = await loadSchoolSession("alliance");
+      expect(s?.profile?.role).toBe(role);
+      expect(s?.tenant).toMatchObject({ name: "Alliance High" });
+      expect(api.callsTo(`GET /v1/tenants/${SCHOOL}/school-profile`)).toHaveLength(0);
+    }
+    boot(school({ "GET /v1/auth/me": { body: me({ memberships: [membership({ role: "school_admin" })] }) } }));
+    await loadSchoolSession("alliance");
+    expect(api.callsTo(`GET /v1/tenants/${SCHOOL}/school-profile`)).toHaveLength(1);
+  });
+
   it("shows the school without its profile when the person may not read it", async () => {
     boot(school({ [`GET /v1/tenants/${SCHOOL}/school-profile`]: { status: 403, body: { error: { code: "forbidden", message: "no" } } } }));
     const s = await loadSchoolSession("alliance");
@@ -280,6 +296,61 @@ describe("loadSchoolSession on the API", () => {
   });
 });
 
+describe("permissionCodes", () => {
+  const route = { "GET /v1/rbac/permissions": permissions(["resource.learner.read"]) };
+
+  it("is read once for calls made at the same moment and for a few seconds after, each caller getting its own copy", async () => {
+    boot(route);
+    const [a, b] = await Promise.all([permissionCodes(SCHOOL), permissionCodes(SCHOOL)]);
+    expect(a).toEqual(["resource.learner.read"]);
+    a.push("changed-by-a-caller");
+    expect(b).toEqual(["resource.learner.read"]);
+    expect(await permissionCodes(SCHOOL)).toEqual(["resource.learner.read"]);
+    expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(1);
+  });
+
+  it("reads again once the few seconds are over", async () => {
+    boot(route);
+    vi.useFakeTimers();
+    await permissionCodes(SCHOOL);
+    vi.advanceTimersByTime(10_001);
+    await permissionCodes(SCHOOL);
+    expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(2);
+  });
+
+  it("is kept per school", async () => {
+    boot(route);
+    await permissionCodes(SCHOOL);
+    await permissionCodes(OTHER_SCHOOL);
+    expect(api.callsTo("GET /v1/rbac/permissions").map((c) => c.headers["x-tenant-id"])).toEqual([SCHOOL, OTHER_SCHOOL]);
+  });
+
+  it("never answers a different person on the same tab: a new sign-in reads again", async () => {
+    boot(route);
+    await permissionCodes(SCHOOL);
+    store.set({ ...SESSION, token: "tok-2", userId: "88888888-8888-4888-8888-888888888888" });
+    await permissionCodes(SCHOOL);
+    expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(2);
+  });
+
+  it("is forgotten on request and when the schools are forgotten (sign-out)", async () => {
+    boot(route);
+    await permissionCodes(SCHOOL);
+    forgetPermissionCodes();
+    await permissionCodes(SCHOOL);
+    forgetApiSchools();
+    await permissionCodes(SCHOOL);
+    expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(3);
+  });
+
+  it("does not keep a read that failed", async () => {
+    let n = 0;
+    boot({ "GET /v1/rbac/permissions": () => (++n === 1 ? { status: 500, body: { error: { code: "internal_error", message: "boom" } } } : permissions(["resource.learner.read"])) });
+    await expect(permissionCodes(SCHOOL)).rejects.toMatchObject({ code: "internal_error" });
+    expect(await permissionCodes(SCHOOL)).toEqual(["resource.learner.read"]);
+  });
+});
+
 describe("the rest of session.ts on the API", () => {
   it("org console (S11): a session the server no longer honours answers null (the rest is in orgApi.test.ts)", async () => {
     boot({ "GET /v1/auth/me": { status: 401, body: { error: { code: "unauthorized", message: "Session expired" } } } });
@@ -356,8 +427,16 @@ describe("the rest of session.ts on the API", () => {
 
   it("finds the address of the school to open", async () => {
     boot({ [`GET /v1/tenants/${SCHOOL}`]: { body: tenant() }, [`GET /v1/tenants/${SCHOOL}/school-profile`]: { body: profile({ institution_type: "higher_ed" }) } });
-    expect(await fetchHomeDestination(USER, { role: "teacher", tenant_id: SCHOOL })).toEqual({ slug: "alliance", institutionType: "higher_ed", pickOrganization: false });
+    expect(await fetchHomeDestination(USER, { role: "school_admin", tenant_id: SCHOOL })).toEqual({ slug: "alliance", institutionType: "higher_ed", pickOrganization: false });
     expect(await fetchHomeDestination(USER, { role: "org_admin", tenant_id: null })).toEqual({ slug: null, pickOrganization: false });
+  });
+
+  it("does not ask anyone but a school administrator for the school profile: the refusal would be audited at every sign-in", async () => {
+    for (const role of ["parent", "student", "driver", "teacher", "staff"] as const) {
+      boot({ [`GET /v1/tenants/${SCHOOL}`]: { body: tenant({ institutionType: "higher_ed" }) } });
+      expect(await fetchHomeDestination(USER, { role, tenant_id: SCHOOL })).toEqual({ slug: "alliance", institutionType: "higher_ed", pickOrganization: false });
+      expect(api.callsTo(`GET /v1/tenants/${SCHOOL}/school-profile`)).toHaveLength(0);
+    }
   });
 
   it("finds a higher-education school for a lecturer, who may read the school record but not its profile", async () => {
