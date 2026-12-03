@@ -47,4 +47,8 @@ On the API a sign-in is made by an **invitation**, not by the school choosing a 
     `not_configured` for them), so the school hands over the code. The web page that takes it is `/accept-invite` (above). A phone (SMS)
     invitation can only be accepted by someone already signed in (`guardian_accept_invitation` takes `p_session_user` and answers
     `login_required` without it), and nothing makes an account for a guardian who has only a phone number, so a phone-only guardian has no way in
-    unless the school also records an e-mail address for them.
+    unless the school also records an e-mail address for them. **The web now lets the school record it** (FIG-2374, option 2): on a learner's
+    guardian row a guardian with only a phone, or with neither, shows **Add e-mail**; it saves with `PATCH /guardians/{id}` (`resource.guardian.write`,
+    body `{ email }`), the row reloads and the invite button then offers e-mail. It helps only when the school can get an e-mail address from the
+    parent. Still open, to plan after the pilot: letting a phone invitation create an account (a phone number as the sign-in, with an SMS code or
+    a password on accept), which is a product decision and API work.

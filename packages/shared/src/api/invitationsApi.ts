@@ -51,6 +51,29 @@ export function guardianInviteMethod(contact: { email: string | null; phone: str
   return null;
 }
 
+/** What is wrong with an e-mail address typed for a guardian, in words for a person; null when it can be sent to the server. */
+export function guardianEmailProblem(email: string): string | null {
+  const e = email.trim();
+  if (!e) return "Type the e-mail address.";
+  if (e.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return "That does not look like an e-mail address.";
+  return null;
+}
+
+/**
+ * Records a guardian's e-mail address (`PATCH .../guardians/{id}`, `resource.guardian.write`), so the school can then invite them by
+ * e-mail. A guardian known only by a phone number cannot get an account: the API accepts a phone invitation only from someone who
+ * is already signed in (FIG-2374). The server checks the address again and refuses one it does not accept.
+ */
+export async function apiSetGuardianEmail(tenantId: string, guardianId: string, email: string): Promise<void> {
+  const problem = guardianEmailProblem(email);
+  if (problem) throw new Error(problem);
+  await apiClient().patch("/v1/tenants/{tenantId}/guardians/{guardianId}", {
+    path: { tenantId, guardianId },
+    tenantId,
+    body: { email: email.trim() },
+  });
+}
+
 /** Invites (or invites again: a new invitation replaces the open one) one guardian for one learner. A guardian who already has a login is a 409. */
 export async function apiInviteGuardian(input: { tenantId: string; guardianId: string; learnerId: string; method: GuardianInviteMethod }): Promise<InvitationSent & { method: GuardianInviteMethod }> {
   const res = await apiClient().post("/v1/tenants/{tenantId}/guardians/{guardianId}/invitations", {
