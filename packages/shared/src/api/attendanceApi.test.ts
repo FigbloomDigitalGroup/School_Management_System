@@ -198,6 +198,17 @@ describe("teacher attendance console helpers on API", () => {
     id, tenantId: T, admission_no, full_name, gender: "female", boarding: false,
     date_of_birth: "2011-01-01", active: true, archived_at: null, ...stamp,
   });
+  /** `GET /v1/rbac/permissions` for someone holding exactly `items`. */
+  const holds = (...items: string[]): FakeReply => ({
+    body: {
+      role: "teacher", tenantId: T, mayAdminister: false, isOrgAdminForTenant: false, isSuperAdmin: false,
+      delegatedPermissions: [], actingVia: "membership", items, page: page(),
+    },
+  });
+  /** One row of `GET /me/teaching/learners`. */
+  const teaching = (learnerId: string, full_name: string, admission_no: string, classId: string = C1) => ({
+    learner_id: learnerId, full_name, admission_no, class_id: classId,
+  });
 
   describe("which classes a teacher gets", () => {
     const C3 = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3";
@@ -313,6 +324,7 @@ describe("teacher attendance console helpers on API", () => {
 
   it("builds class roster and today's class progress, and degrades health/sick-bay to empty maps", async () => {
     boot({
+      ["GET /v1/rbac/permissions"]: holds("resource.learner.read"),
       [`GET ${P}/class-memberships`]: list("memberships", [
         { id: "m1", tenantId: T, learner_id: L2, class_id: C1, academic_year_id: YEAR, active: true, archived_at: null, ...stamp },
         { id: "m2", tenantId: T, learner_id: L1, class_id: C1, academic_year_id: YEAR, active: true, archived_at: null, ...stamp },
@@ -343,5 +355,92 @@ describe("teacher attendance console helpers on API", () => {
 
     expect((await fetchHealthFlagsForStudents([L1])).size).toBe(0);
     expect((await fetchClassSickBay(C1)).size).toBe(0);
+  });
+
+  describe("a plain teacher (no People area) takes the register of their own class", () => {
+    const plainTeacher = holds("resource.teaching.read", "resource.attendance.read", "resource.attendance.write");
+
+    it("reads the roster from /me/teaching/learners, one class, by name, and never asks for the learner list", async () => {
+      boot({
+        ["GET /v1/rbac/permissions"]: plainTeacher,
+        [`GET ${P}/me/teaching/learners`]: list("learners", [
+          teaching(L2, "Zara Mwangi", "ADM-2"),
+          teaching(L1, "Amina Ochieng", "ADM-1"),
+          teaching(L1, "Amina Ochieng", "ADM-1"), // the same learner twice is one line in the register
+        ]),
+      });
+
+      const roster = await fetchClassRoster(C1);
+
+      expect(roster.map((s) => [s.id, s.full_name, s.admission_no, s.class_id, s.active])).toEqual([
+        [L1, "Amina Ochieng", "ADM-1", C1, true],
+        [L2, "Zara Mwangi", "ADM-2", C1, true],
+      ]);
+      expect(api.callsTo(`GET ${P}/me/teaching/learners`)[0]!.query.get("classId")).toBe(C1);
+      expect(api.callsTo(`GET ${P}/learners`)).toHaveLength(0);
+      expect(api.callsTo(`GET ${P}/class-memberships`)).toHaveLength(0);
+    });
+
+    it("reads every page of the teacher's learners", async () => {
+      boot({
+        ["GET /v1/rbac/permissions"]: plainTeacher,
+        [`GET ${P}/me/teaching/learners`]: (call) =>
+          call.query.get("cursor") === "c2"
+            ? list("learners", [teaching(L2, "Zara Mwangi", "ADM-2")])
+            : list("learners", [teaching(L1, "Amina Ochieng", "ADM-1")], "c2"),
+      });
+
+      expect((await fetchClassRoster(C1)).map((s) => s.full_name)).toEqual(["Amina Ochieng", "Zara Mwangi"]);
+    });
+
+    it("an empty class is an empty roster, not an error", async () => {
+      boot({ ["GET /v1/rbac/permissions"]: plainTeacher, [`GET ${P}/me/teaching/learners`]: list("learners", []) });
+      expect(await fetchClassRoster(C1)).toEqual([]);
+    });
+
+    it("passes on a refusal (someone who teaches nothing and holds no teaching read) instead of showing an empty class", async () => {
+      boot({ ["GET /v1/rbac/permissions"]: holds(), [`GET ${P}/me/teaching/learners`]: refused("forbidden", 403) });
+      await expect(fetchClassRoster(C1)).rejects.toThrow();
+    });
+
+    it("counts today's register progress for their classes from the same read, names of absent learners included", async () => {
+      boot({
+        ["GET /v1/rbac/permissions"]: plainTeacher,
+        [`GET ${P}/me/teaching/learners`]: list("learners", [
+          teaching(L1, "Amina Ochieng", "ADM-1"),
+          teaching(L2, "Zara Mwangi", "ADM-2"),
+          teaching("10000009-1111-4111-8111-111111111111", "Other Class Learner", "ADM-9", C2),
+        ]),
+        [`GET ${P}/attendance-registers`]: list("registers", [
+          regRow({ id: "r1", learner_id: L1, mark: "present", taken_on: today("Africa/Nairobi"), marked_at: "2026-05-10T08:05:00Z" }),
+          regRow({ id: "r2", learner_id: L2, mark: "absent", note: "Sick", taken_on: today("Africa/Nairobi"), marked_at: "2026-05-10T08:01:00Z" }),
+        ]),
+      });
+
+      const progress = await fetchTeacherClassProgress([{ id: C1, name: "Form 1 East" }], "morning", "Africa/Nairobi");
+
+      expect(progress.get(C1)).toEqual({
+        present: 1, absent: 1, late: 0, total: 2, submitted: true, submittedAt: "2026-05-10T08:01:00Z",
+        away: [{ name: "Zara Mwangi", mark: "absent", note: "Sick" }],
+      });
+      expect(api.callsTo(`GET ${P}/learners`)).toHaveLength(0);
+      expect(api.callsTo(`GET ${P}/class-memberships`)).toHaveLength(0);
+    });
+  });
+
+  it("someone who may read the learner list keeps the full records and the school-wide read", async () => {
+    boot({
+      ["GET /v1/rbac/permissions"]: holds("resource.learner.read", "resource.teaching.read"),
+      [`GET ${P}/class-memberships`]: list("memberships", [
+        { id: "m1", tenantId: T, learner_id: L1, class_id: C1, academic_year_id: YEAR, active: true, archived_at: null, ...stamp },
+      ]),
+      [`GET ${P}/learners`]: list("learners", [learnerRow(L1, "Amina Ochieng", "ADM-1")]),
+    });
+
+    const roster = await fetchClassRoster(C1);
+
+    expect(roster).toHaveLength(1);
+    expect(roster[0]).toMatchObject({ id: L1, gender: "female", date_of_birth: "2011-01-01", boarding: false });
+    expect(api.callsTo(`GET ${P}/me/teaching/learners`)).toHaveLength(0);
   });
 });

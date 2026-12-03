@@ -32,6 +32,9 @@ const mark = (assessment: string, learner: string, score: string) => ({
 const page = { limit: 200, next_cursor: null };
 const list = (key: string, items: unknown[]): FakeReply => ({ body: { [key]: items, page } });
 const refused = (status = 403): FakeReply => ({ status, body: { error: { code: status === 403 ? "forbidden" : "not_found", message: "no" } } });
+const permissionList = (items: string[]): FakeReply => ({
+  body: { role: "teacher", tenantId: T, mayAdminister: false, isOrgAdminForTenant: false, isSuperAdmin: false, delegatedPermissions: [], actingVia: "membership", items, page },
+});
 const term = (id: string, label: string, starts: string) => ({ id, tenantId: T, academic_year_id: YEAR, index: 1, label, starts_on: starts, ends_on: "2026-08-01", is_current: false, ...stamp });
 const klass = { id: C1, tenantId: T, academic_year_id: YEAR, name: "Form 2 East", education_level: "secondary", form_level: 2, pathway: null, stream: null, class_teacher_staff_id: null, active: true, archived_at: null, ...stamp };
 const subject = (id: string, name: string) => ({ id, tenantId: T, code: name.slice(0, 3), name, active: true, archived_at: null, ...stamp });
@@ -95,6 +98,8 @@ function performanceRoutes(extra: Record<string, FakeRoute> = {}): Record<string
     [`GET ${P}/academic-years`]: list("academic_years", [year]),
     [`GET ${P}/teaching-assignments`]: list("assignments", [{ id: "ta", tenantId: T, staff_member_id: ST1, class_id: C1, subject_id: S1, active: true, archived_at: null, ...stamp }]),
     [`GET ${P}/staff`]: list("staff", [{ id: ST1, tenantId: T, userId: null, full_name: "Joyce Grader", classification: "teacher", active: true, ...stamp }]),
+    // Someone who may read the learner list (People area) unless a test says otherwise.
+    ["GET /v1/rbac/permissions"]: permissionList(["resource.learner.read"]),
     ...extra,
   };
 }
@@ -192,9 +197,23 @@ describe("each learner's mean and one learner's history", () => {
   });
 
   it("returns nothing for someone who may not read learners' names", async () => {
-    boot(performanceRoutes({ [`GET ${P}/learners`]: refused(), [`GET ${P}/class-memberships`]: list("memberships", memberships()) }));
+    // Neither the learner list nor the teacher's own classes (a parent, a student, a driver).
+    boot(performanceRoutes({ ["GET /v1/rbac/permissions"]: permissionList([]), [`GET ${P}/me/teaching/learners`]: refused() }));
     expect(await fetchClassLearnerMeans(C1)).toEqual([]);
     expect(await fetchClassLearnerNames(C1)).toEqual([]);
+  });
+
+  it("gives a plain teacher the names of the learners of their own class, from /me/teaching, without the learner list", async () => {
+    boot(performanceRoutes({
+      ["GET /v1/rbac/permissions"]: permissionList(["resource.teaching.read"]),
+      [`GET ${P}/me/teaching/learners`]: list("learners", [
+        { learner_id: L2, full_name: "Brian Kamau", admission_no: "ADM-2", class_id: C1 },
+        { learner_id: L1, full_name: "Amina Otieno", admission_no: "ADM-1", class_id: C1 },
+      ]),
+    }));
+    expect(await fetchClassLearnerNames(C1)).toEqual([{ id: L1, full_name: "Amina Otieno" }, { id: L2, full_name: "Brian Kamau" }]);
+    expect(api.callsTo(`GET ${P}/learners`)).toHaveLength(0);
+    expect(api.callsTo(`GET ${P}/class-memberships`)).toHaveLength(0);
   });
 
   it("lists the class's learners by name", async () => {

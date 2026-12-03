@@ -420,9 +420,56 @@ export async function apiFetchTeacherClasses(teacherUserId: string, tenantId?: s
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Active learners currently enrolled in `classId`, sorted alphabetically by full name. */
+/**
+ * Whether the signed-in person may read the school's learner list (`resource.learner.read`, the People area). A plain teacher
+ * may not: they read the learners of the classes they teach from `GET /me/teaching/learners` instead. Decided from the person's
+ * permissions so a teacher's page never makes the read the API then refuses (and audits as a 403).
+ */
+async function mayReadLearnerList(tenantId: string): Promise<boolean> {
+  return (await permissionCodes(tenantId)).includes("resource.learner.read");
+}
+
+/**
+ * The active learners of the classes the signed-in person teaches, by name and admission number only (`GET /me/teaching/learners`,
+ * every page). `classId` narrows to one class. One row per active class membership of an active learner.
+ */
+async function teachingLearners(tenantId: string, classId?: string) {
+  return listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/me/teaching/learners", {
+      path: { tenantId },
+      query: { classId, limit: API_PAGE_LIMIT, cursor },
+      tenantId,
+    });
+    return { items: r.learners, page: r.page };
+  });
+}
+
+/**
+ * Active learners currently enrolled in `classId`, sorted alphabetically by full name. Someone who may read the learner list gets
+ * the full records. A plain teacher gets the same learners from `/me/teaching/learners`, which carries no date of birth, gender or
+ * boarding, so those are left empty (the register shows names and admission numbers).
+ */
 export async function apiFetchClassRoster(classId: string, tenantId?: string): Promise<Student[]> {
   const tid = tenantIdOrThrow(tenantId);
+  if (!(await mayReadLearnerList(tid))) {
+    const seen = new Set<string>();
+    return (await teachingLearners(tid, classId))
+      .filter((l) => l.class_id === classId && !seen.has(l.learner_id) && seen.add(l.learner_id))
+      .map(
+        (l): Student => ({
+          id: l.learner_id,
+          tenant_id: tid,
+          admission_no: l.admission_no,
+          full_name: l.full_name,
+          class_id: classId,
+          date_of_birth: null,
+          gender: null,
+          boarding: false,
+          active: true,
+        }),
+      )
+      .sort((a, b) => a.full_name.localeCompare(b.full_name));
+  }
   const [memberships, learners] = await Promise.all([
     listAllPages(async (cursor) => {
       const r = await apiClient().get("/v1/tenants/{tenantId}/class-memberships", {
@@ -448,19 +495,9 @@ export async function apiFetchClassRoster(classId: string, tenantId?: string): P
     .sort((a, b) => a.full_name.localeCompare(b.full_name));
 }
 
-/** Today's attendance progress across a teacher's classes on the API. */
-export async function apiFetchTeacherClassProgress(
-  classes: Pick<ClassGroup, "id" | "name">[],
-  session: AttendanceSession,
-  timeZone?: string,
-  tenantId?: string,
-): Promise<Map<string, ClassProgress>> {
-  const out = new Map<string, ClassProgress>();
-  if (classes.length === 0) return out;
-  const tid = tenantIdOrThrow(tenantId);
-  const wantedClassIds = new Set(classes.map((c) => c.id));
-
-  const [memberships, learners, registers] = await Promise.all([
+/** Active class memberships and the names of the active learners, school-wide (the learner list and the class memberships). */
+async function schoolMembers(tid: string) {
+  const [memberships, learners] = await Promise.all([
     listAllPages(async (cursor) => {
       const r = await apiClient().get("/v1/tenants/{tenantId}/class-memberships", {
         path: { tenantId: tid },
@@ -477,10 +514,40 @@ export async function apiFetchTeacherClassProgress(
       });
       return { items: r.learners, page: r.page };
     }),
+  ]);
+  return {
+    memberships: memberships.map((m) => ({ class_id: m.class_id, learner_id: m.learner_id })),
+    learnerNames: new Map(learners.filter((l) => l.active).map((l) => [l.id, l.full_name] as const)),
+  };
+}
+
+/** The same two things for a plain teacher: only the classes they teach, from `/me/teaching/learners` (one read, no People area). */
+async function teachingMembers(tid: string) {
+  const rows = await teachingLearners(tid);
+  return {
+    memberships: rows.map((r) => ({ class_id: r.class_id, learner_id: r.learner_id })),
+    learnerNames: new Map(rows.map((r) => [r.learner_id, r.full_name] as const)),
+  };
+}
+
+/** Today's attendance progress across a teacher's classes on the API. */
+export async function apiFetchTeacherClassProgress(
+  classes: Pick<ClassGroup, "id" | "name">[],
+  session: AttendanceSession,
+  timeZone?: string,
+  tenantId?: string,
+): Promise<Map<string, ClassProgress>> {
+  const out = new Map<string, ClassProgress>();
+  if (classes.length === 0) return out;
+  const tid = tenantIdOrThrow(tenantId);
+  const wantedClassIds = new Set(classes.map((c) => c.id));
+
+  const mayList = await mayReadLearnerList(tid);
+  const [{ memberships, learnerNames }, registers] = await Promise.all([
+    mayList ? schoolMembers(tid) : teachingMembers(tid),
     listRegisters(tid, { takenOn: today(timeZone), session }),
   ]);
 
-  const learnerNames = new Map(learners.filter((l) => l.active).map((l) => [l.id, l.full_name]));
   const totalByClass = new Map<string, number>();
   for (const m of memberships) {
     if (wantedClassIds.has(m.class_id) && learnerNames.has(m.learner_id)) {
