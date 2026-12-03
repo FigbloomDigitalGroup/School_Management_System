@@ -20,6 +20,12 @@ On the API a sign-in is made by an **invitation**, not by the school choosing a 
 - Every invitation or reset answers `delivery`. When the message was not sent (no e-mail provider, or it failed; a local API never sends) the
   single-use code or link comes back once and is shown for the school to hand over, with a Copy button. Staff links are the web's own
   `/accept-invite?token=` and `/reset-password?token=` addresses.
+- **"Forgot your password?" (`/forgot-password`) cannot say whether the e-mail went.** `POST /v1/auth/password-reset/request` answers the same 202
+  for every address (so it cannot be used to find out who has an account) and for every outcome of the send: a school whose e-mail is off, and
+  a send that failed, look the same as one that went. So the page says a link is "on its way", never "we have sent it", and tells the person
+  to ask the school office when nothing arrives. The office can issue a **staff** member a new reset link (Staff card, Sign-in); that
+  page has no such control for a parent (and an existing account cannot accept a new guardian invitation without signing in first), so a
+  parent who forgot their password and gets no e-mail has no way back through the web yet. The reset page (`/reset-password`) checks the server's password rule (10 characters, letters and numbers) before it sends.
 
 | Hidden or missing on the API build | Why |
 |---|---|
