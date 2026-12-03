@@ -9,6 +9,7 @@ import type { components } from "./schema";
 import { newIdempotencyKey } from "../queue";
 import { permissionCodes } from "./sessionApi";
 import { listAcademicTerms, listApiSubjects, listClasses, subjectFromApi } from "./setupApi";
+import { apiMyStaffId } from "./teachingLookups";
 
 /**
  * Exams and marks on apps/api (the grades slice): the API side of exams.ts and the marks functions of teacherData.ts.
@@ -331,38 +332,50 @@ export async function apiFetchGradesAccess(tenantId?: string): Promise<GradesAcc
     throw err;
   }
   const may = (code: string) => codes.includes(code);
-  const gradebook = may("resource.academics.read") && may("resource.learner.read");
+  // The school-wide reads (Academics and People areas), or a teacher's own classes: a teacher with no admin area reads their classes' terms,
+  // assessments and marks, and the names of their learners (`/me/teaching/learners`), and may save marks as a class assessor. Publishing stays
+  // with an Academics writer.
+  const gradebook = (may("resource.academics.read") && may("resource.learner.read")) || may("resource.teaching.read");
   return { gradebook, gradebookReason: gradebook ? null : GRADEBOOK_REFUSED, publish: may("resource.academics.write") };
 }
 
 export const GRADEBOOK_REFUSED =
   "The new system does not let you read this school's terms, subjects and learners with the access you have, so the Gradebook cannot open for you yet. Ask the school office to give you the Academics and People areas.";
 
-/** The subjects this teacher teaches in one class: their own teaching assignments there. Someone who may not read the staff list has none to show. */
+/**
+ * The staff id of the person `teacherUserId`. Someone who may read the staff list finds them there; anyone else (a plain teacher) reads
+ * their own record (`GET /staff/me`, open to every member), decided from their permissions so no read is made only to be refused.
+ */
+async function staffIdOf(tenantId: string, teacherUserId: string): Promise<string | null> {
+  if ((await permissionCodes(tenantId)).includes("resource.staff.read")) {
+    try {
+      const staff = await listAllPages(async (cursor) => {
+        const r = await apiClient().get("/v1/tenants/{tenantId}/staff", { path: { tenantId }, query: { active: true, limit: API_PAGE_LIMIT, cursor }, tenantId });
+        return { items: r.staff, page: r.page };
+      });
+      return staff.find((s) => s.userId === teacherUserId)?.id ?? null;
+    } catch (err) {
+      if (!(isApiError(err) && err.code === "forbidden")) throw err;
+    }
+  }
+  return apiMyStaffId(tenantId);
+}
+
+/** The subjects this teacher teaches in one class: their own teaching assignments there. A person with no linked staff record has none. */
 export async function apiFetchTeacherSubjectsForClass(teacherUserId: string, classId: string, tenantId?: string): Promise<Subject[]> {
   const tid = tenantIdOrThrow(tenantId);
-  let staff;
-  try {
-    staff = await listAllPages(async (cursor) => {
-      const r = await apiClient().get("/v1/tenants/{tenantId}/staff", { path: { tenantId: tid }, query: { active: true, limit: API_PAGE_LIMIT, cursor }, tenantId: tid });
-      return { items: r.staff, page: r.page };
-    });
-  } catch (err) {
-    if (isApiError(err) && err.code === "forbidden") return [];
-    throw err;
-  }
-  const mine = staff.find((s) => s.userId === teacherUserId);
-  if (!mine) return [];
+  const mineId = await staffIdOf(tid, teacherUserId);
+  if (!mineId) return [];
   const [assignments, subjects] = await Promise.all([
     listAllPages(async (cursor) => {
       const r = await apiClient().get("/v1/tenants/{tenantId}/teaching-assignments", {
-        path: { tenantId: tid }, query: { classId, staffMemberId: mine.id, active: true, limit: API_PAGE_LIMIT, cursor }, tenantId: tid,
+        path: { tenantId: tid }, query: { classId, staffMemberId: mineId, active: true, limit: API_PAGE_LIMIT, cursor }, tenantId: tid,
       });
       return { items: r.assignments, page: r.page };
     }),
     listApiSubjects(tid),
   ]);
-  const mineIds = new Set(assignments.filter((a) => a.class_id === classId && a.staff_member_id === mine.id && a.active).map((a) => a.subject_id));
+  const mineIds = new Set(assignments.filter((a) => a.class_id === classId && a.staff_member_id === mineId && a.active).map((a) => a.subject_id));
   return subjects.filter((s) => mineIds.has(s.id)).map((s) => subjectFromApi(s, tid)).sort((a, b) => a.name.localeCompare(b.name));
 }
 

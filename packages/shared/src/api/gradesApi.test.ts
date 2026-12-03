@@ -10,6 +10,7 @@ import {
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { examIdOf, groupExams, parseExamId } from "./gradesApi";
+import { clearTeachingLookups } from "./teachingLookups";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -42,6 +43,7 @@ const P = `/v1/tenants/${T}`;
 let api: FakeApi;
 
 function boot(routes: Record<string, FakeRoute>) {
+  clearTeachingLookups(); // the person's own staff id is kept for a few seconds
   api = createFakeApi(routes);
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
@@ -555,6 +557,7 @@ describe("the Gradebook", () => {
 
   it("finds a teacher's subjects in a class from their own teaching assignments", async () => {
     boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.staff.read", "resource.teaching.read"]),
       [`GET ${P}/staff`]: list("staff", [staffRow(ST1, USER), staffRow("a0000002-1111-4111-8111-111111111111", "someone-else", "Other")]),
       [`GET ${P}/teaching-assignments`]: list("assignments", [assignment(C1, S1), assignment(C1, S2, "a0000002-1111-4111-8111-111111111111"), assignment(C2, S2)]),
       [`GET ${P}/subjects`]: list("subjects", [subject(S1, "Mathematics"), subject(S2, "English")]),
@@ -565,11 +568,36 @@ describe("the Gradebook", () => {
     expect([asked.get("classId"), asked.get("staffMemberId")]).toEqual([C1, ST1]);
   });
 
-  it("has no subjects to show someone who may not read the staff list, or who has no staff record", async () => {
-    boot({ [`GET ${P}/staff`]: refused("forbidden", 403) });
+  it("has no subjects to show someone who has no staff record", async () => {
+    boot({ "GET /v1/rbac/permissions": list("items", ["resource.staff.read"]), [`GET ${P}/staff`]: list("staff", [staffRow(ST1, "someone-else")]) });
     expect(await fetchTeacherSubjectsForClass(USER, C1)).toEqual([]);
-    boot({ [`GET ${P}/staff`]: list("staff", [staffRow(ST1, "someone-else")]) });
+    boot({ "GET /v1/rbac/permissions": list("items", ["resource.teaching.read"]), [`GET ${P}/staff/me`]: refused("not_found", 404) });
     expect(await fetchTeacherSubjectsForClass(USER, C1)).toEqual([]);
+    expect(api.callsTo(`GET ${P}/teaching-assignments`)).toHaveLength(0);
+  });
+
+  it("finds a plain teacher's subjects from their own record, without reading the staff list they may not read", async () => {
+    boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]),
+      [`GET ${P}/staff/me`]: { body: { staff: staffRow(ST1, USER) } },
+      [`GET ${P}/teaching-assignments`]: list("assignments", [assignment(C1, S1), assignment(C1, S2, "a0000002-1111-4111-8111-111111111111"), assignment(C2, S2)]),
+      [`GET ${P}/subjects`]: list("subjects", [subject(S1, "Mathematics"), subject(S2, "English")]),
+    });
+    expect((await fetchTeacherSubjectsForClass(USER, C1)).map((s) => s.name)).toEqual(["Mathematics"]);
+    expect(api.callsTo(`GET ${P}/staff`)).toHaveLength(0);
+    const asked = api.callsTo(`GET ${P}/teaching-assignments`)[0]!.query;
+    expect([asked.get("classId"), asked.get("staffMemberId")]).toEqual([C1, ST1]);
+  });
+
+  it("falls back to the person's own record when the staff list is refused after all", async () => {
+    boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.staff.read"]),
+      [`GET ${P}/staff`]: refused("forbidden", 403),
+      [`GET ${P}/staff/me`]: { body: { staff: staffRow(ST1, USER) } },
+      [`GET ${P}/teaching-assignments`]: list("assignments", [assignment(C1, S1)]),
+      [`GET ${P}/subjects`]: list("subjects", [subject(S1, "Mathematics")]),
+    });
+    expect((await fetchTeacherSubjectsForClass(USER, C1)).map((s) => s.name)).toEqual(["Mathematics"]);
   });
 });
 
@@ -583,7 +611,14 @@ describe("what a person may do with grades", () => {
     expect(await fetchGradesAccess()).toMatchObject({ gradebook: true, publish: true });
   });
 
-  it("tells a plain teacher what is missing", async () => {
+  it("opens the Gradebook to a teacher with no admin area (their own classes), who still cannot publish", async () => {
+    boot(perms("identity.self.read", "tenant.read", "resource.teaching.read"));
+    expect(await fetchGradesAccess()).toEqual({ gradebook: true, gradebookReason: null, publish: false });
+    boot(perms("resource.teaching.read", "resource.academics.read"));
+    expect(await fetchGradesAccess()).toEqual({ gradebook: true, gradebookReason: null, publish: false });
+  });
+
+  it("tells someone who teaches nothing and holds no admin area what is missing", async () => {
     boot(perms("identity.self.read", "tenant.read"));
     const access = await fetchGradesAccess();
     expect(access.gradebook).toBe(false);
