@@ -435,3 +435,17 @@ export async function fetchFamilyBehaviour(studentId: string, tenantId: string):
   const [settings, entries, points] = await Promise.all([fetchBehaviourSettings(tenantId), fetchLearnerBehaviour(studentId, false), fetchBehaviourPoints([studentId])]);
   return { settings, entries, points: points.get(studentId) };
 }
+
+/**
+ * The display settings and the points of one learner, for the card on a family's home page. On the API a parent may not read the
+ * school's behaviour settings or points lists (the office and teachers do), so it is the one family read (`fetchFamilyBehaviour`'s);
+ * elsewhere it is the two reads the card has always made.
+ */
+export async function fetchChildBehaviourSummary(studentId: string, tenantId: string): Promise<{ settings: BehaviourSettings; points: LearnerPoints | undefined }> {
+  if (onApi()) {
+    const { settings, points } = await apiFetchFamilyBehaviour(studentId);
+    return { settings, points };
+  }
+  const [settings, points] = await Promise.all([fetchBehaviourSettings(tenantId), fetchBehaviourPoints([studentId])]);
+  return { settings, points: points.get(studentId) };
+}

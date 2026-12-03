@@ -7,7 +7,7 @@ import { StatRow } from "../../components/ui/StatCard";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { EmptyState } from "../../components/ui/DataTable";
 import { Button } from "../../components/ui/Button";
-import { fetchBehaviourPoints, fetchBehaviourSettings, formatShortDate } from "@figbloom/shared";
+import { fetchChildBehaviourSummary, formatShortDate } from "@figbloom/shared";
 import { useAsync } from "../../lib/useAsync";
 import { useParentData } from "../../lib/parentContext";
 import { useTenantSession } from "../../lib/sessionContext";
@@ -50,8 +50,8 @@ export function ParentHome() {
   // behaviour: the points total (or the merits, when the school keeps no points), linking to the Behaviour page
   const { data: behaviour, loading: behaviourLoading } = useAsync(async () => {
     if (!child) return null;
-    const [settings, points] = await Promise.all([fetchBehaviourSettings(tenant.id), fetchBehaviourPoints([child.id])]);
-    return { settings, points: points.get(child.id) ?? null };
+    const { settings, points } = await fetchChildBehaviourSummary(child.id, tenant.id);
+    return { settings, points: points ?? null };
   }, [child?.id, tenant.id]);
 
   const statCards = child

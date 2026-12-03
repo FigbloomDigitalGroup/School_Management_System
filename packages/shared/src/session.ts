@@ -274,7 +274,7 @@ export interface HomeDestination {
  */
 export async function fetchHomeDestination(userId: string, profile: SignInProfile): Promise<HomeDestination> {
   if (onApi()) {
-    if (profile.tenant_id) return { ...(await apiHomeDestination(profile.tenant_id)), pickOrganization: false };
+    if (profile.tenant_id) return { ...(await apiHomeDestination(profile.tenant_id, profile.role)), pickOrganization: false };
     return { slug: null, pickOrganization: false };
   }
   if (profile.tenant_id) {
