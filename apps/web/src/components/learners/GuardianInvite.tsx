@@ -99,6 +99,7 @@ export function GuardianInviteControl({ tenantId, learnerId, guardian, pending, 
         <span className="grid gap-1.5">
           <span role="status" className="text-[12px] text-warn-ink">
             {sent.delivery === "failed" ? "The message could not be sent." : "Messages are not set up on this system, so nothing was sent."} Give them this code yourself.
+            {" "}They enter it at {`${window.location.origin}/accept-invite`}, with {sent.method === "email" ? "the e-mail address" : "the phone number"} you have for them.
           </span>
           {sent.token && <OneTimeValue label="Invitation code" value={sent.token} note={`Works once, ends ${shortDate(sent.expiresAt)}. Shown only now.`} />}
         </span>
