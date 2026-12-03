@@ -57,16 +57,20 @@ They are the Supabase app's own screens. The API side is `packages/shared/src/ap
 | | School admin | Teacher with the Academics and People areas | Plain teacher (class or subject teacher, no areas) |
 |---|---|---|---|
 | Exams | all of it: new exam, papers, publish, close, add new class subjects | no menu page unless the Academics area opens the admin console; publishing needs `resource.academics.write` | no page |
-| Gradebook | not a teacher page (no classes of their own) | enters marks for the classes and subjects they teach, and publishes | **cannot open it**: the page says why |
-| Performance | the whole school, or one class | their classes | **cannot open it**: the page says why |
+| Gradebook | not a teacher page (no classes of their own) | enters marks for the classes and subjects they teach, and publishes | enters and saves draft marks for the classes and subjects they are assigned to; cannot publish (the office does, in Exams) |
+| Performance | the whole school, or one class | their classes | their classes (learner names from `/me/teaching/learners`) |
 | Reports | all of it (full admins only, as on Supabase) | no page | no page |
 
-A plain teacher can read classes, class memberships, assessments and marks of the classes they teach (OD-2). They cannot read
-the terms or the subjects (`resource.academics.read`) or the learners' names (`resource.learner.read`), so the Gradebook has no
-term, no subject names and no learners to show. The page says: "The new system does not let you read this school's terms,
+A plain teacher can read classes, class memberships, assessments and marks of the classes they teach (OD-2), the terms of those classes' years,
+and the names of their learners (`GET /me/teaching/learners`, the same read the register uses). The Gradebook opens for anyone who holds
+`resource.teaching.read` (every teacher), and reads only those. A teacher's subjects in a class come from their own teaching
+assignments, found through `GET /staff/me` when they may not read the staff list; a class teacher with no subject assigned in the
+class sees "You aren't assigned any subjects in this class yet" and cannot save marks (the API lets only a teacher of the class
+and subject, or an Academics writer, save a mark). Publishing still needs `resource.academics.write`. Someone who holds neither the Academics
+and People areas nor `resource.teaching.read` (a role with no teaching link) still sees: "The new system does not let you read this school's terms,
 subjects and learners with the access you have, so the Gradebook cannot open for you yet. Ask the school office to give you the
-Academics and People areas." Performance gives a sentence of the same kind. This is the gap that also stops the teacher's
-Attendance page for a plain teacher (finding 23).
+Academics and People areas." (Before this, that was what every plain teacher saw, and the same gap stopped the teacher's Attendance
+page, finding 23; the register and Performance now read the teacher's own learners too.)
 
 ## What the API cannot do yet (hidden on the API build)
 
