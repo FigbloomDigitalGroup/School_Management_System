@@ -2,6 +2,7 @@ import { apiClient } from "./client";
 import { isApiError } from "./errors";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
+import { permissionCodes } from "./sessionApi";
 import { listApiSubjects } from "./setupApi";
 
 /**
@@ -47,6 +48,15 @@ function remembered<T>(key: string, load: () => Promise<T>): Promise<T> {
   // A failed lookup is not kept: the next look asks again.
   value.catch(() => { if (lookups.get(key)?.value === value) lookups.delete(key); });
   return value;
+}
+
+/**
+ * Whether the person may read the school-wide academics lists (`resource.academics.read`: homework, learning materials and online
+ * exam papers of every class). A teacher without it reads the same rows for the classes they teach from `GET /me/teaching/...`.
+ * Decided from their permissions, so a plain teacher's page never makes the read the API then refuses (and audits as a 403).
+ */
+export async function mayReadSchoolAcademics(tenantId: string): Promise<boolean> {
+  return (await permissionCodes(tenantId)).includes("resource.academics.read");
 }
 
 /** Forgets the kept lookups (a sign-out, a switch of school, and every test). */

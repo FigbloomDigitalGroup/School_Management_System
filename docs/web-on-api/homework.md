@@ -19,7 +19,7 @@ Part of [the web app on the new API](../WEB_ON_THE_NEW_API.md), which explains w
 
 | Hidden on the API build | Missing or different in the API |
 |---|---|
-| Plain teachers without Academics area | `GET/POST /v1/tenants/{tenantId}/homework-items` require `resource.academics.read` / `resource.academics.write` |
+| Setting, editing and archiving homework for a teacher without the Academics area. The page lists the homework of their classes, read only (`GET /me/teaching/homework-items`), with the handed-in count out of the class size (`GET /me/teaching/learners`) | `POST`, `PATCH` and `archive` on `/homework-items` require `resource.academics.write`. Whether a teacher may set homework for the class and subject they are assigned is the owner's decision (`apps/api/docs/TEACHER-READS.md`, item 5) |
 | File and link attachments | attachment uploads wait on API object storage (A5 / FIG-1873) |
 | Bloom AI homework drafting | AI drafting is not in the `bloom-school/1` contract (C13) |
 | "Tell parents" checkbox (when user lacks Communication) | creating class announcements requires `resource.announcement.write` (Communication area) |
@@ -34,7 +34,7 @@ Part of [the web app on the new API](../WEB_ON_THE_NEW_API.md), which explains w
 
 ## API findings: homework (`homework-1` to `homework-4`)
 
-`homework-1`. **Regular teachers cannot read or set homework on `apps/api`.** `GET /v1/tenants/{tenantId}/homework-items` and `POST /v1/tenants/{tenantId}/homework-items` check `resource.academics.read` / `resource.academics.write`, which the `teacher` role does not hold without the Academics admin area (`4cca` / `authorize.ts`). Either a teacher-scoped `/me/teaching/homework-items` route or teacher class-scoped permission on `/homework-items` would let regular teachers use `teacher/homework` without full school-wide Academics access.
+`homework-1`. **Regular teachers cannot read or set homework on `apps/api`.** `GET /v1/tenants/{tenantId}/homework-items` and `POST /v1/tenants/{tenantId}/homework-items` check `resource.academics.read` / `resource.academics.write`, which the `teacher` role does not hold without the Academics admin area (`4cca` / `authorize.ts`). The teacher-scoped read now exists (`GET /me/teaching/homework-items`, PR #396) and `teacher/homework` uses it for a teacher with no Academics area, read only; setting homework still needs the Academics area until the owner decides whether a teacher may set it for the class and subject they are assigned.
 
 `homework-2`. **Resolved in API PR #441.** `PATCH /v1/tenants/{tenantId}/homework-items/{homeworkId}` edits an item; the archive route removes it from lists without deleting it.
 

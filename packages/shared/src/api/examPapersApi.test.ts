@@ -48,8 +48,11 @@ const refused = (code: string, status: number, message = "no") => ({ status, bod
 const P = `/v1/tenants/${T}`;
 let api: FakeApi;
 
+// Someone who reads the whole school's academics and learners (a school admin) unless a test says otherwise.
+const ADMIN_PERMS: FakeRoute = list("items", ["resource.academics.read", "resource.learner.read"]);
+
 function boot(routes: Record<string, FakeRoute>) {
-  api = createFakeApi(routes);
+  api = createFakeApi({ "GET /v1/rbac/permissions": ADMIN_PERMS, ...routes });
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
   resetApiClient();
@@ -112,6 +115,22 @@ describe("fetchExamPapers and createOnlineExamPaper on API", () => {
       { id: "p1", title: "Paper 1", className: "Form 2 East", subjectName: "Mathematics", maxScore: 40, questionCount: 1 },
       { id: "p2", title: "Paper 2", className: "Form 1 West", subjectName: "Biology", maxScore: 50, questionCount: 0 },
     ]);
+  });
+
+  it("reads a teacher's papers from /me/teaching when they lack the Academics area, never the school-wide list", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]),
+      [`GET ${P}/me/teaching/online-exam-papers`]: list("papers", [
+        { id: "p1", tenantId: T, class_id: C1, subject_id: S1, title: "Paper 1", max_score: "40", created_at: "2026-05-03T08:00:00Z", published_at: null },
+      ]),
+      [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+      [`GET ${P}/classes`]: list("classes", [clsRow({ id: C1, name: "Form 2 East" })]),
+      [`GET ${P}/subjects`]: list("subjects", [subRow({ id: S1, name: "Mathematics" })]),
+    });
+
+    const rows = await fetchExamPapers(T);
+    expect(rows.map((r) => [r.id, r.className, r.subjectName, r.publishedAt])).toEqual([["p1", "Form 2 East", "Mathematics", null]]);
+    expect(server.callsTo(`GET ${P}/online-exam-papers`)).toEqual([]);
   });
 
   it("tolerates 403 on classes/subjects when listing papers", async () => {
@@ -180,6 +199,23 @@ describe("school options and class sizes on API", () => {
       { id: S1, name: "Mathematics" },
     ]);
     expect(await fetchClassSizes([C1, C2])).toEqual({ [C1]: 1, [C2]: 0 });
+  });
+});
+
+describe("class sizes for a teacher who may not read the learner list", () => {
+  it("counts the active learners of their classes from /me/teaching/learners, without reading /learners or the memberships", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]),
+      [`GET ${P}/me/teaching/learners`]: list("learners", [
+        { learner_id: L1, full_name: "Amina Otieno", admission_no: "ADM001", class_id: C1 },
+        { learner_id: L2, full_name: "Brian Mutiso", admission_no: "ADM002", class_id: C1 },
+        { learner_id: L1, full_name: "Amina Otieno", admission_no: "ADM001", class_id: C1 },
+      ]),
+    });
+
+    expect(await fetchClassSizes([C1, C2])).toEqual({ [C1]: 2, [C2]: 0 });
+    expect(server.callsTo(`GET ${P}/learners`)).toEqual([]);
+    expect(server.callsTo(`GET ${P}/class-memberships`)).toEqual([]);
   });
 });
 

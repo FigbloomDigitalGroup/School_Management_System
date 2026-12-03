@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  aiCapabilities, canManageHomework, canMessageClasses, draftHomework, homeworkCapabilities, isYoungLearner,
+  aiCapabilities, canManageHomework, canMessageClasses, canReadTeachingContent, draftHomework, homeworkCapabilities, isYoungLearner,
   addNeed, createHomework, defaultGuide, deleteHomework, EMPTY_GUIDE, fetchAttachments, fetchClassSizes,
   fetchHomeworkSubjectsForClass, fetchMyHomework, fetchTeacherClasses, formatShortDate, GUIDE_PLACEHOLDERS, onApi,
   guideToneFor, HAND_IN_OPTIONS, handedInLabel, isGuideEmpty, minutesWords, NEED_CHIPS, notifyHomeworkParents,
@@ -40,24 +40,27 @@ export function Homework() {
   const { profile, tenant, adminAreas } = useTenantSession();
   const caps = homeworkCapabilities();
   const mayManage = canManageHomework(adminAreas, profile.role);
+  // A teacher with no Academics area reads the homework of their classes but cannot set it on the new system (the office does).
+  const readOnly = !mayManage && canReadTeachingContent(adminAreas, profile.role);
+  const mayOpen = mayManage || readOnly;
   const mayTellParents = canMessageClasses(adminAreas);
   const [reloadKey, setReloadKey] = useState(0);
   // null: closed. { work: undefined }: a new one. { work }: editing it.
   const [editing, setEditing] = useState<{ work?: HomeworkRow } | null>(null);
 
   const { data: classes } = useAsync(
-    () => (mayManage ? fetchTeacherClasses(profile.id) : Promise.resolve([])),
-    [profile.id, mayManage],
+    () => (mayOpen ? fetchTeacherClasses(profile.id) : Promise.resolve([])),
+    [profile.id, mayOpen],
   );
   const { data, loading, error } = useAsync(async () => {
-    if (!mayManage) return { work: [] as HomeworkRow[], sizes: {} as Record<string, number>, files: new Map<string, MediaItem[]>() };
+    if (!mayOpen) return { work: [] as HomeworkRow[], sizes: {} as Record<string, number>, files: new Map<string, MediaItem[]>() };
     const work = await fetchMyHomework(profile.id);
     const [sizes, files] = await Promise.all([
       caps.submissions ? fetchClassSizes([...new Set(work.map((w) => w.classId))]) : Promise.resolve<Record<string, number>>({}),
       caps.attachments ? fetchAttachments("homework", work.map((w) => w.id)) : Promise.resolve(new Map<string, MediaItem[]>()),
     ]);
     return { work, sizes, files };
-  }, [profile.id, reloadKey, mayManage, caps.submissions, caps.attachments]);
+  }, [profile.id, reloadKey, mayOpen, caps.submissions, caps.attachments]);
 
   async function remove(w: HomeworkRow) {
     const archive = onApi();
@@ -99,7 +102,7 @@ export function Homework() {
     ...(caps.submissions ? [{
       key: "in", header: "Handed in", align: "right" as const, render: (w: HomeworkRow) => <Mono>{handedInLabel(w.handedIn, sizes[w.classId])}</Mono>,
     }] : []),
-    ...((caps.editHomework || caps.deleteHomework) ? [{
+    ...((mayManage && (caps.editHomework || caps.deleteHomework)) ? [{
       key: "actions", header: "", align: "right" as const, width: "1.1fr", render: (w: HomeworkRow) => (
         <div className="flex justify-end gap-2">
           {caps.editHomework && <Button onClick={() => setEditing({ work: w })}>Edit</Button>}
@@ -114,12 +117,14 @@ export function Homework() {
       <PageHead
         eyebrow="Homework"
         title="Homework"
-        blurb="Set work for a class and subject you teach. Learners in that class see it on their Work tab and mark it handed in."
+        blurb={readOnly
+          ? "The homework set for the classes you teach, and how many learners have handed it in."
+          : "Set work for a class and subject you teach. Learners in that class see it on their Work tab and mark it handed in."}
         actions={mayManage ? <Button variant="accent" disabled={!classes?.length} onClick={() => setEditing({})}>Set homework</Button> : undefined}
       />
 
       <div className="px-7 py-6">
-        {!mayManage ? (
+        {!mayOpen ? (
           <div className="rounded-lg border border-line bg-white">
             <EmptyState
               title="Teachers can't set homework here yet."
@@ -140,19 +145,28 @@ export function Homework() {
           <div className="rounded-lg border border-line bg-white">
             <EmptyState
               title="No homework set yet"
-              body="Set the first piece of work for one of your classes. Learners see it straight away."
-              action={<Button variant="accent" onClick={() => setEditing({})}>Set homework</Button>}
+              body={readOnly
+                ? "Nothing has been set for your classes yet. Setting homework is done by the school office on the new system for now."
+                : "Set the first piece of work for one of your classes. Learners see it straight away."}
+              action={readOnly ? undefined : <Button variant="accent" onClick={() => setEditing({})}>Set homework</Button>}
             />
           </div>
         ) : (
+          <>
+          {readOnly && (
+            <p className="mb-3 text-[12.5px] text-ink-muted">
+              You can read the homework for your classes here. Setting it needs the school office, or a teacher given the Academics area, on the new system for now.
+            </p>
+          )}
           <DataTable
-            title="Homework you've set"
+            title={readOnly ? "Homework for your classes" : "Homework you've set"}
             columns={columns}
             rows={work}
             rowKey={(w) => w.id}
             minWidth="760px"
             empty={{ title: "No homework set yet", body: "Set the first piece of work." }}
           />
+          </>
         )}
       </div>
 

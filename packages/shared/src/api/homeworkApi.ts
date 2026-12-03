@@ -6,7 +6,7 @@ import { apiClient } from "./client";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
 import { listApiSubjects, subjectFromApi } from "./setupApi";
-import { apiListTeachingAssignments, apiMyStaffId, whenRefused } from "./teachingLookups";
+import { apiListTeachingAssignments, apiMyStaffId, mayReadSchoolAcademics, whenRefused } from "./teachingLookups";
 
 /**
  * Teacher homework on apps/api: the API side of `homework.ts`.
@@ -58,13 +58,13 @@ export async function apiFetchMyHomework(teacherId: string, tenantId?: string): 
   const teacherClasses = await apiFetchTeacherClasses(teacherId, tid);
   if (teacherClasses.length === 0) return [];
 
+  // The school-wide list needs the Academics area; a teacher without it reads the homework of the classes they teach (TEACHER-READS.md, part 2).
+  const schoolWide = await mayReadSchoolAcademics(tid);
   const [items, subjects] = await Promise.all([
     listAllPages(async (cursor) => {
-      const r = await apiClient().get("/v1/tenants/{tenantId}/homework-items", {
-        path: { tenantId: tid },
-        query: { limit: API_PAGE_LIMIT, cursor },
-        tenantId: tid,
-      });
+      const r = schoolWide
+        ? await apiClient().get("/v1/tenants/{tenantId}/homework-items", { path: { tenantId: tid }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId: tid })
+        : await apiClient().get("/v1/tenants/{tenantId}/me/teaching/homework-items", { path: { tenantId: tid }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId: tid });
       return { items: r.homework, page: r.page };
     }),
     listApiSubjects(tid).catch(whenRefused([])),
