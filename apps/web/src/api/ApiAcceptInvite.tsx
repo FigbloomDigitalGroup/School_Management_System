@@ -130,8 +130,9 @@ function StaffInvite({ token, onOtherCode }: { token: string; onOtherCode: () =>
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (password.length < 8) {
-      setError("Choose a password of at least 8 characters.");
+    const problem = apiPasswordProblem(password);
+    if (problem) {
+      setError(problem);
       return;
     }
     if (password !== again) {
