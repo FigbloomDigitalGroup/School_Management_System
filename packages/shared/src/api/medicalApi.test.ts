@@ -14,6 +14,7 @@ import { emptyHealth, fetchStudentHealth, saveStudentHealth } from "../studentHe
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { isApiError } from "./errors";
+import { forgetPermissionCodes } from "./sessionApi";
 import { apiOpenMedicalRecord, HIDDEN_LEARNER, resetMedicalApiCache, sickBayVisitFromApi, studentHealthFromApi } from "./medicalApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -116,10 +117,14 @@ describe("what the sick bay screen offers", () => {
   it("works out access from the permissions: names need the learner read, health records the medication read", async () => {
     boot({ [`GET /v1/rbac/permissions`]: list("items", ["resource.medical.read", "resource.medical.write"]) });
     expect(await fetchMedicalAccess()).toEqual({ learners: false, healthRecords: false });
+    // The permissions are reused for a few seconds, so each different answer below is read afresh.
+    forgetPermissionCodes();
     api.on(`GET /v1/rbac/permissions`, list("items", ["resource.medical.read", "resource.learner.read", "resource.medication.read"]));
     expect(await fetchMedicalAccess()).toEqual({ learners: true, healthRecords: true });
+    forgetPermissionCodes();
     api.on(`GET /v1/rbac/permissions`, refused("forbidden", 403));
     expect(await fetchMedicalAccess()).toEqual({ learners: false, healthRecords: false });
+    forgetPermissionCodes();
     api.on(`GET /v1/rbac/permissions`, refused("internal_error", 500));
     await expect(fetchMedicalAccess()).rejects.toMatchObject({ code: "internal_error" });
   });

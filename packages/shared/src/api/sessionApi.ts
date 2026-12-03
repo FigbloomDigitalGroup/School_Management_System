@@ -171,6 +171,14 @@ async function tenantRecord(tenantId: string): Promise<TenantRecord | null> {
   }
 }
 
+/**
+ * Only a school administrator may read the school's profile (`resource.school_profile.read`: no area, and no other role, carries it).
+ * Anyone else would be refused, and the refusal is recorded in the audit log on every page load, so they are not asked.
+ */
+function mayReadSchoolProfile(role: string): boolean {
+  return role === "school_admin";
+}
+
 async function schoolProfile(tenantId: string): Promise<SchoolProfile | null> {
   try {
     const res = await apiClient().get("/v1/tenants/{tenantId}/school-profile", { path: { tenantId }, tenantId });
@@ -182,12 +190,50 @@ async function schoolProfile(tenantId: string): Promise<SchoolProfile | null> {
   }
 }
 
-/** The permission codes the signed-in person holds in this school (`GET /v1/rbac/permissions`, every page). */
-export async function permissionCodes(tenantId: string): Promise<string[]> {
-  return listAllPages(async (cursor) => {
-    const res = await apiClient().get("/v1/rbac/permissions", { query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
+/** How long one read of a person's permissions is reused. A page asks several times (the session, then each screen's own check). */
+const PERMISSIONS_KEPT_MS = 10_000;
+
+interface KeptPermissions {
+  /** The session it was read for: a different person on the same tab never sees it. */
+  token: string | undefined;
+  /** `forgetPermissionCodes` makes everything read before it too old. */
+  epoch: number;
+  at: number;
+  read: Promise<string[]>;
+}
+
+let permissionsEpoch = 0;
+
+/** Per client (a new client, as in tests and after a change of token store, starts empty), then per school. */
+const keptPermissions = new WeakMap<object, Map<string, KeptPermissions>>();
+
+/**
+ * The permission codes the signed-in person holds in this school (`GET /v1/rbac/permissions`, every page). The answer is reused for
+ * a few seconds (and shared by calls made at the same moment): a teacher's page used to ask about ten times. A read that failed is
+ * not kept. Everything the API decides still happens on the API; this only says what to show.
+ */
+export function permissionCodes(tenantId: string): Promise<string[]> {
+  const client = apiClient();
+  const token = client.session()?.token;
+  let byTenant = keptPermissions.get(client);
+  if (!byTenant) keptPermissions.set(client, (byTenant = new Map()));
+  const kept = byTenant.get(tenantId);
+  if (kept && kept.token === token && kept.epoch === permissionsEpoch && Date.now() - kept.at < PERMISSIONS_KEPT_MS) return kept.read.then((codes) => [...codes]);
+  const read = listAllPages(async (cursor) => {
+    const res = await client.get("/v1/rbac/permissions", { query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
     return { items: res.items, page: res.page };
   });
+  const entry: KeptPermissions = { token, epoch: permissionsEpoch, at: Date.now(), read };
+  byTenant.set(tenantId, entry);
+  read.catch(() => {
+    if (byTenant.get(tenantId) === entry) byTenant.delete(tenantId);
+  });
+  return read.then((codes) => [...codes]);
+}
+
+/** Forgets what was read about the person's permissions (sign-out, and after a change to their own access). */
+export function forgetPermissionCodes(): void {
+  permissionsEpoch += 1;
 }
 
 /** The school at `slug` among the ones this person belongs to, with their membership in it. */
@@ -323,7 +369,7 @@ export async function apiLoadSchoolSession(slug: string | null): Promise<ApiScho
 
   const tenantId = membership.tenantId;
   const [prof, codes] = await Promise.all([
-    schoolProfile(tenantId),
+    mayReadSchoolProfile(membership.role) ? schoolProfile(tenantId) : Promise.resolve(null),
     mayHoldAdminAreas(membership.role) ? permissionCodes(tenantId) : Promise.resolve([] as string[]),
   ]);
 
@@ -351,17 +397,22 @@ export async function apiSignInProfile(): Promise<{ role: Role; tenant_id: strin
   return null;
 }
 
-/** The address and kind of the school a person's console is in (the API side of `fetchHomeDestination`, school people only). */
-export async function apiHomeDestination(tenantId: string): Promise<{ slug: string | null; institutionType?: Tenant["institution_type"] }> {
+/**
+ * The address and kind of the school a person's console is in (the API side of `fetchHomeDestination`, school people only).
+ * `role` is theirs in that school: the profile is read only for a person who may read it, and the kind of school comes from the
+ * school's record for everyone else.
+ */
+export async function apiHomeDestination(tenantId: string, role: string): Promise<{ slug: string | null; institutionType?: Tenant["institution_type"] }> {
   const record = await tenantRecord(tenantId);
   if (!record?.slug) return { slug: null };
-  const profile = await schoolProfile(tenantId);
+  const profile = mayReadSchoolProfile(role) ? await schoolProfile(tenantId) : null;
   return { slug: record.slug, institutionType: institutionTypeFromApi(profile?.institution_type ?? record.institutionType) };
 }
 
 /** Forgets what was learnt about schools: on sign-out, so the next person on this browser starts clean. */
 export function forgetApiSchools(): void {
   tenantRecords.clear();
+  forgetPermissionCodes();
   setApiActiveTenant(null);
   setApiActiveRole(null);
   forgetOwnLearner();
