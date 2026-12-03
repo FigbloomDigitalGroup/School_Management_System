@@ -4,7 +4,8 @@ import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fa
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import {
   acceptInviteLink, apiAcceptGuardianInvitation, apiInviteGuardian, apiInviteStaff, apiIssueMemberReset, apiListGuardianInvitations,
-  apiPreviewGuardianInvitation, apiRevokeGuardianInvitation, apiRevokeStaffInvitation, guardianInviteMethod, resetPasswordLink,
+  apiPreviewGuardianInvitation, apiRevokeGuardianInvitation, apiRevokeStaffInvitation, apiSetGuardianEmail, guardianEmailProblem,
+  guardianInviteMethod, resetPasswordLink,
 } from "./invitationsApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -80,6 +81,25 @@ describe("inviting a guardian", () => {
   it("is refused for a guardian who already has a login (409)", async () => {
     boot({ [`POST ${P}/guardians/${G}/invitations`]: refused(409, "conflict", "Guardian already has a live login") });
     await expect(apiInviteGuardian({ tenantId: T, guardianId: G, learnerId: L, method: "sms" })).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("records a phone-only guardian's e-mail with the existing PATCH, trimmed, and sends nothing else", async () => {
+    boot({ [`PATCH ${P}/guardians/${G}`]: { body: { guardian: { id: G, tenantId: T } } } });
+    await apiSetGuardianEmail(T, G, "  mama@example.com ");
+    expect(api.callsTo(`PATCH ${P}/guardians/${G}`)).toHaveLength(1);
+    expect(api.callsTo(`PATCH ${P}/guardians/${G}`)[0]!.body).toEqual({ email: "mama@example.com" });
+  });
+
+  it("refuses an e-mail that is empty or malformed before asking the server, and passes the server's refusal on", async () => {
+    boot({ [`PATCH ${P}/guardians/${G}`]: refused(400, "validation_error", "email: invalid") });
+    expect(guardianEmailProblem("")).toMatch(/Type the e-mail/);
+    expect(guardianEmailProblem("not an address")).toMatch(/does not look like/);
+    expect(guardianEmailProblem("a@b")).toMatch(/does not look like/);
+    expect(guardianEmailProblem("x".repeat(250) + "@a.co")).toMatch(/does not look like/);
+    expect(guardianEmailProblem("mama@example.com")).toBeNull();
+    await expect(apiSetGuardianEmail(T, G, "nope")).rejects.toThrow(/does not look like/);
+    expect(api.callsTo(`PATCH ${P}/guardians/${G}`)).toHaveLength(0);
+    await expect(apiSetGuardianEmail(T, G, "a@valid.example")).rejects.toMatchObject({ code: "validation_error" });
   });
 
   it("lists the open invitations, with the contact the server masked, asking for no more than 200", async () => {

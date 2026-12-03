@@ -1,9 +1,10 @@
 import { useState } from "react";
 import {
-  apiInviteGuardian, apiRevokeGuardianInvitation, guardianInviteMethod, userMessage,
+  apiInviteGuardian, apiRevokeGuardianInvitation, apiSetGuardianEmail, guardianEmailProblem, guardianInviteMethod, userMessage,
   type GuardianInvitation, type InvitationSent, type LearnerGuardianContact,
 } from "@figbloom/shared";
 import { Button } from "../ui/Button";
+import { TextField } from "../ui/Field";
 import type { ToastFn } from "../ui/Toast";
 
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -28,6 +29,63 @@ export function OneTimeValue({ label, value, note }: { label: string; value: str
         {note && <span className="text-[11.5px] text-ink-faint">{note}</span>}
       </div>
     </div>
+  );
+}
+
+/**
+ * "Add e-mail" for a guardian the school knows only by phone number (or by nothing): an account cannot be made from a phone number, so
+ * the school records an e-mail address and then invites them by e-mail. Saves with `PATCH .../guardians/{id}`; the list reloads and the
+ * invite button then offers e-mail.
+ */
+function AddGuardianEmail({ tenantId, guardian, onSaved, toast }: {
+  tenantId: string;
+  guardian: LearnerGuardianContact;
+  onSaved: () => void;
+  toast: ToastFn;
+}) {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function save() {
+    const bad = guardianEmailProblem(email);
+    if (bad) {
+      setProblem(bad);
+      return;
+    }
+    setProblem("");
+    setBusy(true);
+    try {
+      await apiSetGuardianEmail(tenantId, guardian.profile_id, email);
+      toast(`E-mail saved for ${guardian.full_name}. You can invite them by e-mail now.`);
+      setOpen(false);
+      setEmail("");
+      onSaved();
+    } catch (err) {
+      setProblem(userMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) return <Button onClick={() => setOpen(true)} aria-label={`Add an e-mail address for ${guardian.full_name}`}>Add e-mail</Button>;
+  return (
+    <span className="flex flex-wrap items-start gap-2">
+      <TextField
+        id={`guardian-email-${guardian.profile_id}`}
+        label={`E-mail for ${guardian.full_name}`}
+        type="email"
+        autoComplete="off"
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+        error={problem || undefined}
+      />
+      <span className="flex items-center gap-2 pt-[22px]">
+        <Button disabled={busy || !email.trim()} onClick={() => void save()}>{busy ? "Saving…" : "Save e-mail"}</Button>
+        <Button disabled={busy} onClick={() => { setOpen(false); setProblem(""); }}>Cancel</Button>
+      </span>
+    </span>
   );
 }
 
@@ -78,7 +136,14 @@ export function GuardianInviteControl({ tenantId, learnerId, guardian, pending, 
     }
   }
 
-  if (!method) return <span className="text-[12px] text-ink-faint">No e-mail or phone to send an invitation to.</span>;
+  if (!method) {
+    return (
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="text-[12px] text-ink-faint">No e-mail or phone to send an invitation to.</span>
+        <AddGuardianEmail tenantId={tenantId} guardian={guardian} onSaved={onChanged} toast={toast} />
+      </span>
+    );
+  }
 
   return (
     <span className="grid gap-1.5">
@@ -92,9 +157,12 @@ export function GuardianInviteControl({ tenantId, learnerId, guardian, pending, 
         {pending && <Button disabled={busy} onClick={() => void cancel()}>Cancel invitation</Button>}
       </span>
       {method === "sms" && (
-        <span data-testid="sms-only-note" className="text-[12px] text-ink-faint">
-          Only a phone number is on file for {guardian.full_name}. A phone invitation can only be accepted by someone who already has an account on this system,
-          and an account cannot be made from a phone number alone. A guardian recorded with an e-mail address can be invited to make one.
+        <span className="grid gap-1.5">
+          <span data-testid="sms-only-note" className="text-[12px] text-ink-faint">
+            Only a phone number is on file for {guardian.full_name}. A phone invitation can only be accepted by someone who already has an account on this system,
+            and an account cannot be made from a phone number alone. Add an e-mail address so they can be invited to make one.
+          </span>
+          <AddGuardianEmail tenantId={tenantId} guardian={guardian} onSaved={onChanged} toast={toast} />
         </span>
       )}
       {sent && (sent.delivery === "sent" ? (

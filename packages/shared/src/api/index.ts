@@ -22,7 +22,7 @@ export {
 export {
   apiInviteStaff, apiRevokeStaffInvitation, apiInviteGuardian, apiListGuardianInvitations, apiRevokeGuardianInvitation, apiIssueMemberReset,
   apiPreviewGuardianInvitation, apiAcceptGuardianInvitation,
-  guardianInviteMethod, acceptInviteLink, resetPasswordLink,
+  guardianInviteMethod, guardianEmailProblem, apiSetGuardianEmail, acceptInviteLink, resetPasswordLink,
   type InvitationDelivery, type InvitationSent, type StaffInviteRole, type GuardianInviteMethod, type GuardianInvitation, type GuardianInvitationStatus,
   type GuardianInvitationPreview,
 } from "./invitationsApi";
