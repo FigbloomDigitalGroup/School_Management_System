@@ -21,8 +21,8 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
 }
 
 /**
- * Who is signed in, which school, and the connection itself: what a person sees first on the new API, and all that a person with
- * no admin console (a parent, a teacher with no admin areas) sees at all so far. In the admin shell it is the Dashboard page.
+ * Who is signed in, which school, and the connection itself: what a teacher with no admin areas sees first (in the teacher console's
+ * shell), and all that a person with no console at all sees.
  */
 export function ApiOverview({ session, onSignOut, inShell }: { session: SchoolSession; onSignOut: () => Promise<void>; inShell: boolean }) {
   const { profile, tenant, adminAreas, delegatedOrgConsole } = session;
@@ -86,8 +86,9 @@ export function ApiOverview({ session, onSignOut, inShell }: { session: SchoolSe
       </section>
 
       <p className="mt-6 rounded-xl border border-line bg-page px-5 py-4 text-[13px] leading-relaxed text-ink-muted">
-        This build is connected to the new system for sign-in, your school's details, and setting the school up (the term, classes and
-        subjects). The other screens are being moved over one area at a time, and are not in this build yet.
+        {inShell
+          ? "Everything you can open is in the menu."
+          : "This account has no pages to open in this school. If you expected some, ask your school's administrator."}
       </p>
     </>
   );
@@ -95,14 +96,14 @@ export function ApiOverview({ session, onSignOut, inShell }: { session: SchoolSe
   if (inShell) {
     return (
       <>
-        <PageHead eyebrow="Connected to the new system" title={tenant.name} blurb={`Signed in as ${profile.full_name}, ${ROLE_NAMES[profile.role]}.`} />
+        <PageHead eyebrow="Overview" title={tenant.name} blurb={`Signed in as ${profile.full_name}, ${ROLE_NAMES[profile.role]}.`} />
         <div className="max-w-[720px] px-7 py-6" data-testid="api-home">{body}</div>
       </>
     );
   }
   return (
     <main className="mx-auto max-w-2xl px-4 py-8 sm:py-12" data-testid="api-home">
-      <p className="text-small font-semibold uppercase tracking-wide text-forest">Connected to the new system</p>
+      <p className="text-small font-semibold uppercase tracking-wide text-forest">Overview</p>
       <h1 className="mt-1 text-[26px] font-semibold tracking-tight">{tenant.name}</h1>
       <p className="mt-1 mb-6 text-body text-ink-muted">Signed in as {profile.full_name}, {ROLE_NAMES[profile.role]}.</p>
       {body}
