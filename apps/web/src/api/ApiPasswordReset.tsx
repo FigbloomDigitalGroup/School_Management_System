@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { apiCompletePasswordReset, apiRequestPasswordReset, isApiError, userMessage } from "@figbloom/shared";
+import { apiCompletePasswordReset, apiPasswordProblem, apiRequestPasswordReset, isApiError, userMessage } from "@figbloom/shared";
 import { AuthLayout, type Scene } from "../components/AuthLayout";
 import { Button } from "../components/ui/Button";
 import { TextField } from "../components/ui/Field";
@@ -15,7 +15,9 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 /**
  * `/forgot-password` on API builds: asks for a reset e-mail. The server answers the same whether or not the address
- * has an account, so the page does too.
+ * has an account, so the page does too. It also cannot tell the page whether the e-mail went (the school's e-mail may be
+ * off, or a send may have failed), so the page promises a link "on its way", never "we have sent it", and says what to do
+ * when nothing comes: ask the school office (which can issue staff a new reset link under Sign-in invitations).
  */
 export function ApiForgotPassword() {
   const [email, setEmail] = useState("");
@@ -48,8 +50,9 @@ export function ApiForgotPassword() {
         <div className="mt-5 rounded-xl border border-line bg-white p-5">
           {sent ? (
             <p className="text-body" role="status">
-              If <span className="font-medium">{email.trim()}</span> has an account, we have sent it a link to choose a new
-              password. The link works once and expires in 30 minutes. Check your spam folder if it does not arrive.
+              If <span className="font-medium">{email.trim()}</span> has an account, a link to choose a new password is on its way.
+              The link works once and expires in 30 minutes. Check your spam folder. If nothing arrives within a few minutes, ask
+              your school office to help you sign in.
             </p>
           ) : (
             <form onSubmit={(e) => void submit(e)} className="grid gap-3.5">
@@ -93,8 +96,9 @@ export function ApiResetPassword() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (password.length < 8) {
-      setError("Choose a password of at least 8 characters.");
+    const problem = apiPasswordProblem(password);
+    if (problem) {
+      setError(problem);
       return;
     }
     if (password !== again) {
