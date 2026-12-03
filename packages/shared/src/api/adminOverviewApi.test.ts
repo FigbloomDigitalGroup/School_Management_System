@@ -253,6 +253,8 @@ describe("fetchClassAttendanceDetail on API", () => {
   it("merges roster, morning/afternoon marks, resolved classTeacherId, sign-outs, and collector details", async () => {
     const d = today("Africa/Nairobi");
     boot({
+      // An administrator may read the learner list, so the roster is the school-wide read.
+      ["GET /v1/rbac/permissions"]: { body: { items: ["resource.learner.read"], page: { limit: 200, next_cursor: null } } },
       [`GET ${P}/academic-years`]: list("academic_years", [year()]),
       [`GET ${P}/classes`]: list("classes", [clsRow({ id: C1, class_teacher_staff_id: ST1 })]),
       [`GET ${P}/staff`]: list("staff", [staffRow({ id: ST1, userId: U1 })]),
