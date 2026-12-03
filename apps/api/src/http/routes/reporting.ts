@@ -19,7 +19,7 @@ import {
 import { getStorageProvider } from "../../modules/storage/storageProvider.js";
 import { assertUuid, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
-import { validationError } from "../errors.js";
+import { serviceUnavailable, validationError } from "../errors.js";
 
 const DateQuery = z.strictObject({
   date: calendarDateString,
@@ -202,6 +202,7 @@ export async function registerReportingRoutes(app: FastifyInstance, pool: AppPoo
       objectKey: target.objectKey,
       downloadFilename: target.fileName,
     });
+    if (out.status === "error") throw serviceUnavailable("File storage is temporarily unavailable", 5);
     if (out.status === "not_configured") return reply.status(503).send(out);
     return reply.status(200).send(out);
   });
