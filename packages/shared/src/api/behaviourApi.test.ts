@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
 import {
   addDefaultBehaviourCategories, fetchBehaviourCategories, fetchBehaviourClasses, fetchBehaviourEntriesPage, fetchBehaviourPoints,
-  fetchBehaviourRecorders, fetchBehaviourSettings, fetchClassLearners, fetchFamilyBehaviour, fetchLearnerBehaviour, fetchSchoolLearners,
+  fetchBehaviourRecorders, fetchBehaviourSettings, fetchChildBehaviourSummary, fetchClassLearners, fetchFamilyBehaviour, fetchLearnerBehaviour, fetchSchoolLearners,
   recordBehaviour, saveBehaviourCategory, saveBehaviourSettings, setBehaviourCategoryArchived, setBehaviourIncident, voidBehaviourEntry,
 } from "../behaviour";
 import { peopleCapabilities } from "../capabilities";
@@ -230,5 +230,23 @@ describe("what a family reads", () => {
     expect(v.settings).toMatchObject({ tenant_id: T, parents_see_demerits: true, thresholds: [{ points: 30, label: "Certificate" }] });
     expect(v.points).toEqual({ student_id: L1, period_start: "2026-09-01", period_end: null, merit_points: 5, demerit_points: -2, balance: 3 });
     expect(v.entries[0]).toMatchObject({ id: E1, student_id: L1, kind: "merit", points: 3, categoryName: "Leadership", note: "Led", staffNote: null, recorderName: null, voided_at: null });
+  });
+
+  it("gives a parent's home card the settings and points from that same one call, not the settings and points routes they may not read", async () => {
+    boot({
+      [`GET ${P}/me/children/${L1}/behaviour`]: {
+        body: {
+          behaviour: {
+            settings: { points_enabled: true, mode: "both", starting_points: 100, reset: "term", thresholds: [], parents_see_demerits: true, parents_see_incidents: false },
+            points: { period_start: "2026-09-01", period_end: null, merit_points: 5, demerit_points: -2, balance: 3 },
+            entries: [],
+          },
+        },
+      },
+    });
+    const v = await fetchChildBehaviourSummary(L1, T);
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`GET ${P}/me/children/${L1}/behaviour`]);
+    expect(v.settings).toMatchObject({ points_enabled: true, reset: "term" });
+    expect(v.points).toMatchObject({ student_id: L1, merit_points: 5, balance: 3 });
   });
 });
