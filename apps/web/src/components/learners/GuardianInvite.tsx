@@ -91,6 +91,12 @@ export function GuardianInviteControl({ tenantId, learnerId, guardian, pending, 
         </Button>
         {pending && <Button disabled={busy} onClick={() => void cancel()}>Cancel invitation</Button>}
       </span>
+      {method === "sms" && (
+        <span data-testid="sms-only-note" className="text-[12px] text-ink-faint">
+          Only a phone number is on file for {guardian.full_name}. A phone invitation can only be accepted by someone who already has an account on this system,
+          and an account cannot be made from a phone number alone. A guardian recorded with an e-mail address can be invited to make one.
+        </span>
+      )}
       {sent && (sent.delivery === "sent" ? (
         <span role="status" className="text-[12px] text-ink-muted">
           Sent by {sent.method === "email" ? "e-mail" : "SMS"}. It works once and ends {shortDate(sent.expiresAt)}.
