@@ -286,6 +286,7 @@ function GuardianInvite({ token, preview, onOtherCode }: { token: string; previe
               : "This invitation was made for a phone number, so it joins an account you already have."}{" "}
             <Link to="/signin" className="font-medium text-forest hover:underline">Sign in</Link>{" "}
             to it first, then come back to this page and enter your code again.
+            {!byEmail && " If you do not have an account yet, ask the school office to invite you by e-mail instead."}
           </div>
         )}
         <form onSubmit={(e) => void submit(e)} className="grid gap-3.5">
