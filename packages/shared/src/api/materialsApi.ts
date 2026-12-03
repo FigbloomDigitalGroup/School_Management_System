@@ -6,6 +6,7 @@ import { listClassesOrEmpty } from "./feesApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
 import { listApiSubjects } from "./setupApi";
+import { mayReadSchoolAcademics } from "./teachingLookups";
 
 /**
  * Learning materials on apps/api: the API side of `materials.ts`.
@@ -55,15 +56,17 @@ function mapMaterial(
   };
 }
 
-/** Lists all learning materials for the school, resolving class and subject names. */
+/**
+ * Lists the learning materials of the school, resolving class and subject names. A person without the Academics area (a plain teacher)
+ * gets the materials of the classes they teach, and the ones shared with every class, from `GET /me/teaching/learning-materials`.
+ */
 export async function apiFetchMaterials(tenantId: string): Promise<MaterialRow[]> {
+  const schoolWide = await mayReadSchoolAcademics(tenantId);
   const [materials, classes, subjects] = await Promise.all([
     listAllPages(async (cursor) => {
-      const r = await apiClient().get("/v1/tenants/{tenantId}/learning-materials", {
-        path: { tenantId },
-        query: { limit: API_PAGE_LIMIT, cursor },
-        tenantId,
-      });
+      const r = schoolWide
+        ? await apiClient().get("/v1/tenants/{tenantId}/learning-materials", { path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId })
+        : await apiClient().get("/v1/tenants/{tenantId}/me/teaching/learning-materials", { path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
       return { items: r.materials, page: r.page };
     }),
     listClassesOrEmpty(tenantId),

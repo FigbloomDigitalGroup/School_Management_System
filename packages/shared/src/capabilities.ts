@@ -1062,6 +1062,17 @@ export function canManageHomework(adminAreas: readonly string[], role?: string):
   return !onApi() || role === "school_admin" || adminAreas.includes("academics");
 }
 
+/**
+ * Whether the signed-in person may READ, but not set or post, the homework, learning materials and online exam papers of the classes
+ * they teach (`teacher/homework`, `teacher/materials`, `teacher/exams`). On the API build a teacher with no Academics area reads them
+ * from `GET /me/teaching/homework-items`, `/learning-materials` and `/online-exam-papers` (`apps/api/docs/TEACHER-READS.md`, part 2);
+ * setting or posting any of them still needs `resource.academics.write`, so the pages hide those controls. Whether a teacher may do so
+ * for the class and subject they are assigned is the owner's decision. Always false on Supabase, where every teacher manages them.
+ */
+export function canReadTeachingContent(adminAreas: readonly string[], role?: string): boolean {
+  return onApi() && role === "teacher" && !adminAreas.includes("academics");
+}
+
 /** The audit log screen (admin/audit). */
 export interface AuditCapabilities {
   /**

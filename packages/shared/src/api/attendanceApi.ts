@@ -433,7 +433,7 @@ async function mayReadLearnerList(tenantId: string): Promise<boolean> {
  * The active learners of the classes the signed-in person teaches, by name and admission number only (`GET /me/teaching/learners`,
  * every page). `classId` narrows to one class. One row per active class membership of an active learner.
  */
-async function teachingLearners(tenantId: string, classId?: string) {
+export async function teachingLearners(tenantId: string, classId?: string) {
   return listAllPages(async (cursor) => {
     const r = await apiClient().get("/v1/tenants/{tenantId}/me/teaching/learners", {
       path: { tenantId },

@@ -1,4 +1,5 @@
 import type { ExamPaperRow, QuestionDraft } from "../examPapers";
+import { teachingLearners } from "./attendanceApi";
 import { apiClient } from "./client";
 import { newIdempotencyKey } from "../queue";
 import { isApiError } from "./errors";
@@ -6,8 +7,9 @@ import { listClassesOrEmpty, listMembershipsOrEmpty } from "./feesApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import { activeTenantId } from "./peopleApi";
 import type { components } from "./schema";
+import { permissionCodes } from "./sessionApi";
 import { listActiveLearnerIds, listApiSubjects } from "./setupApi";
-import { apiListTeachingAssignments, apiMyStaffId, whenRefused } from "./teachingLookups";
+import { apiListTeachingAssignments, apiMyStaffId, mayReadSchoolAcademics, whenRefused } from "./teachingLookups";
 
 /**
  * Online exam papers on apps/api: the API side of `examPapers.ts`, plus the school class/subject/size
@@ -111,15 +113,17 @@ function mapPaper(
   };
 }
 
-/** Lists all online exam papers for the school, resolving class and subject names. */
+/**
+ * Lists the online exam papers of the school, resolving class and subject names. A person without the Academics area (a plain
+ * teacher) gets the papers of the classes they teach from `GET /me/teaching/online-exam-papers`.
+ */
 export async function apiFetchExamPapers(tenantId: string): Promise<ExamPaperRow[]> {
+  const schoolWide = await mayReadSchoolAcademics(tenantId);
   const [papers, classes, subjects] = await Promise.all([
     listAllPages(async (cursor) => {
-      const r = await apiClient().get("/v1/tenants/{tenantId}/online-exam-papers", {
-        path: { tenantId },
-        query: { limit: API_PAGE_LIMIT, cursor },
-        tenantId,
-      });
+      const r = schoolWide
+        ? await apiClient().get("/v1/tenants/{tenantId}/online-exam-papers", { path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId })
+        : await apiClient().get("/v1/tenants/{tenantId}/me/teaching/online-exam-papers", { path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
       return { items: r.papers, page: r.page };
     }),
     listClassesOrEmpty(tenantId),
@@ -268,12 +272,25 @@ export async function apiFetchSchoolSubjectOptions(tenantId: string): Promise<{ 
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Active learner headcounts per class id on apps/api. */
+/**
+ * Active learner headcounts per class id on apps/api. A person who may not read the learner list (a plain teacher) counts the learners
+ * of the classes they teach from `GET /me/teaching/learners`, which already lists only active learners of active memberships.
+ */
 export async function apiFetchClassSizes(classIds: string[]): Promise<Record<string, number>> {
   if (classIds.length === 0) return {};
   const tenantId = activeTenantId();
   const wanted = new Set(classIds);
   const counts: Record<string, number> = Object.fromEntries(classIds.map((id) => [id, 0]));
+
+  if (!(await permissionCodes(tenantId)).includes("resource.learner.read")) {
+    const seen = new Set<string>();
+    for (const l of await teachingLearners(tenantId)) {
+      if (!wanted.has(l.class_id) || seen.has(`${l.class_id}:${l.learner_id}`)) continue;
+      seen.add(`${l.class_id}:${l.learner_id}`);
+      counts[l.class_id] = (counts[l.class_id] ?? 0) + 1;
+    }
+    return counts;
+  }
 
   const [memberships, activeLearners] = await Promise.all([
     listMembershipsOrEmpty(tenantId),

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
-import { canManageHomework, homeworkCapabilities } from "../capabilities";
+import { canManageHomework, canReadTeachingContent, homeworkCapabilities } from "../capabilities";
 import { NotOnApiError } from "../capabilities";
 import {
   createHomework, deleteHomework, fetchHomeworkSubjectsForClass, fetchMyHomework, updateHomework,
@@ -80,6 +80,7 @@ describe("fetchMyHomework on API", () => {
         clsRow(C2, "Form 3 West"),
       ]),
       [`GET ${P}/staff`]: list("staff", [staffRow(ST1, USER, "Wanjiku"), staffRow(ST2, "other", "Otieno")]),
+      [`GET /v1/rbac/permissions`]: list("items", ["resource.academics.read", "resource.staff.read"]),
       [`GET ${P}/teaching-assignments`]: list("assignments", [assignRow(C1, S1, ST1)]),
       [`GET ${P}/subjects`]: list("subjects", [subRow(S1, "MAT", "Mathematics"), subRow(S2, "ENG", "English")]),
       [`GET ${P}/homework-items`]: (req) => (
@@ -110,6 +111,30 @@ describe("fetchMyHomework on API", () => {
       { id: "h2", title: "Composition", className: "Form 2 East", subjectName: "English", dueOn: "2026-05-12", handIn: "paper", guide: null, handedIn: 12 },
       { id: "h1", title: "Algebra sheet", className: "Form 2 East", subjectName: "Mathematics", dueOn: "2026-05-10", handIn: "paper", guide: null, handedIn: 0 },
     ]);
+  });
+
+  it("reads a teacher's homework from /me/teaching when they lack the Academics area, never the school-wide list", async () => {
+    const server = boot({
+      [`GET ${P}/academic-years`]: list("academic_years", [yearRow()]),
+      [`GET ${P}/classes`]: list("classes", [clsRow(C1, "Form 2 East")]),
+      [`GET ${P}/staff`]: refused("forbidden", 403),
+      [`GET /v1/rbac/permissions`]: list("items", ["resource.teaching.read", "tenant.read"]),
+      [`GET ${P}/staff/me`]: { body: { staff: staffRow(ST1, USER, "Wanjiku") } },
+      [`GET ${P}/teaching-assignments`]: list("assignments", [assignRow(C1, S1, ST1)]),
+      [`GET ${P}/subjects`]: list("subjects", [subRow(S1, "MAT", "Mathematics")]),
+      [`GET ${P}/me/teaching/homework-items`]: list("homework", [
+        hwRow("h1", C1, S1, "2026-05-10", "2026-05-01T09:00:00Z", "Algebra sheet", "Questions 1-10.", 2),
+        hwRow("h2", C1, S2, "2026-05-12", "2026-05-02T09:00:00Z", "Composition", "Write 2 pages.", 0),
+      ]),
+    });
+
+    const rows = await fetchMyHomework(USER);
+    expect(rows.map((r) => [r.id, r.className, r.subjectName, r.handedIn])).toEqual([
+      ["h2", "Form 2 East", "—", 0],
+      ["h1", "Form 2 East", "Mathematics", 2],
+    ]);
+    expect(server.callsTo(`GET ${P}/homework-items`)).toEqual([]);
+    expect(server.callsTo(`GET ${P}/me/teaching/homework-items`)).toHaveLength(1);
   });
 
   it("returns an empty list without calling homework-items when the teacher has no classes", async () => {
@@ -252,6 +277,14 @@ describe("homeworkCapabilities, canManageHomework, and API guards", () => {
     expect(canManageHomework([], "teacher")).toBe(false);
     expect(canManageHomework(["academics"], "teacher")).toBe(true);
     expect(canManageHomework([], "school_admin")).toBe(true);
+    // A teacher with no Academics area reads (never sets) the homework of their classes; Supabase teachers already manage it.
+    expect(canReadTeachingContent([], "teacher")).toBe(true);
+    expect(canReadTeachingContent(["academics"], "teacher")).toBe(false);
+    expect(canReadTeachingContent([], "school_admin")).toBe(false);
+    expect(canReadTeachingContent([], "parent")).toBe(false);
+    initBackend({ kind: "supabase" });
+    expect(canReadTeachingContent([], "teacher")).toBe(false);
+    initBackend({ kind: "api", apiUrl: BASE });
 
     await expect(addAttachment("homework", "h1", { kind: "link", title: "Link", url: "https://example.com" }))
       .rejects.toThrow(NotOnApiError);

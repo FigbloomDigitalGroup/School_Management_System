@@ -32,8 +32,11 @@ const refused = (code: string, status: number, message = "no") => ({ status, bod
 const P = `/v1/tenants/${T}`;
 let api: FakeApi;
 
+// Someone who reads the whole school's academics (a school admin) unless a test says otherwise.
+const ADMIN_PERMS: FakeRoute = list("items", ["resource.academics.read", "resource.learner.read"]);
+
 function boot(routes: Record<string, FakeRoute>) {
-  api = createFakeApi(routes);
+  api = createFakeApi({ "GET /v1/rbac/permissions": ADMIN_PERMS, ...routes });
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
   resetApiClient();
@@ -72,6 +75,26 @@ describe("fetchMaterials and createLearningMaterial on API", () => {
       { id: "m1", title: "Photosynthesis", description: "Read ch 1", className: "Form 2 East", subjectName: "Biology", publishedAt: "2026-05-02T08:00:00Z" },
       { id: "m2", title: "School revision pack", description: "", className: "All classes", subjectName: "—", publishedAt: "2026-05-01T08:00:00Z" },
     ]);
+  });
+
+  it("reads a teacher's materials from /me/teaching when they lack the Academics area, never the school-wide list", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]),
+      [`GET ${P}/me/teaching/learning-materials`]: list("materials", [
+        { id: "m1", tenantId: T, title: "Photosynthesis", description: "Read ch 1", class_id: C1, subject_id: S1, storage_status: "metadata_only", published_at: null, created_at: "2026-05-01T08:00:00Z" },
+        { id: "m2", tenantId: T, title: "Study tips", description: null, class_id: null, subject_id: null, storage_status: "metadata_only", published_at: "2026-05-01T08:00:00Z", created_at: "2026-04-30T08:00:00Z" },
+      ]),
+      [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+      [`GET ${P}/classes`]: list("classes", [clsRow()]),
+      [`GET ${P}/subjects`]: list("subjects", [subRow()]),
+    });
+
+    const rows = await fetchMaterials(T);
+    expect(rows.map((r) => [r.id, r.className, r.subjectName, r.publishedAt === null ? "draft" : "published"])).toEqual([
+      ["m1", "Form 2 East", "Biology", "draft"],
+      ["m2", "All classes", "—", "published"],
+    ]);
+    expect(server.callsTo(`GET ${P}/learning-materials`)).toEqual([]);
   });
 
   it("tolerates 403 on classes/subjects and validates + posts strict material body", async () => {
