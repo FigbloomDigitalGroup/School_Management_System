@@ -190,6 +190,28 @@ Not done, and why:
 Tests: `test/he.sectionInstructor.test.ts`, through the real `figbloom_app` login (write side, both reads, and the database
 rule). `grants.matrix`, the stage 9/10 contract tour, the RBAC and route-parity matrices and the RLS catalogue tests run with it.
 
+## Part 4: teacher writes to the content of their classes
+
+Written 3 Dec 2026. The owner decided (open decision 5): a teacher may set homework, post learning materials and create online exam papers for the
+class AND subject they are assigned to teach. No migration, no new permission and no new route: the twelve write routes that needed
+`resource.academics.write` (`POST`, `PATCH` and `archive` on `/homework-items`; `POST`, `PATCH`, `archive`, `publish` and `unpublish` on
+`/learning-materials`; `POST`, `PATCH`, `archive` and `publish` on `/online-exam-papers`) now ask `authoriseContentWrite` (`src/http/routeKit.ts`).
+
+- Holders of `resource.academics.write`: unchanged (any class, any subject).
+- Anyone else who holds `resource.teaching.read` (so never a parent, a student or a driver, even one wrongly linked to a staff record): allowed only when
+  `teacherAssignedToClassSubject` finds an ACTIVE teaching assignment of their linked, ACTIVE staff record for that class and subject in an ACTIVE class.
+  Stricter than the marks rule (`userMayAssessClassSubject`): an archived staff record, assignment or class never counts, and being only the class teacher
+  does not.
+- A change to an existing item checks the item's current class and subject, and the new ones when it moves the item; every pair must pass. A material that
+  names no class or no subject is never a teacher's (create, change, publish, archive), and a teacher cannot move their own to one.
+- Refusals are the same audited 403 as before for every case (not assigned, another teacher's item, a missing id, an ended assignment), so ids cannot be probed.
+- Not covered: marks (their own rule, `assessmentForMarkWrite`), publishing marks or report cards (still `resource.academics.write`, open decision 1), and
+  files (none exist yet).
+
+Tests: `test/teacher.contentWrites.test.ts` (negative first: another subject, a class they only lead, another teacher's class and items, shared materials,
+a missing id, an ended assignment, an archived class or staff record, a wrongly linked parent, a student, a driver, another school's teacher; then the
+positive paths; the administrator unchanged; a teacher still cannot publish marks).
+
 ## Open decisions for the owner (not decided here)
 
 1. Should a teacher publish (and close) their own marks? Today `publish` and `close` need `resource.academics.write`; the
@@ -198,8 +220,9 @@ rule). `grants.matrix`, the stage 9/10 contract tour, the RBAC and route-parity 
    (`resource.announcement.write`).
 3. Should a covering teacher read the names of the class they cover that day?
 4. Should a teacher see the parents of their learners as chat contacts?
-5. Should a teacher set homework, add learning materials and create online exam papers for the classes and subjects they
-   are assigned to teach? Today each needs `resource.academics.write`. This change only lets them read.
+5. ~~Should a teacher set homework, add learning materials and create online exam papers for the classes and subjects they
+   are assigned to teach?~~ **Decided 3 Dec 2026: yes, for a class and a subject they hold an active teaching assignment for** (part 4 above).
+   Publishing marks (item 1) is still the office's.
 6. Who may name a section's instructor? Today `resource.academics.write` (a school administrator or an Academics-area
    holder), the same as creating a section. A head of department with a narrower right would need its own permission.
 7. May a lecturer's roster show the admission number? It does now (name and admission number, as the Supabase screen did).

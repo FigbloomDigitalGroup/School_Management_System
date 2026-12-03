@@ -8,7 +8,7 @@ import { uuidString } from "./schemas.js";
 import { withTenantRequest } from "./tenantRequest.js";
 import { assertSameTenant } from "../modules/tenancy/context.js";
 import { teacherClassIds } from "../modules/academics/structure.js";
-import { TEACHING_READ, teachingClassIds, teachingYearIds } from "../modules/academics/teaching.js";
+import { TEACHING_READ, teacherAssignedToClassSubject, teachingClassIds, teachingYearIds } from "../modules/academics/teaching.js";
 import { hasPermission, loadEffectivePermissions, requirePermission } from "../modules/rbac/authorize.js";
 import { parsePage, type PageInput } from "../modules/academics/pagination.js";
 
@@ -74,6 +74,38 @@ export async function classReadScope(
 export async function myTeachingClassIds(tx: Tx, auth: RequestAuth, ip: string | null): Promise<string[]> {
   await requirePermission(tx, auth.authz, TEACHING_READ, { ip, deferAudit: true });
   return auth.authz.tenantId ? teachingClassIds(tx, { tenantId: auth.authz.tenantId, userId: auth.user.id }) : [];
+}
+
+/**
+ * Teacher writes to the content of the classes they teach: homework, learning materials and online exam papers (owner decision of
+ * 3 Dec 2026, docs/TEACHER-READS.md part 4). A holder of `resource.academics.write` may write anything, as before. A caller who holds
+ * `resource.teaching.read` (a teacher, never a parent, student or driver) and no Academics write may write only for a class AND subject
+ * they hold an ACTIVE teaching assignment for; `pairs` names the class and subject of the item (a change to an existing item names its
+ * current ones, and the new ones when the change moves it, and every pair must pass). A pair with no class or no subject (a material shared
+ * with every class) is never a teacher's. Everyone else, a missing item and another teacher's item all get the same audited 403 as
+ * before, so ids cannot be probed. `pairs` is read only when the caller does not hold the Academics write permission. Marks are not
+ * covered (their own rule), and publishing results or report cards still needs `resource.academics.write`.
+ */
+export async function authoriseContentWrite(
+  tx: Tx,
+  auth: RequestAuth,
+  ip: string | null,
+  pairs: () => Promise<ReadonlyArray<{ classId: string | null; subjectId: string | null }>>,
+): Promise<void> {
+  if (await hasPermission(tx, auth.authz, "resource.academics.write")) return;
+  const tenantId = auth.authz.tenantId;
+  if (tenantId && (await hasPermission(tx, auth.authz, TEACHING_READ))) {
+    const wanted = await pairs();
+    let all = wanted.length > 0;
+    for (const p of wanted) {
+      if (!p.classId || !p.subjectId || !(await teacherAssignedToClassSubject(tx, { tenantId, userId: auth.user.id, classId: p.classId, subjectId: p.subjectId }))) {
+        all = false;
+        break;
+      }
+    }
+    if (all) return;
+  }
+  await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
 }
 
 /**
