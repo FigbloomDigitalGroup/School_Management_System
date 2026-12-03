@@ -9,6 +9,12 @@ On the API a sign-in is made by an **invitation**, not by the school choosing a 
   invitation shows "Invited (r***@gmail.com), open until ...", with **Send again** (a new invitation replaces the open one) and **Cancel invitation**.
 - **Invite guardians** (toolbar, selected learners): the same controls for every guardian of up to 25 selected learners, with a line saying families
   cannot read anything on the new system yet.
+- **A guardian accepts the code on `/accept-invite`** (the same page as staff links). The page asks the server what the code is for
+  (`POST /v1/guardian-invitations/preview`): a live guardian code opens "Join <school>" (the relationship, the e-mail address or phone number the
+  school has for them typed back, a tick confirming the relationship, and, for a new account, a name and a password), then
+  `POST /v1/guardian-invitations/accept`; anything else opens the staff form as before. An e-mail that already has an account, and every phone
+  invitation, is accepted by someone already signed in: the page says so and links to the sign-in, and the person comes back and enters the code
+  again (the sign-in's return path only allows console pages).
 - **Staff card, Sign-in:** a staff record with no sign-in is invited by e-mail (a teacher, other staff or a driver; an administrator's sign-in is made
   by the platform). A record that has a sign-in can have a one-time **reset link** made (needs the password confirmed again).
 - Every invitation or reset answers `delivery`. When the message was not sent (no e-mail provider, or it failed; a local API never sends) the
@@ -19,7 +25,7 @@ On the API a sign-in is made by an **invitation**, not by the school choosing a 
 |---|---|
 | A list of open staff invitations (the staff card shows only the one sent in this visit, which can be cancelled) | no endpoint lists them (finding 35) |
 | Joining the new sign-in to the staff record by itself | nothing tells the web which sign-in accepted: the record's `userId` can only be set with a user id the web cannot find (finding 36) |
-| A page where a guardian accepts the code | the guardian accept endpoints exist (`/v1/guardian-invitations/preview` and `/accept`) but the web has no page for them, and families can read nothing yet (FIG-1869) |
+| Signing in from the accept page for an existing account | the page links to `/signin` and the person returns to enter the code again; an inline sign-in would need the sign-in's return path to allow `/accept-invite` |
 | Guardian invitations by e-mail text | the server sends no e-mail for guardian invitations (they are "handed over as a code or QR by the school"), so a guardian invitation always shows the code |
 | Making a reset link for yourself or for an administrator | the server refuses both |
 
@@ -31,5 +37,8 @@ On the API a sign-in is made by an **invitation**, not by the school choosing a 
     membership; the staff record keeps `userId: null`. `PATCH .../staff/{id}` can set `userId`, but nothing returns a user's id (no members list, no
     lookup by e-mail). Linking by e-mail inside `account_accept_invitation` (a staff record of the school with the same e-mail and no `userId`), or a
     `staff_id` on the invitation, would fix it. Until then an invited teacher has a sign-in but is not "their" staff record (their classes, leave).
-37. **Guardian invitations carry no e-mail and no accept page.** `guardian_invitation` messages are never sent (the e-mail notifier returns
-    `not_configured` for them), so the school hands over the code, and the web has no page that takes it.
+37. **Guardian invitations carry no e-mail.** `guardian_invitation` messages are never sent (the e-mail notifier returns
+    `not_configured` for them), so the school hands over the code. The web page that takes it is `/accept-invite` (above). A phone (SMS)
+    invitation can only be accepted by someone already signed in (`guardian_accept_invitation` takes `p_session_user` and answers
+    `login_required` without it), and nothing makes an account for a guardian who has only a phone number, so a phone-only guardian has no way in
+    unless the school also records an e-mail address for them.

@@ -3,8 +3,8 @@ import { initBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import {
-  acceptInviteLink, apiInviteGuardian, apiInviteStaff, apiIssueMemberReset, apiListGuardianInvitations, apiRevokeGuardianInvitation,
-  apiRevokeStaffInvitation, guardianInviteMethod, resetPasswordLink,
+  acceptInviteLink, apiAcceptGuardianInvitation, apiInviteGuardian, apiInviteStaff, apiIssueMemberReset, apiListGuardianInvitations,
+  apiPreviewGuardianInvitation, apiRevokeGuardianInvitation, apiRevokeStaffInvitation, guardianInviteMethod, resetPasswordLink,
 } from "./invitationsApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -129,6 +129,67 @@ describe("a password reset for a member", () => {
     setApiAuthHandlers({ onReauthRequired: async () => true });
     expect((await apiIssueMemberReset(T, U)).token).toBe("reset-2");
     expect(api.callsTo(`POST ${P}/members/${U}/password-reset`)).toHaveLength(2);
+  });
+});
+
+describe("a guardian accepting the code the school handed over", () => {
+  const CODE = "guardian-code-0123456789-abcdefghij";
+
+  it("previews a live code without a session: the school, the relationship, which contact it is for and whether an account is needed", async () => {
+    boot({ ["POST /v1/guardian-invitations/preview"]: { body: { valid: true, school_name: "Gate Test Academy", relationship: "Mother", contact_method: "email", existing_account: false } } });
+    expect(await apiPreviewGuardianInvitation(`  ${CODE} `)).toEqual({ schoolName: "Gate Test Academy", relationship: "Mother", contactMethod: "email", existingAccount: false });
+    const call = api.callsTo("POST /v1/guardian-invitations/preview")[0]!;
+    expect(call.body).toEqual({ token: CODE });
+    expect(call.headers.authorization).toBeUndefined();
+    expect(call.headers["x-tenant-id"]).toBeUndefined();
+  });
+
+  it("says an e-mail that already has an account, or a phone invitation, needs a sign-in", async () => {
+    boot({ ["POST /v1/guardian-invitations/preview"]: { body: { valid: true, school_name: "Gate Test Academy", relationship: "Aunt", contact_method: "sms", existing_account: true } } });
+    expect(await apiPreviewGuardianInvitation(CODE)).toMatchObject({ contactMethod: "sms", existingAccount: true });
+  });
+
+  it("answers null for a code that is not a live guardian invitation (a staff token, a used or an expired code)", async () => {
+    boot({ ["POST /v1/guardian-invitations/preview"]: { body: { valid: false } } });
+    expect(await apiPreviewGuardianInvitation("staff-token-0123456789-abcdefghij")).toBeNull();
+  });
+
+  it("passes on a rate limit instead of calling the code invalid", async () => {
+    boot({ ["POST /v1/guardian-invitations/preview"]: refused(429, "rate_limited", "Too many attempts") });
+    await expect(apiPreviewGuardianInvitation(CODE)).rejects.toMatchObject({ code: "rate_limited" });
+  });
+
+  it("accepts as a new account: the code, the contact typed back, the confirmation, a password and a name, with no session sent", async () => {
+    api = createFakeApi({ ["POST /v1/guardian-invitations/accept"]: { body: { status: "accepted", tenant_id: T } } });
+    vi.stubGlobal("fetch", api.fetch);
+    initBackend({ kind: "api", apiUrl: BASE });
+    resetApiClient();
+    setApiTokenStore(createMemoryTokenStore(null));
+
+    const r = await apiAcceptGuardianInvitation({ token: ` ${CODE} `, contact: "  Fatuma@Parent.KE ", password: "Str0ngpass99", fullName: "  Fatuma Hussein " });
+
+    expect(r).toEqual({ tenantId: T });
+    const call = api.callsTo("POST /v1/guardian-invitations/accept")[0]!;
+    expect(call.body).toEqual({ token: CODE, contact: "Fatuma@Parent.KE", confirm: true, password: "Str0ngpass99", full_name: "Fatuma Hussein" });
+    expect(call.headers.authorization).toBeUndefined();
+  });
+
+  it("leaves the password and name out for an existing account, and sends the signed-in session", async () => {
+    boot({ ["POST /v1/guardian-invitations/accept"]: { body: { status: "accepted", tenant_id: T } } });
+    await apiAcceptGuardianInvitation({ token: CODE, contact: "0712345678", fullName: "   " });
+    const call = api.callsTo("POST /v1/guardian-invitations/accept")[0]!;
+    expect(call.body).toEqual({ token: CODE, contact: "0712345678", confirm: true });
+    expect(call.headers.authorization).toBe("Bearer tok");
+  });
+
+  it("passes on the one refusal for any wrong code or contact, and keeps the session when it asks for a sign-in", async () => {
+    boot({ ["POST /v1/guardian-invitations/accept"]: refused(400, "validation_error", "The invitation is invalid or has expired") });
+    await expect(apiAcceptGuardianInvitation({ token: CODE, contact: "x@y.co", password: "Str0ngpass99" })).rejects.toMatchObject({ code: "validation_error" });
+
+    api.on("POST /v1/guardian-invitations/accept", refused(401, "unauthorized", "Sign in to the existing account to accept this invitation"));
+    await expect(apiAcceptGuardianInvitation({ token: CODE, contact: "x@y.co" })).rejects.toMatchObject({ code: "unauthorized" });
+    const { apiClient } = await import("./client");
+    expect(apiClient().session()).not.toBeNull();
   });
 });
 
