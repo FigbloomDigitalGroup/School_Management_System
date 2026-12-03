@@ -260,7 +260,9 @@ describe("materialsCapabilities and NotOnApiError guards", () => {
     expect(canManageMaterials([], "teacher")).toBe(true);
 
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(canManageMaterials([], "teacher")).toBe(false);
+    // A teacher manages the materials of the class and subject they are assigned to (the API checks the assignment on every write).
+    expect(canManageMaterials([], "teacher")).toBe(true);
+    expect(canManageMaterials([], "parent")).toBe(false);
     expect(canManageMaterials(["academics"], "teacher")).toBe(true);
     expect(canManageMaterials([], "school_admin")).toBe(true);
   });

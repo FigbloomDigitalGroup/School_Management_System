@@ -947,11 +947,12 @@ export function examPapersCapabilities(): ExamPapersCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and create online exam papers on `teacher/exams` (`GET/POST /online-exam-papers`
- * require `resource.academics.read` / `resource.academics.write`, held by school admins and holders of the Academics area).
+ * Whether the signed-in person may read and create online exam papers on `teacher/exams`. On the API build a school administrator and
+ * a holder of the Academics area may for any class; a teacher may for the class and subject they are assigned to teach (the API
+ * checks the assignment on every write, `apps/api/docs/TEACHER-READS.md` part 4; the page offers only their own classes and subjects).
  */
 export function canManageExamPapers(adminAreas: readonly string[], role?: string): boolean {
-  return !onApi() || role === "school_admin" || adminAreas.includes("academics");
+  return !onApi() || role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
 }
 
 /** Learning materials (admin/materials and teacher/materials). */
@@ -990,12 +991,13 @@ export function materialsCapabilities(): MaterialsCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and manage learning materials on `teacher/materials` (`GET /learning-materials` needs
- * `resource.academics.read`; create, edit, publish, unpublish and archive need `resource.academics.write`; both are held by
- * school admins and holders of the Academics area).
+ * Whether the signed-in person may read and manage learning materials on `teacher/materials`. On the API build a school
+ * administrator and a holder of the Academics area may for any class; a teacher may for the class and subject they are assigned to
+ * teach (create, edit, publish, unpublish and archive; the API checks the assignment on every write, and a material shared with
+ * every class stays office-only, `apps/api/docs/TEACHER-READS.md` part 4).
  */
 export function canManageMaterials(adminAreas: readonly string[], role?: string): boolean {
-  return !onApi() || role === "school_admin" || adminAreas.includes("academics");
+  return !onApi() || role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
 }
 
 /** Gate & reception visitor log (admin/visitors, teacher/visitors and staff/visitors). */
@@ -1054,23 +1056,13 @@ export function homeworkCapabilities(): HomeworkCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and set homework on `teacher/homework`. On Supabase every teacher may. On the
- * API `GET/POST /homework-items` require `resource.academics.read/write` (school administrators and holders of the
- * Academics area).
+ * Whether the signed-in person may read and set homework on `teacher/homework`. On Supabase every teacher may. On the API
+ * build a school administrator and a holder of the Academics area may for any class, and a teacher for the class and subject
+ * they are assigned to teach (the API checks the assignment on every write, `apps/api/docs/TEACHER-READS.md` part 4; a teacher
+ * without the Academics area reads their classes' homework from `GET /me/teaching/homework-items`).
  */
 export function canManageHomework(adminAreas: readonly string[], role?: string): boolean {
-  return !onApi() || role === "school_admin" || adminAreas.includes("academics");
-}
-
-/**
- * Whether the signed-in person may READ, but not set or post, the homework, learning materials and online exam papers of the classes
- * they teach (`teacher/homework`, `teacher/materials`, `teacher/exams`). On the API build a teacher with no Academics area reads them
- * from `GET /me/teaching/homework-items`, `/learning-materials` and `/online-exam-papers` (`apps/api/docs/TEACHER-READS.md`, part 2);
- * setting or posting any of them still needs `resource.academics.write`, so the pages hide those controls. Whether a teacher may do so
- * for the class and subject they are assigned is the owner's decision. Always false on Supabase, where every teacher manages them.
- */
-export function canReadTeachingContent(adminAreas: readonly string[], role?: string): boolean {
-  return onApi() && role === "teacher" && !adminAreas.includes("academics");
+  return !onApi() || role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
 }
 
 /** The audit log screen (admin/audit). */

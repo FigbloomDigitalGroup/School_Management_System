@@ -272,7 +272,9 @@ describe("examPapersCapabilities and NotOnApiError guards", () => {
 
     const pairs = await fetchMyTeachingPairs(U1);
     expect([...pairs]).toEqual([`${C1}:${S1}`]);
-    expect(canManageExamPapers([], "teacher")).toBe(false);
+    // A teacher manages the papers of the class and subject they are assigned to (the API checks the assignment on every write).
+    expect(canManageExamPapers([], "teacher")).toBe(true);
+    expect(canManageExamPapers([], "parent")).toBe(false);
     expect(canManageExamPapers(["academics"], "teacher")).toBe(true);
     expect(canManageExamPapers([], "school_admin")).toBe(true);
 
