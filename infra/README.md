@@ -12,7 +12,7 @@ platform's exports ([`lib/platform.ts`](lib/platform.ts)):
 
 | Stack | What it is |
 |---|---|
-| `SchoolsApiData-prod` | PostgreSQL 16 on RDS, the generated secrets, and the security groups that decide who may reach the database. Termination protected. The database has deletion protection and takes a snapshot on removal. Secrets are kept even if the stack goes. |
+| `SchoolsApiData-prod` | PostgreSQL 16 on RDS, the generated secrets, the private files bucket ([File storage](#file-storage-s3)), and the security groups that decide who may reach the database. Termination protected. The database has deletion protection and takes a snapshot on removal. Secrets and the bucket are kept even if the stack goes. |
 | `SchoolsApi-prod` | The image (built from `infra/api/Dockerfile`), the ECS cluster, the **api** service (2 tasks), the **worker** service (1 task), the **ops** task definition for one-off commands (plus, only in a deploy given `-c opsRun`, the custom resource that starts it), and the host rule on the shared load balancer. |
 
 `api/entrypoint.mjs` is the container's entrypoint. It builds each process's database URL from what ECS
@@ -144,12 +144,55 @@ From then on, the API e-mails invitations and password resets **instead of** han
 After changing a secret's value, force new tasks:
 `aws ecs update-service --cluster figbloom-schools-api-prod --service api --force-new-deployment`.
 
+## File storage (S3)
+
+**Prepared in code, not deployed yet.** Until a deploy, the API's file endpoints answer 503 ("not configured") because no
+bucket exists. Always `sh infra/scripts/cdk.sh diff` first: it should show a new bucket, its bucket policy, two exports
+from `SchoolsApiData-prod`, and changed task definitions and task-role policies in `SchoolsApi-prod` (new tasks start).
+
+What it creates (`lib/data-stack.ts`, names and numbers in `settings.files`):
+
+- One bucket, `figbloom-schools-api-files-<account>-eu-west-1`, in the stateful data stack. All public access blocked, no
+  ACLs, encrypted at rest (SSE-S3), `RETAIN` (deleting the stack never deletes the files), no website. The bucket policy
+  only denies: plain HTTP and TLS older than 1.2.
+- A rule that clears abandoned multipart uploads after 7 days.
+- CORS for the web origin(s) in `settings.webOrigins` (`PUT`, `GET`, `HEAD`, any request header, `ETag` exposed). The
+  browser uploads straight to the signed link and the API's signature names the exact `Content-Type` and `Content-Length`,
+  so the browser must be allowed to send them. A new web origin (a staging site, a custom domain) must be added to
+  `webOrigins`, which also changes the API's CORS list.
+
+Who may use it (`lib/service-stack.ts`). There are **no access keys and no IAM user**:
+
+| Task role | Allowed | Why |
+|---|---|---|
+| API | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` on `tenants/*` only; `s3:ListBucket` on the bucket | Signs the upload and download links, checks the size and type of a finished upload, deletes files. The API never lists; `ListBucket` is there because without it S3 answers 403 instead of 404 for a key that does not exist, and "finish upload" before the bytes arrived would say "could not verify" instead of 404. |
+| worker | `s3:PutObject` on `tenants/*` only | The `export.generate` job writes the finished export file. It never reads or deletes; the API makes the download link. |
+| ops task | nothing | |
+
+The `release` init container runs inside the API and worker tasks, so it shares their role, but it is not given the bucket's
+name and its commands never touch S3. Every key the API makes is `tenants/<school id>/<type>/<id>`. The API and worker
+containers get `S3_BUCKET` and `S3_REGION`; the API reads them with the task role's temporary credentials (`apps/api`
+`storageProvider.ts`: ECS gives the container `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, the code fetches and refreshes the
+credentials itself, and never signs a link that would outlive them). Do **not** set `S3_ACCESS_KEY_ID` or
+`S3_SECRET_ACCESS_KEY` here; static keys take priority over the role if they are ever set.
+
+Still to do before anything is stored:
+
+1. **Deploy and check.** After the deploy, the API log has no `storage_credentials_unavailable` line when a file is requested.
+2. **Content-Security-Policy.** `apps/web/vercel.json` must allow the bucket's regional address,
+   `https://figbloom-schools-api-files-<account>-eu-west-1.s3.eu-west-1.amazonaws.com`, in `connect-src` (the browser's PUT
+   and GET) and in `img-src` (photos and the school crest). Not done here: the web is a separate change.
+3. **The web and the records.** Nothing is stored yet, because no record links a file (`homework_items`,
+   `learning_materials`, `online_exam_papers`, payment proofs and so on have no `storage_object_id`), and no web screen
+   starts an upload. See "Not done here" in `apps/api/docs/STORAGE-OWNER-TYPES.md`.
+4. **`POST /documents/{id}/storage-presign`** makes its keys `<school id>/<document id>`, outside `tenants/`, so S3 would
+   refuse them under these permissions. No web screen calls it yet; change its key to start with `tenants/` before using it.
+
 ## Not set up yet (the API answers "not configured" for these)
 
 - SMS and WhatsApp. E-mail is Resend, above.
 - M-Pesa or PayHero.
 - Push notifications (FCM).
-- Document storage (S3).
 - Bloom AI.
 
 Each needs its provider account first. Then its variables go into Secrets Manager and the task definition in

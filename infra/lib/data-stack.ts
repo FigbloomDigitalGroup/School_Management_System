@@ -2,15 +2,17 @@ import { Duration, RemovalPolicy, Stack, type StackProps } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as rds from "aws-cdk-lib/aws-rds";
+import * as s3 from "aws-cdk-lib/aws-s3";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import type { Construct } from "constructs";
 import { sharedVpc } from "./platform.js";
 import { settings } from "./settings.js";
 
 /**
- * Everything that holds data or secrets: PostgreSQL, the generated keys and the security groups that decide who
- * may reach the database. Kept apart from the services, with termination protection, so redeploying or even
- * deleting the service stack can never take the database with it. The network is the account's shared one.
+ * Everything that holds data or secrets: PostgreSQL, the private bucket for uploaded files, the generated keys and
+ * the security groups that decide who may reach the database. Kept apart from the services, with termination
+ * protection, so redeploying or even deleting the service stack can never take the database or the files with it.
+ * The network is the account's shared one.
  */
 export class DataStack extends Stack {
   readonly db: rds.DatabaseInstance;
@@ -23,6 +25,8 @@ export class DataStack extends Stack {
   readonly mfaEncryptionKey: secretsmanager.Secret;
   /** Resend API key. Created with a random placeholder (e-mail stays off) until someone stores the real "re_..." key. */
   readonly resendApiKey: secretsmanager.Secret;
+  /** Uploaded files and generated exports. Private; only the API and worker task roles are given access (service stack). */
+  readonly filesBucket: s3.Bucket;
   /** One security group per kind of task, so the database lets in exactly these. */
   readonly apiSg: ec2.SecurityGroup;
   readonly workerSg: ec2.SecurityGroup;
@@ -133,5 +137,33 @@ export class DataStack extends Stack {
       "RESEND_API_KEY for account and invoice e-mail. Placeholder until the real re_... key is stored; then redeploy the api service",
       32,
     );
+
+    // Files the API stores for schools (apps/api/docs/STORAGE-OWNER-TYPES.md). Nothing here is ever public: every
+    // read and write goes through a signed link or the task role, and keys always start with tenants/<school id>/.
+    const files = settings.files;
+    this.filesBucket = new s3.Bucket(this, "FilesBucket", {
+      bucketName: files.bucketNamePattern.replace("{account}", this.account).replace("{region}", this.region),
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      // Refuse any request that is not over TLS 1.2 or newer (a Deny statement in the bucket policy).
+      enforceSSL: true,
+      minimumTLSVersion: 1.2,
+      // No ACLs at all: the bucket owner owns every object and only policies grant access.
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      // The files are the schools' records: deleting the stack (or replacing the bucket) must never delete them.
+      removalPolicy: RemovalPolicy.RETAIN,
+      lifecycleRules: [{ id: "abort-incomplete-multipart", abortIncompleteMultipartUploadAfter: Duration.days(files.abortIncompleteMultipartUploadDays) }],
+      // The browser PUTs straight to a signed URL and GETs from a signed download link. The API's signature binds the
+      // exact Content-Type and Content-Length, so the browser must be allowed to send them: allow every request header.
+      cors: [
+        {
+          allowedOrigins: [...settings.webOrigins],
+          allowedMethods: [s3.HttpMethods.PUT, s3.HttpMethods.GET, s3.HttpMethods.HEAD],
+          allowedHeaders: ["*"],
+          exposedHeaders: ["ETag"],
+          maxAge: files.corsMaxAgeSeconds,
+        },
+      ],
+    });
   }
 }

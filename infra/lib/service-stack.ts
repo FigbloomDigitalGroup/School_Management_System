@@ -3,6 +3,7 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
 import * as ecs from "aws-cdk-lib/aws-ecs";
 import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as logs from "aws-cdk-lib/aws-logs";
 import type { Construct } from "constructs";
 import type { DataStack } from "./data-stack.js";
@@ -68,6 +69,14 @@ export class ServiceStack extends Stack {
       DB_PORT: data.db.dbInstanceEndpointPort,
       DB_NAME: settings.database.name,
     };
+    // File storage (infra/README.md, "File storage (S3)"). Only the processes that touch files get the bucket's name:
+    // the API (signed upload/download links, checking and deleting files) and the worker (export files). The release
+    // and operator commands never do. There are NO access keys: the API's code takes temporary credentials from its
+    // task role, which ECS exposes to the container (AWS_CONTAINER_CREDENTIALS_RELATIVE_URI).
+    const filesEnv: Record<string, string> = {
+      S3_BUCKET: data.filesBucket.bucketName,
+      S3_REGION: settings.region,
+    };
     const secret = ecs.Secret.fromSecretsManager;
     const ownerSecrets = {
       OWNER_DB_USERNAME: secret(data.ownerSecret, "username"),
@@ -111,6 +120,7 @@ export class ServiceStack extends Stack {
       essential: true,
       environment: {
         ...dbEnv,
+        ...filesEnv,
         API_HOST: "0.0.0.0",
         API_PORT: String(settings.api.port),
         RUNTIME_ROLE: "figbloom_app",
@@ -149,6 +159,19 @@ export class ServiceStack extends Stack {
       logging: ecs.LogDrivers.awsLogs({ logGroup: apiLogs, streamPrefix: "api" }),
     });
     api.addContainerDependencies({ container: apiRelease, condition: ecs.ContainerDependencyCondition.SUCCESS });
+
+    // What the API may do to files: only inside tenants/ (every key the API makes starts with tenants/<school id>/).
+    // Get covers the signed download links and the size check after an upload; Put the signed upload links; Delete
+    // removing a file. The bucket-level List is not for listing (the API never lists): without it S3 answers 403 where a
+    // key does not exist, and "finish upload" before the bytes arrived would say "could not verify" instead of 404.
+    // The release container runs under this same task role (ECS has one role per task) but never reads S3_BUCKET.
+    const fileObjects = data.filesBucket.arnForObjects("tenants/*");
+    apiTd.addToTaskRolePolicy(
+      new iam.PolicyStatement({ sid: "TenantFiles", actions: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], resources: [fileObjects] }),
+    );
+    apiTd.addToTaskRolePolicy(
+      new iam.PolicyStatement({ sid: "MissingKeysAre404", actions: ["s3:ListBucket"], resources: [data.filesBucket.bucketArn] }),
+    );
 
     const apiService = new ecs.FargateService(this, "ApiService", {
       cluster,
@@ -224,13 +247,16 @@ export class ServiceStack extends Stack {
       image,
       command: ["worker"],
       essential: true,
-      environment: dbEnv,
+      environment: { ...dbEnv, ...filesEnv },
       secrets: { WORKER_DB_PASSWORD: secret(data.workerDbPassword) },
       stopTimeout: Duration.seconds(30),
       linuxParameters: linuxParameters("WorkerLinux"),
       logging: ecs.LogDrivers.awsLogs({ logGroup: workerLogs, streamPrefix: "worker" }),
     });
     worker.addContainerDependencies({ container: workerRelease, condition: ecs.ContainerDependencyCondition.SUCCESS });
+    // The worker's `export.generate` job (apps/api src/modules/reporting/exportService.ts) writes the finished export
+    // file with putObject and nothing else: it never reads, deletes or lists. Download links are made by the API.
+    workerTd.addToTaskRolePolicy(new iam.PolicyStatement({ sid: "WriteExportFiles", actions: ["s3:PutObject"], resources: [fileObjects] }));
     new ecs.FargateService(this, "WorkerService", {
       cluster,
       serviceName: "worker",
