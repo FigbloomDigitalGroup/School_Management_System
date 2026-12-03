@@ -64,7 +64,7 @@ export async function continueSignIn(): Promise<SignInOutcome> {
     return path ? { kind: "open", path } : refuse("Your account is not linked to an organization any more. Contact Figbloom support.");
   }
   if (!profile.tenant_id) return refuse("Could not find your school. Contact Figbloom support.");
-  const home = await apiHomeDestination(profile.tenant_id);
+  const home = await apiHomeDestination(profile.tenant_id, profile.role);
   if (!home.slug) return refuse("Could not find your school. Contact Figbloom support.");
   return { kind: "open", path: `/s/${encodeURIComponent(home.slug)}` };
 }
