@@ -24,7 +24,12 @@ describe("teacher writes: homework, learning materials and online exam papers", 
   let ctx: Ctx;
   let ids: FixtureIds;
   const tok: Record<string, string> = {};
-  const id: Record<string, string> = {};
+  // The fixture ids by name (a typed record, so reading one gives a string under noUncheckedIndexedAccess).
+  const id = {} as Record<
+    | "teacher2" | "teacher3" | "student" | "driver" | "y26" | "t26" | "maths" | "english" | "sA" | "s2" | "sC"
+    | "X" | "Z" | "Y" | "aX" | "mathsB" | "CB" | "hwY" | "hwXEnglish" | "matY" | "matAll" | "paperY",
+    string
+  >;
   const q = (sql: string, params: unknown[] = []) => ctx.pool.query(sql, params);
   const one = async (sql: string, params: unknown[]) => (await q(sql, params)).rows[0].id as string;
 
@@ -274,13 +279,17 @@ describe("teacher writes: homework, learning materials and online exam papers", 
         `UPDATE classes SET active = false, archived_at = now() WHERE id = $1`,
         `UPDATE classes SET active = true, archived_at = NULL WHERE id = $1`,
         [id.X],
-        async () => refused("teacherA", "POST", "/online-exam-papers", { class_id: id.X, subject_id: id.maths, title: "archived class", max_score: 10 }),
+        async () => {
+          await refused("teacherA", "POST", "/online-exam-papers", { class_id: id.X, subject_id: id.maths, title: "archived class", max_score: 10 });
+        },
       );
       await whileChanged(
         `UPDATE staff_members SET active = false, archived_at = now() WHERE id = $1`,
         `UPDATE staff_members SET active = true, archived_at = NULL WHERE id = $1`,
         [id.sA],
-        async () => refused("teacherA", "POST", "/learning-materials", { title: "archived staff", class_id: id.X, subject_id: id.maths }),
+        async () => {
+          await refused("teacherA", "POST", "/learning-materials", { title: "archived staff", class_id: id.X, subject_id: id.maths });
+        },
       );
       await ok("teacherA", "PATCH", `/homework-items/${own}`, { title: "back again" });
     });
