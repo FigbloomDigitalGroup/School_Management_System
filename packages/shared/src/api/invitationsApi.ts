@@ -92,6 +92,57 @@ export async function apiRevokeGuardianInvitation(tenantId: string, invitationId
 }
 
 /** A one-time reset link for a member of the school (needs the password confirmed recently). The link is shown once. */
+/** What a guardian invitation code is for, before anything is accepted (`POST /v1/guardian-invitations/preview`, public). */
+export interface GuardianInvitationPreview {
+  schoolName: string;
+  /** How the school recorded the guardian's relationship to the learner (free text, e.g. "Mother"). */
+  relationship: string;
+  /** Which contact the code was made for: the person must type that e-mail address or phone number back to accept. */
+  contactMethod: GuardianInviteMethod;
+  /**
+   * True when accepting needs a sign-in that already exists: an e-mail that already has an account, and every phone invitation.
+   * False means a new account is made, so the person sets a password.
+   */
+  existingAccount: boolean;
+}
+
+/**
+ * Looks at a guardian invitation code without using it. Null when the code is not (or no longer) a live guardian invitation:
+ * the server answers the same for an unknown, used, expired or cancelled code, and for a staff invitation token, so a caller
+ * can try this first and treat null as "not a guardian code". Public and rate limited (a 429 throws).
+ */
+export async function apiPreviewGuardianInvitation(token: string): Promise<GuardianInvitationPreview | null> {
+  const res = await apiClient().post("/v1/guardian-invitations/preview", { body: { token: token.trim() }, auth: false, tenantId: null });
+  if (!res.valid || !res.school_name || !res.contact_method) return null;
+  return {
+    schoolName: res.school_name,
+    relationship: res.relationship ?? "",
+    contactMethod: res.contact_method,
+    existingAccount: res.existing_account === true,
+  };
+}
+
+/**
+ * Accepts a guardian invitation (`POST /v1/guardian-invitations/accept`, public). `contact` is the invited e-mail address or phone
+ * number typed back (the proof that the person who holds the code is the person the school meant); the relationship is always
+ * confirmed (`confirm: true`), so callers must have asked the person. A new account sets a `password` (and may give a name); an
+ * existing account, and every phone invitation, is accepted by someone who is already signed in, and the signed-in session is
+ * sent with the request. Every refusal (wrong code, wrong contact, expired, used) is the same 400; "sign in first" is a 401 that
+ * keeps the session.
+ */
+export async function apiAcceptGuardianInvitation(input: { token: string; contact: string; password?: string; fullName?: string }): Promise<{ tenantId: string }> {
+  const c = apiClient();
+  const body: { token: string; contact: string; confirm: boolean; password?: string; full_name?: string } = {
+    token: input.token.trim(),
+    contact: input.contact.trim(),
+    confirm: true,
+  };
+  if (input.password) body.password = input.password;
+  if (input.fullName?.trim()) body.full_name = input.fullName.trim();
+  const res = await c.post("/v1/guardian-invitations/accept", { body, auth: Boolean(c.session()), tenantId: null, keepSessionOn401: true });
+  return { tenantId: res.tenant_id };
+}
+
 export async function apiIssueMemberReset(tenantId: string, userId: string): Promise<{ expiresAt: string; token: string }> {
   const res = await apiClient().post("/v1/tenants/{tenantId}/members/{userId}/password-reset", { path: { tenantId, userId }, tenantId });
   return { expiresAt: res.reset.expires_at, token: res.reset.token };
