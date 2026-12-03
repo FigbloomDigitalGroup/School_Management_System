@@ -217,7 +217,7 @@ export class S3StorageProvider implements StorageProvider {
     extraHeaders: Record<string, string> = {},
   ): Promise<{ url: string; headers: Record<string, string> } | null> {
     const creds = await this.credentialsOrNull();
-    return creds ? this.signHeaders(creds, method, objectKey, payloadHash, extraHeaders) : null;
+    return creds ? this.signHeaders(method, objectKey, payloadHash, extraHeaders, new Date(), creds) : null;
   }
 
   private buildObjectUrl(objectKey: string): { origin: string; host: string; canonicalUri: string } {
@@ -241,13 +241,22 @@ export class S3StorageProvider implements StorageProvider {
     return { origin: `https://${host}`, host, canonicalUri: `/${encodedKey}` };
   }
 
+  /** The configured static keys: what `signHeaders` signs with when it is not given temporary credentials. */
+  private staticCredentials(): S3Credentials {
+    const { accessKeyId, secretAccessKey, sessionToken } = this.cfg;
+    if (!accessKeyId || !secretAccessKey) throw new Error("S3StorageProvider has no static keys");
+    return { accessKeyId, secretAccessKey, sessionToken };
+  }
+
+  // The signature (method, key, payload hash, extra headers, time) is called directly by test/audit.independent.test.ts with the AWS
+  // documentation vector; `creds` stays last and optional so that call, and the static-key behaviour, are unchanged.
   private signHeaders(
-    creds: S3Credentials,
     method: string,
     objectKey: string,
     payloadHash: string,
     extraHeaders: Record<string, string> = {},
     now = new Date(),
+    creds: S3Credentials = this.staticCredentials(),
   ): { url: string; headers: Record<string, string> } {
     const { origin, host, canonicalUri } = this.buildObjectUrl(objectKey);
     const { amzDate, dateStamp } = amzTimestamps(now);
