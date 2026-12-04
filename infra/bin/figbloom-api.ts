@@ -32,7 +32,17 @@ if (account !== settings.account && app.node.tryGetContext("account") === undefi
   throw new Error(`Stage ${settings.stage} belongs to AWS account ${settings.account}, but the credentials are for ${account}. Sign in with the right profile.`);
 }
 const certificateArn: string | undefined = app.node.tryGetContext("certificateArn");
-if (!certificateArn) {
+// -c skipCertificate=true (NO_CERT=1 in cdk.sh) deploys the staging rehearsal WITHOUT attaching a certificate to the shared load
+// balancer, for the time before its DNS record exists (infra/README.md, "Staging without a certificate"). The API is then reachable
+// only by sending its host name to the load balancer with certificate checking off. Production always has its certificate.
+const skipCertificate = String(app.node.tryGetContext("skipCertificate") ?? "false") === "true";
+if (skipCertificate && settings.stage !== "staging") {
+  throw new Error("-c skipCertificate=true is for the staging rehearsal only. Production always deploys with its certificate.");
+}
+if (skipCertificate && certificateArn) {
+  throw new Error("Pass either -c certificateArn=<arn> or -c skipCertificate=true, not both.");
+}
+if (!certificateArn && !skipCertificate) {
   throw new Error(`No certificate. infra/scripts/cdk.sh finds the ISSUED certificate for ${settings.apiDomain}; or pass -c certificateArn=<arn>.`);
 }
 const env = { account, region: settings.region };
@@ -48,6 +58,7 @@ const service = new ServiceStack(app, settings.stacks.service, {
   env,
   config: settings,
   data,
+  // Undefined only for the staging rehearsal without a certificate (above).
   certificateArn,
   repoRoot: fileURLToPath(new URL("../../", import.meta.url)),
   // -c opsRun=<command>: run one operator command during this deploy (lib/ops-run.ts).

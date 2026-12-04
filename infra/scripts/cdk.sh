@@ -10,6 +10,9 @@
 # e-mails link), and defaults the profile to figbloom-staging:
 #   STAGE=staging WEB_ORIGIN=https://schools-staging.example.org sh infra/scripts/cdk.sh diff
 #
+# STAGE=staging NO_CERT=1 deploys the rehearsal without attaching a certificate (for the time before its DNS record exists; see
+# infra/README.md, "Staging without a certificate"). Production refuses it.
+#
 # AWS_PROFILE defaults to figbloom-prod (figbloom-staging for staging). Region and domains match infra/lib/settings.ts
 # (infra/test/stacks.test.ts checks it).
 # Without a terminal (CI, an agent) the approval question cannot be answered: after reading the diff, run
@@ -33,17 +36,23 @@ cmd="${1:-}"
 [ -n "$cmd" ] || { echo "usage: sh infra/scripts/cdk.sh diff|deploy|synth [cdk options]" >&2; exit 64; }
 shift
 
-CERT=$(aws acm list-certificates --profile "$PROFILE" --region "$REGION" --certificate-statuses ISSUED \
-  --query "CertificateSummaryList[?DomainName=='$DOMAIN'].CertificateArn | [0]" --output text)
-if [ -z "$CERT" ] || [ "$CERT" = "None" ]; then
-  echo "No ISSUED certificate for $DOMAIN in $REGION (infra/README.md, step 2)." >&2
-  exit 1
+if [ "${NO_CERT:-}" = "1" ]; then
+  [ "$STAGE" = "staging" ] || { echo "NO_CERT=1 is for STAGE=staging only: production always deploys with its certificate." >&2; exit 64; }
+  CERT_ARGS="-c skipCertificate=true"
+else
+  CERT=$(aws acm list-certificates --profile "$PROFILE" --region "$REGION" --certificate-statuses ISSUED \
+    --query "CertificateSummaryList[?DomainName=='$DOMAIN'].CertificateArn | [0]" --output text)
+  if [ -z "$CERT" ] || [ "$CERT" = "None" ]; then
+    echo "No ISSUED certificate for $DOMAIN in $REGION (infra/README.md, step 2)." >&2
+    exit 1
+  fi
+  CERT_ARGS="-c certificateArn=$CERT"
 fi
 
 case "$cmd" in
-  # STAGE_ARGS is two "-c key=value" pairs and is meant to split into words.
+  # CERT_ARGS and STAGE_ARGS are "-c key=value" pairs and are meant to split into words.
   # shellcheck disable=SC2086
-  deploy) exec npx cdk deploy --all --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS --require-approval "${CDK_REQUIRE_APPROVAL:-broadening}" "$@" ;;
+  deploy) exec npx cdk deploy --all --profile "$PROFILE" $CERT_ARGS $STAGE_ARGS --require-approval "${CDK_REQUIRE_APPROVAL:-broadening}" "$@" ;;
   # shellcheck disable=SC2086
-  *) exec npx cdk "$cmd" --all --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS "$@" ;;
+  *) exec npx cdk "$cmd" --all --profile "$PROFILE" $CERT_ARGS $STAGE_ARGS "$@" ;;
 esac

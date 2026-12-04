@@ -98,15 +98,29 @@ test("staging needs a web address, and only an https origin", () => {
   assert.deepEqual(settingsFor("prod").webOrigins, settings.webOrigins);
 });
 
+test("staging can be deployed without a certificate: the host rule is created, the certificate is not attached", () => {
+  const env = { account: "111111111111", region: staging.region };
+  const app = new App({ outdir: mkdtempSync(join(tmpdir(), "figbloom-cdk-")) });
+  const data = new DataStack(app, "Data", { env, config: staging, terminationProtection: false });
+  const service = new ServiceStack(app, "Service", { env, config: staging, data, repoRoot: fileURLToPath(new URL("../../", import.meta.url)) });
+  const t = Template.fromStack(service);
+  t.resourceCountIs("AWS::ElasticLoadBalancingV2::ListenerCertificate", 0);
+  t.hasResourceProperties("AWS::ElasticLoadBalancingV2::ListenerRule", { Priority: 500 });
+  // With the certificate it is attached, as before.
+  stg.service.resourceCountIs("AWS::ElasticLoadBalancingV2::ListenerCertificate", 1);
+});
+
 test("the scripts name the same addresses and profiles as the settings", () => {
   const cdkSh = readFileSync(join(root, "scripts/cdk.sh"), "utf8");
   assert.ok(cdkSh.includes(`DOMAIN=${settings.apiDomain}`), "prod domain in cdk.sh");
   assert.ok(cdkSh.includes(`DOMAIN=${staging.apiDomain}`), "staging domain in cdk.sh");
   assert.ok(cdkSh.includes("figbloom-staging") && cdkSh.includes("figbloom-prod"));
+  // NO_CERT=1 passes the context the entry point reads, and only for staging.
+  assert.ok(cdkSh.includes("-c skipCertificate=true") && cdkSh.includes('"$STAGE" = "staging"'));
 });
 
 // The entry point itself: a stage lives in one AWS account and the wrong credentials are refused before anything is built.
-function runEntry(stage: string, account: string, extra: Record<string, string> = {}) {
+function runEntry(stage: string, account: string, extra: Record<string, string | undefined> = {}) {
   const context = JSON.stringify({ stage, webOrigin: ORIGIN, certificateArn: CERT, ...extra });
   return spawnSync(process.execPath, ["--import", "tsx", "bin/figbloom-api.ts"], {
     cwd: root,
@@ -122,6 +136,21 @@ test("the entry point refuses a stage's stacks in the other stage's account", ()
   const wrongProd = runEntry("prod", staging.account);
   assert.notEqual(wrongProd.status, 0);
   assert.match(wrongProd.stderr, /belongs to AWS account 304550796505/);
+});
+
+test("the entry point allows skipping the certificate for staging only, and not together with one", () => {
+  const noCert = { certificateArn: undefined, skipCertificate: "true" };
+  assert.equal(runEntry("staging", staging.account, noCert).status, 0);
+  const prod = runEntry("prod", settings.account, noCert);
+  assert.notEqual(prod.status, 0);
+  assert.match(prod.stderr, /staging rehearsal only/);
+  const both = runEntry("staging", staging.account, { skipCertificate: "true" });
+  assert.notEqual(both.status, 0);
+  assert.match(both.stderr, /not both/);
+  // Neither a certificate nor the flag: still refused, as before.
+  const neither = runEntry("staging", staging.account, { certificateArn: undefined });
+  assert.notEqual(neither.status, 0);
+  assert.match(neither.stderr, /No certificate/);
 });
 
 test("the entry point accepts each stage in its own account, and refuses an unknown stage", () => {
