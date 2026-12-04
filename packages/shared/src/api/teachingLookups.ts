@@ -59,6 +59,20 @@ export async function mayReadSchoolAcademics(tenantId: string): Promise<boolean>
   return (await permissionCodes(tenantId)).includes("resource.academics.read");
 }
 
+/**
+ * Whether the signed-in person teaches at least one class in this school (the API's rule for "a class I teach": an active, linked staff
+ * record that is the class teacher or holds an active teaching assignment, in an active class). One read, for someone who holds
+ * `resource.teaching.read`: `GET /me/teaching/colleagues` lists the staff of the classes they teach, themselves included, and is empty when
+ * they teach none. It is never refused for such a person, so the school's attendance settings (which the API gives only to a teacher who
+ * teaches) are not asked for by a teacher who teaches nothing: that refusal would be written to the audit log.
+ */
+export function apiTeachesAClass(tenantId: string): Promise<boolean> {
+  return remembered(`teaches:${tenantId}:${apiClient().store.get()?.userId ?? ""}`, async () => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/me/teaching/colleagues", { path: { tenantId }, query: { limit: 1 }, tenantId });
+    return r.colleagues.length > 0;
+  });
+}
+
 /** Forgets the kept lookups (a sign-out, a switch of school, and every test). */
 export function clearTeachingLookups(): void {
   lookups.clear();
