@@ -5,7 +5,7 @@ import { onApi } from "./backend";
 import { supabase } from "./supabase";
 import type { Audience, ClassLevel, Payment } from "./types";
 import type { PaymentProof } from "./paymentProofs";
-import { receiptRef } from "./fees";
+import { overpaidCents, receiptRef } from "./fees";
 import { fetchInvoiceCharges, standingCharges, type FeeCharge } from "./feeCharges";
 import { fetchExamSubjects, fetchPublishedExams, type PublishedExam } from "./examResults";
 import { audienceIncludes, type AudienceViewer } from "./audience";
@@ -52,6 +52,8 @@ export interface ChildInfo {
   balance: number;
   /** The invoice total: fees billed plus any charges. */
   billed: number;
+  /** What was paid above the invoice total (two payments that crossed, or a charge cancelled after paying); 0 when nothing was. `balance` never goes below 0, so this is where an overpayment is. */
+  credit: number;
   /** Charges on this invoice (a lost textbook), already inside `billed`, for the statement to list. */
   charges: FeeCharge[];
   dueOn: string | null;
@@ -289,6 +291,7 @@ export async function loadParentData(profileId: string): Promise<ParentData> {
       invoiceId: inv?.id ?? null,
       balance: inv ? Math.max(inv.total_cents - inv.paid_cents, 0) : 0,
       billed: inv ? inv.total_cents : 0,
+      credit: inv ? overpaidCents(inv) : 0,
       charges: inv ? charges.filter((c) => c.invoiceId === inv.id) : [],
       dueOn: inv?.due_on ?? null,
       attendancePct: rows.length ? Math.round((present / rows.length) * 100) : null,

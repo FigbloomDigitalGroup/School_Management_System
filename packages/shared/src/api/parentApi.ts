@@ -308,6 +308,7 @@ export async function apiLoadParentData(): Promise<ParentData> {
       invoiceId: inv?.id ?? null,
       balance: inv ? Math.max(inv.balance_minor, 0) : 0,
       billed: inv ? inv.total_minor : 0,
+      credit: inv ? Math.max(inv.paid_minor - inv.total_minor, 0) : 0,
       charges: inv ? chargesFromInvoice(inv, k.learner_id) : [],
       feeLines: inv ? inv.lines.map((l, i) => ({ id: `${inv.id}:line:${i}`, name: l.name, amountCents: l.amount_minor })) : [],
       dueOn: inv?.due_on ?? null,

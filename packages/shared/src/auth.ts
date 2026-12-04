@@ -179,6 +179,7 @@ export const NAV: Record<Role, NavItem[]> = {
   parent: [
     { to: "parent", label: "Home", icon: "home" },
     { to: "parent/fees", label: "Fees", icon: "receipt", group: "Finance" },
+    { to: "parent/timetable", label: "Timetable", icon: "clock", group: "Learning" },
     { to: "parent/results", label: "Results", icon: "chart", group: "Learning" },
     { to: "parent/homework", label: "Homework", icon: "pencil", group: "Learning" },
     { to: "parent/materials", label: "Learning materials", icon: "book", group: "Learning" },
