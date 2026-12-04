@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
-import { NAV, API_PASSWORD_MIN_LENGTH, orgCapabilities, apiChangePassword, apiPasswordProblem, changeMyPassword, createMyOrganization, groupNav, isApiError, normalizeSlug, onApi, pageIsNotForInstitution, showsMyHr, signOutHere, suggestSlug, userMessage, type Organization, type Role } from "@figbloom/shared";
+import { NAV, API_PASSWORD_MIN_LENGTH, orgCapabilities, apiChangePassword, apiPasswordProblem, changeMyPassword, createMyOrganization, groupNav, isApiError, normalizeSlug, onApi, pageIsNotForInstitution, parentCapabilities, showsMyHr, signOutHere, suggestSlug, userMessage, type Organization, type Role } from "@figbloom/shared";
 import { uiZoom } from "../lib/a11y";
 import { isMyHrNav, showsMyHrEntry } from "../lib/myHrNav";
 import { SessionCtx } from "../lib/sessionContext";
@@ -159,6 +159,8 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
     }
     if (pageIsNotForInstitution(item.to, institutionType)) return false;
     if (item.to === "admin/fleet" || item.to === "parent/bus" || item.to === "teacher/buses") return !online;
+    // The parent's Timetable page exists on the API build only: the Supabase router has no such route, so its menu must not link to one.
+    if (item.to === "parent/timetable") return parentCapabilities().timetablePage;
     // Only where the school has turned the study helper on (School settings -> AI). On the API build, admin/study-helper, parent/study-helper and student/study-helper are gated by their page registries and read settings from the API.
     if (item.to === "student/study-helper" || item.to === "parent/study-helper" || item.to === "admin/study-helper") {
       return onApi() ? true : !!tenant?.ai_enabled && !!tenant?.ai_tutor_enabled;
