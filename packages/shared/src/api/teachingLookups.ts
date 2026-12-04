@@ -95,6 +95,8 @@ export function apiSubjectNames(tenantId?: string): Promise<Map<string, string>>
 export function apiStaffNames(tenantId?: string): Promise<Map<string, string>> {
   const tid = tenantIdOrThrow(tenantId);
   return remembered(`staff:${tid}`, async () => {
+    // Not asked of someone without `resource.staff.read`: the refusal would be written to the audit log.
+    if (!(await permissionCodes(tid)).includes("resource.staff.read")) return new Map<string, string>();
     const staff = await listAllPages(async (cursor) => {
       const r = await apiClient().get("/v1/tenants/{tenantId}/staff", { path: { tenantId: tid }, query: { active: true, limit: API_PAGE_LIMIT, cursor }, tenantId: tid });
       return { items: r.staff, page: r.page };

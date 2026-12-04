@@ -38,8 +38,11 @@ const msg = (id: string, conversation: string, sender: string, body: string, at 
 
 let api: FakeApi;
 
+// A person who may read the school's staff and more (a school admin) unless a test says otherwise.
+const ALL_PERMS: FakeRoute = { body: { items: ["resource.staff.read", "resource.learner.read", "resource.attendance.read", "resource.academics.read", "resource.transport.read"], page: page() } };
+
 function boot(routes: Record<string, FakeRoute>) {
-  api = createFakeApi(routes);
+  api = createFakeApi({ "GET /v1/rbac/permissions": ALL_PERMS, ...routes });
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
   resetApiClient();
@@ -121,6 +124,16 @@ describe("fetchMyConversations on the API", () => {
     });
     const [c] = await fetchMyConversations();
     expect(c).toMatchObject({ otherName: UNKNOWN_PERSON, nameKnown: false, lastBody: "hi", lastSenderId: ME, unread: 1 });
+  });
+
+  it("does not even ask for the staff list when the permission list says the person may not read it (no refused read)", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": { body: { items: ["resource.teaching.read", "tenant.read"], page: page() } },
+      [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, ANN, "2026-11-24T10:00:00Z", { unread_count: 0, last_message: lastMsg("m1", ME, "hi") })], page: page() } },
+    });
+    const [c] = await fetchMyConversations();
+    expect(c).toMatchObject({ otherName: UNKNOWN_PERSON, nameKnown: false, lastBody: "hi" });
+    expect(server.callsTo(`GET ${P}/staff`)).toHaveLength(0);
   });
 
   it("does not hide a real failure of the staff list as 'not allowed'", async () => {

@@ -65,6 +65,10 @@ export function earlySignOutFromApi(s: ApiEarlySignOut): EarlySignOut {
 
 export async function apiFetchAttendanceSettings(tenantId: string): Promise<AttendanceSettings> {
   try {
+    // The settings need `resource.attendance.read` (the Attendance area): a plain teacher is refused, and the refusal is written to the audit
+    // log, so the read is not made for someone who may not (they get the defaults, as before; API finding: a plain teacher cannot learn that
+    // the school takes an afternoon register).
+    if (!(await permissionCodes(tenantId)).includes("resource.attendance.read")) return { ...DEFAULT_ATTENDANCE_SETTINGS };
     const res = await apiClient().get("/v1/tenants/{tenantId}/attendance-settings", {
       path: { tenantId },
       tenantId,
@@ -377,16 +381,22 @@ function whenForbidden<T>(fallback: T): (err: unknown) => T {
 export async function apiFetchTeacherClasses(teacherUserId: string, tenantId?: string): Promise<ClassGroup[]> {
   const tid = tenantIdOrThrow(tenantId);
   const year = await currentAcademicYear(tid).catch(() => null);
+  // The staff list needs `resource.staff.read` (the People area). Someone without it is not asked (the refusal would be written to the audit
+  // log on every page): their own staff id comes from `GET .../staff/me` below.
+  const mayReadStaff = (await permissionCodes(tid)).includes("resource.staff.read");
   const [classes, staff, assignments] = await Promise.all([
     listClasses(tid, year?.id).catch(whenForbidden([])),
-    listAllPages(async (cursor) => {
-      const r = await apiClient().get("/v1/tenants/{tenantId}/staff", {
-        path: { tenantId: tid },
-        query: { active: true, limit: API_PAGE_LIMIT, cursor },
-        tenantId: tid,
-      });
-      return { items: r.staff, page: r.page };
-    }).catch(whenForbidden(null)),
+    (mayReadStaff
+      ? listAllPages(async (cursor) => {
+          const r = await apiClient().get("/v1/tenants/{tenantId}/staff", {
+            path: { tenantId: tid },
+            query: { active: true, limit: API_PAGE_LIMIT, cursor },
+            tenantId: tid,
+          });
+          return { items: r.staff, page: r.page };
+        })
+      : Promise.resolve(null)
+    ).catch(whenForbidden(null)),
     listAllPages(async (cursor) => {
       const r = await apiClient().get("/v1/tenants/{tenantId}/teaching-assignments", {
         path: { tenantId: tid },

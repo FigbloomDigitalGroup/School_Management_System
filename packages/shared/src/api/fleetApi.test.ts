@@ -55,8 +55,11 @@ const apiFix = (o: Record<string, unknown> = {}) => ({
 
 let api: FakeApi;
 
+// A person who may read the school's staff and more (a school admin) unless a test says otherwise.
+const ALL_PERMS: FakeRoute = list("items", ["resource.staff.read", "resource.learner.read", "resource.attendance.read", "resource.academics.read", "resource.transport.read"]);
+
 function boot(routes: Record<string, FakeRoute>) {
-  api = createFakeApi(routes);
+  api = createFakeApi({ "GET /v1/rbac/permissions": ALL_PERMS, ...routes });
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
   resetApiClient();
