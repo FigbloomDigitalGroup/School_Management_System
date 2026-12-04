@@ -94,10 +94,12 @@ export async function withIdentityUserScope<T>(
   const client = await acquireClient(pool, opts?.acquireTimeoutMs ?? DEFAULT_ACQUIRE_TIMEOUT_MS);
   const limits = opts?.limits ?? DEFAULT_TRANSACTION_LIMITS;
   try {
-    await client.query("BEGIN");
-    await applyTransactionLimits(client, limits);
-    await setUserContextOnly(client, userId);
+    // One guarded region from BEGIN to COMMIT: a failed context statement must roll back too, or the
+    // connection goes back to the pool in an aborted transaction (see withTenantTransaction).
     try {
+      await client.query("BEGIN");
+      await applyTransactionLimits(client, limits);
+      await setUserContextOnly(client, userId);
       const result = await fn(createIdentityHandle(client));
       await client.query("COMMIT");
       return result;
