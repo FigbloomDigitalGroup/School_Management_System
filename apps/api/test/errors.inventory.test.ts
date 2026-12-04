@@ -21,6 +21,7 @@ import { financeHarness } from "./support/financeHarness.js";
  * | modules/finance/mpesaProvider.ts  | 6 | provider unconfigured / auth / push / query failed | operational | no: every caller catches it (503 / inconclusive / retry) |
  * | modules/account/resendNotifier.ts | 4 | RESEND_API_KEY set but ACCOUNT_EMAIL_FROM / ACCOUNT_LINK_BASE_URL unusable | startup config | no: only index.ts main() calls resendNotifierFromEnv, before the server listens |
  * | modules/identity/password.ts      | 1 | crypto.argon2 unavailable (Node < 24.7)            | startup/environment | no |
+ * | modules/storage/storageProvider.ts| 2 | S3 provider built with neither static keys nor a credentials provider; signing with static keys that are not there | invariant | no: storageProviderFromEnv builds it only when one of the two exists, and signs with static keys only when they are set |
  * | src/worker/index.ts               | 1 | worker configuration                               | startup     | n/a (not an HTTP path) |
  */
 const EXPECTED: Record<string, number> = {
@@ -42,6 +43,7 @@ const EXPECTED: Record<string, number> = {
   "modules/finance/payheroProvider.ts": 4,
   "modules/inventory/inventory.ts": 1, // database bigint outside JS safe range; the write path cannot create this condition
   "modules/identity/password.ts": 1,
+  "modules/storage/storageProvider.ts": 2, // programming errors: an S3 provider without any credentials source; the env builder never creates one
   "worker/index.ts": 1,
 };
 

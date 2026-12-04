@@ -1,7 +1,8 @@
 # Storage owner types (design note, S6 part 1)
 
 Status: API side built and tested against a throwaway database. Nothing on the web uses it yet (part 2). S3 is still not
-configured in any deployed environment.
+configured in any deployed environment; the bucket and the API's way of reaching it are prepared in code (see
+"Credentials on AWS (the task role)" below and `infra/README.md`, "File storage (S3)"), not deployed.
 
 ## The flow (unchanged)
 
@@ -37,6 +38,49 @@ Rules that hold for every type:
   without one (`storage_objects_owner_id_required_chk`).
 - The OpenAPI `x-figbloom-permissions` still lists `resource.document.*` (true for the sample request the RBAC matrix
   sends); each operation's `description` states the per-type rules.
+
+## Credentials on AWS (the task role)
+
+The S3 provider is hand-written SigV4 (`src/modules/storage/storageProvider.ts`, no SDK). It chooses its credentials like this:
+
+1. `S3_BUCKET`, `S3_REGION` and **both** `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` set: those static keys (plus
+   `S3_SESSION_TOKEN` if given), exactly as before. They win over everything below. This is for a local MinIO or a test
+   bucket.
+2. `S3_BUCKET` and `S3_REGION` set, **neither** key set, and the container credentials endpoint present
+   (`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, which ECS puts in every container, read as `http://169.254.170.2` + the
+   path; or `AWS_CONTAINER_CREDENTIALS_FULL_URI` with `AWS_CONTAINER_AUTHORIZATION_TOKEN` or `_TOKEN_FILE`; plain http is
+   accepted only for loopback and the AWS agent addresses): the task role's temporary credentials
+   (`src/modules/storage/taskRoleCredentials.ts`).
+3. Anything else, including only one of the two keys: `not_configured`, as before (503 on the download endpoints, `upload.status`
+   `not_configured` on upload start).
+
+How the temporary credentials are used:
+
+- Fetched with one GET (5 second limit, no redirects), kept in memory, shared by every request of the process (the provider
+  is rebuilt on each call, so the cache lives in the credentials module), and fetched again when less than **5 minutes**
+  remain. Callers that arrive during a refresh wait for it: one request at a time.
+- Signed with the session token (`x-amz-security-token`, or `X-Amz-Security-Token` in a link).
+- **A signed link never outlives its credentials.** Its lifetime is the requested one (60 to 900 seconds, as before) capped at
+  what the credentials have left. Credentials with under a minute left are not used at all.
+- When the endpoint fails and the held credentials are still valid, they keep being used; the endpoint is not asked again for
+  5 seconds. When there is nothing usable, the operation answers `{ status: "error", code: "s3_credentials_unavailable" }`
+  (new `error` variant on `StoragePresignResult`, which already existed on the put, get, head and delete results). The
+  upload start, the three download-link routes (`/storage/objects/{id}/download-url`, `/reports/exports/{id}/download-url`
+  and `/documents/{id}/storage-presign`) answer **503 `service_unavailable`** (Retry-After 5) with a fixed sentence; a
+  worker export job fails retryably with the code. One `storage_credentials_unavailable` warning a minute is logged with an
+  `error_code` (`credentials_endpoint_unreachable`, `credentials_endpoint_status`, `credentials_response_invalid`,
+  `credentials_token_file_unreadable` or `credentials_expiring`).
+- Credentials, tokens, keys and the endpoint's answer are never logged and never in an error: an error is its fixed code.
+- Upload start answers 503 after the pending record exists; the record stays `pending_upload` and is cleaned up as abandoned
+  after 24 hours like any other.
+
+Tests: `test/storage.s3.credentials.test.ts` (a fake credentials endpoint on 127.0.0.1 and a stubbed `fetch`; no database).
+The signatures of static keys are pinned to values produced by the code before this change.
+
+IAM (`infra/lib/service-stack.ts`): the API's task role may Get, Put and Delete objects under `tenants/*` and List the bucket
+(without it S3 answers 403 instead of 404 for a missing key, which `complete` turns into "could not verify" instead of 404);
+the worker's may Put under `tenants/*` (it writes exports). Every key must start with `tenants/`: the older
+`POST /documents/{id}/storage-presign` builds `<school id>/<document id>` and would be refused by S3 under these permissions.
 
 ## Not done here (part 2 and later)
 

@@ -1,4 +1,12 @@
 import { createHash, createHmac } from "node:crypto";
+import { logWarn } from "../../log.js";
+import {
+  containerCredentialsEndpointFromEnv,
+  CredentialsUnavailableError,
+  sharedContainerCredentials,
+  type S3Credentials,
+  type S3CredentialsProvider,
+} from "./taskRoleCredentials.js";
 
 export interface PresignedUploadRequest {
   tenantId: string;
@@ -29,7 +37,9 @@ export interface ObjectKeyRequest {
 
 export type StoragePresignResult =
   | { status: "ready"; url: string; expiresInSeconds: number; requiredHeaders?: Record<string, string> }
-  | { status: "not_configured"; reason: "storage_provider_not_configured" };
+  | { status: "not_configured"; reason: "storage_provider_not_configured" }
+  /** The task role's credentials could not be had right now (a fixed code, never a value). Routes answer 503. */
+  | { status: "error"; code: string };
 
 export type StoragePutResult =
   | { status: "ok"; etag: string | null; checksumSha256: string; byteSize: number }
@@ -96,9 +106,12 @@ export class NotConfiguredStorageProvider implements StorageProvider {
 export interface S3Config {
   bucket: string;
   region: string;
-  accessKeyId: string;
-  secretAccessKey: string;
+  /** Static keys (S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY). When both are given they are used and `credentialsProvider` is ignored. */
+  accessKeyId?: string;
+  secretAccessKey?: string;
   sessionToken?: string;
+  /** Temporary credentials fetched on demand, for example the ECS task role (taskRoleCredentials.ts). Needed when there are no static keys. */
+  credentialsProvider?: S3CredentialsProvider;
   /** Custom S3-compatible endpoint (e.g. MinIO, R2, or local mock HTTP server). */
   endpoint?: string;
   forcePathStyle?: boolean;
@@ -137,6 +150,22 @@ function deriveSigningKey(secretAccessKey: string, dateStamp: string, region: st
   return hmacSha256(kService, "aws4_request");
 }
 
+/** Temporary credentials with less than this left are not used: a request needs them for a moment, a link for its whole life. */
+const MIN_CREDENTIAL_LIFETIME_MS = 60_000;
+/** The `code` of a failed operation when no usable credentials could be had. A constant: nothing from the endpoint. */
+const CREDENTIALS_UNAVAILABLE = "s3_credentials_unavailable";
+let lastCredentialWarningMs = 0;
+
+/** One log line a minute at most, naming only the fixed failure code (never a value, a token or a response). */
+function noteCredentialFailure(err: unknown): void {
+  const now = Date.now();
+  if (now - lastCredentialWarningMs < 60_000) return;
+  lastCredentialWarningMs = now;
+  logWarn("storage_credentials_unavailable", {
+    error_code: err instanceof CredentialsUnavailableError ? err.code : "credentials_failed",
+  });
+}
+
 /**
  * Real AWS S3 / S3-compatible storage provider using AWS Signature Version 4 (SigV4).
  * Zero third-party SDK dependencies: uses Node.js `node:crypto` + `fetch`.
@@ -149,8 +178,46 @@ export class S3StorageProvider implements StorageProvider {
   private readonly timeoutMs: number;
 
   constructor(private readonly cfg: S3Config) {
+    if (!(cfg.accessKeyId && cfg.secretAccessKey) && !cfg.credentialsProvider) {
+      throw new Error("S3StorageProvider needs accessKeyId and secretAccessKey, or credentialsProvider");
+    }
     this.defaultTtl = Math.min(Math.max(cfg.presignTtlSeconds ?? 300, 60), 900);
     this.timeoutMs = cfg.timeoutMs ?? 15_000;
+  }
+
+  /**
+   * The credentials for one request. Static keys are used exactly as configured. Otherwise the provider's, which
+   * must have a minute or more left: nothing is signed with credentials that are about to stop working.
+   */
+  private async credentials(): Promise<S3Credentials> {
+    const { accessKeyId, secretAccessKey } = this.cfg;
+    if (accessKeyId && secretAccessKey) return { accessKeyId, secretAccessKey, sessionToken: this.cfg.sessionToken };
+    const creds = await this.cfg.credentialsProvider!();
+    if (creds.expiresAtMs !== undefined && creds.expiresAtMs - Date.now() < MIN_CREDENTIAL_LIFETIME_MS) {
+      throw new CredentialsUnavailableError("credentials_expiring");
+    }
+    return creds;
+  }
+
+  /** null when no usable credentials could be had (logged once a minute, by code only). */
+  private async credentialsOrNull(): Promise<S3Credentials | null> {
+    try {
+      return await this.credentials();
+    } catch (err) {
+      noteCredentialFailure(err);
+      return null;
+    }
+  }
+
+  /** Credentials, then the signed headers for one request. null: no usable credentials. */
+  private async signed(
+    method: string,
+    objectKey: string,
+    payloadHash: string,
+    extraHeaders: Record<string, string> = {},
+  ): Promise<{ url: string; headers: Record<string, string> } | null> {
+    const creds = await this.credentialsOrNull();
+    return creds ? this.signHeaders(method, objectKey, payloadHash, extraHeaders, new Date(), creds) : null;
   }
 
   private buildObjectUrl(objectKey: string): { origin: string; host: string; canonicalUri: string } {
@@ -174,12 +241,22 @@ export class S3StorageProvider implements StorageProvider {
     return { origin: `https://${host}`, host, canonicalUri: `/${encodedKey}` };
   }
 
+  /** The configured static keys: what `signHeaders` signs with when it is not given temporary credentials. */
+  private staticCredentials(): S3Credentials {
+    const { accessKeyId, secretAccessKey, sessionToken } = this.cfg;
+    if (!accessKeyId || !secretAccessKey) throw new Error("S3StorageProvider has no static keys");
+    return { accessKeyId, secretAccessKey, sessionToken };
+  }
+
+  // The signature (method, key, payload hash, extra headers, time) is called directly by test/audit.independent.test.ts with the AWS
+  // documentation vector; `creds` stays last and optional so that call, and the static-key behaviour, are unchanged.
   private signHeaders(
     method: string,
     objectKey: string,
     payloadHash: string,
     extraHeaders: Record<string, string> = {},
     now = new Date(),
+    creds: S3Credentials = this.staticCredentials(),
   ): { url: string; headers: Record<string, string> } {
     const { origin, host, canonicalUri } = this.buildObjectUrl(objectKey);
     const { amzDate, dateStamp } = amzTimestamps(now);
@@ -189,7 +266,7 @@ export class S3StorageProvider implements StorageProvider {
       "x-amz-date": amzDate,
       ...extraHeaders,
     };
-    if (this.cfg.sessionToken) headers["x-amz-security-token"] = this.cfg.sessionToken;
+    if (creds.sessionToken) headers["x-amz-security-token"] = creds.sessionToken;
 
     const sortedKeys = Object.keys(headers)
       .map((k) => k.toLowerCase())
@@ -202,40 +279,44 @@ export class S3StorageProvider implements StorageProvider {
     const canonicalRequest = [method, canonicalUri, "", canonicalHeaders, signedHeaders, payloadHash].join("\n");
     const credentialScope = `${dateStamp}/${this.cfg.region}/s3/aws4_request`;
     const stringToSign = ["AWS4-HMAC-SHA256", amzDate, credentialScope, sha256Hex(canonicalRequest)].join("\n");
-    const signingKey = deriveSigningKey(this.cfg.secretAccessKey, dateStamp, this.cfg.region);
+    const signingKey = deriveSigningKey(creds.secretAccessKey, dateStamp, this.cfg.region);
     const signature = createHmac("sha256", signingKey).update(stringToSign).digest("hex");
 
     const outHeaders: Record<string, string> = {};
     for (const k of sortedKeys) {
       if (k !== "host") outHeaders[k] = lowerMap[k]!;
     }
-    outHeaders.authorization = `AWS4-HMAC-SHA256 Credential=${this.cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+    outHeaders.authorization = `AWS4-HMAC-SHA256 Credential=${creds.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
     return { url: `${origin}${canonicalUri}`, headers: outHeaders };
   }
 
   private presign(
+    creds: S3Credentials,
     method: "PUT" | "GET",
     objectKey: string,
     expiresInSeconds: number,
     extraQuery: Record<string, string> = {},
     now = new Date(),
     boundHeaders: Record<string, string> = {},
-  ): string {
-    const ttl = Math.min(Math.max(Math.floor(expiresInSeconds), 60), 900);
+  ): { url: string; expiresInSeconds: number } {
+    let ttl = Math.min(Math.max(Math.floor(expiresInSeconds), 60), 900);
+    // A link must not outlive the credentials that signed it: it would stop working when they do. With temporary
+    // credentials the lifetime is capped at what they have left (credentials() already refused less than a minute).
+    if (creds.expiresAtMs !== undefined) ttl = Math.min(ttl, Math.max(Math.floor((creds.expiresAtMs - now.getTime()) / 1000), 1));
     const { origin, host, canonicalUri } = this.buildObjectUrl(objectKey);
     const { amzDate, dateStamp } = amzTimestamps(now);
     const credentialScope = `${dateStamp}/${this.cfg.region}/s3/aws4_request`;
     const queryParams: Record<string, string> = {
       ...extraQuery,
       "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
-      "X-Amz-Credential": `${this.cfg.accessKeyId}/${credentialScope}`,
+      "X-Amz-Credential": `${creds.accessKeyId}/${credentialScope}`,
       "X-Amz-Date": amzDate,
       "X-Amz-Expires": String(ttl),
       "X-Amz-SignedHeaders": Object.keys({ host: "", ...Object.fromEntries(Object.keys(boundHeaders).map((k) => [k.toLowerCase(), ""])) })
         .sort()
         .join(";"),
     };
-    if (this.cfg.sessionToken) queryParams["X-Amz-Security-Token"] = this.cfg.sessionToken;
+    if (creds.sessionToken) queryParams["X-Amz-Security-Token"] = creds.sessionToken;
 
     const canonicalQuery = Object.keys(queryParams)
       .sort()
@@ -251,15 +332,18 @@ export class S3StorageProvider implements StorageProvider {
     const canonicalHeaders = signedNames.map((k) => `${k}:${signed[k]}\n`).join("");
     const canonicalRequest = [method, canonicalUri, canonicalQuery, canonicalHeaders, signedNames.join(";"), "UNSIGNED-PAYLOAD"].join("\n");
     const stringToSign = ["AWS4-HMAC-SHA256", amzDate, credentialScope, sha256Hex(canonicalRequest)].join("\n");
-    const signingKey = deriveSigningKey(this.cfg.secretAccessKey, dateStamp, this.cfg.region);
+    const signingKey = deriveSigningKey(creds.secretAccessKey, dateStamp, this.cfg.region);
     const signature = createHmac("sha256", signingKey).update(stringToSign).digest("hex");
-    return `${origin}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+    return { url: `${origin}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`, expiresInSeconds: ttl };
   }
 
   async createPresignedUpload(req: PresignedUploadRequest): Promise<StoragePresignResult> {
     const ttl = Math.min(Math.max(req.expiresInSeconds ?? this.defaultTtl, 60), 900);
     const bound = { "content-type": req.contentType, "content-length": String(req.maxBytes) };
-    return { status: "ready", url: this.presign("PUT", req.objectKey, ttl, {}, new Date(), bound), expiresInSeconds: ttl, requiredHeaders: bound };
+    const creds = await this.credentialsOrNull();
+    if (!creds) return { status: "error", code: CREDENTIALS_UNAVAILABLE };
+    const link = this.presign(creds, "PUT", req.objectKey, ttl, {}, new Date(), bound);
+    return { status: "ready", url: link.url, expiresInSeconds: link.expiresInSeconds, requiredHeaders: bound };
   }
 
   async createPresignedDownload(req: PresignedDownloadRequest): Promise<StoragePresignResult> {
@@ -269,15 +353,20 @@ export class S3StorageProvider implements StorageProvider {
       const safeName = req.downloadFilename.replace(/["\\\r\n]/g, "_");
       extra["response-content-disposition"] = `attachment; filename="${safeName}"`;
     }
-    return { status: "ready", url: this.presign("GET", req.objectKey, ttl, extra), expiresInSeconds: ttl };
+    const creds = await this.credentialsOrNull();
+    if (!creds) return { status: "error", code: CREDENTIALS_UNAVAILABLE };
+    const link = this.presign(creds, "GET", req.objectKey, ttl, extra);
+    return { status: "ready", url: link.url, expiresInSeconds: link.expiresInSeconds };
   }
 
   async putObject(req: PutObjectRequest): Promise<StoragePutResult> {
     const checksumSha256 = sha256Hex(req.body);
-    const { url, headers } = this.signHeaders("PUT", req.objectKey, checksumSha256, {
+    const signed = await this.signed("PUT", req.objectKey, checksumSha256, {
       "content-type": req.contentType,
       "content-length": String(req.body.byteLength),
     });
+    if (!signed) return { status: "error", code: CREDENTIALS_UNAVAILABLE };
+    const { url, headers } = signed;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
@@ -297,7 +386,9 @@ export class S3StorageProvider implements StorageProvider {
   }
 
   async getObject(req: ObjectKeyRequest): Promise<StorageGetResult> {
-    const { url, headers } = this.signHeaders("GET", req.objectKey, sha256Hex(""));
+    const signed = await this.signed("GET", req.objectKey, sha256Hex(""));
+    if (!signed) return { status: "error", code: CREDENTIALS_UNAVAILABLE };
+    const { url, headers } = signed;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
@@ -320,7 +411,9 @@ export class S3StorageProvider implements StorageProvider {
   }
 
   async headObject(req: ObjectKeyRequest): Promise<StorageHeadResult> {
-    const { url, headers } = this.signHeaders("HEAD", req.objectKey, sha256Hex(""));
+    const signed = await this.signed("HEAD", req.objectKey, sha256Hex(""));
+    if (!signed) return { status: "error", code: CREDENTIALS_UNAVAILABLE };
+    const { url, headers } = signed;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
@@ -341,7 +434,9 @@ export class S3StorageProvider implements StorageProvider {
   }
 
   async deleteObject(req: ObjectKeyRequest): Promise<StorageDeleteResult> {
-    const { url, headers } = this.signHeaders("DELETE", req.objectKey, sha256Hex(""));
+    const signed = await this.signed("DELETE", req.objectKey, sha256Hex(""));
+    if (!signed) return { status: "error", code: CREDENTIALS_UNAVAILABLE };
+    const { url, headers } = signed;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
@@ -426,6 +521,21 @@ export function storageProviderFromEnv(env: NodeJS.ProcessEnv = process.env): St
       forcePathStyle: env.S3_FORCE_PATH_STYLE === "true" || Boolean(env.S3_ENDPOINT?.trim()),
       presignTtlSeconds: env.S3_PRESIGN_TTL_SECONDS ? Number(env.S3_PRESIGN_TTL_SECONDS) : 300,
     });
+  }
+  // No static keys at all (one of the two set is a mistake, and stays "not configured"): on ECS the task role's temporary
+  // credentials come from the container credentials endpoint. Static keys, when set, always win.
+  if (bucket && region && !accessKeyId && !secretAccessKey) {
+    const endpoint = containerCredentialsEndpointFromEnv(env);
+    if (endpoint) {
+      return new S3StorageProvider({
+        bucket,
+        region,
+        credentialsProvider: sharedContainerCredentials(endpoint),
+        endpoint: env.S3_ENDPOINT?.trim() || undefined,
+        forcePathStyle: env.S3_FORCE_PATH_STYLE === "true" || Boolean(env.S3_ENDPOINT?.trim()),
+        presignTtlSeconds: env.S3_PRESIGN_TTL_SECONDS ? Number(env.S3_PRESIGN_TTL_SECONDS) : 300,
+      });
+    }
   }
   return new NotConfiguredStorageProvider();
 }

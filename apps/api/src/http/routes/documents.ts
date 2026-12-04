@@ -14,7 +14,7 @@ import {
 } from "../../modules/directory/documents.js";
 import { assertSameTenant } from "../../modules/tenancy/context.js";
 import { clientIp } from "../clientIp.js";
-import { AppError, forbidden, notFound, validationError } from "../errors.js";
+import { AppError, forbidden, notFound, serviceUnavailable, validationError } from "../errors.js";
 import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/idempotency.js";
 import { withTenantRequest } from "../tenantRequest.js";
 import { getStorageProvider } from "../../modules/storage/storageProvider.js";
@@ -316,6 +316,7 @@ export async function registerDocumentRoutes(app: FastifyInstance, pool: AppPool
             tenantId: params.tenantId,
             objectKey: `${params.tenantId}/${doc.id}`,
           });
+    if (out.status === "error") throw serviceUnavailable("File storage is temporarily unavailable", 5);
     if (out.status === "not_configured") return reply.status(503).send(out);
     return reply.status(200).send(out);
   });
