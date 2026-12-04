@@ -165,7 +165,7 @@ database at 175 %. They suggest writes cost much more than reads; not investigat
    (`duration_ms` 47,162 in the API log, nothing else running on that stack). The web's shared client times out at 30 s
    (`DEFAULT_TIMEOUT_MS`, `packages/shared/src/api/client.ts`); I found no longer timeout passed by `feesApi.ts` (line 228). My first
    attempt was cancelled by the client at 30 s (`request_aborted client_disconnect` in the log) and left no invoices. A bursar
-   running the term's billing for a real school would see an error. Needs a decision (async run, or a long timeout).
+   running the term's billing for a real school would see an error. **Fixed afterwards** (branch `perf/api-billing-run`, see the top of `CHANGELOG.md` Unreleased): the run writes its invoices and lines in batches, 19.1 s to 2.5 s on this stack for the same school, and the web call has a 120 s limit. A very large school would still need a background job.
 2. **Sign-in per address in production.** With the production limits, one address gets about 29 sign-ins a minute, and a failed
    attempt costs the same. 40 staff signing in within 60 s from the school's Wi-Fi: 13 refused. A morning spread over 3 to 5 minutes
    is fine; a staff meeting where everyone signs in at once is not. The web needs to show the retry wait (the answer carries one).
