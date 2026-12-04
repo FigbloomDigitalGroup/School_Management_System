@@ -19,6 +19,7 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { PasswordResetRequests, ResetPasswordSection } from "../../components/PasswordReset";
 import { handOverNote } from "../../components/TempPasswordCard";
 import { useAsync } from "../../lib/useAsync";
+import { useLearnerLoginStatuses } from "../../lib/useLearnerLoginStatuses";
 import { LearnerDocumentSignatures } from "../../components/signatures/LearnerDocumentSignatures";
 import { listStudentDocuments, privateDocUrl, uploadStudentDocument, type StudentDocument } from "../../lib/uploads";
 import { downloadCsvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ImportRow } from "../../lib/studentImport";
@@ -88,11 +89,6 @@ export function People() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const loginScope = `${tenant.id}:${reloadKey}`;
-  const [apiLoginCache, setApiLoginCache] = useState<{ scope: string; ids: Map<string, string | null> }>({ scope: "", ids: new Map() });
-  const emptyApiLoginIds = useRef<Map<string, string | null>>(new Map()).current;
-  const apiLoginIds = apiLoginCache.scope === loginScope ? apiLoginCache.ids : emptyApiLoginIds;
-  const [loginStatusError, setLoginStatusError] = useState<string | null>(null);
-  const [loginStatusRetry, setLoginStatusRetry] = useState(0);
 
   const { data, loading, error } = useAsync(() => fetchPeopleRoster(tenant.id), [tenant.id, reloadKey]);
   const { data: archivedData, loading: archivedLoading } = useAsync(
@@ -144,29 +140,17 @@ export function People() {
 
   const pagedRows = useMemo(() => rows.slice((page - 1) * pageSize, page * pageSize), [rows, page, pageSize]);
   const pagedStaffRows = useMemo(() => staffRows.slice((page - 1) * pageSize, page * pageSize), [staffRows, page, pageSize]);
+  // One `student-account` read per learner on screen, kept when the roster refreshes or the page changes (see lib/learnerLoginStatuses.ts).
+  const loginIdsOnScreen = useMemo(() => pagedRows.map((s) => s.id), [pagedRows]);
+  const { logins: apiLoginIds, error: loginStatusError, retry: retryLoginStatuses } = useLearnerLoginStatuses({
+    enabled: apiBuild && showLearnerLogins && tab === "students" && !pending,
+    scope: loginScope,
+    ids: loginIdsOnScreen,
+    readMany: (ids) => apiFetchStudentAccountStatuses(tenant.id, ids),
+  });
+
   const studentsWithoutLogin = useMemo(() => (data?.students ?? []).filter((s) => picked.has(s.id) &&
     (apiBuild ? apiLoginIds.get(s.id) === null : !s.login_id)), [data, picked, apiBuild, apiLoginIds]);
-
-  useEffect(() => { setLoginStatusError(null); }, [loginScope, page, pageSize, classId, query, view]);
-
-  useEffect(() => {
-    if (!apiBuild || !showLearnerLogins || tab !== "students" || pending || pagedRows.length === 0) return;
-    const ids = pagedRows.map((s) => s.id).filter((id) => !apiLoginIds.has(id));
-    if (ids.length === 0) return;
-    let active = true;
-    setLoginStatusError(null);
-    void apiFetchStudentAccountStatuses(tenant.id, ids)
-      .then((statuses) => {
-        if (active) setApiLoginCache((previous) => ({
-          scope: loginScope,
-          ids: new Map([...(previous.scope === loginScope ? previous.ids : []), ...statuses]),
-        }));
-      })
-      .catch((err: unknown) => {
-        if (active) setLoginStatusError(err instanceof Error ? err.message : "Could not load learner login details.");
-      });
-    return () => { active = false; };
-  }, [apiBuild, showLearnerLogins, tab, pending, pagedRows, apiLoginIds, loginScope, tenant.id, loginStatusRetry]);
 
   const classesById = useMemo(() => new Map((data?.classes ?? []).map((c) => [c.id, c.name])), [data]);
   const subjectsById = useMemo(() => new Map((data?.subjects ?? []).map((s) => [s.id, s])), [data]);
@@ -358,7 +342,7 @@ export function People() {
         {loginStatusError && showLearnerLogins && (
           <div role="alert" className="mb-4 flex items-center gap-3 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">
             <span>Could not load learner login details: {loginStatusError}</span>
-            <button className="ml-auto font-semibold underline" onClick={() => setLoginStatusRetry((n) => n + 1)}>Try again</button>
+            <button className="ml-auto font-semibold underline" onClick={retryLoginStatuses}>Try again</button>
           </div>
         )}
         {tab === "students" && caps.bioData && (
