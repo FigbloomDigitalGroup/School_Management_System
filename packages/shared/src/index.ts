@@ -6,6 +6,7 @@ export * from "./gradingSchemes";
 export * from "./countries";
 export * from "./phone";
 export * from "./fees";
+export * from "./feeCardWording";
 export * from "./attendance";
 export * from "./attendanceSession";
 export * from "./queue";
