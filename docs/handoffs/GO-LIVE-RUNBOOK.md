@@ -96,6 +96,14 @@ Say these to the school before it starts.
 - **A teacher with no admin area** cannot read the school's attendance settings (the afternoon register is not offered), and
   Sports & activities and Buses are the office's.
 
+- **Sign-in is limited per address**: production uses the API's defaults (`AUTH_RATE_CAPACITY` 5, refilling 2 every 5 seconds;
+  `infra/lib/service-stack.ts` sets neither). Checked on a throwaway API with those defaults: from one address, 5 sign-in attempts
+  pass and the 6th is refused with 429 and `Retry-After: 5`; the page says "Too many attempts. Try again in 5 seconds." A staffroom
+  on one Wi-Fi (or families behind one mobile-network address) who all sign in within a minute will meet it; trying again works.
+  A session lasts at most 8 hours (`SESSION_TTL_SECONDS`, its maximum), so each person signs in about once a day: a morning-burst
+  effect, not an all-day one. Raising it is a security decision (`RATE-LIMIT-POLICY.md`,
+  approved defaults): the two settings go in the task definition if the owner wants it.
+
 ## 7. What is still not proved
 
 Staging (the staging account has no new API stack yet, `infra/` is prod-only), the restore test, production secrets and CORS beyond
