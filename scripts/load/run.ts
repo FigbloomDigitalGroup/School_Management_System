@@ -192,7 +192,6 @@ async function registerSession(i: number, date: string, range: [number, number])
       c.paged(acct, t("/classes"), { active: "true" }),
       c.paged(acct, t("/teaching-assignments"), { active: "true" }),
       c.call(acct, "GET", t("/staff/me")),
-      c.call(acct, "GET", t("/attendance-settings")),
     ]);
     const [roster] = await Promise.all([
       c.paged(acct, t("/me/teaching/learners"), { classId }),
