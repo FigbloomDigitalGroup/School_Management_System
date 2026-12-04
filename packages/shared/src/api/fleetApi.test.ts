@@ -227,6 +227,16 @@ describe("trips and the office's live view", () => {
     expect(api.callsTo(`GET ${P}/vehicles/${V1}/locations`)[0]!.query.get("limit")).toBe("1");
   });
 
+  it("makes no request at all for the buses when the person holds no Transport area (a plain teacher): the page says so without refused reads", async () => {
+    boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.attendance.read", "resource.learner.read"]),
+      [`GET ${P}/vehicles`]: refused("forbidden", 403),
+    });
+    await expect(listBusesOnRoutes(T)).rejects.toMatchObject({ status: 403, code: "forbidden" });
+    for (const path of ["vehicles", "transport-routes", "trips", "vehicle-assignments", "staff"]) expect(api.callsTo(`GET ${P}/${path}`)).toHaveLength(0);
+    expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(1);
+  });
+
   it("shows the buses with no names when the staff list is closed to the reader", async () => {
     boot({
       [`GET ${P}/vehicles`]: list("vehicles", [apiVehicle()]),

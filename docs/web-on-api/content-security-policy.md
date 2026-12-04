@@ -15,8 +15,12 @@ API build and the Supabase build keep working.
   UI uses style attributes.
 - **Not known from the repo:** the production Supabase address. `https://*.supabase.co` only matches a hosted project. If
   production uses a custom domain, add it to `connect-src`, `img-src`, `media-src` and `frame-src` before merging.
-- **Still to add** when presigned storage uploads are wired up: the S3 (or CDN) origin in `connect-src`, `img-src` and
-  `media-src`.
+- **The school files bucket** (presigned uploads and downloads, FIG-1873): `connect-src` (the browser's PUT and GET), `img-src`
+  (photos, the crest) and `media-src` name the two buckets by their exact regional address,
+  `https://figbloom-schools-api-files-<account>-eu-west-1.s3.eu-west-1.amazonaws.com`, for production (account 304550796505) and for
+  the staging rehearsal (374254524440). Exact names, not `*.s3.eu-west-1.amazonaws.com`: a wildcard would let a page send data to any
+  bucket in the region. No web screen starts an upload yet; this only stops the policy from refusing it when one does. A PDF shown in a
+  frame would also need `frame-src`; add it with the first screen that does that.
 - **Checked:** the policy parses and the header tests pass. **Not checked:** a signed-in browser pass with the header on
   (maps, Drive, calls, videos). Open the Vercel preview of the PR and watch the console for "Refused to ..." messages before
   merging.

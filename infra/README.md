@@ -181,7 +181,7 @@ Still to do before anything is stored:
 1. **Deploy and check.** After the deploy, the API log has no `storage_credentials_unavailable` line when a file is requested.
 2. **Content-Security-Policy.** `apps/web/vercel.json` must allow the bucket's regional address,
    `https://figbloom-schools-api-files-<account>-eu-west-1.s3.eu-west-1.amazonaws.com`, in `connect-src` (the browser's PUT
-   and GET) and in `img-src` (photos and the school crest). Not done here: the web is a separate change.
+   and GET) and in `img-src` (photos and the school crest). Done in `apps/web/vercel.json` for both stages' buckets (docs/web-on-api/content-security-policy.md).
 3. **The web and the records.** Nothing is stored yet, because no record links a file (`homework_items`,
    `learning_materials`, `online_exam_papers`, payment proofs and so on have no `storage_object_id`), and no web screen
    starts an upload. See "Not done here" in `apps/api/docs/STORAGE-OWNER-TYPES.md`.

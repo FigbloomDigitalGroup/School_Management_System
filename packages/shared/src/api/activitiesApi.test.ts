@@ -51,8 +51,11 @@ const apiMembership = (learnerId: string) => ({ id: `m-${learnerId}`, tenantId: 
 const P = `/v1/tenants/${T}`;
 let api: FakeApi;
 
+// A school administrator, who holds every code the screens look for, unless a test says otherwise.
+const ADMIN_PERMS: FakeRoute = list("items", ["resource.activity.read", "resource.activity.write", "resource.staff.read", "resource.learner.read", "resource.academics.read"]);
+
 function boot(routes: Record<string, FakeRoute>) {
-  api = createFakeApi(routes);
+  api = createFakeApi({ "GET /v1/rbac/permissions": ADMIN_PERMS, ...routes });
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
   resetApiClient();
@@ -100,6 +103,31 @@ describe("reading activities", () => {
     expect(api.callsTo(`GET ${P}/activities`)).toHaveLength(2);
     expect(api.callsTo(`GET ${P}/activities`)[0]!.query.get("limit")).toBe("200");
     expect(api.callsTo(`GET ${P}/activities/${A1}/patrons`)).toHaveLength(1);
+  });
+
+  it("does not ask for activities, members or patrons when the person holds no Activities area (a plain teacher): the page says so without a refused read", async () => {
+    boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.attendance.read"]),
+      [`GET ${P}/activities`]: refused("forbidden", 403, "Missing permission"),
+    });
+    const [rows, mine, counts] = await Promise.allSettled([fetchActivities(T), fetchMyPatronActivityIds(U1), fetchMemberCounts(T)]);
+    for (const r of [rows, mine, counts]) {
+      expect(r.status).toBe("rejected");
+      if (r.status === "rejected") expect(r.reason).toMatchObject({ status: 403, code: "forbidden" });
+    }
+    expect(api.callsTo(`GET ${P}/activities`)).toHaveLength(0);
+    // The permission list is read once for all three asks.
+    expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(1);
+  });
+
+  it("lets the API decide when the permission list itself cannot be read", async () => {
+    boot({
+      "GET /v1/rbac/permissions": { networkError: true },
+      [`GET ${P}/activities`]: list("activities", [apiActivity()]),
+      [`GET ${P}/activities/${A1}/patrons`]: patronsOf(),
+    });
+    expect((await fetchActivities(T)).map((r) => r.name)).toEqual(["Football (boys)"]);
+    expect(api.callsTo(`GET ${P}/activities`)).toHaveLength(1);
   });
 
   it("leaves out an activity that was archived between the list and its patron read", async () => {

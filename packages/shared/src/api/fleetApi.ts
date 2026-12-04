@@ -11,6 +11,7 @@ import { activeTenantId } from "./peopleApi";
 import { POLL_MS, startPolling } from "./poll";
 import { settlePool } from "./pool";
 import type { components } from "./schema";
+import { assertMayRead } from "./sessionApi";
 
 /**
  * Buses, fleet and the driver's trip on apps/api: the API side of fleet.ts.
@@ -204,6 +205,8 @@ const POSITION_READS = 4;
  * assignment, or no stops.
  */
 export async function apiListBusesOnRoutes(tenantId: string): Promise<BusOnRoute[]> {
+  // Every read below is the Transport area's: a plain teacher would get four or five 403s (each audited) and the same "forbidden".
+  await assertMayRead(tenantId, "resource.transport.read", "The buses need the Transport area.");
   const [vehicles, routes, trips, directory, assignments] = await Promise.all([
     apiListVehicles(tenantId), apiListRoutes(tenantId), apiListActiveTrips(tenantId), staffDirectory(tenantId),
     apiListAssignments(tenantId).catch((err: unknown) => { if (isApiError(err)) return [] as AssignmentRow[]; throw err; }),
