@@ -5,7 +5,7 @@ import { feesCapabilities } from "../capabilities";
 import { billTerm, createFeeItem, deleteFeeItem, fetchBillingInputs, fetchSchoolYearGroups, fetchTermFeeItems, updateFeeItem } from "../feeStructure";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
-import { feeItemFromApi, forgetTermData } from "./feesApi";
+import { BILL_TERM_TIMEOUT_MS, feeItemFromApi, forgetTermData } from "./feesApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -133,6 +133,25 @@ describe("fee items, year groups & billing", () => {
 
     const res = await billTerm({ termId: TERM, dueOn: "2026-05-15", invoices: [] });
     expect(res).toEqual({ created: 1, totalCents: 2_500_000, alreadyBilled: 1 });
+  });
+
+  it("gives a billing run 120 s instead of the client's 30 s, and sends it once", async () => {
+    boot({ [`POST ${P}/finance/billing-runs`]: { hang: true } });
+    vi.useFakeTimers();
+    try {
+      let outcome: unknown = "pending";
+      void billTerm({ termId: TERM, dueOn: "2026-05-15", invoices: [] }).then((r) => { outcome = r; }, (e) => { outcome = e; });
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(outcome).toBe("pending"); // the default limit has passed and the call is still waiting
+      await vi.advanceTimersByTimeAsync(BILL_TERM_TIMEOUT_MS - 31_000 - 1);
+      expect(outcome).toBe("pending");
+      await vi.advanceTimersByTimeAsync(2);
+      expect(outcome).toMatchObject({ code: "timeout" });
+      expect(api.callsTo(`POST ${P}/finance/billing-runs`)).toHaveLength(1); // not retried
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(BILL_TERM_TIMEOUT_MS).toBe(120_000);
   });
 });
 

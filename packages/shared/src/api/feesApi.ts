@@ -223,12 +223,21 @@ export async function apiFetchBillingInputs(tenantId: string, termId: string): P
   };
 }
 
+/**
+ * A billing run writes every invoice of a term in one request, so it gets far longer than the client's 30 s default (it took 47 s
+ * for 1,200 learners before the API batched its writes; about 2.5 s after). The load balancer's idle timeout (120 s) is the ceiling.
+ * It is sent once: the client does not retry a timeout, and a second run is harmless anyway (a learner already billed for the term
+ * is skipped, so a run that did finish costs nothing to repeat).
+ */
+export const BILL_TERM_TIMEOUT_MS = 120_000;
+
 export async function apiBillTerm(input: { termId: string; dueOn: string }, tenantId?: string): Promise<BillTermResult> {
   const tid = tenantIdOrThrow(tenantId);
   const res = await apiClient().post("/v1/tenants/{tenantId}/finance/billing-runs", {
     path: { tenantId: tid },
     body: { term_id: input.termId, due_on: input.dueOn },
     tenantId: tid,
+    timeoutMs: BILL_TERM_TIMEOUT_MS,
   });
   forgetTermData();
   return {
