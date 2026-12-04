@@ -86,8 +86,30 @@ who was never added to the directory) has no periods of their own.
 | A learner's own combined weekly timetable (`student/timetable`, higher education) and a lecturer's meetings on "My sections" | no read of a learner's own sections' meetings, and `GET /me/teaching/he-sections` has no meetings (findings he-4 and student-10); neither needs a migration |
 | Editing a course's title or department, or a section's room or capacity, after it is made | not offered on either build; the API routes exist (`PATCH /he-courses`, `PATCH /he-sections`) and nothing calls them |
 
-`/timetable-publications` (a versioned snapshot of a class's timetable that is published) has no Supabase counterpart and nothing
-on the web reads it, so it is not used.
+## Publishing a class timetable (what learners and parents see)
+
+A learner or a parent never reads the live periods. `GET /me/children/{learnerId}/timetable` returns the newest **published**
+snapshot of the class's periods (`/timetable-publications`: a versioned snapshot, a draft until it is published, and drafts never
+appear). Teachers and the office read the live periods (`/timetable-slots`). So on the API build a period the office adds is seen by
+teachers at once and by learners and parents only after the office publishes. (On Supabase a saved timetable is seen by everyone at
+once; there is no publishing there.)
+
+The class's Timetable window (`ClassPeriods`) therefore says what the class's families see and publishes:
+
+- **Not published yet**: no snapshot was ever published, so learners and parents see no timetable (the student page says it has not
+  been published yet). Button: *Publish timetable*.
+- **Changes not published yet**: the live periods differ from the published snapshot (a period added, edited or archived since:
+  compared by day, times, subject and room). Learners and parents still see the older snapshot. Button: *Publish changes*.
+- **Published**: they are the same. No button.
+
+*Publish* makes a snapshot of the class's active periods (`POST /timetable-publications` with the class id) and publishes it
+(`POST /timetable-publications/{id}/publish`); both need `resource.academics.write`, as editing periods does, and each is an audit
+event (`academics.timetable.publication_drafted`, `academics.timetable.published`). If the second call fails the snapshot stays a
+draft, which no family sees; publishing again takes a fresh one. Publishing is not undone: a later publish replaces what families
+see (a published snapshot is never withdrawn, as in the API). What is published is read back with
+`GET /timetable-publications?classId=` (`resource.academics.read`; `classId` is now declared in the OpenAPI file, the route
+already honoured it). Not done: publishing every class in one step, a term on the snapshot (the web leaves `term_id` empty, and the
+family read ignores it), and showing the office the version history.
 
 ## API findings (numbered 38 to 44 so that no other slice shares a number)
 

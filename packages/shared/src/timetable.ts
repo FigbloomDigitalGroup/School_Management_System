@@ -3,9 +3,13 @@ import {
   apiAddClassPeriod,
   apiArchiveClassPeriod,
   apiFetchClassPeriods,
+  apiFetchPublishedTimetable,
+  apiPublishClassTimetable,
   apiUpdateClassPeriod,
+  timetableIsPublished,
   type ClassPeriod,
   type NewClassPeriod,
+  type PublishedTimetable,
   type UpdateClassPeriod,
 } from "./api/timetableApi";
 import { onApi } from "./backend";
@@ -13,7 +17,8 @@ import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
 import type { TimetableSlot, Weekday } from "./types";
 
-export type { ClassPeriod, NewClassPeriod, UpdateClassPeriod };
+export type { ClassPeriod, NewClassPeriod, PublishedTimetable, UpdateClassPeriod };
+export { timetableIsPublished };
 
 export const WEEKDAYS: Weekday[] = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 
@@ -85,6 +90,18 @@ export async function updateClassPeriod(slotId: string, period: UpdateClassPerio
 export async function archiveClassPeriod(slotId: string): Promise<void> {
   if (!onApi()) throw new Error("Archiving a single period is on the new system only; the Supabase screens save the whole week.");
   return apiArchiveClassPeriod(slotId);
+}
+
+/** API build only: the timetable a class's learners and parents see (its newest published one), or null when none was published. */
+export async function fetchPublishedTimetable(classId: string): Promise<PublishedTimetable | null> {
+  if (!onApi()) throw new Error("Publishing a class timetable is on the new system only; on the Supabase screens a saved timetable is seen at once.");
+  return apiFetchPublishedTimetable(classId);
+}
+
+/** API build only: publishes a class's periods as they are now, so its learners and parents see them. */
+export async function publishClassTimetable(classId: string): Promise<PublishedTimetable> {
+  if (!onApi()) throw new Error("Publishing a class timetable is on the new system only; on the Supabase screens a saved timetable is seen at once.");
+  return apiPublishClassTimetable(classId);
 }
 
 /** Today's timetable key, or null on a weekend when there's no school day to show. */
