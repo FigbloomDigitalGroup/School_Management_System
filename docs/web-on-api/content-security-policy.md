@@ -3,7 +3,8 @@
 Part of [the web app on the new API](../WEB_ON_THE_NEW_API.md), which explains why each area has its own file.
 
 `apps/web/vercel.json` sends a `Content-Security-Policy` header on every page (`/(.*)`). This is the first CSP the site has
-had, and it is enforced. `connect-src` allows `https://sms-api.figbloom.org` alongside Supabase (`https://*.supabase.co`,
+had, and it is enforced. `connect-src` allows `https://sms-api.figbloom.org` (production) and `https://sms-api-staging.figbloom.org` (the staging rehearsal: its web app is a
+Vercel project built from this same file, so the one policy names both APIs) alongside Supabase (`https://*.supabase.co`,
 `wss://*.supabase.co`), LiveKit (`https://*.livekit.cloud`, `wss://*.livekit.cloud`) and the Google origins, so both the
 API build and the Supabase build keep working.
 

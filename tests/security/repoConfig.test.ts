@@ -176,6 +176,8 @@ describe("the web host's security headers (apps/web/vercel.json)", () => {
     );
     const connectSrc = directives.get("connect-src") ?? "";
     expect(connectSrc).toContain("https://sms-api.figbloom.org");
+    // The staging web app (a Vercel project built from this same file) calls the staging API.
+    expect(connectSrc).toContain("https://sms-api-staging.figbloom.org");
     expect(connectSrc).toContain("https://*.supabase.co");
     expect(connectSrc).toContain("wss://*.supabase.co");
     expect(connectSrc).toContain("https://*.livekit.cloud");
