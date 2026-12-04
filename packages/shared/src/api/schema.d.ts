@@ -6744,6 +6744,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/me/teaching/chat-parents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The parents a teacher may start a chat with (names and a reason only)
+         * @description Teacher reads (docs/CHAT-CONTACTS.md; owner decision of 4 Dec 2026: a teacher may start a chat with a parent). One row per parent account that `may_talk` allows the caller to chat with as a teacher of their child: the caller has a live teacher membership and a linked active staff record; the parent has a live parent membership, an active account and a live link to a guardian record; the guardian record, the guardian-learner link and the learner are live; the learner is an active member of an active class of the current academic year that the caller teaches (class teacher, or an active teaching assignment). Starting a chat and every message check `may_talk` again. `reason` names the learner(s) of the caller's own classes and those classes ("Parent of Amina Ochieng (Form 1 East)"; at most three, then "and N more"); a child of the same parent in a class the caller does not teach is never named. No e-mail, phone, address or login id. Needs `resource.teaching.read` (audited 403 for a parent, a learner or a driver); an empty list for a caller who is not a teacher of this school (administrator, office staff) or who teaches no learner with a parent account. By name. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused).
+         */
+        get: operations["teachingMyChatParents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/me/teaching/homework-items": {
         parameters: {
             query?: never;
@@ -10583,6 +10603,15 @@ export interface components {
             full_name: string;
             /** @enum {string} */
             role: "school_admin" | "teacher" | "driver" | "staff";
+        };
+        TeacherChatParent: {
+            /** Format: uuid */
+            user_id: string;
+            full_name: string;
+            /** @enum {string} */
+            role: "parent";
+            /** @description Parent of the learner(s) of the caller's own classes, with the class(es); at most three are named. */
+            reason: string;
         };
         TeachingLearner: {
             /** Format: uuid */
@@ -29612,6 +29641,44 @@ export interface operations {
                 content: {
                     "application/json": {
                         colleagues: components["schemas"]["TeachingColleague"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    teachingMyChatParents: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The parents */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        parents: components["schemas"]["TeacherChatParent"][];
                         page: components["schemas"]["PageInfo"];
                     };
                 };
