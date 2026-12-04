@@ -194,3 +194,76 @@ export async function apiArchiveClassPeriod(slotId: string, tenantId?: string): 
     path: { tenantId: tid, slotId }, tenantId: tid,
   });
 }
+
+// ---------------------------------------------------------------- what learners and parents see
+
+/**
+ * A class's timetable as its families see it: the newest PUBLISHED snapshot of its periods. The periods above (`apiFetchClassPeriods`)
+ * are the live list the office edits and the teachers read; a learner or a parent reads only a snapshot that the office has published
+ * (`GET .../me/children/{l}/timetable`, drafts never appear). So a period the office adds is not seen by a family until it publishes.
+ */
+export interface PublishedTimetable {
+  id: string;
+  version: number;
+  publishedAt: string;
+  periods: { day: Weekday; startsAt: string; endsAt: string; subjectId: string; room: string | null }[];
+}
+
+/** The API types a publication as an open object, so it is read defensively; null when it is not a published one. */
+function publishedFrom(raw: Record<string, unknown>): PublishedTimetable | null {
+  if (raw.status !== "published" || typeof raw.id !== "string" || typeof raw.published_at !== "string") return null;
+  const periods: PublishedTimetable["periods"] = [];
+  for (const s of Array.isArray(raw.slots_snapshot) ? (raw.slots_snapshot as Record<string, unknown>[]) : []) {
+    const day = typeof s.day_of_week === "number" ? weekdayFromApi(s.day_of_week) : null;
+    if (!day || typeof s.subject_id !== "string" || typeof s.starts_at !== "string" || typeof s.ends_at !== "string") continue;
+    periods.push({ day, startsAt: hhmm(s.starts_at), endsAt: hhmm(s.ends_at), subjectId: s.subject_id, room: typeof s.room === "string" && s.room ? s.room : null });
+  }
+  return { id: raw.id, version: typeof raw.version === "number" ? raw.version : 0, publishedAt: raw.published_at, periods };
+}
+
+/**
+ * The class's newest published timetable, or null when the office has never published one (the class's families then see none).
+ * Reads the class's newest publications (up to one page) and takes the newest PUBLISHED one by publication time, the rule the family
+ * read uses; a draft that was started and never published is skipped.
+ */
+export async function apiFetchPublishedTimetable(classId: string, tenantId?: string): Promise<PublishedTimetable | null> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().get("/v1/tenants/{tenantId}/timetable-publications", {
+    path: { tenantId: tid }, query: { classId, limit: API_PAGE_LIMIT }, tenantId: tid,
+  });
+  const published = r.publications.map(publishedFrom).filter((p): p is PublishedTimetable => p !== null);
+  published.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || b.version - a.version);
+  return published[0] ?? null;
+}
+
+/**
+ * Publishes the class's periods as they are now: takes a snapshot of the active periods (`POST .../timetable-publications`) and
+ * publishes it (`POST .../timetable-publications/{id}/publish`). If the second call fails the snapshot stays a draft, which no family
+ * sees and a later publish does not need; publishing again takes a fresh snapshot.
+ */
+export async function apiPublishClassTimetable(classId: string, tenantId?: string): Promise<PublishedTimetable> {
+  const tid = tenantIdOrThrow(tenantId);
+  const drafted = await apiClient().post("/v1/tenants/{tenantId}/timetable-publications", {
+    path: { tenantId: tid }, tenantId: tid, body: { class_id: classId },
+  });
+  const id = drafted.publication.id;
+  if (typeof id !== "string") throw new Error("The API did not return the timetable it made.");
+  const done = await apiClient().post("/v1/tenants/{tenantId}/timetable-publications/{publicationId}/publish", {
+    path: { tenantId: tid, publicationId: id }, tenantId: tid,
+  });
+  const out = publishedFrom(done.publication);
+  if (!out) throw new Error("The API did not confirm that the timetable was published.");
+  return out;
+}
+
+/**
+ * Whether what the class's families see is what the office sees: the same periods (day, times, subject, room) in the live list and the
+ * published snapshot. Nothing published and no periods is the same (there is nothing to publish).
+ */
+export function timetableIsPublished(periods: ClassPeriod[], published: PublishedTimetable | null): boolean {
+  const key = (p: { day: Weekday; startsAt: string; endsAt: string; subjectId: string; room: string | null }) =>
+    [p.day, p.startsAt, p.endsAt, p.subjectId, p.room?.trim() ?? ""].join("|");
+  const live = periods.map(key).sort();
+  const seen = (published?.periods ?? []).map(key).sort();
+  return live.length === seen.length && live.every((k, i) => k === seen[i]);
+}

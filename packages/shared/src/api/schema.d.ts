@@ -5165,7 +5165,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List timetable publications */
+        /**
+         * List timetable publications
+         * @description Lists the school's timetable publications, newest first. A class's families (`/me/children/{learnerId}/timetable`) see only the newest PUBLISHED one; a draft is never shown to them. `classId` narrows the list to one class (the route has always honoured it; it was not declared).
+         */
         get: operations["listTimetablePublications"];
         put?: never;
         /** Create a draft timetable publication snapshot */
@@ -24487,6 +24490,7 @@ export interface operations {
     listTimetablePublications: {
         parameters: {
             query?: {
+                classId?: string;
                 /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
