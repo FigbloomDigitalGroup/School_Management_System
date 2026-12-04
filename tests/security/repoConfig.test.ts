@@ -178,6 +178,13 @@ describe("the web host's security headers (apps/web/vercel.json)", () => {
     expect(connectSrc).toContain("https://sms-api.figbloom.org");
     // The staging web app (a Vercel project built from this same file) calls the staging API.
     expect(connectSrc).toContain("https://sms-api-staging.figbloom.org");
+    // The private files bucket of each stage, by its exact regional address (the browser PUTs and GETs signed links there).
+    for (const account of ["304550796505", "374254524440"]) {
+      const bucket = `https://figbloom-schools-api-files-${account}-eu-west-1.s3.eu-west-1.amazonaws.com`;
+      for (const name of ["connect-src", "img-src", "media-src"]) expect(directives.get(name) ?? "").toContain(bucket);
+    }
+    // ...and never a wildcard over every bucket in the region.
+    expect(csp).not.toMatch(/\*\.s3[.\w-]*amazonaws\.com/);
     expect(connectSrc).toContain("https://*.supabase.co");
     expect(connectSrc).toContain("wss://*.supabase.co");
     expect(connectSrc).toContain("https://*.livekit.cloud");

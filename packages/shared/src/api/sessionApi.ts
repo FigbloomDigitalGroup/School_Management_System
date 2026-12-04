@@ -2,7 +2,7 @@ import { isAdminArea, mayHoldAdminAreas, type AdminArea } from "../adminAreas";
 import type { Profile, Role, Tenant, TenantStatus } from "../types";
 import { apiMe, type ApiMe, type ApiUser } from "./authApi";
 import { apiClient, setApiActiveTenant } from "./client";
-import { isApiError } from "./errors";
+import { ApiError, isApiError } from "./errors";
 import { forgetOwnLearner, setApiActiveRole } from "./ownLearner";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
@@ -229,6 +229,22 @@ export function permissionCodes(tenantId: string): Promise<string[]> {
     if (byTenant.get(tenantId) === entry) byTenant.delete(tenantId);
   });
   return read.then((codes) => [...codes]);
+}
+
+/**
+ * Stops a read the person's permission list says the API would refuse, before it is sent. The refusal is written to the audit log
+ * every time (so a page that cannot work for a plain teacher fills the log from ordinary use), and the screen shows the same
+ * "forbidden" it shows for the API's own 403: this throws the error that 403 becomes. The permission list is kept for a few
+ * seconds, so the check costs no extra request. When the list itself cannot be read, the read goes ahead and the API decides.
+ */
+export async function assertMayRead(tenantId: string, code: string, message: string): Promise<void> {
+  let codes: string[];
+  try {
+    codes = await permissionCodes(tenantId);
+  } catch {
+    return;
+  }
+  if (!codes.includes(code)) throw new ApiError({ status: 403, code: "forbidden", message });
 }
 
 /** Forgets what was read about the person's permissions (sign-out, and after a change to their own access). */

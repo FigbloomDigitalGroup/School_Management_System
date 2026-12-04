@@ -175,7 +175,9 @@ describe("a learner's activities (the card, for the office)", () => {
   it("is a school with no activities: one read", async () => {
     boot({ [`GET ${P}/activities`]: list("activities", []) });
     expect((await loadLearnerActivitiesForOffice(T, L1)).clubs).toEqual([]);
-    expect(api.calls).toHaveLength(1);
+    // One read of the activities (the permission check before it is the page's shared, kept read, not a second look at the school).
+    expect(api.callsTo(`GET ${P}/activities`)).toHaveLength(1);
+    expect(api.calls.filter((c) => c.path !== "/v1/rbac/permissions")).toHaveLength(1);
   });
 
   it("follows the pages of a long member list", async () => {
