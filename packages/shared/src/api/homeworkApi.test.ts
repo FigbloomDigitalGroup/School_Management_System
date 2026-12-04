@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
-import { canManageHomework, canReadTeachingContent, homeworkCapabilities } from "../capabilities";
+import { canManageHomework, homeworkCapabilities } from "../capabilities";
 import { NotOnApiError } from "../capabilities";
 import {
   createHomework, deleteHomework, fetchHomeworkSubjectsForClass, fetchMyHomework, updateHomework,
@@ -274,17 +274,12 @@ describe("homeworkCapabilities, canManageHomework, and API guards", () => {
       attachments: false,
       optionalInstructions: true,
     });
-    expect(canManageHomework([], "teacher")).toBe(false);
+    // A teacher may set homework for the class and subject they are assigned to (the API checks the assignment); others only with the Academics area.
+    expect(canManageHomework([], "teacher")).toBe(true);
     expect(canManageHomework(["academics"], "teacher")).toBe(true);
     expect(canManageHomework([], "school_admin")).toBe(true);
-    // A teacher with no Academics area reads (never sets) the homework of their classes; Supabase teachers already manage it.
-    expect(canReadTeachingContent([], "teacher")).toBe(true);
-    expect(canReadTeachingContent(["academics"], "teacher")).toBe(false);
-    expect(canReadTeachingContent([], "school_admin")).toBe(false);
-    expect(canReadTeachingContent([], "parent")).toBe(false);
-    initBackend({ kind: "supabase" });
-    expect(canReadTeachingContent([], "teacher")).toBe(false);
-    initBackend({ kind: "api", apiUrl: BASE });
+    expect(canManageHomework([], "parent")).toBe(false);
+    expect(canManageHomework([], "staff")).toBe(false);
 
     await expect(addAttachment("homework", "h1", { kind: "link", title: "Link", url: "https://example.com" }))
       .rejects.toThrow(NotOnApiError);

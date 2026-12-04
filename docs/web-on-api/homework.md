@@ -19,7 +19,7 @@ Part of [the web app on the new API](../WEB_ON_THE_NEW_API.md), which explains w
 
 | Hidden on the API build | Missing or different in the API |
 |---|---|
-| Setting, editing and archiving homework for a teacher without the Academics area. The page lists the homework of their classes, read only (`GET /me/teaching/homework-items`), with the handed-in count out of the class size (`GET /me/teaching/learners`) | `POST`, `PATCH` and `archive` on `/homework-items` require `resource.academics.write`. Whether a teacher may set homework for the class and subject they are assigned is the owner's decision (`apps/api/docs/TEACHER-READS.md`, item 5) |
+| Homework for a class or subject the teacher is not assigned to | the API checks an active teaching assignment on every write (`apps/api/docs/TEACHER-READS.md` part 4); the page offers a teacher only their own classes and subjects, shows the handed-in count out of the class size (`GET /me/teaching/learners`) and reads their classes' homework from `GET /me/teaching/homework-items` |
 | File and link attachments | attachment uploads wait on API object storage (A5 / FIG-1873) |
 | Bloom AI homework drafting | AI drafting is not in the `bloom-school/1` contract (C13) |
 | "Tell parents" checkbox (when user lacks Communication) | creating class announcements requires `resource.announcement.write` (Communication area) |
@@ -34,7 +34,7 @@ Part of [the web app on the new API](../WEB_ON_THE_NEW_API.md), which explains w
 
 ## API findings: homework (`homework-1` to `homework-4`)
 
-`homework-1`. **Regular teachers cannot read or set homework on `apps/api`.** `GET /v1/tenants/{tenantId}/homework-items` and `POST /v1/tenants/{tenantId}/homework-items` check `resource.academics.read` / `resource.academics.write`, which the `teacher` role does not hold without the Academics admin area (`4cca` / `authorize.ts`). The teacher-scoped read now exists (`GET /me/teaching/homework-items`, PR #396) and `teacher/homework` uses it for a teacher with no Academics area, read only; setting homework still needs the Academics area until the owner decides whether a teacher may set it for the class and subject they are assigned.
+`homework-1`. **Resolved (3 Dec 2026): a teacher reads and sets homework for the class and subject they are assigned to.** `GET /homework-items` and `POST`, `PATCH` and `archive` on `/homework-items` still check `resource.academics.read` / `resource.academics.write` for a holder of the Academics area; a teacher without it reads `GET /me/teaching/homework-items` (PR #396) and writes through `authoriseContentWrite` (an active teaching assignment for the class and subject, `apps/api/docs/TEACHER-READS.md` part 4).
 
 `homework-2`. **Resolved in API PR #441.** `PATCH /v1/tenants/{tenantId}/homework-items/{homeworkId}` edits an item; the archive route removes it from lists without deleting it.
 
