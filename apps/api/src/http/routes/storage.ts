@@ -16,7 +16,7 @@ import {
 } from "../../modules/storage/ownerTypes.js";
 import { getStorageProvider } from "../../modules/storage/storageProvider.js";
 import { recordSecurityEvent } from "../../modules/audit/audit.js";
-import { conflict, notFound } from "../errors.js";
+import { conflict, notFound, serviceUnavailable } from "../errors.js";
 import { assertUuid, inTenant } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
@@ -79,6 +79,8 @@ export async function registerStorageRoutes(app: FastifyInstance, pool: AppPool)
       contentType: record.content_type,
       maxBytes: Number(record.byte_size),
     });
+    // The pending record stays and is cleaned up as abandoned (worker maintenance); the caller starts again.
+    if (presign.status === "error") throw serviceUnavailable("File storage is temporarily unavailable", 5);
 
     return reply.status(201).send({
       object: toPublicStorageObject(record),
@@ -169,6 +171,7 @@ export async function registerStorageRoutes(app: FastifyInstance, pool: AppPool)
       objectKey: record.object_key,
       downloadFilename: record.original_filename,
     });
+    if (out.status === "error") throw serviceUnavailable("File storage is temporarily unavailable", 5);
     if (out.status === "not_configured") return reply.status(503).send(out);
     return reply.status(200).send(out);
   });

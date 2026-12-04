@@ -65,6 +65,22 @@ export interface Settings {
     poolMax: number;
   };
   worker: { desiredCount: number; cpu: number; memoryMiB: number };
+  /**
+   * Private bucket for the API's uploaded files and generated exports (lib/data-stack.ts). Nothing in it is public:
+   * the API hands out short-lived signed links with its task role (infra/README.md, "File storage (S3)").
+   */
+  files: {
+    /**
+     * Bucket names are global to every AWS account, so the account and region are part of the name (which also keeps the
+     * stages apart). {account} and {region} are filled in by the stack. Changing this later makes a NEW bucket (the old one is
+     * kept, with its files).
+     */
+    bucketNamePattern: string;
+    /** Abandoned multipart uploads are invisible in the console and still billed: clear them after this many days. */
+    abortIncompleteMultipartUploadDays: number;
+    /** How long a browser may cache the CORS answer for the bucket. Browsers cap this themselves (Chrome 2 hours). */
+    corsMaxAgeSeconds: number;
+  };
   logs: {
     /** API and worker logs. They carry error classes and codes, not request bodies. */
     serviceRetentionDays: number;
@@ -118,6 +134,11 @@ const prod: Settings = {
     poolMax: 10,
   },
   worker: { desiredCount: 1, cpu: 256, memoryMiB: 512 },
+  files: {
+    bucketNamePattern: "figbloom-schools-api-files-{account}-{region}",
+    abortIncompleteMultipartUploadDays: 7,
+    corsMaxAgeSeconds: 3600,
+  },
   logs: { serviceRetentionDays: 90, opsRetentionDays: 7 },
 };
 

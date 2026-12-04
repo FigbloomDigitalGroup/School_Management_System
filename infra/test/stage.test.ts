@@ -79,6 +79,16 @@ test("staging runs the API in its strict staging mode, allowed from and linking 
   assert.equal(env("API_TRUST_PROXY_CIDRS"), "10.10.0.0/16");
 });
 
+test("staging's files bucket is its own (named for its account), kept on teardown, and allowed from staging's web address only", () => {
+  stg.data.resourceCountIs("AWS::S3::Bucket", 1);
+  const [bucket] = Object.values(stg.data.findResources("AWS::S3::Bucket"));
+  // The tests' account is 111111111111; the real one's number makes the name differ from production's.
+  assert.equal(bucket!.Properties.BucketName, "figbloom-schools-api-files-111111111111-eu-west-1");
+  assert.equal(bucket!.DeletionPolicy, "Retain");
+  const rules = bucket!.Properties.CorsConfiguration.CorsRules as { AllowedOrigins: string[] }[];
+  assert.deepEqual(rules[0]!.AllowedOrigins, [ORIGIN]);
+});
+
 test("staging needs a web address, and only an https origin", () => {
   assert.throws(() => settingsFor("staging"), /No web origin for staging/);
   assert.throws(() => settingsFor("staging", ["http://schools-staging.example.org"]), /https origin/);
