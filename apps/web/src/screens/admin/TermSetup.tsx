@@ -203,10 +203,12 @@ export function TermSetup() {
           note: `${data.subjectsCount} subjects${gradingNote ? `, ${gradingNote}` : ""}.`,
         },
         {
-          id: "teachers", label: "Assign class teachers", done: unassigned.length === 0,
-          note: unassigned.length === 0
-            ? `All ${data.classes.length} classes have a class teacher.`
-            : `${assignedCount} of ${data.classes.length} assigned. ${unassigned.map((c) => c.name).join(" and ")} ${unassigned.length === 1 ? "is" : "are"} open.`,
+          id: "teachers", label: "Assign class teachers", done: data.classes.length > 0 && unassigned.length === 0,
+          note: data.classes.length === 0
+            ? "No classes yet, so there are no class teachers to assign."
+            : unassigned.length === 0
+              ? `All ${data.classes.length} classes have a class teacher.`
+              : `${assignedCount} of ${data.classes.length} assigned. ${unassigned.map((c) => c.name).join(" and ")} ${unassigned.length === 1 ? "is" : "are"} open.`,
         },
         {
           id: "fees", label: "Fee structure", done: (data.feeItemsCount ?? 0) > 0,

@@ -36,7 +36,9 @@ interface Props {
  */
 export function PayWithMpesaModal({ payeeName, payeeFirst, context, balanceCents, invoiceId, learnerId, country, initialPhone, onClose, onSettled }: Props) {
   const { tenant } = useTenantSession();
-  const [phase, setPhase] = useState<Phase>("form");
+  // Online M-Pesa is off on the API build until it is connected: nothing is asked of the family, they are shown how to pay instead.
+  const promptOff = !parentCapabilities().mpesaPrompt;
+  const [phase, setPhase] = useState<Phase>(promptOff ? "unavailable" : "form");
   // what was typed, kept as typed: a decimal point is refused with a reason, never dropped (FIG-1334)
   const [amountText, setAmountText] = useState(balanceCents > 0 ? String(wholeShillings(balanceCents) / 100) : "");
   const parsed = parseShillings(amountText);
@@ -87,7 +89,7 @@ export function PayWithMpesaModal({ payeeName, payeeFirst, context, balanceCents
     phase === "success" ? `${formatMoney(amount, country)} received`
       : phase === "failed" ? "The payment did not go through"
       : phase === "unconfirmed" ? "We haven't heard back from M-Pesa yet"
-      : phase === "unavailable" ? "Pay using the school's details"
+      : phase === "unavailable" ? (promptOff ? "How to pay" : "Pay using the school's details")
       : phase === "sending" ? "Contacting M-Pesa…"
       : phase === "prompting" ? "Check your phone"
       : `Pay for ${payeeName}`;
@@ -206,7 +208,9 @@ export function PayWithMpesaModal({ payeeName, payeeFirst, context, balanceCents
       {phase === "unavailable" && (
         <div className="grid gap-3.5">
           <p className="text-[13px] leading-relaxed text-ink-muted">
-            Online M-Pesa isn't available for your school right now. Nothing was sent to your phone and nothing was charged.
+            {promptOff
+              ? "Paying from this page with M-Pesa is not on yet. Pay with the school's details below."
+              : "Online M-Pesa isn't available for your school right now. Nothing was sent to your phone and nothing was charged."}
           </p>
           {hasMethods ? (
             <div className="grid gap-2 rounded-lg border border-line bg-page p-3.5">

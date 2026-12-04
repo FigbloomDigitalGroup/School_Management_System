@@ -1,6 +1,6 @@
 import { lazy, type ReactNode } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
-import { NAV, adminAccessFor, apiFetchMyStaffRecord, fetchAiStatus, hasAdminConsole, logOrganizationAccess, mayOpenAdminPage, showsAdminSwitch, showsLeaveToApprove } from "@figbloom/shared";
+import { NAV, adminAccessFor, apiFetchMyStaffRecord, fetchAiStatus, hasAdminConsole, logOrganizationAccess, mayOpenAdminPage, pageIsNotForInstitution, showsAdminSwitch, showsLeaveToApprove } from "@figbloom/shared";
 import { BloomFab } from "../components/BloomFab";
 import { ConsoleShell } from "../components/ConsoleShell";
 import { TeacherNoticesProvider } from "../lib/teacherNoticesContext";
@@ -155,6 +155,7 @@ export function ApiConsole({ session, onSignOut }: { session: SchoolSession; onS
           <Route path="teacher" element={tPage(<ApiOverview session={session} onSignOut={onSignOut} inShell />)} />
           {teacherPageDefs
             .filter((p) => p.inTeacherConsole !== false)
+            .filter((p) => !pageIsNotForInstitution(p.path, session.tenant.institution_type))
             .map((p) => <Route key={p.path} path={p.path} element={tPage(p.element)} />)}
           <Route path="*" element={<Navigate to={teacherHome} replace />} />
         </Routes>
@@ -177,11 +178,14 @@ export function ApiConsole({ session, onSignOut }: { session: SchoolSession; onS
   return (
     <Routes>
       <Route path="admin" element={page("admin", <Lazy><ApiAdminHome session={session} /></Lazy>)} />
-      {adminPageDefs.map((p) => <Route key={p.path} path={p.path} element={page(p.menu ?? p.path, p.element)} />)}
+      {adminPageDefs
+        .filter((p) => !pageIsNotForInstitution(p.path, session.tenant.institution_type))
+        .map((p) => <Route key={p.path} path={p.path} element={page(p.menu ?? p.path, p.element)} />)}
       {/* A teacher who holds admin areas lands in this console and has no console switch on the API build yet: their teacher
           pages are reachable by address only. */}
       {(session.delegatedOrgConsole ? [] : teacherPageDefs)
         .filter((p) => p.inAdminConsole !== false)
+        .filter((p) => !pageIsNotForInstitution(p.path, session.tenant.institution_type))
         .map((p) => <Route key={p.path} path={p.path} element={page("admin", p.element)} />)}
       {isStaff && staffRoutes(session)}
       <Route path="*" element={<Navigate to={home} replace />} />

@@ -142,8 +142,8 @@ export function ParentHome() {
                   : `All ${formatMoney(child.billed, tenant.country)} paid. Nothing due until the next term.`}
               </p>
               {child.balance > 0 && (
-                <Button variant="accent" className="mt-3.5" onClick={() => navigate(`/s/${slug}/parent/fees?pay=1`)}>
-                  Pay with M-Pesa
+                <Button variant={can.mpesaPrompt ? "accent" : "secondary"} className="mt-3.5" onClick={() => navigate(`/s/${slug}/parent/fees?pay=1`)}>
+                  {can.mpesaPrompt ? "Pay with M-Pesa" : "How to pay"}
                 </Button>
               )}
             </section>
