@@ -31,6 +31,29 @@ export async function teachingClassIds(tx: Tx, input: { tenantId: string; userId
   return res.rows.map((r) => r.id);
 }
 
+/**
+ * Whether the caller holds an ACTIVE teaching assignment for this class AND subject: their linked, ACTIVE staff record, an active
+ * assignment, an active class. The rule behind a teacher's writes to the content of their classes (`authoriseContentWrite`,
+ * `routeKit.ts`). Stricter than `userMayAssessClassSubject` (structure.ts, the marks rule): an archived staff record, an
+ * archived assignment or an archived class never counts. Being only the class teacher, with no assignment for the subject, does not.
+ */
+export async function teacherAssignedToClassSubject(
+  tx: Tx,
+  input: { tenantId: string; userId: string; classId: string; subjectId: string },
+): Promise<boolean> {
+  const res = await tx.query(
+    `SELECT 1
+       FROM staff_members sm
+       JOIN teaching_assignments ta ON ta.tenant_id = sm.tenant_id AND ta.staff_member_id = sm.id
+       JOIN classes c ON c.tenant_id = ta.tenant_id AND c.id = ta.class_id AND c.active = true AND c.archived_at IS NULL
+      WHERE sm.tenant_id = $1 AND sm.user_id = $2 AND sm.active = true AND sm.archived_at IS NULL
+        AND ta.class_id = $3 AND ta.subject_id = $4 AND ta.active = true AND ta.archived_at IS NULL
+      LIMIT 1`,
+    [input.tenantId, input.userId, input.classId, input.subjectId],
+  );
+  return (res.rowCount ?? 0) > 0;
+}
+
 /** The academic years of `classIds` (the calendar a teacher may read). */
 export async function teachingYearIds(tx: Tx, input: { tenantId: string; classIds: string[] }): Promise<string[]> {
   if (input.classIds.length === 0) return [];

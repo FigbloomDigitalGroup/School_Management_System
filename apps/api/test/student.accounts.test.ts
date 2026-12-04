@@ -502,7 +502,9 @@ describe("student accounts", () => {
       const meId = (await call("GET", t("/me/learner"), me.token)).json().learner.learner_id as string;
       expect((await call("POST", t(`/online-exam-papers/${paper}/attempts`), me.token, { learner_id: meId })).statusCode).toBe(404);
       expect((await call("POST", t(`/online-exam-papers/${paper}/publish`), me.token)).statusCode).toBe(403);
-      expect((await call("POST", t(`/online-exam-papers/${paper}/publish`), teacher)).statusCode).toBe(403); // no academics write
+      // A teacher with no Academics write may publish only a paper of a class AND subject they are assigned to (docs/TEACHER-READS.md part 4,
+      // test/teacher.contentWrites.test.ts). This teacher teaches maths in 1A, not in 2B.
+      expect((await call("POST", t(`/online-exam-papers/${other}/publish`), teacher)).statusCode).toBe(403);
       const pub = await call("POST", t(`/online-exam-papers/${paper}/publish`), admin);
       expect(pub.statusCode, pub.body).toBe(200);
       conforms("POST", "/v1/tenants/{tenantId}/online-exam-papers/{paperId}/publish", 200, pub.json());

@@ -43,7 +43,7 @@ import { hasPermission, requirePermission } from "../../modules/rbac/authorize.j
 import type { Tx } from "../../db/sql.js";
 import type { RequestAuth } from "../middleware/authContext.js";
 import { AppError, notFound, validationError } from "../errors.js";
-import { assertUuid, classReadScope, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
+import { assertUuid, authoriseContentWrite, classReadScope, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 import { renderSimplePdf, toCsv } from "../../modules/reporting/exportFormat.js";
 
@@ -448,7 +448,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     const params = request.params as { tenantId: string };
     const parsed = parseOrThrow(HomeworkBody, request.body, "class_id, subject_id, term_id, title, due_on and body are required");
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      await authoriseContentWrite(tx, auth, ip, async () => [{ classId: parsed.class_id, subjectId: parsed.subject_id }]);
       return runIdempotent(tx, {
         key: parseIdempotencyKey(request.headers["idempotency-key"]),
         config: app.appConfig,
@@ -476,7 +476,15 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     const parsed = parseOrThrow(HomeworkPatch, request.body, "at least one homework field is required");
     if (Object.keys(parsed).length === 0) throw validationError("at least one homework field is required");
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      await authoriseContentWrite(tx, auth, ip, async () => {
+        const now = await getHomeworkById(tx, { tenantId: params.tenantId, homeworkId: params.homeworkId });
+        if (!now) return [];
+        const moved = parsed.class_id !== undefined || parsed.subject_id !== undefined;
+        return [
+          { classId: now.class_id, subjectId: now.subject_id },
+          ...(moved ? [{ classId: parsed.class_id ?? now.class_id, subjectId: parsed.subject_id ?? now.subject_id }] : []),
+        ];
+      });
       const homework = await updateHomework(tx, {
         tenantId: params.tenantId,
         homeworkId: params.homeworkId,
@@ -493,7 +501,10 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     const params = request.params as { tenantId: string; homeworkId: string };
     assertUuid(params.homeworkId, "homeworkId");
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      await authoriseContentWrite(tx, auth, ip, async () => {
+        const now = await getHomeworkById(tx, { tenantId: params.tenantId, homeworkId: params.homeworkId });
+        return now ? [{ classId: now.class_id, subjectId: now.subject_id }] : [];
+      });
       return runIdempotent(tx, {
         key: parseIdempotencyKey(request.headers["idempotency-key"]),
         config: app.appConfig,
@@ -534,7 +545,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     const params = request.params as { tenantId: string };
     const parsed = parseOrThrow(MaterialBody, request.body, "title is required");
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      await authoriseContentWrite(tx, auth, ip, async () => [{ classId: parsed.class_id ?? null, subjectId: parsed.subject_id ?? null }]);
       return runIdempotent(tx, {
         key: parseIdempotencyKey(request.headers["idempotency-key"]),
         config: app.appConfig,
@@ -560,7 +571,17 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     assertUuid(params.materialId, "materialId");
     const parsed = parseOrThrow(MaterialPatch, request.body, "at least one material field is required");
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      await authoriseContentWrite(tx, auth, ip, async () => {
+        const now = await getLearningMaterialById(tx, { tenantId: params.tenantId, materialId: params.materialId });
+        if (!now) return [];
+        const moved = parsed.class_id !== undefined || parsed.subject_id !== undefined;
+        return [
+          { classId: now.class_id, subjectId: now.subject_id },
+          ...(moved
+            ? [{ classId: parsed.class_id !== undefined ? parsed.class_id : now.class_id, subjectId: parsed.subject_id !== undefined ? parsed.subject_id : now.subject_id }]
+            : []),
+        ];
+      });
       const material = await updateLearningMaterial(tx, {
         tenantId: params.tenantId,
         materialId: params.materialId,
@@ -576,7 +597,10 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     const params = request.params as { tenantId: string; materialId: string };
     assertUuid(params.materialId, "materialId");
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      await authoriseContentWrite(tx, auth, ip, async () => {
+        const now = await getLearningMaterialById(tx, { tenantId: params.tenantId, materialId: params.materialId });
+        return now ? [{ classId: now.class_id, subjectId: now.subject_id }] : [];
+      });
       return runIdempotent(tx, {
         key: parseIdempotencyKey(request.headers["idempotency-key"]),
         config: app.appConfig,
@@ -602,7 +626,10 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
       const params = request.params as { tenantId: string; materialId: string };
       assertUuid(params.materialId, "materialId");
       const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-        await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+        await authoriseContentWrite(tx, auth, ip, async () => {
+          const now = await getLearningMaterialById(tx, { tenantId: params.tenantId, materialId: params.materialId });
+          return now ? [{ classId: now.class_id, subjectId: now.subject_id }] : [];
+        });
         return runIdempotent(tx, {
           key: parseIdempotencyKey(request.headers["idempotency-key"]),
           config: app.appConfig,

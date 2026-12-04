@@ -42,7 +42,7 @@ import { assertMyOwnLearner, LEARNER_NOT_FOUND, myOwnLearner } from "../../modul
 import type { Tx } from "../../db/sql.js";
 import { notFound } from "../errors.js";
 import type { RequestAuth } from "../middleware/authContext.js";
-import { assertUuid, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
+import { assertUuid, authoriseContentWrite, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 import { STUDENT_SELF_READ } from "./family.js";
 
@@ -529,7 +529,7 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
     const params = request.params as { tenantId: string };
     const parsed = parseOrThrow(PaperBody, request.body, "class_id, subject_id, title and max_score are required");
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      await authoriseContentWrite(tx, auth, ip, async () => [{ classId: parsed.class_id, subjectId: parsed.subject_id }]);
       return runIdempotent(tx, {
         key: parseIdempotencyKey(request.headers["idempotency-key"]),
         config: app.appConfig,
@@ -564,7 +564,10 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
     assertUuid(params.paperId, "paperId");
     const parsed = parseOrThrow(PaperPatch, request.body, "at least one exam paper field is required");
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      await authoriseContentWrite(tx, auth, ip, async () => {
+        const now = await getOnlinePaperById(tx, { tenantId: params.tenantId, id: params.paperId });
+        return now ? [{ classId: now.class_id, subjectId: now.subject_id }] : [];
+      });
       const paper = await updateOnlinePaper(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, paperId: params.paperId, ...parsed, ip });
       return { paper };
     });
@@ -574,7 +577,10 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
     const params = request.params as { tenantId: string; paperId: string };
     assertUuid(params.paperId, "paperId");
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      await authoriseContentWrite(tx, auth, ip, async () => {
+        const now = await getOnlinePaperById(tx, { tenantId: params.tenantId, id: params.paperId });
+        return now ? [{ classId: now.class_id, subjectId: now.subject_id }] : [];
+      });
       return runIdempotent(tx, {
         key: parseIdempotencyKey(request.headers["idempotency-key"]),
         config: app.appConfig,
@@ -601,7 +607,10 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
     const params = request.params as { tenantId: string; paperId: string };
     assertUuid(params.paperId, "paperId");
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      await authoriseContentWrite(tx, auth, ip, async () => {
+        const now = await getOnlinePaperById(tx, { tenantId: params.tenantId, id: params.paperId });
+        return now ? [{ classId: now.class_id, subjectId: now.subject_id }] : [];
+      });
       return { paper: await publishOnlinePaper(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, paperId: params.paperId, ip }) };
     });
   });

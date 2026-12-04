@@ -2077,7 +2077,10 @@ export interface paths {
          */
         get: operations["listHomeworkItems"];
         put?: never;
-        /** Create a homework item */
+        /**
+         * Create a homework item
+         * @description Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id.
+         */
         post: operations["createHomeworkItem"];
         delete?: never;
         options?: never;
@@ -2100,7 +2103,7 @@ export interface paths {
         head?: never;
         /**
          * Update a homework item
-         * @description Partial update. The term, tenant, creator, and creation time cannot change. An archived item cannot be changed. `parent_guide: null` clears the guide; fields omitted from the request stay unchanged.
+         * @description Partial update. The term, tenant, creator, and creation time cannot change. An archived item cannot be changed. `parent_guide: null` clears the guide; fields omitted from the request stay unchanged. Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id.
          */
         patch: operations["updateHomeworkItem"];
         trace?: never;
@@ -2116,7 +2119,7 @@ export interface paths {
         put?: never;
         /**
          * Archive a homework item
-         * @description One-way archive. The item leaves all lists and family reads; no data is deleted and there is no restore. Requires `resource.academics.write`.
+         * @description One-way archive. The item leaves all lists and family reads; no data is deleted and there is no restore. Requires `resource.academics.write`. Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id.
          */
         post: operations["archiveHomeworkItem"];
         delete?: never;
@@ -2140,7 +2143,7 @@ export interface paths {
         put?: never;
         /**
          * Register learning-material metadata
-         * @description Metadata only: no file bytes are stored (object storage is not authorised).
+         * @description Metadata only: no file bytes are stored (object storage is not authorised). Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id. A material that names no class or no subject (shared with every class) is office-only.
          */
         post: operations["registerLearningMaterial"];
         delete?: never;
@@ -2162,7 +2165,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Edit learning-material metadata */
+        /**
+         * Edit learning-material metadata
+         * @description Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id. A material that names no class or no subject (shared with every class) is office-only.
+         */
         patch: operations["updateLearningMaterial"];
         trace?: never;
     };
@@ -2175,7 +2181,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish a learning material */
+        /**
+         * Publish a learning material
+         * @description Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id. A material that names no class or no subject (shared with every class) is office-only.
+         */
         post: operations["publishLearningMaterial"];
         delete?: never;
         options?: never;
@@ -2192,7 +2201,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Unpublish a learning material */
+        /**
+         * Unpublish a learning material
+         * @description Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id. A material that names no class or no subject (shared with every class) is office-only.
+         */
         post: operations["unpublishLearningMaterial"];
         delete?: never;
         options?: never;
@@ -2209,7 +2221,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Archive a learning material */
+        /**
+         * Archive a learning material
+         * @description Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id. A material that names no class or no subject (shared with every class) is office-only.
+         */
         post: operations["archiveLearningMaterial"];
         delete?: never;
         options?: never;
@@ -2840,7 +2855,10 @@ export interface paths {
          */
         get: operations["listOnlineExamPapers"];
         put?: never;
-        /** Create an online exam paper */
+        /**
+         * Create an online exam paper
+         * @description Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id.
+         */
         post: operations["createOnlineExamPaper"];
         delete?: never;
         options?: never;
@@ -2863,7 +2881,7 @@ export interface paths {
         head?: never;
         /**
          * Edit an online exam paper
-         * @description Title remains editable after an attempt; max_score and questions are locked once any attempt has started.
+         * @description Title remains editable after an attempt; max_score and questions are locked once any attempt has started. Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id.
          */
         patch: operations["updateOnlineExamPaper"];
         trace?: never;
@@ -2879,7 +2897,7 @@ export interface paths {
         put?: never;
         /**
          * Archive an online exam paper
-         * @description Hides the paper from lists and blocks new attempts. Existing in-progress attempts remain finishable. The row is retained.
+         * @description Hides the paper from lists and blocks new attempts. Existing in-progress attempts remain finishable. The row is retained. Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id.
          */
         post: operations["archiveOnlineExamPaper"];
         delete?: never;
@@ -2939,7 +2957,7 @@ export interface paths {
         put?: never;
         /**
          * Publish an online exam paper to the learners of its class
-         * @description Until a paper is published no learner sees it (migration 110, docs/STUDENT-ACCOUNTS.md). Publishing again keeps the first time. Archived papers cannot be published. There is no unpublish.
+         * @description Until a paper is published no learner sees it (migration 110, docs/STUDENT-ACCOUNTS.md). Publishing again keeps the first time. Archived papers cannot be published. There is no unpublish. Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id.
          */
         post: operations["publishOnlineExamPaper"];
         delete?: never;

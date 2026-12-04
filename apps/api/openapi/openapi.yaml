@@ -6450,6 +6450,7 @@ paths:
       tags:
         - academics
       summary: Create a homework item
+      description: "Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id."
       operationId: createHomeworkItem
       security:
         - bearerAuth: []
@@ -6551,7 +6552,7 @@ paths:
       tags:
         - academics
       summary: Update a homework item
-      description: "Partial update. The term, tenant, creator, and creation time cannot change. An archived item cannot be changed. `parent_guide: null` clears the guide; fields omitted from the request stay unchanged."
+      description: "Partial update. The term, tenant, creator, and creation time cannot change. An archived item cannot be changed. `parent_guide: null` clears the guide; fields omitted from the request stay unchanged. Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id."
       operationId: updateHomeworkItem
       security:
         - bearerAuth: []
@@ -6606,7 +6607,7 @@ paths:
       tags:
         - academics
       summary: Archive a homework item
-      description: "One-way archive. The item leaves all lists and family reads; no data is deleted and there is no restore. Requires `resource.academics.write`."
+      description: "One-way archive. The item leaves all lists and family reads; no data is deleted and there is no restore. Requires `resource.academics.write`. Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id."
       operationId: archiveHomeworkItem
       security:
         - bearerAuth: []
@@ -6658,7 +6659,7 @@ paths:
       tags:
         - academics
       summary: Register learning-material metadata
-      description: "Metadata only: no file bytes are stored (object storage is not authorised)."
+      description: "Metadata only: no file bytes are stored (object storage is not authorised). Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id. A material that names no class or no subject (shared with every class) is office-only."
       operationId: registerLearningMaterial
       security:
         - bearerAuth: []
@@ -6760,6 +6761,7 @@ paths:
     patch:
       tags: [academics]
       summary: Edit learning-material metadata
+      description: "Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id. A material that names no class or no subject (shared with every class) is office-only."
       operationId: updateLearningMaterial
       security:
         - bearerAuth: []
@@ -6802,6 +6804,7 @@ paths:
     post:
       tags: [academics]
       summary: Publish a learning material
+      description: "Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id. A material that names no class or no subject (shared with every class) is office-only."
       operationId: publishLearningMaterial
       security:
         - bearerAuth: []
@@ -6840,6 +6843,7 @@ paths:
     post:
       tags: [academics]
       summary: Unpublish a learning material
+      description: "Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id. A material that names no class or no subject (shared with every class) is office-only."
       operationId: unpublishLearningMaterial
       security:
         - bearerAuth: []
@@ -6878,6 +6882,7 @@ paths:
     post:
       tags: [academics]
       summary: Archive a learning material
+      description: "Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id. A material that names no class or no subject (shared with every class) is office-only."
       operationId: archiveLearningMaterial
       security:
         - bearerAuth: []
@@ -9468,6 +9473,7 @@ paths:
       tags:
         - academics
       summary: Create an online exam paper
+      description: "Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id."
       operationId: createOnlineExamPaper
       security:
         - bearerAuth: []
@@ -9569,7 +9575,7 @@ paths:
     patch:
       tags: [academics]
       summary: Edit an online exam paper
-      description: "Title remains editable after an attempt; max_score and questions are locked once any attempt has started."
+      description: "Title remains editable after an attempt; max_score and questions are locked once any attempt has started. Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id."
       operationId: updateOnlineExamPaper
       security:
         - bearerAuth: []
@@ -9612,7 +9618,7 @@ paths:
     post:
       tags: [academics]
       summary: Archive an online exam paper
-      description: "Hides the paper from lists and blocks new attempts. Existing in-progress attempts remain finishable. The row is retained."
+      description: "Hides the paper from lists and blocks new attempts. Existing in-progress attempts remain finishable. The row is retained. Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id."
       operationId: archiveOnlineExamPaper
       security:
         - bearerAuth: []
@@ -9784,7 +9790,7 @@ paths:
         - academics
       summary: Publish an online exam paper to the learners of its class
       description: "Until a paper is published no learner sees it (migration 110, docs/STUDENT-ACCOUNTS.md). Publishing again
-        keeps the first time. Archived papers cannot be published. There is no unpublish."
+        keeps the first time. Archived papers cannot be published. There is no unpublish. Who: resource.academics.write, or a teacher with an active teaching assignment for the item's class and subject (a change that moves the item needs one for the new class and subject too); anyone else gets 403, the same for another teacher's item and a missing id."
       operationId: publishOnlineExamPaper
       security:
         - bearerAuth: []
