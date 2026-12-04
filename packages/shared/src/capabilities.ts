@@ -575,20 +575,22 @@ export interface ParentCapabilities {
   schoolPaymentDetails: boolean;
   /** Reset a child's learner login password from the parent's account page (learners have no sign-in accounts on the API yet: A4). */
   childLogins: boolean;
+  /** API only: the Timetable page (`parent/timetable`, the child's newest published timetable). The Supabase build has no such page, so its menu leaves the entry out. */
+  timetablePage: boolean;
 }
 
 const PARENT_ON_SUPABASE: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: true, signatures: true, calls: true, childProfile: true,
   progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: false, activityEvents: true,
   medicationRequests: true, sickBayNotices: true, medicationConsent: false, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true,
-  childLogins: true,
+  childLogins: true, timetablePage: false,
 };
 
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
   progressOverTime: true, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, activityEvents: false,
   medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true,
-  childLogins: false,
+  childLogins: false, timetablePage: true,
 };
 
 export function parentCapabilities(): ParentCapabilities {

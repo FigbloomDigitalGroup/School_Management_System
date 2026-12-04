@@ -117,13 +117,60 @@ describe("fetchMyConversations on the API", () => {
     expect((await fetchMyConversations())[0]).toMatchObject({ unread: 0, lastBody: null, lastSenderId: null });
   });
 
-  it("shows every chat as 'Someone at the school' for a person who may not read the staff list", async () => {
+  it("shows 'Someone at the school' only for a chat the list gives no name for (an older API), when the person may not read the staff list", async () => {
     boot({
       [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, ANN, "2026-11-24T10:00:00Z", { unread_count: 1, last_message: lastMsg("m1", ME, "hi") })], page: page() } },
       [`GET ${P}/staff`]: refused("forbidden", 403),
     });
     const [c] = await fetchMyConversations();
     expect(c).toMatchObject({ otherName: UNKNOWN_PERSON, nameKnown: false, lastBody: "hi", lastSenderId: ME, unread: 1 });
+  });
+
+  it("names a chat from the list's own peer_full_name and peer_role for a plain teacher, a parent's included, with no staff-list read", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": { body: { items: ["resource.teaching.read", "tenant.read"], page: page() } },
+      [`GET ${P}/chat/conversations`]: {
+        body: {
+          conversations: [
+            conv(C1, ANN, "2026-11-24T10:00:00Z", { peer_full_name: "Ann Mwangi", peer_role: "teacher", unread_count: 2, last_message: lastMsg("m1", ANN, "Staff meeting at 4") }),
+            conv(C2, BOB, "2026-11-23T10:00:00Z", { peer_full_name: "Beatrice Otieno", peer_role: "parent", unread_count: 0, last_message: lastMsg("m2", BOB, "Is Wanjiru ready?") }),
+          ],
+          page: page(),
+        },
+      },
+    });
+    const [teacher, parent] = await fetchMyConversations("teacher");
+    expect(teacher).toMatchObject({ otherId: ANN, otherName: "Ann Mwangi", otherRole: "teacher", nameKnown: true, unread: 2 });
+    expect(parent).toMatchObject({ otherId: BOB, otherName: "Beatrice Otieno", otherRole: "parent", nameKnown: true });
+    expect(server.callsTo(`GET ${P}/staff`)).toHaveLength(0);
+    expect(server.callsTo(`GET ${P}/chat/contacts`)).toHaveLength(0);
+  });
+
+  it("keeps the staff list's record first when the person may read it, and names a peer it does not list (a parent) from the conversation", async () => {
+    boot({
+      [`GET ${P}/chat/conversations`]: {
+        body: {
+          conversations: [
+            conv(C1, ANN, "2026-11-24T10:00:00Z", { peer_full_name: "Ann (account name)", peer_role: "staff" }),
+            conv(C2, BOB, "2026-11-23T10:00:00Z", { peer_full_name: "Beatrice Otieno", peer_role: "parent" }),
+          ],
+          page: page(),
+        },
+      },
+      [`GET ${P}/staff`]: { body: { staff: [staff()], page: page() } },
+    });
+    const [fromStaff, fromList] = await fetchMyConversations("school_admin");
+    expect(fromStaff).toMatchObject({ otherName: "Ann Mwangi", otherRole: "teacher", nameKnown: true });
+    expect(fromList).toMatchObject({ otherName: "Beatrice Otieno", otherRole: "parent", nameKnown: true });
+  });
+
+  it("keeps the name of a peer who has left the school (no peer_role) and falls back to the staff role word", async () => {
+    boot({
+      "GET /v1/rbac/permissions": { body: { items: ["resource.teaching.read"], page: page() } },
+      [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, ANN, "2026-11-24T10:00:00Z", { peer_full_name: "Ann Mwangi", peer_role: null })], page: page() } },
+    });
+    const [c] = await fetchMyConversations("teacher");
+    expect(c).toMatchObject({ otherName: "Ann Mwangi", otherRole: "staff", nameKnown: true });
   });
 
   it("does not even ask for the staff list when the permission list says the person may not read it (no refused read)", async () => {
@@ -229,11 +276,37 @@ describe("fetchChatContacts on the API", () => {
     ]);
   });
 
-  it("says it is not on the new system yet for a person who may not read the staff list", async () => {
-    boot({ [`GET ${P}/staff`]: refused("forbidden", 403) });
-    const err = await fetchChatContacts().catch((e: unknown) => e);
-    expect(isNotOnApiError(err)).toBe(true);
-    expect((err as Error).message).toBe("A list of people to chat with is not on the new system yet.");
+  it("a plain teacher, who may not read the staff list, picks from GET /chat/contacts: every page, by name, not themselves, with no staff-list read", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": { body: { items: ["resource.teaching.read", "tenant.read"], page: page() } },
+      [`GET ${P}/chat/contacts`]: (call) =>
+        call.query.get("cursor") === "next"
+          ? { body: { contacts: [{ user_id: ME, full_name: "Me Myself", role: "teacher" }, { user_id: ANN, full_name: "Ann Mwangi", role: "teacher" }], page: page() } }
+          : { body: { contacts: [{ user_id: BOB, full_name: "Zed Otieno", role: "driver" }, { user_id: STRANGER, full_name: "Principal", role: "school_admin" }], page: page("next") } },
+    });
+    expect(await fetchChatContacts("teacher")).toEqual([
+      { profileId: ANN, name: "Ann Mwangi", role: "teacher", avatarUrl: null, detail: "Teacher" },
+      { profileId: STRANGER, name: "Principal", role: "school_admin", avatarUrl: null, detail: "School office" },
+      { profileId: BOB, name: "Zed Otieno", role: "driver", avatarUrl: null, detail: "Driver" },
+    ]);
+    expect(server.callsTo(`GET ${P}/chat/contacts`)).toHaveLength(2);
+    expect(server.callsTo(`GET ${P}/staff`)).toHaveLength(0);
+  });
+
+  it("a person who may read the staff list keeps the staff list as the picker and never reads /chat/contacts", async () => {
+    const server = boot({ [`GET ${P}/staff`]: { body: { staff: [staff()], page: page() } } });
+    expect((await fetchChatContacts("school_admin")).map((c) => c.profileId)).toEqual([ANN]);
+    expect(server.callsTo(`GET ${P}/chat/contacts`)).toHaveLength(0);
+  });
+
+  it("a refusal or failure of /chat/contacts is the server's own error, not 'not on the new system yet'", async () => {
+    boot({
+      "GET /v1/rbac/permissions": { body: { items: ["resource.teaching.read"], page: page() } },
+      [`GET ${P}/chat/contacts`]: refused("forbidden", 403, "Not a member"),
+    });
+    const err = await fetchChatContacts("teacher").catch((e: unknown) => e);
+    expect(isNotOnApiError(err)).toBe(false);
+    expect(err).toMatchObject({ status: 403 });
   });
 });
 
@@ -258,6 +331,15 @@ describe("startConversation, people and messages on the API", () => {
     expect(await fetchConversationPeople(C1)).toEqual([{ profileId: ANN, name: "Ann Mwangi", role: "teacher", avatarUrl: null }]);
     expect(await fetchConversationPeople(C2)).toEqual([{ profileId: BOB, name: UNKNOWN_PERSON, role: "staff", avatarUrl: null }]);
     expect(await fetchConversationPeople("c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3")).toEqual([]);
+  });
+
+  it("fetchConversationPeople names the other person from the conversation for a plain teacher", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": { body: { items: ["resource.teaching.read"], page: page() } },
+      [`GET ${P}/chat/conversations`]: { body: { conversations: [conv(C1, BOB, "2026-11-24T10:00:00Z", { peer_full_name: "Beatrice Otieno", peer_role: "parent" })], page: page() } },
+    });
+    expect(await fetchConversationPeople(C1, "teacher")).toEqual([{ profileId: BOB, name: "Beatrice Otieno", role: "parent", avatarUrl: null }]);
+    expect(server.callsTo(`GET ${P}/staff`)).toHaveLength(0);
   });
 
   it("fetchChatMessages answers the thread oldest first, across pages", async () => {

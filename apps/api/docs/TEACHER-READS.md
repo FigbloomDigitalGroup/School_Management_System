@@ -212,6 +212,51 @@ Tests: `test/teacher.contentWrites.test.ts` (negative first: another subject, a 
 a missing id, an ended assignment, an archived class or staff record, a wrongly linked parent, a student, a driver, another school's teacher; then the
 positive paths; the administrator unchanged; a teacher still cannot publish marks).
 
+## Part 5: the school's attendance settings
+
+Written 4 Dec 2026. Found in the go-live gate run (`docs/handoffs/GO-LIVE-RUNBOOK.md` section 6): `GET /attendance-settings`
+needed `resource.attendance.read`, which only a school administrator or a holder of the Attendance area has, so a teacher with
+no admin area was refused (403) and the register page never learned that the school takes an afternoon register. The web
+(`apiFetchAttendanceSettings`) did not ask, to avoid the refusal, and a teacher at such a school could not take the afternoon
+register. The settings are two school-wide choices (`afternoon_enabled`, `percentage_mode`), nothing about a person.
+
+Which permission? A teacher holds no `resource.attendance.*` permission at all (migration 033 gives both to `school_admin` only):
+taking a register for a class they teach is allowed by `assertCanTakeRegister` through the teaching assignment, not through a
+permission. So there is no attendance permission to reuse, and giving the teacher role `resource.attendance.read` would also open
+the counted figures and the cover list (and every class's registers, which the teacher read of `GET /attendance-registers`
+deliberately narrows to their own). The smallest safe rule is the one the calendar reads already use (`calendarReadScope`):
+
+| Caller | `GET /v1/tenants/{tenantId}/attendance-settings` |
+|---|---|
+| Holder of `resource.attendance.read` (a school administrator, the Attendance area, a delegate) | 200, as before |
+| Holds `resource.teaching.read` AND teaches at least one class by the rule at the top of this file (`teachingClassIds`) | 200 (new) |
+| A teacher who teaches nothing, or whose staff record is not linked, archived or whose assignment or class has ended | the same audited 403 as before (`rbac.permission.denied` for `resource.attendance.read`) |
+| A parent, a student, a driver, office staff who teach nothing, another school's teacher, a parent wrongly linked to a teaching staff record | 403 |
+
+The rule is `authoriseAttendanceSettingsRead` (`src/http/routeKit.ts`). It is the stricter `teachingClassIds` and the permission
+that make a wrongly linked parent fail, which `teacherClassIds` (the OD-2 helper) alone would not. `PUT .../attendance-settings`
+is unchanged (`resource.attendance.write`): a teacher cannot change it. The OpenAPI file keeps `resource.attendance.read` as the
+documented permission and says the teacher rule in its description, as for the calendar reads. No migration, table, policy or
+definer function: the read is the same `SELECT ... FROM attendance_settings WHERE tenant_id = $1` under the tenant policy.
+
+Not opened, and why:
+
+- **A covering teacher with no class of their own.** `assertCanTakeRegister` lets someone with an active cover write that day's
+  register, but a cover gives no read of the class's names (open decision 3 below), so the teacher page offers them no register
+  to take. Settled with decision 3.
+- **The counted figures and the cover list** (`GET /attendance-counted`, `GET /attendance-coverage`): still `resource.attendance.read`.
+- **A parent's or a learner's read of the settings** (`fetchMyAttendanceSettings`): still the defaults for them. Not part of this change.
+
+The web: `apiFetchAttendanceSettings` now asks for the settings of a holder of `resource.attendance.read`, and of a holder of
+`resource.teaching.read` who teaches a class. Whether they teach is `apiTeachesAClass` (`teachingLookups.ts`): one
+`GET /me/teaching/colleagues?limit=1`, which lists the staff of the person's classes (themselves included), is empty when they teach
+none and is never refused for a holder of the permission; it is kept eight seconds. So a teacher who teaches nothing makes no
+refused (audited) read on the register page, and a teacher at a school with an afternoon register is offered it.
+
+Tests: `test/teacher.attendanceSettings.test.ts` (the matrix above, through the real login, negative first; the write; the audit
+row of a refused read; another school by path and header), and `packages/shared/src/api/attendanceApi.test.ts` (the offer, the
+refusal-free path, the defaults).
+
 ## Open decisions for the owner (not decided here)
 
 1. Should a teacher publish (and close) their own marks? Today `publish` and `close` need `resource.academics.write`; the

@@ -26,7 +26,7 @@ import { teacherClassIds } from "../../modules/academics/structure.js";
 import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/idempotency.js";
 import { hasPermission, requirePermission } from "../../modules/rbac/authorize.js";
 import { validationError } from "../errors.js";
-import { assertUuid, classReadScope, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
+import { assertUuid, authoriseAttendanceSettingsRead, classReadScope, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
 const DateString = calendarDateString;
@@ -82,7 +82,8 @@ export async function registerAttendanceRoutes(app: FastifyInstance, pool: AppPo
   app.get("/v1/tenants/:tenantId/attendance-settings", async (request) => {
     const params = request.params as { tenantId: string };
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.attendance.read", { ip, deferAudit: true });
+      // A plain teacher who teaches a class reads them too (they take that class's register); the write below stays admin-only.
+      await authoriseAttendanceSettingsRead(tx, auth, ip);
       return { settings: await getAttendanceSettings(tx, { tenantId: params.tenantId }) };
     });
   });
