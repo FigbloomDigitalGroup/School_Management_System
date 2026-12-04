@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs one operator command in the production "ops" task (as the database owner) and prints its output.
+# Runs one operator command in the "ops" task (as the database owner) and prints its output. Production by default;
+# STAGE=staging runs it in the staging account.
 #
 #   sh infra/scripts/ops.sh session-hmac status
 #   sh infra/scripts/ops.sh release
@@ -15,11 +16,16 @@ set -eu
 export MSYS_NO_PATHCONV=1 # Git Bash on Windows: do not rewrite /figbloom/... into a Windows path
 
 [ $# -gt 0 ] || { echo "usage: sh infra/scripts/ops.sh <command> [args]" >&2; exit 64; }
-PROFILE="${AWS_PROFILE:-figbloom-prod}"
+STAGE="${STAGE:-prod}"
+case "$STAGE" in
+  prod) PROFILE="${AWS_PROFILE:-figbloom-prod}" ;;
+  staging) PROFILE="${AWS_PROFILE:-figbloom-staging}" ;;
+  *) echo "STAGE must be prod or staging (got '$STAGE')." >&2; exit 64 ;;
+esac
 REGION=eu-west-1
 aws_() { aws --profile "$PROFILE" --region "$REGION" "$@"; }
 output() {
-  aws_ cloudformation describe-stacks --stack-name SchoolsApi-prod \
+  aws_ cloudformation describe-stacks --stack-name "SchoolsApi-$STAGE" \
     --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
 }
 
