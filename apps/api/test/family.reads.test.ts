@@ -669,6 +669,18 @@ describe("family reads (A1)", () => {
       expect((await comms("POST", "/chat/conversations", p1, { peer_user_id: ctx.ids.adminA })).statusCode).toBe(201); // unchanged
     });
 
+    it("the teacher's chat list names the parent who wrote to them (a plain teacher cannot read /staff), and no one else's teacher sees them; the picker never lists parents", async () => {
+      const peers = async (token: string) =>
+        ((await comms("GET", "/chat/conversations", token)).json().conversations as Array<{ peer_full_name: string; peer_role: string | null }>).map((c) => `${c.peer_full_name}:${c.peer_role}`);
+      expect(await peers(teacher)).toContain("Parent One:parent");
+      expect(await peers(p1)).toContain("Teacher A:teacher");
+      expect(await peers(otherTeacher)).not.toContain("Parent One:parent");
+      expect((await comms("GET", "/staff", teacher)).statusCode).toBe(403);
+      const picker = await comms("GET", "/chat/contacts", teacher);
+      expect(picker.statusCode, picker.body).toBe(200);
+      expect(JSON.stringify(picker.json())).not.toContain(p1User);
+    });
+
     it("a revoked link closes the class inbox and the teacher chat at once (an open conversation cannot be written to)", async () => {
       const l = await learner(A(), "Chat Child");
       await owner(`INSERT INTO class_memberships (tenant_id, learner_id, class_id, academic_year_id) VALUES ($1, $2, $3, $4)`, [A(), l, class1A, year]);
