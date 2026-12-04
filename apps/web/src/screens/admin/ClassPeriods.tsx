@@ -4,6 +4,9 @@ import {
   addClassPeriod,
   archiveClassPeriod,
   fetchClassPeriods,
+  fetchPublishedTimetable,
+  publishClassTimetable,
+  timetableIsPublished,
   updateClassPeriod,
   type ClassPeriod,
   type Weekday,
@@ -26,6 +29,7 @@ function formatTimeInput(raw: string): string {
 /**
  * A class's timetable on the new system: lists active periods Monday–Friday, with add, inline edit (`PATCH`), and
  * archive (`POST .../archive`) controls. Each period is linked to a subject and (when assigned) its teaching assignment.
+ * Learners and parents see only a PUBLISHED snapshot of the periods, so the window also says what they see and publishes.
  */
 export function ClassPeriods({ classId, className, subjects, onClose }: {
   classId: string; className: string; subjects: { id: string; name: string }[]; onClose: () => void;
@@ -33,6 +37,10 @@ export function ClassPeriods({ classId, className, subjects, onClose }: {
   const toast = useToast();
   const [reloadKey, setReloadKey] = useState(0);
   const { data: periods, error } = useAsync(() => fetchClassPeriods(classId), [classId, reloadKey]);
+  const [publishKey, setPublishKey] = useState(0);
+  // Live: a remembered copy of what families see would say "published" for a timetable that was changed since.
+  const { data: published, error: publishedError, loading: publishedLoading } = useAsync(() => fetchPublishedTimetable(classId), [classId, publishKey], { cache: false });
+  const [publishing, setPublishing] = useState(false);
   const [day, setDay] = useState<Weekday>("Mon");
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
@@ -102,6 +110,19 @@ export function ClassPeriods({ classId, className, subjects, onClose }: {
     }
   }
 
+  async function publish() {
+    setPublishing(true);
+    try {
+      await publishClassTimetable(classId);
+      toast(`Timetable published for ${className}. Its learners and parents now see it.`);
+      setPublishKey((k) => k + 1);
+    } catch (err) {
+      toast(err instanceof Error ? `Could not publish the timetable: ${err.message}` : "Could not publish the timetable.", "error");
+    } finally {
+      setPublishing(false);
+    }
+  }
+
   async function add(e?: FormEvent) {
     e?.preventDefault();
     if (!subjectId) { toast("Choose a subject for the period.", "error"); return; }
@@ -122,17 +143,44 @@ export function ClassPeriods({ classId, className, subjects, onClose }: {
 
   const byDay = (d: Weekday): ClassPeriod[] => (periods ?? []).filter((p) => p.day === d);
 
+  // What the class's learners and parents see against what is listed here (null while either is loading).
+  const upToDate = periods && !publishedLoading && !publishedError ? timetableIsPublished(periods, published) : null;
+  const publishedOn = published ? new Date(published.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+
   return (
     <Modal
       open
       onClose={onClose}
       eyebrow="Timetable"
       title={`Timetable · ${className}`}
-      blurb="A period is a subject at a time on a day. You can add, edit, or archive periods here."
+      blurb="A period is a subject at a time on a day. You can add, edit, or archive periods here. Learners and parents see the timetable once you publish it."
       width={720}
       actions={<Button onClick={onClose}>Close</Button>}
     >
       <div className="grid gap-4">
+        {publishedError ? (
+          <p className="text-[12.5px] text-warn-ink">Could not check what learners and parents see: {publishedError.message}</p>
+        ) : upToDate === null ? null : upToDate && (periods?.length ?? 0) === 0 ? null : (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-page px-3.5 py-2.5">
+            <div className="min-w-0 text-[12.5px]">
+              <p className="font-semibold">
+                {upToDate ? "Published" : published ? "Changes not published yet" : "Not published yet"}
+              </p>
+              <p className="mt-0.5 text-ink-muted">
+                {upToDate
+                  ? `Learners and parents see these periods (published ${publishedOn}).`
+                  : published
+                    ? `Learners and parents still see the timetable published on ${publishedOn}. Publish to show them these periods.`
+                    : "Learners and parents cannot see this timetable until you publish it."}
+              </p>
+            </div>
+            {!upToDate && (
+              <Button variant="accent" disabled={publishing} onClick={() => void publish()}>
+                {publishing ? "Publishing…" : published ? "Publish changes" : "Publish timetable"}
+              </Button>
+            )}
+          </div>
+        )}
         {error ? (
           <p className="text-[12.5px] text-warn-ink">Could not load the timetable: {error.message}</p>
         ) : !periods ? (

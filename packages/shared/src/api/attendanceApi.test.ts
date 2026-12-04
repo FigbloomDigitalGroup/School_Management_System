@@ -49,8 +49,11 @@ const refused = (code: string, status: number, message = "no") => ({ status, bod
 let api: FakeApi;
 const P = `/v1/tenants/${T}`;
 
+// A person who may read the school's staff, learners, attendance settings and academics (a school admin) unless a test says otherwise.
+const ALL_PERMS: FakeRoute = list("items", ["resource.staff.read", "resource.learner.read", "resource.attendance.read", "resource.academics.read"]);
+
 function boot(routes: Record<string, FakeRoute>) {
-  api = createFakeApi(routes);
+  api = createFakeApi({ "GET /v1/rbac/permissions": ALL_PERMS, ...routes });
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
   resetApiClient();
@@ -80,6 +83,12 @@ describe("attendance settings on API", () => {
 
     boot({ [`GET ${P}/attendance-settings`]: refused("forbidden", 403) });
     expect(await fetchAttendanceSettings(T)).toEqual(DEFAULT_ATTENDANCE_SETTINGS);
+  });
+
+  it("is not asked for by someone without the attendance permission (a plain teacher): the defaults, and no refused read", async () => {
+    const server = boot({ "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]) });
+    expect(await fetchAttendanceSettings(T)).toEqual(DEFAULT_ATTENDANCE_SETTINGS);
+    expect(server.callsTo(`GET ${P}/attendance-settings`)).toHaveLength(0);
   });
 });
 
@@ -246,7 +255,22 @@ describe("teacher attendance console helpers on API", () => {
       expect(names(await fetchTeacherClasses(U1))).toEqual(["Form 1 East", "Form 3 North"]);
       expect(names(await fetchTeacherClasses(U2))).toEqual(["Form 2 West"]);
       expect(api.callsTo(`GET ${P}/classes`)[0]?.query.get("academicYearId")).toBe(YEAR);
-      expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(0);
+      expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(1); // read once and shared by every check on the page
+    });
+
+    it("a teacher who may not read the staff list is not asked for it (no refused read): their own staff id comes from /staff/me", async () => {
+      const server = boot({
+        "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]),
+        [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+        [`GET ${P}/classes`]: list("classes", [clsRow(C1, "Form 1 East", S1)]),
+        [`GET ${P}/staff/me`]: { body: { staff: staffRow(S1, U1, "David Kamau") } },
+        [`GET ${P}/teaching-assignments`]: assignments,
+      });
+
+      const mine = await fetchTeacherClasses(U1);
+      expect(names(mine)).toEqual(["Form 1 East"]);
+      expect(mine[0]?.class_teacher_id).toBe(U1);
+      expect(server.callsTo(`GET ${P}/staff`)).toHaveLength(0);
     });
 
     it("gives a teacher with no class and no assignment no classes, not the whole school", async () => {
@@ -307,7 +331,7 @@ describe("teacher attendance console helpers on API", () => {
       });
 
       expect(await fetchTeacherClasses(U1)).toEqual([]);
-      expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(0);
+      expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(1); // read once and shared by every check on the page
     });
 
     it("passes on failures other than a refusal", async () => {

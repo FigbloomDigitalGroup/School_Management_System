@@ -5,7 +5,7 @@ import { Cell, DataTable, Mono } from "../../components/ui/DataTable";
 import { EmptyState } from "../../components/ui/DataTable";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useAsync } from "../../lib/useAsync";
-import { currentPeriodIndex, fetchClassTimetable, fetchStudentSchedule, studentCapabilities, todayWeekday } from "@figbloom/shared";
+import { currentPeriodIndex, fetchClassTimetable, fetchStudentSchedule, onApi, studentCapabilities, todayWeekday } from "@figbloom/shared";
 
 /**
  * The weekly timetable is real per-class data (timetable_slots), fetched
@@ -120,7 +120,12 @@ export function StudentTimetable() {
           ]}
           rows={rows}
           rowKey={(r) => String(r.i)}
-          empty={{ title: "No timetable set", body: "This class does not have a timetable configured yet." }}
+          empty={{
+            title: "No timetable set",
+            body: onApi()
+              ? "This class's timetable has not been published yet. Ask the school office."
+              : "This class does not have a timetable configured yet.",
+          }}
         />
       </div>
     </>

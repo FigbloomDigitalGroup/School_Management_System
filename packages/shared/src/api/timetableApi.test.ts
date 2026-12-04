@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
 import { isNotOnApiError } from "../capabilities";
-import { addClassPeriod, archiveClassPeriod, fetchClassPeriods, saveClassTimetable, updateClassPeriod } from "../timetable";
+import {
+  addClassPeriod, archiveClassPeriod, fetchClassPeriods, fetchPublishedTimetable, publishClassTimetable, saveClassTimetable, timetableIsPublished, updateClassPeriod,
+} from "../timetable";
 import { fetchTeacherClassTimetable } from "../teacherData";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
@@ -50,8 +52,11 @@ const SLOTS = [
 const ASSIGNMENTS = [assignment("a-me", ST_ME, MATH), assignment("a-other", ST_OTHER, ENG)];
 
 let api: FakeApi;
+// A person who may read the school's staff, learners, attendance settings and academics (a school admin) unless a test says otherwise.
+const ALL_PERMS: FakeRoute = list("items", ["resource.staff.read", "resource.learner.read", "resource.attendance.read", "resource.academics.read"]);
+
 function boot(routes: Record<string, FakeRoute>) {
-  api = createFakeApi(routes);
+  api = createFakeApi({ "GET /v1/rbac/permissions": ALL_PERMS, ...routes });
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
   resetApiClient();
@@ -255,6 +260,84 @@ describe("a class's periods for the administrator", () => {
   });
 });
 
+const PUB_NEW = "60000002-1111-4111-8111-111111111111";
+const PUB_OLD = "60000001-1111-4111-8111-111111111111";
+const PUB_DRAFT = "60000003-1111-4111-8111-111111111111";
+const publication = (id: string, version: number, status: "draft" | "published", publishedAt: string | null, slots: unknown[]) => ({
+  id, tenantId: T, academic_year_id: "y1", term_id: null, class_id: C1, version, status, slots_snapshot: slots,
+  created_by: "u1", published_by: status === "published" ? "u1" : null, created_at: "2026-05-01T08:00:00Z", published_at: publishedAt,
+});
+
+describe("what a class's learners and parents see (the published timetable)", () => {
+  it("reads the class's newest PUBLISHED timetable, skipping a draft, with Monday to Friday periods only", async () => {
+    boot({
+      [`GET ${P}/timetable-publications`]: list("publications", [
+        publication(PUB_DRAFT, 3, "draft", null, [slot("d1", ENG, 1, "09:00:00", "09:40:00")]),
+        publication(PUB_NEW, 2, "published", "2026-05-03T08:00:00Z", [
+          slot("n1", MATH, 1, "08:00:00", "08:40:00", { room: "Lab 1" }), slot("n2", ENG, 6, "08:00:00", "08:40:00"),
+        ]),
+        publication(PUB_OLD, 1, "published", "2026-05-02T08:00:00Z", [slot("o1", ENG, 2, "10:00:00", "10:40:00")]),
+      ]),
+    });
+    const t = await fetchPublishedTimetable(C1);
+
+    expect(t).toEqual({
+      id: PUB_NEW, version: 2, publishedAt: "2026-05-03T08:00:00Z",
+      periods: [{ day: "Mon", startsAt: "08:00", endsAt: "08:40", subjectId: MATH, room: "Lab 1" }],
+    });
+    expect(api.callsTo(`GET ${P}/timetable-publications`)[0]?.query.get("classId")).toBe(C1);
+  });
+
+  it("is null when nothing was published (only a draft, or nothing)", async () => {
+    boot({ [`GET ${P}/timetable-publications`]: list("publications", [publication(PUB_DRAFT, 1, "draft", null, [])]) });
+    expect(await fetchPublishedTimetable(C1)).toBeNull();
+    boot({ [`GET ${P}/timetable-publications`]: list("publications", []) });
+    expect(await fetchPublishedTimetable(C1)).toBeNull();
+  });
+
+  it("publishes in two calls, a draft snapshot of the class and then its publication, and returns what was published", async () => {
+    boot({
+      [`POST ${P}/timetable-publications`]: { status: 201, body: { publication: publication(PUB_NEW, 1, "draft", null, [slot("n1", MATH, 1, "08:00:00", "08:40:00")]) } },
+      [`POST ${P}/timetable-publications/${PUB_NEW}/publish`]: {
+        status: 200, body: { publication: publication(PUB_NEW, 1, "published", "2026-05-03T08:00:00Z", [slot("n1", MATH, 1, "08:00:00", "08:40:00")]) },
+      },
+    });
+    const out = await publishClassTimetable(C1);
+
+    expect(api.callsTo(`POST ${P}/timetable-publications`)[0]?.body).toEqual({ class_id: C1 });
+    expect(api.callsTo(`POST ${P}/timetable-publications/${PUB_NEW}/publish`)).toHaveLength(1);
+    expect(out.version).toBe(1);
+    expect(out.periods).toEqual([{ day: "Mon", startsAt: "08:00", endsAt: "08:40", subjectId: MATH, room: null }]);
+  });
+
+  it("passes on a refusal, and does not publish when the snapshot could not be made", async () => {
+    boot({ [`POST ${P}/timetable-publications`]: refused("forbidden", 403) });
+    const err = await publishClassTimetable(C1).catch((e) => e);
+    expect(isApiError(err) && err.status === 403).toBe(true);
+    expect(api.calls.filter((c) => c.path.endsWith("/publish"))).toHaveLength(0);
+  });
+
+  it("says whether the families' timetable is the office's: same day, times, subject and room, in any order", () => {
+    const live = [
+      { id: "a", day: "Mon" as const, startsAt: "09:00", endsAt: "09:40", subjectId: ENG, subjectName: "English", teacherName: null, room: null },
+      { id: "b", day: "Mon" as const, startsAt: "08:00", endsAt: "08:40", subjectId: MATH, subjectName: "Mathematics", teacherName: "David Kamau", room: "Lab 1" },
+    ];
+    const published = {
+      id: PUB_NEW, version: 1, publishedAt: "2026-05-03T08:00:00Z",
+      periods: [
+        { day: "Mon" as const, startsAt: "08:00", endsAt: "08:40", subjectId: MATH, room: "Lab 1" },
+        { day: "Mon" as const, startsAt: "09:00", endsAt: "09:40", subjectId: ENG, room: null },
+      ],
+    };
+    expect(timetableIsPublished(live, published)).toBe(true);
+    expect(timetableIsPublished(live.slice(1), published)).toBe(false); // a period archived since
+    expect(timetableIsPublished([...live, { ...live[0]!, id: "c", day: "Tue" }], published)).toBe(false); // a period added since
+    expect(timetableIsPublished([{ ...live[1]!, room: "Lab 2" }, live[0]!], published)).toBe(false); // a room changed since
+    expect(timetableIsPublished(live, null)).toBe(false); // never published
+    expect(timetableIsPublished([], null)).toBe(true); // nothing to publish
+  });
+});
+
 describe("what the API cannot do", () => {
   it("refuses to save a whole week (the API manages one period at a time)", async () => {
     boot({});
@@ -269,5 +352,7 @@ describe("what the API cannot do", () => {
     await expect(addClassPeriod({ classId: C1, day: "Mon", startsAt: "08:00", endsAt: "08:40", subjectId: MATH, room: null })).rejects.toThrow(/new system only/);
     await expect(updateClassPeriod("s1", { classId: C1, day: "Mon", startsAt: "08:00", endsAt: "08:40", subjectId: MATH, room: null })).rejects.toThrow(/new system only/);
     await expect(archiveClassPeriod("s1")).rejects.toThrow(/new system only/);
+    await expect(fetchPublishedTimetable(C1)).rejects.toThrow(/new system only/);
+    await expect(publishClassTimetable(C1)).rejects.toThrow(/new system only/);
   });
 });

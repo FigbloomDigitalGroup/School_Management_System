@@ -569,6 +569,8 @@ export interface ParentCapabilities {
   paymentProofSubmit: boolean;
   /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
   paymentProofFiles: boolean;
+  /** Online M-Pesa: a prompt sent to the family's phone. Off on the API build until Daraja is connected (FIG-1874): the "Pay with M-Pesa" button then reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details. */
+  mpesaPrompt: boolean;
   /** The school's own paybill, till and bank details under "How to pay" (W2.20: read from the school record, GET /v1/tenants/{tenantId}, which every member of the school may read). */
   schoolPaymentDetails: boolean;
   /** Reset a child's learner login password from the parent's account page (learners have no sign-in accounts on the API yet: A4). */
@@ -578,14 +580,14 @@ export interface ParentCapabilities {
 const PARENT_ON_SUPABASE: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: true, signatures: true, calls: true, childProfile: true,
   progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: false, activityEvents: true,
-  medicationRequests: true, sickBayNotices: true, medicationConsent: false, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, schoolPaymentDetails: true,
+  medicationRequests: true, sickBayNotices: true, medicationConsent: false, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true,
   childLogins: true,
 };
 
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
   progressOverTime: true, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, activityEvents: false,
-  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, schoolPaymentDetails: true,
+  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true,
   childLogins: false,
 };
 
@@ -947,11 +949,12 @@ export function examPapersCapabilities(): ExamPapersCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and create online exam papers on `teacher/exams` (`GET/POST /online-exam-papers`
- * require `resource.academics.read` / `resource.academics.write`, held by school admins and holders of the Academics area).
+ * Whether the signed-in person may read and create online exam papers on `teacher/exams`. On the API build a school administrator and
+ * a holder of the Academics area may for any class; a teacher may for the class and subject they are assigned to teach (the API
+ * checks the assignment on every write, `apps/api/docs/TEACHER-READS.md` part 4; the page offers only their own classes and subjects).
  */
 export function canManageExamPapers(adminAreas: readonly string[], role?: string): boolean {
-  return !onApi() || role === "school_admin" || adminAreas.includes("academics");
+  return !onApi() || role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
 }
 
 /** Learning materials (admin/materials and teacher/materials). */
@@ -990,12 +993,13 @@ export function materialsCapabilities(): MaterialsCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and manage learning materials on `teacher/materials` (`GET /learning-materials` needs
- * `resource.academics.read`; create, edit, publish, unpublish and archive need `resource.academics.write`; both are held by
- * school admins and holders of the Academics area).
+ * Whether the signed-in person may read and manage learning materials on `teacher/materials`. On the API build a school
+ * administrator and a holder of the Academics area may for any class; a teacher may for the class and subject they are assigned to
+ * teach (create, edit, publish, unpublish and archive; the API checks the assignment on every write, and a material shared with
+ * every class stays office-only, `apps/api/docs/TEACHER-READS.md` part 4).
  */
 export function canManageMaterials(adminAreas: readonly string[], role?: string): boolean {
-  return !onApi() || role === "school_admin" || adminAreas.includes("academics");
+  return !onApi() || role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
 }
 
 /** Gate & reception visitor log (admin/visitors, teacher/visitors and staff/visitors). */
@@ -1054,23 +1058,13 @@ export function homeworkCapabilities(): HomeworkCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and set homework on `teacher/homework`. On Supabase every teacher may. On the
- * API `GET/POST /homework-items` require `resource.academics.read/write` (school administrators and holders of the
- * Academics area).
+ * Whether the signed-in person may read and set homework on `teacher/homework`. On Supabase every teacher may. On the API
+ * build a school administrator and a holder of the Academics area may for any class, and a teacher for the class and subject
+ * they are assigned to teach (the API checks the assignment on every write, `apps/api/docs/TEACHER-READS.md` part 4; a teacher
+ * without the Academics area reads their classes' homework from `GET /me/teaching/homework-items`).
  */
 export function canManageHomework(adminAreas: readonly string[], role?: string): boolean {
-  return !onApi() || role === "school_admin" || adminAreas.includes("academics");
-}
-
-/**
- * Whether the signed-in person may READ, but not set or post, the homework, learning materials and online exam papers of the classes
- * they teach (`teacher/homework`, `teacher/materials`, `teacher/exams`). On the API build a teacher with no Academics area reads them
- * from `GET /me/teaching/homework-items`, `/learning-materials` and `/online-exam-papers` (`apps/api/docs/TEACHER-READS.md`, part 2);
- * setting or posting any of them still needs `resource.academics.write`, so the pages hide those controls. Whether a teacher may do so
- * for the class and subject they are assigned is the owner's decision. Always false on Supabase, where every teacher manages them.
- */
-export function canReadTeachingContent(adminAreas: readonly string[], role?: string): boolean {
-  return onApi() && role === "teacher" && !adminAreas.includes("academics");
+  return !onApi() || role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
 }
 
 /** The audit log screen (admin/audit). */
@@ -1209,6 +1203,8 @@ export interface StudentCapabilities {
   paymentProofSubmit: boolean;
   /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
   paymentProofFiles: boolean;
+  /** Online M-Pesa: a prompt sent to the family's phone. Off on the API build until Daraja is connected (FIG-1874): the "Pay with M-Pesa" button then reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details. */
+  mpesaPrompt: boolean;
   /** "Your score", released results and a review of a marked paper under Exams & tests (the API marks a learner's attempt but tells them no score). */
   examScores: boolean;
   /** The study helper's checks of the learner's opt-in at an opt-in school and of an exam being open (the API's /ai/query does neither: student-6). */
@@ -1218,13 +1214,13 @@ export interface StudentCapabilities {
 const STUDENT_ON_SUPABASE: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: true, higherEdPages: true,
   progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: false,
-  signatures: true, paymentProofSubmit: true, paymentProofFiles: true, examScores: true, studyHelperChecks: true,
+  signatures: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, examScores: true, studyHelperChecks: true,
 };
 
 const STUDENT_ON_API: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
   progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true,
-  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, examScores: false, studyHelperChecks: false,
+  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, examScores: false, studyHelperChecks: false,
 };
 
 export function studentCapabilities(): StudentCapabilities {

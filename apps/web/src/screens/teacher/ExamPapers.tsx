@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ExamPaperChangeRefused, PAPER_KIND_LABEL, PAPER_MODE_LABEL, QUESTION_KIND_LABEL, addOption, aiCapabilities, applyPaperImport, blankQuestion, canAddOption, canManageExamPapers, canReadTeachingContent, canRemoveOption, changeQuestionKind,
+  ExamPaperChangeRefused, PAPER_KIND_LABEL, PAPER_MODE_LABEL, QUESTION_KIND_LABEL, addOption, aiCapabilities, applyPaperImport, blankQuestion, canAddOption, canManageExamPapers, canRemoveOption, changeQuestionKind,
   createExamPaper, createOnlineExamPaper, deleteExamPaper, examPapersCapabilities,
   fetchClassSizes, fetchCurrentTermExams, fetchExamPapers, fetchHomeworkSubjectsForClass, fetchMyTeachingPairs, fetchPaperContent, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses,
   fromLocalInput, moveQuestion, onApi, paperStatus, paperWindow, publishProblem, questionsToCheck, removeOption,
@@ -48,9 +48,6 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
   const { profile, tenant, adminAreas } = useTenantSession();
   const caps = examPapersCapabilities();
   const mayManage = admin || canManageExamPapers(adminAreas, profile.role);
-  // A teacher with no Academics area reads the papers of their classes but cannot create them on the new system (the office does).
-  const readOnly = !mayManage && canReadTeachingContent(adminAreas, profile.role);
-  const mayOpen = mayManage || readOnly;
   const canAiDraft = aiCapabilities().aiDrafting;
   const [reloadKey, setReloadKey] = useState(0);
   // importing: open the editor straight onto "Import a paper with Bloom"
@@ -69,15 +66,14 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
         subjectsFor: (classId: string) => fetchHomeworkSubjectsForClass(profile.id, classId),
       }, [admin, tenant.id, profile.id]);
 
-  const { data: classes } = useAsync(() => (mayOpen ? scope.classes() : Promise.resolve([])), [scope, mayOpen]);
+  const { data: classes } = useAsync(() => (mayManage ? scope.classes() : Promise.resolve([])), [scope, mayManage]);
   const { data, loading, error } = useAsync(async () => {
-    if (!mayOpen) return { papers: [] as ExamPaperRow[], sizes: {} as Record<string, number> };
-    // Someone who may only read sees every paper the API lists for their classes, not just their own subjects.
-    const [all, pairs] = await Promise.all([fetchExamPapers(tenant.id), admin || readOnly ? Promise.resolve(null) : fetchMyTeachingPairs(profile.id)]);
+    if (!mayManage) return { papers: [] as ExamPaperRow[], sizes: {} as Record<string, number> };
+    const [all, pairs] = await Promise.all([fetchExamPapers(tenant.id), admin ? Promise.resolve(null) : fetchMyTeachingPairs(profile.id)]);
     const papers = pairs ? all.filter((p) => pairs.has(`${p.classId}:${p.subjectId}`)) : all;
     const sizes = caps.scripts ? await fetchClassSizes([...new Set(papers.map((p) => p.classId))]) : {};
     return { papers, sizes };
-  }, [tenant.id, profile.id, admin, mayOpen, readOnly, caps.scripts, reloadKey]);
+  }, [tenant.id, profile.id, admin, mayManage, caps.scripts, reloadKey]);
 
   const papers = data?.papers ?? [];
   const sizes = data?.sizes ?? {};
@@ -127,9 +123,7 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
           ? (caps.oneStepCreate
               ? "Online exam papers posted in the school for a class and subject. Learners see a paper only after you publish it."
               : "Every exam paper and test posted in the school. Learners read a paper, or sit it online and get it marked here.")
-          : readOnly
-            ? "The online exam papers posted for the classes you teach. Learners see a paper only once the school office publishes it."
-            : (caps.oneStepCreate
+          : (caps.oneStepCreate
               ? "Online exam papers for a class and subject you teach. Learners see a paper only after you publish it."
               : "Post an exam paper or a test for a class and subject you teach. Learners read it, or sit it online and you mark it here.")}
         actions={mayManage
@@ -143,11 +137,11 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
       />
 
       <div className="px-7 py-6">
-        {!mayOpen ? (
+        {!mayManage ? (
           <div className="rounded-lg border border-line bg-white">
             <EmptyState
               title="Teachers can't post exam papers here yet."
-              body="On the new system only the school office, or a teacher given the Academics area, can view or post online exam papers. Ask the school office for the Academics area."
+              body="On the new system only the school office and the teachers of a class and subject can view or post online exam papers. Ask the school office."
             />
           </div>
         ) : error ? (
@@ -164,21 +158,13 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
           <div className="rounded-lg border border-line bg-white">
             <EmptyState
               title="No papers yet"
-              body={readOnly
-                ? "No online papers have been posted for your classes yet. Creating papers is done by the school office on the new system for now."
-                : caps.oneStepCreate
-                  ? "Create an online exam paper for a class and subject. It stays a draft, seen only by staff, until you publish it."
-                  : "Post an exam paper or a test. It stays a draft, seen only by staff, until you publish it."}
-              action={readOnly ? undefined : <Button variant="accent" onClick={() => setEditing({})}>New paper</Button>}
+              body={caps.oneStepCreate
+                ? "Create an online exam paper for a class and subject. It stays a draft, seen only by staff, until you publish it."
+                : "Post an exam paper or a test. It stays a draft, seen only by staff, until you publish it."}
+              action={<Button variant="accent" onClick={() => setEditing({})}>New paper</Button>}
             />
           </div>
         ) : (
-          <>
-          {readOnly && (
-            <p className="mb-3 text-[12.5px] text-ink-muted">
-              You can read the papers for your classes here. Creating, publishing or archiving them needs the school office, or a teacher given the Academics area, on the new system for now.
-            </p>
-          )}
           <DataTable
             title="Papers"
             columns={[
@@ -205,7 +191,7 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
                     <Mono>{p.mode === "online" ? `${Math.min(p.attemptCount, sizes[p.classId] ?? p.attemptCount)} of ${sizes[p.classId] ?? "?"}` : "—"}</Mono>
                   ) }]
                 : []),
-              ...((mayManage && (caps.scripts || caps.editPaper || caps.draftWorkflow || caps.deletePaper))
+              ...((caps.scripts || caps.editPaper || caps.draftWorkflow || caps.deletePaper)
                 ? [{ key: "actions", header: "", align: "right" as const, width: "2fr", render: (p: ExamPaperRow) => (
                     <div className="flex flex-wrap justify-end gap-2">
                       {caps.scripts && p.mode === "online" && p.publishedAt && <Button onClick={() => setScripts(p)}>Scripts</Button>}
@@ -221,7 +207,6 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
             minWidth={caps.scripts || caps.draftWorkflow ? "980px" : "680px"}
             empty={{ title: "No papers yet", body: "Post the first one." }}
           />
-          </>
         )}
       </div>
 

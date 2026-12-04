@@ -44,8 +44,11 @@ const learner = (id: string) => ({
 const subject = (id: string, name: string) => ({ id, tenantId: T, code: name.slice(0, 3).toUpperCase(), name, active: true, archived_at: null, ...stamp });
 
 let api: FakeApi;
+// A person who may read the school's staff, learners, attendance settings and academics (a school admin) unless a test says otherwise.
+const ALL_PERMS: FakeRoute = list("items", ["resource.staff.read", "resource.learner.read", "resource.attendance.read", "resource.academics.read"]);
+
 function boot(routes: Record<string, FakeRoute>) {
-  api = createFakeApi(routes);
+  api = createFakeApi({ "GET /v1/rbac/permissions": ALL_PERMS, ...routes });
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
   resetApiClient();
@@ -68,6 +71,9 @@ const ASSIGNMENTS = [
 ];
 const MEMBERSHIPS = [membership("m1", L1, C1), membership("m2", L2, C1), membership("m3", L3, C2)];
 const SUBJECTS = list("subjects", [subject(MATH, "Mathematics"), subject(ENG, "English")]);
+/** What `GET /me/teaching/learners` answers a plain teacher: one row per active learner of an active membership of a class they teach. */
+const teachingRows = (rows: Array<[string, string]>) => list("learners", rows.map(([learnerId, classId]) => ({ learner_id: learnerId, full_name: `L ${learnerId.slice(0, 3)}`, admission_no: learnerId.slice(0, 6), class_id: classId })));
+const perms = (...codes: string[]): FakeReply => list("items", codes);
 
 describe("which class is mine to lead (class_teacher_id carries the teacher's sign-in id)", () => {
   it("maps the class a teacher leads to their own id, and leaves other classes' teachers as staff ids (staff list readable)", async () => {
@@ -121,6 +127,7 @@ describe("My classes on the API", () => {
     [`GET ${P}/teaching-assignments`]: list("assignments", ASSIGNMENTS),
     [`GET ${P}/class-memberships`]: list("memberships", MEMBERSHIPS),
     [`GET ${P}/learners`]: refused("forbidden", 403),
+    [`GET ${P}/me/teaching/learners`]: teachingRows([[L1, C1], [L2, C1], [L3, C2]]),
     [`GET ${P}/subjects`]: SUBJECTS,
     ["GET /v1/rbac/permissions"]: { body: { role: "teacher", tenantId: T, mayAdminister: false, isOrgAdminForTenant: false, isSuperAdmin: false, delegatedPermissions: [], actingVia: "membership", items: [], page: page() } },
     ...over,
@@ -138,15 +145,27 @@ describe("My classes on the API", () => {
 
   it("counts only active learners when the person may read learners (an archived learner keeps their membership)", async () => {
     // The API is asked for active learners only (L2 left, so is not in the answer).
-    boot(plain({ [`GET ${P}/learners`]: list("learners", [learner(L1), learner(L3)]) }));
+    boot(plain({ ["GET /v1/rbac/permissions"]: perms("resource.learner.read"), [`GET ${P}/learners`]: list("learners", [learner(L1), learner(L3)]) }));
     const rows = await fetchMyClasses(U1);
 
     expect(rows.map((r) => r.learnerCount)).toEqual([1, 1]);
   });
 
+  it("a plain teacher's roll size comes from /me/teaching/learners, with no refused read of /learners or the memberships", async () => {
+    const server = boot(plain());
+    const rows = await fetchMyClasses(U1);
+
+    expect(rows.map((r) => r.learnerCount)).toEqual([2, 1]);
+    expect(server.callsTo(`GET ${P}/learners`)).toHaveLength(0);
+    expect(server.callsTo(`GET ${P}/class-memberships`)).toHaveLength(0);
+    expect(server.callsTo(`GET ${P}/staff`)).toHaveLength(0);
+  });
+
   it("counts only the learners of the person's own classes", async () => {
     const OTHER_CLASS = "c9c9c9c9-c9c9-4c9c-8c9c-c9c9c9c9c9c9";
     boot(plain({
+      ["GET /v1/rbac/permissions"]: perms("resource.learner.read"),
+      [`GET ${P}/learners`]: list("learners", [learner(L1), learner(L2), learner(L3), learner("10000009-1111-4111-8111-111111111111")]),
       [`GET ${P}/class-memberships`]: list("memberships", [...MEMBERSHIPS, membership("m9", "10000009-1111-4111-8111-111111111111", OTHER_CLASS)]),
     }));
     const rows = await fetchMyClasses(U1);

@@ -72,7 +72,7 @@ export function StudentFees() {
         eyebrow={data ? `${data.className || "No class"} · ADM ${data.admissionNo}` : "Fees"}
         title="Fees"
         blurb={data?.termLabel ? `${data.termLabel} fee balance, structure and receipts.` : undefined}
-        actions={data && data.balance > 0 ? <Button variant="accent" onClick={openPay}>Pay with M-Pesa</Button> : undefined}
+        actions={data && data.balance > 0 ? <Button variant={can.mpesaPrompt ? "accent" : "secondary"} onClick={openPay}>{can.mpesaPrompt ? "Pay with M-Pesa" : "How to pay"}</Button> : undefined}
       />
 
       <div className="px-7 py-6">

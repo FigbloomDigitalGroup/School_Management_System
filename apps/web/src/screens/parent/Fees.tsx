@@ -103,7 +103,7 @@ export function ParentFees() {
           <>
             <ChildSwitcher />
             {child && child.balance > 0 && (
-              <Button variant="accent" onClick={openPay}>Pay with M-Pesa</Button>
+              <Button variant={can.mpesaPrompt ? "accent" : "secondary"} onClick={openPay}>{can.mpesaPrompt ? "Pay with M-Pesa" : "How to pay"}</Button>
             )}
           </>
         }

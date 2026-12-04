@@ -22,6 +22,9 @@ import { PagedList } from "../../components/ui/PagedList";
  * SMS costs real money per recipient, so the composer shows the reach and the
  * cost before the send button — an admin should never discover the bill after.
  */
+/** "1 person" / "2 people" (the Supabase build counts people) and "1 account" / "2 accounts" (the API build counts accounts). */
+const reachNoun = (n: number, people: boolean) => (people ? (n === 1 ? "person" : "people") : n === 1 ? "account" : "accounts");
+
 export function Announcements() {
   const caps = announcementsCapabilities();
   const toast = useToast();
@@ -77,7 +80,7 @@ export function Announcements() {
         if (publish) await publishAnnouncement(announcementId, tenant.id);
       }
       createdId = null;
-      toast(publish ? (showReach ? `Sent to ${reach.toLocaleString()} ${caps.recipientsChoice ? "people" : "accounts"}` : "Announcement sent") : "Saved as a draft");
+      toast(publish ? (showReach ? `Sent to ${reach.toLocaleString()} ${reachNoun(reach, caps.recipientsChoice)}` : "Announcement sent") : "Saved as a draft");
 
       if (publish && effectiveChannels.push) {
         await sendAnnouncementPush(announcementId).catch((pushErr: Error) => toast(`Sent, but push notifications failed: ${pushErr.message}`, "error"));
@@ -130,7 +133,7 @@ export function Announcements() {
                         <span className="block text-[13.5px] font-medium">{a.label}</span>
                         {a.hint && <span className="block text-[11.5px] text-ink-faint">{a.hint}</span>}
                       </span>
-                      {showReach && (loading || count === null ? <Skeleton className="h-3 w-16" /> : <span className="font-mono text-[12px] text-ink-muted">{count.toLocaleString()} {caps.recipientsChoice ? "people" : "accounts"}</span>)}
+                      {showReach && (loading || count === null ? <Skeleton className="h-3 w-16" /> : <span className="font-mono text-[12px] text-ink-muted">{count.toLocaleString()} {reachNoun(count, caps.recipientsChoice)}</span>)}
                     </button>
                     {caps.recipientsChoice && audienceId === a.id && (a.id === "year" || a.id === "class") && (
                       <div className="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Send to">
@@ -215,7 +218,7 @@ export function Announcements() {
             <dl className="mt-2.5 grid gap-2 text-[12.5px]">
               {/* reach is 0 until the counts land — never show that as the answer. */}
               {showReach && (
-                <div className="flex justify-between"><dt className="text-ink-muted">Reaches</dt><dd className="font-mono">{loading && !data ? <Skeleton className="h-3 w-16" /> : `${reach.toLocaleString()} ${caps.recipientsChoice ? "people" : "accounts"}`}</dd></div>
+                <div className="flex justify-between"><dt className="text-ink-muted">Reaches</dt><dd className="font-mono">{loading && !data ? <Skeleton className="h-3 w-16" /> : `${reach.toLocaleString()} ${reachNoun(reach, caps.recipientsChoice)}`}</dd></div>
               )}
               {caps.smsAndEmail && (
                 <div className="flex justify-between"><dt className="text-ink-muted">SMS cost</dt><dd className="font-mono">{channels.sms && loading && !data ? <Skeleton className="h-3 w-16" /> : formatMoney(smsCost, tenant.country)}</dd></div>

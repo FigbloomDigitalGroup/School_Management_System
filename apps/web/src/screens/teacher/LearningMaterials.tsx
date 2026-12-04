@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  MATERIAL_KIND_LABEL, canManageMaterials, canReadTeachingContent, createLearningMaterial, createMaterial, deleteMaterial, fetchHomeworkSubjectsForClass, fetchMaterials, fetchMyTeachingPairs, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses,
+  MATERIAL_KIND_LABEL, canManageMaterials, createLearningMaterial, createMaterial, deleteMaterial, fetchHomeworkSubjectsForClass, fetchMaterials, fetchMyTeachingPairs, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses,
   fileProblem, formatFileSize, formatShortDate, kindForLink, localIsoDate, kindForMime, materialFilePath, materialsCapabilities, mediaSummary,
   mimeForFile, onApi, setMaterialPublished, updateMaterial, validateLink, validateMaterial,
   type MaterialRow,
@@ -45,9 +45,6 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
   const { profile, tenant, adminAreas } = useTenantSession();
   const caps = materialsCapabilities();
   const mayManage = admin || canManageMaterials(adminAreas, profile.role);
-  // A teacher with no Academics area reads the materials of their classes but cannot post them on the new system (the office does).
-  const readOnly = !mayManage && canReadTeachingContent(adminAreas, profile.role);
-  const mayOpen = mayManage || readOnly;
   const [reloadKey, setReloadKey] = useState(0);
   const [editing, setEditing] = useState<{ material?: MaterialRow } | null>(null);
   const [viewing, setViewing] = useState<MaterialRow | null>(null);
@@ -63,13 +60,12 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
         subjectsFor: (classId: string) => fetchHomeworkSubjectsForClass(profile.id, classId),
       }, [admin, tenant.id, profile.id]);
 
-  const { data: classes } = useAsync(() => (mayOpen ? scope.classes() : Promise.resolve([])), [scope, mayOpen]);
+  const { data: classes } = useAsync(() => (mayManage ? scope.classes() : Promise.resolve([])), [scope, mayManage]);
   const { data, loading, error } = useAsync(async () => {
-    if (!mayOpen) return [] as MaterialRow[];
-    // Someone who may only read sees everything the API lists for their classes, not just their own subjects.
-    const [all, pairs] = await Promise.all([fetchMaterials(tenant.id), admin || readOnly ? Promise.resolve(null) : fetchMyTeachingPairs(profile.id)]);
+    if (!mayManage) return [] as MaterialRow[];
+    const [all, pairs] = await Promise.all([fetchMaterials(tenant.id), admin ? Promise.resolve(null) : fetchMyTeachingPairs(profile.id)]);
     return pairs ? all.filter((m) => pairs.has(`${m.classId}:${m.subjectId}`)) : all;
-  }, [tenant.id, profile.id, admin, mayOpen, readOnly, reloadKey]);
+  }, [tenant.id, profile.id, admin, mayManage, reloadKey]);
 
   const materials = data ?? [];
 
@@ -109,20 +105,18 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
           ? (caps.filesAndLinks
               ? "Notes, worksheets, videos and links shared with every class in the school. Learners and parents see what's published."
               : "Notes shared with classes in the school. Learners and parents see what's published. File uploads and external links are not on the new system yet.")
-          : readOnly
-            ? "The notes shared with the classes you teach, and with every class. Learners and their parents see what is published."
-            : (caps.filesAndLinks
+          : (caps.filesAndLinks
               ? "Share notes, worksheets, videos and links with a class you teach. Learners and their parents see them once you publish."
               : "Share notes with a class you teach. Learners and their parents see them once you publish. File uploads and external links are not on the new system yet.")}
         actions={mayManage ? <Button variant="accent" disabled={!classes?.length} onClick={() => setEditing({})}>Add material</Button> : undefined}
       />
 
       <div className="px-7 py-6">
-        {!mayOpen ? (
+        {!mayManage ? (
           <div className="rounded-lg border border-line bg-white">
             <EmptyState
               title="Teachers can't post learning materials here yet."
-              body="On the new system only the school office, or a teacher given the Academics area, can read or post learning materials. Ask the school office for the Academics area."
+              body="On the new system only the school office and the teachers of a class and subject can read or post learning materials. Ask the school office."
             />
           </div>
         ) : error ? (
@@ -139,21 +133,13 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
           <div className="rounded-lg border border-line bg-white">
             <EmptyState
               title="Nothing shared yet"
-              body={readOnly
-                ? "Nothing has been shared with your classes yet. Posting materials is done by the school office on the new system for now."
-                : caps.filesAndLinks
-                  ? "Upload notes, a worksheet or a lesson video, or paste a YouTube link. It stays a draft until you publish it."
-                  : "Add notes for a class and subject. It stays a draft, seen only by staff, until you publish it."}
-              action={readOnly ? undefined : <Button variant="accent" onClick={() => setEditing({})}>Add material</Button>}
+              body={caps.filesAndLinks
+                ? "Upload notes, a worksheet or a lesson video, or paste a YouTube link. It stays a draft until you publish it."
+                : "Add notes for a class and subject. It stays a draft, seen only by staff, until you publish it."}
+              action={<Button variant="accent" onClick={() => setEditing({})}>Add material</Button>}
             />
           </div>
         ) : (
-          <>
-          {readOnly && (
-            <p className="mb-3 text-[12.5px] text-ink-muted">
-              You can read the materials for your classes here. Posting or changing them needs the school office, or a teacher given the Academics area, on the new system for now.
-            </p>
-          )}
           <DataTable
             title="Materials"
             columns={[
@@ -173,9 +159,9 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
               { key: "actions", header: "", align: "right", width: caps.editMaterial || caps.draftWorkflow || caps.deleteMaterial ? "2.2fr" : "0.8fr", render: (m: MaterialRow) => (
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button onClick={() => setViewing(m)}>View</Button>
-                  {mayManage && caps.editMaterial && <Button onClick={() => setEditing({ material: m })}>Edit</Button>}
-                  {mayManage && caps.draftWorkflow && <Button onClick={() => void togglePublish(m)}>{m.publishedAt ? "Unpublish" : "Publish"}</Button>}
-                  {mayManage && caps.deleteMaterial && <Button onClick={() => void remove(m)}>{onApi() ? "Archive" : "Delete"}</Button>}
+                  {caps.editMaterial && <Button onClick={() => setEditing({ material: m })}>Edit</Button>}
+                  {caps.draftWorkflow && <Button onClick={() => void togglePublish(m)}>{m.publishedAt ? "Unpublish" : "Publish"}</Button>}
+                  {caps.deleteMaterial && <Button onClick={() => void remove(m)}>{onApi() ? "Archive" : "Delete"}</Button>}
                 </div>
               ) },
             ]}
@@ -184,7 +170,6 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
             minWidth={caps.draftWorkflow ? "900px" : "680px"}
             empty={{ title: "Nothing shared yet", body: "Add the first one." }}
           />
-          </>
         )}
       </div>
 

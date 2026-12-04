@@ -226,9 +226,9 @@ describe("what a learner cannot do on the API", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(studentCapabilities()).toMatchObject({ homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false, progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true });
     // A pasted payment proof can be sent on the API; a file with it cannot (no storage).
-    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: false });
+    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false });
     initBackend({ kind: "supabase" });
-    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: true });
+    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true });
     expect(Object.values(studentCapabilities()).filter((v) => v === false)).toEqual([false]);
     expect(studentCapabilities().familyReportCards).toBe(false);
     // The student flags mirror the parent's for the same reads.

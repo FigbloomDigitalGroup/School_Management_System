@@ -3,6 +3,7 @@ import { apiClient } from "./client";
 import { isApiError } from "./errors";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
+import { permissionCodes } from "./sessionApi";
 
 type FamilyChatContact = components["schemas"]["FamilyChatContact"];
 
@@ -77,6 +78,9 @@ export async function familyChatDirectory(tenantId: string): Promise<Directory> 
 
 async function loadDirectory(tenantId: string): Promise<Directory | null> {
   try {
+    // Someone without `resource.staff.read` (a plain teacher) is not asked: the refusal would be written to the audit log every time Chats or
+    // Notices opens. The permission list is read once per page.
+    if (!(await permissionCodes(tenantId)).includes("resource.staff.read")) return null;
     const staff = await listAllPages(async (cursor) => {
       const r = await apiClient().get("/v1/tenants/{tenantId}/staff", { path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
       return { items: r.staff, page: r.page };

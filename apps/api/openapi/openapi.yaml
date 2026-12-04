@@ -17804,6 +17804,10 @@ paths:
       tags:
         - academics-depth
       summary: List timetable publications
+      description: >-
+        Lists the school's timetable publications, newest first. A class's families (`/me/children/{learnerId}/timetable`)
+        see only the newest PUBLISHED one; a draft is never shown to them. `classId` narrows the list to one class (the route
+        has always honoured it; it was not declared).
       operationId: listTimetablePublications
       security:
         - bearerAuth: []
@@ -17816,6 +17820,12 @@ paths:
         - name: tenantId
           in: path
           required: true
+          schema:
+            type: string
+            format: uuid
+        - name: classId
+          in: query
+          required: false
           schema:
             type: string
             format: uuid

@@ -113,7 +113,7 @@ export function AccessAreas() {
               {data.delegations.length === 0 ? (
                 <p className="max-w-[640px] text-[12.5px] leading-relaxed text-ink-muted">
                   No organization administrator has been given access to this school's admin areas. Giving it starts from the organization's own
-                  console, which is not on the new system yet.
+                  console, on this school's page.
                 </p>
               ) : (
                 <ul className="grid max-w-[720px] gap-2">
