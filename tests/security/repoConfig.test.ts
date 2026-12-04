@@ -153,6 +153,43 @@ describe("edge functions that need no sign-in", () => {
   });
 });
 
+describe("the web host sends every page the web app routes to the app (apps/web/vercel.json rewrites)", () => {
+  // Vercel only serves a path that is a file or has a rewrite: a path the app routes on the client but that has no rewrite is a
+  // Vercel 404 when it is loaded directly, which is exactly how an e-mailed link is opened (found on staging, 4 Dec: the invitation,
+  // sign-up and "forgot password" links all answered 404).
+  const vercel = JSON.parse(read("apps/web/vercel.json")) as { rewrites?: { source: string; destination: string }[] };
+  const toApp = (vercel.rewrites ?? []).filter((r) => r.destination === "/index.html").map((r) => r.source);
+  /** Does a rewrite source serve this page address? `:name+` and `:name*` take everything under a prefix (`*` takes the prefix too). */
+  const served = (route: string) => toApp.some((source) => {
+    const m = /^(.*)\/:[A-Za-z]+([+*])$/.exec(source);
+    if (m) return route.startsWith(`${m[1]}/`) || (m[2] === "*" && route === m[1]);
+    return source === route;
+  });
+
+  it("serves each top-level page of the API build's router", () => {
+    const routes = new Set<string>();
+    for (const name of readdirSync(join(ROOT, "apps/web/src/api"))) {
+      if (!name.endsWith(".tsx") || name.endsWith(".test.tsx")) continue;
+      for (const m of read(`apps/web/src/api/${name}`).matchAll(/<Route[^>]*path="(\/[^"]*)"/g)) routes.add(m[1]!);
+    }
+    // The router is read, not assumed: these must all be among what it found.
+    for (const known of ["/signin", "/accept-invite", "/invite", "/forgot-password", "/reset-password", "/signup/verify"]) expect(routes.has(known), `router has ${known}`).toBe(true);
+    for (const route of routes) {
+      const parts = route.split("/").filter((seg) => seg !== "");
+      const dynamic = parts.some((seg) => seg.startsWith(":") || seg === "*");
+      const address = dynamic ? `/${parts[0]}/x` : route;
+      expect(served(address), `${route} has no rewrite to /index.html in apps/web/vercel.json (a direct load is a 404)`).toBe(true);
+    }
+  });
+
+  it("serves each page an e-mail from the API links to", () => {
+    const notifier = read("apps/api/src/modules/account/resendNotifier.ts");
+    const links = [...notifier.matchAll(/\$\{linkBaseUrl\}(\/[a-z/-]+)\?/g)].map((m) => m[1]!);
+    expect(links).toEqual(expect.arrayContaining(["/accept-invite", "/reset-password", "/signup/verify"]));
+    for (const link of new Set(links)) expect(served(link), `${link} (linked from an e-mail) has no rewrite`).toBe(true);
+  });
+});
+
 describe("the web host's security headers (apps/web/vercel.json)", () => {
   const vercel = JSON.parse(read("apps/web/vercel.json")) as { headers?: { source: string; headers: { key: string; value: string }[] }[] };
   const everyPage = (vercel.headers ?? []).filter((h) => ["/(.*)", "/:path*", "/(.*)/", "/:path(.*)"].includes(h.source));
