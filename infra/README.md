@@ -2,7 +2,7 @@
 
 The new API (`apps/api`) runs in AWS account profile `figbloom-prod`, region `eu-west-1` (Ireland), at
 **https://sms-api.figbloom.org**. Everything is defined in this folder with the AWS CDK. Every setting is in
-[`lib/settings.ts`](lib/settings.ts).
+[`lib/settings.ts`](lib/settings.ts). A rehearsal copy of it runs in the staging account: see [Staging](#staging).
 
 It plugs into the account's **shared platform**, as the HR, CRM, Fleet and Platform apps do. It only reads the
 platform's exports ([`lib/platform.ts`](lib/platform.ts)):
@@ -173,6 +173,48 @@ Also not set up:
   - API and worker: `/figbloom/schools-api/api` and `/figbloom/schools-api/worker`, kept 90 days.
   - Release and ops: `/figbloom/schools-api/ops`, kept 7 days.
   - PostgreSQL: `/aws/rds/instance/figbloom-schools-api-prod/postgresql`, kept 30 days. Bound parameters are never logged.
+
+## Staging
+
+A rehearsal of a release, in the **staging** AWS account (profile `figbloom-staging`, region `eu-west-1`): the same two stacks and the same
+image, smaller, at their own address, so a release (the migrations above all) can be tried before it reaches production. Production is
+the default everywhere; staging is chosen with `STAGE=staging`, and **production's templates are byte-for-byte what they were**
+(`infra/test/stage.test.ts` keeps its values pinned).
+
+| | prod | staging |
+|---|---|---|
+| Account | `figbloom-prod` | `figbloom-staging` (the entry point refuses a stage's stacks in the other account) |
+| Stacks | `SchoolsApiData-prod`, `SchoolsApi-prod` | `SchoolsApiData-staging`, `SchoolsApi-staging` |
+| Shared platform | `Network-prod`, `Edge-prod` | `Network-staging`, `Edge-staging` (the same export names, read on 2026-12-04) |
+| Address | `sms-api.figbloom.org` | `sms-api-staging.figbloom.org` |
+| Host rule priority | 300 | 500 (the staging listener holds 100, 101, 200, 201, 300, 301, 400, 410) |
+| Database | `t4g.small`, 14 days of backups, deletion and termination protected | `t4g.micro`, 7 days, **not** protected (a final snapshot is still taken) so it can be torn down |
+| Tasks | API 2, worker 1 | API 1, worker 1 |
+| `APP_ENV` | `production` | `staging` (also a strict mode of the API) |
+| Logs | 90 days | 30 days |
+
+Rough cost: about **$45 a month** (database ~$15, one API task and one worker task ~$27, secrets and logs ~$5). It is an estimate scaled from production's figures, not a quote; the load balancer and NAT are shared.
+
+What staging needs before its first deploy, none of which the code can do:
+
+1. **A web address for staging's web app** (a Vercel project of its own built with `VITE_BACKEND=api`, `VITE_API_URL=https://sms-api-staging.figbloom.org`). It is passed as `WEB_ORIGIN`: the API allows browsers from it and e-mails link to it, so it must be decided first.
+2. **A certificate** for `sms-api-staging.figbloom.org` in the staging account (`aws acm request-certificate`), its validation CNAME added at the figbloom.org DNS host, and later `sms-api-staging` made a CNAME to the `LoadBalancerDns` output of `Edge-staging`.
+3. **Permission to add one security-group rule to the shared staging load balancer.** Its group allows no outbound traffic except each app's own rule (ports 8000, 5000, 3001 and 3000 today); the stack adds `EdgeEgressToApi` (port 4100), exactly as it did in production. That is a change to a shared resource: read the diff and agree first.
+4. **A Resend key** in `figbloom/schools-api/resend-api-key` of the staging account if staging should send e-mail (otherwise e-mail stays off and codes are handed to whoever issues them).
+5. **Whether the staging role may deploy.** The account's `Developer` role has not been tried: a deploy creates IAM roles, an RDS instance and a load balancer rule.
+
+```sh
+aws login --profile figbloom-staging
+export STAGE=staging WEB_ORIGIN=https://<staging web address>
+sh infra/scripts/cdk.sh diff       # always first
+sh infra/scripts/cdk.sh deploy
+sh infra/scripts/ops.sh session-hmac status    # operator commands work the same (by a deploy with -c opsRun when PassRole is missing)
+```
+
+`cdk.sh` finds the staging certificate by name and refuses to go on without an ISSUED one. The first deploy takes 20 to 30 minutes, as in production. The
+secrets are kept if the stacks are deleted (as in production), so a second creation after a teardown needs them removed first or the
+stacks imported. Rehearse a release by deploying the same commit to staging first, signing in and walking the school's day-one steps
+(`docs/handoffs/GO-LIVE-RUNBOOK.md`), and only then deploying production.
 
 ## Working on this folder
 

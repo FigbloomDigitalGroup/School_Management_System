@@ -5,7 +5,12 @@ import * as rds from "aws-cdk-lib/aws-rds";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import type { Construct } from "constructs";
 import { sharedVpc } from "./platform.js";
-import { settings } from "./settings.js";
+import { settings as prodSettings, type Settings } from "./settings.js";
+
+export interface DataStackProps extends StackProps {
+  /** The stage's settings (lib/settings.ts). Omitted: production. */
+  config?: Settings;
+}
 
 /**
  * Everything that holds data or secrets: PostgreSQL, the generated keys and the security groups that decide who
@@ -28,9 +33,10 @@ export class DataStack extends Stack {
   readonly workerSg: ec2.SecurityGroup;
   readonly opsSg: ec2.SecurityGroup;
 
-  constructor(scope: Construct, id: string, props: StackProps) {
+  constructor(scope: Construct, id: string, props: DataStackProps) {
     super(scope, id, props);
-    const vpc = sharedVpc(this);
+    const settings = props.config ?? prodSettings;
+    const vpc = sharedVpc(this, settings);
     const name = (suffix: string) => `figbloom/${settings.component}/${suffix}`;
 
     // Tasks run in the shared private subnets and reach the internet (M-Pesa, push, ...) through the shared NAT.
@@ -92,7 +98,7 @@ export class DataStack extends Stack {
       deleteAutomatedBackups: false,
       copyTagsToSnapshot: true,
       autoMinorVersionUpgrade: true,
-      deletionProtection: true,
+      deletionProtection: db.deletionProtection,
       removalPolicy: RemovalPolicy.SNAPSHOT,
       cloudwatchLogsExports: ["postgresql"],
       cloudwatchLogsRetention: logs.RetentionDays.ONE_MONTH,

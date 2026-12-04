@@ -8,10 +8,12 @@ import type { Construct } from "constructs";
 import type { DataStack } from "./data-stack.js";
 import { addOpsRun, type OpsRun } from "./ops-run.js";
 import { edgeHttpsListener, edgeSecurityGroup, sharedVpc } from "./platform.js";
-import { settings } from "./settings.js";
+import { settings as prodSettings, type Settings } from "./settings.js";
 
 export interface ServiceStackProps extends StackProps {
   data: DataStack;
+  /** The stage's settings (lib/settings.ts). Omitted: production. */
+  config?: Settings;
   /** ACM certificate for settings.apiDomain, ISSUED, in settings.region. */
   certificateArn: string;
   /** The repository root (the image's build context). */
@@ -34,7 +36,8 @@ export class ServiceStack extends Stack {
   constructor(scope: Construct, id: string, props: ServiceStackProps) {
     super(scope, id, props);
     const { data } = props;
-    const vpc = sharedVpc(this);
+    const settings = props.config ?? prodSettings;
+    const vpc = sharedVpc(this, settings);
     const privateSubnets = { subnets: vpc.privateSubnets };
     const immutable = (id: string, group: ec2.ISecurityGroup) =>
       // Used through immutable references so nothing here writes rules into the data stack (a cross-stack cycle).
@@ -49,7 +52,7 @@ export class ServiceStack extends Stack {
       }),
     );
 
-    const cluster = new ecs.Cluster(this, "Cluster", { vpc, clusterName: `figbloom-${settings.component}-prod` });
+    const cluster = new ecs.Cluster(this, "Cluster", { vpc, clusterName: `figbloom-${settings.component}-${settings.stage}` });
 
     const logGroup = (id: string, suffix: string, days: number) =>
       new logs.LogGroup(this, id, {
@@ -62,7 +65,8 @@ export class ServiceStack extends Stack {
     const opsLogs = logGroup("OpsLogs", "ops", settings.logs.opsRetentionDays);
 
     const dbEnv: Record<string, string> = {
-      APP_ENV: "production",
+      // Both are strict modes of the API (config.ts): staging runs with production's safety checks, not the local ones.
+      APP_ENV: settings.stage === "prod" ? "production" : "staging",
       NODE_ENV: "production",
       DB_HOST: data.db.dbInstanceEndpointAddress,
       DB_PORT: data.db.dbInstanceEndpointPort,
@@ -166,8 +170,8 @@ export class ServiceStack extends Stack {
 
     // Plug into the shared load balancer the way the other apps do: our certificate on its HTTPS listener,
     // and a rule that sends our host name to our tasks. Every other host is untouched.
-    const edgeSg = edgeSecurityGroup(this);
-    const listener = edgeHttpsListener(this, edgeSg);
+    const edgeSg = edgeSecurityGroup(this, settings);
+    const listener = edgeHttpsListener(this, edgeSg, settings);
     new elbv2.ApplicationListenerCertificate(this, "Certificate", {
       listener,
       certificates: [elbv2.ListenerCertificate.fromArn(props.certificateArn)],
@@ -268,7 +272,7 @@ export class ServiceStack extends Stack {
 
     new CfnOutput(this, "ApiUrl", { value: `https://${settings.apiDomain}` });
     new CfnOutput(this, "DnsNote", {
-      value: `${settings.apiDomain} CNAME -> the LoadBalancerDns output of the Edge-prod stack`,
+      value: `${settings.apiDomain} CNAME -> the LoadBalancerDns output of the Edge-${settings.stage} stack`,
     });
     new CfnOutput(this, "ClusterName", { value: cluster.clusterName });
     new CfnOutput(this, "OpsTaskDefinition", { value: opsTd.family });
