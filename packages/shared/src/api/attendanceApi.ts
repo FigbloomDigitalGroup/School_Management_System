@@ -12,7 +12,7 @@ import { settlePool } from "./pool";
 import type { components } from "./schema";
 import { permissionCodes } from "./sessionApi";
 import { classGroupFromApi, currentAcademicYear, listAcademicTerms, listAcademicYears, listClasses, termFromApi } from "./setupApi";
-import { apiMyStaffId } from "./teachingLookups";
+import { apiMyStaffId, apiTeachesAClass } from "./teachingLookups";
 
 /**
  * Attendance on apps/api (FIG-1891): the API side of attendanceSession.ts, earlySignOut.ts, and the attendance
@@ -65,10 +65,14 @@ export function earlySignOutFromApi(s: ApiEarlySignOut): EarlySignOut {
 
 export async function apiFetchAttendanceSettings(tenantId: string): Promise<AttendanceSettings> {
   try {
-    // The settings need `resource.attendance.read` (the Attendance area): a plain teacher is refused, and the refusal is written to the audit
-    // log, so the read is not made for someone who may not (they get the defaults, as before; API finding: a plain teacher cannot learn that
-    // the school takes an afternoon register).
-    if (!(await permissionCodes(tenantId)).includes("resource.attendance.read")) return { ...DEFAULT_ATTENDANCE_SETTINGS };
+    // The API gives the settings to a holder of `resource.attendance.read` (the Attendance area) and to a teacher (`resource.teaching.read`)
+    // who teaches at least one class, because they take that class's register and need to know whether the school takes an afternoon one
+    // (apps/api/docs/TEACHER-READS.md part 5). Anyone else is refused, and the refusal is written to the audit log, so the read is not made
+    // for them: they get the defaults. A teacher who teaches nothing is told apart by `apiTeachesAClass` (one read that is never refused).
+    const codes = await permissionCodes(tenantId);
+    const mayRead =
+      codes.includes("resource.attendance.read") || (codes.includes("resource.teaching.read") && (await apiTeachesAClass(tenantId)));
+    if (!mayRead) return { ...DEFAULT_ATTENDANCE_SETTINGS };
     const res = await apiClient().get("/v1/tenants/{tenantId}/attendance-settings", {
       path: { tenantId },
       tenantId,
