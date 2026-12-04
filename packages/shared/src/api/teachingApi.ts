@@ -2,7 +2,8 @@ import type { ClassGroup } from "../types";
 import type { MyClassRow } from "../teacherData";
 import { apiClient } from "./client";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
-import { apiFetchTeacherClasses } from "./attendanceApi";
+import { apiFetchTeacherClasses, teachingLearners } from "./attendanceApi";
+import { permissionCodes } from "./sessionApi";
 import { listActiveLearnerIds } from "./setupApi";
 import { apiListTeachingAssignments, apiMyStaffId, apiSubjectNames, whenRefused } from "./teachingLookups";
 
@@ -16,6 +17,18 @@ function tenantIdOrThrow(tenantId?: string): string {
 
 /** The learner count of each class: active memberships, counting only active learners when the person may read learners. */
 async function learnerCounts(tenantId: string, classIds: Set<string>): Promise<Map<string, number>> {
+  // Someone who may not read the learner list (a plain teacher) counts the learners of their own classes from `GET /me/teaching/learners`
+  // (active learners of active memberships, one row each): no refused read of `/learners`, and the count is exact.
+  if (!(await permissionCodes(tenantId)).includes("resource.learner.read")) {
+    const counts = new Map<string, number>();
+    const seen = new Set<string>();
+    for (const l of await teachingLearners(tenantId)) {
+      if (!classIds.has(l.class_id) || seen.has(`${l.class_id}:${l.learner_id}`)) continue;
+      seen.add(`${l.class_id}:${l.learner_id}`);
+      counts.set(l.class_id, (counts.get(l.class_id) ?? 0) + 1);
+    }
+    return counts;
+  }
   const [memberships, active] = await Promise.all([
     listAllPages(async (cursor) => {
       const r = await apiClient().get("/v1/tenants/{tenantId}/class-memberships", { path: { tenantId }, query: { active: true, limit: API_PAGE_LIMIT, cursor }, tenantId });
