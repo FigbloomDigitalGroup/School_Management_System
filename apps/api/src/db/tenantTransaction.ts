@@ -165,47 +165,48 @@ export async function withTenantTransaction<T>(
   let cancellable = false;
   let onAbort: (() => void) | undefined;
   try {
-    await client.query("BEGIN");
-    const signal = input.signal;
-    if (signal) {
-      const token = cancelToken(APPLICATION_NAME_PREFIX, randomUUID());
-      await applyTransactionLimits(client, limits, token);
-      const processId = (client as unknown as { processID?: number }).processID;
-      cancellable = true;
-      onAbort = () => {
-        if (cancellable && typeof processId === "number") {
-          void cancelBackendQuery(pool, processId, token);
-        }
-      };
-      if (signal.aborted) onAbort();
-      else signal.addEventListener("abort", onAbort, { once: true });
-    } else {
-      await applyTransactionLimits(client, limits);
-    }
-    await setUserContextOnly(client, input.userId);
-
+    // ONE guarded region from BEGIN to COMMIT. Any failure after BEGIN, including the context statements
+    // before the caller's work (an abort's cancel can land on any of them), must reach guardedRollback:
+    // a clean database error leaves the transaction open and ABORTED, and a connection released in that
+    // state is handed to the next request, whose first statement then fails with 25P02 (and so does every
+    // request after it, until the server's idle-in-transaction timeout kills the backend).
     try {
+      await client.query("BEGIN");
+      const signal = input.signal;
+      if (signal) {
+        const token = cancelToken(APPLICATION_NAME_PREFIX, randomUUID());
+        await applyTransactionLimits(client, limits, token);
+        const processId = (client as unknown as { processID?: number }).processID;
+        cancellable = true;
+        onAbort = () => {
+          if (cancellable && typeof processId === "number") {
+            void cancelBackendQuery(pool, processId, token);
+          }
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      } else {
+        await applyTransactionLimits(client, limits);
+      }
+      await setUserContextOnly(client, input.userId);
+
       await input.authorize(createIdentityHandle(client));
-    } catch (err) {
-      await guardedRollback(client, err);
-    }
 
-    await setTenantContext(client, {
-      userId: input.userId,
-      tenantId: input.requestedTenantId,
-    });
+      await setTenantContext(client, {
+        userId: input.userId,
+        tenantId: input.requestedTenantId,
+      });
 
-    const tx = createTxHandle(client, {
-      tenantId: input.requestedTenantId,
-      userId: input.userId,
-    });
-    const originalQuery = tx.query.bind(tx);
-    tx.query = (async (queryTextOrConfig, values) => {
-      refuseContextChange(queryTextOrConfig);
-      return originalQuery(queryTextOrConfig, values);
-    }) as Tx["query"];
+      const tx = createTxHandle(client, {
+        tenantId: input.requestedTenantId,
+        userId: input.userId,
+      });
+      const originalQuery = tx.query.bind(tx);
+      tx.query = (async (queryTextOrConfig, values) => {
+        refuseContextChange(queryTextOrConfig);
+        return originalQuery(queryTextOrConfig, values);
+      }) as Tx["query"];
 
-    try {
       result = await fn(tx);
       // A request abandoned before COMMIT has no effect.
       if (input.signal?.aborted) throw new RequestAbortedError();
