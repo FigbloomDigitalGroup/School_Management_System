@@ -569,6 +569,8 @@ export interface ParentCapabilities {
   paymentProofSubmit: boolean;
   /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
   paymentProofFiles: boolean;
+  /** Online M-Pesa: a prompt sent to the family's phone. Off on the API build until Daraja is connected (FIG-1874): the "Pay with M-Pesa" button then reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details. */
+  mpesaPrompt: boolean;
   /** The school's own paybill, till and bank details under "How to pay" (W2.20: read from the school record, GET /v1/tenants/{tenantId}, which every member of the school may read). */
   schoolPaymentDetails: boolean;
   /** Reset a child's learner login password from the parent's account page (learners have no sign-in accounts on the API yet: A4). */
@@ -578,14 +580,14 @@ export interface ParentCapabilities {
 const PARENT_ON_SUPABASE: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: true, signatures: true, calls: true, childProfile: true,
   progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: false, activityEvents: true,
-  medicationRequests: true, sickBayNotices: true, medicationConsent: false, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, schoolPaymentDetails: true,
+  medicationRequests: true, sickBayNotices: true, medicationConsent: false, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true,
   childLogins: true,
 };
 
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
   progressOverTime: true, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, activityEvents: false,
-  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, schoolPaymentDetails: true,
+  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true,
   childLogins: false,
 };
 
@@ -1201,6 +1203,8 @@ export interface StudentCapabilities {
   paymentProofSubmit: boolean;
   /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
   paymentProofFiles: boolean;
+  /** Online M-Pesa: a prompt sent to the family's phone. Off on the API build until Daraja is connected (FIG-1874): the "Pay with M-Pesa" button then reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details. */
+  mpesaPrompt: boolean;
   /** "Your score", released results and a review of a marked paper under Exams & tests (the API marks a learner's attempt but tells them no score). */
   examScores: boolean;
   /** The study helper's checks of the learner's opt-in at an opt-in school and of an exam being open (the API's /ai/query does neither: student-6). */
@@ -1210,13 +1214,13 @@ export interface StudentCapabilities {
 const STUDENT_ON_SUPABASE: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: true, higherEdPages: true,
   progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: false,
-  signatures: true, paymentProofSubmit: true, paymentProofFiles: true, examScores: true, studyHelperChecks: true,
+  signatures: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, examScores: true, studyHelperChecks: true,
 };
 
 const STUDENT_ON_API: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
   progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true,
-  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, examScores: false, studyHelperChecks: false,
+  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, examScores: false, studyHelperChecks: false,
 };
 
 export function studentCapabilities(): StudentCapabilities {

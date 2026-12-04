@@ -5,7 +5,7 @@ import {
   isRetryable, MARK_LABEL, MARK_SHORT, MARK_STYLE, nextMark, newRegister, submitWarning, tally, toRecords, today, writeAttendance,
   fetchHealthFlagsForStudents, fetchClassSickBay, CLASS_SICK_BAY_LABEL,
   adminAccessFor, fetchEarlySignOutsForStudents, liveSignOutsByStudent, markWithSignOut, mayRecordEarlySignOut, mayVoidEarlySignOut,
-  voidEarlySignOut, leftEarlyText,
+  voidEarlySignOut, leftEarlyText, onApi,
   fetchAttendanceSettings, sessionAt, sessionsOffered, REGISTER_TABLE, SESSION_LABEL,
   type AttendanceSession, type AttendanceMark, type ClassProgress, type ClassSickBayStatus, type EarlySignOut, type Register,
 } from "@figbloom/shared";
@@ -526,7 +526,9 @@ export function Attendance() {
             <p className="text-[12.5px] text-ink-muted">
               {classIsEmpty
                 ? "No learners are in this class yet, so there is no register to take."
-                : "Parents of absent learners are texted at 09:00, so a late arrival can still be corrected."}
+                : onApi()
+                  ? "Texts to the parents of absent learners are not on the new system yet."
+                  : "Parents of absent learners are texted at 09:00, so a late arrival can still be corrected."}
             </p>
             <Button variant="accent" disabled={saving || !registerReady} onClick={() => { void submit(); }} className="px-6 py-3 text-[15px]">
               {saving ? "Saving…" : "Submit register"}
