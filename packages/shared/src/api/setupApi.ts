@@ -2,12 +2,13 @@ import { LEVELS, subjectOffered, yearSortKey } from "../levels";
 import type { ClassGroup, ClassLevel, Subject, Term } from "../types";
 import { NotOnApiError } from "../capabilities";
 import { planNextYear, type NextYearRow } from "../nextYearPlan";
-import { PROMOTION_MAX_CLASSES, PROMOTION_MAX_LEARNERS, type PromotionTargetYear } from "../promotion";
+import { PROMOTION_MAX_CLASSES, PROMOTION_MAX_LEARNERS, promotionWindowFromRoster, type PromotionTargetYear, type PromotionWindowData } from "../promotion";
 import type { PromotionRosterRow } from "../schoolSetup";
 import { apiClient } from "./client";
 import { isApiError, userMessage } from "./errors";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
+import { permissionCodes } from "./sessionApi";
 
 /**
  * Setting a school up on the API (FIG-1890): the API side of schoolSetup.ts. The screens call the same functions; on an API
@@ -440,32 +441,59 @@ export async function apiSetUpNextYear(
 // ---------------------------------------------------------------- promoting a class (W2.15)
 
 export type ApiPromotion = components["schemas"]["ClassPromotion"];
-export interface ApiPromotionInput { moves?: { to_class_id: string; learner_ids: string[] }[]; leavers?: string[] }
+export interface ApiPromotionInput { moves?: { to_class_id: string; learner_ids: string[] }[]; leavers?: string[]; graduates?: string[] }
 
 /**
  * Promotes a class in ONE call (`POST .../classes/{classId}/promotion`, apps/api/docs/CLASS-PROMOTION.md): the learners named in
- * `moves` get a place in a class of a LATER academic year, `leavers` are taken off the roll (archived), everyone else stays in the
- * class. All or nothing. `idempotencyKey` is made per click of Apply and sent again, with the same body, on a retry after an answer
+ * `moves` get a place in a class of a LATER academic year, `leavers` (withdrawn from the school, stored as reason `left`) and `graduates`
+ * (completed the last class, stored as `graduated`) are taken off the roll (archived), everyone else stays in the class. All or nothing. `idempotencyKey` is made per click of Apply and sent again, with the same body, on a retry after an answer
  * that never came: the API then answers the first result again instead of refusing because the learners have already moved.
- * An empty list is left out of the body. The limits the API enforces (500 learners, 50 classes, something named) are said in words here
+ * An empty list is left out of the body, so a call that names no graduates is the call an API from before `graduates` accepts. The limits the API enforces (500 learners, 50 classes, something named) are said in words here
  * before a request is made. The API's own sentence reaches the person for everything else (400 a target it will not take, 403, 409).
  */
 export async function apiPromoteClass(tenantId: string, classId: string, input: ApiPromotionInput, idempotencyKey: string): Promise<ApiPromotion> {
   const moves = (input.moves ?? []).filter((m) => m.learner_ids.length > 0);
   const leavers = input.leavers ?? [];
-  const total = leavers.length + moves.reduce((n, m) => n + m.learner_ids.length, 0);
+  const graduates = input.graduates ?? [];
+  const total = leavers.length + graduates.length + moves.reduce((n, m) => n + m.learner_ids.length, 0);
   if (total === 0) throw new Error("Choose at least one learner to move up or take off the roll.");
   if (total > PROMOTION_MAX_LEARNERS) throw new Error(`At most ${PROMOTION_MAX_LEARNERS} learners can be promoted at a time. Leave some at Stay and promote them next.`);
   if (moves.length > PROMOTION_MAX_CLASSES) throw new Error(`Learners can be moved into at most ${PROMOTION_MAX_CLASSES} classes at a time.`);
   const r = await apiClient().post("/v1/tenants/{tenantId}/classes/{classId}/promotion", {
     path: { tenantId, classId }, tenantId, idempotencyKey,
-    body: { ...(moves.length ? { moves } : {}), ...(leavers.length ? { leavers } : {}) },
+    body: { ...(moves.length ? { moves } : {}), ...(leavers.length ? { leavers } : {}), ...(graduates.length ? { graduates } : {}) },
   });
   return r.promotion;
 }
 
 /**
- * The class's active learners, by name: the API side of `fetchPromotionRoster`. A learner who was archived keeps an ACTIVE membership
+ * Everything the Promote window needs about ONE class, in ONE call (`GET .../classes/{classId}/promotion-roster`, "The roster read" in
+ * apps/api/docs/CLASS-PROMOTION.md): the class, its active learners, the later academic years and the active classes in them. It answers the
+ * people who may promote the class (a holder of the Academics right, and the class teacher of THIS class) and nobody else, so it works for an
+ * Academics-only administrator (no People right) and for a class teacher (who sees no other teacher's class in `GET /classes`). The API's own
+ * refusal (403, 404, 400) is raised and shown, never an empty window. `truncated` says the lists were cut short: the window then offers no Apply.
+ */
+export async function apiFetchPromotionRosterRead(tenantId: string, classId: string): Promise<PromotionWindowData> {
+  const r = await apiClient().get("/v1/tenants/{tenantId}/classes/{classId}/promotion-roster", { path: { tenantId, classId }, tenantId });
+  return promotionWindowFromRoster(r.promotion_roster, tenantId);
+}
+
+/**
+ * Whether the signed-in person may take learners off the roll (`resource.learner.write`, the People right: archiving a learner needs it, and so
+ * does naming leavers or graduates in a promotion, a class teacher included, until the owner decides otherwise). Read from the person's own
+ * permission list (`GET /v1/rbac/permissions`); when it cannot be read the answer is NO, so Graduating and Leaving stay hidden rather than
+ * offered and refused. Only what the screen shows: the API decides.
+ */
+export async function apiMayTakeLearnersOffRoll(tenantId: string): Promise<boolean> {
+  try {
+    return (await permissionCodes(tenantId)).includes("resource.learner.write");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Not used by the Promote window any more (it reads `apiFetchPromotionRosterRead`). The class's active learners, by name: the API side of `fetchPromotionRoster`. A learner who was archived keeps an ACTIVE membership
  * (archiving does not end it), and the promotion refuses such a learner, so only learners who are active themselves are listed.
  * Reading the names needs `resource.learner.read` (the People area): without it the API's own refusal is raised and shown, never an
  * empty roster. `profile_id` is null here: it only served the notices, which the API call does not send.
@@ -490,7 +518,7 @@ export async function apiFetchPromotionRoster(classId: string): Promise<Promotio
 }
 
 /**
- * Where a class's learners may go: the school's active classes in academic years that START AFTER the class's own year (the API's rule),
+ * Not used by the Promote window any more (it reads `apiFetchPromotionRosterRead`). Where a class's learners may go: the school's active classes in academic years that START AFTER the class's own year (the API's rule),
  * grouped by year, earliest year first, a year with no active class left out. Empty when the school has no later year or no class in
  * one: the screen then says so. The class must be one of the school's active classes (an archived class has nobody to promote).
  */

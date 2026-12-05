@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  PROMOTION_MAX_LEARNERS, apiFetchPromotionTargets, apiPromoteClass, defaultPromotionTarget, describePromotionError, fetchPromotionRoster,
-  newIdempotencyKey, planPromotion, promotionOutcomeUnknown,
+  PROMOTION_MAX_LEARNERS, apiFetchPromotionRosterRead, apiMayTakeLearnersOffRoll, apiPromoteClass, defaultPromotionTarget, describePromotionConfirm,
+  describePromotionDone, describePromotionError, newIdempotencyKey, planPromotion, promotionMayApply, promotionOutcomeUnknown, promotionSignature,
   type ClassGroup, type PromotionTargetYear,
 } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
@@ -13,8 +13,15 @@ import { PROMOTE_BLURB_API, PromoteClassView, type PromoteViewRow } from "./Prom
 
 /**
  * The Promote window on the API build (W2.15, apps/api/docs/CLASS-PROMOTION.md). ONE call per class: learners are moved into classes of a
- * later academic year, Graduating and Leaving are taken off the roll, and a learner left at "Stay" is not named at all. Nobody is sent a
- * notice and there is no exam-mean control, because the API has neither. The Supabase window (PromoteClass.tsx) is unchanged.
+ * later academic year (a learner who repeats goes to next year's class of the same year-group: the row holds that class's id, exactly as if
+ * the class had been picked from the list), Graduating rows are sent as `graduates` and Leaving rows as `leavers` (both taken off the roll,
+ * the reason stored), and a learner left at "Stay" is not named at all. Nobody is sent a notice and there is no exam-mean control, because
+ * the API has neither. The Supabase window (PromoteClass.tsx) is unchanged.
+ *
+ * It is built from ONE read, the class's promotion roster (`apiFetchPromotionRosterRead`), so it works for an Academics-only administrator and
+ * for the class teacher of the class, neither of whom can build it from the lists of classes, memberships and learners. Someone without the
+ * People right (`apiMayTakeLearnersOffRoll`: a class teacher by default) is not offered Graduating or Leaving, and the call never names
+ * `leavers` or `graduates` for them. A roster the API cut short (`truncated`) is not promoted from here: no Apply.
  */
 export function PromoteClassOnApi({ sourceClass, tenantId, onClose, onDone }: {
   sourceClass: ClassGroup;
@@ -25,6 +32,11 @@ export function PromoteClassOnApi({ sourceClass, tenantId, onClose, onDone }: {
   const toast = useToast();
   const [rows, setRows] = useState<PromoteViewRow[] | null>(null);
   const [years, setYears] = useState<PromotionTargetYear[]>([]);
+  // The class as the roster read gives it (the authority for level, year and stream), and whether the read was cut short.
+  const [cls, setCls] = useState<ClassGroup>(sourceClass);
+  const [truncated, setTruncated] = useState(false);
+  // False until the person's rights are known: Graduating and Leaving stay out of reach until they are known to be allowed.
+  const [mayTakeOffRoll, setMayTakeOffRoll] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [saving, setSaving] = useState(false);
   // The key of the last Apply, with what it sent. The same choices again (a retry after no answer) send the same key; any change of choice, and
@@ -33,16 +45,18 @@ export function PromoteClassOnApi({ sourceClass, tenantId, onClose, onDone }: {
 
   useEffect(() => {
     let alive = true;
-    Promise.all([fetchPromotionRoster(sourceClass.id), apiFetchPromotionTargets(tenantId, sourceClass.id)])
-      .then(([roster, targets]) => {
+    Promise.all([apiFetchPromotionRosterRead(tenantId, sourceClass.id), apiMayTakeLearnersOffRoll(tenantId)])
+      .then(([roster, mayOffRoll]) => {
         if (!alive) return;
-        const target = defaultPromotionTarget(sourceClass, targets);
-        setYears(targets);
-        setRows(roster.map((s) => ({ id: s.id, full_name: s.full_name, admission_no: s.admission_no, target })));
+        const target = defaultPromotionTarget(roster.sourceClass, roster.years, mayOffRoll);
+        setCls(roster.sourceClass);
+        setYears(roster.years);
+        setTruncated(roster.truncated);
+        setMayTakeOffRoll(mayOffRoll);
+        setRows(roster.learners.map((s) => ({ id: s.id, full_name: s.full_name, admission_no: s.admission_no, target })));
       })
       .catch((err: Error) => { if (alive) setError(err); });
     return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceClass.id, tenantId]);
 
   function setTarget(learnerId: string, target: string) {
@@ -50,37 +64,38 @@ export function PromoteClassOnApi({ sourceClass, tenantId, onClose, onDone }: {
   }
 
   function resetToSuggested() {
-    const target = defaultPromotionTarget(sourceClass, years);
+    const target = defaultPromotionTarget(cls, years, mayTakeOffRoll);
     setRows((rs) => (rs ?? []).map((r) => ({ ...r, target })));
   }
 
-  const plan = planPromotion(sourceClass.id, rows ?? []);
-  const named = plan.moved + plan.leavers.length;
+  const plan = planPromotion(cls.id, rows ?? [], { mayTakeOffRoll });
+  const named = plan.moved + plan.offRoll;
+  const mayApply = promotionMayApply({ truncated, named });
 
   async function submit() {
-    if (!rows || named === 0) return;
+    if (!rows || truncated || named === 0) return;
     if (named > PROMOTION_MAX_LEARNERS) {
       toast(`At most ${PROMOTION_MAX_LEARNERS} learners can be promoted at a time. Leave some at Stay and promote them in a second round.`, "error");
       return;
     }
     if (!(await confirmDialog({
       title: `Apply this to ${sourceClass.name}?`,
-      body: `Move ${plan.moved} up, take ${plan.leavers.length} off the roll. ${plan.staying} stay.`,
+      body: describePromotionConfirm(plan),
       confirmLabel: "Apply",
     }))) return;
 
-    const signature = JSON.stringify({ moves: plan.moves, leavers: plan.leavers });
+    const signature = promotionSignature(plan);
     if (sent.current?.signature !== signature) sent.current = { key: newIdempotencyKey(), signature };
     setSaving(true);
     try {
-      const done = await apiPromoteClass(tenantId, sourceClass.id, { moves: plan.moves, leavers: plan.leavers }, sent.current.key);
+      const done = await apiPromoteClass(tenantId, cls.id, { moves: plan.moves, leavers: plan.leavers, graduates: plan.graduates }, sent.current.key);
       sent.current = null;
-      toast(`${done.moved} moved up, ${done.left} taken off the roll.`);
+      toast(describePromotionDone(done));
       onDone();
     } catch (err) {
       // Only an answer that never came (or a server failure) may have been applied: the retry keeps the key. A decided refusal drops it.
       if (!promotionOutcomeUnknown(err)) sent.current = null;
-      toast(describePromotionError(err, plan.leavers.length > 0), "error");
+      toast(describePromotionError(err, plan.offRoll > 0), "error");
     } finally {
       setSaving(false);
     }
@@ -97,9 +112,11 @@ export function PromoteClassOnApi({ sourceClass, tenantId, onClose, onDone }: {
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="accent" onClick={() => void submit()} disabled={!rows || named === 0 || named > PROMOTION_MAX_LEARNERS || saving}>
-            {saving ? "Applying…" : "Apply"}
-          </Button>
+          {!truncated && (
+            <Button variant="accent" onClick={() => void submit()} disabled={!rows || !mayApply || saving}>
+              {saving ? "Applying…" : "Apply"}
+            </Button>
+          )}
         </>
       }
     >
@@ -107,10 +124,10 @@ export function PromoteClassOnApi({ sourceClass, tenantId, onClose, onDone }: {
         <p className="text-[12.5px] text-warn-ink">Could not load the class: {error.message}</p>
       ) : !rows ? (
         <TableSkeleton rows={6} />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && !truncated ? (
         <p className="text-[12.5px] text-ink-muted">No active learners in {sourceClass.name} right now.</p>
       ) : (
-        <PromoteClassView sourceClass={sourceClass} years={years} rows={rows} onTarget={setTarget} onReset={resetToSuggested} />
+        <PromoteClassView sourceClass={cls} years={years} rows={rows} mayTakeOffRoll={mayTakeOffRoll} truncated={truncated} onTarget={setTarget} onReset={resetToSuggested} />
       )}
     </Modal>
   );

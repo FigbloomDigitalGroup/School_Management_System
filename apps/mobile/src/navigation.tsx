@@ -5,7 +5,7 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { BarChart3, Bell, Bus, Calendar, ClipboardList, Home, Mail, User, Wallet } from "lucide-react-native";
 import { accentFor, fontSize } from "./theme";
-import { NAV_THEME, tabIcon } from "./navShared";
+import { NAV_THEME, tabIcon, useTabBarStyle } from "./navShared";
 import { useChild, useMessages } from "./data";
 import { useStudentData } from "./studentData";
 
@@ -186,6 +186,7 @@ function StudentChatThread() {
 
 function ParentTabs() {
   const { t, accentInk } = useTheme();
+  const tabBarStyle = useTabBarStyle();
   const { accent } = useChild();
   const a = accentFor(accent);
   const unread = useMessages().filter((m) => m.unread).length;
@@ -200,7 +201,7 @@ function ParentTabs() {
         // it also steps aside for the keyboard instead of eating a third of a form.
         tabBarAllowFontScaling: false,
         tabBarHideOnKeyboard: true,
-        tabBarStyle: { height: 62, paddingBottom: 8, paddingTop: 6 },
+        tabBarStyle,
         tabBarBadgeStyle: { backgroundColor: a.deep },
       }}
     >
@@ -227,6 +228,7 @@ function StudentTabsScreen({ route }: { route: { params?: { accent?: string } } 
  *  renders for the parent and driver roles, which don't provide it. */
 function StudentTabs({ a }: { a: ReturnType<typeof accentFor> }) {
   const { t, accentInk } = useTheme();
+  const tabBarStyle = useTabBarStyle();
   const unread = useStudentData().data.notices.filter((n) => n.unread).length;
   return (
     <Tab.Navigator
@@ -239,7 +241,7 @@ function StudentTabs({ a }: { a: ReturnType<typeof accentFor> }) {
         // it also steps aside for the keyboard instead of eating a third of a form.
         tabBarAllowFontScaling: false,
         tabBarHideOnKeyboard: true,
-        tabBarStyle: { height: 62, paddingBottom: 8, paddingTop: 6 },
+        tabBarStyle,
         tabBarBadgeStyle: { backgroundColor: a.deep },
       }}
     >
