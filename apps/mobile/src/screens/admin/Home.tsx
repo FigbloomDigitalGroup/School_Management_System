@@ -1,5 +1,6 @@
 import { Linking, RefreshControl, ScrollView, Text, View } from "react-native";
-import { ADMIN_AREA_INFO, SITE_ORIGIN, fetchCoverageThisWeek, fetchLatestRegisters, fetchSchoolOverview, homeRouteFor, phoneConsolesFor } from "@figbloom/shared";
+import { ADMIN_AREA_INFO, CONSOLE_INFO, SITE_ORIGIN, fetchCoverageThisWeek, fetchLatestRegisters, fetchSchoolOverview, homeRouteFor, phoneConsolesFor } from "@figbloom/shared";
+import { ConsoleSwitcher } from "../../components/ConsoleSwitcher";
 import { Skeleton } from "../../components/Skeleton";
 import { useConsoleSwitch } from "../../lib/consoleSwitch";
 import type { StaffSession } from "../../lib/staffSession";
@@ -42,7 +43,9 @@ function LoadingSections() {
 export function AdminHome({ session, onOpenRegister }: { session: StaffSession; onOpenRegister: OpenRegisterHandler }) {
   const { t, s } = useTheme();
   const a = accentFor(session.accent);
-  const { canSwitch, switchTo } = useConsoleSwitch();
+  const { consoles, canSwitch, switchTo } = useConsoleSwitch();
+  // Where the person came from: one other console is a button back to it (a teacher's "Back to teacher screens"); more are a choice.
+  const others = consoles.filter((c) => c !== "admin");
   const access = phoneConsolesFor(session.role, session.adminAreas).admin;
   const full = access === "all";
   const areas = access === "all" || !access ? [] : access;
@@ -126,9 +129,9 @@ export function AdminHome({ session, onOpenRegister }: { session: StaffSession; 
           />
         </View>
 
-        {canSwitch && (
-          <Button variant="secondary" label="Back to teacher screens" onPress={() => switchTo("own")} style={{ marginTop: 16 }} />
-        )}
+        {canSwitch && (others.length === 1
+          ? <Button variant="secondary" label={CONSOLE_INFO[others[0]].backLabel} onPress={() => switchTo(others[0])} style={{ marginTop: 16 }} />
+          : <ConsoleSwitcher style={{ marginTop: 16 }} />)}
       </ScrollView>
     </View>
   );

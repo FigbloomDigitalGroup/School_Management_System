@@ -18,7 +18,7 @@ const session = { profileId: "ann", tenantId: "school-1", fullName: "Ann Wanjiru
 async function more(canSwitch: boolean, switchTo = jest.fn()) {
   render(
     <ThemeProvider>
-      <ConsoleSwitchProvider value={{ current: "own", canSwitch, switchTo }}>
+      <ConsoleSwitchProvider value={{ current: "own", consoles: canSwitch ? ["own", "admin"] : ["own"], canSwitch, switchTo }}>
         <TeacherMore session={session} />
       </ConsoleSwitchProvider>
     </ThemeProvider>,
