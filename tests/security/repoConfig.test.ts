@@ -297,8 +297,9 @@ describe("the GitHub workflows", () => {
 describe("the phone apps' dependencies", () => {
   const major = (v: string) => Number(/(\d+)/.exec(v)?.[1]);
   for (const app of ["apps/mobile"]) {
-    // native-stack 5 is a React Navigation 5 package; navigation itself is on 7 (npm ls shows 5.0.5 beside native 7.3.18).
-    it.fails(`QA14-NAV-PIN FIG-1463: ${app} uses the same major version of @react-navigation/native-stack as of @react-navigation/native`, () => {
+    // native-stack was on 5.0.5, a React Navigation 5 package, beside navigation 7: this was marked as a known failure until the React Native
+    // upgrade (FIG-1903) moved it to 7. It is an ordinary test now, so the two cannot drift apart again.
+    it(`QA14-NAV-PIN FIG-1463: ${app} uses the same major version of @react-navigation/native-stack as of @react-navigation/native`, () => {
       const deps = (JSON.parse(read(`${app}/package.json`)) as { dependencies: Record<string, string> }).dependencies;
       expect(major(deps["@react-navigation/native-stack"]!)).toBe(major(deps["@react-navigation/native"]!));
     });
