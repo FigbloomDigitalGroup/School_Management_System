@@ -14,9 +14,54 @@ const {getDefaultConfig, mergeConfig} = require('@react-native/metro-config');
 // watch the root so changes to @figbloom/shared (also hoisted) are picked up.
 const monorepoRoot = path.resolve(__dirname, '../..');
 
+// watchFolders has to include the repo root (see above), which means Metro also
+// crawls and watches everything else under it: the web app, the API, Supabase,
+// docs, e2e output, and the Gradle and Pods build folders next to this app. A
+// Metro left running on that tree once held a full CPU core for hours. The phone
+// bundles only its own src/, packages/shared and node_modules, so the rest is
+// blocked: Metro neither indexes those folders nor reacts to changes in them.
+// node_modules, apps/mobile/src and packages/shared must NEVER be added here.
+const escapeForRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Metro matches against native absolute paths, so any separator is accepted.
+const underRoot = relative =>
+  new RegExp(
+    '^' +
+      path
+        .resolve(monorepoRoot, relative)
+        .split(path.sep)
+        .map(escapeForRegExp)
+        .join('[/\\\\]') +
+      '([/\\\\].*)?$',
+  );
+const blockedFolders = [
+  // Other apps and the backend
+  'apps/web',
+  'apps/api',
+  'apps/teacher-mobile',
+  'supabase',
+  'infra',
+  'scripts',
+  // Documents, tests and generated output
+  'docs',
+  'e2e',
+  'tests',
+  'test-results',
+  'AUDITS',
+  'store-assets',
+  'School_Management_System',
+  // Native build output inside this app
+  'apps/mobile/android/.gradle',
+  'apps/mobile/android/build',
+  'apps/mobile/android/app/build',
+  'apps/mobile/android/app/.cxx',
+  'apps/mobile/ios/Pods',
+  'apps/mobile/ios/build',
+];
+
 const config = {
   watchFolders: [monorepoRoot],
   resolver: {
+    blockList: blockedFolders.map(underRoot),
     nodeModulesPaths: [
       path.resolve(__dirname, 'node_modules'),
       path.resolve(monorepoRoot, 'node_modules'),
