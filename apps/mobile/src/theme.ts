@@ -44,12 +44,15 @@ export const PRESS_SCALE = 0.98;
 /** Text inside a fixed-size control (button, tab label) stops growing here, so large system text can't burst it. */
 export const CONTROL_FONT_SCALE = 1.3;
 
+/** Space above a coloured header band's title, before any room for the status bar (see `useTheme`). */
+export const HEADER_PADDING_TOP = 14;
+
 /** The styles every screen shares, for one palette. */
 function makeStyles(t: Palette) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: t.appSurface.page },
     header: {
-      paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16,
+      paddingHorizontal: 16, paddingTop: HEADER_PADDING_TOP, paddingBottom: 16,
       shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 6,
       elevation: 3,
     },

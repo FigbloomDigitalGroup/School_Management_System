@@ -13,7 +13,7 @@ jest.mock("lucide-react-native", () => new Proxy({}, { get: (_target, name) => (
 jest.mock("./BusIcon", () => ({ BusIcon: () => null }));
 // A phone with a status bar above the app and a gesture bar below it (a test can change what the phone reports).
 let mockInsets = { top: 24, right: 0, bottom: 16, left: 0 };
-jest.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => mockInsets }));
+jest.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => mockInsets, SafeAreaInsetsContext: require("react").createContext(null) }));
 // The native map: a view that keeps the props it was given, and says when it is asked to glide the bus or move the camera.
 // Google's map loads a moment after the view is made; here it has loaded by the time the view is on screen, unless a test
 // says the map is slow, and then the test says when it has loaded.

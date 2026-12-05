@@ -9,7 +9,7 @@ import { NO_CONNECTION_TITLE, SAVED_COPY_MESSAGE, TRY_AGAIN } from "./components
 // reached. "Cannot reach the server" is not "signed out".
 
 // Everything the App renders around the sign-in decision is replaced by a marker: what is tested is which one shows.
-jest.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: ({ children }: { children: unknown }) => children }));
+jest.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: ({ children }: { children: unknown }) => children, SafeAreaInsetsContext: require("react").createContext(null) }));
 jest.mock("./lib/client", () => ({}));
 jest.mock("./lib/signOut", () => ({ signOutOfThisPhone: jest.fn(() => Promise.resolve()) }));
 const { signOutOfThisPhone } = jest.requireMock("./lib/signOut") as { signOutOfThisPhone: jest.Mock };

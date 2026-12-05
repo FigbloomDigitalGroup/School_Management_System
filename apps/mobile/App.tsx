@@ -5,7 +5,7 @@ import { CONSOLE_INFO, askWhoIsSignedIn, consolesFor, fetchMyAdminAreas, fetchMy
 import "./src/lib/client";
 import { AdminNavigation } from "./src/adminNavigation";
 import { FingerprintLock } from "./src/components/FingerprintLock";
-import { NoConnection, SavedCopyNotice } from "./src/components/OfflineNotice";
+import { NoConnection, SavedCopyFrame } from "./src/components/OfflineNotice";
 import { ConsoleSwitchProvider, type Console } from "./src/lib/consoleSwitch";
 import type { OrgSession, PlatformSession } from "./src/lib/outsideSession";
 import { readSavedSession, saveSession, type AppSession } from "./src/lib/savedSession";
@@ -242,38 +242,39 @@ function AppContent() {
           required={onAdmin}
           onLeave={onAdmin && canSwitch && cameFrom ? { label: CONSOLE_INFO[cameFrom].backLabel, run: () => setConsoleOn(cameFrom) } : undefined}
         >
-          {connection === "saved" && <SavedCopyNotice onRetry={() => retry.current()} retrying={retrying} />}
-          {choosePassword ? (
-            <ChoosePassword
-              profileId={session.profileId}
-              fullName={choosePassword.fullName}
-              loginId={choosePassword.loginId}
-              onDone={() => { passwordChosen.current = true; setChoosePassword(null); }}
-            />
-          ) : session.role === "parent" ? (
-            <ParentDataProvider profileId={session.profileId} accent={session.accent} country={session.country} tenantId={session.tenantId}>
-              <Navigation role="parent" accent={session.accent} profileId={session.profileId} />
-            </ParentDataProvider>
-          ) : session.role === "student" ? (
-            <StudentDataProvider profileId={session.profileId} accent={session.accent} country={session.country} tenantId={session.tenantId}>
-              <Navigation role="student" accent={session.accent} profileId={session.profileId} />
-            </StudentDataProvider>
-          ) : session.role === "driver" ? (
-            <Navigation
-              role="driver"
-              accent={session.accent}
-              profileId={session.profileId}
-              driver={{ driverId: session.profileId, tenantId: session.tenantId, fullName: session.fullName }}
-            />
-          ) : current ? (
-            <ConsoleSwitchProvider value={{ current, consoles: held, canSwitch, switchTo: setConsoleOn }}>
-              {session.role === "org_admin" ? <OrgNavigation session={session} />
-                : session.role === "super_admin" ? <PlatformNavigation session={session} />
-                : current === "admin" ? <AdminNavigation session={session} />
-                : current === "staff" ? <StaffNavigation session={session} />
-                : <TeacherNavigation session={session} />}
-            </ConsoleSwitchProvider>
-          ) : null}
+          <SavedCopyFrame saved={connection === "saved"} statusColor={a.deep} onRetry={() => retry.current()} retrying={retrying}>
+            {choosePassword ? (
+              <ChoosePassword
+                profileId={session.profileId}
+                fullName={choosePassword.fullName}
+                loginId={choosePassword.loginId}
+                onDone={() => { passwordChosen.current = true; setChoosePassword(null); }}
+              />
+            ) : session.role === "parent" ? (
+              <ParentDataProvider profileId={session.profileId} accent={session.accent} country={session.country} tenantId={session.tenantId}>
+                <Navigation role="parent" accent={session.accent} profileId={session.profileId} />
+              </ParentDataProvider>
+            ) : session.role === "student" ? (
+              <StudentDataProvider profileId={session.profileId} accent={session.accent} country={session.country} tenantId={session.tenantId}>
+                <Navigation role="student" accent={session.accent} profileId={session.profileId} />
+              </StudentDataProvider>
+            ) : session.role === "driver" ? (
+              <Navigation
+                role="driver"
+                accent={session.accent}
+                profileId={session.profileId}
+                driver={{ driverId: session.profileId, tenantId: session.tenantId, fullName: session.fullName }}
+              />
+            ) : current ? (
+              <ConsoleSwitchProvider value={{ current, consoles: held, canSwitch, switchTo: setConsoleOn }}>
+                {session.role === "org_admin" ? <OrgNavigation session={session} />
+                  : session.role === "super_admin" ? <PlatformNavigation session={session} />
+                  : current === "admin" ? <AdminNavigation session={session} />
+                  : current === "staff" ? <StaffNavigation session={session} />
+                  : <TeacherNavigation session={session} />}
+              </ConsoleSwitchProvider>
+            ) : null}
+          </SavedCopyFrame>
         </FingerprintLock>
       ) : connection === "none" ? (
         <NoConnection onRetry={() => retry.current()} retrying={retrying} onSignOut={() => void signOutOfThisPhone()} />

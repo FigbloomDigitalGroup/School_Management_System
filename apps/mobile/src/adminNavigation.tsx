@@ -10,7 +10,7 @@ import { noteRecordedPayment } from "./lib/recordedPayment";
 import type { StaffSession } from "./lib/staffSession";
 import { useHrLeaveAccess } from "./lib/useHrLeaveAccess";
 import { accentFor, fontSize } from "./theme";
-import { NAV_THEME, tabIcon } from "./navShared";
+import { NAV_THEME, tabIcon, useTabBarStyle } from "./navShared";
 import { AdminAnnouncements } from "./screens/admin/Announcements";
 import { Buses } from "./screens/admin/Buses";
 import { CallLog } from "./screens/admin/CallLog";
@@ -116,6 +116,7 @@ function MoreStack({ session, screens }: { session: StaffSession; screens: reado
  */
 export function AdminNavigation({ session }: { session: StaffSession }) {
   const { t, scheme, accentInk } = useTheme();
+  const tabBarStyle = useTabBarStyle();
   const a = accentFor(session.accent);
   // Asked of HR once, so the More list never waits on it: "Leave to approve" and "My leave" appear when the answer says so.
   const hr = useHrLeaveAccess(session.profileId);
@@ -136,7 +137,7 @@ export function AdminNavigation({ session }: { session: StaffSession }) {
           // it also steps aside for the keyboard instead of eating a third of a form.
           tabBarAllowFontScaling: false,
           tabBarHideOnKeyboard: true,
-          tabBarStyle: { height: 62, paddingBottom: 8, paddingTop: 6 },
+          tabBarStyle,
         }}
       >
         <Tab.Screen name="Home" options={tabIcon(Home)}>
