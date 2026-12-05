@@ -3,7 +3,7 @@ import { NotOnApiError } from "../capabilities";
 import type { Role } from "../types";
 import { apiClient } from "./client";
 import { familyChatDirectory, staffDirectory, type Directory, type DirectoryPerson } from "./directoryApi";
-import { API_PAGE_LIMIT } from "./paging";
+import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import { activeTenantId } from "./peopleApi";
 import { POLL_MS, pollNewItems, startPolling } from "./poll";
 import type { components } from "./schema";
@@ -12,14 +12,19 @@ import type { components } from "./schema";
  * Chat on apps/api: the API side of chat.ts.
  *
  * What the API gives (apps/api/src/modules/communications/chat.ts), and what is done about the rest:
- *  - A conversation is two people. The list answers `peer_user_id`, `last_message_at`, the newest message (`last_message`) and
- *    the caller's `unread_count` (W1.10e), but no name. The name comes from the staff directory when the person may read it (a
- *    school admin, the People area), else the chat is shown as "Someone at the school". The preview and the per-chat count come
+ *  - A conversation is two people. The list answers `peer_user_id`, `peer_full_name` (the other person's account name) and
+ *    `peer_role` (their role in this school, null once they left), `last_message_at`, the newest message (`last_message`) and
+ *    the caller's `unread_count`. The name is the staff directory's when the person may read it (a school admin, the People
+ *    area: it also has the title), else the list's own `peer_full_name`, so a plain teacher sees who wrote to them, a parent
+ *    included. "Someone at the school" is left only for an API that sends no name. The preview and the per-chat count come
  *    straight from the list (no request per chat); the sidebar badge is the sum of the counts over every page
  *    (apiFetchChatUnreadCount). Opening a chat marks it read (`POST .../read`), which sets its count to 0.
- *  - There is no list of people to start a chat with. Staff with an account are offered when the staff list is readable;
- *    otherwise the picker says it is not on the new system yet. Who may talk to whom is `may_talk` on the server: staff with
- *    staff, a parent with the school office; a refused pair is a 403 on the first message.
+ *  - The people to start a chat with come from one of three reads: a parent's and a learner's from `GET /me/chat-contacts`, a
+ *    person who may read the staff list (a school admin, the People area) from `GET /staff`, and everyone else (a plain teacher,
+ *    a driver, the office) from `GET /chat/contacts`: the other active staff-role members, by name and role only. Who may talk
+ *    to whom is `may_talk` on the server: staff with staff, a parent with the school office or with a teacher of their child; a
+ *    refused pair is a 403 on the first message. Nobody lists parents or learners for a teacher (a teacher answers a chat a
+ *    parent started; they cannot start one: docs/web-on-api/chats-notices-messages.md, finding 29).
  *  - A message is text only (no files), newest first when listed, with no `since`: a thread is the newest 1,000 messages, and
  *    polling asks for the newest 50.
  *  - Nobody can read a chat they are not in, the office included: there is no oversight read.
@@ -49,19 +54,29 @@ export function messageFromApi(m: ApiMessage): ChatMessage {
   };
 }
 
+/**
+ * The other person of a chat: the staff directory's record when the caller may read it (the admin path, unchanged), else what the
+ * conversation itself says (`peer_full_name`, `peer_role`). `name` is null when neither knows. A peer who has left the school has
+ * no `peer_role`; the role then falls back to "staff", as it always has when nothing says.
+ */
+function peerOf(c: ApiConversation, person: DirectoryPerson | undefined): { name: string | null; role: Role } {
+  return { name: person?.name ?? (c.peer_full_name || null), role: person?.role ?? c.peer_role ?? "staff" };
+}
+
 function conversationFrom(c: ApiConversation, person: DirectoryPerson | undefined): ConversationSummary {
+  const peer = peerOf(c, person);
   return {
     id: c.id,
     otherId: c.peer_user_id ?? "",
-    otherName: person?.name ?? UNKNOWN_PERSON,
-    otherRole: person?.role ?? "staff",
+    otherName: peer.name ?? UNKNOWN_PERSON,
+    otherRole: peer.role,
     otherAvatarUrl: null,
     lastMessageAt: c.last_message_at ?? null,
     lastBody: c.last_message?.body ?? null,
     lastSenderId: c.last_message?.sender_id ?? null,
     unread: c.unread_count ?? 0,
     canReply: true,
-    nameKnown: person !== undefined,
+    nameKnown: peer.name !== null,
   };
 }
 
@@ -118,12 +133,31 @@ export interface ApiChatContact {
   title: string | null;
 }
 
-/** The staff this person may start a chat with: those with an account, other than themselves. */
+/**
+ * `GET /chat/contacts`: for someone with a staff role in the school who may not read the staff list (a plain teacher), the other
+ * active staff-role members by name and role, nothing else (no e-mail, phone or title). The server applies the staff-to-staff rule
+ * of `may_talk`, so no one is listed whom a chat would be refused. It asks for no permission, so it is never a refused read.
+ */
+async function staffChatContacts(tenantId: string, me: string | undefined): Promise<ApiChatContact[]> {
+  const rows = await listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/chat/contacts", { path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
+    return { items: r.contacts, page: r.page };
+  });
+  return rows
+    .filter((c) => c.user_id !== me)
+    .map((c) => ({ userId: c.user_id, name: c.full_name, role: c.role, title: null }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The people this person may start a chat with, other than themselves: a parent's and a learner's from `/me/chat-contacts`, a person
+ * who may read the staff list from it (the staff who have an active account), everyone else from `/chat/contacts`.
+ */
 export async function apiFetchChatContacts(role?: Role): Promise<ApiChatContact[]> {
   const tenantId = activeTenantId();
-  const directory = await chatDirectoryFor(tenantId, role);
-  if (!directory) throw new NotOnApiError("A list of people to chat with");
   const me = apiClient().session()?.userId;
+  const directory = await chatDirectoryFor(tenantId, role);
+  if (!directory) return staffChatContacts(tenantId, me);
   return [...directory.values()]
     .filter((p) => p.active && p.userId !== me)
     .map((p) => ({ userId: p.userId, name: p.name, role: p.role, title: p.title }))
@@ -142,8 +176,8 @@ export async function apiFetchConversationPeople(conversationId: string, role?: 
   const [conversations, directory] = await Promise.all([listConversations(tenantId), chatDirectoryFor(tenantId, role)]);
   const c = conversations.find((x) => x.id === conversationId);
   if (!c?.peer_user_id) return [];
-  const person = directory?.get(c.peer_user_id);
-  return [{ profileId: c.peer_user_id, name: person?.name ?? UNKNOWN_PERSON, role: person?.role ?? "staff", avatarUrl: null }];
+  const peer = peerOf(c, directory?.get(c.peer_user_id));
+  return [{ profileId: c.peer_user_id, name: peer.name ?? UNKNOWN_PERSON, role: peer.role, avatarUrl: null }];
 }
 
 /** The newest THREAD_MESSAGES messages, oldest first. */

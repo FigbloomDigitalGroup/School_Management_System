@@ -12,7 +12,7 @@ exists it needs only the two routes.
 | Page | On the API build |
 |---|---|
 | `admin/chats` | "My chats" only: list, start a chat, read and send text. The "All school chats" and "Calls" tabs are hidden |
-| `teacher/chats` | The same list and thread. A plain teacher cannot see names or start a chat (finding 29) |
+| `teacher/chats` | The same list and thread. A plain teacher sees every name (from the list) and starts a chat with a colleague from `GET /chat/contacts`; a parent's or learner's chat to them is named, but they cannot start one (finding 29) |
 | `teacher/notices` | The inbox, newest first, with the notice's text, and unread marks: an orange dot and a bold subject on a notice not opened yet, and the number on the menu entry (W1.10d web half). No attachments or signatures |
 | `teacher/messages` | Opens. A teacher without the Communication area gets a message saying why instead of a composer (finding 33) |
 
@@ -59,23 +59,29 @@ control throws `NotOnApiError`.
 | Voice and video calls, and the school's call log | not in the contract (C13) |
 | "All school chats" (the office reading every chat) and the line "The school's administrators can read this chat" | nobody can read a chat they are not in, the office included (finding 30) |
 | Notice attachments, "Waiting for your signature", the AI writing helper in Messages | storage (A5), signatures (C12), an edge function; the same as the Announcements page |
-| A list of people to start a chat with, for a person who may not read the staff list | there is no contacts endpoint (finding 29) |
 
 ## How the model is mapped
 
-- A chat has `peer_user_id` and `last_message_at`, nothing else. The other person's name comes from the staff list
-  (`GET /staff`, which needs `resource.staff.read`: a school admin and the People area have it, a plain teacher does not),
-  kept for a minute per school. Without it the chat shows "Someone at the school". Parents and learners cannot be named:
-  guardian contacts carry no account id.
+- A chat has `peer_user_id`, `peer_full_name` and `peer_role` (the other person's account name, and their role in this school,
+  `null` once they left), `last_message_at`, and the list's `last_message` and `unread_count`. The name is the staff list's
+  when the person may read it (`GET /staff`, `resource.staff.read`: a school admin and the People area; it also has the staff
+  title; kept for a minute per school), else `peer_full_name`. So a plain teacher sees every name, a parent's or a learner's
+  included, for the chats they are in. "Someone at the school" is left only for an API that sends no name. A peer who has left
+  keeps the name and shows the role word "Staff" (nothing says more).
 - The chat list's preview and unread count come with the list: `last_message` and `unread_count` on each conversation
   (W1.10e, PR #466), so there is no request per chat. Opening a chat marks it read (`POST .../read`), the list reloads
   and the count drops to 0; the caller's own messages never count, so sending does not make a chat unread.
 - The menu badge is the sum of `unread_count` over every page of the list (the same total as Supabase's
   `my_chat_unread_count`), read when the app opens, every 20 seconds, when a chat's `last_message_at` moves and when a
   chat is marked read. Not done: a `GET /chat/unread-count` would be cheaper than reading the list for the badge.
-- "Start a chat" offers staff who have an account (`userId` on the staff record), active, other than the person. Who may
-  talk to whom is the server's `may_talk`: staff with staff, a parent with the school office. A refused pair is a 403 on
-  the first message, shown as the server's own words.
+- "Start a chat" offers, by whom it is: a parent and a learner the school office and their teachers (`GET /me/chat-contacts`);
+  a person who may read the staff list the staff who have an account (`userId` on the staff record), active, other than them;
+  everyone else (a plain teacher, a driver, the office) `GET /chat/contacts`, the other active staff-role members by name and role,
+  read a page at a time with no other field (no e-mail, phone or title, so the line under a name is the role: "Teacher",
+  "School office", "Driver", "Staff"). Who may talk to whom is the server's `may_talk`: staff with staff, a parent with the
+  school office or a teacher of their child. A refused pair is a 403 on the first message, shown as the server's own words.
+  A teacher is not offered parents or learners (no read gives a teacher their account ids, FIG-1614; `apps/api/docs/CHAT-CONTACTS.md`),
+  so a teacher can answer a chat a parent or learner started, not start one.
 - A thread is the newest 1,000 messages. A poll asks for the newest 50 and merges by id.
 - The notices inbox is `GET /communications/announcements/inbox`: what reaches the person (whole school, their role, them by
   name, the classes they teach) and what they wrote. That is more than the Supabase list, which showed only whole-school
@@ -91,12 +97,14 @@ control throws `NotOnApiError`.
 
 ## Things found in the API while doing this (for the owner)
 
-29. **The chat list is only ids** (the last message and the unread count were added in W1.10e, PR #466, and the web build
-    now shows both). `GET /chat/conversations` answers `peer_user_id`, `last_message_at`, `last_message` and `unread_count`:
-    no name and no role. There is also no "people I may chat with" list and no single-chat read. A plain teacher cannot read `/staff`, so every chat is "Someone at the school" and they cannot start one. Add to
-    each conversation `peer { user_id, full_name, role }`, `last_message { body, sender_id, created_at }` and
-    `unread_count` (from `conversation_members.last_read_at`, which exists and is never returned), plus
-    `GET /chat/contacts` (the people `may_talk` allows, with a name and a role) and `GET /chat/unread-count`.
+29. **The chat list was only ids. RESOLVED for names and for starting a chat with a colleague** (the last message and the unread
+    count were added in W1.10e, PR #466). The API already answered `peer_full_name` and `peer_role` on each conversation and had
+    `GET /chat/contacts` (the teacher reads, `apps/api/docs/TEACHER-READS.md`), but the web did not use them: a plain teacher, who
+    cannot read `/staff`, saw every chat as "Someone at the school" and a picker that said the list was not on the new system.
+    The web now names a chat from the list and offers a plain teacher `GET /chat/contacts` (`apps/api/docs/CHAT-CONTACTS.md`).
+    Still missing: a teacher cannot start a chat with a parent or a learner (no account ids for them: FIG-1614, and whether to
+    offer them is the owner's decision, TEACHER-READS.md open decision 4); there is no single-chat read and no
+    `GET /chat/unread-count` (the badge sums the list).
 30. **No oversight read.** `listMessages` needs membership of the chat, so the office cannot read other people's chats, and
     there is no school-wide list. The Supabase app tells families and teachers "The school's administrators can read this
     chat", and the Communication area is described as reading the school's chats. That is a product and privacy decision

@@ -2976,6 +2976,11 @@ export interface paths {
         /**
          * Get attendance settings
          * @description afternoon_enabled defaults to false. percentage_mode is session or day and defaults to session.
+         *
+         *     Read by holders of `resource.attendance.read`, and also by a member who holds `resource.teaching.read` (a teacher) and teaches
+         *     at least one active class of this school (docs/TEACHER-READS.md part 5): they take that class's register, and this says whether
+         *     the school takes an afternoon one. A teacher who teaches nothing, a parent, a student and a driver get the audited 403. The
+         *     write (`PUT`) stays with `resource.attendance.write`.
          */
         get: operations["getAttendanceSettings"];
         /** Update attendance settings */

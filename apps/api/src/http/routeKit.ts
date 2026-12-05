@@ -125,6 +125,22 @@ export async function calendarReadScope(tx: Tx, auth: RequestAuth, ip: string | 
   return years;
 }
 
+/**
+ * Attendance settings read (docs/TEACHER-READS.md part 5). Holders of `resource.attendance.read` (the Attendance area, a school
+ * administrator) read as before. Anyone else who holds `resource.teaching.read` (a teacher, never a parent, student or driver, even one
+ * wrongly linked to a staff record) AND teaches at least one class by the rule of every teacher read (`teachingClassIds`) may read it
+ * too: they take the register for that class, and the settings say whether the school also takes an afternoon one. A teacher who teaches
+ * nothing, and everyone else, gets the standard audited 403. READ only: `PUT .../attendance-settings` still needs
+ * `resource.attendance.write`.
+ */
+export async function authoriseAttendanceSettingsRead(tx: Tx, auth: RequestAuth, ip: string | null): Promise<void> {
+  const perms = await loadEffectivePermissions(tx, auth.authz);
+  if (perms.has("resource.attendance.read")) return;
+  const tenantId = auth.authz.tenantId;
+  if (tenantId && perms.has(TEACHING_READ) && (await teachingClassIds(tx, { tenantId, userId: auth.user.id })).length > 0) return;
+  await requirePermission(tx, auth.authz, "resource.attendance.read", { ip, deferAudit: true });
+}
+
 /** `limit` and `cursor` query parameters of a paged list. */
 export function pageFrom(request: FastifyRequest): PageInput {
   return parsePage(request.query);
