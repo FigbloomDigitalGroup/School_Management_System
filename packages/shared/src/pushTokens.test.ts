@@ -4,7 +4,7 @@ import { createMemoryTokenStore } from "./api/tokenStore";
 import { initBackend } from "./backend";
 import { deleteDeviceToken, initDeviceTokenStore, registerDeviceToken, resetDeviceTokenStore } from "./pushTokens";
 import * as client from "./supabase";
-import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "./testing/fakeApi";
+import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "./testing/fakeApi";
 
 /**
  * The phone's notification token on the signed-in person's account (FIG-1904, milestone M2: it used to be two Supabase
@@ -91,7 +91,7 @@ function bootApi(routes: Record<string, FakeRoute>, signedIn = true): FakeApi {
   return api;
 }
 
-const registered = (id: string): FakeRoute => ({ status: 201, body: { device_token: { id, platform: "android" } } });
+const registered = (id: string): FakeReply => ({ status: 201, body: { device_token: { id, platform: "android" } } });
 const REVOKE = (id: string) => `POST /v1/me/device-tokens/${id}/revoke`;
 
 describe("registerDeviceToken on the API", () => {
