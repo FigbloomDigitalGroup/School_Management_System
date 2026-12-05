@@ -1,6 +1,7 @@
 // Carries one school's plan out against apps/api, in the order the API needs: the school, its years and terms,
-// staff, classes, learners, class placements, guardians and links, and last the archiving (an archived learner
-// can no longer be placed, linked or marked, so nothing is archived until everything else is in).
+// staff, classes, class teachers, subjects, teaching assignments, learners, class placements, guardians and links,
+// and last the archiving (an archived learner can no longer be placed, linked or marked, and an archived staff
+// member can no longer be given a class or a subject, so nothing is archived until everything else is in).
 //
 // Resumable and safe to re-run: every created record goes in the ledger, every create carries a deterministic
 // Idempotency-Key, and a record the API already holds (a lost ledger) is adopted by its natural key rather than
@@ -198,15 +199,89 @@ export async function applySchool(ctx, plan) {
     }
   }
   for (const c of classesReady) {
-    const teacher = c.teacherStaffKey ? ledger.get(c.teacherStaffKey) : undefined;
     await ensure("classes", c.key, async () =>
       (await api.request("POST", `${T(tenantId)}/classes`, {
         tenantId,
-        body: { academic_year_id: yearId.get(c.yearKey), ...c.body, ...(teacher ? { class_teacher_staff_id: teacher } : {}) },
+        body: { academic_year_id: yearId.get(c.yearKey), ...c.body },
         idempotencyKey: idem(c.key),
       })).body.school_class.id);
   }
   log(`  classes: ${stat("classes").created} new`);
+
+  // Staff whose class or subject links are not all in yet: archiving them now would make the API refuse the rest
+  // on a later run (a class teacher or a teaching assignment must be an active staff member).
+  const keepStaffActive = new Set();
+
+  // ---- 5b. class teachers: a separate step, so a class that already exists (adopted, or made by an earlier run
+  // without its teacher) still gets one. Setting the teacher it already has changes nothing. ----
+  for (const c of classesReady) {
+    if (!c.teacherStaffKey || ledger.has(`classteacher:${c.key}`)) {
+      if (c.teacherStaffKey) stat("class_teachers").skipped += 1;
+      continue;
+    }
+    const klass = ledger.get(c.key);
+    const teacher = ledger.get(c.teacherStaffKey);
+    if (!klass || !teacher) {
+      stat("class_teachers").parentFailed += 1;
+      keepStaffActive.add(c.teacherStaffKey);
+      continue;
+    }
+    const id = await ensure("class_teachers", `classteacher:${c.key}`, async () => {
+      await api.request("PATCH", `${T(tenantId)}/classes/${klass}`, { tenantId, body: { class_teacher_staff_id: teacher } });
+      return teacher;
+    });
+    if (!id) keepStaffActive.add(c.teacherStaffKey);
+  }
+  log(`  class teachers: ${stat("class_teachers").created} set`);
+
+  // ---- 5c. subjects (one school-wide list; the natural key is the code, which the API keeps unique per school) ----
+  await adoptByNaturalKey("subjects", plan.subjects, tenantId, "/subjects", "subjects", (s) => s.body.code.toLowerCase(), (e) => String(e.code).trim().toLowerCase());
+  for (const s of plan.subjects) {
+    await ensure("subjects", s.key, async () =>
+      (await api.request("POST", `${T(tenantId)}/subjects`, { tenantId, body: s.body, idempotencyKey: idem(s.key) })).body.subject.id);
+  }
+  log(`  subjects: ${stat("subjects").created} new`);
+
+  // ---- 5d. teaching assignments: a teacher for one subject in one class. All three records must be in the API. ----
+  const assignmentIds = (a) => ({ staff: ledger.get(a.staffKey), klass: ledger.get(a.classKey), subject: ledger.get(a.subjectKey) });
+  const pendingAssignments = plan.teachingAssignments.filter((a) => !ledger.has(a.key));
+  const assignable = pendingAssignments.filter((a) => Object.values(assignmentIds(a)).every(Boolean));
+  for (const a of pendingAssignments) {
+    if (!assignable.includes(a)) {
+      stat("teaching_assignments").parentFailed += 1;
+      keepStaffActive.add(a.staffKey);
+    }
+  }
+  if (assignable.length > 0) {
+    // A lost ledger: match what the API already holds by (class, subject, teacher). Another teacher on the same
+    // class and subject is not adopted: the create below is refused with 409 and reported.
+    const existing = await api.listAll(`${T(tenantId)}/teaching-assignments`, "assignments", { tenantId });
+    const byKey = new Map(existing.filter((e) => e.active !== false).map((e) => [`${e.class_id}:${e.subject_id}:${e.staff_member_id}`, e.id]));
+    for (const a of assignable) {
+      const ids = assignmentIds(a);
+      const id = byKey.get(`${ids.klass}:${ids.subject}:${ids.staff}`);
+      if (id) {
+        ledger.set(a.key, id);
+        stat("teaching_assignments").adopted += 1;
+      }
+    }
+  }
+  for (const a of plan.teachingAssignments) {
+    if (!pendingAssignments.includes(a)) {
+      stat("teaching_assignments").skipped += 1; // in the ledger from an earlier run
+      continue;
+    }
+    if (!assignable.includes(a) || ledger.has(a.key)) continue; // a parent is missing (counted above), or just adopted
+    const ids = assignmentIds(a);
+    const id = await ensure("teaching_assignments", a.key, async () =>
+      (await api.request("POST", `${T(tenantId)}/teaching-assignments`, {
+        tenantId,
+        body: { staff_member_id: ids.staff, class_id: ids.klass, subject_id: ids.subject },
+        idempotencyKey: idem(a.key),
+      })).body.assignment.id);
+    if (!id) keepStaffActive.add(a.staffKey);
+  }
+  log(`  teaching assignments: ${stat("teaching_assignments").created} new`);
 
   // ---- 6. learners ----
   await adoptByNaturalKey("learners", plan.learners, tenantId, "/learners", "learners", (l) => l.body.admission_no.toLowerCase(), (e) => String(e.admission_no).trim().toLowerCase());
@@ -296,6 +371,12 @@ export async function applySchool(ctx, plan) {
       const id = ledger.get(item.key);
       if (!id) {
         stat(kind).parentFailed += 1;
+        continue;
+      }
+      if (kind === "archived_staff" && keepStaffActive.has(item.key)) {
+        // Left active on purpose: run again once the class or subject links are in, and it is archived then.
+        stat(kind).parentFailed += 1;
+        log(`  not archiving ${item.key}: a class or subject link for this staff member is not in yet`);
         continue;
       }
       await ensure(kind, `archived:${item.key}`, async () => {

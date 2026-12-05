@@ -27,6 +27,21 @@ if (localPropertiesFile.exists()) {
     localProperties.load(new FileInputStream(localPropertiesFile))
 }
 
+// Version (FIG-1895). Google Play refuses an upload whose versionCode is not
+// higher than every earlier one, and a phone will not install an APK over a
+// build with an equal or higher code, so the code cannot be a constant. The
+// release workflow passes -PversionCode (its run number plus an offset). A
+// build on a laptop passes nothing and gets 1, as before. versionName is the
+// "version" in apps/mobile/package.json, so there is one place to change it.
+def packageJson = new groovy.json.JsonSlurper().parse(file("../../package.json"))
+def ciVersionCode = 1
+if (project.hasProperty("versionCode")) {
+    ciVersionCode = project.property("versionCode").toString().toInteger()
+    if (ciVersionCode < 1) {
+        throw new GradleException("-PversionCode must be 1 or more, got " + ciVersionCode)
+    }
+}
+
 /**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
@@ -116,8 +131,8 @@ android {
         applicationId "com.figbloom.schools"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode ciVersionCode
+        versionName packageJson.version
         manifestPlaceholders = [MAPS_API_KEY: localProperties.getProperty("MAPS_API_KEY", "")]
     }
     // A small APK for sending to phones directly. The release workflow passes
