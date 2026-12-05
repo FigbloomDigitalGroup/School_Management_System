@@ -37,6 +37,22 @@ export async function currentUserId(): Promise<string | null> {
   return user?.id ?? null;
 }
 
+/**
+ * Who is signed in, checked with the server, for a screen that cannot go on without it. Unlike currentUserId, a refusal
+ * from the login service is thrown with its own message, and nobody being signed in is thrown too.
+ */
+export async function requireMyUserId(): Promise<string> {
+  if (onApi()) {
+    const id = await currentUserId();
+    if (!id) throw new Error("You are not signed in.");
+    return id;
+  }
+  const { data: { user }, error } = await supabase().auth.getUser();
+  if (error) throw new Error(error.message);
+  if (!user) throw new Error("You are not signed in.");
+  return user.id;
+}
+
 /** Who the login kept in this browser belongs to, without asking the server. Null when there is none. */
 export async function storedSessionUserId(): Promise<string | null> {
   if (onApi()) {
@@ -114,8 +130,18 @@ export async function signInWithEmail(email: string, password: string): Promise<
  * everywhere unless told otherwise). The answer is not checked, as before: the screen goes to sign-in either way.
  */
 export async function signOutHere(): Promise<void> {
-  if (onApi()) { await apiLogout(); forgetApiSchools(); return; }
-  await supabase().auth.signOut({ scope: "local" });
+  await signOutThisDevice();
+}
+
+/**
+ * The same sign-out as signOutHere, but it says how the login service answered, for the phone: with no signal the service
+ * answers with an error and keeps the login, and the phone then deletes the stored login by hand (endLoginEvenOffline).
+ * On the API the login is always forgotten here, so the answer is never an error.
+ */
+export async function signOutThisDevice(): Promise<{ error: unknown }> {
+  if (onApi()) { await apiLogout(); forgetApiSchools(); return { error: null }; }
+  const { error } = await supabase().auth.signOut({ scope: "local" });
+  return { error };
 }
 
 /** Emails a link for choosing a new password; the link opens `redirectTo`. Throws when the service refuses. */
