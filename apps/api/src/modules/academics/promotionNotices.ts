@@ -26,11 +26,15 @@ export interface NoticeClass {
 /**
  * Whether a MOVE is a repeat of the year group. On Supabase a repeater stayed in the class (target = source). On the API a class belongs to
  * one academic year, so repeating is a move into next year's class of the SAME year group. The call has no field for it: it is read from
- * the two classes, so a client cannot say one thing to the family and do another. Same form level (both set) is a repeat; where either
+ * the two classes, so a client cannot say one thing to the family and do another. Same form level (both set, and the same education level when both say it) is a repeat; where either
  * class has no form level, the same education level and the same name (case and spacing ignored) is.
  */
 export function isRepeatMove(source: NoticeClass, target: NoticeClass): boolean {
-  if (source.form_level !== null && target.form_level !== null) return source.form_level === target.form_level;
+  if (source.form_level !== null && target.form_level !== null) {
+    // Form levels repeat across levels (PP1 and Grade 1 are both 1), so when both classes say their level it must match too.
+    const sameLevel = source.education_level === null || target.education_level === null || source.education_level === target.education_level;
+    return source.form_level === target.form_level && sameLevel;
+  }
   const norm = (s: string): string => s.trim().replace(/\s+/g, " ").toLowerCase();
   return source.education_level === target.education_level && norm(source.name) === norm(target.name);
 }

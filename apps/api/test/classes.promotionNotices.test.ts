@@ -518,6 +518,9 @@ describe("class promotion: notices to the family", () => {
       expect(isRepeatMove(c("Baby", null, "pre_primary"), c("Nursery", null, "pre_primary"))).toBe(false);
       expect(isRepeatMove(c("Baby", null, "pre_primary"), c("Baby", null, "primary"))).toBe(false);
       expect(isRepeatMove(c("Form 2 East", 2), c("Form 2 East", null))).toBe(true); // one side has no form level: the names decide
+      // form levels repeat across levels: PP1 and Grade 1 are both 1, so moving from one to the other is not a repeat
+      expect(isRepeatMove(c("PP1 Red", 1, "pre_primary"), c("Grade 1 Red", 1, "primary"))).toBe(false);
+      expect(isRepeatMove(c("Grade 4 A", 4, "primary"), c("Grade 4 B", 4, "primary"))).toBe(true);
     });
 
     it("keeps the count with the key, so a replay can answer it", () => {
