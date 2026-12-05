@@ -1,31 +1,36 @@
 import { useEffect, useRef, useState } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ActivityIndicator, StatusBar, View } from "react-native";
-import { askWhoIsSignedIn, fetchMyAdminAreas, fetchPhoneProfile, fetchPhoneSchool, onSessionChange, openSession, phoneConsolesFor, sessionSchoolSuspended, type AdminArea, type PhoneSchool } from "@figbloom/shared";
+import { CONSOLE_INFO, askWhoIsSignedIn, consolesFor, fetchMyAdminAreas, fetchMyOrganizations, fetchPhoneProfile, fetchPhoneSchool, onSessionChange, openSession, sessionSchoolSuspended, type AdminArea, type PhoneSchool, type Role } from "@figbloom/shared";
 import "./src/lib/client";
 import { AdminNavigation } from "./src/adminNavigation";
 import { FingerprintLock } from "./src/components/FingerprintLock";
 import { NoConnection, SavedCopyNotice } from "./src/components/OfflineNotice";
 import { ConsoleSwitchProvider, type Console } from "./src/lib/consoleSwitch";
+import type { OrgSession, PlatformSession } from "./src/lib/outsideSession";
 import { readSavedSession, saveSession, type AppSession } from "./src/lib/savedSession";
 import { signOutOfThisPhone } from "./src/lib/signOut";
 import { storedUserId } from "./src/lib/storedLogin";
 import type { StaffSession } from "./src/lib/staffSession";
 import { ParentDataProvider } from "./src/data";
 import { Navigation } from "./src/navigation";
+import { OrgNavigation } from "./src/orgNavigation";
+import { PlatformNavigation } from "./src/platformNavigation";
 import { registerPushToken } from "./src/pushNotifications";
 import { ChoosePassword } from "./src/screens/ChoosePassword";
 import { stopLocationTracking } from "./src/screens/driver/locationTask";
 import { SignIn } from "./src/screens/SignIn";
+import { StaffNavigation } from "./src/staffNavigation";
 import { StudentDataProvider } from "./src/studentData";
 import { TeacherNavigation } from "./src/teacherNavigation";
 import { accentFor } from "./src/theme";
 import { ThemeProvider, useTheme } from "./src/ui/ThemeContext";
 
 /** Everyone this phone can open for: what it saved last time, or a person whose screens are live data. */
-type Session = AppSession | StaffSession;
-const isStaff = (session: Session): session is StaffSession =>
-  session.role === "teacher" || session.role === "school_admin" || session.role === "staff";
+type Session = AppSession | StaffSession | OrgSession | PlatformSession;
+const staffRoleOf = (role: Role): StaffSession["role"] | null =>
+  role === "teacher" || role === "school_admin" || role === "staff" ? role : null;
+const isStaff = (session: Session): session is StaffSession => staffRoleOf(session.role) !== null;
 
 /** What only a fresh read of the profile knows: whether the school-issued password still has to be replaced. */
 type FreshExtra = { fullName: string; loginId: string | null; mustChoose: boolean };
@@ -35,9 +40,10 @@ type FreshExtra = { fullName: string; loginId: string | null; mustChoose: boolea
  * mobile has no path to read a tenant slug from, so it is resolved here once
  * at sign-in (and again on every auth state change) and handed down.
  *
- * One app for every role this phone serves: a parent, a learner, a driver, a teacher, a school admin or another
- * member of staff gets their own screens from the role on the profile. A teacher who holds admin areas has the
- * school's admin screens too (a switch in More), and the admin screens always ask for the fingerprint.
+ * One app for every role this phone serves: a parent, a learner, a driver, a teacher, a school admin, another member of
+ * staff, an organization administrator or a platform administrator gets their own screens from the role on the profile.
+ * Whoever holds more than one console (consolesFor: a teacher or other staff member who holds admin areas) can switch
+ * between them, and the school's admin screens always ask for the fingerprint.
  *
  * "Cannot reach the server" is not "signed out" (FIG-1487): with no signal the app opens from the identity the
  * phone saved last time (parent and learner, whose figures are cached too), or on a "No connection" page (a driver
@@ -64,11 +70,12 @@ function AppContent() {
   // signed-out branch then signs this phone out and sign-in says why.
   const suspendedFound = useRef(false);
   const [suspendedNotice, setSuspendedNotice] = useState(false);
-  // Signed in with an account this app has no screens for (an org admin, a platform admin, staff with no admin area or only the visitor log):
-  // it is signed out the same way, and sign-in says why instead of just coming back.
+  // Signed in with an account that holds no console and has no screens of its own (a role the app does not know, a member of staff,
+  // teacher or driver with no school, an organization administrator with no organization): it is signed out the same way, and
+  // sign-in says why instead of just coming back.
   const unsupportedFound = useRef(false);
   const [unsupportedNotice, setUnsupportedNotice] = useState(false);
-  // A teacher who holds admin areas has two consoles; which one is on screen. Everyone else has the one they were given.
+  // Which console is on screen, for someone who holds more than one. Anyone not on it (or whose first console is another) is on their first.
   const [consoleOn, setConsoleOn] = useState<Console>("own");
 
   useEffect(() => {
@@ -82,14 +89,30 @@ function AppContent() {
           const read = await fetchPhoneProfile(userId).then((row) => ({ row }), () => null);
           if (!read) return "no-signal";
           const profile = read.row;
-          const isStaffRole = !!profile && (profile.role === "teacher" || profile.role === "school_admin" || profile.role === "staff");
-          const isSupportedRole = profile && (isStaffRole || profile.role === "parent" || profile.role === "student" || profile.role === "driver");
+          const staffRole = profile ? staffRoleOf(profile.role) : null;
+          const isStaffRole = staffRole !== null;
+          const isOutsideRole = !!profile && (profile.role === "org_admin" || profile.role === "super_admin");
+          const isSupportedRole = profile && (isStaffRole || isOutsideRole || profile.role === "parent" || profile.role === "student" || profile.role === "driver");
           if (!isSupportedRole || ((profile.role === "driver" || isStaffRole) && !profile.tenant_id)) {
-            // Org admins and platform roles have no home here — the web console is theirs.
             // A driver or member of staff with no tenant is a data problem (each belongs to exactly one school),
             // not a session this app can serve.
             if (profile) unsupportedFound.current = true;
             return "unsupported";
+          }
+
+          // An organization administrator and a platform administrator belong to no school: no school row to read, no school to be
+          // suspended. They open their own console; the shell is live data only, so nothing is saved for them.
+          if (isOutsideRole) {
+            const extra = { fullName: profile.full_name, loginId: profile.login_id, mustChoose: profile.must_change_password };
+            if (profile.role === "super_admin") {
+              return { session: { role: "super_admin", accent: "#7A1F2B", profileId: userId, fullName: profile.full_name }, extra };
+            }
+            const read = await fetchMyOrganizations(userId).then((organizations) => ({ organizations }), () => null);
+            if (!read) return "no-signal";
+            // No organization to open: an account with no membership, the same as a teacher with no school.
+            if (read.organizations.length === 0) { unsupportedFound.current = true; return "unsupported"; }
+            const organizations = read.organizations.map((o) => ({ id: o.id, name: o.name, slug: o.slug, status: o.status }));
+            return { session: { role: "org_admin", accent: "#7A1F2B", profileId: userId, fullName: profile.full_name, organizations }, extra };
           }
 
           let accent = "#7A1F2B";
@@ -108,28 +131,29 @@ function AppContent() {
           }
 
           let fresh: Session;
-          if (isStaffRole) {
+          if (staffRole) {
             // Which admin screens a teacher or other staff member holds. A failed lookup leaves a teacher with their
             // own console only, never more; other staff have nothing else to open, so it is "cannot reach", not "no".
             let adminAreas: AdminArea[] = [];
             if (profile.role !== "school_admin") {
               try { adminAreas = await fetchMyAdminAreas(); } catch { if (profile.role === "staff") return "no-signal"; }
             }
-            const consoles = phoneConsolesFor(profile.role, adminAreas);
-            // Other staff with no admin area (or only the visitor log, which the phone has no screen for) have nothing
-            // to open on the phone: the web console is theirs.
-            if (!consoles.teacher && !consoles.admin) { unsupportedFound.current = true; return "unsupported"; }
+            // Every teacher, school admin and other staff member holds a console (other staff their own staff console, which is
+            // what an account with no admin area or only the visitor log opens now); the list is empty only for a role with none.
+            if (consolesFor({ role: staffRole, adminAreas }).length === 0) { unsupportedFound.current = true; return "unsupported"; }
             if (!tenant?.name || !tenant.slug) return "no-signal";
             fresh = {
-              role: profile.role, accent, profileId: userId, tenantId: profile.tenant_id!, fullName: profile.full_name, country,
+              role: staffRole, accent, profileId: userId, tenantId: profile.tenant_id!, fullName: profile.full_name, country,
               adminAreas, school: { name: tenant.name, slug: tenant.slug }, title: profile.staff_title ?? null,
               // FIG-1514: the register's date and default session follow the school's own time zone.
               timezone: tenant.timezone || "Africa/Nairobi",
             };
           } else if (profile.role === "driver") {
             fresh = { role: "driver", accent, profileId: userId, tenantId: profile.tenant_id!, fullName: profile.full_name };
-          } else {
+          } else if (profile.role === "parent" || profile.role === "student") {
             fresh = { role: profile.role, accent, profileId: userId, country, tenantId: profile.tenant_id! };
+          } else {
+            return "unsupported";
           }
           return { session: fresh, extra: { fullName: profile.full_name, loginId: profile.login_id, mustChoose: profile.must_change_password } };
         },
@@ -181,15 +205,19 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    if (session) void registerPushToken();
+    // Nothing the school sends goes to an organization or platform administrator, so they are not asked for the permission.
+    if (session && session.role !== "org_admin" && session.role !== "super_admin") void registerPushToken();
   }, [session]);
 
   const a = accentFor(session?.accent ?? "#7A1F2B");
   const staff = session && isStaff(session) ? session : null;
-  const consoles = staff ? phoneConsolesFor(staff.role, staff.adminAreas) : null;
-  // A school admin or other staff member has only the admin console; a teacher who holds areas starts on their own.
-  const onAdmin = !!consoles?.admin && (!consoles.teacher || consoleOn === "admin");
-  const canSwitch = !!consoles?.teacher && !!consoles.admin;
+  // Every console this person holds; the first is where they open (a teacher on their own, other staff with areas on the admin one).
+  const held = session ? consolesFor({ role: session.role, adminAreas: staff?.adminAreas }) : [];
+  const current: Console | null = held.includes(consoleOn) ? consoleOn : held[0] ?? null;
+  const onAdmin = current === "admin";
+  const canSwitch = held.length > 1;
+  // From the admin screens, the way out of the required lock is the console they came from (a teacher's "Back to teacher screens").
+  const cameFrom = held.find((c) => c !== "admin");
 
   if (loading) {
     return (
@@ -212,7 +240,7 @@ function AppContent() {
           accent={session.accent}
           beforeSignOut={session.role === "driver" ? stopLocationTracking : undefined}
           required={onAdmin}
-          onLeave={onAdmin && canSwitch ? { label: "Back to teacher screens", run: () => setConsoleOn("own") } : undefined}
+          onLeave={onAdmin && canSwitch && cameFrom ? { label: CONSOLE_INFO[cameFrom].backLabel, run: () => setConsoleOn(cameFrom) } : undefined}
         >
           {connection === "saved" && <SavedCopyNotice onRetry={() => retry.current()} retrying={retrying} />}
           {choosePassword ? (
@@ -230,18 +258,22 @@ function AppContent() {
             <StudentDataProvider profileId={session.profileId} accent={session.accent} country={session.country} tenantId={session.tenantId}>
               <Navigation role="student" accent={session.accent} profileId={session.profileId} />
             </StudentDataProvider>
-          ) : staff ? (
-            <ConsoleSwitchProvider value={{ current: onAdmin ? "admin" : "own", canSwitch, switchTo: setConsoleOn }}>
-              {onAdmin ? <AdminNavigation session={staff} /> : <TeacherNavigation session={staff} />}
-            </ConsoleSwitchProvider>
-          ) : (
+          ) : session.role === "driver" ? (
             <Navigation
               role="driver"
               accent={session.accent}
               profileId={session.profileId}
               driver={{ driverId: session.profileId, tenantId: session.tenantId, fullName: session.fullName }}
             />
-          )}
+          ) : current ? (
+            <ConsoleSwitchProvider value={{ current, consoles: held, canSwitch, switchTo: setConsoleOn }}>
+              {session.role === "org_admin" ? <OrgNavigation session={session} />
+                : session.role === "super_admin" ? <PlatformNavigation session={session} />
+                : current === "admin" ? <AdminNavigation session={session} />
+                : current === "staff" ? <StaffNavigation session={session} />
+                : <TeacherNavigation session={session} />}
+            </ConsoleSwitchProvider>
+          ) : null}
         </FingerprintLock>
       ) : connection === "none" ? (
         <NoConnection onRetry={() => retry.current()} retrying={retrying} onSignOut={() => void signOutOfThisPhone()} />

@@ -14,6 +14,7 @@ jest.mock("./lib/client", () => ({}));
 jest.mock("./lib/signOut", () => ({ signOutOfThisPhone: jest.fn(() => Promise.resolve()) }));
 const { signOutOfThisPhone } = jest.requireMock("./lib/signOut") as { signOutOfThisPhone: jest.Mock };
 jest.mock("./pushNotifications", () => ({ registerPushToken: jest.fn() }));
+const { registerPushToken } = jest.requireMock("./pushNotifications") as { registerPushToken: jest.Mock };
 jest.mock("./screens/driver/locationTask", () => ({ stopLocationTracking: jest.fn() }));
 // The lock is replaced by a marker that says whether it was told to be required (the admin screens), then shows its children.
 jest.mock("./components/FingerprintLock", () => ({
@@ -52,11 +53,44 @@ jest.mock("./teacherNavigation", () => {
     },
   };
 });
-jest.mock("./adminNavigation", () => ({ AdminNavigation: () => <MockText>ADMIN CONSOLE</MockText> }));
+// The admin console is a marker with the way back the real Home screen has: to the console the person came from.
+jest.mock("./adminNavigation", () => {
+  const { useConsoleSwitch } = jest.requireActual("./lib/consoleSwitch");
+  return {
+    AdminNavigation: () => {
+      const { consoles, canSwitch, switchTo } = useConsoleSwitch();
+      const back = consoles.find((c: string) => c !== "admin");
+      return (
+        <>
+          <MockText>ADMIN CONSOLE</MockText>
+          {canSwitch && <MockPressable onPress={() => switchTo(back)}><MockText>Back from admin</MockText></MockPressable>}
+        </>
+      );
+    },
+  };
+});
+// Staff's own console is a marker with the way to the admin screens, which a member of staff who holds areas has (the switcher's job).
+jest.mock("./staffNavigation", () => {
+  const { useConsoleSwitch } = jest.requireActual("./lib/consoleSwitch");
+  return {
+    StaffNavigation: () => {
+      const { canSwitch, switchTo } = useConsoleSwitch();
+      return (
+        <>
+          <MockText>STAFF CONSOLE</MockText>
+          {canSwitch && <MockPressable onPress={() => switchTo("admin")}><MockText>Switch to admin</MockText></MockPressable>}
+        </>
+      );
+    },
+  };
+});
+jest.mock("./orgNavigation", () => ({ OrgNavigation: ({ session }: { session: { organizations: { name: string }[] } }) => <MockText>{`ORG CONSOLE: ${session.organizations.map((o) => o.name).join(", ")}`}</MockText> }));
+jest.mock("./platformNavigation", () => ({ PlatformNavigation: ({ session }: { session: { fullName: string } }) => <MockText>{`PLATFORM CONSOLE: ${session.fullName}`}</MockText> }));
 // The phone's own calls are shared functions (packages/shared session.ts), so those are what stands in for the server here.
 jest.mock("@figbloom/shared", () => ({
   ...jest.requireActual("@figbloom/shared"),
   askWhoIsSignedIn: jest.fn(), fetchPhoneProfile: jest.fn(), fetchPhoneSchool: jest.fn(), onSessionChange: jest.fn(), fetchMyAdminAreas: jest.fn(),
+  fetchMyOrganizations: jest.fn(),
 }));
 
 const askWhoIsSignedIn = shared.askWhoIsSignedIn as unknown as jest.Mock;
@@ -64,6 +98,8 @@ const fetchPhoneProfile = shared.fetchPhoneProfile as unknown as jest.Mock;
 const fetchPhoneSchool = shared.fetchPhoneSchool as unknown as jest.Mock;
 const onSessionChange = shared.onSessionChange as unknown as jest.Mock;
 const fetchMyAdminAreas = shared.fetchMyAdminAreas as unknown as jest.Mock;
+const fetchMyOrganizations = shared.fetchMyOrganizations as unknown as jest.Mock;
+const ORG = { id: "org-1", name: "Kijani Schools Trust", slug: "kijani-trust", status: "active" };
 
 const REFUSED = { name: "AuthApiError", message: "invalid JWT", status: 401 };
 const NO_LOGIN = { name: "AuthSessionMissingError", message: "Auth session missing!" };
@@ -102,6 +138,8 @@ beforeEach(async () => {
   fetchPhoneSchool.mockReset().mockResolvedValue({ accent: "#7A1F2B", country: "KE", name: "Kijani Ridge", slug: "kijani", timezone: null });
   onSessionChange.mockReset().mockReturnValue(() => {});
   fetchMyAdminAreas.mockReset().mockResolvedValue([]);
+  fetchMyOrganizations.mockReset().mockResolvedValue([ORG]);
+  registerPushToken.mockClear();
   signOutOfThisPhone.mockClear();
 });
 
@@ -242,28 +280,50 @@ describe("opening the app", () => {
     expect(await AsyncStorage.getItem(SAVED_KEY)).toBeNull();
   });
 
-  it("opens the admin console for other staff who hold an area, and keeps those who hold none on the sign-in screen", async () => {
+  it("opens other staff who hold an area on the admin console, as before, and gives those who hold none their own staff console", async () => {
     await storeLogin();
     server.profile = { ...parentProfile, role: "staff", full_name: "Peter Otieno" };
     fetchMyAdminAreas.mockResolvedValue(["fees"]);
     const first = open();
     expect(await screen.findByText("ADMIN CONSOLE")).toBeTruthy();
+    expect(screen.getByText("LOCK REQUIRED")).toBeTruthy();
     first.unmount();
 
     fetchMyAdminAreas.mockResolvedValue([]);
     open();
-    expect(await screen.findByText("SIGN-IN SCREEN")).toBeTruthy();
-    expect(screen.getByText("NOT ON THE PHONE NOTICE")).toBeTruthy();
+    expect(await screen.findByText("STAFF CONSOLE")).toBeTruthy();
+    expect(screen.getByText("LOCK OPTIONAL")).toBeTruthy();
+    expect(screen.queryByText("SIGN-IN SCREEN")).toBeNull();
+    expect(screen.queryByText("NOT ON THE PHONE NOTICE")).toBeNull();
+    expect(screen.queryByText("Switch to admin")).toBeNull();
   });
 
-  it("does not open an empty admin console for staff whose only area is the visitor log, which the phone has no screen for", async () => {
+  it("does not open an empty admin console for staff whose only area is the visitor log, which the phone has no screen for: they have their staff console", async () => {
     await storeLogin();
     server.profile = { ...parentProfile, role: "staff", full_name: "Rose Atieno" };
     fetchMyAdminAreas.mockResolvedValue(["visitors"]);
     open();
-    expect(await screen.findByText("SIGN-IN SCREEN")).toBeTruthy();
-    expect(screen.getByText("NOT ON THE PHONE NOTICE")).toBeTruthy();
+    expect(await screen.findByText("STAFF CONSOLE")).toBeTruthy();
     expect(screen.queryByText("ADMIN CONSOLE")).toBeNull();
+    expect(screen.queryByText("Switch to admin")).toBeNull();
+  });
+
+  it("lets other staff who hold an area switch between the admin console (behind a required lock) and their staff console", async () => {
+    await storeLogin();
+    server.profile = { ...parentProfile, role: "staff", full_name: "Peter Otieno" };
+    fetchMyAdminAreas.mockResolvedValue(["fees"]);
+    open();
+    await screen.findByText("ADMIN CONSOLE");
+    expect(screen.getByText("LEAVE: Back to staff screens")).toBeTruthy();
+
+    await act(async () => { fireEvent.press(screen.getByText("Back from admin")); });
+    expect(screen.getByText("STAFF CONSOLE")).toBeTruthy();
+    expect(screen.getByText("LOCK OPTIONAL")).toBeTruthy();
+    expect(screen.queryByText("ADMIN CONSOLE")).toBeNull();
+
+    await act(async () => { fireEvent.press(screen.getByText("Switch to admin")); });
+    expect(screen.getByText("ADMIN CONSOLE")).toBeTruthy();
+    expect(screen.getByText("LOCK REQUIRED")).toBeTruthy();
   });
 
   it("keeps a teacher whose only area is the visitor log on their own screens, with no way to an empty admin console", async () => {
@@ -323,16 +383,71 @@ describe("opening the app", () => {
     expect(await screen.findByText("SIGN-IN SCREEN")).toBeTruthy();
   });
 
-  it("signs out a login for a role this app has no home for (an org admin, a platform admin), and says so on the sign-in screen", async () => {
+  it("opens an org admin on their organization's console, with the fingerprint lock optional, and saves nothing", async () => {
+    await storeLogin();
+    server.profile = { ...parentProfile, role: "org_admin", tenant_id: null, full_name: "Joyce Mwangi" };
+    open();
+    expect(await screen.findByText("ORG CONSOLE: Kijani Schools Trust")).toBeTruthy();
+    expect(screen.getByText("LOCK OPTIONAL")).toBeTruthy();
+    expect(screen.queryByText("SIGN-IN SCREEN")).toBeNull();
+    expect(screen.queryByText("NOT ON THE PHONE NOTICE")).toBeNull();
+    expect(signOutOfThisPhone).not.toHaveBeenCalled();
+    expect(fetchMyOrganizations).toHaveBeenCalledWith("ann");
+    expect(fetchPhoneSchool).not.toHaveBeenCalled(); // they belong to no school
+    expect(registerPushToken).not.toHaveBeenCalled(); // the school sends them nothing
+    expect(await AsyncStorage.getItem(SAVED_KEY)).toBeNull();
+  });
+
+  it("opens an org admin who runs several organizations on the one console, with all of them", async () => {
+    await storeLogin();
+    server.profile = { ...parentProfile, role: "org_admin", tenant_id: null };
+    fetchMyOrganizations.mockResolvedValue([ORG, { ...ORG, id: "org-2", name: "Coast Academies" }]);
+    open();
+    expect(await screen.findByText("ORG CONSOLE: Kijani Schools Trust, Coast Academies")).toBeTruthy();
+  });
+
+  it("opens a platform admin on the platform console, and saves nothing", async () => {
+    await storeLogin();
+    server.profile = { ...parentProfile, role: "super_admin", tenant_id: null, full_name: "Mike Otieno" };
+    open();
+    expect(await screen.findByText("PLATFORM CONSOLE: Mike Otieno")).toBeTruthy();
+    expect(screen.getByText("LOCK OPTIONAL")).toBeTruthy();
+    expect(screen.queryByText("NOT ON THE PHONE NOTICE")).toBeNull();
+    expect(signOutOfThisPhone).not.toHaveBeenCalled();
+    expect(fetchMyOrganizations).not.toHaveBeenCalled();
+    expect(registerPushToken).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(SAVED_KEY)).toBeNull();
+  });
+
+  it("still signs out an org admin who runs no organization (no membership), and says so on the sign-in screen", async () => {
+    await storeLogin();
+    server.profile = { ...parentProfile, role: "org_admin", tenant_id: null };
+    fetchMyOrganizations.mockResolvedValue([]);
+    open();
+    expect(await screen.findByText("SIGN-IN SCREEN")).toBeTruthy();
+    expect(await screen.findByText("NOT ON THE PHONE NOTICE")).toBeTruthy();
+    expect(signOutOfThisPhone).toHaveBeenCalledTimes(1);
+  });
+
+  it("says there is no connection, not 'sign in', when an org admin's organizations cannot be read", async () => {
+    await storeLogin();
+    server.profile = { ...parentProfile, role: "org_admin", tenant_id: null };
+    fetchMyOrganizations.mockRejectedValue(new Error("Network request failed"));
+    open();
+    expect(await screen.findByText(NO_CONNECTION_TITLE)).toBeTruthy();
+    expect(screen.queryByText("SIGN-IN SCREEN")).toBeNull();
+    expect(signOutOfThisPhone).not.toHaveBeenCalled();
+  });
+
+  it("gives an org admin and a platform admin the no-connection page with no signal: their consoles are live data", async () => {
     for (const role of ["org_admin", "super_admin"]) {
       await AsyncStorage.clear();
-      signOutOfThisPhone.mockClear();
       await storeLogin();
+      server.down = true;
       server.profile = { ...parentProfile, role, tenant_id: null };
       const view = open();
-      expect(await screen.findByText("SIGN-IN SCREEN")).toBeTruthy();
-      expect(await screen.findByText("NOT ON THE PHONE NOTICE")).toBeTruthy();
-      expect(signOutOfThisPhone).toHaveBeenCalledTimes(1);
+      expect(await screen.findByText(NO_CONNECTION_TITLE)).toBeTruthy();
+      expect(screen.queryByText("SIGN-IN SCREEN")).toBeNull();
       view.unmount();
     }
   });
