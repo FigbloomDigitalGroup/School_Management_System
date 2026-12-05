@@ -20,9 +20,11 @@ export function QrCode({ value, label, size = 208, fallback = null }: { value: s
   const styles = useStyles();
   const drawing = useMemo(() => qrDrawing(value), [value]);
   if (!drawing) return <>{fallback}</>;
+  // A whole number of dp per module, so the edges between modules fall on the same dp (as near as the phone's density allows).
+  const px = Math.max(2, Math.floor(size / drawing.viewBoxSize)) * drawing.viewBoxSize;
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={label} testID="qr-code" style={[styles.frame, { width: size, height: size }]}>
-      <Svg width={size} height={size} viewBox={`0 0 ${drawing.viewBoxSize} ${drawing.viewBoxSize}`} shapeRendering="crispEdges">
+    <View accessible accessibilityRole="image" accessibilityLabel={label} testID="qr-code" style={[styles.frame, { width: px, height: px }]}>
+      <Svg width={px} height={px} viewBox={`0 0 ${drawing.viewBoxSize} ${drawing.viewBoxSize}`}>
         <Rect width={drawing.viewBoxSize} height={drawing.viewBoxSize} fill={PAPER} />
         <Path d={drawing.d} fill={INK} />
       </Svg>
