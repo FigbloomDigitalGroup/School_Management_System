@@ -5375,6 +5375,76 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/classes/{classId}/promotion:
+    post:
+      tags:
+        - academics
+      summary: Promote a class
+      description: "At year end, in one transaction, moves learners of this class into classes of a LATER academic year
+        (`moves`) and takes the leavers off the roll (`leavers`). Every learner named must be an active member of this
+        class: their membership in it ends, a mover gets a membership in the target class, a leaver is archived (as
+        `POST /learners/{learnerId}/archive`, which also ends any other open membership). A learner not named stays in the
+        class. At most 500 learners and 50 target classes per call, each learner named once. Needs
+        `resource.academics.write`, and also `resource.learner.write` when `leavers` is not empty. 404 when the class is
+        not in this school. 400 when a target class is unknown, in another school, archived, or not in a later academic
+        year than this class, when the class is archived, or when no learner is named. 409 when any learner named is not an
+        active member of this class (an unknown id, another school's learner, one who already moved and one who left get
+        this one answer; nothing changes) or already has a class in the year they would move to. Counts only are
+        written to the audit log. The current academic year is not changed, and fees, timetable and teaching assignments
+        are not touched. A repeated call with the same `Idempotency-Key` and body returns the first answer."
+      operationId: promoteSchoolClass
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: classId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostClassPromotionRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - promotion
+                properties:
+                  promotion:
+                    $ref: "#/components/schemas/ClassPromotion"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/class-memberships:
     post:
       tags:
@@ -30275,6 +30345,80 @@ components:
               maxLength: 64
             - type: "null"
       additionalProperties: false
+    PostClassPromotionRequest:
+      type: object
+      properties:
+        moves:
+          maxItems: 50
+          type: array
+          items:
+            type: object
+            properties:
+              to_class_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              learner_ids:
+                minItems: 1
+                maxItems: 500
+                type: array
+                items:
+                  type: string
+                  format: uuid
+                  pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            required:
+              - to_class_id
+              - learner_ids
+            additionalProperties: false
+        leavers:
+          maxItems: 500
+          type: array
+          items:
+            type: string
+            format: uuid
+            pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+      additionalProperties: false
+    ClassPromotion:
+      type: object
+      additionalProperties: false
+      required:
+        - promotion_id
+        - class_id
+        - moved
+        - left
+        - destinations
+      properties:
+        promotion_id:
+          type: string
+          format: uuid
+        class_id:
+          type: string
+          format: uuid
+          description: The class that was promoted.
+        moved:
+          type: integer
+          minimum: 0
+          description: Learners placed in a class of a later year.
+        left:
+          type: integer
+          minimum: 0
+          description: Learners taken off the roll.
+        destinations:
+          type: array
+          description: How many learners went into each target class, in the order of the request.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - class_id
+              - count
+            properties:
+              class_id:
+                type: string
+                format: uuid
+              count:
+                type: integer
+                minimum: 1
     PostClassMembershipsRequest:
       type: object
       properties:

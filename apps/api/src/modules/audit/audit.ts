@@ -50,6 +50,7 @@ export type SecurityEventType =
   | "academics.class.created"
   | "academics.class.updated"
   | "academics.class.archived"
+  | "academics.class.promoted"
   | "academics.membership.assigned"
   | "academics.membership.archived"
   | "academics.teaching_assignment.created"
