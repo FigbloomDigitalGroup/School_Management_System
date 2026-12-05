@@ -76,4 +76,18 @@ describe("the words under the title on the API build", () => {
     expect(PROMOTE_BLURB_API).toContain("Learners you move are placed in a class of a later academic year. Nobody is sent a notice from here. The current academic year is changed separately.");
     expect(PROMOTE_BLURB_API).not.toMatch(/notice home|sends a notice/i);
   });
+
+  it("keeps each learner's select inside its row when a class has a long name (it can shrink, and is capped at over half the row)", () => {
+    const longName = "ZZ Form 3 Crowd with a deliberately very long class name";
+    const out = renderToStaticMarkup(createElement(PromoteClassView, {
+      sourceClass: { ...source, name: longName }, years, rows: rows("src"), onTarget: () => {}, onReset: () => {},
+    }));
+    const select = /<select[^>]*>/.exec(out)?.[0] ?? "";
+    expect(out).toContain(`Stay in ${longName} (not moved)`);
+    expect(select).toMatch(/class="[^"]*min-w-0/);
+    expect(select).toMatch(/class="[^"]*max-w-\[55%\]/);
+    // The one column of the list may shrink below its widest row (the same trap as the dialog's own, FIG-1471), or the select is pushed past the window.
+    expect(out).toMatch(/<ul class="[^"]*grid-cols-\[minmax\(0,1fr\)\]/);
+    expect(out).toMatch(/<div class="grid grid-cols-\[minmax\(0,1fr\)\]/);
+  });
 });

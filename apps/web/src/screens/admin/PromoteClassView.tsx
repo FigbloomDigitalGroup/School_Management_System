@@ -25,7 +25,7 @@ export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }
   const plan = planPromotion(sourceClass.id, rows);
   const named = plan.moved + plan.leavers.length;
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <div className="flex flex-wrap items-center gap-4 text-[12px] text-ink-muted">
         <span><strong className="text-ink">{plan.moved}</strong> moving up</span>
         <span><strong className="text-ink">{plan.staying}</strong> staying</span>
@@ -52,7 +52,7 @@ export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }
         </span>
       </div>
 
-      <ul className="grid gap-1.5">
+      <ul className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
         {rows.map((r) => (
           <li key={r.id} className="flex items-center gap-3 rounded-lg border border-line-soft px-3 py-2">
             <span className="min-w-0 flex-1">
@@ -63,7 +63,7 @@ export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }
               value={r.target}
               onChange={(e) => onTarget(r.id, e.target.value)}
               aria-label={`Where ${r.full_name} goes next`}
-              className="rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
+              className="min-w-0 max-w-[55%] rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
             >
               <option value={sourceClass.id}>Stay in {sourceClass.name} (not moved)</option>
               {years.map((y) => (
