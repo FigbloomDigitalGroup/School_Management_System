@@ -76,8 +76,9 @@ describe("OA-1 static contract", () => {
     // + W1.9 (no migration; 029 grants): PATCH and archive a timetable slot;
     // + W1.10c (migration 134): DELETE (clear) a competency rating;
     // + migration 132 (W1.8): PATCH he-course, list/add a section meeting, PATCH/archive a meeting, withdraw an enrolment;
-    // + W2.15 (no migration): promote a class.
-    expect(stage910Ops().length).toBe(111);
+    // + W2.15 (no migration): promote a class;
+    // + the promotion roster read (no migration): everything the Promote window needs about a class.
+    expect(stage910Ops().length).toBe(112);
   });
 });
 
@@ -293,6 +294,7 @@ describe("OA-1 runtime conformance tour", () => {
       const nextYear = await call("POST", `${T}/academic-years`, v, { label: "Tour next year", starts_on: "2036-01-01", ends_on: "2036-12-31" });
       const nextClass = await call("POST", `${T}/classes`, v, { academic_year_id: nextYear.academic_year.id, name: "Tour next class", form_level: 2 });
       await call("POST", `${T}/class-memberships`, v, { learner_id: v.learnerId, class_id: v.classId });
+      await call("GET", `${T}/classes/{classId}/promotion-roster`, v);
       await call("POST", `${T}/classes/{classId}/promotion`, v, { moves: [{ to_class_id: nextClass.school_class.id, learner_ids: [v.learnerId] }] });
     }
     // W1.9: archive the timetable slot before ending the assignment and class

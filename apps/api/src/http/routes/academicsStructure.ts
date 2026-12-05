@@ -47,6 +47,7 @@ import {
   PROMOTION_MAX_LEARNERS,
   authorisePromotion,
   authoriseTakingOffRoll,
+  getPromotionRoster,
   normalisePromotionRequest,
   promoteClass,
   promotionFingerprintBody,
@@ -533,6 +534,19 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
     });
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
+  });
+
+  // Everything the Promote window needs about ONE class, in one read (docs/CLASS-PROMOTION.md, "The roster read"). Who may read it is exactly who
+  // may promote the class: `authorisePromotion` (the Academics right, or the class teacher of THIS class), decided before anything else is read, with
+  // the same audited 403 for everyone else whether the class exists or not. Like the other roster reads it writes no audit event when it answers.
+  app.get("/v1/tenants/:tenantId/classes/:classId/promotion-roster", async (request) => {
+    const params = request.params as { tenantId: string; classId: string };
+    assertUuid(params.classId, "classId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await authorisePromotion(tx, auth.authz, params.classId, ip);
+      const promotion_roster = await getPromotionRoster(tx, { tenantId: params.tenantId, classId: params.classId });
+      return { promotion_roster };
+    });
   });
 
   app.post("/v1/tenants/:tenantId/class-memberships", async (request, reply) => {
