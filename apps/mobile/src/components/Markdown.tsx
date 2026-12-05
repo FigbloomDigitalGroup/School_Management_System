@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type JSX } from "react";
 import { Linking, ScrollView, Text, View } from "react-native";
 import { parseMarkdown, safeHref, type AiChatSource, type Block, type Inline } from "@figbloom/shared";
 import { useTheme } from "../ui/ThemeContext";
