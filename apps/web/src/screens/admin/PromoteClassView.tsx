@@ -34,8 +34,8 @@ export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }
 
       {years.length === 0 && (
         <p role="note" className="rounded-lg border border-line-soft bg-sunken px-3 py-2.5 text-[12.5px] text-ink-muted">
-          There are no classes in a later academic year yet, so nobody can be moved up from here. Create next year&apos;s classes first, on the Classes page.
-          You can still take learners off the roll.
+          There are no classes in a later academic year yet, so nobody can be moved up from here. Press Set up next year on the Classes page to make
+          next year&apos;s classes first. You can still take learners off the roll.
         </p>
       )}
       {named > PROMOTION_MAX_LEARNERS && (

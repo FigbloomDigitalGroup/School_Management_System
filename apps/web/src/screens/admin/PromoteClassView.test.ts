@@ -55,7 +55,9 @@ describe("the Promote window body on the API build", () => {
   it("points to the Classes page when no class of a later year exists, and still offers Stay and the leaving rows", () => {
     const out = text(html({ years: [], rows: rows("src") }));
     expect(out).toContain("There are no classes in a later academic year yet");
-    expect(out).toContain("Create next year's classes first, on the Classes page");
+    // It names the button that exists (Classes page, "Set up next year"), not a Classes page job that cannot make a later year's class.
+    expect(out).toContain("Press Set up next year on the Classes page to make next year's classes first.");
+    expect(out).not.toContain("Create next year's classes");
     expect(out).toContain("Stay in Form 2 East (not moved)");
     expect(out).toContain("Leaving — withdrawn from school");
     expect(text(html())).not.toContain("There are no classes in a later academic year");
