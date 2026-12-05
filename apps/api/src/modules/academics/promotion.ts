@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Tx } from "../../db/sql.js";
-import { conflict, notFound, validationError } from "../../http/errors.js";
+import { conflict, forbidden, notFound, validationError } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
+import { hasPermission, requirePermission, type AuthzContext } from "../rbac/authorize.js";
+import { userIsClassTeacher } from "./attendance.js";
+import { TEACHING_READ } from "./teaching.js";
 
 /**
  * Class promotion (roadmap W2.15, docs/CLASS-PROMOTION.md): at year end the school moves a class's learners into classes of
@@ -9,7 +12,52 @@ import { recordSecurityEvent } from "../audit/audit.js";
  * active member of the class; all of them have that membership ended; the movers get a membership in their target
  * class; the leavers are archived (the same change as `POST /learners/{id}/archive`, which also ends every other open
  * membership). A learner not named stays where they are. Nothing is half done: any refusal rolls the whole call back.
+ *
+ * A learner taken off the roll is a `leaver` (reason `left`: withdrawn from the school) or a `graduate` (reason `graduated`: completed
+ * their last class); both are archived the same way and the reason is stored on the learner (migration 148, owner decision of 5 Dec 2026).
  */
+
+/**
+ * OWNER QUESTION, NOT DECIDED (docs/CLASS-PROMOTION.md, question 1): may the CLASS TEACHER of a class take learners off the roll (leavers and
+ * graduates) when promoting it, without also holding `resource.learner.write` (the People right that archiving a learner needs)?
+ * The safe default is NO: a class teacher may move learners only, and is refused (403) if they name anyone to leave or graduate unless they
+ * also hold the People right. Set this to `false` to let a class teacher do both. This constant is the only place that decides it.
+ * (Someone who holds `resource.academics.write` is not affected: they always need the People right for leavers and graduates, as before.)
+ */
+export const CLASS_TEACHER_NEEDS_LEARNER_RIGHT_TO_TAKE_OFF_ROLL = true;
+
+/** How the caller may promote this class: `academics` (the Academics right, today's rule) or `class_teacher` (their own class, owner decision of 5 Dec 2026). */
+export type PromotionAuthority = "academics" | "class_teacher";
+
+/**
+ * Who may promote a class. A holder of `resource.academics.write` may, as before. Otherwise the CLASS TEACHER of this class may: a caller who
+ * holds `resource.teaching.read` (a teacher, never a parent, student or driver; the membership must be live, which the sign-in already requires)
+ * whose linked, active staff record is recorded as the class teacher of this active class (`userIsClassTeacher`, the rule early sign-outs
+ * use). Holding a teaching assignment in the class is not enough: only the class teacher. Everyone else gets the same audited 403 as before,
+ * whether the class exists or not. Called BEFORE the body is read.
+ */
+export async function authorisePromotion(tx: Tx, authz: AuthzContext, classId: string, ip: string | null): Promise<PromotionAuthority> {
+  if (await hasPermission(tx, authz, "resource.academics.write")) return "academics";
+  if (
+    authz.tenantId &&
+    (await hasPermission(tx, authz, TEACHING_READ)) &&
+    (await userIsClassTeacher(tx, { tenantId: authz.tenantId, userId: authz.userId, classId }))
+  ) {
+    return "class_teacher";
+  }
+  await requirePermission(tx, authz, "resource.academics.write", { ip, deferAudit: true });
+  throw forbidden("Missing permission"); // not reached: requirePermission has refused; fails closed if it ever did not
+}
+
+/**
+ * Naming learners to take off the roll (leavers or graduates): archiving a learner needs `resource.learner.write`. A class teacher who
+ * does not hold it is refused unless `CLASS_TEACHER_NEEDS_LEARNER_RIGHT_TO_TAKE_OFF_ROLL` is false. Called after the body is parsed, only
+ * when it names at least one such learner.
+ */
+export async function authoriseTakingOffRoll(tx: Tx, authz: AuthzContext, authority: PromotionAuthority, ip: string | null): Promise<void> {
+  if (authority === "class_teacher" && !CLASS_TEACHER_NEEDS_LEARNER_RIGHT_TO_TAKE_OFF_ROLL) return;
+  await requirePermission(tx, authz, "resource.learner.write", { ip, deferAudit: true });
+}
 
 /** Learners named in one call (movers and leavers together). The web client's 64 KiB body limit is far above this. */
 export const PROMOTION_MAX_LEARNERS = 500;
@@ -23,14 +71,19 @@ export interface PromotionMove {
 
 export interface PromotionRequest {
   moves: PromotionMove[];
+  /** Taken off the roll, reason `left` (withdrawn from the school). */
   leavers: string[];
+  /** Taken off the roll, reason `graduated` (completed their last class). */
+  graduates: string[];
 }
 
 export interface PublicPromotion {
   promotion_id: string;
   class_id: string;
   moved: number;
+  /** Everyone taken off the roll: `departures.graduated + departures.left`. */
   left: number;
+  departures: { graduated: number; left: number };
   destinations: Array<{ class_id: string; count: number }>;
 }
 
@@ -45,9 +98,18 @@ export function promotionView(promotionId: string, classId: string, req: Promoti
     promotion_id: promotionId,
     class_id: classId,
     moved: destinations.reduce((n, d) => n + d.count, 0),
-    left: req.leavers.length,
+    left: req.leavers.length + req.graduates.length,
+    departures: { graduated: req.graduates.length, left: req.leavers.length },
     destinations,
   };
+}
+
+/**
+ * What an Idempotency-Key is bound to. A call that names no graduates has the same fingerprint as before `graduates` existed (the field is
+ * left out), so a retry of an old-shape call is still a retry.
+ */
+export function promotionFingerprintBody(req: PromotionRequest): Record<string, unknown> {
+  return req.graduates.length > 0 ? { ...req } : { moves: req.moves, leavers: req.leavers };
 }
 
 /** Ids compare as lower-case text (the schema accepts either case), so the same learner cannot be named twice by spelling. */
@@ -55,6 +117,7 @@ export function normalisePromotionRequest(req: PromotionRequest): PromotionReque
   return {
     moves: req.moves.map((m) => ({ to_class_id: m.to_class_id.toLowerCase(), learner_ids: m.learner_ids.map((l) => l.toLowerCase()) })),
     leavers: req.leavers.map((l) => l.toLowerCase()),
+    graduates: req.graduates.map((l) => l.toLowerCase()),
   };
 }
 
@@ -64,8 +127,9 @@ export async function promoteClass(
   tx: Tx,
   input: { tenantId: string; classId: string; actorUserId: string; request: PromotionRequest; ip?: string | null },
 ): Promise<PublicPromotion> {
-  const { moves, leavers } = normalisePromotionRequest(input.request);
-  const learnerIds = [...moves.flatMap((m) => m.learner_ids), ...leavers];
+  const { moves, leavers, graduates } = normalisePromotionRequest(input.request);
+  const offRoll = [...leavers, ...graduates];
+  const learnerIds = [...moves.flatMap((m) => m.learner_ids), ...offRoll];
   if (learnerIds.length === 0) throw validationError("Name at least one learner to move or to take off the roll");
   if (learnerIds.length > PROMOTION_MAX_LEARNERS) throw validationError(`At most ${PROMOTION_MAX_LEARNERS} learners can be promoted in one call`);
   if (new Set(learnerIds).size !== learnerIds.length) throw validationError("A learner can be named only once");
@@ -162,24 +226,26 @@ export async function promoteClass(
     }
   }
 
-  if (leavers.length > 0) {
-    // As POST /learners/{id}/archive: the learner leaves the roll and every membership still open ends with it.
+  if (offRoll.length > 0) {
+    // As POST /learners/{id}/archive: the learner leaves the roll and every membership still open ends with it. The reason is stored
+    // in the same UPDATE (migration 148): `left` for a leaver, `graduated` for a graduate.
     const archived = await tx.query(
-      `UPDATE learners SET active = false, archived_at = now(), updated_at = now()
-        WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND active = true`,
-      [input.tenantId, leavers],
+      `UPDATE learners l SET active = false, archived_at = now(), updated_at = now(),
+              departure_reason = CASE WHEN l.id = ANY($3::uuid[]) THEN 'graduated' ELSE 'left' END
+        WHERE l.tenant_id = $1 AND l.id = ANY($2::uuid[]) AND l.active = true`,
+      [input.tenantId, offRoll, graduates],
     );
-    if (archived.rowCount !== leavers.length) throw conflict(NOT_MEMBERS);
+    if (archived.rowCount !== offRoll.length) throw conflict(NOT_MEMBERS);
     await tx.query(
       `UPDATE class_memberships SET active = false, archived_at = now(), updated_at = now()
         WHERE tenant_id = $1 AND learner_id = ANY($2::uuid[]) AND active = true`,
-      [input.tenantId, leavers],
+      [input.tenantId, offRoll],
     );
   }
 
   const promotionId = randomUUID();
-  const view = promotionView(promotionId, input.classId, { moves, leavers });
-  // Counts and class ids only: never a learner's name or id.
+  const view = promotionView(promotionId, input.classId, { moves, leavers, graduates });
+  // Counts and class ids only: never a learner's name or id. `departures` is the count per reason.
   await recordSecurityEvent(tx, {
     eventType: "academics.class.promoted",
     actorUserId: input.actorUserId,
@@ -189,6 +255,7 @@ export async function promoteClass(
       classId: input.classId,
       moved: view.moved,
       left: view.left,
+      departures: view.departures,
       destinations: view.destinations.map((d) => ({ classId: d.class_id, count: d.count })),
     },
     ip: input.ip,

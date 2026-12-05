@@ -42,7 +42,16 @@ import {
   updateTeachingAssignment,
   updateTimetableSlot,
 } from "../../modules/academics/structure.js";
-import { PROMOTION_MAX_DESTINATIONS, PROMOTION_MAX_LEARNERS, normalisePromotionRequest, promoteClass, promotionView } from "../../modules/academics/promotion.js";
+import {
+  PROMOTION_MAX_DESTINATIONS,
+  PROMOTION_MAX_LEARNERS,
+  authorisePromotion,
+  authoriseTakingOffRoll,
+  normalisePromotionRequest,
+  promoteClass,
+  promotionFingerprintBody,
+  promotionView,
+} from "../../modules/academics/promotion.js";
 import { AppError, notFound, validationError } from "../errors.js";
 import { assertUuid, calendarReadScope, classReadScope, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
@@ -122,6 +131,7 @@ const PromotionBody = z.strictObject({
     .max(PROMOTION_MAX_DESTINATIONS)
     .optional(),
   leavers: z.array(z.guid()).max(PROMOTION_MAX_LEARNERS).optional(),
+  graduates: z.array(z.guid()).max(PROMOTION_MAX_LEARNERS).optional(),
 });
 const AssignmentBody = z.strictObject({
   staff_member_id: z.guid(),
@@ -498,16 +508,17 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
     const params = request.params as { tenantId: string; classId: string };
     assertUuid(params.classId, "classId");
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
-      const parsed = parseOrThrow(PromotionBody, request.body, "moves and leavers must be lists of learner and class ids");
-      const promotion = normalisePromotionRequest({ moves: parsed.moves ?? [], leavers: parsed.leavers ?? [] });
-      // Taking a learner off the roll is the archive of a learner, which needs the learner right as well.
-      if (promotion.leavers.length > 0) await requirePermission(tx, auth.authz, "resource.learner.write", { ip, deferAudit: true });
+      // The Academics right, or the class teacher of THIS class (moves only unless they also hold the People right): decided before the body is read.
+      const authority = await authorisePromotion(tx, auth.authz, params.classId, ip);
+      const parsed = parseOrThrow(PromotionBody, request.body, "moves, leavers and graduates must be lists of learner and class ids");
+      const promotion = normalisePromotionRequest({ moves: parsed.moves ?? [], leavers: parsed.leavers ?? [], graduates: parsed.graduates ?? [] });
+      // Taking a learner off the roll (leaving or graduating) is the archive of a learner, which needs the learner right as well.
+      if (promotion.leavers.length + promotion.graduates.length > 0) await authoriseTakingOffRoll(tx, auth.authz, authority, ip);
       return runIdempotent(tx, {
         key: parseIdempotencyKey(request.headers["idempotency-key"]),
         config: app.appConfig,
         routeTemplate: "POST /v1/tenants/:tenantId/classes/:classId/promotion",
-        fingerprintInput: { params, body: promotion },
+        fingerprintInput: { params, body: promotionFingerprintBody(promotion) },
         status: 200,
         execute: async () => {
           const view = await promoteClass(tx, { tenantId: params.tenantId, classId: params.classId, actorUserId: auth.user.id, request: promotion, ip });

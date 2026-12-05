@@ -1,6 +1,6 @@
 # Class promotion (W2.15, `Setup.promoteClass`)
 
-Status: API merged (#533), tested on a disposable database, no migration. The web half (the Promote screen on the API build, `Setup.promoteClass` switched on) is built on `feature/web-class-promotion-w215`: see `docs/web-on-api/setup-classes-subjects.md`, "Promoting a class". The web makes a later year's classes with the Classes page's **Set up next year** (`docs/web-on-api/setup-classes-subjects.md`, "Where next year's classes come from"): the year without making it current, then the classes, all through routes that already exist, so Promote has somewhere to move learners. Roadmap row: `docs/handoffs/HIDDEN-CONTROLS-ROADMAP.md`, section 6, W2.15.
+Status: API merged (#533), tested on a disposable database. Two follow-ups of 5 Dec 2026, built on `feature/api-promotion-teacher-reason` and not yet merged: the class teacher may promote their own class, and the reason a learner leaves is stored (migration 148). The web half (the Promote screen on the API build, `Setup.promoteClass` switched on) is built on `feature/web-class-promotion-w215`: see `docs/web-on-api/setup-classes-subjects.md`, "Promoting a class". The web makes a later year's classes with the Classes page's **Set up next year** (`docs/web-on-api/setup-classes-subjects.md`, "Where next year's classes come from"): the year without making it current, then the classes, all through routes that already exist, so Promote has somewhere to move learners. Roadmap row: `docs/handoffs/HIDDEN-CONTROLS-ROADMAP.md`, section 6, W2.15.
 
 ## What Supabase does today
 
@@ -18,7 +18,7 @@ A class belongs to one academic year. A learner has at most one open membership 
 
 - their membership in this class ends (`active = false`, `archived_at = now()`; the row stays as history);
 - a **mover** gets a new membership in the target class, in the target class's year;
-- a **leaver** is archived, exactly as `POST /learners/{id}/archive` does it (the learner row, and every membership still open);
+- a **leaver** or a **graduate** is archived, exactly as `POST /learners/{id}/archive` does it (the learner row, and every membership still open), and the reason (`left` or `graduated`) is stored on the learner in the same update;
 - a learner who is not named stays in the class, untouched.
 
 If anything is refused, nothing changes.
@@ -30,7 +30,8 @@ If anything is refused, nothing changes.
 | Atomic | No (three writes) | Yes, one transaction |
 | Target class | Any other class | Only an active class of a LATER academic year than this class |
 | Repeat | A row that stays in the class | Not a thing: leave the learner out of the call, or move them to a class of the next year (usually the same level) |
-| Graduating / Leaving | Both set `active = false` | Both are `leavers`: archived, with the archive stamp. The reason is not stored |
+| Graduating / Leaving | Both set `active = false`; the two are not told apart | `graduates` (reason `graduated`) and `leavers` (reason `left`): both archived, with the archive stamp, and the reason is stored on the learner (`departure_reason`, migration 148) and shown on the learner read |
+| Who may promote | The Academics area (screen access) | `resource.academics.write`, or the CLASS TEACHER of the class (moves only; see "Permission") |
 | Old membership | The learner's `class_id` is overwritten | Ended and kept as history |
 | Notices to guardians | Sent by the screen | Not part of this call |
 | Exam-mean button | On the screen | Not part of this call (`fetchLatestExamMeans` has no API read) |
@@ -45,29 +46,39 @@ Body (every list optional, but something must be named; unknown fields are refus
 ```json
 {
   "moves": [{ "to_class_id": "<uuid>", "learner_ids": ["<uuid>", "..."] }],
-  "leavers": ["<uuid>", "..."]
+  "leavers": ["<uuid>", "..."],
+  "graduates": ["<uuid>", "..."]
 }
 ```
 
-Response `200`: `{ "promotion": { "promotion_id", "class_id", "moved", "left", "destinations": [{ "class_id", "count" }] } }`. `destinations` is in the order of the request. The response holds counts, never a learner.
+`leavers` (withdrawn from the school, stored as `left`) works exactly as before; `graduates` (completed their last class, stored as `graduated`) is the optional sibling added on 5 Dec 2026. Both take the learner off the roll the same way.
 
-**Permission:** `resource.academics.write` (the right that guards `class-memberships` writes), and also `resource.learner.write` when `leavers` is not empty (archiving a learner needs it). The permission check comes before the body is read, so a refused caller gets 403 whatever they send. The class teacher has neither right and cannot promote their own class.
+Response `200`: `{ "promotion": { "promotion_id", "class_id", "moved", "left", "departures": { "graduated", "left" }, "destinations": [{ "class_id", "count" }] } }`. `left` is everyone taken off the roll (`departures.graduated + departures.left`, so for a call with no `graduates` it is the number of leavers, as before); `departures` is the count per reason (the field is new; the others are unchanged). `destinations` is in the order of the request. The response holds counts, never a learner.
 
-**Limits:** at most 500 learners in one call (movers and leavers together), at most 50 target classes, each learner and each target class named once (ids compare in lower case). The body stays far under the API's 64 KiB limit.
+**Permission** (decided before the body is read, so a refused caller gets 403 whatever they send):
+
+- A holder of `resource.academics.write` (the right that guards `class-memberships` writes) may promote any class, as before, and needs `resource.learner.write` as well when `leavers` or `graduates` is not empty (archiving a learner needs it).
+- The **class teacher of this class** may promote it too (owner decision of 5 Dec 2026): a caller with `resource.teaching.read` (a teacher, never a parent, student or driver; the membership must be live) whose linked, active staff record is the one recorded as the class teacher of this active class (`userIsClassTeacher`, the rule early sign-outs use). Only the class teacher: a teaching assignment in the class is not enough, and neither is being the class teacher of another class. They may move learners without either right above.
+- **Open question, safe default in force:** a class teacher who names `leavers` or `graduates` is refused with 403 unless they also hold `resource.learner.write` (they do not by default). The default is one constant, `CLASS_TEACHER_NEEDS_LEARNER_RIGHT_TO_TAKE_OFF_ROLL` in `src/modules/academics/promotion.ts`; set it to `false` to let a class teacher take learners off the roll in their own class too (a one-line change; the tests for both outcomes are in `test/classes.promotion.test.ts`, "naming leavers or graduates is refused" and "who also holds the People right"). Someone who holds `resource.academics.write` is not affected by it.
+- Everyone else (a teacher of another class, a plain teacher, a teaching-assignment teacher who does not lead the class, a class teacher whose staff record is not linked, is archived or whose membership has ended, a parent, a learner, a driver, another school's member) gets the same audited 403 as before, whether the class exists or not.
+
+**Limits:** at most 500 learners in one call (movers, leavers and graduates together), at most 50 target classes, each learner named once across `moves`, `leavers` and `graduates`, and each target class named once (ids compare in lower case). The body stays far under the API's 64 KiB limit.
+
+**The reason on the learner:** `learners.departure_reason` (migration 148) is NULL, `graduated` or `left`, and is set only on a learner who is off the roll. Promotion sets it in the same UPDATE that archives the learner; `POST /learners/{id}/restore` clears it; `POST /learners/{id}/archive` takes no reason (and so records none: the learner reads NULL, as does every learner archived before the migration). The learner read (`GET /learners`, `GET /learners/{id}`, and the create, update, archive and restore answers) carries it as an optional nullable field, `departure_reason`, so an alumni list or a leaving certificate can read it. There is no filter on it yet.
 
 **Errors** (every refusal rolls the whole call back):
 
 | Status | When |
 |---|---|
-| 400 | a target class is unknown, in another school, archived, or not in a later academic year than this class (the same sentence for the first three); the class is archived; nothing named; a learner or a target class named twice; over a limit; a malformed id or unknown field |
-| 403 | missing `resource.academics.write`, or missing `resource.learner.write` with leavers; another school's member |
+| 400 | a target class is unknown, in another school, archived, or not in a later academic year than this class (the same sentence for the first three); the class is archived; nothing named; a learner (in any two of `moves`, `leavers`, `graduates`, or twice in one) or a target class named twice; over a limit; a malformed id or unknown field |
+| 403 | not a holder of `resource.academics.write` and not the class teacher of this class; or missing `resource.learner.write` with `leavers` or `graduates` (also for a class teacher, see "Permission"); another school's member |
 | 404 | the class is not in this school (an unknown id and another school's id look the same) |
 | 409 | a learner named is not an active member of this class. An unknown id, another school's learner, a learner who already moved, one who left and one who is archived all get the same sentence, so ids cannot be probed. Or a learner already has a class in the year they would move to |
 | 422 | the `Idempotency-Key` was used with a different request |
 
 **Idempotency:** optional `Idempotency-Key` (API-CONVENTIONS.md). The same key and body again answers `200` with the first answer and `Idempotent-Replayed: true` and changes nothing. A promotion has no row of its own, and the API cannot read the audit table, so a replay is answered from the request itself (an all-or-nothing call always did exactly what it said). Without a key, a repeated call is refused with 409 because the learners have moved.
 
-**Audit:** one event, `academics.class.promoted` (classified `provisioning`, worded "Class promoted" in the school audit log), with `promotionId`, `classId`, `moved`, `left` and the target class ids with counts. Never a learner's id or name.
+**Audit:** one event, `academics.class.promoted` (classified `provisioning`, worded "Class promoted" in the school audit log), with `promotionId`, `classId`, `moved`, `left`, `departures` (`graduated` and `left` counts) and the target class ids with counts. Never a learner's id or name. The actor is the person who promoted, a class teacher included.
 
 **Locks:** the class being promoted is locked (`FOR UPDATE`, as `archiveClass`), each target class `FOR SHARE` (so it cannot be archived while learners are placed in it), the learner rows in id order (the order `archiveLearner` takes them in). Years only move forward, so two promotions cannot wait on each other in a circle.
 
@@ -76,21 +87,22 @@ Response `200`: `{ "promotion": { "promotion_id", "class_id", "moved", "left", "
 ## What the web half needs
 
 - A function such as `apiPromoteClass(tenantId, classId, { moves, leavers }, idempotencyKey)` in `packages/shared/src/api/` (the setup API file), with `moveLearnersToClass`, `markLearnersLeft` and `fetchPromotionRoster` taking their API path, and `setupCapabilities().promoteClass` true on the API (done in the web half). The generated type is already in `schema.d.ts`.
-- The screen sends ONE call for the class: movers grouped by target class, Graduating and Leaving rows as `leavers`. Make a new `Idempotency-Key` per click of Apply and keep it for a retry.
+- The screen sends ONE call for the class: movers grouped by target class, Graduating rows as `graduates` and Leaving rows as `leavers` (`ApiPromotionInput` and `apiPromoteClass` do not send `graduates` yet: the web half still sends both as `leavers`, which stores them as `left`). Make a new `Idempotency-Key` per click of Apply and keep it for a retry.
 - The roster: `GET /class-memberships?classId=&active=true` (paged) and the learners' names from the learner read; only learners the API lists are sent.
 - The targets: only active classes whose academic year starts after this class's year (`GET /academic-years`, `GET /classes?academicYearId=`). If the school has no later year or no classes in it yet, say so and name the Classes page's "Set up next year" button, which makes them: the call cannot run without them. Default target: the next form level in the next year, the same stream first.
 - "Repeat" must become a choice of a class of the next year, or "leave in this class" (not named). Do not send the source class as a target.
-- Errors: 409 means reload the class (someone moved or archived a learner meanwhile); 400 reaches the person in the API's words; 403 on leavers means the person lacks the People right.
+- Errors: 409 means reload the class (someone moved or archived a learner meanwhile); 400 reaches the person in the API's words; 403 on leavers or graduates means the person lacks the People right (a class teacher too, until the owner answers question 1's remaining part).
+- A class teacher can now reach Promote for their own class: the screen's capability and the class list for a teacher are the web half's to add (the API change does not touch the web).
 - Not on the API, so keep them off or build them separately: the exam-mean button (`fetchLatestExamMeans`), the notices (`fetchGuardianProfileIds`, `sendInAppNotices`), and the setup checklist step "Roll learners forward" stays behind the same flag.
 - Wording: after Apply, "N moved up, N taken off the roll". Say once, plainly, that the current academic year is changed separately.
 
 ## Owner questions (nothing here is decided; each default is the safe one)
 
-1. **Who may promote.** Default: the Academics right, and the People right too to take learners off the roll. A class teacher cannot promote their own class. Should they?
+1. **Who may promote.** ANSWERED 5 Dec 2026: the class teacher of a class may promote their own class (built, see "Permission"). Default for the Academics right is unchanged (and the People right too to take learners off the roll). STILL OPEN: may a class teacher also take learners off the roll (leavers and graduates) without the People right? The safe default, refuse, is in force until the owner answers; it is one constant.
 2. **Fee balances.** Default: nothing happens. A learner's unpaid invoices stay with the learner, and the next billing run reads the learner's open membership in the term's year (`billTerm`), so a promoted learner is billed by the new class's level in the new year's terms, and a learner with no class in that year is not billed the fee items set for one form level. Should a learner with a balance be blocked, or warned about, or kept from being a leaver?
 3. **Undo.** Default: none. A mistake is mended learner by learner (`POST /class-memberships/{id}/archive` and a new placement; `POST /learners/{id}/restore` brings a leaver back, but not into a class). Should there be an undo for a whole promotion?
 4. **Moves inside one year.** Default: refused (a target must be in a later year). Moving learners between streams of the same year is the single-learner placement for now. Should this call do that too?
 5. **When to promote.** The call does not touch the current academic year. A promoted learner has no membership in the current year's classes until that year is current, so between promoting and switching the year, teacher rosters and a parent's view of the child's class show nothing for them. Promote when the new year is about to start, or switch the year first? That is a school routine to settle, or a rule for the screen.
-6. **Graduating or leaving.** Both are archived, as on Supabase; the reason is not stored. Does the school need it (leaving certificates, an alumni list)?
+6. **Graduating or leaving.** ANSWERED 5 Dec 2026: yes, store it (leaving certificates, an alumni list). Built: `graduates` (reason `graduated`) beside `leavers` (reason `left`), `learners.departure_reason` (migration 148), shown on the learner read and cleared by a restore. Not built: an alumni list or a filter on the reason, a leaving certificate, and a reason on `POST /learners/{id}/archive`.
 7. **Notices to guardians.** Supabase sends one per learner. Should the API send them, and in which words?
 8. **Repeaters.** The model has no "stay in this class" because a class is one year. Repeaters go to a class of the next year (same level). Is that how the school wants repeaters to read on the roll?

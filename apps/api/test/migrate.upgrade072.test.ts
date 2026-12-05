@@ -83,7 +83,8 @@ describe("seeded upgrade 072 -> latest (migrations 073+)", () => {
       tenants: (await q(`SELECT md5(string_agg((to_jsonb(t) - 'hr_requested_at' - 'hr_requested_by')::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM tenants t`)).rows[0],
       users: (await q(`SELECT md5(string_agg(u::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM users u`)).rows[0],
       members: (await q(`SELECT md5(string_agg(m::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM school_memberships m`)).rows[0],
-      learners: (await q(`SELECT md5(string_agg(l::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM learners l`)).rows[0],
+      // every column that existed at 072: migration 148 legitimately adds learners.departure_reason (null until a learner is taken off the roll by a promotion)
+      learners: (await q(`SELECT md5(string_agg((to_jsonb(l) - 'departure_reason')::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM learners l`)).rows[0],
       guardians: (await q(`SELECT md5(string_agg(g::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM guardians g`)).rows[0],
       links: (await q(`SELECT md5(string_agg(l::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM guardian_links l`)).rows[0],
       invoice: (await q(`SELECT total_minor, paid_minor, lines_minor FROM finance_invoices WHERE id = $1`, [invoice])).rows[0],

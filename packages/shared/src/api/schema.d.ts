@@ -1787,7 +1787,7 @@ export interface paths {
         put?: never;
         /**
          * Promote a class
-         * @description At year end, in one transaction, moves learners of this class into classes of a LATER academic year (`moves`) and takes the leavers off the roll (`leavers`). Every learner named must be an active member of this class: their membership in it ends, a mover gets a membership in the target class, a leaver is archived (as `POST /learners/{learnerId}/archive`, which also ends any other open membership). A learner not named stays in the class. At most 500 learners and 50 target classes per call, each learner named once. Needs `resource.academics.write`, and also `resource.learner.write` when `leavers` is not empty. 404 when the class is not in this school. 400 when a target class is unknown, in another school, archived, or not in a later academic year than this class, when the class is archived, or when no learner is named. 409 when any learner named is not an active member of this class (an unknown id, another school's learner, one who already moved and one who left get this one answer; nothing changes) or already has a class in the year they would move to. Counts only are written to the audit log. The current academic year is not changed, and fees, timetable and teaching assignments are not touched. A repeated call with the same `Idempotency-Key` and body returns the first answer.
+         * @description At year end, in one transaction, moves learners of this class into classes of a LATER academic year (`moves`) and takes learners off the roll: `leavers` (withdrawn from the school, stored as the learner's `departure_reason` `left`) and `graduates` (completed their last class, `graduated`). Every learner named must be an active member of this class: their membership in it ends, a mover gets a membership in the target class, a leaver or graduate is archived (as `POST /learners/{learnerId}/archive`, which also ends any other open membership) and the reason is stored in the same transaction. A learner not named stays in the class. At most 500 learners (movers, leavers and graduates together) and 50 target classes per call, each learner named once across the three lists. Needs `resource.academics.write`, and also `resource.learner.write` when `leavers` or `graduates` is not empty; OR the caller is the CLASS TEACHER of this class (the staff record recorded as the class teacher, linked to their account; a teaching assignment alone is not enough), who may move learners without either right but needs `resource.learner.write` to name `leavers` or `graduates` (the owner has not yet decided whether a class teacher may; docs/CLASS-PROMOTION.md, question 1). The permission check comes before the body is read. 404 when the class is not in this school. 400 when a target class is unknown, in another school, archived, or not in a later academic year than this class, when the class is archived, or when no learner is named. 409 when any learner named is not an active member of this class (an unknown id, another school's learner, one who already moved and one who left get this one answer; nothing changes) or already has a class in the year they would move to. Counts only are written to the audit log. The current academic year is not changed, and fees, timetable and teaching assignments are not touched. A repeated call with the same `Idempotency-Key` and body returns the first answer.
          */
         post: operations["promoteSchoolClass"];
         delete?: never;
@@ -8143,6 +8143,11 @@ export interface components {
             active: boolean;
             /** Format: date-time */
             archived_at: string | null;
+            /**
+             * @description Why the learner left the roll. `graduated` (completed their last class) or `left` (withdrawn from the school), recorded by class promotion; null for a learner who is on the roll, was archived before this was recorded, or was archived with `POST /learners/{learnerId}/archive`. Restoring a learner clears it.
+             * @enum {string|null}
+             */
+            departure_reason?: "graduated" | "left" | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -9388,6 +9393,7 @@ export interface components {
                 learner_ids: string[];
             }[];
             leavers?: string[];
+            graduates?: string[];
         };
         ClassPromotion: {
             /** Format: uuid */
@@ -9399,8 +9405,15 @@ export interface components {
             class_id: string;
             /** @description Learners placed in a class of a later year. */
             moved: number;
-            /** @description Learners taken off the roll. */
+            /** @description Learners taken off the roll, whatever the reason (`departures.graduated` plus `departures.left`). */
             left: number;
+            /** @description How many of the learners taken off the roll left for each reason. Counts only. */
+            departures: {
+                /** @description Learners named in `graduates` (completed their last class). */
+                graduated: number;
+                /** @description Learners named in `leavers` (withdrawn from the school). */
+                left: number;
+            };
             /** @description How many learners went into each target class, in the order of the request. */
             destinations: {
                 /** Format: uuid */
