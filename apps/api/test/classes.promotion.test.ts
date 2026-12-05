@@ -198,8 +198,11 @@ describe("class promotion", () => {
     it("a learner who is not an active member of the class is refused, with one answer for every reason", async () => {
       const w = await roster(2);
       const other = await roster(1); // an active learner, but in another class
-      const gone = await roster(1);
-      await q(`UPDATE learners SET active = false, archived_at = now() WHERE id = $1`, [gone.learners[0]!]); // left, membership left open
+      // a learner archived while still holding an open membership in THIS class (data from before archiving ended memberships)
+      const goneLearner = await learner(ids.tenantA);
+      await place(ids.tenantA, goneLearner, w.classId);
+      await q(`UPDATE learners SET active = false, archived_at = now() WHERE id = $1`, [goneLearner]);
+      const gone = { learners: [goneLearner] };
       const ended = await roster(1);
       await q(`UPDATE class_memberships SET active = false, archived_at = now() WHERE learner_id = $1`, [ended.learners[0]!]);
       const before = await snapshot([...w.learners, ...other.learners, ...gone.learners, ...ended.learners]);
