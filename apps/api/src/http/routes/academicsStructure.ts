@@ -50,7 +50,9 @@ import {
   getPromotionRoster,
   normalisePromotionRequest,
   promoteClass,
+  noticesSentFromResourceType,
   promotionFingerprintBody,
+  promotionResourceType,
   promotionView,
 } from "../../modules/academics/promotion.js";
 import { AppError, notFound, validationError } from "../errors.js";
@@ -133,6 +135,11 @@ const PromotionBody = z.strictObject({
     .optional(),
   leavers: z.array(z.guid()).max(PROMOTION_MAX_LEARNERS).optional(),
   graduates: z.array(z.guid()).max(PROMOTION_MAX_LEARNERS).optional(),
+  // Migration 149: tell each learner's guardians and the learner's own login. Absent or false: nobody is told.
+  notify_families: z
+    .boolean()
+    .describe("When true, in the same transaction each learner named is announced to the family, in the Supabase words: every live guardian account of the learner and the learner's own login (if they have one) gets one in-app notice (promoted, repeating, graduated or left), published now and written by the caller. A move into a class of the same form level as this class (or, where a class has no form level, of the same education level and name) is announced as repeating. A learner not named gets none. Absent or false: nobody is told. It is part of the Idempotency-Key fingerprint when true.")
+    .optional(),
 });
 const AssignmentBody = z.strictObject({
   staff_member_id: z.guid(),
@@ -512,7 +519,12 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
       // The Academics right, or the class teacher of THIS class (moves only unless they also hold the People right): decided before the body is read.
       const authority = await authorisePromotion(tx, auth.authz, params.classId, ip);
       const parsed = parseOrThrow(PromotionBody, request.body, "moves, leavers and graduates must be lists of learner and class ids");
-      const promotion = normalisePromotionRequest({ moves: parsed.moves ?? [], leavers: parsed.leavers ?? [], graduates: parsed.graduates ?? [] });
+      const promotion = normalisePromotionRequest({
+        moves: parsed.moves ?? [],
+        leavers: parsed.leavers ?? [],
+        graduates: parsed.graduates ?? [],
+        notify_families: parsed.notify_families === true,
+      });
       // Taking a learner off the roll (leaving or graduating) is the archive of a learner, which needs the learner right as well.
       if (promotion.leavers.length + promotion.graduates.length > 0) await authoriseTakingOffRoll(tx, auth.authz, authority, ip);
       return runIdempotent(tx, {
@@ -523,12 +535,13 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
         status: 200,
         execute: async () => {
           const view = await promoteClass(tx, { tenantId: params.tenantId, classId: params.classId, actorUserId: auth.user.id, request: promotion, ip });
-          return { value: { promotion: view }, resourceType: "class_promotion", resourceId: view.promotion_id };
+          // The count of notices is kept with the key (a promotion has no row), so a replay can answer it and write nothing.
+          return { value: { promotion: view }, resourceType: promotionResourceType(view.notices?.sent), resourceId: view.promotion_id };
         },
         // The outcome of an all-or-nothing call is fixed by its request, so a replay is answered from the request.
-        replay: async (_t, id) => {
+        replay: async (resourceType, id) => {
           const school_class = await findClassInScope(tx, { tenantId: params.tenantId, classId: params.classId, scopeClassIds: null });
-          return school_class ? { promotion: promotionView(id, params.classId, promotion) } : null;
+          return school_class ? { promotion: promotionView(id, params.classId, promotion, noticesSentFromResourceType(resourceType)) } : null;
         },
       });
     });
