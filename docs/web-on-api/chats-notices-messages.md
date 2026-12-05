@@ -12,7 +12,7 @@ exists it needs only the two routes.
 | Page | On the API build |
 |---|---|
 | `admin/chats` | "My chats" only: list, start a chat, read and send text. The "All school chats" and "Calls" tabs are hidden |
-| `teacher/chats` | The same list and thread. A plain teacher sees every name (from the list) and starts a chat with a colleague from `GET /chat/contacts`; a parent's or learner's chat to them is named, but they cannot start one (finding 29) |
+| `teacher/chats` | The same list and thread. A plain teacher sees every name (from the list) and starts a chat with a colleague from `GET /chat/contacts` or with a parent of a learner they teach from `GET /me/teaching/chat-parents` (4 Dec 2026); a learner's chat to them is named, but they cannot start one (finding 29) |
 | `teacher/notices` | The inbox, newest first, with the notice's text, and unread marks: an orange dot and a bold subject on a notice not opened yet, and the number on the menu entry (W1.10d web half). No attachments or signatures |
 | `teacher/messages` | Opens. A teacher without the Communication area gets a message saying why instead of a composer (finding 33) |
 
@@ -80,8 +80,13 @@ control throws `NotOnApiError`.
   read a page at a time with no other field (no e-mail, phone or title, so the line under a name is the role: "Teacher",
   "School office", "Driver", "Staff"). Who may talk to whom is the server's `may_talk`: staff with staff, a parent with the
   school office or a teacher of their child. A refused pair is a 403 on the first message, shown as the server's own words.
-  A teacher is not offered parents or learners (no read gives a teacher their account ids, FIG-1614; `apps/api/docs/CHAT-CONTACTS.md`),
-  so a teacher can answer a chat a parent or learner started, not start one.
+  A plain teacher is also offered the parents of the learners in the classes they teach, after the colleagues, from
+  `GET /me/teaching/chat-parents` (owner decision of 4 Dec 2026): by name, with the reason as the line under the name ("Parent of
+  Amina Ochieng (Form 1 East)"), so the picker's search finds a parent by their child's name or class. The read is not made for
+  anyone whose permission list lacks `resource.teaching.read`, nor for office staff, administrators, parents or learners (a
+  teacher who teaches nothing gets an empty list, not an error); an API that does not have the route yet (404) shows the colleagues
+  only. A learner is not offered to a teacher: a teacher can answer a chat a learner started, not start one
+  (`apps/api/docs/CHAT-CONTACTS.md`).
 - A thread is the newest 1,000 messages. A poll asks for the newest 50 and merges by id.
 - The notices inbox is `GET /communications/announcements/inbox`: what reaches the person (whole school, their role, them by
   name, the classes they teach) and what they wrote. That is more than the Supabase list, which showed only whole-school
@@ -102,9 +107,10 @@ control throws `NotOnApiError`.
     `GET /chat/contacts` (the teacher reads, `apps/api/docs/TEACHER-READS.md`), but the web did not use them: a plain teacher, who
     cannot read `/staff`, saw every chat as "Someone at the school" and a picker that said the list was not on the new system.
     The web now names a chat from the list and offers a plain teacher `GET /chat/contacts` (`apps/api/docs/CHAT-CONTACTS.md`).
-    Still missing: a teacher cannot start a chat with a parent or a learner (no account ids for them: FIG-1614, and whether to
-    offer them is the owner's decision, TEACHER-READS.md open decision 4); there is no single-chat read and no
-    `GET /chat/unread-count` (the badge sums the list).
+    A teacher can now start a chat with a parent (owner decision of 4 Dec 2026, TEACHER-READS.md open decision 4):
+    `GET /me/teaching/chat-parents`, migration 147 (the parents `may_talk` allows, with a reason; FIG-1614's missing account id is
+    read inside one definer function, never returned to anyone else). Still missing: a teacher cannot start a chat with a learner;
+    there is no single-chat read and no `GET /chat/unread-count` (the badge sums the list).
 30. **No oversight read.** `listMessages` needs membership of the chat, so the office cannot read other people's chats, and
     there is no school-wide list. The Supabase app tells families and teachers "The school's administrators can read this
     chat", and the Communication area is described as reading the school's chats. That is a product and privacy decision

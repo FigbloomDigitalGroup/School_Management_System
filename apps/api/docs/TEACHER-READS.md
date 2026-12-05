@@ -47,6 +47,7 @@ proves).
 | `/academic-years`, `/academic-years/{id}`, `/academic-terms`, `/academic-terms/{id}` (widened) | holders of `resource.academics.read`: every year and term, as before. Anyone else who teaches (rule above): only the academic years of the classes they teach, and those years' terms. Anyone else: the same audited 403 as today | unchanged shapes. A year or term outside the scope is 404, like one that does not exist |
 | `/me/teaching/learners?classId` (new) | `resource.teaching.read` | `learner_id, full_name, admission_no, class_id`: one row per **active** membership of an **active** learner in a class the caller teaches. `classId` narrows to one class (a class they do not teach gives an empty list). Paged, by name |
 | `/me/teaching/colleagues` (new) | `resource.teaching.read` | `staff_member_id, full_name` of the active staff who are class teacher or hold an active teaching assignment in the classes the caller teaches (the caller included). No phone, e-mail or account id. Paged, by name |
+| `/me/teaching/chat-parents` (new, 4 Dec 2026) | `resource.teaching.read` | `user_id, full_name, role` (always `parent`), `reason` ("Parent of Amina Ochieng (Form 1 East)"): the parents `may_talk` lets this teacher chat with (live teacher membership and linked active staff record; the parent has a live parent membership, an active account and a live account link; the child is an active learner in an active class of the current year that the caller teaches, as class teacher or by an active assignment). Only the learners of the caller's own classes are named. No e-mail, phone, address or login id. Empty for a caller who is not a teacher of this school (administrator, office staff) or teaches no such learner. Paged, by name. One definer function (migration 147): `docs/CHAT-CONTACTS.md` |
 | `/chat/contacts` (new) | any member (chat is `authenticated`, as today) | for a caller with a staff role (`school_admin`, `teacher`, `driver`, `staff`): the other staff-role members of this school with an active account, `user_id, full_name, role` (the staff-to-staff rule of `may_talk`). Empty for anyone else (a parent's list stays `/me/chat-contacts`). Paged, by name |
 | `/chat/conversations` (two fields added) | as today (own conversations only) | each conversation also carries `peer_full_name` (the other person's account name) and `peer_role` (their role in this school, `null` once they have left) |
 
@@ -264,7 +265,9 @@ refusal-free path, the defaults).
 2. Should a teacher create and publish a `class` announcement for a class they teach? Today they cannot
    (`resource.announcement.write`).
 3. Should a covering teacher read the names of the class they cover that day?
-4. Should a teacher see the parents of their learners as chat contacts?
+4. ~~Should a teacher see the parents of their learners as chat contacts?~~ **Decided 4 Dec 2026: yes, for the parents of learners
+   in classes the teacher teaches.** `GET /me/teaching/chat-parents` (migration 147), `docs/CHAT-CONTACTS.md`. Learners are not
+   offered to a teacher (a teacher still answers a chat a learner started).
 5. ~~Should a teacher set homework, add learning materials and create online exam papers for the classes and subjects they
    are assigned to teach?~~ **Decided 3 Dec 2026: yes, for a class and a subject they hold an active teaching assignment for** (part 4 above).
    Publishing marks (item 1) is still the office's.
