@@ -35,21 +35,22 @@ react {
     /* Folders */
     //   The root of your project, i.e. where "package.json" lives. Default is '../..'
     // root = file("../../")
-    //   npm workspaces monorepo: node_modules is hoisted to the repo root
-    //   (2 levels above apps/mobile), not apps/mobile/node_modules, so the
-    //   defaults below are wrong here and need the explicit overrides.
-    reactNativeDir = file("../../../../node_modules/react-native")
-    codegenDir = file("../../../../node_modules/@react-native/codegen")
-    cliFile = file("../../../../node_modules/react-native/cli.js")
-    //   Same hoisting problem breaks the Gradle plugin's own hermesc
-    //   auto-detection (it fails to substitute %OS-BIN% and errors with
-    //   "Couldn't determine Hermesc location") — point it at the real
-    //   per-OS binary under the hoisted react-native package directly.
+    //   npm workspaces monorepo: react-native 0.81 sits in apps/mobile/node_modules
+    //   (the web app is on React 18, so npm keeps the phone's React 19 and React
+    //   Native there) while an older react-native stays hoisted at the repo root.
+    //   The overrides below make sure the build always uses the phone's own copy,
+    //   never the root's (FIG-1903).
+    reactNativeDir = file("../../node_modules/react-native")
+    codegenDir = file("../../node_modules/@react-native/codegen")
+    cliFile = file("../../node_modules/react-native/cli.js")
+    //   The Gradle plugin's own hermesc auto-detection failed to substitute
+    //   %OS-BIN% in this layout and errors with "Couldn't determine Hermesc
+    //   location" — point it at the real per-OS binary directly.
     hermesCommand = Os.isFamily(Os.FAMILY_WINDOWS)
-        ? file("../../../../node_modules/react-native/sdks/hermesc/win64-bin/hermesc.exe").absolutePath
+        ? file("../../node_modules/react-native/sdks/hermesc/win64-bin/hermesc.exe").absolutePath
         : Os.isFamily(Os.FAMILY_MAC)
-            ? file("../../../../node_modules/react-native/sdks/hermesc/osx-bin/hermesc").absolutePath
-            : file("../../../../node_modules/react-native/sdks/hermesc/linux64-bin/hermesc").absolutePath
+            ? file("../../node_modules/react-native/sdks/hermesc/osx-bin/hermesc").absolutePath
+            : file("../../node_modules/react-native/sdks/hermesc/linux64-bin/hermesc").absolutePath
 
     /* Variants */
     //   The list of variants to that are debuggable. For those we're going to

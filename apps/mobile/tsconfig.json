@@ -15,6 +15,12 @@
       ],
       "react-native-maps": [
         "apps/mobile/src/types/react-native-maps.d.ts"
+      ],
+      "react": [
+        "apps/mobile/node_modules/@types/react"
+      ],
+      "react/*": [
+        "apps/mobile/node_modules/@types/react/*"
       ]
     }
   },

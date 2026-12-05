@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ComponentProps } from "react";
 import { NavigationContainer, createNavigationContainerRef } from "@react-navigation/native";
 import { fetchMyConversations, type PushTarget } from "@figbloom/shared";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
@@ -47,6 +47,13 @@ import { useTheme } from "./ui/ThemeContext";
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
+/**
+ * React Navigation 7 types a stack screen as a component of `{ route, navigation }`. The exam and pay screens read their params through
+ * a narrower `{ route: { params } }` prop of their own, and this stack has no param list (ParamListBase), so they cannot satisfy it
+ * statically. They are registered through this one cast; what they get at run time is unchanged.
+ */
+type StackScreenComponent = NonNullable<ComponentProps<typeof Stack.Screen>["component"]>;
+const asStackScreen = (component: unknown) => component as StackScreenComponent;
 /** Lets a tapped push, which arrives from outside the navigator, open a screen inside it. */
 const navRef = createNavigationContainerRef<Record<string, object | undefined>>();
 
@@ -136,12 +143,12 @@ export function Navigation({ role, accent, profileId, driver }: NavigationProps)
           <Stack.Screen name="Items" component={StudentItems} />
           {/* Fees opens from the Work tab; paying is a modal for the same reason the parent's is. */}
           <Stack.Screen name="Fees" component={StudentFees} />
-          <Stack.Screen name="Pay" component={StudentPay} options={{ presentation: "modal" }} />
+          <Stack.Screen name="Pay" component={asStackScreen(StudentPay)} options={{ presentation: "modal" }} />
           {/* Exams opens from the Work tab: the list, one paper, sitting it, and looking back at it marked. */}
           <Stack.Screen name="Exams" component={StudentExams} />
-          <Stack.Screen name="ExamPaper" component={StudentExamPaper} />
-          <Stack.Screen name="ExamSitting" component={StudentExamSitting} options={{ gestureEnabled: false }} />
-          <Stack.Screen name="ExamReview" component={StudentExamReview} />
+          <Stack.Screen name="ExamPaper" component={asStackScreen(StudentExamPaper)} />
+          <Stack.Screen name="ExamSitting" component={asStackScreen(StudentExamSitting)} options={{ gestureEnabled: false }} />
+          <Stack.Screen name="ExamReview" component={asStackScreen(StudentExamReview)} />
           {/* The study helper opens from a Today card. */}
           <Stack.Screen name="StudyHelper" component={StudentStudyHelper} />
         </Stack.Navigator>
