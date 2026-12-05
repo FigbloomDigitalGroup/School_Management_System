@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { StyleSheet } from "react-native";
+import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { themes } from "../theme";
 import { Field } from "../ui/Field";
@@ -71,7 +71,7 @@ describe("Wizard", () => {
 
   it("shows the steps still to come as hollow, thinner segments, not just a paler colour", () => {
     render(<Harness onFinish={() => {}} />);
-    const segments = screen.getByRole("progressbar").children.map((c) => StyleSheet.flatten((c as { props: { style: unknown } }).props.style));
+    const segments = (screen.getByRole("progressbar").props.children as { props: { style: StyleProp<ViewStyle> } }[]).map((c) => StyleSheet.flatten(c.props.style));
     expect(segments).toHaveLength(3);
     expect(segments[0]).toMatchObject({ height: 10, backgroundColor: themes.light.t.appSurface.ink });
     expect(segments[1]).toMatchObject({ height: 6, backgroundColor: "transparent" });
