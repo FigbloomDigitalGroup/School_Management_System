@@ -5,6 +5,8 @@
 // Nothing here guesses at a missing required value. A child's gender in particular is never invented: a learner
 // with none is blocked until the school supplies it (an `overrides` entry) or fixes it in Supabase.
 
+import { planAttendanceSettings, planEarlySignOuts, todayIn } from "./attendance.mjs";
+
 // Same strings the API publishes (apps/api/src/modules/directory/contact.ts).
 const PHONE = /^[0-9+()-][0-9+()\-\s]{3,30}[0-9+()-]$/;
 const EMAIL = /^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
@@ -43,18 +45,11 @@ function normaliseGender(raw) {
   return null;
 }
 
-/** Local calendar "today" in the school's own time zone, as YYYY-MM-DD. */
-function todayIn(timeZone, now) {
-  try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  } catch {
-    return now.toISOString().slice(0, 10);
-  }
-}
-
 /**
  * @param {object} snapshot  the files extract.mjs wrote, parsed: { organizations, tenants, terms, classes, profiles, students,
- *                           guardians, subjects, teaching_assignments } (the last two may be missing in an older snapshot)
+ *                           guardians, subjects, teaching_assignments, attendance_settings, early_sign_outs,
+ *                           early_sign_out_collectors } (the last five may be missing in an older snapshot). The attendance
+ *                           registers are not here: they are streamed from their own files (see attendance.mjs).
  * @param {object} [options]
  * @param {object} [options.overrides]  { schools: {slug: {admin_email}}, learners: {admission_no: {gender, date_of_birth}} }
  * @param {string[]} [options.only]     school slugs to plan; default all
@@ -81,6 +76,9 @@ export function buildPlan(snapshot, options = {}) {
   const guardiansBy = by(snapshot.guardians, "tenant_id");
   const subjectsBy = by(snapshot.subjects, "tenant_id");
   const assignmentsBy = by(snapshot.teaching_assignments, "tenant_id");
+  const attendanceSettingsBy = by(snapshot.attendance_settings, "tenant_id");
+  const signOutsBy = by(snapshot.early_sign_outs, "tenant_id");
+  const collectorsBy = by(snapshot.early_sign_out_collectors, "tenant_id");
 
   const schools = [];
   for (const tenant of snapshot.tenants ?? []) {
@@ -96,6 +94,9 @@ export function buildPlan(snapshot, options = {}) {
         guardians: guardiansBy.get(tenant.id) ?? [],
         subjects: subjectsBy.get(tenant.id) ?? [],
         teachingAssignments: assignmentsBy.get(tenant.id) ?? [],
+        attendanceSettings: attendanceSettingsBy.get(tenant.id) ?? [],
+        earlySignOuts: signOutsBy.get(tenant.id) ?? [],
+        signOutCollectors: collectorsBy.get(tenant.id) ?? [],
         overrides,
         now,
       }),
@@ -104,7 +105,10 @@ export function buildPlan(snapshot, options = {}) {
   return { schools };
 }
 
-function planSchool({ tenant, org, terms, classes, profiles, students, guardians, subjects, teachingAssignments, overrides, now }) {
+function planSchool({
+  tenant, org, terms, classes, profiles, students, guardians, subjects, teachingAssignments,
+  attendanceSettings, earlySignOuts, signOutCollectors, overrides, now,
+}) {
   const blocked = [];
   const warnings = [];
   const block = (kind, sourceId, reason) => blocked.push({ kind, sourceId, reason });
@@ -142,6 +146,7 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
   // ---- academic years and terms ----
   const years = [];
   const termItems = [];
+  const termInfo = new Map(); // Supabase term id -> { key, yearKey, starts_on, ends_on }, for the attendance registers
   const sortedTerms = [...terms].sort((a, b) => a.year - b.year || a.index - b.index);
   const yearGroups = new Map();
   for (const t of sortedTerms) {
@@ -180,6 +185,7 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
       },
     });
     for (const t of group) {
+      termInfo.set(t.id, { key: `term:${t.id}`, yearKey: key, starts_on: t.starts_on, ends_on: t.ends_on });
       termItems.push({
         key: `term:${t.id}`,
         yearKey: key,
@@ -362,6 +368,7 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
   const today = todayIn(tenant.timezone || "Africa/Nairobi", now);
   const learners = [];
   const learnerKeyBySourceId = new Map();
+  const placementClassByLearner = new Map(); // learner source id -> the class source id they will be placed in
   const seenAdmission = new Set();
   for (const s of students) {
     const over = overrides.learners?.[trimmed(s.admission_no ?? "")] ?? {};
@@ -406,6 +413,7 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
     if (s.class_id) {
       classKey = classKeyBySourceId.get(s.class_id) ?? null;
       if (!classKey) warn("learner", s.id, "class is not among the classes being copied; no class placement");
+      else placementClassByLearner.set(s.id, s.class_id);
     }
     learners.push({ key, classKey, archive: !s.active || Boolean(s.archived_at), body });
   }
@@ -458,6 +466,32 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
     guardianItems.push({ key: `guardian:${profileId}`, body, links });
   }
 
+  // ---- attendance: the settings and early sign-outs are small and planned here; the registers are streamed from
+  // their own files (attendance.mjs) using the lookups below ----
+  const attendanceSettingsPlan = planAttendanceSettings(attendanceSettings, tenant.id, block);
+  const attendance = {
+    settings: attendanceSettingsPlan,
+    timezone: tenant.timezone || "Africa/Nairobi",
+    today,
+    signOuts: planEarlySignOuts({
+      rows: earlySignOuts,
+      collectors: signOutCollectors,
+      learnerKeyBySourceId,
+      placedLearners: placementClassByLearner,
+      today,
+      block,
+    }),
+    ctx: {
+      classKeyBySourceId,
+      learnerKeyBySourceId,
+      placementClassByLearner,
+      terms: termInfo,
+      currentYearKey,
+      today,
+      afternoonEnabled: attendanceSettingsPlan?.body.afternoon_enabled ?? false,
+    },
+  };
+
   // ---- what has nowhere to go in the API ----
   const count = (rows, pred) => rows.filter(pred).length;
   const notCarried = {
@@ -483,6 +517,7 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
     teachingAssignments: assignmentItems,
     learners,
     guardians: guardianItems,
+    attendance,
     blocked,
     warnings,
     notCarried,
@@ -513,6 +548,8 @@ export function summarisePlan(plan) {
         class_placements: s.learners.filter((l) => l.classKey).length,
         guardians: s.guardians.length,
         guardian_links: s.guardians.reduce((n, g) => n + g.links.length, 0),
+        attendance_settings: s.attendance.settings ? 1 : 0,
+        early_sign_outs: s.attendance.signOuts.length,
         to_archive_at_end: s.learners.filter((l) => l.archive).length + s.staff.filter((x) => x.archive).length,
       },
       blocked: blockedBy,
