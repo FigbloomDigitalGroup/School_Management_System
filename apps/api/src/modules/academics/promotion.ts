@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Tx } from "../../db/sql.js";
-import { conflict, notFound, validationError } from "../../http/errors.js";
+import { conflict, forbidden, notFound, validationError } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { hasPermission, requirePermission, type AuthzContext } from "../rbac/authorize.js";
 import { userIsClassTeacher } from "./attendance.js";
@@ -46,7 +46,7 @@ export async function authorisePromotion(tx: Tx, authz: AuthzContext, classId: s
     return "class_teacher";
   }
   await requirePermission(tx, authz, "resource.academics.write", { ip, deferAudit: true });
-  throw new Error("unreachable: requirePermission refuses a caller without the permission");
+  throw forbidden("Missing permission"); // not reached: requirePermission has refused; fails closed if it ever did not
 }
 
 /**
