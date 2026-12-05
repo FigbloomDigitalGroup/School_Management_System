@@ -93,6 +93,7 @@ export * from "./feesPaging";
 export * from "./feeCharges";
 export * from "./otherStaff";
 export * from "./adminAreas";
+export * from "./consoles";
 export * from "./navGroups";
 export * from "./adminOverview";
 export * from "./adminAnnouncements";
