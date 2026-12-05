@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "./supabase";
+import { NotOnApiError } from "./capabilities";
 import {
-  changeMyPassword, currentAccessToken, currentUserId, fetchHomeDestination, fetchSignInProfile, hasSession, loadMyWorkspaces,
+  askWhoIsSignedIn, changeMyPassword, currentAccessToken, currentUserId, fetchHomeDestination, fetchPhoneProfile, fetchPhoneSchool, fetchSignInProfile, hasSession, loadMyWorkspaces,
   loadOrgSession, loadSchoolSession, onSessionChange, sendPasswordResetEmail, sessionEventOf, signInWithEmail, signOutHere,
   storedSessionUserId,
 } from "./session";
@@ -25,6 +26,8 @@ interface FakeOptions {
   rpc?: Record<string, Answer>;
   signIn?: Answer;
   authError?: unknown;
+  /** What getUser answers beside no user: the login service's refusal, or the network's failure. */
+  userError?: unknown;
 }
 
 /** A stand-in Supabase client that answers as told and remembers what it was asked. */
@@ -52,7 +55,7 @@ function fake(options: FakeOptions = {}) {
   }
 
   const auth = {
-    getUser: vi.fn(async () => ({ data: { user: options.user ?? null }, error: null })),
+    getUser: vi.fn(async () => ({ data: { user: options.user ?? null }, error: options.userError ?? null })),
     getSession: vi.fn(async () => ({ data: { session: options.session ?? null }, error: null })),
     onAuthStateChange: vi.fn((listener: (typeof listeners)[number]) => {
       listeners.push(listener);
@@ -108,6 +111,63 @@ describe("who is signed in", () => {
     expect(await storedSessionUserId()).toBeNull();
     expect(await currentAccessToken()).toBeNull();
     expect(await hasSession()).toBe(false);
+  });
+});
+
+describe("askWhoIsSignedIn (the phone's opening)", () => {
+  it("answers the id of the person the server says is signed in", async () => {
+    fake({ user: { id: "u1" } });
+    expect(await askWhoIsSignedIn()).toEqual({ id: "u1" });
+  });
+
+  it("answers signed-out when the login service says nobody is, or refuses the login", async () => {
+    fake({ user: null, userError: { name: "AuthSessionMissingError", message: "Auth session missing!" } });
+    expect(await askWhoIsSignedIn()).toBe("signed-out");
+    fake({ user: null, userError: { name: "AuthApiError", message: "invalid JWT", status: 401 } });
+    expect(await askWhoIsSignedIn()).toBe("signed-out");
+    fake({ user: null });
+    expect(await askWhoIsSignedIn()).toBe("signed-out");
+  });
+
+  it("answers no-signal, not signed-out, when the network is what failed", async () => {
+    fake({ user: null, userError: { name: "AuthRetryableFetchError", message: "Network request failed", status: 0 } });
+    expect(await askWhoIsSignedIn()).toBe("no-signal");
+  });
+});
+
+describe("the profile and school the phone opens from", () => {
+  it("reads the six profile fields of the signed-in person", async () => {
+    const row = { role: "teacher", tenant_id: "t1", full_name: "Ann Wanjiru", login_id: "TC-0002", must_change_password: false, staff_title: null };
+    const { reads } = fake({ tables: (r) => (r.table === "profiles" ? { data: row, error: null } : undefined) });
+    expect(await fetchPhoneProfile("u1")).toEqual(row);
+    expect(reads[0]).toMatchObject({ table: "profiles", select: "role, tenant_id, full_name, login_id, must_change_password, staff_title", eq: { id: "u1" }, end: "maybeSingle" });
+  });
+
+  it("answers null for an account with no profile row, and throws the service's message when the read fails", async () => {
+    fake();
+    expect(await fetchPhoneProfile("u1")).toBeNull();
+    fake({ tables: () => ({ data: null, error: { message: "TypeError: Network request failed" } }) });
+    await expect(fetchPhoneProfile("u1")).rejects.toThrow("TypeError: Network request failed");
+  });
+
+  it("reads the school's look and place, and answers null (never throws) when the row cannot be read", async () => {
+    const row = { accent: "#115E59", country: "KE", name: "Kijani Ridge", slug: "kijani-ridge", timezone: "Africa/Nairobi" };
+    const { reads } = fake({ tables: (r) => (r.table === "tenants" ? { data: row, error: null } : undefined) });
+    expect(await fetchPhoneSchool("t1")).toEqual(row);
+    expect(reads[0]).toMatchObject({ table: "tenants", select: "accent, country, name, slug, timezone", eq: { id: "t1" }, end: "maybeSingle" });
+    fake({ tables: () => ({ data: null, error: { message: "denied" } }) });
+    expect(await fetchPhoneSchool("t1")).toBeNull();
+  });
+
+  it("says so, by throwing, on an API build where the phone has no such read yet", async () => {
+    const { initBackend } = await import("./backend");
+    initBackend({ kind: "api", apiUrl: "https://api.example.com" });
+    try {
+      await expect(fetchPhoneProfile("u1")).rejects.toBeInstanceOf(NotOnApiError);
+      await expect(fetchPhoneSchool("t1")).rejects.toBeInstanceOf(NotOnApiError);
+    } finally {
+      initBackend({ kind: "supabase" });
+    }
   });
 });
 

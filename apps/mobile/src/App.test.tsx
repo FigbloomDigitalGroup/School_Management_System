@@ -53,12 +53,18 @@ jest.mock("./teacherNavigation", () => {
   };
 });
 jest.mock("./adminNavigation", () => ({ AdminNavigation: () => <MockText>ADMIN CONSOLE</MockText> }));
-jest.mock("@figbloom/shared", () => ({ ...jest.requireActual("@figbloom/shared"), supabase: jest.fn(), fetchMyAdminAreas: jest.fn() }));
+// The phone's own calls are shared functions (packages/shared session.ts), so those are what stands in for the server here.
+jest.mock("@figbloom/shared", () => ({
+  ...jest.requireActual("@figbloom/shared"),
+  askWhoIsSignedIn: jest.fn(), fetchPhoneProfile: jest.fn(), fetchPhoneSchool: jest.fn(), onSessionChange: jest.fn(), fetchMyAdminAreas: jest.fn(),
+}));
 
-const supabase = shared.supabase as unknown as jest.Mock;
+const askWhoIsSignedIn = shared.askWhoIsSignedIn as unknown as jest.Mock;
+const fetchPhoneProfile = shared.fetchPhoneProfile as unknown as jest.Mock;
+const fetchPhoneSchool = shared.fetchPhoneSchool as unknown as jest.Mock;
+const onSessionChange = shared.onSessionChange as unknown as jest.Mock;
 const fetchMyAdminAreas = shared.fetchMyAdminAreas as unknown as jest.Mock;
 
-const NO_SIGNAL = { name: "AuthRetryableFetchError", message: "Network request failed", status: 0 };
 const REFUSED = { name: "AuthApiError", message: "invalid JWT", status: 401 };
 const NO_LOGIN = { name: "AuthSessionMissingError", message: "Auth session missing!" };
 
@@ -68,25 +74,16 @@ const parentProfile: Profile = { role: "parent", tenant_id: "school-1", full_nam
 /** The server, with what it would answer when it is up. `down`: nothing can be reached. `refuses`: it answers, and says no. */
 const server = { down: false, refuses: null as null | typeof REFUSED | typeof NO_LOGIN, profile: parentProfile as Profile | null };
 
-const fake = {
-  auth: {
-    getUser: async () => {
-      if (server.down) return { data: { user: null }, error: NO_SIGNAL };
-      if (server.refuses) return { data: { user: null }, error: server.refuses };
-      return { data: { user: { id: "ann" } }, error: null };
-    },
-    onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-  },
-  from: (table: string) => ({
-    select: () => ({
-      eq: () => ({
-        maybeSingle: async () => {
-          if (server.down) return { data: null, error: { message: "TypeError: Network request failed" } };
-          return { data: table === "profiles" ? server.profile : { accent: "#7A1F2B", country: "KE", name: "Kijani Ridge", slug: "kijani" }, error: null };
-        },
-      }),
-    }),
-  }),
+/** What shared's askWhoIsSignedIn answers: no signal, a login the server refuses or does not have, or the person. */
+const whoIsSignedIn = async () => {
+  if (server.down) return "no-signal";
+  if (server.refuses) return "signed-out";
+  return { id: "ann" };
+};
+/** What fetchPhoneProfile does: throws when the read fails (no signal), answers null for no profile row. */
+const profileRead = async () => {
+  if (server.down) throw new Error("TypeError: Network request failed");
+  return server.profile;
 };
 
 const LOGIN_KEY = "sb-127-auth-token";
@@ -100,7 +97,10 @@ beforeEach(async () => {
   server.down = false;
   server.refuses = null;
   server.profile = parentProfile;
-  supabase.mockReset().mockReturnValue(fake);
+  askWhoIsSignedIn.mockReset().mockImplementation(whoIsSignedIn);
+  fetchPhoneProfile.mockReset().mockImplementation(profileRead);
+  fetchPhoneSchool.mockReset().mockResolvedValue({ accent: "#7A1F2B", country: "KE", name: "Kijani Ridge", slug: "kijani", timezone: null });
+  onSessionChange.mockReset().mockReturnValue(() => {});
   fetchMyAdminAreas.mockReset().mockResolvedValue([]);
   signOutOfThisPhone.mockClear();
 });
@@ -174,7 +174,7 @@ describe("opening the app", () => {
     await storeLogin();
     await savePhoneIdentity();
     // The login check gets through, then the profile read fails.
-    supabase.mockReturnValue({ ...fake, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: "Network request failed" } }) }) }) }) });
+    fetchPhoneProfile.mockRejectedValue(new Error("Network request failed"));
     open();
     expect(await screen.findByText(SAVED_COPY_MESSAGE)).toBeTruthy();
     expect(screen.getByText("HOME OF THE PARENT")).toBeTruthy();
@@ -335,6 +335,22 @@ describe("opening the app", () => {
       expect(signOutOfThisPhone).toHaveBeenCalledTimes(1);
       view.unmount();
     }
+  });
+
+  it("opens again when the login changes (through shared's onSessionChange), and stops listening when the app closes", async () => {
+    const stop = jest.fn();
+    onSessionChange.mockReturnValue(stop);
+    await storeLogin();
+    const view = open();
+    await screen.findByText("HOME OF THE PARENT");
+    expect(onSessionChange).toHaveBeenCalledTimes(1);
+
+    server.refuses = NO_LOGIN;
+    await act(async () => { onSessionChange.mock.calls[0][0]({ event: "signed-out", userId: null }); });
+    expect(await screen.findByText("SIGN-IN SCREEN")).toBeTruthy();
+
+    view.unmount();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 
   it("says nothing about 'not on the phone' to someone who is simply not signed in", async () => {

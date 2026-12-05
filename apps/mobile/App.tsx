@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ActivityIndicator, StatusBar, View } from "react-native";
-import { fetchMyAdminAreas, isNoSignalError, openSession, phoneConsolesFor, sessionSchoolSuspended, supabase, type AdminArea } from "@figbloom/shared";
+import { askWhoIsSignedIn, fetchMyAdminAreas, fetchPhoneProfile, fetchPhoneSchool, onSessionChange, openSession, phoneConsolesFor, sessionSchoolSuspended, type AdminArea, type PhoneSchool } from "@figbloom/shared";
 import "./src/lib/client";
 import { AdminNavigation } from "./src/adminNavigation";
 import { FingerprintLock } from "./src/components/FingerprintLock";
@@ -76,16 +76,12 @@ function AppContent() {
 
     async function load() {
       const opened = await openSession<Session, FreshExtra>({
-        whoIsSignedIn: async () => {
-          const { data: { user }, error } = await supabase().auth.getUser();
-          if (user) return { id: user.id };
-          return isNoSignalError(error) ? "no-signal" : "signed-out";
-        },
+        whoIsSignedIn: askWhoIsSignedIn,
         storedUserId,
         readProfile: async (userId) => {
-          const { data: profile, error } = await supabase()
-            .from("profiles").select("role, tenant_id, full_name, login_id, must_change_password, staff_title").eq("id", userId).maybeSingle();
-          if (error) return "no-signal";
+          const read = await fetchPhoneProfile(userId).then((row) => ({ row }), () => null);
+          if (!read) return "no-signal";
+          const profile = read.row;
           const isStaffRole = !!profile && (profile.role === "teacher" || profile.role === "school_admin" || profile.role === "staff");
           const isSupportedRole = profile && (isStaffRole || profile.role === "parent" || profile.role === "student" || profile.role === "driver");
           if (!isSupportedRole || ((profile.role === "driver" || isStaffRole) && !profile.tenant_id)) {
@@ -98,10 +94,9 @@ function AppContent() {
 
           let accent = "#7A1F2B";
           let country = "KE";
-          let tenant: { accent: string | null; country: string | null; name: string | null; slug: string | null; timezone: string | null } | null = null;
+          let tenant: PhoneSchool | null = null;
           if (profile.tenant_id) {
-            ({ data: tenant } = await supabase()
-              .from("tenants").select("accent, country, name, slug, timezone").eq("id", profile.tenant_id).maybeSingle());
+            tenant = await fetchPhoneSchool(profile.tenant_id);
             if (tenant?.accent) accent = tenant.accent;
             if (tenant?.country) country = tenant.country;
           }
@@ -181,8 +176,8 @@ function AppContent() {
       load().catch(() => {}).finally(() => { if (alive) setRetrying(false); });
     };
     load().catch(() => { if (alive) setLoading(false); });
-    const { data: sub } = supabase().auth.onAuthStateChange(() => { load().catch(() => {}); });
-    return () => { alive = false; sub.subscription.unsubscribe(); };
+    const stopListening = onSessionChange(() => { load().catch(() => {}); });
+    return () => { alive = false; stopListening(); };
   }, []);
 
   useEffect(() => {
