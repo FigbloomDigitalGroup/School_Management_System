@@ -25,6 +25,8 @@ const register = shared.registerDeviceToken as unknown as jest.Mock;
 const remove = shared.deleteDeviceToken as unknown as jest.Mock;
 const fcmToken = getToken as unknown as jest.Mock;
 const listen = onTokenRefresh as unknown as jest.Mock;
+// Node's process object (the phone's tsconfig has no Node types): where an unhandled rejection is reported.
+const nodeProcess = (globalThis as unknown as { process: { on(e: string, f: () => void): void; off(e: string, f: () => void): void } }).process;
 
 beforeEach(() => {
   jest.replaceProperty(Platform, "OS", "android");
@@ -76,16 +78,16 @@ describe("registerPushToken", () => {
 
   it("a new token that cannot be saved is not an unhandled rejection", async () => {
     const unhandled = jest.fn();
-    process.on("unhandledRejection", unhandled);
+    nodeProcess.on("unhandledRejection", unhandled);
     try {
       await registerPushToken();
       register.mockRejectedValue(new Error("Can't reach the server."));
       refreshHandler()("fcm-token-two-0000000");
       // A turn of the event loop is where Node reports an unhandled rejection.
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
-      process.off("unhandledRejection", unhandled);
+      nodeProcess.off("unhandledRejection", unhandled);
     }
   });
 
