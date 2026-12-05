@@ -868,8 +868,10 @@ describe("setupCapabilities", () => {
     for (const name of ["changeClassTeacher", "classRoom", "editClassRoom", "deleteClass", "classTimetable", "editSubject", "subjectDetails", "editSubjectLevelAndCore", "changeSubjectTeacher"] as const) {
       expect(caps[name], name).toBe(true);
     }
+    // W2.15: promoting a class is one call into a class of a later academic year.
+    expect(caps.promoteClass).toBe(true);
     // Not backed, each for its own slice: the KICD catalogue needs a subject-to-learning-area link; the rest are other slices.
-    for (const name of ["kicdCatalogue", "promoteClass", "schoolCrest", "aiSettings"] as const) {
+    for (const name of ["kicdCatalogue", "schoolCrest", "aiSettings"] as const) {
       expect(caps[name], name).toBe(false);
     }
     // W2.20: the fee structure step counts the term's fee items from the finance list, and the payment methods form saves to the school profile.

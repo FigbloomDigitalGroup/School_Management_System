@@ -39,7 +39,11 @@ export interface SetupCapabilities {
   classRoom: boolean;
   /** API only: change a class's room after it was made, in the Classes list. Supabase never offered it. */
   editClassRoom: boolean;
-  /** Promote a class's learners at the year's end. Not on the API: it has no bulk move that ends memberships and places learners in the next year's class. */
+  /**
+   * Promote a class's learners at the year's end. On the API (W2.15, `POST .../classes/{classId}/promotion`) it is ONE call that places learners in a class
+   * of a LATER academic year and takes the leavers off the roll; there is no "Repeat" row (a learner who stays is simply not moved), the exam-mean button is
+   * not offered and no notice goes to guardians (the call sends none).
+   */
   promoteClass: boolean;
   /** Editing a class's timetable: whole-week grid on Supabase, per-period add/edit/archive (`ClassPeriods`) on the API (W1.9). */
   classTimetable: boolean;
@@ -70,7 +74,7 @@ const SETUP_ON_SUPABASE: SetupCapabilities = {
 };
 
 const SETUP_ON_API: SetupCapabilities = {
-  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: false, classTimetable: true,
+  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: false, changeSubjectTeacher: true,
   feeSetup: true, paymentMethods: true, schoolCrest: false, aiSettings: false,
 };
