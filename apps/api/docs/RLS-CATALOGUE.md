@@ -139,7 +139,7 @@ no mode GUC and no application-settable bypass.
 | `account_tokens` | **owner-only** (no runtime privilege; reached only through the `account_*` SECURITY DEFINER functions; stores token SHA-256 only) | same | 072 | `accounts.lifecycle` |
 | `worker_heartbeats` | **owner-only** (written by `worker_heartbeat()`; read by `finance_ops_snapshot()`) | same | 071 | `finance.reconciliationCases` |
 | `guardian_invitations` | **owner-only** (token hash only; reached only through the `guardian_*` SECURITY DEFINER functions) | same | 073 | `guardian.invitations` |
-| `guardian_accounts` | **owner-only** (live guardian-record to login links; own links via `guardian_my_links()`; a parent's children in the current school via `family_my_children()`, 099) | same | 073 | `guardian.invitations`, `family.reads` |
+| `guardian_accounts` | **owner-only** (live guardian-record to login links; own links via `guardian_my_links()`; a parent's children in the current school via `family_my_children()`, 099; the parents a teacher may chat with via `teacher_chat_parents()`, 147) | same | 073 | `guardian.invitations`, `family.reads` |
 | `learner_accounts` | **owner-only** (live login-to-learner links; the caller's own learner via `student_my_learner()`; made, reset, revoked and read by the school office only through the `student_account_*` SECURITY DEFINER functions) | same | 110 | `student.accounts` |
 | `finance_unmatched_cases` | **owner-only** (platform operators reach it only through the `finance_unmatched_*` SECURITY DEFINER functions; no school owns an unmatched callback) | same | 074 | `finance.unmatchedCallbacks` |
 | `finance_unmatched_case_notes` | **owner-only** (append-only operator notes) | same | 074 | `finance.unmatchedCallbacks` |

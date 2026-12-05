@@ -22854,6 +22854,66 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/me/teaching/chat-parents:
+    get:
+      tags:
+        - teaching
+        - chat
+      summary: The parents a teacher may start a chat with (names and a reason only)
+      description: "Teacher reads (docs/CHAT-CONTACTS.md; owner decision of 4 Dec 2026: a teacher may start a chat with a
+        parent). One row per parent account that `may_talk` allows the caller to chat with as a teacher of their child: the
+        caller has a live teacher membership and a linked active staff record; the parent has a live parent membership, an
+        active account and a live link to a guardian record; the guardian record, the guardian-learner link and the learner
+        are live; the learner is an active member of an active class of the current academic year that the caller teaches
+        (class teacher, or an active teaching assignment). Starting a chat and every message check `may_talk` again. `reason`
+        names the learner(s) of the caller's own classes and those classes (\"Parent of Amina Ochieng (Form 1 East)\"; at most
+        three, then \"and N more\"); a child of the same parent in a class the caller does not teach is never named. No
+        e-mail, phone, address or login id. Needs `resource.teaching.read` (audited 403 for a parent, a learner or a driver);
+        an empty list for a caller who is not a teacher of this school (administrator, office staff) or who teaches no learner
+        with a parent account. By name. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`,
+        fixed sort (`sort` is refused)."
+      operationId: teachingMyChatParents
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.teaching.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+      responses:
+        "200":
+          description: The parents
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - parents
+                  - page
+                properties:
+                  parents:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/TeacherChatParent"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /v1/tenants/{tenantId}/me/teaching/homework-items:
     get:
       tags:
@@ -34156,6 +34216,22 @@ components:
         role:
           type: string
           enum: [school_admin, teacher, driver, staff]
+    TeacherChatParent:
+      type: object
+      additionalProperties: false
+      required: [user_id, full_name, role, reason]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        role:
+          type: string
+          enum: [parent]
+        reason:
+          type: string
+          description: Parent of the learner(s) of the caller's own classes, with the class(es); at most three are named.
     TeachingLearner:
       type: object
       additionalProperties: false

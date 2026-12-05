@@ -9,6 +9,7 @@ import {
   listTeachingMaterials,
   listTeachingPapers,
 } from "../../modules/academics/teaching.js";
+import { listTeacherChatParents } from "../../modules/communications/chat.js";
 import { requirePermission } from "../../modules/rbac/authorize.js";
 import { assertUuid, inTenant, myTeachingClassIds, optionalUuid, pageFrom } from "../routeKit.js";
 
@@ -38,6 +39,19 @@ export async function registerTeachingRoutes(app: FastifyInstance, pool: AppPool
       const classIds = await myTeachingClassIds(tx, auth, ip);
       const out = await listTeachingColleagues(tx, { tenantId: params.tenantId, classIds, page });
       return { colleagues: out.items, page: out.page };
+    });
+  });
+
+  // The parents a teacher may start a chat with (owner decision of 4 Dec 2026, docs/CHAT-CONTACTS.md): the accounts `may_talk` allows,
+  // read by the definer function `teacher_chat_parents()`. Needs `resource.teaching.read`; empty for a caller who is not a teacher of
+  // this school or teaches no learner with a parent account.
+  app.get(`${P}/chat-parents`, async (request) => {
+    const params = request.params as { tenantId: string };
+    const page = pageFrom(request);
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, TEACHING_READ, { ip, deferAudit: true });
+      const out = await listTeacherChatParents(tx, { tenantId: params.tenantId, userId: auth.user.id, page });
+      return { parents: out.contacts, page: out.page };
     });
   });
 
