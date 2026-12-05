@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import {
   isBannedAuthError, isSchoolSuspendedError, passwordResetRequestedMessage, requestPasswordReset, resolveLoginId,
-  roleFromLoginId, searchSchools, SITE_ORIGIN, supabase, type ResolvedLogin, type SchoolSearchResult,
+  roleFromLoginId, searchSchools, sendPasswordResetEmail, signInWithEmail, SITE_ORIGIN, type ResolvedLogin, type SchoolSearchResult,
 } from "@figbloom/shared";
 import { fontSize } from "../theme";
 import { Button } from "../ui/Button";
@@ -147,8 +147,7 @@ export function SignIn({ suspendedAtStart = false, unsupportedAtStart = false }:
       if (mode === "email") {
         if (!email.trim()) return;
         setBusy(true);
-        const { error: err } = await supabase().auth.resetPasswordForEmail(email.trim(), { redirectTo: `${SITE_ORIGIN}/reset-password` });
-        if (err) throw err;
+        await sendPasswordResetEmail(email.trim(), `${SITE_ORIGIN}/reset-password`);
       } else {
         if (!school || !loginId.trim()) return;
         setBusy(true);
@@ -170,15 +169,13 @@ export function SignIn({ suspendedAtStart = false, unsupportedAtStart = false }:
     setUnsupported(false);
     setBusy(true);
     try {
-      const { error: err } = await supabase().auth.signInWithPassword({ email: signInEmail, password });
-      if (err) {
-        // Auth's own answer for a banned account: it already says the account exists, so this adds nothing to that
-        if (isBannedAuthError(err)) setSuspended(true);
-        else setError(mode === "email" ? "Check the email and password." : "Check your ID and password.");
-        return;
-      }
+      await signInWithEmail(signInEmail, password);
       // No navigation call here — App.tsx listens for the auth state change
       // and swaps in the signed-in screens itself.
+    } catch (err) {
+      // Auth's own answer for a banned account: it already says the account exists, so this adds nothing to that
+      if (isBannedAuthError(err)) setSuspended(true);
+      else setError(mode === "email" ? "Check the email and password." : "Check your ID and password.");
     } finally {
       setBusy(false);
     }
