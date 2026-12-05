@@ -63,6 +63,41 @@ export async function listStaffChatContacts(
   return { contacts: res.rows.map((r) => ({ user_id: r.id, full_name: r.full_name, role: r.role })), page: res.page };
 }
 
+export interface TeacherChatParent {
+  user_id: string;
+  full_name: string;
+  role: "parent";
+  /** The learner(s) of the caller's classes, and the class(es), that connect this parent to the caller (at most three named). */
+  reason: string;
+}
+
+/**
+ * The parents a teacher may start a chat with (owner decision of 4 Dec 2026, docs/CHAT-CONTACTS.md): the accounts `may_talk`
+ * allows the caller to talk with as a teacher of their child, by the same rule, read in ONE place: the definer function
+ * `teacher_chat_parents()` (migration 147), because the parent's login link (`guardian_accounts`) is owner-only. It is empty for
+ * a caller who is not a teacher of this school or who teaches no class with a parent account; it names only the learners of the
+ * caller's own classes, and returns no e-mail, phone, address or login id. The route checks `resource.teaching.read`.
+ */
+export async function listTeacherChatParents(
+  tx: Tx,
+  input: { tenantId: string; userId: string; page: PageInput },
+): Promise<{ contacts: TeacherChatParent[]; page: PageInfo }> {
+  // The two comparisons bind the school and the caller into the cursor's fingerprint (a cursor of another teacher or school is refused).
+  const res = await pageQuery<{ id: string; full_name: string; reason: string }>(
+    tx,
+    `SELECT p.parent_user_id AS id, p.parent_full_name AS full_name, p.reason
+       FROM public.teacher_chat_parents() p
+      WHERE $1::uuid = public.app_current_tenant_id() AND $2::uuid = public.app_current_user_id()`,
+    [input.tenantId, input.userId],
+    { name: "chat_teacher_parents", expr: "lower(q.full_name)", type: "text", dir: "asc" },
+    input.page,
+  );
+  return {
+    contacts: res.rows.map((r) => ({ user_id: r.id, full_name: r.full_name, role: "parent" as const, reason: r.reason })),
+    page: res.page,
+  };
+}
+
 export interface ChatMessage {
   id: string;
   tenant_id: string;

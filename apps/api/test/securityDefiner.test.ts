@@ -44,6 +44,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "transport_my_children()": { secdef: true, grantees: ["figbloom_app"], why: "guardian_accounts is owner-only: resolves only the calling guardian account's linked, active learners in the current tenant" },
   // Migration 099: family reads (docs/FAMILY-READS.md)
   "family_my_children()": { secdef: true, grantees: ["figbloom_app"], why: "guardian_accounts is owner-only: the calling account's children in the current school (live link, active account, parent membership, active guardian record, live relationship, active learner); no argument, so no other account can be asked about" },
+  // Migration 147: a teacher starts a chat with a parent (docs/CHAT-CONTACTS.md)
+  "teacher_chat_parents()": { secdef: true, grantees: ["figbloom_app"], why: "guardian_accounts is owner-only: the parent accounts may_talk (110) allows the CALLING teacher to chat with (live teacher membership and active staff record; parent with a live membership, active account, live account link, active guardian record, live link, active learner in an active class of the current year the caller teaches); one row per parent with a name and a reason naming only the learners of the caller's own classes; no argument, so nobody else can be asked about; no e-mail, phone or login id; writes nothing" },
   // Migration 117: "Request Figbloom HR" (docs/HR-HANDOFF.md, H1)
   "hr_record_request()": { secdef: true, grantees: ["figbloom_app"], why: "tenants is SELECT-only for figbloom_app: records the school's request for HR (hr_requested_at / hr_requested_by) for the school and person of the request (app.tenant_id / app.user_id, no argument), keeps the first request, and refuses (42501) without them, for a platform super admin, a suspended school, or anyone not an active staff member of the school or a delegated organisation administrator for its Fees area" },
   // Migration 121: the platform incident list (docs/PLATFORM-CONSOLE.md section 3.4, owner decision D5)
@@ -622,6 +624,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "family_my_children()",
   "behaviour_notice_family_users(uuid)",
   "student_my_learner()",
+  "teacher_chat_parents()",
   "student_account_create(uuid,uuid,text)",
   "student_account_reset_password(uuid,uuid,text)",
   "student_account_revoke(uuid,uuid,text)",

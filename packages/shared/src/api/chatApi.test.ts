@@ -293,6 +293,74 @@ describe("fetchChatContacts on the API", () => {
     expect(server.callsTo(`GET ${P}/staff`)).toHaveLength(0);
   });
 
+  const PARENTS = `GET ${P}/me/teaching/chat-parents`;
+  const parentRow = (id: string, name: string, reason: string) => ({ user_id: id, full_name: name, role: "parent", reason });
+  const TEACHER_PERMS: FakeRoute = { body: { items: ["resource.teaching.read", "tenant.read"], page: page() } };
+  const colleagues: FakeRoute = { body: { contacts: [{ user_id: BOB, full_name: "Zed Otieno", role: "teacher" }, { user_id: ANN, full_name: "Ann Mwangi", role: "teacher" }], page: page() } };
+
+  it("a plain teacher also picks the parents of their learners, after the colleagues, by name, with the reason as the subtitle, every page", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": TEACHER_PERMS,
+      [`GET ${P}/chat/contacts`]: colleagues,
+      [PARENTS]: (call) =>
+        call.query.get("cursor") === "next"
+          ? { body: { parents: [parentRow(C1, "Grace Ochieng", "Parent of Amina Ochieng (Form 1 East)")], page: page() } }
+          : { body: { parents: [parentRow(C2, "Peter Mwangi", "Parent of Brian Mwangi (Form 1 East), Cara Mwangi (Form 2 West)")], page: page("next") } },
+    });
+    expect(await fetchChatContacts("teacher")).toEqual([
+      { profileId: ANN, name: "Ann Mwangi", role: "teacher", avatarUrl: null, detail: "Teacher" },
+      { profileId: BOB, name: "Zed Otieno", role: "teacher", avatarUrl: null, detail: "Teacher" },
+      { profileId: C1, name: "Grace Ochieng", role: "parent", avatarUrl: null, detail: "Parent of Amina Ochieng (Form 1 East)" },
+      { profileId: C2, name: "Peter Mwangi", role: "parent", avatarUrl: null, detail: "Parent of Brian Mwangi (Form 1 East), Cara Mwangi (Form 2 West)" },
+    ]);
+    expect(server.callsTo(PARENTS)).toHaveLength(2);
+    expect(server.callsTo(`GET ${P}/staff`)).toHaveLength(0);
+  });
+
+  it("a teacher who teaches nothing gets the colleagues only (an empty list, not an error)", async () => {
+    boot({ "GET /v1/rbac/permissions": TEACHER_PERMS, [`GET ${P}/chat/contacts`]: colleagues, [PARENTS]: { body: { parents: [], page: page() } } });
+    expect((await fetchChatContacts("teacher")).map((c) => c.profileId)).toEqual([ANN, BOB]);
+  });
+
+  it("never asks for parents when the permission list lacks resource.teaching.read (a driver), or for office staff, a parent, a learner or an administrator", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": { body: { items: ["tenant.read"], page: page() } },
+      [`GET ${P}/chat/contacts`]: colleagues,
+      [PARENTS]: refused("forbidden", 403),
+    });
+    expect((await fetchChatContacts("driver")).map((c) => c.profileId)).toEqual([ANN, BOB]);
+    expect(server.callsTo(PARENTS)).toHaveLength(0);
+    // Whatever the role says (or when it is not passed, as on the phone), the permission list decides: no resource.teaching.read, no read.
+    expect((await fetchChatContacts("teacher")).map((c) => c.profileId)).toEqual([ANN, BOB]);
+    expect((await fetchChatContacts()).map((c) => c.profileId)).toEqual([ANN, BOB]);
+    expect(server.callsTo(PARENTS)).toHaveLength(0);
+
+    // The office holds resource.teaching.read, but the server gives them no parents (may_talk), so the read is not made either.
+    const office = boot({ "GET /v1/rbac/permissions": TEACHER_PERMS, [`GET ${P}/chat/contacts`]: colleagues, [PARENTS]: refused("forbidden", 403) });
+    expect((await fetchChatContacts("staff")).map((c) => c.profileId)).toEqual([ANN, BOB]);
+    expect(office.callsTo(PARENTS)).toHaveLength(0);
+
+    // A school administrator keeps the staff list; a parent and a learner keep /me/chat-contacts: none of them reads the teacher's parents.
+    const admin = boot({ [`GET ${P}/staff`]: { body: { staff: [staff()], page: page() } }, [PARENTS]: refused("forbidden", 403) });
+    expect((await fetchChatContacts("school_admin")).map((c) => c.profileId)).toEqual([ANN]);
+    expect(admin.callsTo(PARENTS)).toHaveLength(0);
+    for (const role of ["parent", "student"] as const) {
+      const family = boot({ [`GET ${P}/me/chat-contacts`]: { body: { contacts: [{ user_id: ANN, full_name: "Ann Mwangi", role: "teacher", teaches: [] }] } }, [PARENTS]: refused("forbidden", 403) });
+      expect((await fetchChatContacts(role)).map((c) => c.profileId)).toEqual([ANN]);
+      expect(family.callsTo(PARENTS)).toHaveLength(0);
+    }
+  });
+
+  it("keeps the colleagues when the API has no such route yet (404), and shows any other failure as the server's own", async () => {
+    boot({ "GET /v1/rbac/permissions": TEACHER_PERMS, [`GET ${P}/chat/contacts`]: colleagues, [PARENTS]: refused("not_found", 404) });
+    expect((await fetchChatContacts("teacher")).map((c) => c.profileId)).toEqual([ANN, BOB]);
+
+    boot({ "GET /v1/rbac/permissions": TEACHER_PERMS, [`GET ${P}/chat/contacts`]: colleagues, [PARENTS]: refused("forbidden", 403, "Not a member") });
+    const err = await fetchChatContacts("teacher").catch((e: unknown) => e);
+    expect(isNotOnApiError(err)).toBe(false);
+    expect(err).toMatchObject({ status: 403 });
+  });
+
   it("a person who may read the staff list keeps the staff list as the picker and never reads /chat/contacts", async () => {
     const server = boot({ [`GET ${P}/staff`]: { body: { staff: [staff()], page: page() } } });
     expect((await fetchChatContacts("school_admin")).map((c) => c.profileId)).toEqual([ANN]);

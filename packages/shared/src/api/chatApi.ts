@@ -3,10 +3,12 @@ import { NotOnApiError } from "../capabilities";
 import type { Role } from "../types";
 import { apiClient } from "./client";
 import { familyChatDirectory, staffDirectory, type Directory, type DirectoryPerson } from "./directoryApi";
+import { isApiError } from "./errors";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import { activeTenantId } from "./peopleApi";
 import { POLL_MS, pollNewItems, startPolling } from "./poll";
 import type { components } from "./schema";
+import { permissionCodes } from "./sessionApi";
 
 /**
  * Chat on apps/api: the API side of chat.ts.
@@ -21,10 +23,13 @@ import type { components } from "./schema";
  *    (apiFetchChatUnreadCount). Opening a chat marks it read (`POST .../read`), which sets its count to 0.
  *  - The people to start a chat with come from one of three reads: a parent's and a learner's from `GET /me/chat-contacts`, a
  *    person who may read the staff list (a school admin, the People area) from `GET /staff`, and everyone else (a plain teacher,
- *    a driver, the office) from `GET /chat/contacts`: the other active staff-role members, by name and role only. Who may talk
- *    to whom is `may_talk` on the server: staff with staff, a parent with the school office or with a teacher of their child; a
- *    refused pair is a 403 on the first message. Nobody lists parents or learners for a teacher (a teacher answers a chat a
- *    parent started; they cannot start one: docs/web-on-api/chats-notices-messages.md, finding 29).
+ *    a driver, the office) from `GET /chat/contacts`: the other active staff-role members, by name and role only. A plain teacher
+ *    also gets the parents of the learners in the classes they teach from `GET /me/teaching/chat-parents` (owner decision of
+ *    4 Dec 2026), each with a reason ("Parent of Amina Ochieng (Form 1 East)") as the picker's subtitle; the read is not made
+ *    for someone whose permission list lacks `resource.teaching.read`. Who may talk to whom is `may_talk` on the server: staff
+ *    with staff, a parent with the school office or with a teacher of their child; a refused pair is a 403 on the first message.
+ *    A learner is not listed for a teacher (a teacher answers a chat a learner started: docs/web-on-api/chats-notices-messages.md,
+ *    finding 29).
  *  - A message is text only (no files), newest first when listed, with no `since`: a thread is the newest 1,000 messages, and
  *    polling asks for the newest 50.
  *  - Nobody can read a chat they are not in, the office included: there is no oversight read.
@@ -130,6 +135,7 @@ export interface ApiChatContact {
   userId: string;
   name: string;
   role: Role;
+  /** The picker's subtitle: a staff member's job title, or, for a parent a teacher may chat with, why ("Parent of Amina Ochieng (Form 1 East)"). */
   title: string | null;
 }
 
@@ -150,14 +156,45 @@ async function staffChatContacts(tenantId: string, me: string | undefined): Prom
 }
 
 /**
+ * `GET /me/teaching/chat-parents`: the parents of the learners in the classes the caller teaches, whom `may_talk` lets them chat
+ * with, by name, with the reason as the subtitle (no e-mail, phone or login id). Only a teacher is asked (office staff and drivers
+ * are never given parents), and only when the permission list says they hold `resource.teaching.read`, so it is never a refused
+ * read; a teacher who teaches nothing gets an empty list. When the permission list cannot be read, or an API that does not have the
+ * route yet answers 404, there are no parents and the colleagues still show; any other failure is the server's own error.
+ */
+async function teacherParentContacts(tenantId: string, role: Role | undefined): Promise<ApiChatContact[]> {
+  if (role !== undefined && role !== "teacher") return [];
+  try {
+    if (!(await permissionCodes(tenantId)).includes("resource.teaching.read")) return [];
+  } catch {
+    return [];
+  }
+  let rows: Array<components["schemas"]["TeacherChatParent"]>;
+  try {
+    rows = await listAllPages(async (cursor) => {
+      const r = await apiClient().get("/v1/tenants/{tenantId}/me/teaching/chat-parents", { path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
+      return { items: r.parents, page: r.page };
+    });
+  } catch (err) {
+    if (isApiError(err) && err.status === 404) return [];
+    throw err;
+  }
+  return rows.map((p) => ({ userId: p.user_id, name: p.full_name, role: "parent" as Role, title: p.reason })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
  * The people this person may start a chat with, other than themselves: a parent's and a learner's from `/me/chat-contacts`, a person
- * who may read the staff list from it (the staff who have an active account), everyone else from `/chat/contacts`.
+ * who may read the staff list from it (the staff who have an active account), everyone else from `/chat/contacts`, and a plain
+ * teacher also the parents of their learners (`/me/teaching/chat-parents`, after the colleagues).
  */
 export async function apiFetchChatContacts(role?: Role): Promise<ApiChatContact[]> {
   const tenantId = activeTenantId();
   const me = apiClient().session()?.userId;
   const directory = await chatDirectoryFor(tenantId, role);
-  if (!directory) return staffChatContacts(tenantId, me);
+  if (!directory) {
+    const [colleagues, parents] = await Promise.all([staffChatContacts(tenantId, me), teacherParentContacts(tenantId, role)]);
+    return [...colleagues, ...parents.filter((p) => p.userId !== me)];
+  }
   return [...directory.values()]
     .filter((p) => p.active && p.userId !== me)
     .map((p) => ({ userId: p.userId, name: p.name, role: p.role, title: p.title }))
