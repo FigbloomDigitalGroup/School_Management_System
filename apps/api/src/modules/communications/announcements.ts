@@ -171,16 +171,23 @@ export async function listAnnouncements(
     rawCursor?: unknown;
     cursorCreatedAt?: string;
     cursorId?: string;
+    /** Poll filter (FIG-1875): only announcements written or published at or after this time (there is no edit). */
+    since?: string | null;
   },
 ): Promise<{ announcements: AnnouncementRow[]; page: PageInfo }> {
   const page: PageInput = { limit: input.limit, rawCursor: input.rawCursor };
-  const inner = input.publishedOnly
+  let inner = input.publishedOnly
     ? `SELECT ${COLS} FROM communications_announcements WHERE tenant_id = $1 AND published_at IS NOT NULL`
     : `SELECT ${COLS} FROM communications_announcements WHERE tenant_id = $1`;
+  const params: unknown[] = [input.tenantId];
+  if (input.since) {
+    params.push(input.since);
+    inner += ` AND (created_at >= $2::timestamptz OR published_at >= $2::timestamptz)`;
+  }
   const res = await pageQuery<AnnouncementRow>(
     tx,
     inner,
-    [input.tenantId],
+    params,
     {
       name: input.publishedOnly ? "announcements_published_created_desc" : "announcements_all_created_desc",
       expr: "q.created_at",
@@ -199,9 +206,17 @@ export interface InboxAnnouncementRow extends AnnouncementRow {
 
 export async function listVisiblePublished(
   tx: Tx,
-  input: { tenantId: string; userId: string; limit: number; rawCursor?: unknown },
+  input: { tenantId: string; userId: string; limit: number; rawCursor?: unknown; since?: string | null },
 ): Promise<{ announcements: InboxAnnouncementRow[]; page: PageInfo }> {
   const page: PageInput = { limit: input.limit, rawCursor: input.rawCursor };
+  // Poll filter (FIG-1875): a notice is "new" when it was published, or when the caller marked it read (their own `read_at`, so another
+  // device's read shows up), at or after `since`. Added only when asked, so the query text and issued cursors are unchanged without it.
+  const params: unknown[] = [input.tenantId, input.userId];
+  let sinceSql = "";
+  if (input.since) {
+    params.push(input.since);
+    sinceSql = ` AND (a.published_at >= $3::timestamptz OR r.read_at >= $3::timestamptz)`;
+  }
   // `read_at` is the caller's own read row (W1.10d): the join is pinned to $2, and the table's RLS (user scope) refuses any
   // other person's row as well. One row per announcement (primary key (announcement_id, user_id)), so no duplicates.
   const inner = `SELECT ${COLS.split(", ").map((c) => `a.${c}`).join(", ")}, r.read_at
@@ -209,11 +224,11 @@ export async function listVisiblePublished(
        LEFT JOIN communications_announcement_reads r
          ON r.tenant_id = a.tenant_id AND r.announcement_id = a.id AND r.user_id = $2
       WHERE a.tenant_id = $1 AND a.published_at IS NOT NULL
-        AND (a.author_id = $2 OR public.communications_audience_reaches($1, a.audience, $2))`;
+        AND (a.author_id = $2 OR public.communications_audience_reaches($1, a.audience, $2))${sinceSql}`;
   const res = await pageQuery<InboxAnnouncementRow>(
     tx,
     inner,
-    [input.tenantId, input.userId],
+    params,
     {
       name: "announcements_inbox_published_desc",
       expr: "q.published_at",

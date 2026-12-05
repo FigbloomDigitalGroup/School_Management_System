@@ -463,12 +463,19 @@ export async function listMyNotifications(
     category?: NotificationCategory;
     limit: number;
     rawCursor: unknown;
+    /** Poll filter (FIG-1875): only notifications that arrived, or were marked read, at or after this time. */
+    since?: string | null;
   },
 ): Promise<{ notifications: InAppNotification[]; page: PageInfo }> {
   const params: unknown[] = [input.tenantId, input.userId];
   const parts = ["tenant_id = $1", "recipient_user_id = $2"];
   if (input.unreadOnly) {
     parts.push("read_at IS NULL");
+  }
+  if (input.since) {
+    // The two columns that change: `created_at` (arrival) and `read_at` (set once, by the recipient). Rows are never edited or deleted.
+    params.push(input.since);
+    parts.push(`(created_at >= $${params.length}::timestamptz OR read_at >= $${params.length}::timestamptz)`);
   }
   if (input.category) {
     params.push(input.category);
