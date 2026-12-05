@@ -148,6 +148,13 @@ describe("repeatTargetFor", () => {
     expect(repeatTargetFor(stem, [year("y27", "2027-01-01", [arts])])?.class_id).toBe("g10-arts");
   });
 
+  it("puts the stream before the pathway when no class has both: the same stream with another pathway beats another stream with the same pathway", () => {
+    const eastStem = { ...cls("g10e", "senior_school", 10, "East"), pathway: "stem" as const };
+    const westStem = { ...cls("g10w-27", "senior_school", 10, "West"), pathway: "stem" as const };
+    const eastArts = { ...cls("g10e-arts-27", "senior_school", 10, "East"), pathway: "arts_sports" as const };
+    expect(repeatTargetFor(eastStem, [year("y27", "2027-01-01", [westStem, eastArts])])?.class_id).toBe("g10e-arts-27");
+  });
+
   it("says why it is unavailable in one line that points at the Classes page's job", () => {
     expect(PROMOTION_REPEAT_UNAVAILABLE).toBe("Next year has no class for this year-group yet. Set up next year first.");
   });
@@ -173,6 +180,13 @@ describe("promotionSignature", () => {
     const leaving = promotionSignature(planPromotion("src", [{ id: "a", target: PROMOTION_WITHDRAWN }]));
     const graduating = promotionSignature(planPromotion("src", [{ id: "a", target: PROMOTION_GRADUATE }]));
     expect(graduating).not.toBe(leaving);
+  });
+
+  it("changes when only a graduate is added or dropped, because the API reads a different list as a different request", () => {
+    // The movers and leavers are the same in both; only `graduates` differs, so a signature without it would reuse the key for a different body.
+    const withGraduate = promotionSignature(planPromotion("src", [{ id: "a", target: "f3e" }, { id: "b", target: PROMOTION_GRADUATE }]));
+    const withStayer = promotionSignature(planPromotion("src", [{ id: "a", target: "f3e" }, { id: "b", target: "src" }]));
+    expect(withGraduate).not.toBe(withStayer);
   });
 });
 
