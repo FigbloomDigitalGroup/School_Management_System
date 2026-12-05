@@ -53,7 +53,8 @@ function todayIn(timeZone, now) {
 }
 
 /**
- * @param {object} snapshot  the files extract.mjs wrote, parsed: { organizations, tenants, terms, classes, profiles, students, guardians }
+ * @param {object} snapshot  the files extract.mjs wrote, parsed: { organizations, tenants, terms, classes, profiles, students,
+ *                           guardians, subjects, teaching_assignments } (the last two may be missing in an older snapshot)
  * @param {object} [options]
  * @param {object} [options.overrides]  { schools: {slug: {admin_email}}, learners: {admission_no: {gender, date_of_birth}} }
  * @param {string[]} [options.only]     school slugs to plan; default all
@@ -78,6 +79,8 @@ export function buildPlan(snapshot, options = {}) {
   const profilesBy = by(snapshot.profiles, "tenant_id");
   const studentsBy = by(snapshot.students, "tenant_id");
   const guardiansBy = by(snapshot.guardians, "tenant_id");
+  const subjectsBy = by(snapshot.subjects, "tenant_id");
+  const assignmentsBy = by(snapshot.teaching_assignments, "tenant_id");
 
   const schools = [];
   for (const tenant of snapshot.tenants ?? []) {
@@ -91,6 +94,8 @@ export function buildPlan(snapshot, options = {}) {
         profiles: profilesBy.get(tenant.id) ?? [],
         students: studentsBy.get(tenant.id) ?? [],
         guardians: guardiansBy.get(tenant.id) ?? [],
+        subjects: subjectsBy.get(tenant.id) ?? [],
+        teachingAssignments: assignmentsBy.get(tenant.id) ?? [],
         overrides,
         now,
       }),
@@ -99,12 +104,13 @@ export function buildPlan(snapshot, options = {}) {
   return { schools };
 }
 
-function planSchool({ tenant, org, terms, classes, profiles, students, guardians, overrides, now }) {
+function planSchool({ tenant, org, terms, classes, profiles, students, guardians, subjects, teachingAssignments, overrides, now }) {
   const blocked = [];
   const warnings = [];
   const block = (kind, sourceId, reason) => blocked.push({ kind, sourceId, reason });
   const warn = (kind, sourceId, message) => warnings.push({ kind, sourceId, message });
   const sOver = overrides.schools?.[tenant.slug] ?? {};
+  const profileById = new Map(profiles.map((p) => [p.id, p]));
 
   // ---- the school itself ----
   const school = { sourceId: tenant.id, slug: tenant.slug, name: tenant.name, status: tenant.status };
@@ -222,6 +228,14 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
     staff.push({ key, archive: Boolean(p.archived_at), body });
   }
 
+  /** Why a profile did not become a staff record (for the reason on a blocked class teacher or teaching assignment). */
+  const whyNotStaff = (profileId) => {
+    const p = profileById.get(profileId);
+    if (!p) return "the teacher's profile is not in the snapshot";
+    if (!STAFF_CLASSIFICATION[p.role]) return `the teacher's profile has role "${p.role}", which is not copied as staff`;
+    return "the teacher's staff record is itself blocked (see the staff entries)";
+  };
+
   // ---- classes (all in the current year: Supabase classes are not tied to a year) ----
   const classItems = [];
   const classKeyBySourceId = new Map();
@@ -263,9 +277,85 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
     let teacherStaffKey = null;
     if (c.class_teacher_id) {
       teacherStaffKey = staffKeyByProfile.get(c.class_teacher_id) ?? null;
-      if (!teacherStaffKey) warn("class", c.id, "class teacher is not among the staff being copied; left unset");
+      // The class itself is copied; only the link to its teacher is not.
+      if (!teacherStaffKey) block("class_teacher", c.id, `class teacher not set: ${whyNotStaff(c.class_teacher_id)}`);
     }
     classItems.push({ key, yearKey: currentYearKey, teacherStaffKey, body });
+  }
+
+  // ---- subjects (a school-wide list: Supabase subjects are not tied to a class or a year) ----
+  const subjectItems = [];
+  const subjectKeyBySourceId = new Map();
+  const seenSubjectCodes = new Set();
+  for (const s of subjects) {
+    const code = trimmed(s.code ?? "");
+    const name = trimmed(s.name ?? "");
+    if (blank(code) || codePoints(code) > 32) {
+      block("subject", s.id, "code must be 1-32 characters");
+      continue;
+    }
+    if (blank(name) || codePoints(name) > 120) {
+      block("subject", s.id, "name must be 1-120 characters");
+      continue;
+    }
+    if (seenSubjectCodes.has(code.toLowerCase())) {
+      block("subject", s.id, "another subject in this school has the same code, case aside (the API needs codes unique per school)");
+      continue;
+    }
+    const level = blank(s.level) ? null : String(s.level);
+    const band = level ? FORM_BANDS[level] : null;
+    if (level && !band) {
+      block("subject", s.id, `education level "${level}" is not one the API knows`);
+      continue;
+    }
+    const range = [["min_form_level", s.min_form_level], ["max_form_level", s.max_form_level]];
+    const rangeProblem = range
+      .filter(([, v]) => v !== null && v !== undefined)
+      .map(([field, v]) => {
+        if (!Number.isInteger(v) || v < 1 || v > 12) return `${field} ${v} is outside 1-12`;
+        if (band && (v < band[0] || v > band[1])) return `${field} ${v} is outside the ${level} years (${band[0]}-${band[1]})`;
+        return null;
+      })
+      .find(Boolean);
+    if (rangeProblem) {
+      block("subject", s.id, rangeProblem);
+      continue;
+    }
+    if (Number.isInteger(s.min_form_level) && Number.isInteger(s.max_form_level) && s.min_form_level > s.max_form_level) {
+      block("subject", s.id, "min_form_level is above max_form_level");
+      continue;
+    }
+    const body = { code, name };
+    if (typeof s.is_core === "boolean") body.is_core = s.is_core;
+    if (level) body.education_level = level;
+    if (Number.isInteger(s.min_form_level)) body.min_form_level = s.min_form_level;
+    if (Number.isInteger(s.max_form_level)) body.max_form_level = s.max_form_level;
+    seenSubjectCodes.add(code.toLowerCase());
+    const key = `subject:${s.id}`;
+    subjectKeyBySourceId.set(s.id, key);
+    subjectItems.push({ key, body });
+  }
+
+  // ---- teaching assignments: a teacher for one subject in one class. Map through the staff, class and subject ----
+  const assignmentItems = [];
+  const seenSlots = new Set();
+  for (const ta of teachingAssignments) {
+    const staffKey = staffKeyByProfile.get(ta.teacher_id) ?? null;
+    const classKey = classKeyBySourceId.get(ta.class_id) ?? null;
+    const subjectKey = subjectKeyBySourceId.get(ta.subject_id) ?? null;
+    const reasons = [];
+    if (!staffKey) reasons.push(`teacher not copied: ${whyNotStaff(ta.teacher_id)}`);
+    if (!classKey) reasons.push("class not copied (not in the snapshot, or blocked: see the class entries)");
+    if (!subjectKey) reasons.push("subject not copied (not in the snapshot, or blocked: see the subject entries)");
+    if (reasons.length === 0 && seenSlots.has(`${ta.class_id}:${ta.subject_id}`)) {
+      reasons.push("another assignment already gives this subject in this class a teacher (the API allows one)");
+    }
+    if (reasons.length) {
+      block("teaching_assignment", ta.id, reasons.join("; "));
+      continue;
+    }
+    seenSlots.add(`${ta.class_id}:${ta.subject_id}`);
+    assignmentItems.push({ key: `assignment:${ta.id}`, staffKey, classKey, subjectKey });
   }
 
   // ---- learners ----
@@ -321,7 +411,6 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
   }
 
   // ---- guardians: one API guardian per Supabase parent profile, linked to each of their learners ----
-  const profileById = new Map(profiles.map((p) => [p.id, p]));
   const linksByProfile = new Map();
   for (const g of guardians) {
     if (!linksByProfile.has(g.profile_id)) linksByProfile.set(g.profile_id, []);
@@ -378,6 +467,7 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
     learner_photo: count(students, (s) => s.avatar_url),
     staff_alt_phone_or_left_on: count(profiles, (p) => STAFF_CLASSIFICATION[p.role] && (p.alt_phone || p.left_on)),
     people_with_logins: count(profiles, (p) => p.login_id),
+    subject_learning_area_links: count(subjects, (s) => s.learning_area_id),
     school_settings: 1,
   };
 
@@ -389,6 +479,8 @@ function planSchool({ tenant, org, terms, classes, profiles, students, guardians
     terms: termItems,
     staff,
     classes: classItems,
+    subjects: subjectItems,
+    teachingAssignments: assignmentItems,
     learners,
     guardians: guardianItems,
     blocked,
@@ -414,6 +506,9 @@ export function summarisePlan(plan) {
         terms: s.terms.length,
         staff: s.staff.length,
         classes: s.classes.length,
+        class_teachers: s.classes.filter((c) => c.teacherStaffKey).length,
+        subjects: s.subjects.length,
+        teaching_assignments: s.teachingAssignments.length,
         learners: s.learners.length,
         class_placements: s.learners.filter((l) => l.classKey).length,
         guardians: s.guardians.length,

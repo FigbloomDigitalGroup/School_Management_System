@@ -48,6 +48,12 @@ async function main() {
   for (const name of ["organizations", "tenants", "terms", "classes", "profiles", "students", "guardians"]) {
     snapshot[name] = readJson(join(args.snapshot, `${name}.json`));
   }
+  // Subjects and teaching assignments were added after the first snapshots: an older snapshot has no subjects.json.
+  for (const name of ["subjects", "teaching_assignments"]) {
+    const file = join(args.snapshot, `${name}.json`);
+    if (existsSync(file)) snapshot[name] = readJson(file);
+    else console.log(`snapshot has no ${name}.json (taken by an older extract.mjs): ${name} will not be planned. Run extract.mjs again.`);
+  }
   const overrides = args.overrides ? readJson(args.overrides) : {};
   const plan = buildPlan(snapshot, { overrides, only: args.schools });
 
@@ -114,7 +120,7 @@ async function main() {
   for (const r of results) {
     console.log(`\n${r.school}${r.stopped ? `  STOPPED: ${r.stopped}` : ""}`);
     for (const [kind, s] of Object.entries(r.stats)) {
-      console.log(`  ${kind.padEnd(18)} created ${s.created}  adopted ${s.adopted}  already ${s.skipped}  failed ${s.failed}  parent-missing ${s.parentFailed}`);
+      console.log(`  ${kind.padEnd(22)} created ${s.created}  adopted ${s.adopted}  already ${s.skipped}  failed ${s.failed}  parent-missing ${s.parentFailed}`);
       bad += s.failed;
     }
     for (const f of r.failures.slice(0, 10)) console.log(`  FAILED ${f.kind} ${f.key}: ${f.status ?? ""} ${f.code ?? ""}`);

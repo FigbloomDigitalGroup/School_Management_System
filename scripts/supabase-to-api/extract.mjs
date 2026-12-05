@@ -50,6 +50,10 @@ export const EXTRACTS = [
     sql: `select * from public.classes where tenant_id = any($1) order by tenant_id, form_level, stream nulls first, name`,
   },
   {
+    name: "subjects",
+    sql: `select * from public.subjects where tenant_id = any($1) order by tenant_id, code, id`,
+  },
+  {
     // Staff, parents, students with a login and the drivers/guards: everyone with a profile at the school.
     name: "profiles",
     sql: `select * from public.profiles where tenant_id = any($1) order by tenant_id, role, created_at, id`,

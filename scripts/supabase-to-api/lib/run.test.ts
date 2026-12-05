@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -28,13 +28,23 @@ const snapshot = {
     { id: "g1", tenant_id: T, profile_id: "p-parent", student_id: "s1", relationship: "mother", is_primary_payer: true },
     { id: "g2", tenant_id: T, profile_id: "p-parent", student_id: "s2", relationship: "mother", is_primary_payer: false },
   ],
+  subjects: [
+    { id: "sub1", tenant_id: T, code: "MAT", name: "Mathematics", is_core: true, level: "secondary", min_form_level: 1, max_form_level: 4 },
+    { id: "sub2", tenant_id: T, code: "ENG", name: "English", is_core: true },
+  ],
+  teaching_assignments: [
+    { id: "ta1", tenant_id: T, teacher_id: "p-teacher", class_id: "c1", subject_id: "sub1" },
+    { id: "ta2", tenant_id: T, teacher_id: "p-teacher", class_id: "c1", subject_id: "sub2" },
+  ],
 };
-const planFor = () => buildPlan(snapshot, { now: NOW }).schools[0];
+const planFor = (snap: Record<string, unknown> = snapshot) => buildPlan(snap as typeof snapshot, { now: NOW }).schools[0];
 
 type Sent = { method: string; path: string; body: any; headers: Record<string, string> };
 
 /** A stand-in for apps/api: answers each endpoint the loader calls and remembers every request. */
-function fakeApi(opts: { existing?: Record<string, unknown[]>; failLearner?: string; schoolConflict?: boolean } = {}) {
+function fakeApi(
+  opts: { existing?: Record<string, unknown[]>; failLearner?: string; failSubject?: string; failStaff?: string; assignmentConflict?: boolean; schoolConflict?: boolean } = {},
+) {
   const sent: Sent[] = [];
   let n = 0;
   const id = () => `id-${(n += 1)}`;
@@ -53,14 +63,26 @@ function fakeApi(opts: { existing?: Record<string, unknown[]>; failLearner?: str
     if (init.method === "GET") {
       const key = Object.keys(opts.existing ?? {}).find((k) => path.endsWith(`/${k}`) || path.endsWith(`/${k.replace("_", "-")}`));
       const rows = key ? opts.existing![key] : [];
-      return reply(200, { [key ?? "items"]: rows, page: { next_cursor: null } });
+      // `items` as well as the named envelope: the API names it `assignments` for teaching assignments.
+      return reply(200, { [key ?? "items"]: rows, items: rows, page: { next_cursor: null } });
     }
     if (init.method === "PATCH") return reply(200, {});
     if (path.endsWith("/archive")) return reply(200, {});
     if (path === "/T/academic-years") return reply(201, { academic_year: { id: id() } });
     if (path === "/T/academic-terms") return reply(201, { term: { id: id() } });
-    if (path === "/T/staff") return reply(201, { staff: { id: id() } });
+    if (path === "/T/staff") {
+      if (body.full_name === opts.failStaff) return reply(400, { error: { code: "validation_error", message: "refused" } });
+      return reply(201, { staff: { id: id() } });
+    }
     if (path === "/T/classes") return reply(201, { school_class: { id: id() } });
+    if (path === "/T/subjects") {
+      if (body.code === opts.failSubject) return reply(409, { error: { code: "conflict", message: "code taken" } });
+      return reply(201, { subject: { id: id() } });
+    }
+    if (path === "/T/teaching-assignments") {
+      if (opts.assignmentConflict) return reply(409, { error: { code: "conflict", message: "already assigned" } });
+      return reply(201, { assignment: { id: id() } });
+    }
     if (path === "/T/learners") {
       if (body.admission_no === opts.failLearner) return reply(409, { error: { code: "conflict", message: "taken" } });
       return reply(201, { learner: { id: id() } });
@@ -77,12 +99,12 @@ let dir: string;
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "supabase-to-api-"))));
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-async function run(fake: ReturnType<typeof fakeApi>, extra: Record<string, unknown> = {}) {
+async function run(fake: ReturnType<typeof fakeApi>, extra: Record<string, unknown> = {}, snap: Record<string, unknown> = snapshot) {
   const api = createApi({ baseUrl: "http://x", fetchImpl: fake.fetchImpl, sleep: async () => {} });
   await api.signIn({ email: "root@x.co", password: "pw" });
   const ledger = openLedger(join(dir, "ledger.jsonl"));
   const logs: string[] = [];
-  const result = await applySchool({ api, ledger, secretsFile: join(dir, "invitations.jsonl"), log: (m: string) => logs.push(m), ...extra }, planFor());
+  const result = await applySchool({ api, ledger, secretsFile: join(dir, "invitations.jsonl"), log: (m: string) => logs.push(m), ...extra }, planFor(snap));
   return { result, ledger, logs };
 }
 
@@ -106,6 +128,9 @@ describe("applySchool", () => {
       "POST /T/academic-terms",
       "POST /T/staff",
       "POST /T/classes",
+      "PATCH /T/classes/:id",
+      "POST /T/subjects",
+      "POST /T/teaching-assignments",
       "POST /T/learners",
       "POST /T/class-memberships",
       "POST /T/guardians",
@@ -114,12 +139,12 @@ describe("applySchool", () => {
     ]);
   });
 
-  it("puts the class teacher's staff id and the year on the class, and the learner and class on the placement", async () => {
+  it("puts the year on the class, and the learner and class on the placement", async () => {
     const fake = fakeApi();
     await run(fake);
     const klass = fake.sent.find((s) => s.method === "POST" && s.path === "/T/classes")!;
     expect(klass.body).toMatchObject({ name: "Form 1", education_level: "secondary" });
-    expect(klass.body.class_teacher_staff_id).toMatch(/^id-/);
+    expect(klass.body.class_teacher_staff_id).toBeUndefined();
     expect(klass.body.academic_year_id).toMatch(/^id-/);
     const placement = fake.sent.find((s) => s.method === "POST" && s.path === "/T/class-memberships")!;
     expect(placement.body.learner_id).toMatch(/^id-/);
@@ -192,5 +217,118 @@ describe("applySchool", () => {
     const out = await applySchool({ api, ledger: openLedger(join(dir, "l2.jsonl")) }, blocked);
     expect(out.stopped).toMatch(/blocked/);
     expect(fake.sent).toEqual([]);
+  });
+});
+
+const writes = (fake: ReturnType<typeof fakeApi>) => fake.sent.filter((s) => s.method !== "GET" && !s.path.startsWith("/v1/auth"));
+const archivedTeacher = {
+  ...snapshot,
+  profiles: snapshot.profiles.map((p) => (p.id === "p-teacher" ? { ...p, archived_at: "2026-03-01T00:00:00Z" } : p)),
+};
+
+describe("applySchool: class teachers, subjects and teaching assignments", () => {
+  it("creates the class without a teacher, then sets the class teacher with a PATCH by staff id", async () => {
+    const fake = fakeApi();
+    const { ledger } = await run(fake);
+    const patch = fake.sent.find((s) => s.method === "PATCH" && /^\/T\/classes\/id-/.test(s.path))!;
+    expect(patch.body).toEqual({ class_teacher_staff_id: ledger.get("staff:p-teacher") });
+    expect(patch.path).toBe(`/T/classes/${ledger.get("class:c1")}`);
+    expect(ledger.has("classteacher:class:c1")).toBe(true);
+  });
+
+  it("sends each subject with its level and range, and each assignment with the staff, class and subject ids", async () => {
+    const fake = fakeApi();
+    const { ledger, result } = await run(fake);
+    expect(result.failures).toEqual([]);
+    const subject = fake.sent.find((s) => s.method === "POST" && s.path === "/T/subjects" && s.body.code === "MAT")!;
+    expect(subject.body).toEqual({ code: "MAT", name: "Mathematics", is_core: true, education_level: "secondary", min_form_level: 1, max_form_level: 4 });
+    expect(subject.headers["idempotency-key"]).toBe("mig:subject:sub1");
+    const assignments = fake.sent.filter((s) => s.method === "POST" && s.path === "/T/teaching-assignments");
+    expect(assignments).toHaveLength(2);
+    expect(assignments[0]!.body).toEqual({
+      staff_member_id: ledger.get("staff:p-teacher"),
+      class_id: ledger.get("class:c1"),
+      subject_id: ledger.get("subject:sub1"),
+    });
+    expect(assignments.map((a) => a.headers["idempotency-key"])).toEqual(["mig:assignment:ta1", "mig:assignment:ta2"]);
+    expect(result.stats).toMatchObject({ subjects: { created: 2 }, teaching_assignments: { created: 2 }, class_teachers: { created: 1 } });
+  });
+
+  it("makes no write at all the second time: no POST and no PATCH", async () => {
+    await run(fakeApi());
+    const second = fakeApi();
+    const { result } = await run(second);
+    expect(writes(second)).toEqual([]);
+    expect(result.stats).toMatchObject({ subjects: { created: 0, skipped: 2 }, teaching_assignments: { created: 0, skipped: 2 }, class_teachers: { created: 0, skipped: 1 } });
+    expect(result.failures).toEqual([]);
+  });
+
+  it("adopts subjects the API already holds by code (case and spaces aside) and creates only the rest", async () => {
+    const fake = fakeApi({ existing: { subjects: [{ id: "S-MAT", code: " mat " }] } });
+    const { ledger, result } = await run(fake);
+    expect(fake.sent.filter((s) => s.path === "/T/subjects" && s.method === "POST").map((s) => s.body.code)).toEqual(["ENG"]);
+    expect(ledger.get("subject:sub1")).toBe("S-MAT");
+    expect(result.stats.subjects).toMatchObject({ adopted: 1, created: 1 });
+    const first = fake.sent.find((s) => s.method === "POST" && s.path === "/T/teaching-assignments")!;
+    expect(first.body.subject_id).toBe("S-MAT");
+  });
+
+  it("after a lost ledger, adopts an assignment with the same class, subject and teacher instead of creating it", async () => {
+    const { ledger } = await run(fakeApi());
+    const ids = (a: string, c: string, s: string) => ({ id: `A-${a}`, class_id: ledger.get(c), subject_id: ledger.get(s), staff_member_id: ledger.get("staff:p-teacher"), active: true });
+    const rows = [ids("1", "class:c1", "subject:sub1"), ids("2", "class:c1", "subject:sub2")];
+    const kept = readFileSync(join(dir, "ledger.jsonl"), "utf8").split("\n").filter((l) => l && !l.includes('"assignment:'));
+    writeFileSync(join(dir, "ledger.jsonl"), `${kept.join("\n")}\n`);
+    const second = fakeApi({ existing: { teaching_assignments: rows } });
+    const again = await run(second);
+    expect(second.sent.some((s) => s.method === "POST" && s.path === "/T/teaching-assignments")).toBe(false);
+    expect(again.result.stats.teaching_assignments).toMatchObject({ adopted: 2, created: 0 });
+    expect(again.ledger.get("assignment:ta1")).toBe("A-1");
+  });
+
+  it("reports an assignment the API refuses (another teacher already holds that class and subject) and does not adopt it", async () => {
+    const { ledger } = await run(fakeApi());
+    const other = [{ id: "A-x", class_id: ledger.get("class:c1"), subject_id: ledger.get("subject:sub1"), staff_member_id: "someone-else", active: true }];
+    const kept = readFileSync(join(dir, "ledger.jsonl"), "utf8").split("\n").filter((l) => l && !l.includes('"assignment:ta1"'));
+    writeFileSync(join(dir, "ledger.jsonl"), `${kept.join("\n")}\n`);
+    const second = fakeApi({ existing: { teaching_assignments: other }, assignmentConflict: true });
+    const again = await run(second);
+    expect(again.result.stats.teaching_assignments).toMatchObject({ failed: 1, adopted: 0, skipped: 1 });
+    expect(again.result.failures[0]).toMatchObject({ kind: "teaching_assignments", key: "assignment:ta1", status: 409 });
+    expect(again.ledger.has("assignment:ta1")).toBe(false);
+  });
+
+  it("does not send an assignment whose subject was refused, and keeps that teacher unarchived so a later run can finish", async () => {
+    const first = fakeApi({ failSubject: "ENG" });
+    const one = await run(first, {}, archivedTeacher);
+    expect(one.result.stats.subjects).toMatchObject({ created: 1, failed: 1 });
+    expect(one.result.stats.teaching_assignments).toMatchObject({ created: 1, parentFailed: 1 });
+    expect(first.sent.filter((s) => s.method === "POST" && s.path === "/T/teaching-assignments")).toHaveLength(1);
+    expect(first.sent.some((s) => s.path.endsWith("/archive") && s.path.includes("/staff/"))).toBe(false);
+    expect(one.logs.join("\n")).toMatch(/not archiving staff:p-teacher/);
+    // The school fixes the subject; the second run sends only what is missing, then archives the teacher.
+    const second = fakeApi();
+    const two = await run(second, {}, archivedTeacher);
+    expect(two.result.failures).toEqual([]);
+    expect(writes(second).map((s) => s.path.replace(/id-\d+/g, ":id"))).toEqual(["/T/subjects", "/T/teaching-assignments", "/T/staff/:id/archive"]);
+  });
+
+  it("copies an assignment of a teacher who has left, before archiving them", async () => {
+    const fake = fakeApi();
+    const { result } = await run(fake, {}, archivedTeacher);
+    expect(result.failures).toEqual([]);
+    const order = writes(fake).map((s) => s.path.replace(/id-\d+/g, ":id"));
+    expect(order.lastIndexOf("/T/teaching-assignments")).toBeLessThan(order.indexOf("/T/staff/:id/archive"));
+  });
+
+  it("when the teacher's staff record was refused: sets no class teacher, sends no assignment, counts them as parent-missing", async () => {
+    const fake = fakeApi({ failStaff: "Tom Teacher" });
+    const { result } = await run(fake, {}, archivedTeacher);
+    expect(result.stats.staff).toMatchObject({ failed: 1 });
+    expect(fake.sent.some((s) => s.method === "PATCH" && s.path.startsWith("/T/classes"))).toBe(false);
+    expect(fake.sent.some((s) => s.method === "POST" && s.path === "/T/teaching-assignments")).toBe(false);
+    expect(result.stats.class_teachers).toMatchObject({ created: 0, parentFailed: 1 });
+    expect(result.stats.teaching_assignments).toMatchObject({ created: 0, parentFailed: 2 });
+    expect(result.failures).toHaveLength(1);
   });
 });
