@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { LEVELS, PATHWAY_LABEL, createClass, createClasses, defaultLevelForTenant, deleteClass, fetchClassTimetableSlots, fetchClassesOverview, levelsForTenant, onApi, saveClassTimetable, setClassRoom, setClassTeacher, setupCapabilities, timetableCapabilities, yearLabel, yearRangeLabel, yearsFor } from "@figbloom/shared";
+import { LEVELS, PATHWAY_LABEL, apiFetchNextYearSetup, createClass, createClasses, defaultLevelForTenant, deleteClass, fetchClassTimetableSlots, fetchClassesOverview, levelsForTenant, onApi, saveClassTimetable, setClassRoom, setClassTeacher, setupCapabilities, timetableCapabilities, yearLabel, yearRangeLabel, yearsFor } from "@figbloom/shared";
 import type { ClassGroup, ClassLevel, Pathway } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Button } from "../../components/ui/Button";
@@ -13,6 +13,7 @@ import { ClassPeriods } from "./ClassPeriods";
 import { TimetableEditor } from "./TimetableEditor";
 import { SubjectsEditor } from "./SubjectsEditor";
 import { PromoteClass } from "./PromoteClass";
+import { SetUpNextYear } from "./SetUpNextYear";
 import { confirmDialog } from "../../components/ui/Confirm";
 
 interface TeacherOption { id: string; full_name: string }
@@ -67,7 +68,7 @@ export function AdminClasses() {
   const toast = useToast();
   const { profile, tenant } = useTenantSession();
   // What the backend can do (capabilities.ts). On the new API a class's teacher and room can be changed, and "Delete" is an archive: the
-  // class leaves the list, nothing is lost, and it cannot be brought back. Promotion and the week-grid timetable editor are not there yet.
+  // class leaves the list, nothing is lost, and it cannot be brought back. Promotion is one call that moves learners into a class of a later academic year (W2.15); the week-grid timetable editor is not there.
   const caps = setupCapabilities();
   const archives = onApi();
   const timetableCaps = timetableCapabilities();
@@ -83,6 +84,16 @@ export function AdminClasses() {
   const [editingTimetableFor, setEditingTimetableFor] = useState<ClassGroup | null>(null);
   const [editingSubjectsFor, setEditingSubjectsFor] = useState<ClassGroup | null>(null);
   const [promotingFrom, setPromotingFrom] = useState<ClassGroup | null>(null);
+  const [settingUpNextYear, setSettingUpNextYear] = useState(false);
+  // The note beside "Set up next year" ("2027: 4 classes ready"). It reads the school's academic years and the classes of this year and of next year
+  // (three requests) when the page opens and after next year is set up, not on every reload of the list; a failed read just leaves the note out.
+  const [nextYearKey, setNextYearKey] = useState(0);
+  const nextYear = useAsync(
+    () => (caps.nextYearClasses ? apiFetchNextYearSetup(tenant.id, levelsForTenant(tenant.level)) : Promise.resolve(null)),
+    [tenant.id, tenant.level, nextYearKey, caps.nextYearClasses],
+    { cache: false },
+  );
+  const nextYearReady = nextYear.data?.target && nextYear.data.madeCount > 0 ? { label: nextYear.data.target.label, count: nextYear.data.madeCount } : null;
   const reload = () => setReloadKey((k) => k + 1);
   // Only worth a Level column once classes actually differ — a secondary
   // school's list stays "Form 1 East … Form 4 West" until it adds CBE years.
@@ -131,6 +142,10 @@ export function AdminClasses() {
         blurb={data ? `${data.classes.length} classes.` : "Loading classes…"}
         actions={
           <>
+            {nextYearReady && (
+              <span className="self-center text-[12px] text-ink-muted">{nextYearReady.label}: {nextYearReady.count} class{nextYearReady.count === 1 ? "" : "es"} ready</span>
+            )}
+            {caps.nextYearClasses && <Button onClick={() => setSettingUpNextYear(true)}>Set up next year</Button>}
             <Button onClick={() => setBulkCreating(true)}>Bulk add</Button>
             <Button variant="accent" onClick={() => setCreating(true)}>Add class</Button>
           </>
@@ -279,6 +294,15 @@ export function AdminClasses() {
           formLevel={editingSubjectsFor.form_level}
           teachers={data?.teachers ?? []}
           onClose={() => setEditingSubjectsFor(null)}
+        />
+      )}
+
+      {settingUpNextYear && caps.nextYearClasses && (
+        <SetUpNextYear
+          tenantId={tenant.id}
+          tenantLevel={tenant.level}
+          onClose={() => setSettingUpNextYear(false)}
+          onDone={() => setNextYearKey((k) => k + 1)}
         />
       )}
 
