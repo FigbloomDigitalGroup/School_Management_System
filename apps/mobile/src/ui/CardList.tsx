@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { ChevronRight, type LucideIcon } from "lucide-react-native";
 import { Skeleton } from "../components/Skeleton";
 import { HIT } from "../theme";

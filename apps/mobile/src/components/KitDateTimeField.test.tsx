@@ -5,13 +5,13 @@ import { themes } from "../theme";
 import { DateTimeField } from "../ui/DateTimeField";
 import { renderIn } from "./kitTestUtils";
 
-jest.mock("lucide-react-native", () => require("./kitTestUtils").lucideStandIns());
+jest.mock("lucide-react-native", () => jest.requireActual("./kitTestUtils").lucideStandIns());
 jest.mock("../ui/useReducedMotion", () => ({ useReducedMotion: jest.fn(() => false) }));
 // The native module does not exist under Jest. A stand-in with the same two exports: the Android dialog opener, which each test
 // scripts, and the iOS picker, drawn as a plain view that carries its props.
 jest.mock("@react-native-community/datetimepicker", () => {
-  const { View } = require("react-native");
-  const React = require("react");
+  const { View } = jest.requireActual("react-native");
+  const React = jest.requireActual("react");
   return {
     __esModule: true,
     default: (props: object) => React.createElement(View, { testID: "ios-picker", ...props }),

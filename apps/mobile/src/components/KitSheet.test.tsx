@@ -5,7 +5,7 @@ import { Sheet } from "../ui/Sheet";
 import { useReducedMotion } from "../ui/useReducedMotion";
 import { renderIn } from "./kitTestUtils";
 
-jest.mock("lucide-react-native", () => require("./kitTestUtils").lucideStandIns());
+jest.mock("lucide-react-native", () => jest.requireActual("./kitTestUtils").lucideStandIns());
 jest.mock("../ui/useReducedMotion", () => ({ useReducedMotion: jest.fn(() => false) }));
 
 const reduced = useReducedMotion as jest.Mock;

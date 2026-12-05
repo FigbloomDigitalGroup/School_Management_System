@@ -4,7 +4,7 @@ import { themes } from "../theme";
 import { CardList, CardRowView, type CardRow } from "../ui/CardList";
 import { renderIn } from "./kitTestUtils";
 
-jest.mock("lucide-react-native", () => require("./kitTestUtils").lucideStandIns());
+jest.mock("lucide-react-native", () => jest.requireActual("./kitTestUtils").lucideStandIns());
 jest.mock("../ui/useReducedMotion", () => ({ useReducedMotion: jest.fn(() => false) }));
 
 const row = (n: number, extra: Partial<CardRow> = {}): CardRow => ({ key: `r${n}`, title: `Homework ${n}`, ...extra });

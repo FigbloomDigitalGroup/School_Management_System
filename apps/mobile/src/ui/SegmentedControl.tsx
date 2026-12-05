@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Check } from "lucide-react-native";
 import { CONTROL_FONT_SCALE, fontSize, HIT } from "../theme";
 import { Tap } from "./Tap";

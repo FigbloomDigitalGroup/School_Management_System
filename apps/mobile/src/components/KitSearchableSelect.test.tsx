@@ -4,7 +4,7 @@ import { themes } from "../theme";
 import { SearchableSelect } from "../ui/SearchableSelect";
 import { renderIn } from "./kitTestUtils";
 
-jest.mock("lucide-react-native", () => require("./kitTestUtils").lucideStandIns());
+jest.mock("lucide-react-native", () => jest.requireActual("./kitTestUtils").lucideStandIns());
 jest.mock("../ui/useReducedMotion", () => ({ useReducedMotion: jest.fn(() => false) }));
 
 const OPTIONS = [
