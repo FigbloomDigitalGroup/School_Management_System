@@ -67,7 +67,7 @@ export function AdminClasses() {
   const toast = useToast();
   const { profile, tenant } = useTenantSession();
   // What the backend can do (capabilities.ts). On the new API a class's teacher and room can be changed, and "Delete" is an archive: the
-  // class leaves the list, nothing is lost, and it cannot be brought back. Promotion and the week-grid timetable editor are not there yet.
+  // class leaves the list, nothing is lost, and it cannot be brought back. Promotion is one call that moves learners into a class of a later academic year (W2.15); the week-grid timetable editor is not there.
   const caps = setupCapabilities();
   const archives = onApi();
   const timetableCaps = timetableCapabilities();
