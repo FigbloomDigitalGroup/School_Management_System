@@ -41,8 +41,8 @@ export interface SetupCapabilities {
   editClassRoom: boolean;
   /**
    * Promote a class's learners at the year's end. On the API (W2.15, `POST .../classes/{classId}/promotion`) it is ONE call that places learners in a class
-   * of a LATER academic year and takes the leavers off the roll; there is no "Repeat" row (a learner who stays is simply not moved), the exam-mean button is
-   * not offered and no notice goes to guardians (the call sends none).
+   * of a LATER academic year and takes the graduates and leavers off the roll (the reason is stored); "Repeat" is a move into next year's class of the same year-group (a learner
+   * who stays is simply not moved), the exam-mean button is not offered and no notice goes to guardians (the call sends none).
    */
   promoteClass: boolean;
   /**

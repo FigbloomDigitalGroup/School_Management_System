@@ -1,5 +1,6 @@
 import {
-  PROMOTION_GRADUATE, PROMOTION_MAX_LEARNERS, PROMOTION_WITHDRAWN, planPromotion,
+  PROMOTION_GRADUATE, PROMOTION_MAX_LEARNERS, PROMOTION_REPEAT_UNAVAILABLE, PROMOTION_REPEAT_UNAVAILABLE_VALUE, PROMOTION_WITHDRAWN,
+  describePromotionSummary, planPromotion, repeatTargetFor,
   type ClassGroup, type PromotionTargetYear,
 } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
@@ -13,7 +14,10 @@ export interface PromoteViewRow { id: string; full_name: string; admission_no: s
 
 /**
  * The body of the Promote window on the API build (PromoteClassOnApi). It only draws: the roster, the choices and what Apply would send are
- * the parent's. There is no "Repeat" row and no exam-mean control here (the API has neither); a learner who stays is simply not moved.
+ * the parent's. "Repeat" is a choice of next year's class of the SAME year-group (`repeatTargetFor`): its value is that class's id, so it sets
+ * the very row value that picking the class from the list sets (and the select shows it as Repeat, being the first option with that value).
+ * With no such class it is shown disabled with the reason, and no other year-group is offered in its place. There is no exam-mean control
+ * here (the API has none); a learner who stays is simply not moved.
  */
 export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }: {
   sourceClass: ClassGroup;
@@ -23,13 +27,14 @@ export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }
   onReset: () => void;
 }) {
   const plan = planPromotion(sourceClass.id, rows);
-  const named = plan.moved + plan.leavers.length;
+  const named = plan.moved + plan.offRoll;
+  const repeat = repeatTargetFor(sourceClass, years);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <div className="flex flex-wrap items-center gap-4 text-[12px] text-ink-muted">
-        <span><strong className="text-ink">{plan.moved}</strong> moving up</span>
-        <span><strong className="text-ink">{plan.staying}</strong> staying</span>
-        <span><strong className="text-ink">{plan.leavers.length}</strong> leaving the roll</span>
+        {describePromotionSummary(plan).map((s) => (
+          <span key={s.label}><strong className="text-ink">{s.count}</strong> {s.label}</span>
+        ))}
       </div>
 
       {years.length === 0 && (
@@ -48,7 +53,9 @@ export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }
         <span className="text-[11.5px] font-semibold text-ink-muted">Bulk</span>
         <Button onClick={onReset}>Reset to suggested</Button>
         <span className="ml-auto max-w-[360px] text-[11.5px] text-ink-muted">
-          A learner who repeats the year goes to a class of the next year at the same level, or stays here, not moved.
+          {repeat
+            ? `Repeat puts a learner in ${repeat.class_name} (${repeat.year_label}), the same year-group again.`
+            : `Repeat is not available: ${PROMOTION_REPEAT_UNAVAILABLE}`}
         </span>
       </div>
 
@@ -66,6 +73,13 @@ export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }
               className="min-w-0 max-w-[55%] rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
             >
               <option value={sourceClass.id}>Stay in {sourceClass.name} (not moved)</option>
+              {repeat ? (
+                <option value={repeat.class_id}>{`Repeat — same year-group next year (${repeat.class_name}, ${repeat.year_label})`}</option>
+              ) : (
+                <option value={PROMOTION_REPEAT_UNAVAILABLE_VALUE} disabled title={PROMOTION_REPEAT_UNAVAILABLE}>
+                  Repeat — same year-group next year (not available)
+                </option>
+              )}
               {years.map((y) => (
                 <optgroup key={y.id} label={y.label}>
                   {y.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
