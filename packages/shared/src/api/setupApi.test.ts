@@ -635,7 +635,7 @@ describe("promoting a class (W2.15)", () => {
   const PROMOTION = `POST ${P}/classes/${C1}/promotion`;
   const KEY = "promote-key-0001";
   const L = (n: number) => `l-${n}`;
-  const done = { promotion: { promotion_id: "p1", class_id: C1, moved: 2, left: 1, destinations: [{ class_id: C2, count: 2 }] } };
+  const done = { promotion: { promotion_id: "p1", class_id: C1, moved: 2, left: 1, departures: { graduated: 0, left: 1 }, destinations: [{ class_id: C2, count: 2 }] } };
   const body = { moves: [{ to_class_id: C2, learner_ids: [L(1), L(2)] }], leavers: [L(3)] };
 
   describe("apiPromoteClass", () => {
@@ -655,6 +655,25 @@ describe("promoting a class (W2.15)", () => {
       await apiPromoteClass(T, C1, { moves: [], leavers: [L(3)] }, KEY);
       await apiPromoteClass(T, C1, { moves: [{ to_class_id: C2, learner_ids: [L(1)] }], leavers: [] }, KEY);
       expect(api.callsTo(PROMOTION).map((c) => c.body)).toEqual([{ leavers: [L(3)] }, { moves: [{ to_class_id: C2, learner_ids: [L(1)] }] }]);
+    });
+
+    it("sends Graduating rows as `graduates` and Leaving rows as `leavers`, each its own list, and gives back the API's departures", async () => {
+      const answer = { promotion: { ...done.promotion, moved: 2, left: 2, departures: { graduated: 1, left: 1 } } };
+      boot({ [PROMOTION]: { body: answer } });
+      const result = await apiPromoteClass(T, C1, { moves: body.moves, leavers: [L(3)], graduates: [L(4)] }, KEY);
+      expect(api.callsTo(PROMOTION)[0]!.body).toEqual({ moves: body.moves, leavers: [L(3)], graduates: [L(4)] });
+      expect(result.departures).toEqual({ graduated: 1, left: 1 });
+    });
+
+    it("leaves `graduates` out of the body when nobody graduates, so an API from before it still accepts the call, and sends graduates alone when only they leave", async () => {
+      boot({ [PROMOTION]: { body: done } });
+      await apiPromoteClass(T, C1, { moves: body.moves, leavers: [L(3)], graduates: [] }, KEY);
+      await apiPromoteClass(T, C1, { graduates: [L(4)] }, KEY);
+      const [first, second] = api.callsTo(PROMOTION).map((c) => c.body as Record<string, unknown>);
+      expect(first).toEqual(body);
+      expect(first).not.toHaveProperty("graduates");
+      expect(second).toEqual({ graduates: [L(4)] });
+      expect(second).not.toHaveProperty("leavers");
     });
 
     it("sends the same key and the same body again on a retry, and the API answers the first result", async () => {
@@ -684,6 +703,11 @@ describe("promoting a class (W2.15)", () => {
       expect(userMessage(tooMany)).toContain("At most 500 learners");
       const exactly = await apiPromoteClass(T, C1, { moves: [{ to_class_id: C2, learner_ids: ids(300) }], leavers: ids(200) }, KEY);
       expect(exactly.promotion_id).toBe("p1");
+      // Graduates count towards the 500 as leavers do.
+      const gradsTooMany = await apiPromoteClass(T, C1, { moves: [{ to_class_id: C2, learner_ids: ids(300) }], leavers: ids(100), graduates: ids(101) }, KEY).then(() => null, (e: unknown) => e);
+      expect(userMessage(gradsTooMany)).toContain("At most 500 learners");
+      const graduatesOnlyNothing = await apiPromoteClass(T, C1, { graduates: [] }, KEY).then(() => null, (e: unknown) => e);
+      expect(userMessage(graduatesOnlyNothing)).toBe("Choose at least one learner to move up or take off the roll.");
       const manyClasses = Array.from({ length: 51 }, (_, i) => ({ to_class_id: `class-${i}`, learner_ids: [`x-${i}`] }));
       const classes = await apiPromoteClass(T, C1, { moves: manyClasses }, KEY).then(() => null, (e: unknown) => e);
       expect(userMessage(classes)).toContain("at most 50 classes");

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  PROMOTION_MAX_LEARNERS, apiFetchPromotionTargets, apiPromoteClass, defaultPromotionTarget, describePromotionError, fetchPromotionRoster,
-  newIdempotencyKey, planPromotion, promotionOutcomeUnknown,
+  PROMOTION_MAX_LEARNERS, apiFetchPromotionTargets, apiPromoteClass, defaultPromotionTarget, describePromotionConfirm, describePromotionDone,
+  describePromotionError, fetchPromotionRoster, newIdempotencyKey, planPromotion, promotionOutcomeUnknown, promotionSignature,
   type ClassGroup, type PromotionTargetYear,
 } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
@@ -13,8 +13,10 @@ import { PROMOTE_BLURB_API, PromoteClassView, type PromoteViewRow } from "./Prom
 
 /**
  * The Promote window on the API build (W2.15, apps/api/docs/CLASS-PROMOTION.md). ONE call per class: learners are moved into classes of a
- * later academic year, Graduating and Leaving are taken off the roll, and a learner left at "Stay" is not named at all. Nobody is sent a
- * notice and there is no exam-mean control, because the API has neither. The Supabase window (PromoteClass.tsx) is unchanged.
+ * later academic year (a learner who repeats goes to next year's class of the same year-group: the row holds that class's id, exactly as if
+ * the class had been picked from the list), Graduating rows are sent as `graduates` and Leaving rows as `leavers` (both taken off the roll,
+ * the reason stored), and a learner left at "Stay" is not named at all. Nobody is sent a notice and there is no exam-mean control, because
+ * the API has neither. The Supabase window (PromoteClass.tsx) is unchanged.
  */
 export function PromoteClassOnApi({ sourceClass, tenantId, onClose, onDone }: {
   sourceClass: ClassGroup;
@@ -55,7 +57,7 @@ export function PromoteClassOnApi({ sourceClass, tenantId, onClose, onDone }: {
   }
 
   const plan = planPromotion(sourceClass.id, rows ?? []);
-  const named = plan.moved + plan.leavers.length;
+  const named = plan.moved + plan.offRoll;
 
   async function submit() {
     if (!rows || named === 0) return;
@@ -65,22 +67,22 @@ export function PromoteClassOnApi({ sourceClass, tenantId, onClose, onDone }: {
     }
     if (!(await confirmDialog({
       title: `Apply this to ${sourceClass.name}?`,
-      body: `Move ${plan.moved} up, take ${plan.leavers.length} off the roll. ${plan.staying} stay.`,
+      body: describePromotionConfirm(plan),
       confirmLabel: "Apply",
     }))) return;
 
-    const signature = JSON.stringify({ moves: plan.moves, leavers: plan.leavers });
+    const signature = promotionSignature(plan);
     if (sent.current?.signature !== signature) sent.current = { key: newIdempotencyKey(), signature };
     setSaving(true);
     try {
-      const done = await apiPromoteClass(tenantId, sourceClass.id, { moves: plan.moves, leavers: plan.leavers }, sent.current.key);
+      const done = await apiPromoteClass(tenantId, sourceClass.id, { moves: plan.moves, leavers: plan.leavers, graduates: plan.graduates }, sent.current.key);
       sent.current = null;
-      toast(`${done.moved} moved up, ${done.left} taken off the roll.`);
+      toast(describePromotionDone(done));
       onDone();
     } catch (err) {
       // Only an answer that never came (or a server failure) may have been applied: the retry keeps the key. A decided refusal drops it.
       if (!promotionOutcomeUnknown(err)) sent.current = null;
-      toast(describePromotionError(err, plan.leavers.length > 0), "error");
+      toast(describePromotionError(err, plan.offRoll > 0), "error");
     } finally {
       setSaving(false);
     }
