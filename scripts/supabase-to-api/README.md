@@ -82,6 +82,29 @@ password, and the API has no email or SMS delivery. Staff and guardian logins ar
 3. Rehearse on a throwaway API and database first: run the plan, then `--apply`, then run it again (it must
    change nothing), then compare counts and per-class headcounts with Supabase.
 
+## Before a real run: inventory
+
+`inventory.mjs` is the first thing to run on a real database. It counts rows and writes no names.
+
+```
+SOURCE_DATABASE_URL=postgresql://... node scripts/supabase-to-api/inventory.mjs --out <folder outside the repo> [--school <slug>]...
+```
+
+- For each school it counts the rows in **every public table that has a `tenant_id`** (the tables are found from
+  `information_schema`, not from a list), and a few readiness numbers: learners (active, archived), learners with no
+  gender (the tool blocks these) and no date of birth, guardians with no e-mail and no phone, staff, classes,
+  terms and years, custom roles (`school_roles`) and staff who hold one.
+- A column says whether the tool carries each table: yes, partly or no (the list is `CARRIED` in
+  `lib/inventory.mjs` and follows the table above; a table not in it is "no").
+- It writes `inventory-<time>.json` and `inventory-<time>.md` to `--out`, which must be outside the repository.
+  The report holds school slug, school id and counts, **never** a name, e-mail, phone, admission number or an id of
+  a person, and no money.
+- Read only, three ways: the connection is opened with `default_transaction_read_only=on` and `BEGIN READ ONLY`;
+  every statement is checked to be a plain `SELECT` before it is sent (`guardClient`), and a test fails if any
+  other statement gets through; table names are quoted.
+- The role should bypass row-level security (or be a read-only superuser role), or the counts may be too low. The
+  report warns when it does not.
+
 ## Not built, and why
 
 - **Finance** cannot be copied with its history. The API stamps every payment with the time it is entered and
