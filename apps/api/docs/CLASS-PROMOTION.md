@@ -1,6 +1,6 @@
 # Class promotion (W2.15, `Setup.promoteClass`)
 
-Status: API merged (#533), tested on a disposable database. Two follow-ups of 5 Dec 2026, built on `feature/api-promotion-teacher-reason` and not yet merged: the class teacher may promote their own class, and the reason a learner leaves is stored (migration 148). The web half (the Promote screen on the API build, `Setup.promoteClass` switched on) is built on `feature/web-class-promotion-w215`: see `docs/web-on-api/setup-classes-subjects.md`, "Promoting a class". The web makes a later year's classes with the Classes page's **Set up next year** (`docs/web-on-api/setup-classes-subjects.md`, "Where next year's classes come from"): the year without making it current, then the classes, all through routes that already exist, so Promote has somewhere to move learners. Roadmap row: `docs/handoffs/HIDDEN-CONTROLS-ROADMAP.md`, section 6, W2.15.
+Status: API merged (#533), tested on a disposable database. Two follow-ups of 5 Dec 2026, built on `feature/api-promotion-teacher-reason` and not yet merged: the class teacher may promote their own class, and the reason a learner leaves is stored (migration 148). A third, stacked on those two (`feature/api-promotion-roster`, no migration): one read that gives the Promote window everything about a class, for the same people ("The roster read" below). The web half (the Promote screen on the API build, `Setup.promoteClass` switched on) is built on `feature/web-class-promotion-w215`: see `docs/web-on-api/setup-classes-subjects.md`, "Promoting a class". The web makes a later year's classes with the Classes page's **Set up next year** (`docs/web-on-api/setup-classes-subjects.md`, "Where next year's classes come from"): the year without making it current, then the classes, all through routes that already exist, so Promote has somewhere to move learners. Roadmap row: `docs/handoffs/HIDDEN-CONTROLS-ROADMAP.md`, section 6, W2.15.
 
 ## What Supabase does today
 
@@ -84,12 +84,47 @@ Response `200`: `{ "promotion": { "promotion_id", "class_id", "moved", "left", "
 
 **Not done by this call:** the current academic year is not changed; fees and invoices, the timetable, teaching assignments, class teachers and attendance history are not touched; no notice is sent.
 
+## The roster read
+
+`GET /v1/tenants/{tenantId}/classes/{classId}/promotion-roster` (operationId `getClassPromotionRoster`, tag `academics`; no migration). One call gives the Promote window everything it needs about ONE class, for the people who may promote it. It exists because the reads the window used before are scoped to what a person may see generally, not to what they may promote: `GET /classes` and `GET /class-memberships` show a teacher only the classes they teach, so a class teacher could not list next year's classes (other teachers' classes); `GET /learners` needs the People right, so an Academics-only administrator was refused; and the window read every active learner of the school page by page (about 1,200 learners) and filtered them to the class.
+
+Response `200`:
+
+```json
+{ "promotion_roster": {
+    "class": { "id", "name", "academic_year_id", "education_level", "form_level", "pathway", "stream", "room" },
+    "current_academic_year_id": "<uuid> | null",
+    "years": [{ "id", "label", "starts_on", "ends_on", "is_current" }],
+    "targets": [{ "id", "name", "academic_year_id", "education_level", "form_level", "pathway", "stream", "room" }],
+    "learners": [{ "id", "full_name", "admission_no" }],
+    "truncated": false } }
+```
+
+- `class`: the class being promoted. `targets` use the same shape, so the screen's class model (`classGroupFromApi`) can be filled from either. Names and structure only: no class teacher, no timestamps, no school id.
+- `years`: the academic years that START AFTER this class's year, earliest first (by start date, then id). `current_academic_year_id` is the school's current year, or `null`.
+- `targets`: the ACTIVE classes of those years, in this school, by year, then `lower(name)`, then id. These are exactly the classes `POST .../promotion` accepts as a target ("an active class of a later academic year"); the write and the read build the rule from the same helpers in `src/modules/academics/promotion.ts` (`targetClassIsActiveSql`, `targetYearIsLaterSql`), and `test/classes.promotionRoster.test.ts` ("the read and the promotion call agree") sends every class of the database to the write and checks that it accepts exactly the listed ones.
+- `learners`: the ACTIVE, not archived learners who hold an ACTIVE membership in THIS class, by `lower(full_name)`, then id: the learners the write accepts (same fragment). `full_name` and `admission_no` only: no gender, date of birth, boarding, health, guardian, contact or fee data. A learner archived while still holding an open membership, a learner whose membership ended and a learner of another class or school are not listed.
+- `truncated`: `true` when more than 500 learners, 500 target classes or 100 years exist; the lists then hold the first ones only. There is no paging (a call cannot name more than 500 learners anyway, so a class that large cannot be promoted in one call; the window should say so and not offer Apply).
+
+**Who may read it:** exactly who may promote the class, by the same function (`authorisePromotion`, called before anything else is read): a holder of `resource.academics.write`, or the class teacher of THIS class (the linked, active staff record recorded as the class teacher of this active class, with `resource.teaching.read`). The People right is not needed (an Academics-only administrator can call it); a teaching assignment alone does not count (that teacher is refused, as on the write); neither does being the class teacher of another class. Everyone else (a plain teacher, a parent, a learner, a driver, another school's member) gets the same audited 403 (`rbac.permission.denied` for `resource.academics.write`), whether the class exists or not and whatever state it is in: a refused caller never learns that a class is archived or missing.
+
+| Status | When |
+|---|---|
+| 200 | the roster |
+| 400 | `classId` is not a uuid; the class is archived (the write's sentence: "The class is archived, so it has no learners to promote") |
+| 401 | no or an invalid sign-in |
+| 403 | not an Academics holder and not the class teacher of this class; another school's member |
+| 404 | the class is not in this school (an unknown id and another school's id look the same) |
+
+**Audit:** the way the other roster reads are audited (`GET /me/teaching/learners`, `GET /class-memberships`, `GET /learners`): a refusal is written to the audit log, an answered read writes nothing. The read-audited events of the repo (`*.viewed`) are for health records and the visitor log, not rosters. **Locks:** none; it reads, writes nothing and is not part of a transaction with the write, so the window can show a roster that is stale by the time Apply is pressed; the write's 409 ("reload the class") is the answer to that, as before.
+
 ## What the web half needs
 
+- The Promote window should read the class with this ONE call, instead of `listClasses`, `listAcademicYears`, the class's memberships and the page-by-page learner list (`apiFetchPromotionRoster` and `apiFetchPromotionTargets` in `packages/shared/src/api/setupApi.ts`; not changed by this slice). It then works for a class teacher on their own class and for an Academics-only administrator, neither of which can build the window from the old reads. Show the window's "over 500 learners" notice from `truncated`, and offer no Apply for a class that cannot be promoted in one call. With no `targets` (no later year, or no active class in one) the notice that names **Set up next year** stays as it is.
 - A function such as `apiPromoteClass(tenantId, classId, { moves, leavers }, idempotencyKey)` in `packages/shared/src/api/` (the setup API file), with `moveLearnersToClass`, `markLearnersLeft` and `fetchPromotionRoster` taking their API path, and `setupCapabilities().promoteClass` true on the API (done in the web half). The generated type is already in `schema.d.ts`.
 - The screen sends ONE call for the class: movers grouped by target class, Graduating rows as `graduates` and Leaving rows as `leavers` (`ApiPromotionInput` and `apiPromoteClass` do not send `graduates` yet: the web half still sends both as `leavers`, which stores them as `left`). Make a new `Idempotency-Key` per click of Apply and keep it for a retry.
-- The roster: `GET /class-memberships?classId=&active=true` (paged) and the learners' names from the learner read; only learners the API lists are sent.
-- The targets: only active classes whose academic year starts after this class's year (`GET /academic-years`, `GET /classes?academicYearId=`). If the school has no later year or no classes in it yet, say so and name the Classes page's "Set up next year" button, which makes them: the call cannot run without them. Default target: the next form level in the next year, the same stream first.
+- The roster: `learners` of `GET .../promotion-roster` (see "The roster read"; before it existed: `GET /class-memberships?classId=&active=true` and the learners' names from the learner read). Only learners the API lists are sent.
+- The targets: `years` and `targets` of the same read, which already hold only active classes whose academic year starts after this class's year (before it existed: `GET /academic-years`, `GET /classes?academicYearId=`). If the school has no later year or no classes in it yet, say so and name the Classes page's "Set up next year" button, which makes them: the call cannot run without them. Default target: the next form level in the next year, the same stream first.
 - "Repeat" must become a choice of a class of the next year, or "leave in this class" (not named). Do not send the source class as a target.
 - Errors: 409 means reload the class (someone moved or archived a learner meanwhile); 400 reaches the person in the API's words; 403 on leavers or graduates means the person lacks the People right (a class teacher too, until the owner answers question 1's remaining part).
 - A class teacher can now reach Promote for their own class: the screen's capability and the class list for a teacher are the web half's to add (the API change does not touch the web).

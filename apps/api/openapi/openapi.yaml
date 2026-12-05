@@ -5457,6 +5457,65 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/classes/{classId}/promotion-roster:
+    get:
+      tags:
+        - academics
+      summary: Read what the Promote window needs about a class
+      description: "One read with everything the Promote window shows for a class: the class, the school's current academic
+        year, the academic years that start after this class's year (earliest first), the ACTIVE classes of those years
+        (the classes `POST .../promotion` accepts as a target: same school, active, of a later year) and the ACTIVE learners of
+        this class by name (`full_name`, `admission_no`, nothing else: no gender, date of birth, health, guardian, contact or
+        fee data), the learners `POST .../promotion` accepts. Needs `resource.academics.write` (the Academics right); OR the
+        caller is the CLASS TEACHER of this class (the staff record recorded as the class teacher, linked to their account; a
+        teaching assignment alone is not enough). It is the rule of the promotion call itself, decided before anything else is
+        read: everyone else gets the same audited 403 whether the class exists or not, and neither the People right nor a
+        teaching assignment is needed or counts. 404 when the class is not in this school (an unknown id and another
+        school's id look the same). 400 when the class is archived. At most 100 years, 500 target classes and 500 learners
+        are returned, with no paging; `truncated` is true when more exist. Nothing is written and no audit event is
+        recorded when it answers (like the other roster reads); a refusal is audited."
+      operationId: getClassPromotionRoster
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: classId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - promotion_roster
+                properties:
+                  promotion_roster:
+                    $ref: "#/components/schemas/ClassPromotionRoster"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/class-memberships:
     post:
       tags:
@@ -30560,6 +30619,139 @@ components:
               count:
                 type: integer
                 minimum: 1
+    PromotionRosterClass:
+      type: object
+      additionalProperties: false
+      description: A class as the Promote window needs it, names and structure only. No class teacher, no timestamps.
+      required:
+        - id
+        - name
+        - academic_year_id
+        - education_level
+        - form_level
+        - pathway
+        - stream
+        - room
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        academic_year_id:
+          type: string
+          format: uuid
+        education_level:
+          anyOf:
+            - type: string
+              enum:
+                - pre_primary
+                - primary
+                - junior_secondary
+                - senior_school
+                - secondary
+            - type: "null"
+        form_level:
+          type:
+            - integer
+            - "null"
+        pathway:
+          anyOf:
+            - type: string
+              enum:
+                - stem
+                - social_sciences
+                - arts_sports
+            - type: "null"
+        stream:
+          type:
+            - string
+            - "null"
+        room:
+          type:
+            - string
+            - "null"
+          description: Where the class usually meets. Null when not set.
+    PromotionRosterYear:
+      type: object
+      additionalProperties: false
+      description: An academic year that starts after the promoted class's year.
+      required:
+        - id
+        - label
+        - starts_on
+        - ends_on
+        - is_current
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        starts_on:
+          type: string
+          format: date
+        ends_on:
+          type: string
+          format: date
+        is_current:
+          type: boolean
+    PromotionRosterLearner:
+      type: object
+      additionalProperties: false
+      description: An active learner of the class, by name and admission number only. No gender, date of birth, health, guardian, contact or fee data.
+      required:
+        - id
+        - full_name
+        - admission_no
+      properties:
+        id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        admission_no:
+          type: string
+    ClassPromotionRoster:
+      type: object
+      additionalProperties: false
+      required:
+        - class
+        - current_academic_year_id
+        - years
+        - targets
+        - learners
+        - truncated
+      properties:
+        class:
+          $ref: "#/components/schemas/PromotionRosterClass"
+        current_academic_year_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: The school's current academic year, or null when none is set.
+        years:
+          maxItems: 100
+          type: array
+          description: The academic years that START AFTER this class's year, earliest first (at most 100).
+          items:
+            $ref: "#/components/schemas/PromotionRosterYear"
+        targets:
+          maxItems: 500
+          type: array
+          description: The ACTIVE classes of those years of this school (the classes `POST .../promotion` accepts as a target), by year, then name (at most 500).
+          items:
+            $ref: "#/components/schemas/PromotionRosterClass"
+        learners:
+          maxItems: 500
+          type: array
+          description: The ACTIVE learners of this class with an active membership in it (the learners `POST .../promotion` accepts), by name, then id (at most 500).
+          items:
+            $ref: "#/components/schemas/PromotionRosterLearner"
+        truncated:
+          type: boolean
+          description: True when more than 100 years, 500 target classes or 500 learners exist. The lists then hold the first ones only and there is no paging; a class of more than 500 learners cannot be promoted in one call either.
     PostClassMembershipsRequest:
       type: object
       properties:
