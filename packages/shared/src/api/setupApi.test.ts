@@ -11,7 +11,7 @@ import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type 
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { userMessage } from "./errors";
 import { forgetApiSchools } from "./sessionApi";
-import { apiFetchPromotionTargets, apiPromoteClass, classGroupFromApi, subjectFromApi, termFromApi, yearNumberOf } from "./setupApi";
+import { apiFetchPromotionRosterRead, apiFetchPromotionTargets, apiMayTakeLearnersOffRoll, apiPromoteClass, classGroupFromApi, subjectFromApi, termFromApi, yearNumberOf } from "./setupApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -903,5 +903,68 @@ describe("setupCapabilities", () => {
     // W2.20: the fee structure step counts the term's fee items from the finance list, and the payment methods form saves to the school profile.
     expect(caps.feeSetup).toBe(true);
     expect(caps.paymentMethods).toBe(true);
+  });
+});
+
+describe("the Promote window's one read (the promotion roster)", () => {
+  const rosterClass = (id: string, name: string, yearId: string, form: number, stream: string | null) =>
+    ({ id, name, academic_year_id: yearId, education_level: "secondary", form_level: form, pathway: null, stream, room: null });
+  const rosterBody = (o: Record<string, unknown> = {}) => ({
+    promotion_roster: {
+      class: rosterClass(C1, "Form 2 West", YEAR, 2, "West"),
+      current_academic_year_id: YEAR,
+      years: [{ id: NEXT_YEAR, label: "2027", starts_on: "2027-01-01", ends_on: "2027-12-31", is_current: false }],
+      targets: [rosterClass(C3, "Form 3 West", NEXT_YEAR, 3, "West")],
+      learners: [{ id: "l-1", full_name: "Learner 1", admission_no: "1001" }, { id: "l-3", full_name: "Learner 3", admission_no: "1003" }],
+      truncated: false,
+      ...o,
+    },
+  });
+  const READ = `GET ${P}/classes/${C1}/promotion-roster`;
+  const OTHER_READS = [`GET ${P}/classes`, `GET ${P}/academic-years`, `GET ${P}/class-memberships`, `GET ${P}/learners`];
+
+  it("builds the whole window from ONE request: none of the lists the window used to read is asked for", async () => {
+    boot({ [READ]: { body: rosterBody() } });
+    const w = await apiFetchPromotionRosterRead(T, C1);
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([READ]);
+    for (const r of OTHER_READS) expect(api.callsTo(r)).toHaveLength(0);
+    expect(w.sourceClass).toMatchObject({ id: C1, name: "Form 2 West", form_level: 2, stream: "West" });
+    expect(w.years.map((y) => [y.label, y.classes.map((c) => c.id)])).toEqual([["2027", [C3]]]);
+    expect(w.learners.map((l) => l.id)).toEqual(["l-1", "l-3"]);
+    expect(w.currentAcademicYearId).toBe(YEAR);
+    expect(w.truncated).toBe(false);
+    expect(api.callsTo(READ)[0]!.headers["x-tenant-id"]).toBe(T);
+  });
+
+  it("says when the answer was cut short", async () => {
+    boot({ [READ]: { body: rosterBody({ truncated: true }) } });
+    expect((await apiFetchPromotionRosterRead(T, C1)).truncated).toBe(true);
+  });
+
+  it("raises the API's refusal (a teacher of another class, an unknown class) instead of showing an empty window", async () => {
+    boot({ [READ]: refused("forbidden", 403, "Missing permission: resource.academics.write") });
+    const err = await apiFetchPromotionRosterRead(T, C1).then(() => null, (e: unknown) => e);
+    expect(err).toMatchObject({ status: 403 });
+    expect(userMessage(err)).toBe("Missing permission: resource.academics.write");
+    boot({ [READ]: refused("not_found", 404, "Class not found") });
+    expect(await apiFetchPromotionRosterRead(T, C1).then(() => null, (e: unknown) => e)).toMatchObject({ status: 404 });
+  });
+
+  describe("whether the person may take learners off the roll", () => {
+    const perms = (codes: string[]) => ({ "GET /v1/rbac/permissions": list("items", codes) });
+
+    it("is yes for someone who holds the People right (resource.learner.write), no for a class teacher or an Academics-only administrator", async () => {
+      boot(perms(["resource.academics.write", "resource.learner.write"]));
+      expect(await apiMayTakeLearnersOffRoll(T)).toBe(true);
+      boot(perms(["resource.academics.write", "resource.teaching.read"]));
+      expect(await apiMayTakeLearnersOffRoll(T)).toBe(false);
+      boot(perms(["resource.learner.read"]));
+      expect(await apiMayTakeLearnersOffRoll(T)).toBe(false);
+    });
+
+    it("is NO when the permission list cannot be read (the choices stay hidden rather than offered and refused)", async () => {
+      boot({ "GET /v1/rbac/permissions": refused("internal_error", 500, "boom") });
+      expect(await apiMayTakeLearnersOffRoll(T)).toBe(false);
+    });
   });
 });
