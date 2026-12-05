@@ -197,7 +197,7 @@ describe("attendance settings and early sign-outs in the plan", () => {
 // Applying: a stand-in for apps/api that answers the endpoints the loader calls and remembers every request.
 type Sent = { method: string; path: string; body: any; headers: Record<string, string> };
 
-function fakeApi(opts: { outcome?: (body: any) => string; rate429Once?: boolean; failRegisterFor?: string /* an admission number */; failSettings?: boolean; failSignOut?: boolean } = {}) {
+function fakeApi(opts: { replayed?: boolean; outcome?: (body: any) => string; rate429Once?: boolean; failRegisterFor?: string /* an admission number */; failSettings?: boolean; failSignOut?: boolean } = {}) {
   const sent: Sent[] = [];
   let id = 0;
   let limited = false;
@@ -221,7 +221,7 @@ function fakeApi(opts: { outcome?: (body: any) => string; rate429Once?: boolean;
         return reply(429, { error: { code: "rate_limited", message: "slow down" } }, { "retry-after": "7" });
       }
       if (opts.failRegisterFor && learnerIds.get(body.learner_id) === opts.failRegisterFor) return reply(400, { error: { code: "validation_error", message: "refused" } });
-      return reply(200, { register: { id: `reg-${(id += 1)}` }, outcome: opts.outcome ? opts.outcome(body) : "applied" });
+      return reply(200, { register: { id: `reg-${(id += 1)}` }, outcome: opts.outcome ? opts.outcome(body) : "applied" }, opts.replayed ? { "idempotent-replayed": "true" } : {});
     }
     if (path === "/T/early-sign-outs") return opts.failSignOut ? reply(400, { error: { code: "validation_error", message: "no" } }) : reply(201, { sign_out: { id: `so-${(id += 1)}` } });
     const key: Record<string, [string, string]> = {
@@ -324,6 +324,11 @@ describe("applying attendance", () => {
     const { result } = await run(fake);
     expect(result.stats.attendance_morning).toMatchObject({ created: 1, adopted: 1 });
     expect(result.stats.attendance_newer_on_api).toMatchObject({ skipped: 1 });
+  });
+
+  it("counts a register the API replays from an earlier request as already there, not as new", async () => {
+    const { result } = await run(fakeApi({ replayed: true }));
+    expect(result.stats.attendance_morning).toMatchObject({ created: 0, adopted: 3 });
   });
 
   it("waits as Retry-After asks when the API says 429, and repeats the same register with the same idempotency key", async () => {

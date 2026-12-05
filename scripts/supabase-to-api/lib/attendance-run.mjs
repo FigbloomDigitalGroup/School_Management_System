@@ -82,7 +82,9 @@ export async function applyAttendance(ctx, plan) {
               idempotencyKey: `mig:attendance:${session}:${item.sourceId}:${shortHash([item.mark, item.note, item.markedAt, item.termKey, item.classKey])}`,
             });
             const outcome = res.body?.outcome;
-            if (outcome === "applied") s.created += 1;
+            // A replay of a key the API still holds answers with what the FIRST request did ("applied"): it is not new.
+            if (res.headers?.get?.("idempotent-replayed") === "true") s.adopted += 1;
+            else if (outcome === "applied") s.created += 1;
             else if (outcome === "unchanged") s.adopted += 1;
             else if (outcome === "stale_ignored") stat("attendance_newer_on_api").skipped += 1;
             else s.created += 1;

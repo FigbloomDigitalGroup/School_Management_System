@@ -236,8 +236,8 @@ export async function summariseAttendance(attendancePlan, { readRows, tenantId, 
       },
     };
     for await (const batch of registerBatches(forTenant(readRows(session), tenantId), attendancePlan.ctx, session, sink)) {
-      s.classes.add(batch.classSourceId);
-      s.days.add(batch.takenOn);
+      if (batch.items.length > 0) s.classes.add(batch.classSourceId);
+      if (batch.items.length > 0) s.days.add(batch.takenOn);
       for (const i of batch.items) {
         s.toCopy += 1;
         s.byMark[i.mark] = (s.byMark[i.mark] ?? 0) + 1;
