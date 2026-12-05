@@ -142,8 +142,9 @@ export function showsAdminSwitch(role: Role, areas: readonly AdminArea[]): boole
  * A school admin has the admin console. A teacher keeps their own console, and gains the admin one when they
  * hold areas (the web's "Teacher | Admin" switch). Other staff have no console of their own on the phone, so
  * they open the admin one for any area they hold. The visitors area alone opens nothing: the phone has no
- * visitor log for the front desk (the web console is theirs), so that console would be empty. Org admins and
- * super admins have none yet: the web is theirs. `admin` is null when there is nothing to open.
+ * visitor log for the front desk (the web console is theirs), so that console would be empty. `admin` is null when
+ * there is nothing to open. This answers for the teacher and admin consoles only: the full list a person holds (the
+ * staff, organization and platform consoles too) is consolesFor's (consoles.ts), which is built on this.
  */
 export function phoneConsolesFor(role: Role, areas: readonly AdminArea[]): { teacher: boolean; admin: AdminAccess | null } {
   if (role === "school_admin") return { teacher: false, admin: "all" };

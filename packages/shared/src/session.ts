@@ -5,6 +5,8 @@ import { apiOnSessionChange } from "./api/sessionEvents";
 import { apiHomeDestination, apiLoadSchoolSession, apiSignInProfile, forgetApiSchools } from "./api/sessionApi";
 import { fetchMyAdminAreas, mayHoldAdminAreas, type AdminArea } from "./adminAreas";
 import { onApi } from "./backend";
+import { NotOnApiError } from "./capabilities";
+import { isNoSignalError, type WhoIsSignedIn } from "./openSession";
 import { fetchAllMyOrganizationTenantSummaries, fetchMyOrganizations } from "./organizations";
 import { sessionSchoolSuspended } from "./suspended";
 import { supabase } from "./supabase";
@@ -280,6 +282,70 @@ export async function fetchSignInProfile(userId: string): Promise<SignInProfile 
   if (onApi()) return apiSignInProfile();
   const { data } = await supabase()
     .from("profiles").select("role, tenant_id").eq("id", userId).maybeSingle<SignInProfile>();
+  return data ?? null;
+}
+
+// ---------------------------------------------------------------- opening the phone app (FIG-1487, FIG-1904)
+
+/**
+ * Who is signed in, for the phone as it opens: like currentUserId, but it tells "the server cannot be reached" (no signal,
+ * where the phone opens from what it saved) apart from "nobody is signed in" (the sign-in screen). Only the login
+ * service's own answer means signed out; openSession (openSession.ts) decides what to do with each.
+ */
+export async function askWhoIsSignedIn(): Promise<WhoIsSignedIn> {
+  if (onApi()) {
+    if (!apiClient().session()) return "signed-out";
+    try { return { id: (await apiMe()).user.id }; } catch (err) { return isUnauthorized(err) ? "signed-out" : "no-signal"; }
+  }
+  const { data: { user }, error } = await supabase().auth.getUser();
+  if (user) return { id: user.id };
+  return isNoSignalError(error) ? "no-signal" : "signed-out";
+}
+
+/** What the phone's opening reads about the signed-in person from their profile row. */
+export interface PhoneProfile {
+  role: Role;
+  tenant_id: string | null;
+  full_name: string;
+  login_id: string | null;
+  /** The school-issued password is still in use, so the phone asks for one of their own first. */
+  must_change_password: boolean;
+  staff_title: string | null;
+}
+
+/**
+ * The profile the phone opens from. Null when the account has no profile row. Throws the service's message when the read
+ * fails, which the phone treats as "cannot reach the server", never as signed out.
+ */
+export async function fetchPhoneProfile(userId: string): Promise<PhoneProfile | null> {
+  // The API's account has no staff title and no must-change flag in one answer with the role (apiSignInProfile has role and
+  // school only): the phone reads this from Supabase until its own move to the API (FIG-1890).
+  if (onApi()) throw new NotOnApiError("The phone's sign-in profile");
+  const { data, error } = await supabase()
+    .from("profiles").select("role, tenant_id, full_name, login_id, must_change_password, staff_title").eq("id", userId)
+    .maybeSingle<PhoneProfile>();
+  if (error) throw new Error(error.message);
+  return data ?? null;
+}
+
+/** The school's own look and place, which the phone applies as it opens. Any field can be null. */
+export interface PhoneSchool {
+  accent: string | null;
+  country: string | null;
+  name: string | null;
+  slug: string | null;
+  timezone: string | null;
+}
+
+/**
+ * The school row of `tenantId`. Null when it cannot be read, for any reason (the phone then asks whether the school was
+ * suspended, which hides its row, and otherwise carries on with the defaults), so this never throws on a failed read.
+ */
+export async function fetchPhoneSchool(tenantId: string): Promise<PhoneSchool | null> {
+  if (onApi()) throw new NotOnApiError("The phone's school look-up");
+  const { data } = await supabase()
+    .from("tenants").select("accent, country, name, slug, timezone").eq("id", tenantId)
+    .maybeSingle<PhoneSchool>();
   return data ?? null;
 }
 

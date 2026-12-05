@@ -1,0 +1,35 @@
+import { ConsoleShell } from "./consoleShell";
+import type { OrgSession } from "./lib/outsideSession";
+import { ConsoleAccount } from "./screens/console/ConsoleAccount";
+import { ORG_SCREENS, orgWebUrl } from "./orgScreens";
+
+/** What the console's second line says about the organizations a person runs. */
+export function orgContext(session: OrgSession): string {
+  const [only] = session.organizations;
+  return session.organizations.length === 1 && only ? only.name : `${session.organizations.length} organizations`;
+}
+
+/**
+ * An organization administrator's console (FIG-1904): their schools, administrators and audit log. For now it is a shell: each area
+ * is a card that says it is not on the phone yet and leads to the web. Acting inside one of the organization's schools needs the
+ * new API (POST /v1/auth/select-tenant) and is a later part.
+ */
+export function OrgNavigation({ session }: { session: OrgSession }) {
+  const slugs = session.organizations.map((o) => o.slug);
+  const waiting = session.organizations.filter((o) => o.status !== "active");
+  const [one] = waiting;
+  const notice = waiting.length === 0
+    ? undefined
+    : waiting.length === 1 && one
+      ? `${one.name} is ${one.status === "pending" ? "waiting for Figbloom to approve it" : one.status}. Most of the console opens once it is active.`
+      : `${waiting.length} of your organizations are not active yet. Most of the console opens once they are.`;
+
+  return (
+    <ConsoleShell
+      accent={session.accent}
+      home={{ title: "Organization console", context: orgContext(session), person: session.fullName, notice, screens: ORG_SCREENS }}
+      webUrl={(screen) => orgWebUrl(slugs, screen.to)}
+      account={<ConsoleAccount accent={session.accent} fullName={session.fullName} roleLabel="Organization administrator" />}
+    />
+  );
+}
