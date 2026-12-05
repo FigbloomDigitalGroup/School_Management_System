@@ -55,7 +55,7 @@ describe("class promotion", () => {
     return one(`INSERT INTO class_memberships (tenant_id, learner_id, class_id, academic_year_id) VALUES ($1, $2, $3, $4) RETURNING id`, [tenant, learnerId, classId, y]);
   };
   /** A fresh class of this year with `count` learners in it. */
-  async function roster(count: number, tenant = ids.tenantA, yearId = id.y1A) {
+  async function roster(count: number, tenant = ids.tenantA, yearId = id.y1A!) {
     n += 1;
     const classId = await klass(tenant, yearId, `Source ${n}`);
     const learners: string[] = [];
@@ -86,13 +86,13 @@ describe("class promotion", () => {
     id.y0A = await year(A, "PR 2025", "2025-01-01", "2025-12-31");
     id.y1B = await year(B, "PR B 2026", "2026-01-01", "2026-12-31", true);
     id.y2B = await year(B, "PR B 2027", "2027-01-01", "2027-12-31");
-    id.east = await klass(A, id.y2A, "Next East");
-    id.west = await klass(A, id.y2A, "Next West");
-    id.sameYear = await klass(A, id.y1A, "Same year class");
-    id.earlier = await klass(A, id.y0A, "Earlier year class");
-    id.archived = await klass(A, id.y2A, "Next Closed");
-    await q(`UPDATE classes SET active = false, archived_at = now() WHERE id = $1`, [id.archived]);
-    id.eastB = await klass(B, id.y2B, "Other school next");
+    id.east = await klass(A, id.y2A!, "Next East");
+    id.west = await klass(A, id.y2A!, "Next West");
+    id.sameYear = await klass(A, id.y1A!, "Same year class");
+    id.earlier = await klass(A, id.y0A!, "Earlier year class");
+    id.archived = await klass(A, id.y2A!, "Next Closed");
+    await q(`UPDATE classes SET active = false, archived_at = now() WHERE id = $1`, [id.archived!]);
+    id.eastB = await klass(B, id.y2B!, "Other school next");
 
     const admin = await ctx.app.inject({ method: "POST", url: "/v1/auth/login/email", payload: { email: "admin-a@example.com", password: "correct-horse-battery" } });
     expect(admin.statusCode, admin.body).toBe(200);
@@ -113,7 +113,7 @@ describe("class promotion", () => {
       const w = await roster(2);
       const before = await snapshot(w.learners);
       for (const who of ["teacher", "parent"]) {
-        const res = await post(who, w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!] }], leavers: [w.learners[1]!] });
+        const res = await post(who, w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!] }], leavers: [w.learners[1]!] });
         expect(res.statusCode, who).toBe(403);
       }
       expect(await snapshot(w.learners)).toBe(before);
@@ -132,7 +132,7 @@ describe("class promotion", () => {
       expect(refused.statusCode, refused.body).toBe(403);
       expect((await learnerRow(w.learners[0]!)).active).toBe(true);
       expect(await open(w.learners[0]!)).toHaveLength(1);
-      const ok = await post("areaOnly", w.classId, { moves: [{ to_class_id: id.east, learner_ids: w.learners }] });
+      const ok = await post("areaOnly", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: w.learners }] });
       expect(ok.statusCode, ok.body).toBe(200);
       expect(ok.json().promotion.moved).toBe(2);
     });
@@ -142,11 +142,11 @@ describe("class promotion", () => {
     it("a school administrator of another school is refused on this school's class", async () => {
       const w = await roster(1);
       const before = await snapshot(w.learners);
-      const res = await post("adminB", w.classId, { moves: [{ to_class_id: id.east, learner_ids: w.learners }] }, { tenant: ids.tenantA });
+      const res = await post("adminB", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: w.learners }] }, { tenant: ids.tenantA });
       expect(res.statusCode).toBe(403);
       // their own school, this school's class id: the same 404 as an id that does not exist
-      const own = await post("adminB", w.classId, { moves: [{ to_class_id: id.eastB, learner_ids: w.learners }] }, { tenant: ids.tenantB });
-      const none = await post("adminB", randomUUID(), { moves: [{ to_class_id: id.eastB, learner_ids: w.learners }] }, { tenant: ids.tenantB });
+      const own = await post("adminB", w.classId, { moves: [{ to_class_id: id.eastB!, learner_ids: w.learners }] }, { tenant: ids.tenantB });
+      const none = await post("adminB", randomUUID(), { moves: [{ to_class_id: id.eastB!, learner_ids: w.learners }] }, { tenant: ids.tenantB });
       expect(own.statusCode).toBe(404);
       expect(none.statusCode).toBe(404);
       expect(own.json().error.message).toBe(none.json().error.message);
@@ -155,15 +155,15 @@ describe("class promotion", () => {
 
     it("a class of another school as the target, and a learner of another school in the list, change nothing", async () => {
       const w = await roster(2);
-      const foreign = await roster(1, ids.tenantB, id.y1B);
+      const foreign = await roster(1, ids.tenantB, id.y1B!);
       const before = await snapshot([...w.learners, ...foreign.learners]);
-      const target = await post("admin", w.classId, { moves: [{ to_class_id: id.eastB, learner_ids: w.learners }] });
+      const target = await post("admin", w.classId, { moves: [{ to_class_id: id.eastB!, learner_ids: w.learners }] });
       expect(target.statusCode, target.body).toBe(400);
       const unknownTarget = await post("admin", w.classId, { moves: [{ to_class_id: randomUUID(), learner_ids: w.learners }] });
       expect(unknownTarget.statusCode).toBe(400);
       expect(target.json().error.message).toBe(unknownTarget.json().error.message);
-      const mixed = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!, foreign.learners[0]!] }] });
-      const unknownLearner = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!, randomUUID()] }] });
+      const mixed = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!, foreign.learners[0]!] }] });
+      const unknownLearner = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!, randomUUID()] }] });
       expect(mixed.statusCode, mixed.body).toBe(409);
       expect(unknownLearner.statusCode).toBe(409);
       expect(mixed.json().error.message).toBe(unknownLearner.json().error.message);
@@ -177,19 +177,19 @@ describe("class promotion", () => {
       const w = await roster(1);
       await q(`UPDATE class_memberships SET active = false, archived_at = now() WHERE class_id = $1`, [w.classId]);
       await q(`UPDATE classes SET active = false, archived_at = now() WHERE id = $1`, [w.classId]);
-      expect((await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: w.learners }] })).statusCode).toBe(400);
+      expect((await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: w.learners }] })).statusCode).toBe(400);
     });
 
     it("a target that is not a later year (same year, earlier year, the class itself) or is archived is refused", async () => {
       const w = await roster(2);
       const before = await snapshot(w.learners);
-      for (const to of [id.sameYear, id.earlier, w.classId, id.archived]) {
+      for (const to of [id.sameYear!, id.earlier!, w.classId, id.archived!]) {
         const res = await post("admin", w.classId, { moves: [{ to_class_id: to, learner_ids: w.learners }] });
         expect(res.statusCode, `${to}: ${res.body}`).toBe(400);
       }
       // one good group does not carry a bad one with it
       const mixed = await post("admin", w.classId, {
-        moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!] }, { to_class_id: id.sameYear, learner_ids: [w.learners[1]!] }],
+        moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!] }, { to_class_id: id.sameYear!, learner_ids: [w.learners[1]!] }],
       });
       expect(mixed.statusCode).toBe(400);
       expect(await snapshot(w.learners)).toBe(before);
@@ -208,7 +208,7 @@ describe("class promotion", () => {
       const before = await snapshot([...w.learners, ...other.learners, ...gone.learners, ...ended.learners]);
       const messages = new Set<string>();
       for (const bad of [other.learners[0]!, gone.learners[0]!, ended.learners[0]!, randomUUID()]) {
-        const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!, bad] }] });
+        const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!, bad] }] });
         expect(res.statusCode, res.body).toBe(409);
         messages.add(res.json().error.message);
         const asLeaver = await post("admin", w.classId, { leavers: [bad] });
@@ -221,10 +221,10 @@ describe("class promotion", () => {
 
     it("a learner who was already promoted cannot be promoted again from the same class", async () => {
       const w = await roster(2);
-      const first = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!] }] });
+      const first = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!] }] });
       expect(first.statusCode, first.body).toBe(200);
       const after = await snapshot(w.learners);
-      const again = await post("admin", w.classId, { moves: [{ to_class_id: id.west, learner_ids: w.learners }] });
+      const again = await post("admin", w.classId, { moves: [{ to_class_id: id.west!, learner_ids: w.learners }] });
       expect(again.statusCode).toBe(409);
       expect(await snapshot(w.learners)).toBe(after);
       expect(await events(w.classId)).toHaveLength(1);
@@ -232,9 +232,9 @@ describe("class promotion", () => {
 
     it("a learner who already has a class in the year they would move to is refused and nothing changes", async () => {
       const w = await roster(2);
-      await place(ids.tenantA, w.learners[1]!, id.west); // already placed in the next year
+      await place(ids.tenantA, w.learners[1]!, id.west!); // already placed in the next year
       const before = await snapshot(w.learners);
-      const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: w.learners }] });
+      const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: w.learners }] });
       expect(res.statusCode, res.body).toBe(409);
       expect(res.json().error.message).toContain("1 of these learners already has a class");
       expect(await snapshot(w.learners)).toBe(before);
@@ -246,11 +246,11 @@ describe("class promotion", () => {
       expect((await post("admin", empty.classId, { moves: [], leavers: [] })).statusCode).toBe(400);
       expect((await post("admin", empty.classId, { leavers: [randomUUID()] })).statusCode).toBe(409);
       const w = await roster(2);
-      const both = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!] }], leavers: [w.learners[0]!] });
+      const both = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!] }], leavers: [w.learners[0]!] });
       expect(both.statusCode).toBe(400);
-      const twice = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!, w.learners[0]!.toUpperCase()] }] });
+      const twice = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!, w.learners[0]!.toUpperCase()] }] });
       expect(twice.statusCode).toBe(400);
-      const twoGroups = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!] }, { to_class_id: id.east, learner_ids: [w.learners[1]!] }] });
+      const twoGroups = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!] }, { to_class_id: id.east!, learner_ids: [w.learners[1]!] }] });
       expect(twoGroups.statusCode).toBe(400);
       expect((await open(w.learners[0]!))[0]!.class_id).toBe(w.classId);
     });
@@ -259,26 +259,26 @@ describe("class promotion", () => {
       const w = await roster(1);
       const many = (k: number) => Array.from({ length: k }, () => randomUUID());
       expect((await post("admin", w.classId, { leavers: many(501) })).statusCode).toBe(400);
-      expect((await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: many(501) }] })).statusCode).toBe(400);
-      expect((await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: many(300) }], leavers: many(201) })).statusCode).toBe(400); // 501 together
+      expect((await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: many(501) }] })).statusCode).toBe(400);
+      expect((await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: many(300) }], leavers: many(201) })).statusCode).toBe(400); // 501 together
       expect((await post("admin", w.classId, { moves: many(51).map((c) => ({ to_class_id: c, learner_ids: [randomUUID()] })) })).statusCode).toBe(400);
       expect((await post("admin", w.classId, { leavers: [w.learners[0]!], note: "x" })).statusCode).toBe(400);
       expect((await post("admin", w.classId, { leavers: ["not-an-id"] })).statusCode).toBe(400);
-      expect((await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [] }] })).statusCode).toBe(400);
+      expect((await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [] }] })).statusCode).toBe(400);
       expect((await open(w.learners[0]!))[0]!.class_id).toBe(w.classId);
     });
 
     it("exactly 500 learners are accepted in one call", async () => {
       const w = await roster(0);
       n += 1;
-      const target = await klass(ids.tenantA, id.y2A, `Big ${n}`);
+      const target = await klass(ids.tenantA, id.y2A!, `Big ${n}`);
       const rows = await q(
         `INSERT INTO learners (tenant_id, admission_no, full_name, gender)
          SELECT $1, 'BIG-' || $2::text || '-' || g, 'Big pupil ' || g, 'male' FROM generate_series(1, 500) g RETURNING id`,
         [ids.tenantA, String(n)],
       );
       const all = rows.rows.map((r) => r.id as string);
-      await q(`INSERT INTO class_memberships (tenant_id, learner_id, class_id, academic_year_id) SELECT $1, x, $2, $3 FROM unnest($4::uuid[]) x`, [ids.tenantA, w.classId, id.y1A, all]);
+      await q(`INSERT INTO class_memberships (tenant_id, learner_id, class_id, academic_year_id) SELECT $1, x, $2, $3 FROM unnest($4::uuid[]) x`, [ids.tenantA, w.classId, id.y1A!, all]);
       const res = await post("admin", w.classId, { moves: [{ to_class_id: target, learner_ids: all.slice(0, 400) }], leavers: all.slice(400) });
       expect(res.statusCode, res.body).toBe(200);
       expect(res.json().promotion).toMatchObject({ moved: 400, left: 100 });
@@ -290,17 +290,17 @@ describe("class promotion", () => {
     it("moves some learners, takes others off the roll, and ends the old membership of both", async () => {
       const w = await roster(5);
       const [a, b, c, d, e] = w.learners as [string, string, string, string, string];
-      const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [a, b] }, { to_class_id: id.west, learner_ids: [c] }], leavers: [d] });
+      const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [a, b] }, { to_class_id: id.west!, learner_ids: [c] }], leavers: [d] });
       expect(res.statusCode, res.body).toBe(200);
       const p = res.json().promotion;
-      expect(p).toMatchObject({ class_id: w.classId, moved: 3, left: 1, destinations: [{ class_id: id.east, count: 2 }, { class_id: id.west, count: 1 }] });
+      expect(p).toMatchObject({ class_id: w.classId, moved: 3, left: 1, destinations: [{ class_id: id.east!, count: 2 }, { class_id: id.west!, count: 1 }] });
       expect(p.promotion_id).toMatch(/^[0-9a-f-]{36}$/);
-      for (const [l, to] of [[a, id.east], [b, id.east], [c, id.west]] as const) {
+      for (const [l, to] of [[a, id.east!], [b, id.east!], [c, id.west!]] as const) {
         const ms = await memberships(l);
         expect(ms).toHaveLength(2);
         expect(ms[0]).toMatchObject({ class_id: w.classId, active: false });
         expect(ms[0].archived_at).not.toBeNull();
-        expect(ms[1]).toMatchObject({ class_id: to, academic_year_id: id.y2A, active: true, archived_at: null });
+        expect(ms[1]).toMatchObject({ class_id: to, academic_year_id: id.y2A!, active: true, archived_at: null });
         expect((await learnerRow(l)).active).toBe(true);
       }
       // the leaver is off the roll and in no class; the learner not named has not moved
@@ -309,13 +309,13 @@ describe("class promotion", () => {
       expect((await learnerRow(d)).archived_at).not.toBeNull();
       expect(await memberships(e)).toMatchObject([{ class_id: w.classId, active: true }]);
       // the same answer through the API's own read
-      const list = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/class-memberships?classId=${id.east}&active=true`, headers: { authorization: `Bearer ${tok.admin}`, "x-tenant-id": ids.tenantA } });
+      const list = await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}/class-memberships?classId=${id.east!}&active=true`, headers: { authorization: `Bearer ${tok.admin}`, "x-tenant-id": ids.tenantA } });
       expect((list.json().memberships as Json[]).map((m) => m.learner_id)).toEqual(expect.arrayContaining([a, b]));
     });
 
     it("a partial list moves only the learners named", async () => {
       const w = await roster(4);
-      const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!, w.learners[1]!] }] });
+      const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!, w.learners[1]!] }] });
       expect(res.statusCode, res.body).toBe(200);
       expect(res.json().promotion).toMatchObject({ moved: 2, left: 0 });
       for (const l of w.learners.slice(2)) expect(await memberships(l)).toMatchObject([{ class_id: w.classId, active: true }]);
@@ -323,7 +323,7 @@ describe("class promotion", () => {
 
     it("leavers only: archived, with every membership open ended, even one in another year", async () => {
       const w = await roster(2);
-      const preplaced = await place(ids.tenantA, w.learners[0]!, id.west); // an open membership next year
+      const preplaced = await place(ids.tenantA, w.learners[0]!, id.west!); // an open membership next year
       expect(preplaced).toBeTruthy();
       const res = await post("admin", w.classId, { leavers: w.learners });
       expect(res.statusCode, res.body).toBe(200);
@@ -340,16 +340,16 @@ describe("class promotion", () => {
       const subject = await one(`INSERT INTO subjects (tenant_id, code, name) VALUES ($1, $2, 'Maths') RETURNING id`, [ids.tenantA, `PRS${n}`]);
       const staffId = await one(`INSERT INTO staff_members (tenant_id, full_name, classification) VALUES ($1, $2, 'teacher') RETURNING id`, [ids.tenantA, `Teacher ${n}`]);
       await q(`INSERT INTO teaching_assignments (tenant_id, staff_member_id, class_id, subject_id) VALUES ($1, $2, $3, $4)`, [ids.tenantA, staffId, w.classId, subject]);
-      const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: w.learners }] });
+      const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: w.learners }] });
       expect(res.statusCode, res.body).toBe(200);
       expect((await q(`SELECT active FROM classes WHERE id = $1`, [w.classId])).rows[0].active).toBe(true);
       expect((await q(`SELECT count(*)::int AS c FROM teaching_assignments WHERE class_id = $1 AND active`, [w.classId])).rows[0].c).toBe(1);
-      expect((await q(`SELECT id FROM academic_years WHERE tenant_id = $1 AND is_current`, [ids.tenantA])).rows[0].id).toBe(id.y1A);
+      expect((await q(`SELECT id FROM academic_years WHERE tenant_id = $1 AND is_current`, [ids.tenantA])).rows[0].id).toBe(id.y1A!);
     });
 
     it("writes one audit event with counts and class ids only, never a learner's name or id", async () => {
       const w = await roster(3);
-      const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!] }], leavers: [w.learners[1]!] });
+      const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!] }], leavers: [w.learners[1]!] });
       expect(res.statusCode, res.body).toBe(200);
       const ev = await events(w.classId);
       expect(ev).toHaveLength(1);
@@ -359,7 +359,7 @@ describe("class promotion", () => {
         classId: w.classId,
         moved: 1,
         left: 1,
-        destinations: [{ classId: id.east, count: 1 }],
+        destinations: [{ classId: id.east!, count: 1 }],
       });
       const text = JSON.stringify(ev[0]!.detail);
       for (const l of w.learners) expect(text).not.toContain(l);
@@ -376,7 +376,7 @@ describe("class promotion", () => {
     it("gives the first answer, flagged as a replay, and changes nothing a second time", async () => {
       const w = await roster(3);
       const key = `promo-${randomUUID()}`;
-      const body = { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!, w.learners[1]!] }], leavers: [w.learners[2]!] };
+      const body = { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!, w.learners[1]!] }], leavers: [w.learners[2]!] };
       const first = await post("admin", w.classId, body, { key });
       expect(first.statusCode, first.body).toBe(200);
       expect(first.headers["idempotent-replayed"]).toBeUndefined();
@@ -412,7 +412,7 @@ describe("class promotion", () => {
       await q(`CREATE TRIGGER zz_promotion_fail_bu BEFORE UPDATE OF archived_at ON public.learners FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL) EXECUTE FUNCTION public.zz_promotion_fail()`);
       try {
         // the memberships are ended and the movers placed before the leaver is archived, so the failure comes last
-        const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!, w.learners[1]!] }], leavers: [w.learners[2]!] });
+        const res = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!, w.learners[1]!] }], leavers: [w.learners[2]!] });
         expect(res.statusCode, res.body).toBe(500);
       } finally {
         await q(`DROP TRIGGER zz_promotion_fail_bu ON public.learners`);
@@ -421,7 +421,7 @@ describe("class promotion", () => {
       expect(await snapshot(w.learners)).toBe(before);
       expect(await events(w.classId)).toHaveLength(0);
       // and the call works once the cause is gone
-      const ok = await post("admin", w.classId, { moves: [{ to_class_id: id.east, learner_ids: [w.learners[0]!, w.learners[1]!] }], leavers: [w.learners[2]!] });
+      const ok = await post("admin", w.classId, { moves: [{ to_class_id: id.east!, learner_ids: [w.learners[0]!, w.learners[1]!] }], leavers: [w.learners[2]!] });
       expect(ok.statusCode, ok.body).toBe(200);
     });
   });
