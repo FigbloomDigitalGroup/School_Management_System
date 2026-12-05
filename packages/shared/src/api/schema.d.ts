@@ -1776,6 +1776,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/classes/{classId}/promotion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote a class
+         * @description At year end, in one transaction, moves learners of this class into classes of a LATER academic year (`moves`) and takes the leavers off the roll (`leavers`). Every learner named must be an active member of this class: their membership in it ends, a mover gets a membership in the target class, a leaver is archived (as `POST /learners/{learnerId}/archive`, which also ends any other open membership). A learner not named stays in the class. At most 500 learners and 50 target classes per call, each learner named once. Needs `resource.academics.write`, and also `resource.learner.write` when `leavers` is not empty. 404 when the class is not in this school. 400 when a target class is unknown, in another school, archived, or not in a later academic year than this class, when the class is archived, or when no learner is named. 409 when any learner named is not an active member of this class (an unknown id, another school's learner, one who already moved and one who left get this one answer; nothing changes) or already has a class in the year they would move to. Counts only are written to the audit log. The current academic year is not changed, and fees, timetable and teaching assignments are not touched. A repeated call with the same `Idempotency-Key` and body returns the first answer.
+         */
+        post: operations["promoteSchoolClass"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/class-memberships": {
         parameters: {
             query?: never;
@@ -9361,6 +9381,33 @@ export interface components {
             class_teacher_staff_id?: string | null;
             room?: string | null;
         };
+        PostClassPromotionRequest: {
+            moves?: {
+                /** Format: uuid */
+                to_class_id: string;
+                learner_ids: string[];
+            }[];
+            leavers?: string[];
+        };
+        ClassPromotion: {
+            /** Format: uuid */
+            promotion_id: string;
+            /**
+             * Format: uuid
+             * @description The class that was promoted.
+             */
+            class_id: string;
+            /** @description Learners placed in a class of a later year. */
+            moved: number;
+            /** @description Learners taken off the roll. */
+            left: number;
+            /** @description How many learners went into each target class, in the order of the request. */
+            destinations: {
+                /** Format: uuid */
+                class_id: string;
+                count: number;
+            }[];
+        };
         PostClassMembershipsRequest: {
             /** Format: uuid */
             learner_id: string;
@@ -16029,6 +16076,46 @@ export interface operations {
                 content: {
                     "application/json": {
                         school_class: components["schemas"]["SchoolClass"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    promoteSchoolClass: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                classId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostClassPromotionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        promotion: components["schemas"]["ClassPromotion"];
                     };
                 };
             };

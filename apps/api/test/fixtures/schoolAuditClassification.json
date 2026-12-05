@@ -23,6 +23,7 @@
   "academics.cbe.strand.created": "academic",
   "academics.class.archived": "provisioning",
   "academics.class.created": "provisioning",
+  "academics.class.promoted": "provisioning",
   "academics.class.updated": "provisioning",
   "academics.competency.rated": "academic",
   "academics.competency.cleared": "academic",
