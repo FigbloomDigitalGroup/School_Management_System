@@ -3989,6 +3989,7 @@ export interface paths {
         /**
          * List gate visits
          * @description Holders of resource.visitor.read see the full log. Others see only visits hosted by them.
+         *     Poll filter: `since` keeps the visits last touched at or after it (`updated_at`, which the table stamps on every change: arrival, each step of the visit, an escalation, a note). The permission rule above is unchanged, so a host who may not read the log still gets only their own visits.
          */
         get: operations["gateVisitsList"];
         put?: never;
@@ -4064,6 +4065,7 @@ export interface paths {
         /**
          * List announcements (composer)
          * @description Lists announcements for staff with `resource.announcement.read`. Optional `published=true` filters to published only.
+         *     Poll filter: `since` keeps the announcements written, or published, at or after it (`created_at` or `published_at`; an announcement cannot be edited).
          */
         get: operations["communicationsListAnnouncements"];
         put?: never;
@@ -4108,6 +4110,7 @@ export interface paths {
         /**
          * Inbox of published announcements for the caller
          * @description Returns published announcements that reach the signed-in user (whole_school / role / user / people / teacher class or form_level), or that they authored. Learner/guardian account-linked reach for class and form_level remains deferred until OD-F1 user linking exists. Authenticated school membership is sufficient; composer permission is not required. Each item carries `read_at`: when the signed-in user first marked it read (`POST .../announcements/{announcementId}/read`), or null while they have not. It is only ever the caller's own read time, never another person's.
+         *     Poll filter: `since` keeps the notices published at or after it, and the notices the caller marked read at or after it (their own `read_at`), so a read made on another device shows up. Never another person's read.
          */
         get: operations["communicationsAnnouncementInbox"];
         put?: never;
@@ -4328,7 +4331,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List my conversations */
+        /**
+         * List my conversations
+         * @description Poll filter: `since` keeps the conversations whose newest message was sent, or that the caller last marked read (the two things that move `last_message` and `unread_count`), at or after it. A change to the other person's name or role does not count.
+         */
         get: operations["chatListConversations"];
         put?: never;
         /** Open a direct conversation */
@@ -4366,7 +4372,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List messages */
+        /**
+         * List messages
+         * @description Poll filter: `since` keeps the messages sent at or after it (`created_at`). A message cannot be edited or deleted, so nothing else changes.
+         */
         get: operations["chatListMessages"];
         put?: never;
         /** Send a text message */
@@ -4945,6 +4954,33 @@ export interface paths {
          *     checked before the query is read; a parameter other than `limit` and `cursor` is `400`.
          */
         get: operations["transportListVehicleAssignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/vehicle-locations/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The latest known position of every active vehicle (one read, for polling)
+         * @description One row per active vehicle (the vehicles `GET /vehicles` lists), paged by plate: the newest GPS fix of the vehicle by
+         *     `recorded_at`, exactly as `GET /vehicles/{vehicleId}/locations` shows it, or `location: null` while the vehicle has never
+         *     reported. The same holders as that read (`resource.transport.read`: school administrators, the Transport area, a delegated
+         *     organisation administrator, a platform super administrator), so never a driver or a family; a family's own buses are in
+         *     `GET /me/transport`. `since` (optional) keeps the vehicles whose newest fix was recorded at or after it, so a poll gets back
+         *     only the buses that have moved (a vehicle with no fix is left out then). `recorded_at` is the time the device gave: the table has
+         *     no server receive time, so a fix uploaded late with an old time does not show as new and never replaces a newer one. A
+         *     parameter other than `limit`, `cursor` and `since` is `400`; the permission is checked before the query is read. No audit event on a read.
+         */
+        get: operations["transportListLatestVehicleLocations"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5637,7 +5673,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List own in-app notifications in the school */
+        /**
+         * List own in-app notifications in the school
+         * @description Poll filter: `since` keeps the notifications that arrived (`created_at`) or were marked read (`read_at`) at or after it. Nothing is edited or deleted.
+         */
         get: operations["listMyNotifications"];
         put?: never;
         post?: never;
@@ -11393,6 +11432,32 @@ export interface components {
             /** Format: date-time */
             since: string;
         };
+        VehicleLatestLocation: {
+            /** Format: uuid */
+            vehicle_id: string;
+            plate_number: string;
+            /** @description The newest fix by `recorded_at`; null while the vehicle has never reported. */
+            location: null | {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                trip_id: string | null;
+                lat: number;
+                lng: number;
+                speed_kmh: number | null;
+                heading: number | null;
+                /**
+                 * Format: date-time
+                 * @description The time the device gave (UTC).
+                 */
+                recorded_at: string;
+                /**
+                 * Format: date-time
+                 * @description When the fix is deleted (30 days after it was stored).
+                 */
+                expires_at: string;
+            };
+        };
         TripEventCorrection: {
             /** Format: uuid */
             id: string;
@@ -12283,6 +12348,8 @@ export interface components {
         PageLimit: number;
         /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
         PageCursor: string;
+        /** @description Poll filter (FIG-1875): return only what changed at or after this time. An ISO-8601 timestamp WITH a time zone offset (`2026-12-05T09:30:00Z` or `+03:00`), 1970 or later; anything else, a date with no time and a repeated parameter are `400 validation_error`. The bound is inclusive (`>=`), so the newest row a client has already seen comes back once more: drop it by id. The server never says what time to send: use a time from before the previous poll started (the server's own clock, for example the newest `created_at` received, less a few seconds), because a row written by a transaction that was still open when the previous poll ran can carry an earlier time than that poll. What counts as "changed" is on each operation. The cursor is bound to `since`: a `next_cursor` is valid only with the same `since`. `since` does not narrow who may see a row, and the permission checks are the same with it as without. */
+        PollSince: string;
         /** @description Case-insensitive "contains" search over the listed name fields (learners also match the admission number). The value is matched LITERALLY: `%`, `_` and `\` are escaped, so `q=%` is a search for a per-cent sign and not a way to return every row (P3-AUDIT-013). Bounded at 120 characters — the longest searchable value — and control characters are refused (400). Blank or whitespace-only behaves as if `q` were absent. Personal names are never normalised: accents, apostrophes and non-Latin scripts are compared as typed. */
         SearchQuery: string;
         /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
@@ -21417,6 +21484,8 @@ export interface operations {
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
                 cursor?: components["parameters"]["PageCursor"];
+                /** @description Poll filter (FIG-1875): return only what changed at or after this time. An ISO-8601 timestamp WITH a time zone offset (`2026-12-05T09:30:00Z` or `+03:00`), 1970 or later; anything else, a date with no time and a repeated parameter are `400 validation_error`. The bound is inclusive (`>=`), so the newest row a client has already seen comes back once more: drop it by id. The server never says what time to send: use a time from before the previous poll started (the server's own clock, for example the newest `created_at` received, less a few seconds), because a row written by a transaction that was still open when the previous poll ran can carry an earlier time than that poll. What counts as "changed" is on each operation. The cursor is bound to `since`: a `next_cursor` is valid only with the same `since`. `since` does not narrow who may see a row, and the permission checks are the same with it as without. */
+                since?: components["parameters"]["PollSince"];
             };
             header?: {
                 /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
@@ -21591,6 +21660,8 @@ export interface operations {
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
                 cursor?: components["parameters"]["PageCursor"];
+                /** @description Poll filter (FIG-1875): return only what changed at or after this time. An ISO-8601 timestamp WITH a time zone offset (`2026-12-05T09:30:00Z` or `+03:00`), 1970 or later; anything else, a date with no time and a repeated parameter are `400 validation_error`. The bound is inclusive (`>=`), so the newest row a client has already seen comes back once more: drop it by id. The server never says what time to send: use a time from before the previous poll started (the server's own clock, for example the newest `created_at` received, less a few seconds), because a row written by a transaction that was still open when the previous poll ran can carry an earlier time than that poll. What counts as "changed" is on each operation. The cursor is bound to `since`: a `next_cursor` is valid only with the same `since`. `since` does not narrow who may see a row, and the permission checks are the same with it as without. */
+                since?: components["parameters"]["PollSince"];
             };
             header?: {
                 /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
@@ -21690,6 +21761,8 @@ export interface operations {
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
                 cursor?: components["parameters"]["PageCursor"];
+                /** @description Poll filter (FIG-1875): return only what changed at or after this time. An ISO-8601 timestamp WITH a time zone offset (`2026-12-05T09:30:00Z` or `+03:00`), 1970 or later; anything else, a date with no time and a repeated parameter are `400 validation_error`. The bound is inclusive (`>=`), so the newest row a client has already seen comes back once more: drop it by id. The server never says what time to send: use a time from before the previous poll started (the server's own clock, for example the newest `created_at` received, less a few seconds), because a row written by a transaction that was still open when the previous poll ran can carry an earlier time than that poll. What counts as "changed" is on each operation. The cursor is bound to `since`: a `next_cursor` is valid only with the same `since`. `since` does not narrow who may see a row, and the permission checks are the same with it as without. */
+                since?: components["parameters"]["PollSince"];
             };
             header?: {
                 /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
@@ -22177,6 +22250,8 @@ export interface operations {
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
                 cursor?: components["parameters"]["PageCursor"];
+                /** @description Poll filter (FIG-1875): return only what changed at or after this time. An ISO-8601 timestamp WITH a time zone offset (`2026-12-05T09:30:00Z` or `+03:00`), 1970 or later; anything else, a date with no time and a repeated parameter are `400 validation_error`. The bound is inclusive (`>=`), so the newest row a client has already seen comes back once more: drop it by id. The server never says what time to send: use a time from before the previous poll started (the server's own clock, for example the newest `created_at` received, less a few seconds), because a row written by a transaction that was still open when the previous poll ran can carry an earlier time than that poll. What counts as "changed" is on each operation. The cursor is bound to `since`: a `next_cursor` is valid only with the same `since`. `since` does not narrow who may see a row, and the permission checks are the same with it as without. */
+                since?: components["parameters"]["PollSince"];
             };
             header?: {
                 /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
@@ -22285,6 +22360,8 @@ export interface operations {
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
                 cursor?: components["parameters"]["PageCursor"];
+                /** @description Poll filter (FIG-1875): return only what changed at or after this time. An ISO-8601 timestamp WITH a time zone offset (`2026-12-05T09:30:00Z` or `+03:00`), 1970 or later; anything else, a date with no time and a repeated parameter are `400 validation_error`. The bound is inclusive (`>=`), so the newest row a client has already seen comes back once more: drop it by id. The server never says what time to send: use a time from before the previous poll started (the server's own clock, for example the newest `created_at` received, less a few seconds), because a row written by a transaction that was still open when the previous poll ran can carry an earlier time than that poll. What counts as "changed" is on each operation. The cursor is bound to `since`: a `next_cursor` is valid only with the same `since`. `since` does not narrow who may see a row, and the permission checks are the same with it as without. */
+                since?: components["parameters"]["PollSince"];
             };
             header?: {
                 /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
@@ -23861,6 +23938,44 @@ export interface operations {
                 content: {
                     "application/json": {
                         assignments: components["schemas"]["VehicleAssignment"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    transportListLatestVehicleLocations: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Poll filter (FIG-1875): return only what changed at or after this time. An ISO-8601 timestamp WITH a time zone offset (`2026-12-05T09:30:00Z` or `+03:00`), 1970 or later; anything else, a date with no time and a repeated parameter are `400 validation_error`. The bound is inclusive (`>=`), so the newest row a client has already seen comes back once more: drop it by id. The server never says what time to send: use a time from before the previous poll started (the server's own clock, for example the newest `created_at` received, less a few seconds), because a row written by a transaction that was still open when the previous poll ran can carry an earlier time than that poll. What counts as "changed" is on each operation. The cursor is bound to `since`: a `next_cursor` is valid only with the same `since`. `since` does not narrow who may see a row, and the permission checks are the same with it as without. */
+                since?: components["parameters"]["PollSince"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest position of each vehicle */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        vehicles: components["schemas"]["VehicleLatestLocation"][];
                         page: components["schemas"]["PageInfo"];
                     };
                 };
@@ -25771,6 +25886,8 @@ export interface operations {
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
                 cursor?: components["parameters"]["PageCursor"];
+                /** @description Poll filter (FIG-1875): return only what changed at or after this time. An ISO-8601 timestamp WITH a time zone offset (`2026-12-05T09:30:00Z` or `+03:00`), 1970 or later; anything else, a date with no time and a repeated parameter are `400 validation_error`. The bound is inclusive (`>=`), so the newest row a client has already seen comes back once more: drop it by id. The server never says what time to send: use a time from before the previous poll started (the server's own clock, for example the newest `created_at` received, less a few seconds), because a row written by a transaction that was still open when the previous poll ran can carry an earlier time than that poll. What counts as "changed" is on each operation. The cursor is bound to `since`: a `next_cursor` is valid only with the same `since`. `since` does not narrow who may see a row, and the permission checks are the same with it as without. */
+                since?: components["parameters"]["PollSince"];
                 unread_only?: boolean;
                 category?: "transport" | "medication" | "finance" | "attendance" | "academics" | "announcement" | "general";
             };

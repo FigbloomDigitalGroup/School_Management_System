@@ -145,3 +145,5 @@ export async function authoriseAttendanceSettingsRead(tx: Tx, auth: RequestAuth,
 export function pageFrom(request: FastifyRequest): PageInput {
   return parsePage(request.query);
 }
+
+export { parseSince } from "./pagination.js";

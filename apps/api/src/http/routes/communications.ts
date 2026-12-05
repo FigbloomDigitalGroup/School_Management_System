@@ -14,7 +14,7 @@ import {
 } from "../../modules/communications/announcements.js";
 import { getAnnouncementReach } from "../../modules/communications/reach.js";
 import { notFound } from "../errors.js";
-import { assertUuid, inTenant, pageFrom } from "../routeKit.js";
+import { assertUuid, inTenant, pageFrom, parseSince } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
 const Audience = z.record(z.string(), z.unknown());
@@ -63,6 +63,7 @@ export async function registerCommunicationsRoutes(app: FastifyInstance, pool: A
         publishedOnly,
         limit: page.limit,
         rawCursor: page.rawCursor,
+        since: parseSince(request.query),
       });
     });
   });
@@ -86,6 +87,7 @@ export async function registerCommunicationsRoutes(app: FastifyInstance, pool: A
         userId: auth.user.id,
         limit: page.limit,
         rawCursor: page.rawCursor,
+        since: parseSince(request.query),
       });
     });
   });

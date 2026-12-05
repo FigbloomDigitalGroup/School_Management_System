@@ -139,9 +139,17 @@ export async function startConversation(
 
 export async function listMyConversations(
   tx: Tx,
-  input: { tenantId: string; userId: string; limit: number; rawCursor?: unknown },
+  input: { tenantId: string; userId: string; limit: number; rawCursor?: unknown; since?: string | null },
 ): Promise<{ conversations: Conversation[]; page: PageInfo }> {
   const page: PageInput = { limit: input.limit, rawCursor: input.rawCursor };
+  // Poll filter (FIG-1875): a conversation "changed" when its last message was sent or when the caller last marked it read (that is what
+  // moves `unread_count`). Added only when asked, so the query text, and every cursor already issued, are unchanged without `since`.
+  const params: unknown[] = [input.tenantId, input.userId];
+  let sinceSql = "";
+  if (input.since) {
+    params.push(input.since);
+    sinceSql = ` AND greatest(coalesce(c.last_message_at, c.created_at), m.last_read_at) >= $${params.length}::timestamptz`;
+  }
   // Two lateral lookups per conversation, both on chat_messages_conv_time_idx (conversation_id, created_at): the newest message
   // and the count of the peer's messages newer than my last_read_at (all of them while it is null). One statement, no N+1.
   const inner = `SELECT c.id, c.tenant_id, c.pair_key, c.created_by, c.created_at, c.last_message_at,
@@ -167,7 +175,7 @@ export async function listMyConversations(
           WHERE y.tenant_id = c.tenant_id AND y.conversation_id = c.id AND y.sender_id <> $2
             AND (m.last_read_at IS NULL OR y.created_at > m.last_read_at)
        ) un ON true
-      WHERE c.tenant_id = $1`;
+      WHERE c.tenant_id = $1${sinceSql}`;
   type Row = Conversation & {
     peer_user_id: string;
     sort_ts: string;
@@ -180,7 +188,7 @@ export async function listMyConversations(
   const res = await pageQuery<Row>(
     tx,
     inner,
-    [input.tenantId, input.userId],
+    params,
     {
       name: "chat_conversations_activity_desc",
       expr: "q.sort_ts",
@@ -211,17 +219,25 @@ async function assertMember(tx: Tx, tenantId: string, conversationId: string, us
 
 export async function listMessages(
   tx: Tx,
-  input: { tenantId: string; conversationId: string; userId: string; limit: number; rawCursor?: unknown },
+  input: { tenantId: string; conversationId: string; userId: string; limit: number; rawCursor?: unknown; since?: string | null },
 ): Promise<{ messages: ChatMessage[]; page: PageInfo }> {
   await assertMember(tx, input.tenantId, input.conversationId, input.userId);
   const page: PageInput = { limit: input.limit, rawCursor: input.rawCursor };
+  // Poll filter (FIG-1875): a message never changes after it is sent (the application may only SELECT and INSERT), so `created_at` is
+  // the whole story. Only added when asked: without `since` the query and its cursors are as before.
+  const params: unknown[] = [input.tenantId, input.conversationId];
+  let sinceSql = "";
+  if (input.since) {
+    params.push(input.since);
+    sinceSql = ` AND created_at >= $3::timestamptz`;
+  }
   const inner = `SELECT id, tenant_id, conversation_id, sender_id, body, created_at
        FROM chat_messages
-      WHERE tenant_id = $1 AND conversation_id = $2`;
+      WHERE tenant_id = $1 AND conversation_id = $2${sinceSql}`;
   const res = await pageQuery<ChatMessage>(
     tx,
     inner,
-    [input.tenantId, input.conversationId],
+    params,
     {
       name: "chat_messages_created_desc",
       expr: "q.created_at",
