@@ -1799,6 +1799,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/classes/{classId}/promotion-roster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what the Promote window needs about a class
+         * @description One read with everything the Promote window shows for a class: the class, the school's current academic year, the academic years that start after this class's year (earliest first), the ACTIVE classes of those years (the classes `POST .../promotion` accepts as a target: same school, active, of a later year) and the ACTIVE learners of this class by name (`full_name`, `admission_no`, nothing else: no gender, date of birth, health, guardian, contact or fee data), the learners `POST .../promotion` accepts. Needs `resource.academics.write` (the Academics right); OR the caller is the CLASS TEACHER of this class (the staff record recorded as the class teacher, linked to their account; a teaching assignment alone is not enough). It is the rule of the promotion call itself, decided before anything else is read: everyone else gets the same audited 403 whether the class exists or not, and neither the People right nor a teaching assignment is needed or counts. 404 when the class is not in this school (an unknown id and another school's id look the same). 400 when the class is archived. At most 100 years, 500 target classes and 500 learners are returned, with no paging; `truncated` is true when more exist. Nothing is written and no audit event is recorded when it answers (like the other roster reads); a refusal is audited.
+         */
+        get: operations["getClassPromotionRoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/class-memberships": {
         parameters: {
             query?: never;
@@ -9424,6 +9444,54 @@ export interface components {
                 count: number;
             }[];
         };
+        /** @description A class as the Promote window needs it, names and structure only. No class teacher, no timestamps. */
+        PromotionRosterClass: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            education_level: ("pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            form_level: number | null;
+            pathway: ("stem" | "social_sciences" | "arts_sports") | null;
+            stream: string | null;
+            /** @description Where the class usually meets. Null when not set. */
+            room: string | null;
+        };
+        /** @description An academic year that starts after the promoted class's year. */
+        PromotionRosterYear: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            /** Format: date */
+            starts_on: string;
+            /** Format: date */
+            ends_on: string;
+            is_current: boolean;
+        };
+        /** @description An active learner of the class, by name and admission number only. No gender, date of birth, health, guardian, contact or fee data. */
+        PromotionRosterLearner: {
+            /** Format: uuid */
+            id: string;
+            full_name: string;
+            admission_no: string;
+        };
+        ClassPromotionRoster: {
+            class: components["schemas"]["PromotionRosterClass"];
+            /**
+             * Format: uuid
+             * @description The school's current academic year, or null when none is set.
+             */
+            current_academic_year_id: string | null;
+            /** @description The academic years that START AFTER this class's year, earliest first (at most 100). */
+            years: components["schemas"]["PromotionRosterYear"][];
+            /** @description The ACTIVE classes of those years of this school (the classes `POST .../promotion` accepts as a target), by year, then name (at most 500). */
+            targets: components["schemas"]["PromotionRosterClass"][];
+            /** @description The ACTIVE learners of this class with an active membership in it (the learners `POST .../promotion` accepts), by name, then id (at most 500). */
+            learners: components["schemas"]["PromotionRosterLearner"][];
+            /** @description True when more than 100 years, 500 target classes or 500 learners exist. The lists then hold the first ones only and there is no paging; a class of more than 500 learners cannot be promoted in one call either. */
+            truncated: boolean;
+        };
         PostClassMembershipsRequest: {
             /** Format: uuid */
             learner_id: string;
@@ -16141,6 +16209,38 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    getClassPromotionRoster: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                classId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        promotion_roster: components["schemas"]["ClassPromotionRoster"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listClassMemberships: {

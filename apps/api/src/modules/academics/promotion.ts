@@ -4,6 +4,7 @@ import { conflict, forbidden, notFound, validationError } from "../../http/error
 import { recordSecurityEvent } from "../audit/audit.js";
 import { hasPermission, requirePermission, type AuthzContext } from "../rbac/authorize.js";
 import { userIsClassTeacher } from "./attendance.js";
+import type { EducationLevel, Pathway } from "./structure.js";
 import { TEACHING_READ } from "./teaching.js";
 
 /**
@@ -121,6 +122,18 @@ export function normalisePromotionRequest(req: PromotionRequest): PromotionReque
   };
 }
 
+/**
+ * The rules the write and the roster read share, so they cannot disagree (docs/CLASS-PROMOTION.md).
+ *  - A TARGET is an ACTIVE class of a LATER academic year: one whose `starts_on` is after the start of the promoted class's year.
+ *  - A MEMBER is an ACTIVE learner (not archived: the table's CHECK ties `active` to `archived_at`) with an ACTIVE membership in the class.
+ * The member fragments use the parameter positions both queries use: $1 the school, $2 the promoted class.
+ */
+const targetClassIsActiveSql = (classAlias: string): string => `${classAlias}.active = true`;
+const targetYearIsLaterSql = (yearAlias: string, tenantParam: number, sourceYearParam: number): string =>
+  `${yearAlias}.starts_on > (SELECT s.starts_on FROM academic_years s WHERE s.tenant_id = $${tenantParam} AND s.id = $${sourceYearParam})`;
+const MEMBER_FROM_SQL = `learners l JOIN class_memberships m ON m.tenant_id = l.tenant_id AND m.learner_id = l.id`;
+const ACTIVE_MEMBER_OF_CLASS_SQL = `l.tenant_id = $1 AND l.active = true AND m.class_id = $2 AND m.active = true`;
+
 const NOT_MEMBERS = "Some of these learners are not active members of this class. Reload the class and try again.";
 
 export async function promoteClass(
@@ -151,8 +164,7 @@ export async function promoteClass(
   // never wait on each other in a circle.
   if (targetIds.length > 0) {
     const targets = await tx.query<{ id: string; active: boolean; later: boolean }>(
-      `SELECT c.id, c.active,
-              y.starts_on > (SELECT s.starts_on FROM academic_years s WHERE s.tenant_id = $1 AND s.id = $3) AS later
+      `SELECT c.id, ${targetClassIsActiveSql("c")} AS active, ${targetYearIsLaterSql("y", 1, 3)} AS later
          FROM classes c
          JOIN academic_years y ON y.tenant_id = c.tenant_id AND y.id = c.academic_year_id
         WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[])
@@ -173,10 +185,8 @@ export async function promoteClass(
   // (in id order) before any membership row, the order `archiveLearner` takes them in.
   const members = await tx.query<{ learner_id: string }>(
     `SELECT l.id AS learner_id
-       FROM learners l
-       JOIN class_memberships m ON m.tenant_id = l.tenant_id AND m.learner_id = l.id
-      WHERE l.tenant_id = $1 AND l.active = true AND l.id = ANY($3::uuid[])
-        AND m.class_id = $2 AND m.active = true
+       FROM ${MEMBER_FROM_SQL}
+      WHERE ${ACTIVE_MEMBER_OF_CLASS_SQL} AND l.id = ANY($3::uuid[])
       ORDER BY l.id
         FOR UPDATE OF l`,
     [input.tenantId, input.classId, learnerIds],
@@ -261,4 +271,118 @@ export async function promoteClass(
     ip: input.ip,
   });
   return view;
+}
+
+// ── The roster read: everything the Promote window needs about a class, in one call ────────────────────────────────────────────────
+
+/** Learners listed by the roster read: the most one promotion call may name. */
+export const PROMOTION_ROSTER_MAX_LEARNERS = PROMOTION_MAX_LEARNERS;
+/** Target classes listed by the roster read. */
+export const PROMOTION_ROSTER_MAX_TARGETS = 500;
+/** Later academic years listed by the roster read (a school has a handful). */
+export const PROMOTION_ROSTER_MAX_YEARS = 100;
+
+/** A class as the Promote window needs it: names and structure only (no class teacher, no timestamps). */
+export interface PromotionRosterClass {
+  id: string;
+  name: string;
+  academic_year_id: string;
+  education_level: EducationLevel | null;
+  form_level: number | null;
+  pathway: Pathway | null;
+  stream: string | null;
+  room: string | null;
+}
+
+export interface PromotionRosterYear {
+  id: string;
+  label: string;
+  starts_on: string;
+  ends_on: string;
+  is_current: boolean;
+}
+
+/** A learner as the Promote window needs it: who to show, nothing else (no gender, date of birth, health, guardian, contact or fee data). */
+export interface PromotionRosterLearner {
+  id: string;
+  full_name: string;
+  admission_no: string;
+}
+
+export interface PromotionRoster {
+  class: PromotionRosterClass;
+  current_academic_year_id: string | null;
+  years: PromotionRosterYear[];
+  targets: PromotionRosterClass[];
+  learners: PromotionRosterLearner[];
+  /** True when more than the limits above exist: the lists are then the first ones only. */
+  truncated: boolean;
+}
+
+const ROSTER_CLASS_COLS = (alias: string): string =>
+  `${alias}.id, ${alias}.name, ${alias}.academic_year_id, ${alias}.education_level, ${alias}.form_level, ${alias}.pathway, ${alias}.stream, ${alias}.room`;
+
+/**
+ * What the Promote window shows for one class: the class, the school's current year, the years after the class's year, the ACTIVE classes
+ * of those years (the targets `promoteClass` accepts, by the same rules) and the ACTIVE learners of the class (the learners
+ * `promoteClass` accepts). The caller has been authorised by `authorisePromotion` BEFORE this runs. A class that is not in this school is
+ * the same 404 as in the write; an archived class is the write's 400 (it has nobody to promote). Nothing is written and nothing is locked.
+ */
+export async function getPromotionRoster(tx: Tx, input: { tenantId: string; classId: string }): Promise<PromotionRoster> {
+  const source = await tx.query<PromotionRosterClass & { active: boolean }>(
+    `SELECT ${ROSTER_CLASS_COLS("c")}, c.active FROM classes c WHERE c.tenant_id = $1 AND c.id = $2`,
+    [input.tenantId, input.classId],
+  );
+  const own = source.rows[0];
+  if (!own) throw notFound("Class not found");
+  if (!own.active) throw validationError("The class is archived, so it has no learners to promote");
+  const { active: _active, ...ownClass } = own;
+
+  const current = await tx.query<{ id: string }>(`SELECT id FROM academic_years WHERE tenant_id = $1 AND is_current = true LIMIT 1`, [input.tenantId]);
+
+  const yearRows = await tx.query<PromotionRosterYear>(
+    `SELECT y.id, y.label, to_char(y.starts_on, 'YYYY-MM-DD') AS starts_on, to_char(y.ends_on, 'YYYY-MM-DD') AS ends_on, y.is_current
+       FROM academic_years y
+      WHERE y.tenant_id = $1 AND ${targetYearIsLaterSql("y", 1, 2)}
+      ORDER BY y.starts_on, y.id
+      LIMIT ${PROMOTION_ROSTER_MAX_YEARS + 1}`,
+    [input.tenantId, ownClass.academic_year_id],
+  );
+  const years = yearRows.rows.slice(0, PROMOTION_ROSTER_MAX_YEARS);
+
+  const targetRows = years.length === 0
+    ? []
+    : (
+        await tx.query<PromotionRosterClass>(
+          `SELECT ${ROSTER_CLASS_COLS("c")}
+             FROM classes c
+             JOIN academic_years y ON y.tenant_id = c.tenant_id AND y.id = c.academic_year_id
+            WHERE c.tenant_id = $1 AND ${targetClassIsActiveSql("c")} AND ${targetYearIsLaterSql("y", 1, 2)}
+              AND c.academic_year_id = ANY($3::uuid[])
+            ORDER BY y.starts_on, y.id, lower(c.name), c.id
+            LIMIT ${PROMOTION_ROSTER_MAX_TARGETS + 1}`,
+          [input.tenantId, ownClass.academic_year_id, years.map((y) => y.id)],
+        )
+      ).rows;
+
+  const learnerRows = await tx.query<PromotionRosterLearner>(
+    `SELECT l.id, l.full_name, l.admission_no
+       FROM ${MEMBER_FROM_SQL}
+      WHERE ${ACTIVE_MEMBER_OF_CLASS_SQL}
+      ORDER BY lower(l.full_name), l.id
+      LIMIT ${PROMOTION_ROSTER_MAX_LEARNERS + 1}`,
+    [input.tenantId, input.classId],
+  );
+
+  return {
+    class: ownClass,
+    current_academic_year_id: current.rows[0]?.id ?? null,
+    years,
+    targets: targetRows.slice(0, PROMOTION_ROSTER_MAX_TARGETS),
+    learners: learnerRows.rows.slice(0, PROMOTION_ROSTER_MAX_LEARNERS),
+    truncated:
+      yearRows.rows.length > PROMOTION_ROSTER_MAX_YEARS ||
+      targetRows.length > PROMOTION_ROSTER_MAX_TARGETS ||
+      learnerRows.rows.length > PROMOTION_ROSTER_MAX_LEARNERS,
+  };
 }
