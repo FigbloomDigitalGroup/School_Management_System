@@ -5,7 +5,7 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Home, User } from "lucide-react-native";
 import type { ConsoleScreen } from "./consoleScreens";
 import { Stack } from "./consoleStack";
-import { NAV_THEME, tabIcon } from "./navShared";
+import { NAV_THEME, tabIcon, useTabBarStyle } from "./navShared";
 import { NotOnPhone } from "./screens/console/NotOnPhone";
 import { ConsoleHome, type ConsoleHomeProps } from "./screens/console/ConsoleHome";
 import { accentFor, fontSize } from "./theme";
@@ -34,6 +34,7 @@ export interface ConsoleShellProps {
  */
 export function ConsoleShell({ accent, home, webUrl, phoneScreens, account }: ConsoleShellProps) {
   const { t, scheme, accentInk } = useTheme();
+  const tabBarStyle = useTabBarStyle();
   const a = accentFor(accent);
 
   return (
@@ -47,7 +48,7 @@ export function ConsoleShell({ accent, home, webUrl, phoneScreens, account }: Co
             tabBarLabelStyle: { fontSize: fontSize.micro, fontWeight: "600" },
             tabBarAllowFontScaling: false,
             tabBarHideOnKeyboard: true,
-            tabBarStyle: { height: 62, paddingBottom: 8, paddingTop: 6 },
+            tabBarStyle,
           }}
         >
           <Tab.Screen name="Home" options={tabIcon(Home)}>
