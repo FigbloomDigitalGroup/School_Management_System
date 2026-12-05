@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, Switch, Text, View } from "react-native";
-import { fetchTeacherClasses, liveClassTitle, supabase, type ClassGroup } from "@figbloom/shared";
+import { fetchTeacherClasses, fetchTeacherSubjectAssignments, liveClassTitle, type ClassGroup, type TeacherSubjectAssignment as Assignment } from "@figbloom/shared";
 import { accentFor } from "../../theme";
 import { PillPicker } from "../../components/PillPicker";
 import { ScreenHeader } from "../../components/ScreenHeader";
@@ -9,8 +9,6 @@ import { useRunningLiveClasses } from "../../calls/useRunningLiveClasses";
 import type { TeacherSession } from "../../teacherNavigation";
 import { Tap } from "../../ui/Tap";
 import { useTheme } from "../../ui/ThemeContext";
-
-interface Assignment { class_id: string; subject_id: string; subjects: { name: string } | null }
 
 /**
  * A teacher's "Go live", as on the website's dashboard: pick the class (and
@@ -34,15 +32,14 @@ export function TeacherLiveClass({ session }: { session: TeacherSession }) {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [cls, { data, error: err }] = await Promise.all([
+      const [cls, found] = await Promise.all([
         fetchTeacherClasses(session.profileId),
-        supabase().from("teaching_assignments").select("class_id, subject_id, subjects(name)").eq("teacher_id", session.profileId).returns<Assignment[]>(),
+        fetchTeacherSubjectAssignments(session.profileId),
       ]);
-      if (err) throw new Error(err.message);
       if (!alive) return;
       const sorted = [...cls].sort((x, y) => x.name.localeCompare(y.name));
       setClasses(sorted);
-      setAssignments(data ?? []);
+      setAssignments(found);
       setClassId((cur) => cur ?? sorted[0]?.id ?? null);
     })().catch((err: unknown) => { if (alive) setError(err instanceof Error ? err.message : "Could not load your classes."); });
     return () => { alive = false; };

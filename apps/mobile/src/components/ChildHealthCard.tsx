@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Alert, Text, View } from "react-native";
 import {
-  BLOOD_GROUPS, COMMON_ALLERGIES, COMMON_CONDITIONS, describeHealthConsent, fetchHealthConsent, fetchStudentHealth,
+  BLOOD_GROUPS, COMMON_ALLERGIES, COMMON_CONDITIONS, describeHealthConsent, fetchHealthConsent, fetchLearnerHome, fetchStudentHealth,
   HEALTH_CONSENT_NO_PRESSURE, HEALTH_CONSENT_PURPOSE, HEALTH_CONSENT_WITHDRAW_WARNING, healthFlags, healthToInput, normaliseList,
-  saveStudentHealth, setHealthConsent, setLearnerHome, splitList, supabase, type HealthConsent, type StudentHealthInput,
+  saveStudentHealth, setHealthConsent, setLearnerHome, splitList, type HealthConsent, type StudentHealthInput,
 } from "@figbloom/shared";
 import { Skeleton } from "./Skeleton";
 import { Button } from "../ui/Button";
@@ -38,9 +38,9 @@ export function ChildHealthCard({ tenantId, childId, childFirst, tint }: { tenan
     void Promise.all([
       fetchStudentHealth(childId),
       fetchHealthConsent(childId),
-      supabase().from("students").select("home_address, home_landmark, home_lat, home_lng").eq("id", childId)
-        .maybeSingle<{ home_address: string | null; home_landmark: string | null; home_lat: number | null; home_lng: number | null }>(),
-    ]).then(([h, c, { data }]) => {
+      // A home that cannot be read shows as "not set", as it always did here (the health reads above still report their failures).
+      fetchLearnerHome(childId).catch(() => null),
+    ]).then(([h, c, data]) => {
       if (!alive) return;
       setValue(healthToInput(h));
       setConsent(c);
