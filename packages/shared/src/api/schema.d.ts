@@ -1561,7 +1561,10 @@ export interface paths {
          */
         get: operations["listAcademicYears"];
         put?: never;
-        /** Create an academic year */
+        /**
+         * Create an academic year
+         * @description A school's academic years do not overlap (docs/ACADEMIC-YEARS.md). Both dates are inclusive days: a year that shares even one day with another year of the same school is refused with 409 `conflict`, as is a label the school already uses (compared without case or surrounding spaces). A year that starts the day after another ends is accepted. The check and the insert are one transaction behind a per-school lock, so two simultaneous creates cannot both succeed. Years a school already holds are not examined and are still read as before.
+         */
         post: operations["createAcademicYear"];
         delete?: never;
         options?: never;

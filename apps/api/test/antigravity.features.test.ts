@@ -110,8 +110,9 @@ describe("Antigravity Phase 4 authorized backend workstreams (WS-4..WS-8)", () =
   it("WS-5 Attendance coverage: assigns, authorizes covering teacher for register, and cancels", async () => {
     const year = await admin("POST", `/v1/tenants/${ids.tenantA}/academic-years`, {
       label: "Cov Year",
-      starts_on: "2020-01-01",
-      ends_on: "2035-12-31",
+      // Years of one school may not overlap (docs/ACADEMIC-YEARS.md): this one and "WS6 Year" are kept apart.
+      starts_on: "2036-01-01",
+      ends_on: "2040-12-31",
     });
     const yearId = year.json().academic_year.id as string;
     const term = await admin("POST", `/v1/tenants/${ids.tenantA}/academic-terms`, {

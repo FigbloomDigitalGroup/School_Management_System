@@ -37,6 +37,33 @@ export interface PublicAcademicYear {
   updated_at: string;
 }
 
+/**
+ * Refuses (409) a year that shares a day with another academic year of the school. Both ends are inclusive days: 1 Jan to 31 Dec
+ * and then 1 Jan to 31 Dec of the next year is fine, 1 Jan to 31 Dec and then 31 Dec to 30 Nov of the next is not. A year with
+ * the same label stays the label's 409 (what the unique index has always answered), whatever its dates. Years already in the
+ * table are never examined: reads of a school that already holds overlapping years are unchanged, only a NEW year is checked.
+ * The advisory lock is per school and held to the end of the transaction. A row lock cannot do this job: an insert the other
+ * transaction has not made yet leaves nothing to lock.
+ */
+async function assertNoOverlappingAcademicYear(
+  tx: Tx,
+  input: { tenantId: string; label: string; starts_on: string; ends_on: string },
+): Promise<void> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`academic-years:${input.tenantId}`]);
+  const sameLabel = await tx.query(
+    `SELECT 1 FROM academic_years WHERE tenant_id = $1 AND lower(trim(label)) = lower(trim($2)) LIMIT 1`,
+    [input.tenantId, input.label],
+  );
+  if (sameLabel.rows.length > 0) throw conflict("An academic year with this label already exists");
+  const overlapping = await tx.query(
+    `SELECT 1 FROM academic_years WHERE tenant_id = $1 AND starts_on <= $3::date AND ends_on >= $2::date LIMIT 1`,
+    [input.tenantId, input.starts_on, input.ends_on],
+  );
+  if (overlapping.rows.length > 0) {
+    throw conflict("The dates overlap another academic year of this school. Two academic years cannot share a day.");
+  }
+}
+
 export async function createAcademicYear(
   tx: Tx,
   input: {
@@ -53,6 +80,9 @@ export async function createAcademicYear(
   if (input.ends_on < input.starts_on) {
     throw validationError("ends_on must be on or after starts_on");
   }
+  // docs/ACADEMIC-YEARS.md: a school's academic years do not overlap. The check and the insert run in this one
+  // transaction, behind a lock that every create of this school takes, so two simultaneous creates cannot both pass.
+  await assertNoOverlappingAcademicYear(tx, { tenantId: input.tenantId, label, starts_on: input.starts_on, ends_on: input.ends_on });
   const isCurrent = input.is_current === true;
   if (isCurrent) {
     await tx.query(
