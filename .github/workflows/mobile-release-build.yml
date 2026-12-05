@@ -31,6 +31,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       APP_DIR: apps/mobile
+      # FIG-1895: the build's versionCode is this workflow's run number plus the offset.
+      # Play and phones only accept a code higher than every earlier build, so raise the
+      # offset (never lower it) if a code was ever used by a build that did not come from
+      # this workflow. Both Gradle runs below use the same code.
+      VERSION_CODE_OFFSET: "0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -99,11 +104,17 @@ jobs:
       # Two Gradle runs, because the two outputs want different things. The AAB
       # is what goes to Play: all four architectures, and Play hands each phone
       # only its own, so it needs no trimming.
+      - name: Set the version code
+        run: |
+          code=$((GITHUB_RUN_NUMBER + VERSION_CODE_OFFSET))
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "versionCode for this build: $code"
+
       - name: Build release AAB (Play)
         working-directory: ${{ env.APP_DIR }}/android
         run: |
           chmod +x gradlew
-          ./gradlew bundleRelease --no-daemon
+          ./gradlew bundleRelease -PversionCode="$VERSION_CODE" --no-daemon
 
       # The APK is for sending to phones directly: one file that installs on
       # every phone, old or new (about 26 MB). It carries both phone
@@ -115,7 +126,7 @@ jobs:
       # this run is much shorter.
       - name: Build release APK (one file, all phones, small)
         working-directory: ${{ env.APP_DIR }}/android
-        run: ./gradlew assembleRelease -PsmallApk -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --no-daemon
+        run: ./gradlew assembleRelease -PsmallApk -PversionCode="$VERSION_CODE" -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --no-daemon
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
