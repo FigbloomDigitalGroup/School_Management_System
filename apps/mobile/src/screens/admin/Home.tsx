@@ -46,6 +46,7 @@ export function AdminHome({ session, onOpenRegister }: { session: StaffSession; 
   const { consoles, canSwitch, switchTo } = useConsoleSwitch();
   // Where the person came from: one other console is a button back to it (a teacher's "Back to teacher screens"); more are a choice.
   const others = consoles.filter((c) => c !== "admin");
+  const [only] = others;
   const access = phoneConsolesFor(session.role, session.adminAreas).admin;
   const full = access === "all";
   const areas = access === "all" || !access ? [] : access;
@@ -129,8 +130,8 @@ export function AdminHome({ session, onOpenRegister }: { session: StaffSession; 
           />
         </View>
 
-        {canSwitch && (others.length === 1
-          ? <Button variant="secondary" label={CONSOLE_INFO[others[0]].backLabel} onPress={() => switchTo(others[0])} style={{ marginTop: 16 }} />
+        {canSwitch && (others.length === 1 && only
+          ? <Button variant="secondary" label={CONSOLE_INFO[only].backLabel} onPress={() => switchTo(only)} style={{ marginTop: 16 }} />
           : <ConsoleSwitcher style={{ marginTop: 16 }} />)}
       </ScrollView>
     </View>

@@ -30,6 +30,18 @@ This covers how the phone app (`apps/mobile`: parent, student, driver and teache
 | Appearance control | `ui/AppearanceSetting.tsx` | The Account section. Radio group, check mark as well as colour. |
 | Scale constants | `theme.ts` | `fontSize`, `radius`, `space`, `HIT` (44dp minimum), `motion`. Same in both schemes. |
 
+## Adding a console
+
+A console is one of the things a person can open once signed in: the teacher's own, other staff's, the school's admin console, an organization's, the platform's. One person can hold several (a teacher with admin areas holds two), and a switcher moves between them. To add one:
+
+1. **Decide who holds it, in `packages/shared/src/consoles.ts`.** Add its id to `ConsoleId`, its label, one line and "Back to ..." words to `CONSOLE_INFO`, and the case that returns it from `consolesFor({ role, adminAreas })`. The first console in the list is where the phone opens. Extend `consoles.test.ts` (every role, and when the person can switch).
+2. **Add a session type if the person needs more than the staff session has**, as `lib/outsideSession.ts` does for organization and platform administrators, and read it in `App.tsx`'s `readProfile` (the one place that decides who gets what). An account that holds no console and no screens of its own is still signed out with the "not on the phone yet" notice; don't add a console to avoid that without asking.
+3. **List its areas in `src/<name>Screens.ts`, from the web console's own list** (`NAV` in `packages/shared/src/auth.ts`), with a blurb and icon for each page and, for a page the phone already has a screen for, the name of that screen (`phone`). `orgScreens.ts`, `platformScreens.ts` and `staffScreens.ts` are the models; their tests check the list against `NAV`, so a page added to the web shows up here and a missing blurb fails the test.
+4. **Write `src/<name>Navigation.tsx` on `ConsoleShell`** (`consoleShell.tsx`): its title and context, the list, where each page is on the web, the phone's own screens (`Stack.Screen`s from `consoleStack.ts`, named as each row's `phone`), and what the Account tab shows. A page with no phone screen opens `NotOnPhone`, which names the area and sends the person to the web: that is what makes a console shippable before its screens exist. The school's admin console is older and has its own tabs (`adminNavigation.tsx`).
+5. **Render it in `App.tsx`** under the `ConsoleSwitchProvider`, and give its tests the markers `App.test.tsx` uses for the others. Someone who holds more than one console gets the `ConsoleSwitcher` (a Sheet) on the console's home; the check mark and the word "Current" mark where they are.
+
+The fingerprint lock is required only for the school's admin console today. Requiring it for the others is an open decision (FIG-1888), not part of adding a console.
+
 ## Writing a component that is right in both schemes
 
 - **In a component:** `const { t, s } = useTheme();` and use `t.appSurface.ink`, `t.status.okBg`, `s.card` as before. Never import `t` or `s` from `theme.ts`; they are not exported, so a stray import will not compile.
