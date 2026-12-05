@@ -60,6 +60,8 @@ export const CARRIED = {
   terms: { carried: "yes", note: "academic years and terms" },
   classes: { carried: "yes", note: "all placed in the current year" },
   profiles: { carried: "partly", note: "staff and guardians are copied, without logins; learner logins and driver or guard accounts are not" },
+  subjects: { carried: "yes", note: "code, name, core flag, level and year range; the link to a KICD learning area is not" },
+  teaching_assignments: { carried: "yes", note: "a teacher for a subject in a class, when the teacher, class and subject are all copied" },
   students: { carried: "yes", note: "learner and class placement; address, identity numbers, photo and nationality are not" },
   guardians: { carried: "yes", note: "one guardian per parent, with links" },
 };

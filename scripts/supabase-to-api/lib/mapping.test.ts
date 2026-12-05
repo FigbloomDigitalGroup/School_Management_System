@@ -164,11 +164,135 @@ describe("classes", () => {
     expect(p.blocked[0].sourceId).toBe("k2");
   });
 
-  it("points the class teacher at the staff record, and leaves it unset with a warning if there is none", () => {
+  it("points the class teacher at the staff record, and blocks the teacher link (not the class) if there is no such staff", () => {
     expect(plan().classes[0].teacherStaffKey).toBe("staff:p-teacher");
     const p = plan({ classes: [{ id: "k1", tenant_id: T, name: "F", form_level: 1, level: "secondary", class_teacher_id: "someone-else" }] });
+    expect(p.classes).toHaveLength(1);
     expect(p.classes[0].teacherStaffKey).toBeNull();
-    expect(p.warnings.some((w: any) => /class teacher/.test(w.message))).toBe(true);
+    expect(p.blocked).toEqual([{ kind: "class_teacher", sourceId: "k1", reason: expect.stringMatching(/class teacher not set: the teacher's profile is not in the snapshot/) }]);
+  });
+
+  it("says why a class teacher was not set: a parent profile, or a staff record that is itself blocked", () => {
+    const p = plan({
+      profiles: [...snapshot().profiles, { id: "p-nameless", tenant_id: T, role: "teacher", full_name: "  " }],
+      classes: [
+        { id: "k1", tenant_id: T, name: "A", form_level: 1, level: "secondary", class_teacher_id: "p-parent" },
+        { id: "k2", tenant_id: T, name: "B", form_level: 1, level: "secondary", class_teacher_id: "p-nameless" },
+      ],
+    });
+    const reasons = Object.fromEntries(p.blocked.filter((b: any) => b.kind === "class_teacher").map((b: any) => [b.sourceId, b.reason]));
+    expect(reasons.k1).toMatch(/role "parent", which is not copied as staff/);
+    expect(reasons.k2).toMatch(/staff record is itself blocked/);
+  });
+});
+
+describe("subjects and teaching assignments", () => {
+  const subjects = [
+    { id: "sub1", tenant_id: T, code: "MAT", name: "Mathematics", is_core: true, level: "secondary", min_form_level: 1, max_form_level: 4, learning_area_id: null },
+    { id: "sub2", tenant_id: T, code: "COM", name: "Computer", is_core: false, level: null, min_form_level: null, max_form_level: 2, learning_area_id: "la1" },
+    { id: "sub3", tenant_id: T, code: "ENG", name: "English", is_core: true, level: null, min_form_level: null, max_form_level: null },
+  ];
+  const assignments = [{ id: "ta1", tenant_id: T, teacher_id: "p-teacher", class_id: "c1", subject_id: "sub1" }];
+  const blockedFor = (p: any, kind: string) => Object.fromEntries(p.blocked.filter((b: any) => b.kind === kind).map((b: any) => [b.sourceId, b.reason]));
+
+  it("plans each subject with its code, name, core flag, level and year range, and nothing the API would not take", () => {
+    const p = plan({ subjects });
+    expect(p.subjects.map((s: any) => s.key)).toEqual(["subject:sub1", "subject:sub2", "subject:sub3"]);
+    expect(p.subjects[0].body).toEqual({ code: "MAT", name: "Mathematics", is_core: true, education_level: "secondary", min_form_level: 1, max_form_level: 4 });
+    expect(p.subjects[1].body).toEqual({ code: "COM", name: "Computer", is_core: false, max_form_level: 2 });
+    expect(p.subjects[2].body).toEqual({ code: "ENG", name: "English", is_core: true });
+    expect(p.notCarried.subject_learning_area_links).toBe(1);
+  });
+
+  it("blocks a subject the API would refuse, by source id and reason", () => {
+    const p = plan({
+      subjects: [
+        { id: "a", tenant_id: T, code: " ", name: "No code" },
+        { id: "b", tenant_id: T, code: "X".repeat(33), name: "Long code" },
+        { id: "c", tenant_id: T, code: "OK1", name: "" },
+        { id: "d", tenant_id: T, code: "BIO", name: "Biology" },
+        { id: "e", tenant_id: T, code: "bio ", name: "Biology again" },
+        { id: "f", tenant_id: T, code: "ODD", name: "Odd level", level: "university" },
+        { id: "g", tenant_id: T, code: "RNG", name: "Range", min_form_level: 0, max_form_level: 4 },
+        { id: "h", tenant_id: T, code: "FLP", name: "Flipped", min_form_level: 4, max_form_level: 2 },
+        { id: "i", tenant_id: T, code: "BND", name: "Band", level: "secondary", min_form_level: 1, max_form_level: 6 },
+        { id: "j", tenant_id: T, code: "FIN", name: "Fine", min_form_level: 1, max_form_level: 12 },
+      ],
+    });
+    expect(p.subjects.map((s: any) => s.key)).toEqual(["subject:d", "subject:j"]);
+    const r = blockedFor(p, "subject");
+    expect(r.a).toMatch(/code must be 1-32/);
+    expect(r.b).toMatch(/code must be 1-32/);
+    expect(r.c).toMatch(/name must be 1-120/);
+    expect(r.e).toMatch(/same code, case aside/);
+    expect(r.f).toMatch(/education level "university"/);
+    expect(r.g).toMatch(/min_form_level 0 is outside 1-12/);
+    expect(r.h).toMatch(/min_form_level is above max_form_level/);
+    expect(r.i).toMatch(/max_form_level 6 is outside the secondary years \(1-4\)/);
+  });
+
+  it("plans a teaching assignment through the staff, class and subject it names", () => {
+    const p = plan({ subjects, teaching_assignments: assignments });
+    expect(p.teachingAssignments).toEqual([{ key: "assignment:ta1", staffKey: "staff:p-teacher", classKey: "class:c1", subjectKey: "subject:sub1" }]);
+  });
+
+  it("blocks an assignment whose teacher, class or subject was not copied, and gives every reason", () => {
+    const p = plan({
+      subjects: [subjects[0]!, { id: "sub9", tenant_id: T, code: "", name: "Blocked subject" }],
+      classes: [
+        { id: "c1", tenant_id: T, name: "Form 1 East", form_level: 1, level: "secondary" },
+        { id: "c2", tenant_id: T, name: "form 1 east", form_level: 1, level: "secondary" }, // blocked: duplicate name
+      ],
+      profiles: [...snapshot().profiles, { id: "p-nameless", tenant_id: T, role: "teacher", full_name: "" }],
+      teaching_assignments: [
+        { id: "t-parent", tenant_id: T, teacher_id: "p-parent", class_id: "c1", subject_id: "sub1" },
+        { id: "t-ghost", tenant_id: T, teacher_id: "nobody", class_id: "c1", subject_id: "sub1" },
+        { id: "t-nameless", tenant_id: T, teacher_id: "p-nameless", class_id: "c1", subject_id: "sub1" },
+        { id: "t-class", tenant_id: T, teacher_id: "p-teacher", class_id: "c2", subject_id: "sub1" },
+        { id: "t-nosuchclass", tenant_id: T, teacher_id: "p-teacher", class_id: "zz", subject_id: "sub1" },
+        { id: "t-subject", tenant_id: T, teacher_id: "p-teacher", class_id: "c1", subject_id: "sub9" },
+        { id: "t-all", tenant_id: T, teacher_id: "nobody", class_id: "zz", subject_id: "zz" },
+      ],
+    });
+    expect(p.teachingAssignments).toEqual([]);
+    const r = blockedFor(p, "teaching_assignment");
+    expect(r["t-parent"]).toMatch(/role "parent", which is not copied as staff/);
+    expect(r["t-ghost"]).toMatch(/profile is not in the snapshot/);
+    expect(r["t-nameless"]).toMatch(/staff record is itself blocked/);
+    expect(r["t-class"]).toMatch(/^class not copied/);
+    expect(r["t-nosuchclass"]).toMatch(/^class not copied/);
+    expect(r["t-subject"]).toMatch(/^subject not copied/);
+    expect(r["t-all"]).toMatch(/teacher not copied.*class not copied.*subject not copied/);
+  });
+
+  it("allows one teacher per subject per class, as the API does", () => {
+    const p = plan({
+      subjects,
+      teaching_assignments: [
+        { id: "ta1", tenant_id: T, teacher_id: "p-teacher", class_id: "c1", subject_id: "sub1" },
+        { id: "ta2", tenant_id: T, teacher_id: "p-admin", class_id: "c1", subject_id: "sub1" },
+      ],
+    });
+    expect(p.teachingAssignments.map((a: any) => a.key)).toEqual(["assignment:ta1"]);
+    expect(blockedFor(p, "teaching_assignment").ta2).toMatch(/already gives this subject in this class a teacher/);
+  });
+
+  it("never puts a name, e-mail or phone into a reason", () => {
+    const p = plan({
+      subjects: [{ id: "x", tenant_id: T, code: "", name: "Secret Subject Name" }],
+      teaching_assignments: [{ id: "t", tenant_id: T, teacher_id: "p-parent", class_id: "c1", subject_id: "x" }],
+      classes: [{ id: "c1", tenant_id: T, name: "Secret Class", form_level: 1, level: "secondary", class_teacher_id: "p-parent" }],
+    });
+    const text = JSON.stringify(p.blocked);
+    for (const secret of ["Mary Parent", "mary@example.com", "0733000000", "Secret Subject Name", "Secret Class", "Tom Teacher"]) expect(text).not.toContain(secret);
+  });
+
+  it("counts them in the plan summary, and plans none from an older snapshot that has no subjects", () => {
+    const s = summarisePlan({ schools: [plan({ subjects, teaching_assignments: assignments })] })[0]!;
+    expect(s.toCreate).toMatchObject({ subjects: 3, teaching_assignments: 1, class_teachers: 1 });
+    const old = buildPlan({ ...snapshot(), subjects: undefined, teaching_assignments: undefined } as any, { now: NOW }).schools[0]!;
+    expect(old.subjects).toEqual([]);
+    expect(old.teachingAssignments).toEqual([]);
   });
 });
 

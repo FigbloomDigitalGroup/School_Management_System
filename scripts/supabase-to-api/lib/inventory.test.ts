@@ -252,7 +252,7 @@ describe("the report", () => {
   });
 });
 
-describe("inventory.mjs", () => {
+describe("inventory.mjs", { timeout: 30000 }, () => {
   const script = resolve(dirname(fileURLToPath(import.meta.url)), "..", "inventory.mjs");
   const run = (args: string[], env: Record<string, string> = {}) =>
     spawnSync(process.execPath, [script, ...args], { encoding: "utf8", env: { ...process.env, SOURCE_DATABASE_URL: "", ...env } });

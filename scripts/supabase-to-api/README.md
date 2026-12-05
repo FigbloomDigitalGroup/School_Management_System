@@ -25,8 +25,10 @@ node scripts/supabase-to-api/load.mjs ... --apply [--adopt <slug>=<tenant id>]..
 ledger belongs to one API and the script refuses to reuse it for another.
 
 Order inside a school: the school (platform endpoint), its profile fields, academic years and terms, staff,
-classes, learners, class placements, guardians and their links, and **last** the archiving (an archived learner
-can no longer be placed, linked or marked).
+classes, class teachers, subjects, teaching assignments, learners, class placements, guardians and their links,
+and **last** the archiving (an archived learner can no longer be placed, linked or marked, and an archived staff
+member can no longer be made a class teacher or given a subject). A staff member whose class or subject links are
+not all in yet is **not archived** that run; run again and it is archived once they are.
 
 ## Safe to stop and run again
 
@@ -45,14 +47,17 @@ can no longer be placed, linked or marked).
 | `tenants`, `organizations` | school, organization, school profile | name, slug, county, country, level, type, MoE number, accent, time zone. Plan, status, seats, AI settings, payment details, role labels: not carried. |
 | `terms` | academic year + terms | One year per Supabase `year`; terms need index 1 to 4. |
 | `classes` | classes | All placed in the **current** year, because Supabase classes are not tied to a year. |
+| `classes.class_teacher_id` | the class teacher | Set in its own step, after staff and classes exist, so a class that is already there still gets one. Blocked (the class is still copied) if that profile is not a staff record being copied. |
+| `subjects` | subjects | Code, name, core flag, level and year range. The link to a KICD learning area is not carried. Matched by code (case aside) if the API already holds it. |
+| `teaching_assignments` | teaching assignments | A teacher for one subject in one class. The teacher, class and subject must all have been copied: if not, it is **blocked** with the reason. A teacher who has left (archived) keeps their assignments, as in Supabase. |
 | `profiles` (not parents or students) | staff directory records | **No login.** Guard and receptionist become `staff` with that title. |
 | `students` | learners + class placement | Needs gender (male or female). |
 | `guardians` + parent `profiles` | guardians + links | One guardian per parent, linked to each of their learners. No login. |
 
 Counted in the plan report as "not carried" because the API has nowhere to put them: learner address and map
 location, birth certificate and UPI numbers, nationality, religion, previous school, photos, staff alternate
-phone and leaving date, school settings. Not built yet: subjects and teaching assignments, finance, attendance,
-marks (see below).
+phone and leaving date, school settings, and a subject's KICD learning-area link. Not built yet: finance,
+attendance, marks (see below).
 
 ## Rules the script will not bend
 
@@ -62,6 +67,10 @@ marks (see below).
 - A value the API would refuse (admission number or name starting with `= + - @`, a future date of birth, a
   phone or email in a shape it rejects, a duplicate admission number or class name) is either blocked or left
   out with a warning. The plan report lists each by source id and reason, never by name.
+- A subject the API would refuse (a code over 32 or a name over 120 characters, a code another subject already
+  uses once case is ignored, a year range outside 1-12 or the level's years, or a minimum above the maximum) is
+  blocked, never trimmed or changed. An assignment or class teacher whose teacher, class or subject was not
+  copied is blocked with that reason. Reports give the source id and the reason, never a name.
 - The first school administrator comes from the school's active `school_admin` profile's email (or the
   override). The API returns that person's invitation token **once**; it is appended to
   `<state>/invitations.jsonl` (secret, never printed). There is no email provider yet, so someone has to deliver
@@ -113,7 +122,8 @@ SOURCE_DATABASE_URL=postgresql://... node scripts/supabase-to-api/inventory.mjs 
 - **Marks and exams**: scores can be copied (draft, then publish), but the API sets the mark and publish times
   and has no exam date.
 - **Attendance** can be copied with its dates (the term, class and placement must exist first).
-- Subjects and teaching assignments (the API needs subjects first), early sign-outs, health, transport, chat.
+- A teacher's list of the subjects they can teach (`teacher_subjects`, the API's W2.8 is not built), early
+  sign-outs, health, transport, chat.
 
 ## Tests
 
