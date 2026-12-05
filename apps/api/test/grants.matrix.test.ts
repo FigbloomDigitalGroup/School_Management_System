@@ -248,6 +248,7 @@ const FINANCE_NEVER_UPDATABLE: Array<[string, string[]]> = [
  * `logo_object_key`) are absent from every list: no application path updates them, and the
  * privilege is now gone as well as the code. Widening any of these lists is a security change.
  * Migration 142 adds the four `payment_*` columns of `school_profiles` (how the school asks to be paid).
+ * Migration 148 adds `learners.departure_reason` (why a learner left the roll: set by class promotion, cleared by restore).
  */
 const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
   learners: [
@@ -256,6 +257,7 @@ const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
     "archived_at",
     "boarding",
     "date_of_birth",
+    "departure_reason",
     "full_name",
     "gender",
     "updated_at",
