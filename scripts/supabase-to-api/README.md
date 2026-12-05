@@ -26,9 +26,18 @@ ledger belongs to one API and the script refuses to reuse it for another.
 
 Order inside a school: the school (platform endpoint), its profile fields, academic years and terms, staff,
 classes, class teachers, subjects, teaching assignments, learners, class placements, guardians and their links,
-and **last** the archiving (an archived learner can no longer be placed, linked or marked, and an archived staff
-member can no longer be made a class teacher or given a subject). A staff member whose class or subject links are
-not all in yet is **not archived** that run; run again and it is archived once they are.
+**attendance** (the school's attendance settings, the morning registers, the afternoon registers, early
+sign-outs), and **last** the archiving (an archived learner can no longer be placed, linked or marked, and an
+archived staff member can no longer be made a class teacher or given a subject). A staff member whose class or
+subject links are not all in yet is **not archived** that run, and neither is a learner whose attendance is not
+all in; run again and they are archived once it is.
+
+`extract.mjs` reads the attendance registers a page at a time (`--page-size`, default 5000) and writes them as JSON
+lines (`attendance.jsonl`, `attendance_afternoon.jsonl`), sorted by school, class and day. The loader walks those
+files one class-day at a time, so memory does not grow with the number of marks. A snapshot taken before this
+step has no such files; `load.mjs` says so and plans no attendance. A Supabase that has not had the afternoon
+register and early sign-out migrations (the demo database, and production until they are released) has no such
+tables: the snapshot holds them as empty and `manifest.json` lists them under `tablesAbsentInSource`.
 
 ## Safe to stop and run again
 
@@ -36,6 +45,19 @@ not all in yet is **not archived** that run; run again and it is archived once t
   (`mig:<kind>:<source id>`). A second run changes nothing.
 - A lost ledger is survivable for records the API can match by a natural key (years by label, terms by year and
   index, classes by name, learners by admission number): they are adopted, not duplicated.
+- Attendance is kept in the ledger **per class and day and session** (`attendance:<session>:<class>:<day>`, with a
+  digest of the rows in it), not per mark: the ledger grows with class-days (thousands), not marks (hundreds of
+  thousands). A class-day is marked done only when every row in it is in the API. One that is not is sent again in
+  full on the next run, which is safe: the register endpoint is an upsert (one row per learner, day and session), each
+  request carries `Idempotency-Key: mig:attendance:<session>:<source row id>:<hash of its content>`, and the API
+  answers "unchanged" (or replays the first answer) for a row it already holds. A row that changed in Supabase
+  since the last run has a new key and is applied if its marked-at time is newer. Without the attendance lines of
+  the ledger the registers are sent again and the API keeps one row each (proved on the demo school against a throwaway API: same 212 rows, same content hash).
+- The API client waits and tries again on 429 and 503, as long as the `Retry-After` header says (at most 60 s each
+  time, six tries), with the same `Idempotency-Key`. The API's token-bucket limits (`RATE-LIMIT-POLICY.md`) cover
+  sign-in, password change, sign-up and school lookup; none of them applies to the register endpoint, but the tool
+  still backs off if a proxy or a later limit answers 429. Registers are sent four at a time within one class-day
+  (`concurrency` in `applySchool`).
 - Staff and guardians have no natural key. If the API already holds some and the ledger has no record of making
   them, the run **stops** rather than copy them. Restore the ledger, or clear the school, and run again.
 - A school that already exists in the API stops the run with the exact `--adopt` command to copy into it.
@@ -53,11 +75,15 @@ not all in yet is **not archived** that run; run again and it is archived once t
 | `profiles` (not parents or students) | staff directory records | **No login.** Guard and receptionist become `staff` with that title. |
 | `students` | learners + class placement | Needs gender (male or female). |
 | `guardians` + parent `profiles` | guardians + links | One guardian per parent, linked to each of their learners. No login. |
+| `attendance` | morning registers | One per learner and day, with its mark, note and the time it was marked. See "Attendance" below for what is blocked and what the copy shows. |
+| `attendance_afternoon` | afternoon registers | The same, and only when the school's own settings take an afternoon register. |
+| `attendance_settings` | attendance settings | `afternoon_enabled` and `percentage_mode`, if the school has a row. |
+| `early_sign_outs` + `early_sign_out_collectors` | early sign-outs | Only one dated **today** (the day of the copy, in the school's time zone): the API dates a sign-out itself. Earlier ones are blocked. |
 
 Counted in the plan report as "not carried" because the API has nowhere to put them: learner address and map
 location, birth certificate and UPI numbers, nationality, religion, previous school, photos, staff alternate
 phone and leaving date, school settings, and a subject's KICD learning-area link. Not built yet: finance,
-attendance, marks (see below).
+marks (see below).
 
 ## Rules the script will not bend
 
@@ -76,7 +102,59 @@ attendance, marks (see below).
   `<state>/invitations.jsonl` (secret, never printed). There is no email provider yet, so someone has to deliver
   it. Delete the file afterwards.
 
-## Passwords and logins
+## Attendance
+
+### Supabase field -> API field
+
+Morning register: `attendance` -> `POST /v1/tenants/{tenantId}/attendance-registers` with `session: "morning"`.
+Afternoon register: `attendance_afternoon` -> the same endpoint with `session: "afternoon"`.
+
+| Supabase | API | Notes |
+|---|---|---|
+| `student_id` | `learner_id` | The API id of the copied learner. A learner not copied (for example no gender) blocks the row. |
+| `class_id` | `class_id` | The API id of the copied class. |
+| `term_id` | `term_id` | The API id of the copied term. |
+| `taken_on` | `taken_on` | Kept as the same day. |
+| `mark` (`present`, `absent`, `late`, `excused`) | `mark` | Same four values. |
+| `note` | `note` | Trimmed; empty means none; over 500 characters is left out with a warning. |
+| `marked_at` | `marked_at` | Kept: the API accepts it and uses it for its newest-wins rule. Missing or not a timestamp: the API stamps the time of the copy, with a warning. |
+| `taken_by` | **not kept** | See below. |
+| `created_at`, `id` | **not kept** | The API makes its own. `id` is used only in the idempotency key and in the blocked list. |
+| `attendance_settings.afternoon_enabled`, `.percentage_mode` | `PUT /attendance-settings` | Same two fields. |
+| `early_sign_outs.student_id` | `learner_id` | |
+| `early_sign_outs.reason`, `collected_by_name`, `collected_by_relationship` | same names | |
+| `early_sign_outs.signed_out_local` | `signed_out_time` | The wall-clock time at the school. |
+| `early_sign_out_collectors.id_number`, `phone`, `authorised_by`, `note` | same names | Supabase's checks and the API's are the same. |
+
+### What the API cannot keep
+
+- **Who marked it.** The API sets `taken_by` to the person who sends the request, which is the platform
+  administrator running the copy. Every copied register shows that person, not the teacher who took it.
+- **When it was entered.** `created_at` is the time of the copy. (`marked_at` is kept, so the register's own time
+  and the newest-wins rule are right.)
+- **The audit trail.** The API writes one `attendance.register.upserted` event per register copied, by the copying
+  administrator, at the time of the copy.
+- **A register from a class the learner has since left.** Supabase keeps only a learner's current class. The API
+  takes a register only for a class the learner belongs to, so a register in any other class is blocked.
+- **A register from an earlier year.** The tool puts every class in the current year, and the API needs the term to
+  be in the class's year, so a register whose term is in another year is blocked.
+- **A register dated outside its term.** The API refuses it. (The demo school has 344 of 556 morning
+  registers dated outside the term they name: older Supabase had no such check.)
+- **A register dated after today** in the school's time zone: refused by the API.
+- **An afternoon register when the school's setting is off.** The API refuses a new afternoon row then. The tool
+  does not switch the setting on for the school: those rows are blocked, with the reason.
+- **An early sign-out from an earlier day.** The API dates a sign-out to the day it is recorded and takes only a time
+  of day. The tool never copies one with today's date by mistake: it copies a sign-out dated today only (the
+  plan notes the day, and `--apply` checks it again before each send), and blocks the rest.
+- **Who recorded a sign-out and when** (`recorded_by`, `recorded_at`), **whether the parent was told**
+  (`parent_pushed_at`), **the class and name written on it at the time** (the API writes the learner's current
+  ones): the copy shows the copying administrator and the time of the copy.
+- **A voided sign-out.** It is blocked: the API records a sign-out as live, and a voided one says nothing about the
+  learner leaving.
+
+A blocked row is never sent and never changed. `attendance-blocked.jsonl` in the state folder lists each by source
+id and reason (no names), and the plan report gives the counts per reason.
+
 
 Supabase passwords cannot move: they are bcrypt, and the API verifies only Argon2id and scrypt. Nobody keeps a
 password, and the API has no email or SMS delivery. Staff and guardian logins are therefore a separate step
@@ -121,11 +199,20 @@ SOURCE_DATABASE_URL=postgresql://... node scripts/supabase-to-api/inventory.mjs 
   History can be rebuilt as opening balances, not as a dated ledger. Needs a decision with Ancel and the schools.
 - **Marks and exams**: scores can be copied (draft, then publish), but the API sets the mark and publish times
   and has no exam date.
-- **Attendance** can be copied with its dates (the term, class and placement must exist first).
-- A teacher's list of the subjects they can teach (`teacher_subjects`, the API's W2.8 is not built), early
-  sign-outs, health, transport, chat.
+- **Attendance** is copied (see "Attendance" above), except cover for absent teachers (`coverage_assignments`),
+  remote days (`remote_days`) and the medical and sick-bay marks (the sick bay files its own attendance mark;
+  those marks are in the registers like any other, but the visit itself is not copied).
+- A teacher's list of the subjects they can teach (`teacher_subjects`, the API's W2.8 is not built), health,
+  transport, chat.
 
 ## Tests
 
 `npx vitest run scripts/supabase-to-api`. The mapping, API client, sign-in and loader are covered, and each rule
-above was mutation-checked.
+above was mutation-checked. The attendance tests (`lib/attendance.test.ts`) cover the field mapping, every block
+reason, the class-day batching and the refusal of an unsorted file, the ledger per class-day, a changed row being
+sent again, replays and "newer on the API" being counted, a 429 with `Retry-After` being waited out and the same
+register sent again with the same key, a refused row leaving its class-day open and its learner active, the
+settings going in before the afternoon registers, and an early sign-out from today being sent and from another day
+not. Mutation-checked: no placement check, `marked_at` dropped from the request, a class-day marked done after a
+failed row, an earlier-day sign-out not blocked, the afternoon register not gated on the setting (each made a test
+fail, then was put back).

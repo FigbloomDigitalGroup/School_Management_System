@@ -64,6 +64,11 @@ export const CARRIED = {
   teaching_assignments: { carried: "yes", note: "a teacher for a subject in a class, when the teacher, class and subject are all copied" },
   students: { carried: "yes", note: "learner and class placement; address, identity numbers, photo and nationality are not" },
   guardians: { carried: "yes", note: "one guardian per parent, with links" },
+  attendance: { carried: "partly", note: "the morning register with its day and the time it was marked; who marked it is not kept; a register from a class the learner has left, or an earlier year, is blocked" },
+  attendance_afternoon: { carried: "partly", note: "as the morning register, and only when the school's own settings take an afternoon register" },
+  attendance_settings: { carried: "yes", note: "afternoon register on or off, and how percentages are counted" },
+  early_sign_outs: { carried: "partly", note: "only a sign-out from the day of the copy: the API dates a sign-out itself" },
+  early_sign_out_collectors: { carried: "partly", note: "goes with its sign-out" },
 };
 
 export const carriedFor = (table) => CARRIED[table] ?? { carried: "no", note: "" };

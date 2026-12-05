@@ -182,7 +182,8 @@ describe("runInventory", () => {
     expect(carriedFor("terms").carried).toBe("yes");
     expect(carriedFor("profiles").carried).toBe("partly");
     expect(carriedFor("fee_items").carried).toBe("no");
-    expect(carriedFor("attendance").carried).toBe("no");
+    expect(carriedFor("attendance").carried).toBe("partly");
+    expect(carriedFor("marks").carried).toBe("no");
     const db = fakeDb();
     const inv = await runInventory(db.client, {});
     const alpha = inv.schools.find((s: any) => s.slug === "alpha");
