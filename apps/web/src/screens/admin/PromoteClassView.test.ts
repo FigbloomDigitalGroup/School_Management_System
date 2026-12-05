@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -217,5 +218,27 @@ describe("the Promote window body when the roster read was cut short", () => {
 
   it("is the usual window when the read was not cut short", () => {
     expect(html({ truncated: false })).toContain("<select");
+  });
+});
+
+describe("what the API window reads", () => {
+  const source = readFileSync(new URL("./PromoteClassOnApi.tsx", import.meta.url), "utf8");
+
+  it("builds the class from the ONE roster read, and uses none of the lists it used to read", () => {
+    expect(source).toContain("apiFetchPromotionRosterRead");
+    for (const old of ["apiFetchPromotionTargets", "apiFetchPromotionRoster(", "fetchPromotionRoster", "listClasses", "listAcademicYears"]) {
+      expect(source, old).not.toContain(old);
+    }
+  });
+
+  it("asks whether the person may take learners off the roll, and plans with the answer", () => {
+    expect(source).toContain("apiMayTakeLearnersOffRoll");
+    expect(source).toMatch(/planPromotion\(cls\.id, rows \?\? \[\], \{ mayTakeOffRoll \}\)/);
+    expect(source).toMatch(/defaultPromotionTarget\(roster\.sourceClass, roster\.years, mayOffRoll\)/);
+  });
+
+  it("offers no Apply button for a read that was cut short", () => {
+    expect(source).toMatch(/\{!truncated && \(\s*<Button variant="accent"/);
+    expect(source).toContain("promotionMayApply({ truncated, named })");
   });
 });
