@@ -1,6 +1,6 @@
 # Class promotion (W2.15, `Setup.promoteClass`)
 
-Status: API built on `feature/api-class-promotion-w215`, tested on a disposable database, no migration. The web half (the Promote screen on the API build, `Setup.promoteClass` switched on) is a separate slice and is not started. Roadmap row: `docs/handoffs/HIDDEN-CONTROLS-ROADMAP.md`, section 6, W2.15.
+Status: API merged (#533), tested on a disposable database, no migration. The web half (the Promote screen on the API build, `Setup.promoteClass` switched on) is built on `feature/web-class-promotion-w215`: see `docs/web-on-api/setup-classes-subjects.md`, "Promoting a class". It could not make a class in a later academic year at that time (the web only makes classes in the current year), so a school's next-year classes have to exist by another route first. Roadmap row: `docs/handoffs/HIDDEN-CONTROLS-ROADMAP.md`, section 6, W2.15.
 
 ## What Supabase does today
 
@@ -75,7 +75,7 @@ Response `200`: `{ "promotion": { "promotion_id", "class_id", "moved", "left", "
 
 ## What the web half needs
 
-- A function such as `apiPromoteClass(tenantId, classId, { moves, leavers }, idempotencyKey)` in `packages/shared/src/api/` (the setup API file), with `moveLearnersToClass`, `markLearnersLeft` and `fetchPromotionRoster` taking their API path, and `setupCapabilities().promoteClass` true on the API (its comment says "no bulk move" today). The generated type is already in `schema.d.ts`.
+- A function such as `apiPromoteClass(tenantId, classId, { moves, leavers }, idempotencyKey)` in `packages/shared/src/api/` (the setup API file), with `moveLearnersToClass`, `markLearnersLeft` and `fetchPromotionRoster` taking their API path, and `setupCapabilities().promoteClass` true on the API (done in the web half). The generated type is already in `schema.d.ts`.
 - The screen sends ONE call for the class: movers grouped by target class, Graduating and Leaving rows as `leavers`. Make a new `Idempotency-Key` per click of Apply and keep it for a retry.
 - The roster: `GET /class-memberships?classId=&active=true` (paged) and the learners' names from the learner read; only learners the API lists are sent.
 - The targets: only active classes whose academic year starts after this class's year (`GET /academic-years`, `GET /classes?academicYearId=`). If the school has no later year or no classes in it yet, say so and point to Setup, Classes: the call cannot run without them. Default target: the next form level in the next year, the same stream first.

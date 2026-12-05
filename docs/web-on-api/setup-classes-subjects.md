@@ -44,9 +44,20 @@ All of them need `resource.academics.write`. The error sentences come from the A
 | Flag | Why |
 |---|---|
 | `kicdCatalogue` ("Add from KICD") | a subject on the API has no link to a KICD learning area (needs the subject-to-learning-area link and owner decision D6). It was part of `subjectDetails` and is now its own flag, false here. `createSubject` refuses a call that carries a learning area (NotOnApiError) instead of dropping the link. |
-| `promoteClass` | no bulk move or promote endpoint (end memberships, place learners in the next year's class) |
 | `schoolCrest` | needs file storage |
 | `aiSettings` | the API has no explicit Bloom on/off setting |
+
+## Promoting a class (`promoteClass`, on since W2.15, web half)
+
+The Promote link in the Classes list opens `PromoteClassOnApi` (`apps/web/src/screens/admin/`), which makes ONE call, `POST .../classes/{classId}/promotion` (`apps/api/docs/CLASS-PROMOTION.md`), through `apiPromoteClass` (`packages/shared/src/api/setupApi.ts`). The Supabase window is unchanged.
+
+- **Rows.** "Stay in {class} (not moved)" (the learner is not named in the call), a class of a later academic year (grouped by year in the list), "Graduating" and "Leaving" (both are `leavers`: archived). There is no "Repeat" row; a learner who repeats goes to a class of the next year at the same level, or stays. The window says so in one line.
+- **Safe defaults** (`defaultPromotionTarget`, `packages/shared/src/promotion.ts`): the next year-group's class in the earliest later year that has one, the same stream first; Graduating only at the top of the school; **Stay** when there is a next year-group but its class has not been made. A class is never defaulted off the roll because next year's classes are missing.
+- **Targets.** `apiFetchPromotionTargets` reads the school's active classes of every year and keeps those in years that start after the class's own year (the API's rule). With none, the window says so and points to the Classes page; leavers-only is still a legal call.
+- **Not on the API build:** the "promote if exam mean" control (no API read) and the notices to guardians (the call sends none). The words under the title say, once, that nobody is sent a notice from here and that the current academic year is changed separately.
+- **Apply** sends movers grouped by target class and the leavers, with an `Idempotency-Key` made per click and kept for a retry after no answer (same key, same body); over 500 learners is said before any request. The API's own sentences reach the person (409: close and reopen the class; 403 with leavers: the People right is needed too).
+- **Known gap.** The web cannot yet make a class in a later academic year (`apiCreateClass` always uses the current year, and the only way to make a year is "Start a term", which makes it current). Until a school's next-year classes exist (made by another route), the window offers only Stay and the leaving rows.
+- `fetchLatestExamMeans`, `markLearnersLeft`, `moveLearnersToClass`, `fetchGuardianProfileIds` and `sendInAppNotices` still throw `NotOnApiError` on the API build; the screen does not use them there.
 
 ## The fee structure step (`feeSetup`, on since W2.20, web half)
 
