@@ -12,7 +12,9 @@
  *  - A failed ask is reported to `onError` and tried again later, after twice the wait, then four times, up to a minute.
  *    A screen already showing data should keep showing it; polling is best effort.
  *  - Phones and Node have no page or input events: there the pauses are off and it asks at its interval until stopped.
- *    (A phone app can pass its own `env`, wired to AppState, to pause in the background.)
+ *    A phone app says once, at start-up, how its polls pause: `setDefaultPollEnvironment(env)` with an `env` wired to AppState
+ *    (apps/mobile/src/lib/pollEnv.ts), and every poll that does not pass its own `env` uses it. The web never calls it, so
+ *    its polls keep using the page's own visibility and input events.
  *
  * What to use:
  *  - `startPolling(tick, opts)` is the loop. `tick` makes one ask and does what it likes with the answer.
@@ -74,7 +76,7 @@ export interface PollOptions {
   immediate?: boolean;
   /** An ask threw (or its promise rejected). Polling goes on. */
   onError?: (err: unknown) => void;
-  /** The page. Default `webPollEnvironment()`. */
+  /** The page. Default: the environment the app set with `setDefaultPollEnvironment`, else `webPollEnvironment()`. */
   env?: PollEnvironment;
 }
 
@@ -142,6 +144,21 @@ export function resetWebPollEnvironment(): void {
   webEnv = null;
 }
 
+let appEnv: PollEnvironment | null = null;
+
+/**
+ * What every poll uses when it does not pass its own `env`: an app that is not a web page (the phone, wired to AppState) sets
+ * it once at start-up. `null` goes back to the browser. Polls already running keep the environment they started with.
+ */
+export function setDefaultPollEnvironment(env: PollEnvironment | null): void {
+  appEnv = env;
+}
+
+/** The environment a poll gets when it passes none: the one the app set, else the browser's. */
+export function defaultPollEnvironment(): PollEnvironment {
+  return appEnv ?? webPollEnvironment();
+}
+
 // ---------------------------------------------------------------- the loop
 
 /**
@@ -149,7 +166,7 @@ export function resetWebPollEnvironment(): void {
  * it to the request so a stopped screen does not leave one in flight. Answers the function that stops polling.
  */
 export function startPolling(tick: (signal: AbortSignal) => Promise<unknown> | unknown, opts: PollOptions): () => void {
-  const env = opts.env ?? webPollEnvironment();
+  const env = opts.env ?? defaultPollEnvironment();
   const idleAfter = opts.idleAfterMs ?? IDLE_AFTER_MS;
   const controller = new AbortController();
 
