@@ -42,6 +42,7 @@ import {
   updateTeachingAssignment,
   updateTimetableSlot,
 } from "../../modules/academics/structure.js";
+import { PROMOTION_MAX_DESTINATIONS, PROMOTION_MAX_LEARNERS, normalisePromotionRequest, promoteClass, promotionView } from "../../modules/academics/promotion.js";
 import { AppError, notFound, validationError } from "../errors.js";
 import { assertUuid, calendarReadScope, classReadScope, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
@@ -113,6 +114,15 @@ const ClassPatch = z
   })
   .refine(atLeastOneField, { message: "at least one field" });
 const MembershipBody = z.strictObject({ learner_id: z.guid(), class_id: z.guid() });
+// Class promotion (W2.15, docs/CLASS-PROMOTION.md). The total number of learners (at most PROMOTION_MAX_LEARNERS) and
+// "at least one" are checked in promoteClass: a sum over two lists has no JSON Schema form.
+const PromotionBody = z.strictObject({
+  moves: z
+    .array(z.strictObject({ to_class_id: z.guid(), learner_ids: z.array(z.guid()).min(1).max(PROMOTION_MAX_LEARNERS) }))
+    .max(PROMOTION_MAX_DESTINATIONS)
+    .optional(),
+  leavers: z.array(z.guid()).max(PROMOTION_MAX_LEARNERS).optional(),
+});
 const AssignmentBody = z.strictObject({
   staff_member_id: z.guid(),
   class_id: z.guid(),
@@ -148,6 +158,7 @@ export const STRUCTURE_REQUEST_SCHEMAS = {
   "POST /v1/tenants/{tenantId}/classes": ClassBody,
   "PATCH /v1/tenants/{tenantId}/classes/{classId}": ClassPatch,
   "POST /v1/tenants/{tenantId}/class-memberships": MembershipBody,
+  "POST /v1/tenants/{tenantId}/classes/{classId}/promotion": PromotionBody,
   "POST /v1/tenants/{tenantId}/teaching-assignments": AssignmentBody,
   "PATCH /v1/tenants/{tenantId}/teaching-assignments/{assignmentId}": AssignmentPatch,
   "POST /v1/tenants/{tenantId}/timetable-slots": SlotBody,
@@ -476,6 +487,36 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
             scopeClassIds: null,
           });
           return school_class ? { school_class } : null;
+        },
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
+  });
+
+  app.post("/v1/tenants/:tenantId/classes/:classId/promotion", async (request, reply) => {
+    const params = request.params as { tenantId: string; classId: string };
+    assertUuid(params.classId, "classId");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const parsed = parseOrThrow(PromotionBody, request.body, "moves and leavers must be lists of learner and class ids");
+      const promotion = normalisePromotionRequest({ moves: parsed.moves ?? [], leavers: parsed.leavers ?? [] });
+      // Taking a learner off the roll is the archive of a learner, which needs the learner right as well.
+      if (promotion.leavers.length > 0) await requirePermission(tx, auth.authz, "resource.learner.write", { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: "POST /v1/tenants/:tenantId/classes/:classId/promotion",
+        fingerprintInput: { params, body: promotion },
+        status: 200,
+        execute: async () => {
+          const view = await promoteClass(tx, { tenantId: params.tenantId, classId: params.classId, actorUserId: auth.user.id, request: promotion, ip });
+          return { value: { promotion: view }, resourceType: "class_promotion", resourceId: view.promotion_id };
+        },
+        // The outcome of an all-or-nothing call is fixed by its request, so a replay is answered from the request.
+        replay: async (_t, id) => {
+          const school_class = await findClassInScope(tx, { tenantId: params.tenantId, classId: params.classId, scopeClassIds: null });
+          return school_class ? { promotion: promotionView(id, params.classId, promotion) } : null;
         },
       });
     });

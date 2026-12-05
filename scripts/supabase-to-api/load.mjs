@@ -8,9 +8,10 @@
 // Without --apply it only plans: no request is sent, and it writes <state>/plan-report.json listing what would be
 // created and every record that would be refused, with the reason. With --apply, set API_BASE_URL, API_EMAIL and
 // API_PASSWORD (a platform super administrator), and API_TOTP_SECRET if the API enforces two-step sign-in.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApi } from "./lib/api.mjs";
+import { readJsonl, summariseAttendance } from "./lib/attendance.mjs";
 import { openLedger } from "./lib/ledger.mjs";
 import { buildPlan, summarisePlan } from "./lib/mapping.mjs";
 import { applySchool, describe } from "./lib/run.mjs";
@@ -49,7 +50,8 @@ async function main() {
     snapshot[name] = readJson(join(args.snapshot, `${name}.json`));
   }
   // Subjects and teaching assignments were added after the first snapshots: an older snapshot has no subjects.json.
-  for (const name of ["subjects", "teaching_assignments"]) {
+  // The attendance settings, early sign-outs and their collector details came later still.
+  for (const name of ["subjects", "teaching_assignments", "attendance_settings", "early_sign_outs", "early_sign_out_collectors"]) {
     const file = join(args.snapshot, `${name}.json`);
     if (existsSync(file)) snapshot[name] = readJson(file);
     else console.log(`snapshot has no ${name}.json (taken by an older extract.mjs): ${name} will not be planned. Run extract.mjs again.`);
@@ -57,7 +59,33 @@ async function main() {
   const overrides = args.overrides ? readJson(args.overrides) : {};
   const plan = buildPlan(snapshot, { overrides, only: args.schools });
 
+  // The registers are streamed from their own files (never held whole); an older snapshot has none.
+  const registerFile = (session) => join(args.snapshot, session === "morning" ? "attendance.jsonl" : "attendance_afternoon.jsonl");
+  const readAttendance = (session) => readJsonl(registerFile(session));
+  if (!existsSync(registerFile("morning"))) {
+    console.log("snapshot has no attendance.jsonl (taken by an older extract.mjs): attendance registers will not be planned. Run extract.mjs again.");
+  }
+  const blockedFile = join(stateDir, "attendance-blocked.jsonl");
+  writeFileSync(blockedFile, "", { mode: 0o600 });
+  let pendingBlocked = [];
+  const flushBlocked = () => {
+    if (pendingBlocked.length) appendFileSync(blockedFile, `${pendingBlocked.join("\n")}\n`);
+    pendingBlocked = [];
+  };
+
   const summary = summarisePlan(plan);
+  for (const s of summary) {
+    const schoolPlan = plan.schools.find((p) => p.school.slug === s.slug);
+    s.attendanceRegisters = await summariseAttendance(schoolPlan.attendance, {
+      readRows: readAttendance,
+      tenantId: schoolPlan.school.sourceId,
+      onBlockedRow: (b) => {
+        pendingBlocked.push(JSON.stringify({ school: s.slug, ...b }));
+        if (pendingBlocked.length >= 1000) flushBlocked();
+      },
+    });
+    flushBlocked();
+  }
   for (const s of summary) {
     console.log(`\n${s.slug}`);
     console.log("  would create:", JSON.stringify(s.toCreate));
@@ -67,6 +95,11 @@ async function main() {
     }
     if (Object.keys(s.warnings).length) console.log("  warnings (copied, with something left out):", JSON.stringify(s.warnings));
     console.log("  not carried, nowhere to go in the API:", JSON.stringify(s.notCarried));
+    for (const [session, a] of Object.entries(s.attendanceRegisters)) {
+      console.log(`  attendance ${session}: ${a.rows} rows, ${a.toCopy} to copy over ${a.classes} classes and ${a.days} days, ${a.blocked} blocked; marks ${JSON.stringify(a.byMark)}`);
+      for (const [reason, n] of Object.entries(a.blockedReasons)) console.log(`    ${n} x ${reason}`);
+      for (const [reason, n] of Object.entries(a.warnings)) console.log(`    warning, ${n} x ${reason}`);
+    }
   }
   writeFileSync(
     join(stateDir, "plan-report.json"),
@@ -77,6 +110,7 @@ async function main() {
     ),
   );
   console.log(`\nplan report: ${join(stateDir, "plan-report.json")}`);
+  console.log(`blocked attendance rows (source ids and reasons, no names): ${blockedFile}`);
 
   if (!args.apply) {
     console.log("Dry run only: nothing was sent. Add --apply to carry it out.");
@@ -108,7 +142,7 @@ async function main() {
   for (const schoolPlan of plan.schools) {
     console.log(`\napplying ${schoolPlan.school.slug} to ${target}`);
     try {
-      results.push(await applySchool({ api, ledger, adopt: args.adopt, secretsFile, log: console.log }, schoolPlan));
+      results.push(await applySchool({ api, ledger, adopt: args.adopt, secretsFile, log: console.log, readAttendance }, schoolPlan));
     } catch (e) {
       results.push({ school: schoolPlan.school.slug, stopped: describe(e).message, stats: {}, failures: [] });
       console.error(`  stopped: ${describe(e).message}`);

@@ -3,10 +3,12 @@ import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import { hasPermission, requirePermission } from "../../modules/rbac/authorize.js";
 import {
+  listLatestVehicleLocations,
   listRouteRiders,
   listRouteStops,
   listVehicleAssignments,
   parseFleetListQuery,
+  parseLatestLocationsQuery,
 } from "../../modules/transport/fleetReads.js";
 import {
   addRouteStop,
@@ -163,6 +165,16 @@ export async function registerTransportRoutes(app: FastifyInstance, pool: AppPoo
       await requirePermission(tx, auth.authz, "resource.transport.read", { ip, deferAudit: true });
       const page = parseFleetListQuery(request.query);
       return listVehicleAssignments(tx, { tenantId: params.tenantId, page });
+    });
+  });
+
+  // The latest known position of every active vehicle, in one read (FIG-1875). Same holders as GET /vehicles/{vehicleId}/locations.
+  app.get(`${P}/vehicle-locations/latest`, async (request) => {
+    const params = request.params as { tenantId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.transport.read", { ip, deferAudit: true });
+      const { page, since } = parseLatestLocationsQuery(request.query);
+      return listLatestVehicleLocations(tx, { tenantId: params.tenantId, since, page });
     });
   });
 

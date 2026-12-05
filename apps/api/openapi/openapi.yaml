@@ -5375,6 +5375,76 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/classes/{classId}/promotion:
+    post:
+      tags:
+        - academics
+      summary: Promote a class
+      description: "At year end, in one transaction, moves learners of this class into classes of a LATER academic year
+        (`moves`) and takes the leavers off the roll (`leavers`). Every learner named must be an active member of this
+        class: their membership in it ends, a mover gets a membership in the target class, a leaver is archived (as
+        `POST /learners/{learnerId}/archive`, which also ends any other open membership). A learner not named stays in the
+        class. At most 500 learners and 50 target classes per call, each learner named once. Needs
+        `resource.academics.write`, and also `resource.learner.write` when `leavers` is not empty. 404 when the class is
+        not in this school. 400 when a target class is unknown, in another school, archived, or not in a later academic
+        year than this class, when the class is archived, or when no learner is named. 409 when any learner named is not an
+        active member of this class (an unknown id, another school's learner, one who already moved and one who left get
+        this one answer; nothing changes) or already has a class in the year they would move to. Counts only are
+        written to the audit log. The current academic year is not changed, and fees, timetable and teaching assignments
+        are not touched. A repeated call with the same `Idempotency-Key` and body returns the first answer."
+      operationId: promoteSchoolClass
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: classId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostClassPromotionRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - promotion
+                properties:
+                  promotion:
+                    $ref: "#/components/schemas/ClassPromotion"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/class-memberships:
     post:
       tags:
@@ -13471,7 +13541,11 @@ paths:
       tags:
         - communications
       summary: List gate visits
-      description: Holders of resource.visitor.read see the full log. Others see only visits hosted by them.
+      description: >
+        Holders of resource.visitor.read see the full log. Others see only visits hosted by them.
+        
+        Poll filter: `since` keeps the visits last touched at or after it (`updated_at`, which the table stamps on every change: arrival, each
+        step of the visit, an escalation, a note). The permission rule above is unchanged, so a host who may not read the log still gets only their own visits.
       operationId: gateVisitsList
       security:
         - bearerAuth: []
@@ -13505,6 +13579,7 @@ paths:
               - "0"
         - $ref: "#/components/parameters/PageLimit"
         - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PollSince"
       responses:
         "200":
           description: OK
@@ -13732,8 +13807,12 @@ paths:
       tags:
         - communications
       summary: List announcements (composer)
-      description: Lists announcements for staff with `resource.announcement.read`. Optional `published=true` filters to
+      description: >
+        Lists announcements for staff with `resource.announcement.read`. Optional `published=true` filters to
         published only.
+        
+        Poll filter: `since` keeps the announcements written, or published, at or after it (`created_at` or `published_at`; an
+        announcement cannot be edited).
       operationId: communicationsListAnnouncements
       security:
         - bearerAuth: []
@@ -13761,6 +13840,7 @@ paths:
               - "0"
         - $ref: "#/components/parameters/PageLimit"
         - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PollSince"
       responses:
         "200":
           description: OK
@@ -13844,6 +13924,9 @@ paths:
         permission is not required. Each item carries `read_at`: when the signed-in user first marked it read
         (`POST .../announcements/{announcementId}/read`), or null while they have not. It is only ever the caller's
         own read time, never another person's.
+        
+        Poll filter: `since` keeps the notices published at or after it, and the notices the caller marked read at or after it (their own
+        `read_at`), so a read made on another device shows up. Never another person's read.
       operationId: communicationsAnnouncementInbox
       security:
         - bearerAuth: []
@@ -13859,6 +13942,7 @@ paths:
             format: uuid
         - $ref: "#/components/parameters/PageLimit"
         - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PollSince"
       responses:
         "200":
           description: OK
@@ -14577,6 +14661,9 @@ paths:
       tags:
         - chat
       summary: List my conversations
+      description: >
+        Poll filter: `since` keeps the conversations whose newest message was sent, or that the caller last marked read (the two things that
+        move `last_message` and `unread_count`), at or after it. A change to the other person's name or role does not count.
       operationId: chatListConversations
       security:
         - bearerAuth: []
@@ -14591,6 +14678,7 @@ paths:
             format: uuid
         - $ref: "#/components/parameters/PageLimit"
         - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PollSince"
       responses:
         "200":
           description: Conversations
@@ -14711,6 +14799,8 @@ paths:
       tags:
         - chat
       summary: List messages
+      description: >
+        Poll filter: `since` keeps the messages sent at or after it (`created_at`). A message cannot be edited or deleted, so nothing else changes.
       operationId: chatListMessages
       security:
         - bearerAuth: []
@@ -14731,6 +14821,7 @@ paths:
             format: uuid
         - $ref: "#/components/parameters/PageLimit"
         - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PollSince"
       responses:
         "200":
           description: Messages
@@ -16988,6 +17079,61 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/vehicle-locations/latest:
+    get:
+      tags:
+        - transport
+      summary: The latest known position of every active vehicle (one read, for polling)
+      description: |
+        One row per active vehicle (the vehicles `GET /vehicles` lists), paged by plate: the newest GPS fix of the vehicle by
+        `recorded_at`, exactly as `GET /vehicles/{vehicleId}/locations` shows it, or `location: null` while the vehicle has never
+        reported. The same holders as that read (`resource.transport.read`: school administrators, the Transport area, a delegated
+        organisation administrator, a platform super administrator), so never a driver or a family; a family's own buses are in
+        `GET /me/transport`. `since` (optional) keeps the vehicles whose newest fix was recorded at or after it, so a poll gets back
+        only the buses that have moved (a vehicle with no fix is left out then). `recorded_at` is the time the device gave: the table has
+        no server receive time, so a fix uploaded late with an old time does not show as new and never replaces a newer one. A
+        parameter other than `limit`, `cursor` and `since` is `400`; the permission is checked before the query is read. No audit event on a read.
+      operationId: transportListLatestVehicleLocations
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.transport.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PollSince"
+      responses:
+        "200":
+          description: Latest position of each vehicle
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - vehicles
+                  - page
+                properties:
+                  vehicles:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/VehicleLatestLocation"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /v1/tenants/{tenantId}/learner-transport:
     put:
       tags:
@@ -19172,6 +19318,9 @@ paths:
       tags:
         - Notifications
       summary: List own in-app notifications in the school
+      description: >
+        Poll filter: `since` keeps the notifications that arrived (`created_at`) or were marked read (`read_at`) at or after it.
+        Nothing is edited or deleted.
       parameters:
         - name: tenantId
           in: path
@@ -19185,6 +19334,7 @@ paths:
           $ref: "#/components/parameters/PageLimit"
         - &a11
           $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PollSince"
         - name: unread_only
           in: query
           schema:
@@ -25227,6 +25377,22 @@ components:
         type: string
         minLength: 8
         maxLength: 2048
+    PollSince:
+      name: since
+      in: query
+      required: false
+      description: >
+        Poll filter (FIG-1875): return only what changed at or after this time. An ISO-8601 timestamp WITH a time zone offset
+        (`2026-12-05T09:30:00Z` or `+03:00`), 1970 or later; anything else, a date with no time and a repeated parameter are
+        `400 validation_error`. The bound is inclusive (`>=`), so the newest row a client has already seen comes back once more:
+        drop it by id. The server never says what time to send: use a time from before the previous poll started (the
+        server's own clock, for example the newest `created_at` received, less a few seconds), because a row written by a
+        transaction that was still open when the previous poll ran can carry an earlier time than that poll. What counts as
+        "changed" is on each operation. The cursor is bound to `since`: a `next_cursor` is valid only with the same `since`.
+        `since` does not narrow who may see a row, and the permission checks are the same with it as without.
+      schema:
+        type: string
+        format: date-time
     SearchQuery:
       name: q
       in: query
@@ -30275,6 +30441,80 @@ components:
               maxLength: 64
             - type: "null"
       additionalProperties: false
+    PostClassPromotionRequest:
+      type: object
+      properties:
+        moves:
+          maxItems: 50
+          type: array
+          items:
+            type: object
+            properties:
+              to_class_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              learner_ids:
+                minItems: 1
+                maxItems: 500
+                type: array
+                items:
+                  type: string
+                  format: uuid
+                  pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            required:
+              - to_class_id
+              - learner_ids
+            additionalProperties: false
+        leavers:
+          maxItems: 500
+          type: array
+          items:
+            type: string
+            format: uuid
+            pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+      additionalProperties: false
+    ClassPromotion:
+      type: object
+      additionalProperties: false
+      required:
+        - promotion_id
+        - class_id
+        - moved
+        - left
+        - destinations
+      properties:
+        promotion_id:
+          type: string
+          format: uuid
+        class_id:
+          type: string
+          format: uuid
+          description: The class that was promoted.
+        moved:
+          type: integer
+          minimum: 0
+          description: Learners placed in a class of a later year.
+        left:
+          type: integer
+          minimum: 0
+          description: Learners taken off the roll.
+        destinations:
+          type: array
+          description: How many learners went into each target class, in the order of the request.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - class_id
+              - count
+            properties:
+              class_id:
+                type: string
+                format: uuid
+              count:
+                type: integer
+                minimum: 1
     PostClassMembershipsRequest:
       type: object
       properties:
@@ -36394,6 +36634,67 @@ components:
         since:
           type: string
           format: date-time
+    VehicleLatestLocation:
+      type: object
+      additionalProperties: false
+      required:
+        - vehicle_id
+        - plate_number
+        - location
+      properties:
+        vehicle_id:
+          type: string
+          format: uuid
+        plate_number:
+          type: string
+        location:
+          description: The newest fix by `recorded_at`; null while the vehicle has never reported.
+          anyOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required:
+                - id
+                - trip_id
+                - lat
+                - lng
+                - speed_kmh
+                - heading
+                - recorded_at
+                - expires_at
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                trip_id:
+                  type:
+                    - string
+                    - "null"
+                  format: uuid
+                lat:
+                  type: number
+                  minimum: -90
+                  maximum: 90
+                lng:
+                  type: number
+                  minimum: -180
+                  maximum: 180
+                speed_kmh:
+                  type:
+                    - number
+                    - "null"
+                heading:
+                  type:
+                    - number
+                    - "null"
+                recorded_at:
+                  type: string
+                  format: date-time
+                  description: The time the device gave (UTC).
+                expires_at:
+                  type: string
+                  format: date-time
+                  description: When the fix is deleted (30 days after it was stored).
     TripEventCorrection:
       type: object
       additionalProperties: false
