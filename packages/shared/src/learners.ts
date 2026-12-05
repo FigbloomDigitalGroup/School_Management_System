@@ -86,6 +86,8 @@ export interface LearnerHomeDetails {
 
 /** A learner's saved home address, landmark, and map coordinates. */
 export async function fetchLearnerHome(studentId: string): Promise<LearnerHomeDetails | null> {
+  // The API's learner has no home pin, landmark or address (the same reason setLearnerHome refuses).
+  if (onApi()) throw new NotOnApiError("A learner's home");
   const { data, error } = await supabase()
     .from("students")
     .select("home_address, home_landmark, home_lat, home_lng")

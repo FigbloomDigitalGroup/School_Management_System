@@ -3,11 +3,12 @@ import { ActivityIndicator, Alert, ScrollView, Switch, Text, View } from "react-
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   fetchChildLogins,
+  fetchMyAccountSummary,
   fetchMyNotificationPreferences,
   formatPhone,
+  requireMyUserId,
   resetUserPassword,
   setMyNotificationPreference,
-  supabase,
   type NotificationPreferences,
   type PasswordResetResult,
 } from "@figbloom/shared";
@@ -51,24 +52,15 @@ export function ParentAccount() {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const { data: { user }, error: authErr } = await supabase().auth.getUser();
-      if (authErr) throw new Error(authErr.message);
-      if (!user) throw new Error("You are not signed in.");
+      const userId = await requireMyUserId();
       if (!alive) return;
-      const [{ data: p, error: pErr }, loadedPrefs] = await Promise.all([
-        supabase().from("profiles").select("full_name, phone, tenant_id").eq("id", user.id).maybeSingle(),
-        fetchMyNotificationPreferences(user.id),
+      const [account, loadedPrefs] = await Promise.all([
+        fetchMyAccountSummary(userId),
+        fetchMyNotificationPreferences(userId),
       ]);
-      if (pErr) throw new Error(pErr.message);
-      if (!p) throw new Error("No profile found for this account.");
       if (!alive) return;
       setPrefs(loadedPrefs);
-      let tenantName: string | null = null;
-      if (p.tenant_id) {
-        const { data: tenant } = await supabase().from("tenants").select("name").eq("id", p.tenant_id).maybeSingle();
-        tenantName = tenant?.name ?? null;
-      }
-      if (alive) setProfile({ id: user.id, fullName: p.full_name, phone: p.phone, tenantName });
+      setProfile({ id: userId, fullName: account.fullName, phone: account.phone, tenantName: account.tenantName });
     })().catch((err: unknown) => {
       if (alive) setError(err instanceof Error ? `Could not load your details: ${err.message}` : "Could not load your details.");
     });

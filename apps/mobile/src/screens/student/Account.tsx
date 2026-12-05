@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import { supabase } from "@figbloom/shared";
+import { fetchMyAccountSummary, requireMyUserId } from "@figbloom/shared";
 import { accentFor } from "../../theme";
 import { useStudentData } from "../../studentData";
 import { FingerprintSetting } from "../../components/FingerprintSetting";
@@ -29,21 +29,10 @@ export function StudentAccount() {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const { data: { user }, error: authErr } = await supabase().auth.getUser();
-      if (authErr) throw new Error(authErr.message);
-      if (!user) throw new Error("You are not signed in.");
+      const userId = await requireMyUserId();
       if (!alive) return;
-      const { data: p, error: pErr } = await supabase()
-        .from("profiles").select("full_name, tenant_id").eq("id", user.id).maybeSingle();
-      if (pErr) throw new Error(pErr.message);
-      if (!p) throw new Error("No profile found for this account.");
-      if (!alive) return;
-      let tenantName: string | null = null;
-      if (p.tenant_id) {
-        const { data: tenant } = await supabase().from("tenants").select("name").eq("id", p.tenant_id).maybeSingle();
-        tenantName = tenant?.name ?? null;
-      }
-      if (alive) setProfile({ fullName: p.full_name, tenantName });
+      const account = await fetchMyAccountSummary(userId);
+      if (alive) setProfile({ fullName: account.fullName, tenantName: account.tenantName });
     })().catch((err: unknown) => {
       if (alive) setError(err instanceof Error ? `Could not load your details: ${err.message}` : "Could not load your details.");
     });
