@@ -1,5 +1,5 @@
 import {
-  apiArchiveClass, apiCreateClass, apiCreateClasses, apiCreateSubject, apiCreateSubjects, apiFetchClassSubjects, apiFetchClassesOverview, apiFetchSubjects,
+  apiFetchPromotionRoster, apiArchiveClass, apiCreateClass, apiCreateClasses, apiCreateSubject, apiCreateSubjects, apiFetchClassSubjects, apiFetchClassesOverview, apiFetchSubjects,
   apiFetchTermSetup, apiSaveSchoolAccent, apiSaveSchoolDetails, apiSaveSchoolPaymentMethods, apiSetClassRoom, apiSetClassSubjectTeacher, apiSetClassTeacher, apiStartTerm,
   apiUpdateSubject,
 } from "./api/setupApi";
@@ -227,9 +227,13 @@ export async function saveSchoolAccent(tenantId: string, accent: string): Promis
 
 export interface PromotionRosterRow { id: string; full_name: string; admission_no: string; profile_id: string | null }
 
-/** The class's active learners, by name. */
+/**
+ * The class's active learners, by name. On the API (W2.15) it is the class's active memberships of active learners; `profile_id` is
+ * null there. The rest of this section is Supabase's three separate writes: on the API a class is promoted by ONE call, `apiPromoteClass`
+ * (api/setupApi.ts), which the screen makes itself, so the functions below say what they cannot do there.
+ */
 export async function fetchPromotionRoster(classId: string): Promise<PromotionRosterRow[]> {
-  if (onApi()) throw new NotOnApiError("Promoting a class");
+  if (onApi()) return apiFetchPromotionRoster(classId);
   const { data, error } = await supabase()
     .from("students").select("id, full_name, admission_no, profile_id").eq("class_id", classId).eq("active", true).order("full_name")
     .returns<PromotionRosterRow[]>();
@@ -242,7 +246,7 @@ export async function fetchPromotionRoster(classId: string): Promise<PromotionRo
  * against. A learner with no marks on record has no entry, so the bulk action leaves them untouched rather than guessing.
  */
 export async function fetchLatestExamMeans(tenantId: string, studentIds: string[]): Promise<Map<string, number>> {
-  if (onApi()) throw new NotOnApiError("Promoting a class");
+  if (onApi()) throw new NotOnApiError("Promoting by exam mean");
   const out = new Map<string, number>();
   if (!studentIds.length) return out;
   const { data: examRows, error: e1 } = await supabase()
@@ -270,21 +274,21 @@ export async function fetchLatestExamMeans(tenantId: string, studentIds: string[
 
 /** Takes learners off the roll (graduated, or withdrawn). A plain update: no archive stamp, as before (FIG-1420). */
 export async function markLearnersLeft(studentIds: string[]): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Promoting a class");
+  if (onApi()) throw new NotOnApiError("Taking learners off the roll in a separate step");
   const { error } = await supabase().from("students").update({ active: false }).in("id", studentIds);
   if (error) throw error;
 }
 
 /** Moves learners to another class. */
 export async function moveLearnersToClass(classId: string, studentIds: string[]): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Promoting a class");
+  if (onApi()) throw new NotOnApiError("Moving learners to another class in a separate step");
   const { error } = await supabase().from("students").update({ class_id: classId }).in("id", studentIds);
   if (error) throw error;
 }
 
 /** Every guardian's profile id, by learner. */
 export async function fetchGuardianProfileIds(studentIds: string[]): Promise<Map<string, string[]>> {
-  if (onApi()) throw new NotOnApiError("Promoting a class");
+  if (onApi()) throw new NotOnApiError("Finding the guardians to notify");
   const { data, error } = await supabase()
     .from("guardians").select("student_id, profile_id")
     .in("student_id", studentIds)

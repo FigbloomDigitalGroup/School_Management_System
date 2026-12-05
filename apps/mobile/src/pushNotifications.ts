@@ -1,6 +1,6 @@
 import { PermissionsAndroid, Platform } from "react-native";
 import { AuthorizationStatus, getMessaging, getToken, onTokenRefresh, requestPermission } from "@react-native-firebase/messaging";
-import { supabase } from "@figbloom/shared";
+import { deleteDeviceToken, registerDeviceToken } from "@figbloom/shared";
 
 /**
  * Registers this device for push and keeps device_tokens current. Android
@@ -40,15 +40,9 @@ export async function registerPushToken(): Promise<void> {
 export async function forgetPushToken(): Promise<void> {
   if (Platform.OS !== "android") return;
   const token = await getToken(getMessaging());
-  const { error } = await supabase().from("device_tokens").delete().eq("token", token);
-  if (error) throw new Error(error.message);
+  await deleteDeviceToken(token);
 }
 
 async function saveToken(token: string): Promise<void> {
-  const { data: { user } } = await supabase().auth.getUser();
-  if (!user) return;
-  await supabase().from("device_tokens").upsert(
-    { profile_id: user.id, token, platform: "android" },
-    { onConflict: "token" },
-  );
+  await registerDeviceToken(token, "android");
 }

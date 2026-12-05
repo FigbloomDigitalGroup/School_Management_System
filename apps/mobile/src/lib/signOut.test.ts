@@ -9,11 +9,18 @@ import { forgetCachedData, signOutOfThisPhone } from "./signOut";
 // unsent writes on the phone.
 
 jest.mock("../pushNotifications", () => ({ forgetPushToken: jest.fn() }));
-jest.mock("@figbloom/shared", () => ({ ...jest.requireActual("@figbloom/shared"), supabase: jest.fn() }));
+jest.mock("@figbloom/shared", () => ({
+  ...jest.requireActual("@figbloom/shared"),
+  signOutThisDevice: jest.fn(),
+  // The two shared reads that ask the login library who is signed in (and would stall, with no signal and an expired token).
+  currentUserId: jest.fn(),
+  storedSessionUserId: jest.fn(),
+}));
 
 const forgetToken = forgetPushToken as unknown as jest.Mock;
-const supabase = shared.supabase as unknown as jest.Mock;
-const endLogin = jest.fn();
+// The login library's "sign out on this device" call, as the shared package wraps it (packages/shared/src/session.ts).
+const endLogin = shared.signOutThisDevice as unknown as jest.Mock;
+const askLibraryWho = [shared.currentUserId, shared.storedSessionUserId] as unknown as jest.Mock[];
 
 /** What the login library keeps on the phone for a signed-in person (it removes it when it signs them out). */
 const LOGIN_KEY = "sb-127-auth-token";
@@ -33,7 +40,7 @@ beforeEach(async () => {
   await storeLogin();
   forgetToken.mockReset().mockImplementation(async () => { log.push("token removed"); });
   endLogin.mockReset().mockImplementation(async () => { log.push("login ended"); await AsyncStorage.removeItem(LOGIN_KEY); return { error: null }; });
-  supabase.mockReset().mockReturnValue({ auth: { signOut: endLogin } });
+  for (const ask of askLibraryWho) ask.mockReset().mockResolvedValue(null);
   queue.setUser("ann");
 });
 afterEach(() => jest.restoreAllMocks());
@@ -73,7 +80,8 @@ describe("signOutOfThisPhone", () => {
     const asked = jest.spyOn(Alert, "alert");
     await signOutOfThisPhone();
     expect(log).toEqual(["token removed", "login ended"]);
-    expect(endLogin).toHaveBeenCalledWith({ scope: "local" });
+    // On this device only (scope "local") is the shared function's own business: session.test.ts in packages/shared pins it.
+    expect(endLogin).toHaveBeenCalledWith();
     expect(await storedKeys()).toEqual(SURVIVORS);
     expect(asked).not.toHaveBeenCalled();
   });
@@ -116,7 +124,7 @@ describe("signOutOfThisPhone", () => {
     await seedPhone();
     await queue.enqueue("attendance", [{}]);
     // Nothing to ask the library: if it were asked, it would never answer.
-    supabase.mockReturnValue({ auth: { signOut: endLogin, getSession: () => new Promise(() => {}) } });
+    for (const ask of askLibraryWho) ask.mockReturnValue(new Promise(() => {}));
     pressButton(1);
 
     await signOutOfThisPhone();

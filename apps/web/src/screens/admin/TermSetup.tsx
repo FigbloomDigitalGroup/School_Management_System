@@ -14,6 +14,7 @@ import { useToast, type ToastFn } from "../../components/ui/Toast";
 import { useAsync } from "../../lib/useAsync";
 import { useTenantSession } from "../../lib/sessionContext";
 import { uploadTenantLogo } from "../../lib/uploads";
+import { ROLL_FORWARD_NOTE_API } from "./SetUpNextYearView";
 
 const fmtDay = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
 
@@ -550,8 +551,12 @@ export function TermSetup() {
                         ) : s.id === "roll" ? (
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <p className="max-w-[420px] text-[12.5px] leading-relaxed text-ink-muted">
-                              There's no blanket "bump everyone" — each class teacher reviews their own roster and picks who's
-                              promoted, who repeats, and who's leaving. Under Classes, next to that class's Timetable link.
+                              {caps.nextYearClasses ? ROLL_FORWARD_NOTE_API : (
+                                <>
+                                  There's no blanket "bump everyone" — each class teacher reviews their own roster and picks who's
+                                  promoted, who repeats, and who's leaving. Under Classes, next to that class's Timetable link.
+                                </>
+                              )}
                             </p>
                             <Button variant="primary" onClick={() => navigate("../admin/classes")}>Go to Classes</Button>
                           </div>

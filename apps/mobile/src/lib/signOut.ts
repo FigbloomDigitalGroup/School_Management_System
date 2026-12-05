@@ -1,6 +1,6 @@
 import { Alert } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { endLoginEvenOffline, signOutCleanly, supabase, unsentWarning, type SignOutParts } from "@figbloom/shared";
+import { endLoginEvenOffline, signOutCleanly, signOutThisDevice, unsentWarning, type SignOutParts } from "@figbloom/shared";
 import { queue } from "../storage";
 import { forgetPushToken } from "../pushNotifications";
 import { CACHE_KEYS } from "./cacheKeys";
@@ -21,7 +21,7 @@ const parts: SignOutParts = {
   forgetDevice: forgetPushToken,
   forgetCachedData,
   endSession: () => endLoginEvenOffline({
-    signOut: () => supabase().auth.signOut({ scope: "local" }),
+    signOut: signOutThisDevice,
     removeStoredLogin: async () => { await AsyncStorage.multiRemove(await storedLoginKeys()); },
   }),
 };
