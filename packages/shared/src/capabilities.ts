@@ -45,6 +45,12 @@ export interface SetupCapabilities {
    * not offered and no notice goes to guardians (the call sends none).
    */
   promoteClass: boolean;
+  /**
+   * API only: "Set up next year" on the Classes page. A class belongs to one academic year there, and promotion moves learners into a class of a LATER
+   * year, so this makes next year's classes (and the year itself, not current) from this year's, before anyone is promoted. Supabase classes have no
+   * year, so there is nothing to set up: a class made there already serves any year.
+   */
+  nextYearClasses: boolean;
   /** Editing a class's timetable: whole-week grid on Supabase, per-period add/edit/archive (`ClassPeriods`) on the API (W1.9). */
   classTimetable: boolean;
   /** Edit a subject once made: its name, code and, where `subjectDetails` is on, its years. The API refuses a code another subject has (409) and changes nothing on an archived subject. */
@@ -68,13 +74,13 @@ export interface SetupCapabilities {
 }
 
 const SETUP_ON_SUPABASE: SetupCapabilities = {
-  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: false, promoteClass: true, classTimetable: true,
+  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: false, promoteClass: true, nextYearClasses: false, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: false, kicdCatalogue: true, changeSubjectTeacher: true,
   feeSetup: true, paymentMethods: true, schoolCrest: true, aiSettings: true,
 };
 
 const SETUP_ON_API: SetupCapabilities = {
-  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, classTimetable: true,
+  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, nextYearClasses: true, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: false, changeSubjectTeacher: true,
   feeSetup: true, paymentMethods: true, schoolCrest: false, aiSettings: false,
 };

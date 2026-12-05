@@ -1,6 +1,7 @@
 import { LEVELS, subjectOffered, yearSortKey } from "../levels";
 import type { ClassGroup, ClassLevel, Subject, Term } from "../types";
 import { NotOnApiError } from "../capabilities";
+import { planNextYear, type NextYearRow } from "../nextYearPlan";
 import { PROMOTION_MAX_CLASSES, PROMOTION_MAX_LEARNERS, type PromotionTargetYear } from "../promotion";
 import type { PromotionRosterRow } from "../schoolSetup";
 import { apiClient } from "./client";
@@ -322,10 +323,7 @@ export async function apiStartTerm(input: { tenantId: string; year: number; inde
   const years = await listAcademicYears(tenantId);
   let year = years.find((y) => yearNumberOf(y) === input.year);
   if (!year) {
-    const made = await c.post("/v1/tenants/{tenantId}/academic-years", {
-      path: { tenantId }, tenantId,
-      body: { label: String(input.year), starts_on: `${input.year}-01-01`, ends_on: `${input.year}-12-31` },
-    });
+    const made = await c.post("/v1/tenants/{tenantId}/academic-years", { path: { tenantId }, tenantId, body: yearBody(input.year) });
     year = made.academic_year;
   }
   if (!year.is_current) await c.post("/v1/tenants/{tenantId}/academic-years/{academicYearId}/set-current", { path: { tenantId, academicYearId: year.id }, tenantId });
@@ -336,6 +334,107 @@ export async function apiStartTerm(input: { tenantId: string; year: number; inde
     body: { academic_year_id: year.id, index: input.index, label: `Term ${input.index}, ${input.year}`, starts_on: input.startsOn, ends_on: input.endsOn },
   })).term;
   if (!term.is_current) await c.post("/v1/tenants/{tenantId}/academic-terms/{termId}/set-current", { path: { tenantId, termId: term.id }, tenantId });
+}
+
+// ---------------------------------------------------------------- setting up next year (classes in a later academic year)
+
+/** The body for a calendar year's academic year: labelled with the number, 1 January to 31 December. Not current (`is_current` is left out: the API's default is false). */
+function yearBody(year: number) {
+  return { label: String(year), starts_on: `${year}-01-01`, ends_on: `${year}-12-31` };
+}
+
+/**
+ * The academic year of a calendar year number, made when the school has none, and NEVER made current (the one difference from `apiStartTerm`,
+ * which makes its year current). Idempotent: a second call finds the year the first made. When the API says 409 to the write (another tab made
+ * it a moment ago) the year is read again and reused. Any other refusal reaches the person in the API's own words.
+ */
+export async function apiEnsureAcademicYear(tenantId: string, yearNumber: number): Promise<{ year: AcademicYear; created: boolean }> {
+  const find = async () => (await listAcademicYears(tenantId)).find((y) => yearNumberOf(y) === yearNumber);
+  const existing = await find();
+  if (existing) return { year: existing, created: false };
+  try {
+    const made = await apiClient().post("/v1/tenants/{tenantId}/academic-years", { path: { tenantId }, tenantId, body: yearBody(yearNumber) });
+    return { year: made.academic_year, created: true };
+  } catch (err) {
+    if (isApiError(err) && err.status === 409) {
+      const again = await find();
+      if (again) return { year: again, created: false };
+    }
+    throw err;
+  }
+}
+
+/**
+ * Makes classes in a CHOSEN academic year (the current year is not required, and nothing is made current). The API has no batch, so they go one
+ * at a time and stop at the first the API refuses; the error then says how many were made (`partialFailure`). Running it again with the rest
+ * is safe: a name already used in the year is refused, not duplicated. `onProgress` is told after each class is made. Returns how many were made.
+ */
+export async function apiCreateClassesInYear(
+  tenantId: string, academicYearId: string, classes: ApiNewClass[], onProgress?: (made: number, total: number) => void,
+): Promise<number> {
+  let made = 0;
+  for (const c of classes) {
+    try {
+      await apiClient().post("/v1/tenants/{tenantId}/classes", { path: { tenantId }, body: classBody(academicYearId, c), tenantId });
+      made++;
+      onProgress?.(made, classes.length);
+    } catch (err) {
+      throw partialFailure("classes", made, classes.length, c.name, err);
+    }
+  }
+  return made;
+}
+
+/** The year next year's classes go in: always the calendar year after the current year's. `yearId` is null while the school has no such year (it is made on Apply). */
+export interface NextYearTarget { number: number; label: string; startsOn: string; endsOn: string; yearId: string | null }
+
+export interface ApiNextYearSetup {
+  /** The current academic year, or null: with none there is no "next" year and nothing to propose (start a term first). */
+  currentYear: { id: string; label: string; number: number } | null;
+  target: NextYearTarget | null;
+  /** One row per active class of the current year (`planNextYear`). */
+  rows: NextYearRow[];
+  /** The names of every active class the target year already has (a name used twice in a year is refused). */
+  madeNames: string[];
+  /** How many active classes the target year already has (0 when the year does not exist yet). */
+  madeCount: number;
+}
+
+/**
+ * What the "Set up next year" window shows. Reads the academic years, then the active classes of the current year and of the target year (the
+ * calendar year after the current one, when the school already has it): the plan is made from what the API answers, never from a guess.
+ * `schoolLevels` are the levels the school teaches (`levelsForTenant`): a class whose next year-group is outside them gets no proposal.
+ */
+export async function apiFetchNextYearSetup(tenantId: string, schoolLevels: ClassLevel[]): Promise<ApiNextYearSetup> {
+  const years = await listAcademicYears(tenantId);
+  const current = years.find((y) => y.is_current);
+  if (!current) return { currentYear: null, target: null, rows: [], madeNames: [], madeCount: 0 };
+  const number = yearNumberOf(current) + 1;
+  const existing = years.find((y) => yearNumberOf(y) === number);
+  const [sources, made] = await Promise.all([listClasses(tenantId, current.id), existing ? listClasses(tenantId, existing.id) : Promise.resolve([])]);
+  const body = yearBody(number);
+  return {
+    currentYear: { id: current.id, label: current.label, number: yearNumberOf(current) },
+    target: { number, label: existing?.label ?? body.label, startsOn: existing?.starts_on ?? body.starts_on, endsOn: existing?.ends_on ?? body.ends_on, yearId: existing?.id ?? null },
+    rows: planNextYear(sources.map((c) => classGroupFromApi(c, tenantId)), made.map((c) => classGroupFromApi(c, tenantId)), schoolLevels),
+    madeNames: made.map((c) => c.name),
+    madeCount: made.length,
+  };
+}
+
+export interface NextYearResult { year: AcademicYear; yearMade: boolean; classesMade: number }
+
+/**
+ * Applies "Set up next year": finds or makes the year (not current), then makes the classes one by one. A refusal of the year stops it before any
+ * class; a refusal of a class says how many were made (the year and those classes stay, and running it again proposes only the rest).
+ * No learner, teacher, subject or timetable is touched, and the current year is not changed.
+ */
+export async function apiSetUpNextYear(
+  tenantId: string, yearNumber: number, classes: ApiNewClass[], onProgress?: (made: number, total: number) => void,
+): Promise<NextYearResult> {
+  const { year, created } = await apiEnsureAcademicYear(tenantId, yearNumber);
+  const classesMade = await apiCreateClassesInYear(tenantId, year.id, classes, onProgress);
+  return { year, yearMade: created, classesMade };
 }
 
 // ---------------------------------------------------------------- promoting a class (W2.15)

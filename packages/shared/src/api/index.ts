@@ -16,6 +16,7 @@ export { apiActiveRole, apiFetchOwnLearner, isNoLearnerError, type OwnLearner } 
 export { weekFromFamilyTimetable, workItemFromFamily } from "./studentApi";
 export { apiFetchChildTimetable, type ChildTimetableView } from "./familyTimetableApi";
 export { classGroupFromApi, termFromApi, subjectFromApi, yearNumberOf, listAcademicYears, listAcademicTerms, currentAcademicYear, apiPromoteClass, apiFetchPromotionTargets, type ApiPromotion } from "./setupApi";
+export { apiEnsureAcademicYear, apiCreateClassesInYear, apiFetchNextYearSetup, apiSetUpNextYear, type ApiNextYearSetup, type NextYearTarget, type NextYearResult } from "./setupApi";
 export {
   LearnerPlacementError, apiAddStaff, apiArchiveStaff, apiRestoreStaff, apiFetchArchivedStaff, apiAddGuardian, ImportRejectedError, apiImportLearners,
   IMPORT_BATCH_ROWS, peopleErrorText, readableApiError, type NewStaffMember, type NewGuardianContact, type ImportLearnerRow, type ImportOutcome, type ImportProblem,

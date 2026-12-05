@@ -850,10 +850,10 @@ describe("what the API cannot do yet", () => {
 });
 
 describe("setupCapabilities", () => {
-  it("offers every control on Supabase except the two that only the API has", () => {
+  it("offers every control on Supabase except the three that only the API has", () => {
     initBackend({ kind: "supabase" });
     const caps = setupCapabilities();
-    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore"]);
+    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore", "nextYearClasses"]);
     // The Supabase screens keep the KICD catalogue and every wording they had, and both fee steps.
     expect(caps.kicdCatalogue).toBe(true);
     expect(caps.feeSetup).toBe(true);
@@ -870,6 +870,8 @@ describe("setupCapabilities", () => {
     }
     // W2.15: promoting a class is one call into a class of a later academic year.
     expect(caps.promoteClass).toBe(true);
+    // "Set up next year" makes next year's classes so promotion has somewhere to go: only where a class belongs to an academic year.
+    expect(caps.nextYearClasses).toBe(true);
     // Not backed, each for its own slice: the KICD catalogue needs a subject-to-learning-area link; the rest are other slices.
     for (const name of ["kicdCatalogue", "schoolCrest", "aiSettings"] as const) {
       expect(caps[name], name).toBe(false);
