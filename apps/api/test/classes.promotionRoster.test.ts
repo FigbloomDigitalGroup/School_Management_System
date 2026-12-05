@@ -471,4 +471,21 @@ describe("promotion roster read", () => {
       expect(over.years[0].label).toBe("RR far 1");
     }, 120_000);
   });
+
+  describe("order", () => {
+    it("lists years earliest first and targets by year, then name without regard to case (ids would put them in a random order)", async () => {
+      const early = await year(ids.tenantA, "RR ord 3500", "3500-01-01", "3500-12-31");
+      const source = await klass(ids.tenantA, early, "Order source", id.ctStaff!);
+      // made latest year first, and in no particular name order
+      const y2 = await year(ids.tenantA, "RR ord 3502", "3502-01-01", "3502-12-31");
+      const y1 = await year(ids.tenantA, "RR ord 3501", "3501-01-01", "3501-12-31");
+      const names1 = ["delta", "Bravo", "alpha", "Charlie", "echo", "Foxtrot"];
+      const names2 = ["Zulu", "yankee", "X-ray", "whiskey", "Victor", "uniform"];
+      for (const [yearId, name] of [...names2.map((x) => [y2, x] as const), ...names1.map((x) => [y1, x] as const)]) await klass(ids.tenantA, yearId, name);
+      const roster = (await get("ct", source)).json().promotion_roster as Json;
+      expect(roster.years.map((y: Json) => y.label)).toEqual(["RR ord 3501", "RR ord 3502"]);
+      expect(roster.targets.map((t: Json) => t.name)).toEqual([...lowerSort(names1), ...lowerSort(names2)]);
+      expect(roster.targets.slice(0, 6).every((t: Json) => t.academic_year_id === y1)).toBe(true);
+    }, 120_000);
+  });
 });
