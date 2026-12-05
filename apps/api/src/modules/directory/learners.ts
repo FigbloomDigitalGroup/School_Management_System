@@ -17,10 +17,15 @@ export interface LearnerRecord {
   date_of_birth: string | null;
   active: boolean;
   archived_at: string | null;
+  /** Why the learner left the roll (migration 148); null when none was recorded and for every learner who is on the roll. */
+  departure_reason: LearnerDepartureReason | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
 }
+
+/** `graduated`: completed their last class. `left`: withdrawn from the school. Set by class promotion, cleared by restore. */
+export type LearnerDepartureReason = "graduated" | "left";
 
 export interface CreateLearnerInput {
   tenantId: string;
@@ -43,6 +48,7 @@ export interface PublicLearner {
   date_of_birth: string | null;
   active: boolean;
   archived_at: string | null;
+  departure_reason: LearnerDepartureReason | null;
   created_at: string;
   updated_at: string;
 }
@@ -74,6 +80,7 @@ export function toPublicLearner(row: LearnerRecord): PublicLearner {
     date_of_birth: row.date_of_birth,
     active: row.active,
     archived_at: row.archived_at,
+    departure_reason: row.departure_reason,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -89,6 +96,7 @@ function mapRow(row: {
   date_of_birth: Date | string | null;
   active: boolean;
   archived_at: Date | string | null;
+  departure_reason?: string | null;
   created_by: string | null;
   created_at: Date | string;
   updated_at: Date | string;
@@ -103,6 +111,7 @@ function mapRow(row: {
     date_of_birth: isoDate(row.date_of_birth),
     active: row.active,
     archived_at: row.archived_at == null ? null : isoStamp(row.archived_at),
+    departure_reason: (row.departure_reason ?? null) as LearnerDepartureReason | null,
     created_by: row.created_by,
     created_at: isoStamp(row.created_at),
     updated_at: isoStamp(row.updated_at),
@@ -112,7 +121,7 @@ function mapRow(row: {
 const SELECT_COLS = `
   id, tenant_id, admission_no, full_name, gender, boarding,
   date_of_birth::text AS date_of_birth,
-  active, archived_at, created_by, created_at, updated_at
+  active, archived_at, departure_reason, created_by, created_at, updated_at
 `;
 
 const FORMULA_PREFIX = /^[=+\-@\t\r]/;
@@ -593,7 +602,7 @@ export async function restoreLearner(
     updated_at: Date | string;
   }>(
     `UPDATE learners
-        SET active = true, archived_at = NULL, updated_at = now()
+        SET active = true, archived_at = NULL, departure_reason = NULL, updated_at = now()
       WHERE id = $1 AND tenant_id = $2 AND active = false
       RETURNING ${SELECT_COLS}`,
     [input.learnerId, input.tenantId],
