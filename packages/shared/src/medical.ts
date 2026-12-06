@@ -2,6 +2,7 @@ import { apiFetchChildMedical, apiFetchUnreadMedicalNotices, apiMarkMedicalNotic
 import { onApi } from "./backend";
 import { FULL_MEDICAL_ACCESS, NotOnApiError, type MedicalAccess } from "./capabilities";
 import * as medicalApi from "./api/medicalApi";
+import { apiStopMedicationSchedule } from "./api/modulesApi";
 import { supabase } from "./supabase";
 import { invokeEdge } from "./edge";
 import { toCsv } from "./csv";
@@ -676,7 +677,7 @@ export async function saveSchedule(tenantId: string, d: ScheduleDraft): Promise<
 }
 
 export async function stopSchedule(id: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Stopping a medication schedule");
+  if (onApi()) { await apiStopMedicationSchedule(id); return; }
   const { error } = await supabase().from("medication_schedules").update({ stopped_at: new Date().toISOString() }).eq("id", id);
   if (error) throw new Error(error.message);
 }

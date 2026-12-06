@@ -82,8 +82,8 @@ const SETUP_ON_SUPABASE: SetupCapabilities = {
 
 const SETUP_ON_API: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, nextYearClasses: true, classTimetable: true,
-  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: false, changeSubjectTeacher: true,
-  feeSetup: true, paymentMethods: true, schoolCrest: false, aiSettings: false,
+  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: true, changeSubjectTeacher: true,
+  feeSetup: true, paymentMethods: true, schoolCrest: false, aiSettings: true,
 };
 
 export function setupCapabilities(): SetupCapabilities {
@@ -312,7 +312,7 @@ export interface TimetableCapabilities {
 }
 
 const TIMETABLE_ON_SUPABASE: TimetableCapabilities = { classPeriods: false, liveClasses: true, coverageFlags: true };
-const TIMETABLE_ON_API: TimetableCapabilities = { classPeriods: true, liveClasses: false, coverageFlags: false };
+const TIMETABLE_ON_API: TimetableCapabilities = { classPeriods: true, liveClasses: false, coverageFlags: true };
 
 export function timetableCapabilities(): TimetableCapabilities {
   return onApi() ? TIMETABLE_ON_API : TIMETABLE_ON_SUPABASE;
@@ -528,7 +528,7 @@ const GRADES_ON_SUPABASE: GradesCapabilities = {
 const GRADES_ON_API: GradesCapabilities = {
   renameExam: true, deleteExam: true, examMarkCounts: true, withdrawResults: false, editPublishedMarks: true,
   recordPublishedMarkCorrections: true,
-  cbeGradebook: false, gpaGradebook: false, cbeReports: true, examPapers: true, fractionalMarks: true,
+  cbeGradebook: true, gpaGradebook: true, cbeReports: true, examPapers: true, fractionalMarks: true,
 };
 
 export function gradesCapabilities(): GradesCapabilities {
@@ -614,7 +614,7 @@ const PARENT_ON_SUPABASE: ParentCapabilities = {
 
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: true,
-  progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: true, activityEvents: false,
+  progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: true, activityEvents: true,
   medicationRequests: false, sickBayNotices: true, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true,
   childLogins: false, timetablePage: true,
 };
@@ -644,7 +644,7 @@ const ACTIVITIES_ON_SUPABASE: ActivitiesCapabilities = {
 };
 
 const ACTIVITIES_ON_API: ActivitiesCapabilities = {
-  editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: false,
+  editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true,
 };
 
 export function activitiesCapabilities(): ActivitiesCapabilities {
@@ -713,7 +713,7 @@ const MEDICAL_ON_SUPABASE: MedicalCapabilities = {
 
 const MEDICAL_ON_API: MedicalCapabilities = {
   visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-  medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
+  medicationRound: true, medicationRequests: false, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
   recordOpenAuditVisibleToSchool: false,
 };
 
@@ -783,15 +783,15 @@ const AI_ON_SUPABASE: AiCapabilities = {
 };
 
 const AI_ON_API: AiCapabilities = {
-  savedChats: false,
+  savedChats: true,
   webSearch: false,
   chatAttachments: false,
   promptMaxChars: 4_000,
   guideSetupPlans: false,
   aiDrafting: false,
-  studyHelperUsage: false,
+  studyHelperUsage: true,
   chatInOnePrompt: true,
-  schoolSwitch: false,
+  schoolSwitch: true,
 };
 
 export function aiCapabilities(): AiCapabilities {
@@ -841,8 +841,8 @@ const FLEET_ON_SUPABASE: FleetCapabilities = {
 };
 
 const FLEET_ON_API: FleetCapabilities = {
-  routeStops: true, routeStopEditor: false, routeRiders: false, assignments: true, speedAlerts: false, tripIncidents: true, undoRiderMark: true,
-  breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: false,
+  routeStops: true, routeStopEditor: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: true, undoRiderMark: true,
+  breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: true,
 };
 
 export function fleetCapabilities(): FleetCapabilities {
@@ -905,7 +905,7 @@ export interface DashboardCapabilities {
 }
 
 const DASHBOARD_ON_SUPABASE: DashboardCapabilities = { pendingSignatures: true, periodCoverage: true };
-const DASHBOARD_ON_API: DashboardCapabilities = { pendingSignatures: false, periodCoverage: false };
+const DASHBOARD_ON_API: DashboardCapabilities = { pendingSignatures: false, periodCoverage: true };
 
 export function dashboardCapabilities(): DashboardCapabilities {
   return onApi() ? DASHBOARD_ON_API : DASHBOARD_ON_SUPABASE;
@@ -1257,7 +1257,7 @@ const STUDENT_ON_SUPABASE: StudentCapabilities = {
 };
 
 const STUDENT_ON_API: StudentCapabilities = {
-  homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
+  homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: true,
   progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: true,
   signatures: false, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, examScores: true, studyHelperChecks: true,
 };

@@ -33,12 +33,12 @@ async function callerScopes(
   isSuperAdmin: boolean,
   role: string,
 ): Promise<{ enabled: boolean; accessMode: "all" | "opt_in"; scopes: KnowledgeScope[] }> {
-  const settings = await tx.query<{ access_mode: string }>(
-    `SELECT access_mode FROM finance_ai_helper_settings WHERE tenant_id = $1`,
+  const settings = await tx.query<{ access_mode: string; ai_enabled?: boolean }>(
+    `SELECT access_mode, ai_enabled FROM finance_ai_helper_settings WHERE tenant_id = $1`,
     [tenantId],
   );
   const row = settings.rows[0];
-  const schoolAiEnabled = Boolean(row);
+  const schoolAiEnabled = Boolean(row) && row?.ai_enabled !== false;
   const accessMode: "all" | "opt_in" = row?.access_mode === "opt_in" ? "opt_in" : "all";
   const enabled = schoolAiEnabled || isSuperAdmin;
   return { enabled, accessMode, scopes: resolveAllowedScopes({ isSuperAdmin, schoolAiEnabled, role }) };

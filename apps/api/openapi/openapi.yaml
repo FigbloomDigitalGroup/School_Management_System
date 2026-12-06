@@ -17330,6 +17330,54 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/transport-routes/{routeId}/stops:
+    put:
+      tags: [transport]
+      summary: Replace and reorder stops on a route and optionally set speed limit (W2.5b/W2.6)
+      operationId: replaceTransportRouteStops
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.transport.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: routeId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stops]
+              additionalProperties: false
+              properties:
+                stops:
+                  type: array
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string, minLength: 1, maxLength: 160 }
+                      lat: { type: [number, "null"] }
+                      lng: { type: [number, "null"] }
+                speed_limit_kph: { type: [integer, "null"] }
+      responses:
+        "200":
+          description: Updated stops
+          content:
+            application/json:
+              schema: { type: object, required: [stops], properties: { stops: { type: array, items: { type: object, additionalProperties: true } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     get:
       tags:
         - transport
@@ -26721,6 +26769,636 @@ paths:
                 required: [exams]
                 properties:
                   exams: { type: array, items: { $ref: "#/components/schemas/StudentOnlineExam" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/subjects/{subjectId}/learning-area:
+    put:
+      tags: [academics]
+      summary: Link a subject to a CBE learning area (W2.16a)
+      operationId: setSubjectLearningArea
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: subjectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [learning_area_id]
+              additionalProperties: false
+              properties:
+                learning_area_id: { type: [string, "null"], format: uuid }
+      responses:
+        "200":
+          description: Updated subject learning area link
+          content:
+            application/json:
+              schema: { type: object, required: [subject], properties: { subject: { type: object, additionalProperties: true } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/he-sections/{sectionId}/assessments:
+    get:
+      tags: [academics]
+      summary: List higher-ed section assessments (W2.16b)
+      operationId: listHeSectionAssessments
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: sectionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Section assessments
+          content:
+            application/json:
+              schema: { type: object, required: [assessments], properties: { assessments: { type: array, items: { type: object, additionalProperties: true } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [academics]
+      summary: Create a higher-ed section assessment (W2.16b)
+      operationId: createHeSectionAssessment
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: sectionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 1, maxLength: 160 }
+                kind: { type: string, enum: [cat, assignment, exam, lab, other] }
+                weight: { type: number }
+                max_score: { type: number }
+      responses:
+        "201":
+          description: Created section assessment
+          content:
+            application/json:
+              schema: { type: object, required: [assessment], properties: { assessment: { type: object, additionalProperties: true } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/he-section-assessments/{assessmentId}/marks:
+    get:
+      tags: [academics]
+      summary: List marks for a higher-ed section assessment (W2.16b)
+      operationId: listHeSectionMarks
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: assessmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Section marks
+          content:
+            application/json:
+              schema: { type: object, required: [marks], properties: { marks: { type: array, items: { type: object, additionalProperties: true } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [academics]
+      summary: Upsert marks for a higher-ed section assessment (W2.16b)
+      operationId: upsertHeSectionMarks
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: assessmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [marks]
+              additionalProperties: false
+              properties:
+                marks:
+                  type: array
+                  items:
+                    type: object
+                    required: [learner_id, score]
+                    properties:
+                      learner_id: { type: string, format: uuid }
+                      score: { type: number }
+      responses:
+        "200":
+          description: Upserted marks count
+          content:
+            application/json:
+              schema: { type: object, required: [ok, count], properties: { ok: { type: boolean }, count: { type: integer } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/me/learner/he-sections:
+    get:
+      tags: [student]
+      summary: Higher-ed learner's own enrolled sections and grades (W2.16c)
+      operationId: listMyHeSections
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.student.self.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Learner's sections
+          content:
+            application/json:
+              schema: { type: object, required: [sections], properties: { sections: { type: array, items: { type: object, additionalProperties: true } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/ai/chats:
+    get:
+      tags: [ai]
+      summary: List caller's saved Bloom chats (W2.19)
+      operationId: listAiChats
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: authenticated
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Saved chats
+          content:
+            application/json:
+              schema: { type: object, required: [chats], properties: { chats: { type: array, items: { type: object, additionalProperties: true } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [ai]
+      summary: Save a new Bloom chat (W2.19)
+      operationId: createAiChat
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: authenticated
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, messages]
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                messages: { type: array, items: { type: object, required: [role, content], properties: { role: { type: string, enum: [user, assistant] }, content: { type: string } } } }
+      responses:
+        "201":
+          description: Saved chat
+          content:
+            application/json:
+              schema: { type: object, required: [chat], properties: { chat: { type: object, additionalProperties: true } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/tenants/{tenantId}/ai/chats/{chatId}:
+    patch:
+      tags: [ai]
+      summary: Rename or update a saved Bloom chat (W2.19)
+      operationId: updateAiChat
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: authenticated
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: chatId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                messages: { type: array, items: { type: object, required: [role, content], properties: { role: { type: string, enum: [user, assistant] }, content: { type: string } } } }
+      responses:
+        "200":
+          description: Updated chat
+          content:
+            application/json:
+              schema: { type: object, required: [chat], properties: { chat: { type: object, additionalProperties: true } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/ai/chats/{chatId}/archive:
+    post:
+      tags: [ai]
+      summary: Archive a saved Bloom chat (W2.19)
+      operationId: archiveAiChat
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: authenticated
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: chatId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Archived
+          content:
+            application/json:
+              schema: { type: object, required: [ok], properties: { ok: { type: boolean } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/ai/usage:
+    get:
+      tags: [ai]
+      summary: List monthly study-helper usage counters (W2.19)
+      operationId: listAiUsage
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.finance.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: month
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Usage counters
+          content:
+            application/json:
+              schema: { type: object, required: [month, items], properties: { month: { type: string }, items: { type: array, items: { type: object, additionalProperties: true } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/ai/settings:
+    put:
+      tags: [ai]
+      summary: Toggle Bloom AI on/off for the school (W2.19)
+      operationId: saveAiSchoolSettings
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.finance.administer]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ai_enabled]
+              additionalProperties: false
+              properties:
+                ai_enabled: { type: boolean }
+                access_mode: { type: string, enum: [all, opt_in] }
+      responses:
+        "200":
+          description: Updated AI settings
+          content:
+            application/json:
+              schema: { type: object, required: [settings], properties: { settings: { type: object, additionalProperties: true } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/health/medications/schedules/{scheduleId}/stop:
+    post:
+      tags: [Health]
+      summary: Stop an active medication schedule (W2.2b)
+      operationId: stopMedicationSchedule
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.medication.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: scheduleId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: [string, "null"], maxLength: 500 }
+      responses:
+        "200":
+          description: Stopped schedule
+          content:
+            application/json:
+              schema: { type: object, required: [schedule], properties: { schedule: { type: object, additionalProperties: true } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/transport-routes/{routeId}/riders-detail:
+    get:
+      tags: [Transport]
+      summary: List route riders with names and home pins (W2.5c)
+      operationId: listRouteRidersDetail
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.transport.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: routeId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Route riders with home details
+          content:
+            application/json:
+              schema: { type: object, required: [riders], properties: { riders: { type: array, items: { type: object, additionalProperties: true } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/timetable-coverage:
+    get:
+      tags: [academics]
+      summary: List period-level timetable coverage (W2.21)
+      operationId: listTimetableCoverage
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          schema: { type: string }
+        - name: to
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Timetable coverage entries
+          content:
+            application/json:
+              schema: { type: object, required: [items], properties: { items: { type: array, items: { type: object, additionalProperties: true } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [academics]
+      summary: Record period-level timetable coverage (W2.21)
+      operationId: createTimetableCoverage
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slot_id, cover_date]
+              additionalProperties: false
+              properties:
+                slot_id: { type: string, format: uuid }
+                cover_date: { type: string }
+                absent_staff_id: { type: [string, "null"], format: uuid }
+                cover_staff_id: { type: [string, "null"], format: uuid }
+                note: { type: [string, "null"], maxLength: 500 }
+      responses:
+        "201":
+          description: Created coverage entry
+          content:
+            application/json:
+              schema: { type: object, required: [coverage], properties: { coverage: { type: object, additionalProperties: true } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/timetable-coverage/{coverageId}/cancel:
+    post:
+      tags: [academics]
+      summary: Cancel a period-level timetable coverage entry (W2.21)
+      operationId: cancelTimetableCoverage
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: coverageId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Cancelled coverage
+          content:
+            application/json:
+              schema: { type: object, required: [coverage], properties: { coverage: { type: object, additionalProperties: true } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/activities/{activityId}/events:
+    get:
+      tags: [Activities]
+      summary: List events for an activity (W2.22)
+      operationId: listActivityEvents
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.activity.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: activityId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Activity events
+          content:
+            application/json:
+              schema: { type: object, required: [events], properties: { events: { type: array, items: { type: object, additionalProperties: true } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Activities]
+      summary: Create an activity event (W2.22)
+      operationId: createActivityEvent
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.activity.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: activityId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, event_date]
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 1, maxLength: 160 }
+                kind: { type: string, enum: [fixture, competition, trip, performance, award, other] }
+                event_date: { type: string }
+                location: { type: [string, "null"], maxLength: 200 }
+                description: { type: string, maxLength: 4000 }
+                results_summary: { type: [string, "null"], maxLength: 2000 }
+      responses:
+        "201":
+          description: Created event
+          content:
+            application/json:
+              schema: { type: object, required: [event], properties: { event: { type: object, additionalProperties: true } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/me/children/{learnerId}/activity-events:
+    get:
+      tags: [family]
+      summary: List activity events for a parent's child (W2.22)
+      operationId: listChildActivityEvents
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.family.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: learnerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Child's activity events
+          content:
+            application/json:
+              schema: { type: object, required: [events], properties: { events: { type: array, items: { type: object, additionalProperties: true } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }

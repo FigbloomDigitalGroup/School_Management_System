@@ -1,5 +1,6 @@
 // The new API's client side (FIG-1890). Schema types are in ./schema (generated; `npm run api:types`), not re-exported:
 // import `paths` or `components` from "./api/schema" where a type is needed.
+export * from "./modulesApi";
 export * from "./errors";
 export * from "./tokenStore";
 export * from "./client";
