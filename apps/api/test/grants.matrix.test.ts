@@ -52,6 +52,8 @@ const EXPECTED: Record<string, string[]> = {
   homework_submissions: ["INSERT", "SELECT"],
   learning_materials: ["INSERT", "SELECT"],
   report_card_publications: ["INSERT", "SELECT"],
+  // Migration 153 (W2.9): the class teacher's and principal's comment per learner; cleared by setting the text to NULL, never deleted.
+  report_card_comments: ["INSERT", "SELECT"],
   grading_schemes: ["INSERT", "SELECT"],
   curriculum_provenance: ["INSERT", "SELECT"],
   learning_areas: ["INSERT", "SELECT"],
@@ -356,6 +358,8 @@ const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
   ],
   // Migration 134 adds cleared_at / cleared_by: a rating is cleared, never deleted (W1.10c).
   learner_competency_ratings: ["cleared_at", "cleared_by", "level_code", "rated_at", "rated_by", "row_version"],
+  // Migration 153 (W2.9): the two comment texts and who and when; the cell (school, term, class, learner) never changes.
+  report_card_comments: ["principal_comment", "teacher_comment", "updated_at", "updated_by"],
   // Migration 107: a higher-education section's instructor. Migration 132 (W1.8): its room and capacity, and nothing else about the
   // section; a course's title and department (never the code or the credit hours); an enrolment's withdrawal (status, who, when);
   // a section meeting's weekday, times, label, room and archive state.
@@ -385,6 +389,7 @@ const ACADEMICS_079_NEVER_UPDATABLE: Record<string, string[]> = {
   cbe_assessments: ["id", "tenant_id", "class_id", "learning_area_id", "term_id", "created_at", "created_by"],
   cbe_results: ["id", "tenant_id", "cbe_assessment_id", "learner_id", "strand_id", "learning_outcome_id", "created_at"],
   learner_competency_ratings: ["id", "tenant_id", "term_id", "learner_id", "kind", "item", "created_at"],
+  report_card_comments: ["id", "tenant_id", "term_id", "class_id", "learner_id", "created_at"],
   he_courses: ["id", "tenant_id", "code", "credit_hours", "created_at", "created_by"],
   he_sections: ["id", "tenant_id", "course_id", "term_id", "label", "created_at", "created_by"],
   he_enrolments: ["id", "tenant_id", "section_id", "learner_id", "created_at", "created_by"],

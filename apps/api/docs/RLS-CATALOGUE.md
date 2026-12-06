@@ -39,6 +39,7 @@ no mode GUC and no application-settable bypass.
 | `homework_submissions` | tenant (`SELECT, INSERT` + column-level `UPDATE` of the marking columns only: who marked it, in which role, when, and the clear; no `DELETE`: an undo keeps the row; the item and the learner are composite foreign keys) | same | 135 | `homework.handIn` |
 | `learning_materials` | tenant, metadata only | same | 030 | `stage9.academics` |
 | `report_card_publications` | tenant | same | 030 | `stage9.academics` |
+| `report_card_comments` | tenant (`SELECT, INSERT` and a column-level `UPDATE` of the two texts, who and when; no `DELETE`: clearing sets the text to NULL) | same | 153 | `reportCards.options` |
 | `grading_schemes` | tenant | same | 030 | `stage9.academics` |
 | `curriculum_provenance` | tenant (platform rows have a null tenant and are invisible to the runtime role) | same | 031 | `stage9.academics` |
 | `learning_areas` | tenant | same | 031 | `stage9.academics` |
