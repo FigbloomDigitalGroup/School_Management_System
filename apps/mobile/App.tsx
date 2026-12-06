@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ActivityIndicator, StatusBar, View } from "react-native";
-import { CONSOLE_INFO, askWhoIsSignedIn, consolesFor, fetchMyAdminAreas, fetchMyOrganizations, fetchPhoneProfile, fetchPhoneSchool, onSessionChange, openSession, sessionSchoolSuspended, type AdminArea, type PhoneSchool, type Role } from "@figbloom/shared";
+import { CONSOLE_INFO, askWhoIsSignedIn, consolesFor, fetchMyAdminAreas, fetchMyOrganizations, fetchPhoneProfile, fetchPhoneSchool, onApi, onSessionChange, openSession, sessionSchoolSuspended, type AdminArea, type PhoneSchool, type Role } from "@figbloom/shared";
 import "./src/lib/client";
 import { AdminNavigation } from "./src/adminNavigation";
 import { FingerprintLock } from "./src/components/FingerprintLock";
 import { NoConnection, SavedCopyFrame } from "./src/components/OfflineNotice";
+import { clearSessionEnded, sessionEndedReason, subscribeSessionEnded } from "./src/lib/apiSessionEnd";
+import { prepareApiSession } from "./src/lib/apiSwitch";
 import { ConsoleSwitchProvider, type Console } from "./src/lib/consoleSwitch";
 import type { OrgSession, PlatformSession } from "./src/lib/outsideSession";
 import { readSavedSession, saveSession, type AppSession } from "./src/lib/savedSession";
@@ -75,6 +77,9 @@ function AppContent() {
   // sign-in says why instead of just coming back.
   const unsupportedFound = useRef(false);
   const [unsupportedNotice, setUnsupportedNotice] = useState(false);
+  // API build only (null on Supabase): why the session ended since the person last signed in -- the server refused it, or its own
+  // expiry passed (lib/apiSessionEnd.ts). Sign-in says so, with the school and ID filled in.
+  const endedReason = useSyncExternalStore(subscribeSessionEnded, sessionEndedReason);
   // Which console is on screen, for someone who holds more than one. Anyone not on it (or whose first console is another) is on their first.
   const [consoleOn, setConsoleOn] = useState<Console>("own");
 
@@ -82,6 +87,8 @@ function AppContent() {
     let alive = true;
 
     async function load() {
+      // API build: the keychain is read (and the Supabase-era login cleared) before anything asks the server who is signed in.
+      if (onApi()) await prepareApiSession();
       const opened = await openSession<Session, FreshExtra>({
         whoIsSignedIn: askWhoIsSignedIn,
         storedUserId,
@@ -180,11 +187,13 @@ function AppContent() {
       } else if (opened.status === "online") {
         setSuspendedNotice(false);
         setUnsupportedNotice(false);
+        clearSessionEnded();
         const mustChoose = opened.extra.mustChoose && !passwordChosen.current;
         shown.current = opened.session;
         setSession(opened.session); setConnection("ok");
         setChoosePassword(mustChoose ? { fullName: opened.extra.fullName, loginId: opened.extra.loginId } : null);
       } else if (opened.status === "saved-copy") {
+        clearSessionEnded();
         shown.current = opened.session;
         setSession(opened.session); setConnection("saved");
       } else if (!shown.current) {
@@ -278,7 +287,7 @@ function AppContent() {
         </FingerprintLock>
       ) : connection === "none" ? (
         <NoConnection onRetry={() => retry.current()} retrying={retrying} onSignOut={() => void signOutOfThisPhone()} />
-      ) : <SignIn key={suspendedNotice ? "suspended" : unsupportedNotice ? "unsupported" : "sign-in"} suspendedAtStart={suspendedNotice} unsupportedAtStart={unsupportedNotice} />}
+      ) : <SignIn key={suspendedNotice ? "suspended" : unsupportedNotice ? "unsupported" : endedReason ? "ended" : "sign-in"} suspendedAtStart={suspendedNotice} unsupportedAtStart={unsupportedNotice} endedAtStart={endedReason} />}
     </SafeAreaProvider>
   );
 }
