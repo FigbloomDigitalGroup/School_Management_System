@@ -32,7 +32,11 @@ export { recentAnnouncementFromApi, activeApiChannels } from "./announcementsApi
 export { feeItemFromApi } from "./feesApi";
 export { earlySignOutFromApi, ATTENDANCE_WRITE_CONCURRENCY } from "./attendanceApi";
 export { API_LEAVE_REASON_MIN, leaveRequestFromApi, leaveStatusFromApi } from "./leaveApi";
-export { apiPublishClassReportCard, apiCanWriteCompetencyRatings, resetCompetencyRatingVersions } from "./reportCardsApi";
+export {
+  apiPublishClassReportCard, apiCanWriteCompetencyRatings, resetCompetencyRatingVersions, apiFetchReportCardComments, apiSaveReportCardComments,
+  apiReportCardRights, reportCardPostBody, COMMENT_PUT_LIMIT,
+  type ApiReportCardChoice, type ReportCardCommentRow, type ReportCardCommentEntry, type ReportCardRights,
+} from "./reportCardsApi";
 export { inventoryItemFromApi, inventoryIssueFromApi, INVENTORY_ISSUE_CONCURRENCY } from "./inventoryApi";
 export {
   accessLockedReason, apiFetchAccessPeople, apiFetchStaffAreas, apiSetStaffAreas, apiFetchGuardianAccess, apiSetGuardianAccess, guardianAccessFromCodes, apiFetchOrgDelegations,

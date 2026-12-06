@@ -2,8 +2,10 @@ import { supabase } from "./supabase";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import {
-  apiFetchClassReportCards, apiFetchReportCardSetup, apiFetchTermExams, apiFetchUnpublishedMarks, apiSaveReportCards,
+  apiFetchClassReportCards, apiFetchReportCardSetup, apiFetchTermExams, apiFetchUnpublishedMarks, apiSaveReportCardComments, apiSaveReportCards,
+  type ApiReportCardChoice,
 } from "./api/reportCardsApi";
+import { activeTenantId } from "./api/peopleApi";
 import { fetchAllPages } from "./paging";
 import { gradeFor, pointsFor, summarise } from "./grading";
 import { gradingSchemeFor, rubricFor, type GradingSchemeId } from "./gradingSchemes";
@@ -393,6 +395,11 @@ export interface StoredReportCard {
   principalComment: string | null;
   publishedAt: string | null;
   preparedAt: string;
+  /**
+   * API build only (W2.9): whether the newest published card holds these comments. null = nothing published yet, true = it does,
+   * false = changed since it was sent (they reach families with the next publication). Left out on Supabase.
+   */
+  onPublishedCard?: boolean | null;
 }
 
 interface CardRow {
@@ -420,9 +427,9 @@ export async function fetchClassReportCards(termId: string, classId: string): Pr
  * re-prepare it. Returns how many were saved and how many were skipped.
  */
 export async function saveReportCards(
-  tenantId: string, termId: string, classId: string, cards: ReportCardData[],
+  tenantId: string, termId: string, classId: string, cards: ReportCardData[], choice?: ApiReportCardChoice,
 ): Promise<{ saved: number; skippedPublished: number }> {
-  if (onApi()) return apiSaveReportCards(tenantId, termId, classId);
+  if (onApi()) return apiSaveReportCards(tenantId, termId, classId, choice);
   const existing = await fetchClassReportCards(termId, classId);
   const published = new Set(existing.filter((c) => c.publishedAt).map((c) => c.studentId));
   const rows = cards.filter((c) => !published.has(c.learner.id)).map((c) => ({
@@ -435,9 +442,21 @@ export async function saveReportCards(
   return { saved: rows.length, skippedPublished: cards.length - rows.length };
 }
 
-/** Admins write both comments directly. */
-export async function saveReportCardComments(id: string, comments: { teacher?: string | null; principal?: string | null }): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Report card comments");
+/**
+ * On the API build a card is one learner of a class-level publication (its id is `publication:learner`), and comments are kept per
+ * learner, class and term, so the card's class and term say where to write (W2.9).
+ */
+async function saveOnApi(id: string, card: Pick<StoredReportCard, "termId" | "classId"> | undefined, texts: { teacher?: string | null; principal?: string | null }): Promise<void> {
+  const learnerId = id.split(":")[1];
+  if (!card?.classId || !learnerId) throw new Error("This report card is missing its class or term. Reload the page and try again.");
+  await apiSaveReportCardComments(activeTenantId(), card.termId, card.classId, [{ learnerId, ...texts }]);
+}
+
+/** Admins write both comments directly. On the API build pass the card as the third argument. */
+export async function saveReportCardComments(
+  id: string, comments: { teacher?: string | null; principal?: string | null }, card?: Pick<StoredReportCard, "termId" | "classId">,
+): Promise<void> {
+  if (onApi()) return saveOnApi(id, card, comments);
   const patch: Record<string, string | null> = {};
   if (comments.teacher !== undefined) patch.teacher_comment = comments.teacher?.trim() || null;
   if (comments.principal !== undefined) patch.principal_comment = comments.principal?.trim() || null;
@@ -446,9 +465,9 @@ export async function saveReportCardComments(id: string, comments: { teacher?: s
   if (!data?.length) throw new Error("Only the school office can change this report card.");
 }
 
-/** The class teacher's comment, for a class teacher (admins may use it too). */
-export async function saveTeacherComment(id: string, comment: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Report card comments");
+/** The class teacher's comment, for a class teacher (admins may use it too). On the API build it sends the class teacher's text only, and pass the card as the third argument. */
+export async function saveTeacherComment(id: string, comment: string, card?: Pick<StoredReportCard, "termId" | "classId">): Promise<void> {
+  if (onApi()) return saveOnApi(id, card, { teacher: comment });
   const { error } = await supabase().rpc("set_report_card_teacher_comment", { p_card_id: id, p_comment: comment });
   if (error) throw new Error(error.message);
 }
@@ -538,8 +557,30 @@ export async function fetchUnpublishedMarks(classId: string, examIds: string[]):
   return [...left.values()].sort((a, b) => a.examName.localeCompare(b.examName) || a.subjectName.localeCompare(b.subjectName));
 }
 
-export async function fetchTermExams(termId: string): Promise<{ id: string; name: string; outOf: number; published: boolean }[]> {
-  if (onApi()) return apiFetchTermExams(termId);
+/**
+ * One exam of the choice list. On the API build an exam is every assessment of the class that shares a title, so it also carries the
+ * assessments behind it: `assessmentIds` all of them (for the unpublished-marks check), `publishedAssessmentIds` those that can count on a
+ * card (what `POST /report-cards` takes). Supabase exams carry neither: the exam's own id is the id.
+ */
+export interface ExamChoice {
+  id: string;
+  name: string;
+  outOf: number;
+  published: boolean;
+  assessmentIds?: string[];
+  publishedAssessmentIds?: string[];
+}
+
+/** The ids behind the chosen exams: the ones that count on a card (`counted`), or all of them (`all`, for checking unpublished marks). */
+export function assessmentIdsOf(exams: ExamChoice[], chosen: string[], which: "counted" | "all"): string[] {
+  const want = new Set(chosen);
+  const ids = exams.filter((e) => want.has(e.id)).flatMap((e) => (which === "counted" ? e.publishedAssessmentIds : e.assessmentIds) ?? [e.id]);
+  return [...new Set(ids)];
+}
+
+/** `classId` narrows the API build's list to that class and groups it by title; Supabase exams are not per class, so it is ignored there. */
+export async function fetchTermExams(termId: string, classId?: string): Promise<ExamChoice[]> {
+  if (onApi()) return apiFetchTermExams(termId, classId);
   const { data, error } = await supabase().from("exams").select("id, name, out_of, published_at").eq("term_id", termId)
     .returns<{ id: string; name: string; out_of: number; published_at: string | null }[]>();
   if (error) throw new Error(error.message);
