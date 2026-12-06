@@ -77,6 +77,11 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 110: student accounts (docs/STUDENT-ACCOUNTS.md)
   "student_my_learner()": { secdef: true, grantees: ["figbloom_app"], why: "learner_accounts is owner-only: the calling account's own learner in the current school (live link, active account, student membership, active learner); no argument, so no other account can be asked about" },
   "student_account_actor_may_manage(uuid)": { secdef: true, grantees: [], why: "internal: is the GUC actor the school office of the tenant in context (super administrator, school administrator, or teacher/staff holding the People area)" },
+  // Migration 150 (bulk invitations, docs/BULK-INVITATIONS.md).
+  "account_bulk_invite_staff(uuid,jsonb,boolean,timestamp with time zone)": { secdef: true, grantees: ["figbloom_app"], why: "school administrator only (re-checked): loops over staff records, one subtransaction each, calling account_create_invitation (and account_revoke_invitation for a re-send); account_tokens is owner-only; returns outcomes and, for a new invitation only, the address to e-mail" },
+  "guardian_bulk_invite(uuid,jsonb,boolean,timestamp with time zone)": { secdef: true, grantees: ["figbloom_app"], why: "school administrator only (re-checked): loops over guardian records under the guardian row lock, one subtransaction each, calling guardian_create_invitation by e-mail; guardian_invitations and guardian_accounts are owner-only" },
+  "student_account_create_many(uuid,jsonb)": { secdef: false, grantees: ["figbloom_app"], why: "INVOKER, no privilege of its own: loops over learners calling student_account_create (office check, ST- number, audit) in one subtransaction each" },
+  "invitation_people(uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "who has not signed in yet, per kind (staff, guardians, learners): invitation state and newest session of the linked account from owner-only tables; actor re-checked; no address, phone, token or admission number" },
   "student_account_create(uuid,uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "the school office makes a learner's login (Argon2id hash from the API, must_change_password, ST- number under the per-school login-id lock, one live login per learner); audited" },
   "student_account_reset_password(uuid,uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "the school office sets a new one-time password hash on a live learner login, forces a change and ends every session; audited" },
   "student_account_revoke(uuid,uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "the school office revokes a learner login (final): link closed, student membership archived, sessions ended; audited" },
@@ -632,6 +637,9 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "class_promotion_notice_users(uuid,uuid[])",
   "student_my_learner()",
   "teacher_chat_parents()",
+  "account_bulk_invite_staff(uuid,jsonb,boolean,timestamp with time zone)",
+  "guardian_bulk_invite(uuid,jsonb,boolean,timestamp with time zone)",
+  "invitation_people(uuid,text)",
   "student_account_create(uuid,uuid,text)",
   "student_account_reset_password(uuid,uuid,text)",
   "student_account_revoke(uuid,uuid,text)",
