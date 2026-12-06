@@ -185,6 +185,8 @@ export const ADMIN_AREA_PAGES: Record<AdminArea, { to: string; label: string }[]
 export const ADMIN_PAGE_AREA: Record<string, AdminArea | "full" | null> = {
   "admin": null,
   "admin/people": "people",
+  // bulk sign-in invitations (API build): school administrators only; the page also needs identity.accounts.manage
+  "admin/sign-in-invitations": "full",
   "admin/classes": "academics",
   "admin/subjects": "academics",
   "admin/courses": "academics",
