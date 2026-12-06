@@ -1,7 +1,7 @@
 import { LEVELS, subjectOffered, yearSortKey } from "../levels";
 import type { ClassGroup, ClassLevel, Subject, Term } from "../types";
 import { NotOnApiError } from "../capabilities";
-import { planNextYear, type NextYearRow } from "../nextYearPlan";
+import { planNextYear, type NewClassProposal, type NextYearRow } from "../nextYearPlan";
 import { PROMOTION_MAX_CLASSES, PROMOTION_MAX_LEARNERS, promotionWindowFromRoster, type PromotionTargetYear, type PromotionWindowData } from "../promotion";
 import type { PromotionRosterRow } from "../schoolSetup";
 import { apiClient } from "./client";
@@ -424,6 +424,14 @@ export async function apiFetchNextYearSetup(tenantId: string, schoolLevels: Clas
 }
 
 export interface NextYearResult { year: AcademicYear; yearMade: boolean; classesMade: number }
+
+/**
+ * What `apiSetUpNextYear` is given for the ticked proposals (`classesToMake`): the name as edited, the level, year-group, pathway, stream and room,
+ * and NEVER a class teacher, whichever way the class was proposed (the year-group above, new intake, or for learners who repeat).
+ */
+export function newClassesFromProposals(proposals: NewClassProposal[]): ApiNewClass[] {
+  return proposals.map((c) => ({ name: c.name, level: c.level, formLevel: c.formLevel, pathway: c.pathway, stream: c.stream, room: c.room, classTeacherId: null }));
+}
 
 /**
  * Applies "Set up next year": finds or makes the year (not current), then makes the classes one by one. A refusal of the year stops it before any

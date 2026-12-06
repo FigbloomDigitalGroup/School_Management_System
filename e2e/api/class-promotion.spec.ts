@@ -11,14 +11,15 @@ import { axeFindings, isKnownContrast } from "../support/qa16";
  * Classes page. One admin sign-in (the API accepts each TOTP step once), then the scenarios run in order on classes this spec makes itself.
  *
  * It shares the seeded school with the other API specs, so it only ever ticks its own ZZ class in "Set up next year" (the seeded classes are
- * left unticked, so no next-year copy of a class another spec uses is made). It does make next year's academic year when the school has none.
+ * left unticked, so no next-year copy of a class another spec uses is made; that holds for the rows for the SAME year-group again too, "New intake"
+ * and "For learners who repeat": scenario 2 ticks only its own class's row for the year above, scenario 2b only its own class's intake row). It does make next year's academic year when the school has none.
  * Every name carries a per-run suffix, so a second run against the same database does not meet the first run's classes; the one thing that
  * differs on a second run is whether next year already existed, and the few lines that depend on it read the API first.
  *
  * The Promote window sends Graduating rows as `graduates` and Leaving rows as `leavers`, so the API stores the reason (`departure_reason`: graduated or left,
  * read back through `GET /learners/{id}`), and a learner chosen as "Repeat" lands in next year's class of the SAME year-group (scenario 3b).
  * It also ALWAYS asks the API to tell the families (`notify_families: true`): the toast counts the notices ("... 2 notices sent." or, when nobody had a login
- * linked, "No one could be reached..."), and scenario 3c reads the notices back through the API as the learners who were told (the office makes each learner's own login;
+ * linked, "No one could be reached..."), and scenario 3d reads the notices back through the API as the learners who were told (the office makes each learner's own login;
  * a guardian's account needs the invitation flow, so the guardian recipient is covered by apps/api/test/classes.promotionNotices.test.ts, not here).
  *
  * Set PROMOTION_SHOTS_DIR to a folder to also save screenshots of both windows at 1280, 760 and 390 px (nothing is written otherwise).
@@ -72,7 +73,10 @@ async function signInAdmin(page: Page, seed: SeedOutput) {
   }
 }
 
-interface ApiClass { id: string; name: string; academic_year_id: string; form_level: number }
+interface ApiClass {
+  id: string; name: string; academic_year_id: string; form_level: number;
+  education_level?: string; stream?: string | null; pathway?: string | null; class_teacher_staff_id?: string | null;
+}
 interface ApiYear { id: string; label: string; is_current: boolean }
 interface ApiMembership { id: string; learner_id: string; class_id: string }
 interface ApiLearnerRead { id: string; active: boolean; departure_reason?: "graduated" | "left" | null }
@@ -341,7 +345,7 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     }
 
     // The proposal for this spec's class: the next year-group in the name, the same stream; the year-group column carries "Form 2".
-    const mainRow = dialog.locator("tr", { hasText: fx.main.name });
+    const mainRow = dialog.locator('tr[data-kind="new"][data-purpose="above"]', { hasText: fx.main.name });
     await expect(mainRow).toHaveAttribute("data-kind", "new");
     await expect(mainRow.getByLabel(`Name of next year's class for ${fx.main.name}`)).toHaveValue(fx.main.nextName);
     await expect(mainRow.getByRole("checkbox")).toBeChecked();
@@ -349,7 +353,7 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     await expect(mainRow).toContainText(fx.main.stream);
 
     // The top of the school has nothing above it: greyed, with its words, and not tickable.
-    const topRow = dialog.locator("tr", { hasText: fx.top.name });
+    const topRow = dialog.locator('tr[data-kind="graduating"]', { hasText: fx.top.name });
     await expect(topRow).toHaveAttribute("data-kind", "graduating");
     await expect(topRow).toContainText("Graduating, no class above");
     await expect(topRow.getByRole("checkbox")).toBeDisabled();
@@ -358,17 +362,19 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     const crowdRow = dialog.locator("tr", { hasText: fx.crowd.name });
     await expect(crowdRow.getByLabel(`Name of next year's class for ${fx.crowd.name}`)).toHaveValue(fx.crowd.name.replace("Form 3", "Form 4"));
 
-    // Untick every row but this spec's own (so no seeded class gets a next-year copy).
+    // Untick every row but this spec's own row for the year above (so no seeded class gets a next-year copy, and the intake row of this spec's own
+    // class is left for scenario 2b).
     const boxes = dialog.locator('tr[data-kind="new"]');
     for (let i = 0; i < (await boxes.count()); i += 1) {
       const row = boxes.nth(i);
-      if (!(await row.innerText()).includes(fx.main.name)) await row.getByRole("checkbox").uncheck();
+      const own = (await row.getAttribute("data-purpose")) === "above" && (await row.innerText()).includes(fx.main.name);
+      if (!own) await row.getByRole("checkbox").uncheck();
     }
     await expect(dialog.locator('tr[data-kind="new"] input[type="checkbox"]:checked')).toHaveCount(1);
     await expect(dialog.getByText("1 to make", { exact: false }).first()).toBeVisible();
 
     // A name clash: two ticked rows with the same name. Apply is off and the sentence is on screen. Then untick the other and it clears.
-    const east = dialog.locator('tr[data-kind="new"]', { hasText: "Form 1 East" });
+    const east = dialog.locator('tr[data-kind="new"][data-purpose="above"]', { hasText: "Form 1 East" });
     await east.getByRole("checkbox").check();
     await mainRow.getByLabel(`Name of next year's class for ${fx.main.name}`).fill("Form 2 East");
     await expect(dialog.getByRole("alert").filter({ hasText: /Form 2 East/ }).first()).toContainText(/also called Form 2 East|already has a class called Form 2 East/);
@@ -420,6 +426,76 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     await expect(crowdAgain.getByRole("alert")).toHaveText(`${fx.nextLabel} already has a class called ${editedName}.`);
     await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
     await shot("w1280-setup-reopened-clash");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("2b. Set up next year, the entry year-group: the Form 1 class gets a New intake row, made as a class of its own, and the rows that name why show their label", async () => {
+    await openClasses();
+    await page.getByRole("button", { name: "Set up next year" }).click();
+    const dialog = setUpDialog();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(/to make/)).toBeVisible({ timeout: 15_000 });
+
+    // The Form 1 class: nothing below Form 1 feeds next year's Form 1, so there is a row for the SAME year-group, ticked, with the class's own name and stream.
+    const intake = dialog.locator('tr[data-kind="new"][data-purpose="intake"]', { hasText: fx.main.name });
+    await expect(intake).toHaveCount(1);
+    await expect(intake).toContainText("New intake");
+    await expect(intake.getByRole("checkbox")).toBeChecked();
+    await expect(intake.getByLabel(`New intake: name of the class like ${fx.main.name}`)).toHaveValue(fx.main.name);
+    await expect(intake).toContainText("Form 1");
+    await expect(intake).toContainText(fx.main.stream);
+    // The row for the year above (made in scenario 2) is still "Already made", once.
+    await expect(dialog.locator('tr[data-kind="already"]', { hasText: fx.main.name })).toHaveCount(1);
+    // A class that nothing below feeds but whose year-group has a year below: "For learners who repeat", never "New intake".
+    const repeat = dialog.locator('tr[data-kind="new"][data-purpose="repeat"]', { hasText: fx.crowd.name });
+    await expect(repeat).toHaveCount(1);
+    await expect(repeat).toContainText("For learners who repeat");
+    await expect(repeat).not.toContainText("New intake");
+    // The top of the school keeps its greyed row, and its own year-group again is the repeat row.
+    await expect(dialog.locator('tr[data-kind="graduating"]', { hasText: fx.top.name })).toHaveCount(1);
+    await expect(dialog.locator('tr[data-kind="new"][data-purpose="repeat"]', { hasText: fx.top.name })).toHaveCount(1);
+
+    // Make only this spec's own intake class (no seeded class gets a next-year copy).
+    const rows = dialog.locator('tr[data-kind="new"]');
+    for (let i = 0; i < (await rows.count()); i += 1) {
+      const row = rows.nth(i);
+      const own = (await row.getAttribute("data-purpose")) === "intake" && (await row.innerText()).includes(fx.main.name);
+      if (!own) await row.getByRole("checkbox").uncheck();
+    }
+    await expect(dialog.locator('tr[data-kind="new"] input[type="checkbox"]:checked')).toHaveCount(1);
+    await expect(dialog.getByText("1 to make", { exact: false }).first()).toBeVisible();
+
+    // The new rows can be unticked and renamed like the others, and a blank name is said and holds Apply back (then it clears).
+    await intake.getByRole("checkbox").uncheck();
+    await expect(intake.getByLabel(`New intake: name of the class like ${fx.main.name}`)).toBeDisabled();
+    await intake.getByRole("checkbox").check();
+    await intake.getByLabel(`New intake: name of the class like ${fx.main.name}`).fill("");
+    await expect(intake.getByRole("alert")).toHaveText("Give the class a name.");
+    await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await intake.getByLabel(`New intake: name of the class like ${fx.main.name}`).fill(fx.main.name);
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(page.getByRole("status").getByText(`1 class made in ${fx.nextLabel}.`)).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByText(`${fx.nextLabel}: 1 class made`)).toBeVisible();
+    await dialog.locator("button", { hasText: /^Close$/ }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // The API: next year holds a Form 1 class of this run's stream, a secondary class, and no class teacher; and nothing else of this run's was made.
+    const years = (await api<{ academic_years: ApiYear[] }>("GET", tenantPath("/academic-years?limit=100"))).academic_years;
+    const next = years.find((y) => y.label === fx.nextLabel)!;
+    const madeClasses = (await api<{ classes: ApiClass[] }>("GET", tenantPath(`/classes?academicYearId=${next.id}&limit=100`))).classes;
+    const intakeClasses = madeClasses.filter((c) => c.name === fx.main.name);
+    expect(intakeClasses).toHaveLength(1);
+    expect(intakeClasses[0]).toMatchObject({ form_level: 1, education_level: "secondary", stream: fx.main.stream, pathway: null, class_teacher_staff_id: null });
+    expect(madeClasses.filter((c) => c.name.includes(fx.sfx)).map((c) => c.name).sort()).toEqual([`${fx.main.nextName}${MAIN_EDIT}`, fx.main.name].sort());
+
+    // Run again: the intake class is there, so its row is gone (and the Form 2 row is still Already made).
+    await page.getByRole("button", { name: "Set up next year" }).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(/to make/)).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.locator('tr[data-purpose="intake"]', { hasText: fx.main.name })).toHaveCount(0);
+    await expect(dialog.locator('tr[data-kind="already"]', { hasText: fx.main.name })).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
   });
@@ -569,7 +645,36 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     }
   });
 
-  test("3c. The family notices: the call asks for them, the toast counts them, and the learner who was told reads the notice in their own inbox", async () => {
+  test("3c. Repeat in the entry year-group: a learner chosen as Repeat in the Form 1 class lands in the Form 1 class that Set up next year made", async () => {
+    const { gamma } = fx.main.learners;
+    const years = (await api<{ academic_years: ApiYear[] }>("GET", tenantPath("/academic-years?limit=100"))).academic_years;
+    const nextId = years.find((y) => y.label === fx.nextLabel)!.id;
+    const intakeClass = (await api<{ classes: ApiClass[] }>("GET", tenantPath(`/classes?academicYearId=${nextId}&limit=100`))).classes.find((c) => c.name === fx.main.name)!;
+    expect(intakeClass, "scenario 2b made next year's Form 1 class").toBeTruthy();
+    // Scenario 3 left Gamma in the class.
+    expect((await activeMembers(fx.main.id)).map((m) => m.learner_id)).toEqual([gamma.id]);
+
+    await openClasses();
+    const dialog = await openPromote(fx.main.name);
+    const repeatLabel = `Repeat — same year-group next year (${fx.main.name}, ${fx.nextLabel})`;
+    // Repeat is on offer and enabled, and names the Form 1 class that was made for new intake (it is not the "no class for this year-group" case any more).
+    await expect(repeatOption(dialog, gamma.name)).toBeEnabled();
+    await expect(repeatOption(dialog, gamma.name)).toHaveText(repeatLabel);
+    await expect(dialog).toContainText(`Repeat puts a learner in ${fx.main.name} (${fx.nextLabel}), the same year-group again.`);
+    await expect(dialog).not.toContainText("Repeat is not available");
+    await whereSelect(dialog, gamma.name).selectOption({ label: repeatLabel });
+    expect(await selectedText(whereSelect(dialog, gamma.name))).toBe(repeatLabel);
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click();
+    await expect(page.getByRole("status").getByText(/1 moved up/)).toBeVisible({ timeout: 20_000 });
+    await expect(dialog).toHaveCount(0);
+
+    // The API: Gamma is in next year's Form 1 class, and nobody is left in this year's.
+    expect((await activeMembers(intakeClass.id)).map((m) => m.learner_id)).toEqual([gamma.id]);
+    expect(await activeMembers(fx.main.id)).toEqual([]);
+  });
+
+  test("3d. The family notices: the call asks for them, the toast counts them, and the learner who was told reads the notice in their own inbox", async () => {
     // A class of this spec's own with next year's Form 3 (the default) and Form 2 (Repeat) in one stream. Three learners get their own login
     // (made by the office, as the People page does), one has none, so exactly two of the four who are named can be reached.
     const years = (await api<{ academic_years: ApiYear[] }>("GET", tenantPath("/academic-years?limit=100"))).academic_years;
