@@ -708,15 +708,15 @@ describe("peopleCapabilities", () => {
   it("offers on Supabase everything it had, and not the API-only extras", () => {
     initBackend({ kind: "supabase" });
     const c = peopleCapabilities();
-    expect(c).toMatchObject({ deleteLearner: true, learnerLogins: true, inviteGuardians: true, guardianInvitations: false, staffSignIn: false, staffAccounts: true, learnerHome: true, staffArchive: false, guardianContactForm: false, learnerWithoutClass: false, importByAreaHolders: true, unassignClass: true });
+    expect(c).toMatchObject({ deleteLearner: true, learnerLogins: true, inviteGuardians: true, guardianInvitations: false, staffSignIn: false, signInInvitations: false, staffAccounts: true, learnerHome: true, staffArchive: false, guardianContactForm: false, learnerWithoutClass: false, importByAreaHolders: true, unassignClass: true });
   });
 
   it("offers on the API the learner record reads and writes it supports", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     const c = peopleCapabilities();
-    expect(c).toMatchObject({ staffArchive: true, guardianContactForm: true, learnerWithoutClass: true, learnerLogins: true, learnerFees: true, learnerEarlySignOuts: true, learnerActivities: true, unassignClass: true, inviteGuardians: false, guardianInvitations: true, staffSignIn: true, staffAccounts: false });
+    expect(c).toMatchObject({ staffArchive: true, guardianContactForm: true, learnerWithoutClass: true, learnerLogins: true, learnerFees: true, learnerEarlySignOuts: true, learnerActivities: true, unassignClass: true, inviteGuardians: false, guardianInvitations: true, staffSignIn: true, signInInvitations: true, staffAccounts: false });
     // learnerBehaviour: the behaviour log is on the API (docs/web-on-api/behaviour.md)
-    const on = ["staffArchive", "guardianContactForm", "learnerWithoutClass", "learnerLogins", "learnerFees", "learnerEarlySignOuts", "learnerActivities", "unassignClass", "guardianInvitations", "staffSignIn", "learnerBehaviour"];
+    const on = ["staffArchive", "guardianContactForm", "learnerWithoutClass", "learnerLogins", "learnerFees", "learnerEarlySignOuts", "learnerActivities", "unassignClass", "guardianInvitations", "staffSignIn", "signInInvitations", "learnerBehaviour"];
     const off = Object.entries(c).filter(([k]) => !on.includes(k)).filter(([, v]) => v);
     expect(off).toEqual([]);
   });
