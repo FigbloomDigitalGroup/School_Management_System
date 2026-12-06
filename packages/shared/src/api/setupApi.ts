@@ -449,14 +449,20 @@ export async function apiSetUpNextYear(
 // ---------------------------------------------------------------- promoting a class (W2.15)
 
 export type ApiPromotion = components["schemas"]["ClassPromotion"];
-export interface ApiPromotionInput { moves?: { to_class_id: string; learner_ids: string[] }[]; leavers?: string[]; graduates?: string[] }
+export interface ApiPromotionInput {
+  moves?: { to_class_id: string; learner_ids: string[] }[]; leavers?: string[]; graduates?: string[];
+  /** Tell the families (each guardian account and the learner's own login) in the app, in the same transaction (`notify_families`, migration 149). Sent only when true. */
+  notifyFamilies?: boolean;
+}
 
 /**
  * Promotes a class in ONE call (`POST .../classes/{classId}/promotion`, apps/api/docs/CLASS-PROMOTION.md): the learners named in
  * `moves` get a place in a class of a LATER academic year, `leavers` (withdrawn from the school, stored as reason `left`) and `graduates`
  * (completed the last class, stored as `graduated`) are taken off the roll (archived), everyone else stays in the class. All or nothing. `idempotencyKey` is made per click of Apply and sent again, with the same body, on a retry after an answer
  * that never came: the API then answers the first result again instead of refusing because the learners have already moved.
- * An empty list is left out of the body, so a call that names no graduates is the call an API from before `graduates` accepts. The limits the API enforces (500 learners, 50 classes, something named) are said in words here
+ * An empty list is left out of the body, so a call that names no graduates is the call an API from before `graduates` accepts; likewise `notify_families` is in the
+ * body ONLY when `notifyFamilies` is true, so a call without it is byte for byte the call it was and an API from before the notices (migration 149) still accepts it.
+ * The answer carries `notices: { sent }` only when the families were asked for (and an API from before the notices never sends it). The limits the API enforces (500 learners, 50 classes, something named) are said in words here
  * before a request is made. The API's own sentence reaches the person for everything else (400 a target it will not take, 403, 409).
  */
 export async function apiPromoteClass(tenantId: string, classId: string, input: ApiPromotionInput, idempotencyKey: string): Promise<ApiPromotion> {
@@ -469,7 +475,10 @@ export async function apiPromoteClass(tenantId: string, classId: string, input: 
   if (moves.length > PROMOTION_MAX_CLASSES) throw new Error(`Learners can be moved into at most ${PROMOTION_MAX_CLASSES} classes at a time.`);
   const r = await apiClient().post("/v1/tenants/{tenantId}/classes/{classId}/promotion", {
     path: { tenantId, classId }, tenantId, idempotencyKey,
-    body: { ...(moves.length ? { moves } : {}), ...(leavers.length ? { leavers } : {}), ...(graduates.length ? { graduates } : {}) },
+    body: {
+      ...(moves.length ? { moves } : {}), ...(leavers.length ? { leavers } : {}), ...(graduates.length ? { graduates } : {}),
+      ...(input.notifyFamilies === true ? { notify_families: true } : {}),
+    },
   });
   return r.promotion;
 }
