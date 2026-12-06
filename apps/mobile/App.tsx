@@ -6,6 +6,7 @@ import "./src/lib/client";
 import { AdminNavigation } from "./src/adminNavigation";
 import { FingerprintLock } from "./src/components/FingerprintLock";
 import { NoConnection, SavedCopyFrame } from "./src/components/OfflineNotice";
+import { readApiProfile, readSavedForApi } from "./src/lib/apiOpen";
 import { clearSessionEnded, sessionEndedReason, subscribeSessionEnded } from "./src/lib/apiSessionEnd";
 import { prepareApiSession } from "./src/lib/apiSwitch";
 import { ConsoleSwitchProvider, type Console } from "./src/lib/consoleSwitch";
@@ -93,6 +94,13 @@ function AppContent() {
         whoIsSignedIn: askWhoIsSignedIn,
         storedUserId,
         readProfile: async (userId) => {
+          // API build: its own read (lib/apiOpen.ts: a 401 is signed out, the password-change gate, the active school). Supabase's is below.
+          if (onApi()) {
+            const { read, why } = await readApiProfile(userId);
+            if (why === "suspended") suspendedFound.current = true;
+            if (why === "unsupported") unsupportedFound.current = true;
+            return read;
+          }
           const read = await fetchPhoneProfile(userId).then((row) => ({ row }), () => null);
           if (!read) return "no-signal";
           const profile = read.row;
@@ -164,7 +172,7 @@ function AppContent() {
           }
           return { session: fresh, extra: { fullName: profile.full_name, loginId: profile.login_id, mustChoose: profile.must_change_password } };
         },
-        readSaved: readSavedSession,
+        readSaved: onApi() ? readSavedForApi : readSavedSession,
         // A driver's screen (assignment, trip, riders) and staff's (rosters, registers, marks, the school's records) are
         // all live data: with nothing to show offline they get the "No connection" page, so nothing is saved for them.
         save: async (userId, saved) => { if (saved.role === "parent" || saved.role === "student") await saveSession(userId, saved); },
@@ -257,7 +265,8 @@ function AppContent() {
                 profileId={session.profileId}
                 fullName={choosePassword.fullName}
                 loginId={choosePassword.loginId}
-                onDone={() => { passwordChosen.current = true; setChoosePassword(null); }}
+                // API build: until the password was chosen the server refused every school read, so read again for the full session.
+                onDone={() => { passwordChosen.current = true; setChoosePassword(null); if (onApi()) retry.current(); }}
                 // The way out is a prop since the API sign-in reuses this screen as a step (it has its own): see ChoosePassword.tsx.
                 onLeave={signOutOfThisPhone}
               />

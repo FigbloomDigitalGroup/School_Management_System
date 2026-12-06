@@ -215,9 +215,5 @@ describe("fetchTeacherSubjectAssignments", () => {
     await expect(fetchTeacherSubjectAssignments("p1")).rejects.toThrow("boom");
   });
 
-  it("on the API says it is not there yet, and asks nothing", async () => {
-    const api = bootApi({});
-    await expect(fetchTeacherSubjectAssignments("p1")).rejects.toBeInstanceOf(NotOnApiError);
-    expect(api.calls).toHaveLength(0);
-  });
+  // On an API build it is the signed-in teacher's own assignments from apps/api: api/phoneOpenApi.test.ts.
 });
