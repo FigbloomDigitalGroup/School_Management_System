@@ -36,7 +36,8 @@ export type ErrorCode =
   | "already_decided"
   | "not_cancellable"
   | "leave_rules"
-  | "document_too_large";
+  | "document_too_large"
+  | "exam_in_progress";
 
 /** Additive field-level validation detail (OI-4 / FIG-1621). Never carries submitted values. */
 export type ErrorDetail = {

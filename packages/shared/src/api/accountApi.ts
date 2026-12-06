@@ -12,18 +12,58 @@ import { viewOfMe } from "./sessionApi";
  * nothing is invented for the rest (accountCapabilities() hides the edit form).
  */
 
-/** Who is signed in, in the shape the account screen reads. `phone`, `alt_phone` and `avatar_url` are null: the API does not say. */
+/** Who is signed in, in the shape the account screen reads. */
 export async function apiFetchMyProfile(): Promise<MyProfile> {
-  const me = viewOfMe(await apiMe());
+  const raw = await apiMe();
+  const me = viewOfMe(raw);
   const tenantId = apiClient().activeTenant();
   const membership = (tenantId ? me.memberships.find((m) => m.tenantId === tenantId) : null) ?? me.memberships[0] ?? null;
+  const u = raw.user;
   return {
     full_name: me.user.full_name,
-    phone: null,
-    alt_phone: null,
+    phone: u.phone ?? null,
+    alt_phone: u.second_phone ?? null,
     avatar_url: null,
     login_id: membership?.loginId ?? null,
     email: me.user.email,
+  };
+}
+
+/** Updates the signed-in person's own profile (name, phone, second phone). */
+export async function apiUpdateMyProfile(fields: {
+  full_name?: string;
+  phone?: string | null;
+  alt_phone?: string | null;
+  avatar_object_id?: string | null;
+}): Promise<void> {
+  await apiClient().patch("/v1/auth/me", {
+    tenantId: null,
+    body: {
+      ...(fields.full_name !== undefined ? { full_name: fields.full_name } : {}),
+      ...(fields.phone !== undefined ? { phone: fields.phone } : {}),
+      ...(fields.alt_phone !== undefined ? { second_phone: fields.alt_phone } : {}),
+      ...(fields.avatar_object_id !== undefined ? { avatar_object_id: fields.avatar_object_id } : {}),
+    },
+  });
+}
+
+/** Account summary for mobile/profile screens on the API build. */
+export async function apiFetchMyAccountSummary(): Promise<{ fullName: string; phone: string | null; tenantName: string | null }> {
+  const raw = await apiMe();
+  const tenantId = apiClient().activeTenant();
+  let tenantName: string | null = null;
+  if (tenantId) {
+    try {
+      const t = await apiClient().get("/v1/tenants/{tenantId}", { path: { tenantId }, tenantId });
+      tenantName = t.name ?? null;
+    } catch {
+      tenantName = null;
+    }
+  }
+  return {
+    fullName: raw.user.full_name,
+    phone: raw.user.phone ?? null,
+    tenantName,
   };
 }
 

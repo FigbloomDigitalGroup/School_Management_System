@@ -632,7 +632,7 @@ export async function openMedicalRecord(studentId: string): Promise<MedicalRecor
 
 /** Schedules running on any day in the range (stopped ones included, for their history). */
 export async function fetchSchedules(tenantId: string, from: string, to: string): Promise<MedicationSchedule[]> {
-  if (onApi()) throw new NotOnApiError("Medication schedules");
+  if (onApi()) return medicalApi.apiFetchSchedules(tenantId, from, to);
   const { data, error } = await supabase().from("medication_schedules").select(SCHEDULE_SELECT)
     .eq("tenant_id", tenantId).lte("starts_on", to).or(`ends_on.is.null,ends_on.gte.${from}`).order("starts_on");
   if (error) throw new Error(error.message);
@@ -640,7 +640,7 @@ export async function fetchSchedules(tenantId: string, from: string, to: string)
 }
 
 export async function fetchDoses(tenantId: string, from: string, to: string): Promise<MedicationDose[]> {
-  if (onApi()) throw new NotOnApiError("Medication doses");
+  if (onApi()) return medicalApi.apiFetchDoses(tenantId, from, to);
   const { data, error } = await supabase().from("medication_doses").select("*")
     .eq("tenant_id", tenantId).gte("due_on", from).lte("due_on", to);
   if (error) throw new Error(error.message);

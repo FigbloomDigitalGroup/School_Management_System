@@ -107,11 +107,13 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
           name: string;
           slug: string;
           status: string;
+          updated_at: string;
           organization_id: string;
           organization_name: string;
           organization_slug: string;
         }>(
           `SELECT t.id, t.name, t.slug, t.status,
+                  to_char(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
                   o.id AS organization_id, o.name AS organization_name, o.slug AS organization_slug
            FROM tenants t
            JOIN organizations o ON o.id = t.organization_id
@@ -131,6 +133,7 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
           name: r.name,
           slug: r.slug,
           status: r.status,
+          updatedAt: r.updated_at,
           organizationId: r.organization_id,
           organizationName: r.organization_name,
           organizationSlug: r.organization_slug,
@@ -362,5 +365,61 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
       })),
       page: page.page,
     };
+  });
+
+  /**
+   * School administrators of one school belonging to an organisation the caller administers (W2.23a).
+   * Identity path only: returns name, email, status and since timestamp; school must belong to organizationId.
+   */
+  app.get("/v1/org/organizations/:organizationId/schools/:schoolId/admins", async (request) => {
+    const { organizationId, schoolId } = request.params as { organizationId: string; schoolId: string };
+    assertUuid(organizationId, "organizationId");
+    assertUuid(schoolId, "schoolId");
+    return withIdentityAccess(
+      pool,
+      async (db) => {
+        const { user } = await requireSessionAuth(db, request);
+        const authz = await buildAuthzContext(db, { userId: user.id, tenantId: null });
+        await requirePermission(db, authz, "org.admins.read", { ip: clientIp(request) });
+        await assertOrgAdminOfActiveOrg(db, request, { userId: user.id, organizationId, permission: "org.admins.read" });
+
+        const belongs = await db.query(
+          `SELECT 1 FROM tenants WHERE id = $1::uuid AND organization_id = $2::uuid`,
+          [schoolId, organizationId],
+        );
+        if (belongs.rowCount !== 1) throw forbidden("School does not belong to this organization");
+
+        const result = await db.query<{
+          user_id: string;
+          full_name: string;
+          email: string | null;
+          status: string;
+          since: string;
+        }>(
+          `SELECT u.id AS user_id, u.full_name, u.email, u.status,
+                  to_char(tm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS since
+             FROM tenant_memberships tm
+             JOIN users u ON u.id = tm.user_id
+            WHERE tm.tenant_id = $1::uuid
+              AND tm.role = 'school_admin'
+              AND tm.status = 'active'
+            ORDER BY tm.created_at, tm.id`,
+          [schoolId],
+        );
+
+        return {
+          organizationId,
+          schoolId,
+          items: result.rows.map((r) => ({
+            userId: r.user_id,
+            fullName: r.full_name,
+            email: r.email,
+            status: r.status,
+            since: r.since,
+          })),
+        };
+      },
+      { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
+    );
   });
 }

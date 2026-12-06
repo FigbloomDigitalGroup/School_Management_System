@@ -228,7 +228,7 @@ export interface AccountCapabilities {
 }
 
 const ACCOUNT_ON_SUPABASE: AccountCapabilities = { editProfile: true, photo: true, calls: true, security: false, notificationChoices: false };
-const ACCOUNT_ON_API: AccountCapabilities = { editProfile: false, photo: false, calls: false, security: true, notificationChoices: true };
+const ACCOUNT_ON_API: AccountCapabilities = { editProfile: true, photo: false, calls: false, security: true, notificationChoices: true };
 
 export function accountCapabilities(): AccountCapabilities {
   return onApi() ? ACCOUNT_ON_API : ACCOUNT_ON_SUPABASE;
@@ -615,7 +615,7 @@ const PARENT_ON_SUPABASE: ParentCapabilities = {
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
   progressOverTime: true, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, activityEvents: false,
-  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true,
+  medicationRequests: false, sickBayNotices: true, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true,
   childLogins: false, timetablePage: true,
 };
 
@@ -713,7 +713,7 @@ const MEDICAL_ON_SUPABASE: MedicalCapabilities = {
 
 const MEDICAL_ON_API: MedicalCapabilities = {
   visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-  medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: true, recordOpenAudited: true,
+  medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
   recordOpenAuditVisibleToSchool: false,
 };
 
@@ -888,8 +888,8 @@ const ORG_ON_SUPABASE: OrgCapabilities = {
 };
 
 const ORG_ON_API: OrgCapabilities = {
-  schoolFigures: false, schoolKind: true, schoolUpdated: false, addSchool: false, openForSignIn: false, schoolAdmins: false, openSchoolConsole: true,
-  inviteOrgAdmin: false, createOrganization: false, pageViewLog: false, schoolAccess: true,
+  schoolFigures: false, schoolKind: true, schoolUpdated: true, addSchool: false, openForSignIn: false, schoolAdmins: true, openSchoolConsole: true,
+  inviteOrgAdmin: false, createOrganization: true, pageViewLog: false, schoolAccess: true,
 };
 
 export function orgCapabilities(): OrgCapabilities {
@@ -999,11 +999,11 @@ export function canManageExamPapers(adminAreas: readonly string[], role?: string
 /** Learning materials (admin/materials and teacher/materials). */
 export interface MaterialsCapabilities {
   /**
-   * Uploading files to object storage or attaching external links. Off on the API build: the API stores no file bytes (no bucket yet,
-   * roadmap F3). Migration 127 did add an optional HTTPS `url` column, but the web has no link field for it yet (a possible
-   * follow-up that would split a `links` flag from this one).
+   * Uploading files to object storage or attaching external links.
    */
   filesAndLinks: boolean;
+  /** Attaching external HTTPS links (YouTube, Vimeo, Google Drive, web pages) to learning materials. */
+  links: boolean;
   /**
    * Draft / publish / unpublish workflow. On the API build a new material is a draft (migration 127) and families read only
    * published rows, so the screens offer Save draft, Save and publish, and Publish / Unpublish
@@ -1020,11 +1020,11 @@ export interface MaterialsCapabilities {
 }
 
 const MATERIALS_ON_SUPABASE: MaterialsCapabilities = {
-  filesAndLinks: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+  filesAndLinks: true, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
 };
 
 const MATERIALS_ON_API: MaterialsCapabilities = {
-  filesAndLinks: false, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+  filesAndLinks: false, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
 };
 
 export function materialsCapabilities(): MaterialsCapabilities {
@@ -1259,7 +1259,7 @@ const STUDENT_ON_SUPABASE: StudentCapabilities = {
 const STUDENT_ON_API: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
   progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true,
-  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, examScores: false, studyHelperChecks: false,
+  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, examScores: false, studyHelperChecks: true,
 };
 
 export function studentCapabilities(): StudentCapabilities {

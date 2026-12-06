@@ -1,4 +1,4 @@
-import { apiFetchMyProfile } from "./api/accountApi";
+import { apiFetchMyAccountSummary, apiFetchMyProfile, apiUpdateMyProfile } from "./api/accountApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
@@ -41,8 +41,7 @@ export interface MyAccountSummary {
  * cannot be read is left null, as the screens always did.
  */
 export async function fetchMyAccountSummary(userId: string): Promise<MyAccountSummary> {
-  // The API's own profile has no phone and no school name (apiFetchMyProfile): nothing to answer this with yet.
-  if (onApi()) throw new NotOnApiError("Your account details");
+  if (onApi()) return apiFetchMyAccountSummary();
   const { data: p, error: pErr } = await supabase()
     .from("profiles").select("full_name, phone, tenant_id").eq("id", userId).maybeSingle();
   if (pErr) throw new Error(pErr.message);
@@ -58,7 +57,7 @@ export async function fetchMyAccountSummary(userId: string): Promise<MyAccountSu
 /** full_name is optional: a driver's name is the school's to change, not theirs
  *  (guard_profile_self_edit, 20261007010000_profile_self_edit.sql). */
 export async function updateMyProfile(id: string, fields: { full_name?: string; phone: string | null; alt_phone?: string | null }): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Changing your own name or phone");
+  if (onApi()) return apiUpdateMyProfile(fields);
   const { error } = await supabase().from("profiles").update(fields).eq("id", id);
   if (error) throw new Error(error.message);
 }

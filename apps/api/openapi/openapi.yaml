@@ -2377,6 +2377,59 @@ paths:
                 $ref: "#/components/schemas/Me"
         "401":
           $ref: "#/components/responses/Unauthorized"
+    patch:
+      tags:
+        - auth
+      summary: Update caller's own profile (name, phone, second phone, avatar)
+      operationId: patchAuthMe
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: authenticated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                full_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                phone:
+                  type:
+                    - string
+                    - "null"
+                  maxLength: 40
+                second_phone:
+                  type:
+                    - string
+                    - "null"
+                  maxLength: 40
+                avatar_object_id:
+                  type:
+                    - string
+                    - "null"
+                  format: uuid
+      responses:
+        "200":
+          description: Updated user profile
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - user
+                properties:
+                  user:
+                    $ref: "#/components/schemas/PublicUser"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /v1/auth/select-tenant:
     post:
       tags:
@@ -4073,6 +4126,80 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrgAdminList"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/org/organizations/{organizationId}/schools/{schoolId}/admins:
+    get:
+      tags:
+        - org
+      summary: School administrators of one school belonging to an organization the caller administers
+      operationId: listOrgSchoolAdmins
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - org.admins.read
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: organizationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: schoolId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Active school administrators
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - organizationId
+                  - schoolId
+                  - items
+                properties:
+                  organizationId:
+                    type: string
+                    format: uuid
+                  schoolId:
+                    type: string
+                    format: uuid
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - userId
+                        - fullName
+                        - email
+                        - status
+                        - since
+                      properties:
+                        userId:
+                          type: string
+                          format: uuid
+                        fullName:
+                          type: string
+                        email:
+                          type:
+                            - string
+                            - "null"
+                        status:
+                          type: string
+                        since:
+                          type: string
+                          format: date-time
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -26227,6 +26354,19 @@ components:
           type:
             - string
             - "null"
+        phone:
+          type:
+            - string
+            - "null"
+        second_phone:
+          type:
+            - string
+            - "null"
+        avatar_object_id:
+          type:
+            - string
+            - "null"
+          format: uuid
         must_change_password:
           type: boolean
         platform_role:
@@ -27215,6 +27355,9 @@ components:
                 type: string
               status:
                 type: string
+              updatedAt:
+                type: string
+                format: date-time
               organizationId:
                 type: string
                 format: uuid

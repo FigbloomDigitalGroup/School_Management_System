@@ -11,6 +11,7 @@ export type SecurityEventType =
   | "auth.tenant.selected"
   | "auth.password.changed"
   | "auth.password_change.required"
+  | "auth.profile.updated"
   | "rbac.staff_areas.changed"
   | "rbac.school_role.changed"
   | "rbac.org_delegation.granted"

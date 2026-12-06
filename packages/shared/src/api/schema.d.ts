@@ -881,7 +881,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Update caller's own profile (name, phone, second phone, avatar) */
+        patch: operations["patchAuthMe"];
         trace?: never;
     };
     "/v1/auth/select-tenant": {
@@ -1443,6 +1444,23 @@ export interface paths {
          * @description Requires org.admins.read and an org_admin membership of this organization, which must be active. Another organization, an unknown id and a non-active organization all answer the same 403. Returns the name, sign-in e-mail, account status and since-when of each admin; no other contact field. Keyset-paginated on the membership's `(created_at, id)`.
          */
         get: operations["listOrgAdmins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/org/organizations/{organizationId}/schools/{schoolId}/admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** School administrators of one school belonging to an organization the caller administers */
+        get: operations["listOrgSchoolAdmins"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7827,6 +7845,10 @@ export interface components {
             id: string;
             full_name: string;
             email: string | null;
+            phone?: string | null;
+            second_phone?: string | null;
+            /** Format: uuid */
+            avatar_object_id?: string | null;
             must_change_password: boolean;
             platform_role: string | null;
         };
@@ -8169,6 +8191,8 @@ export interface components {
                 name: string;
                 slug: string;
                 status: string;
+                /** Format: date-time */
+                updatedAt?: string;
                 /** Format: uuid */
                 organizationId: string;
                 organizationName?: string;
@@ -14543,6 +14567,41 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
+    patchAuthMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    full_name?: string;
+                    phone?: string | null;
+                    second_phone?: string | null;
+                    /** Format: uuid */
+                    avatar_object_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated user profile */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        user: components["schemas"]["PublicUser"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     selectTenant: {
         parameters: {
             query?: never;
@@ -15745,6 +15804,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrgAdminList"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listOrgSchoolAdmins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: string;
+                schoolId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active school administrators */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        organizationId: string;
+                        /** Format: uuid */
+                        schoolId: string;
+                        items: {
+                            /** Format: uuid */
+                            userId: string;
+                            fullName: string;
+                            email: string | null;
+                            status: string;
+                            /** Format: date-time */
+                            since: string;
+                        }[];
+                    };
                 };
             };
             400: components["responses"]["ValidationError"];

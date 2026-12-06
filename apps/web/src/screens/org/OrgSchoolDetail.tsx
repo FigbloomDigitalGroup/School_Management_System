@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { apiFetchMySchoolAccess, fetchOrganizationTenantSummaries, fetchTenantSlug, logOrganizationAccess, formatMoney, onApi, orgCapabilities } from "@figbloom/shared";
+import { apiFetchMySchoolAccess, apiFetchOrgSchoolAdmins, fetchOrganizationTenantSummaries, fetchTenantSlug, logOrganizationAccess, formatMoney, onApi, orgCapabilities } from "@figbloom/shared";
 import { Badge, DELIVERY_MODE_LABEL, HIGHER_ED_SUBTYPE_LABEL } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { PageHead } from "../../components/ConsoleShell";
@@ -131,7 +131,9 @@ export function OrgSchoolDetail() {
 
         {caps.schoolAdmins && (
           <div className="mt-5 max-w-[760px]">
-            <SchoolAdmins tenantId={school.tenant_id} tenantName={school.name} />
+            {apiBuild
+              ? <OrgSchoolAdminsApiPanel organizationId={organization.id} schoolId={school.tenant_id} />
+              : <SchoolAdmins tenantId={school.tenant_id} tenantName={school.name} />}
           </div>
         )}
 
@@ -155,5 +157,39 @@ export function OrgSchoolDetail() {
         {openError && <p role="alert" className="mt-3 text-[12.5px] text-danger">{openError}</p>}
       </div>
     </>
+  );
+}
+
+function OrgSchoolAdminsApiPanel({ organizationId, schoolId }: { organizationId: string; schoolId: string }) {
+  const { data: admins, loading, error } = useAsync(
+    () => apiFetchOrgSchoolAdmins(organizationId, schoolId),
+    [organizationId, schoolId],
+  );
+  return (
+    <section className="overflow-hidden rounded-lg border border-line bg-white">
+      <header className="border-b border-line px-4 py-3">
+        <h2 className="text-body font-semibold">Administrators</h2>
+        <p className="mt-0.5 text-[12px] text-ink-faint">Active school administrators for this school.</p>
+      </header>
+      {error ? (
+        <p role="alert" className="px-4 py-3 text-[12.5px] text-warn-ink">Could not load the administrators: {error.message}</p>
+      ) : loading && !admins ? (
+        <div className="grid gap-2 p-4"><Skeleton className="h-9 rounded-md" /></div>
+      ) : (admins ?? []).length === 0 ? (
+        <p className="px-4 py-4 text-[12.5px] text-ink-muted">No active school administrator yet.</p>
+      ) : (
+        <ul>
+          {(admins ?? []).map((a) => (
+            <li key={a.userId} className="flex items-center justify-between gap-3 border-b border-line-soft px-4 py-2.5 last:border-0">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-body font-medium">{a.fullName}</div>
+                <div className="mt-0.5 truncate font-mono text-[10.5px] text-ink-faint">{a.email ?? "—"}</div>
+              </div>
+              <Badge tone={a.status === "active" ? "ok" : "muted"}>{a.status}</Badge>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

@@ -464,7 +464,10 @@ export async function createMaterial(
   input: MaterialInput,
   media: { kind: MaterialKind; url: string } | { kind: MaterialKind; id: string; filePath: string; fileName: string; mimeType: string; sizeBytes: number },
 ): Promise<string> {
-  if (onApi()) throw new NotOnApiError("Material file uploads and links");
+  if (onApi()) {
+    if ("url" in media) return apiCreateLearningMaterial(tenantId, { ...input, url: media.url });
+    throw new NotOnApiError("Material file uploads");
+  }
   const row = "url" in media
     ? { kind: media.kind, url: media.url }
     : { id: media.id, kind: media.kind, file_path: media.filePath, file_name: media.fileName, mime_type: media.mimeType, size_bytes: media.sizeBytes };

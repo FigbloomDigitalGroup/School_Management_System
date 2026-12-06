@@ -20,6 +20,9 @@ export interface PublicUser {
   id: string;
   full_name: string;
   email: string | null;
+  phone: string | null;
+  second_phone: string | null;
+  avatar_object_id: string | null;
   must_change_password: boolean;
   platform_role: string | null;
 }
@@ -29,11 +32,15 @@ async function loadUser(db: Db, userId: string): Promise<PublicUser> {
     id: string;
     full_name: string;
     email: string | null;
+    phone: string | null;
+    second_phone: string | null;
+    avatar_object_id: string | null;
     must_change_password: boolean;
     status: string;
     platform_role: string | null;
   }>(
-    `SELECT u.id, u.full_name, u.email, u.must_change_password, u.status,
+    `SELECT u.id, u.full_name, u.email, u.phone, u.second_phone, u.avatar_object_id,
+            u.must_change_password, u.status,
             pr.role AS platform_role
      FROM users u
      LEFT JOIN platform_roles pr ON pr.user_id = u.id
@@ -46,6 +53,9 @@ async function loadUser(db: Db, userId: string): Promise<PublicUser> {
     id: user.id,
     full_name: user.full_name,
     email: user.email,
+    phone: user.phone ?? null,
+    second_phone: user.second_phone ?? null,
+    avatar_object_id: user.avatar_object_id ?? null,
     must_change_password: user.must_change_password,
     platform_role: user.platform_role,
   };
@@ -88,6 +98,71 @@ async function failLogin(
     ip: ip ?? null,
   });
   throw unauthorized("Invalid credentials");
+}
+
+export async function updateOwnProfile(
+  db: Db,
+  input: {
+    userId: string;
+    activeTenantId: string | null;
+    fullName?: string;
+    phone?: string | null;
+    secondPhone?: string | null;
+    avatarObjectId?: string | null;
+    ip?: string | null;
+  },
+): Promise<PublicUser> {
+  if (input.fullName !== undefined && input.activeTenantId) {
+    const roleCheck = await db.query<{ role: string }>(
+      `SELECT role FROM tenant_memberships WHERE user_id = $1 AND tenant_id = $2 AND status = 'active'`,
+      [input.userId, input.activeTenantId],
+    );
+    if (roleCheck.rows[0]?.role === "driver") {
+      throw forbidden("Drivers cannot change their own display name; ask the school office.");
+    }
+  }
+
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  const changedFields: string[] = [];
+
+  if (input.fullName !== undefined) {
+    params.push(input.fullName.trim());
+    sets.push(`full_name = $${params.length}`);
+    changedFields.push("full_name");
+  }
+  if (input.phone !== undefined) {
+    const val = input.phone?.trim() || null;
+    params.push(val);
+    sets.push(`phone = $${params.length}`);
+    changedFields.push("phone");
+  }
+  if (input.secondPhone !== undefined) {
+    const val = input.secondPhone?.trim() || null;
+    params.push(val);
+    sets.push(`second_phone = $${params.length}`);
+    changedFields.push("second_phone");
+  }
+  if (input.avatarObjectId !== undefined) {
+    params.push(input.avatarObjectId);
+    sets.push(`avatar_object_id = $${params.length}`);
+    changedFields.push("avatar_object_id");
+  }
+
+  if (sets.length > 0) {
+    sets.push(`updated_at = now()`);
+    params.push(input.userId);
+    await db.query(`UPDATE users SET ${sets.join(", ")} WHERE id = $${params.length}`, params);
+    await recordSecurityEvent(db, {
+      eventType: "auth.profile.updated",
+      actorUserId: input.userId,
+      tenantId: input.activeTenantId,
+      detail: { fields: changedFields },
+      ip: input.ip ?? null,
+    });
+  }
+
+  return loadUser(db, input.userId);
 }
 
 export async function loginWithEmail(

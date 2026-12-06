@@ -5,6 +5,7 @@ import type {
   MedicalRecord,
   MedicalStockLine,
   MedicationDose,
+  MedicationSchedule,
   NotifyPolicy,
   SickBayVisit,
   SickBayVisitDraft,
@@ -526,4 +527,108 @@ export async function apiFetchNotifyPolicy(tenantId: string): Promise<NotifyPoli
 
 export async function apiSaveNotifyPolicy(tenantId: string, policy: NotifyPolicy): Promise<void> {
   await apiClient().put("/v1/tenants/{tenantId}/health/medical-settings", { path: { tenantId }, body: { notify_guardians: policy }, tenantId });
+}
+
+// ---------------------------------------------------------------- medication schedules & compliance (W2.2c)
+
+/** School-wide medication schedules for compliance reporting (`GET /health/medications/schedules` + `/authorizations`). Tolerates 403 (admins only). */
+export async function apiFetchSchedules(tenantId: string, from: string, to: string): Promise<MedicationSchedule[]> {
+  const [schedules, auths] = await Promise.all([
+    tolerantRead(
+      () => listAllPages(async (cursor) => {
+        const r = await apiClient().get("/v1/tenants/{tenantId}/health/medications/schedules", {
+          path: { tenantId },
+          query: { limit: API_PAGE_LIMIT, cursor },
+          tenantId,
+        });
+        return { items: r.schedules, page: r.page };
+      }),
+      [],
+      ["forbidden"],
+    ),
+    tolerantRead(
+      () => listAllPages(async (cursor) => {
+        const r = await apiClient().get("/v1/tenants/{tenantId}/health/medications/authorizations", {
+          path: { tenantId },
+          query: { limit: API_PAGE_LIMIT, cursor },
+          tenantId,
+        });
+        return { items: r.authorizations, page: r.page };
+      }),
+      [],
+      ["forbidden"],
+    ),
+  ]);
+  if (!schedules.length) return [];
+
+  const authById = new Map(auths.map((a) => [a.id, a]));
+  const learnerIds = [...new Set(schedules.map((s) => s.learner_id))];
+  const [learners, classNames] = await Promise.all([
+    fetchLearnersById(tenantId, learnerIds),
+    classNamesFor(tenantId, learnerIds),
+  ]);
+
+  const out: MedicationSchedule[] = [];
+  for (const s of schedules) {
+    const auth = authById.get(s.authorization_id);
+    const startsOn = auth?.start_date ?? s.created_at.slice(0, 10);
+    const endsOn = auth?.end_date ?? null;
+    if (startsOn > to) continue;
+    if (endsOn && endsOn < from) continue;
+    const learner = learners.get(s.learner_id);
+    const clsName = classNames.get(s.learner_id);
+    out.push({
+      id: s.id,
+      tenant_id: s.tenant_id,
+      student_id: s.learner_id,
+      drug: auth?.medication_name ?? "Prescribed medicine",
+      dose: auth?.dosage_instruction ?? "",
+      times: s.schedule_times,
+      starts_on: startsOn,
+      ends_on: endsOn,
+      prescribed_by: "doctor",
+      prescriber: null,
+      notes: auth?.frequency_instruction ?? null,
+      stopped_at: s.cancelled_at ?? (!s.active ? s.created_at : null),
+      created_at: s.created_at,
+      students: learner
+        ? { full_name: learner.full_name, admission_no: learner.admission_no, classes: clsName ? { name: clsName } : null }
+        : HIDDEN_LEARNER,
+    });
+  }
+  return out.sort((a, b) => a.starts_on.localeCompare(b.starts_on));
+}
+
+/** School-wide medication doses in a date range (`GET /health/medications/administrations`). Tolerates 403 (admins only). */
+export async function apiFetchDoses(tenantId: string, from: string, to: string): Promise<MedicationDose[]> {
+  const allRecords: ApiMarRecord[] = [];
+  const allCorrections: ApiMarCorrection[] = [];
+  const ok = await tolerantRead(async () => {
+    let cursor: string | undefined;
+    for (;;) {
+      const r = await apiClient().get("/v1/tenants/{tenantId}/health/medications/administrations", {
+        path: { tenantId },
+        query: { from, to, limit: API_PAGE_LIMIT, cursor },
+        tenantId,
+      });
+      allRecords.push(...(r.records as unknown as ApiMarRecord[]));
+      allCorrections.push(...(r.corrections as unknown as ApiMarCorrection[]));
+      if (!r.page.next_cursor) break;
+      cursor = r.page.next_cursor;
+    }
+    return true;
+  }, false, ["forbidden"]);
+  if (!ok) return [];
+
+  const latest = new Map<string, string>();
+  for (const c of [...allCorrections].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+    latest.set(c.mar_id, c.corrected_outcome);
+  }
+  const doses: MedicationDose[] = [];
+  for (const r of allRecords) {
+    const outcome = latest.get(r.id) ?? r.outcome;
+    if (outcome === "held" || outcome === "exception") continue;
+    doses.push(marRecordToDose(r, outcome));
+  }
+  return doses;
 }

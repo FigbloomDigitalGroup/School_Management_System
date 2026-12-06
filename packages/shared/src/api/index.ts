@@ -47,7 +47,7 @@ export {
   accessLockedReason, apiFetchAccessPeople, apiFetchStaffAreas, apiSetStaffAreas, apiFetchGuardianAccess, apiSetGuardianAccess, guardianAccessFromCodes, apiFetchOrgDelegations,
   apiRevokeOrgDelegations, describeDelegatedCode, GUARDIAN_READ, GUARDIAN_WRITE, type AccessPerson, type GuardianAccess, type OrgDelegation,
 } from "./accessApi";
-export { apiFetchMyProfile, apiFetchNotificationPreferences, apiSetNotificationPreferences, notificationPreferencesFromApi } from "./accountApi";
+export { apiFetchMyAccountSummary, apiFetchMyProfile, apiFetchNotificationPreferences, apiSetNotificationPreferences, apiUpdateMyProfile, notificationPreferencesFromApi } from "./accountApi";
 export {
   apiFetchChildMaterials, apiFetchChildReportCards, apiFetchParentMessages, levelOfChildClass, type FamilyMaterialView, type FamilyReportCardView,
 } from "./parentApi";
@@ -56,7 +56,7 @@ export { apiFetchFamilyRides, apiFetchTransportNotifications, apiMarkTransportNo
 export { apiCountUnreadNotices, inboxItemUnread } from "./noticesApi";
 export { apiFetchMyStaffRecord, myStaffRecordFromApi, staffMayKeepVisitors, staffMayReadItems, type MyStaffRecord } from "./otherStaffApi";
 export { API_BLOOM_PROMPT_MAX, apiFetchBloomReadiness, formatBloomPrompt, type BloomReadiness, type BloomScope } from "./aiApi";
-export { SCHOOL_ACCESS_CODES, apiFetchMySchoolAccess, apiGrantSchoolAccess, apiRemoveSchoolAccess, orgHomePath } from "./orgApi";
+export { SCHOOL_ACCESS_CODES, apiFetchMySchoolAccess, apiFetchOrgSchoolAdmins, apiGrantSchoolAccess, apiRemoveSchoolAccess, orgHomePath, type OrgSchoolAdminItem } from "./orgApi";
 export {
   apiCreatePlatformInvoice,
   apiFetchPlatformAuditEvents,
