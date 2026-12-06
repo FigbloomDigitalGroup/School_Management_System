@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
-import { fetchTeacherNotices, markNoticeRead, subscribeAnnouncements, type NoticeInfo } from "@figbloom/shared";
+import { fetchTeacherNotices, markNoticeRead, startPolling, subscribeAnnouncements, type NoticeInfo } from "@figbloom/shared";
 import { accentFor } from "../../theme";
 import type { TeacherSession } from "../../teacherNavigation";
 import { OwnerAttachments } from "../../components/MediaLinks";
@@ -32,9 +32,10 @@ export function TeacherNotices({ session }: { session: TeacherSession }) {
         .catch(() => { if (alive && !loadedOnce.current) setNotices([]); });
     };
     load();
-    const id = setInterval(load, NOTICE_POLL_MS);
+    // Paused while the app is in the background (src/lib/pollEnv.ts).
+    const stopPolling = startPolling(load, { intervalMs: NOTICE_POLL_MS });
     const unsubscribe = subscribeAnnouncements(session.tenantId, load);
-    return () => { alive = false; clearInterval(id); unsubscribe(); };
+    return () => { alive = false; stopPolling(); unsubscribe(); };
   }, [session.profileId, session.tenantId]);
 
   function open(id: string) {

@@ -215,9 +215,12 @@ export async function pushVisit(id: string): Promise<void> {
   await invokeEdge("visit-notify", { visit_id: id }, { timeoutMs: 15_000 }).catch(() => {});
 }
 
-/** Every visit this person may see, as it's recorded or changes. RLS decides which rows arrive. */
-export function subscribeVisits(tenantId: string, onChange: (v: Visit, isNew: boolean) => void, opts?: { mine?: boolean }): () => void {
-  if (onApi()) return apiSubscribeVisits(tenantId, onChange, opts);
+/**
+ * Every visit this person may see, as it's recorded or changes. RLS decides which rows arrive. `intervalMs` is for the API build only
+ * (where it polls, every 10 s unless told otherwise): the phone passes a longer wait for a list a teacher has open.
+ */
+export function subscribeVisits(tenantId: string, onChange: (v: Visit, isNew: boolean) => void, opts?: { mine?: boolean; intervalMs?: number }): () => void {
+  if (onApi()) return apiSubscribeVisits(tenantId, onChange, { mine: opts?.mine, ...(opts?.intervalMs ? { intervalMs: opts.intervalMs } : {}) });
   const channel = supabase()
     .channel(`visits-${tenantId}-${Date.now()}-${Math.random().toString(36).slice(2)}`)
     .on(

@@ -1,6 +1,9 @@
+import type { BusUpdate, ChildBus } from "../fleet";
+import type { Vehicle } from "../types";
 import { apiClient } from "./client";
 import { familyTenantId } from "./parentApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
+import { POLL_MS, pollNewItems } from "./poll";
 
 /**
  * Where each of a parent's children's buses is, from `GET .../me/transport` (the API side of the parent Bus page).
@@ -129,4 +132,95 @@ export function rideStatusText(ride: FamilyRide): string {
     case "not_boarded": return at ? `Did not get on the bus (marked at ${at}).` : "Did not get on the bus.";
     default: return "On the trip, waiting to be picked up.";
   }
+}
+
+// ---------------------------------------------------------------- the phone's Bus screen, in the shapes the Supabase path gives
+
+let familyRidesInFlight: Promise<FamilyRide[]> | null = null;
+
+/** The family read, shared by callers that ask at the same moment: the Bus screen asks once per child, and the answer holds every child. */
+function sharedFamilyRides(): Promise<FamilyRide[]> {
+  if (!familyRidesInFlight) familyRidesInFlight = apiFetchFamilyRides().finally(() => { familyRidesInFlight = null; });
+  return familyRidesInFlight;
+}
+
+/**
+ * `myChildBus` on the API: the child's route, their own stop, the bus and where it is, from `GET .../me/transport`. Null when the child has no
+ * route, as on Supabase. What the family read does not carry is left empty or null, not made up: no stops of the route (`bus.stops` is
+ * empty), no coordinates for the child's stop, no driver photo or title (`bus.driver` is null), no vehicle id (the trip's id stands in for it,
+ * as on the web's family page, and nothing on the family screens looks a vehicle up by it), no make, capacity or creation time.
+ */
+export async function apiMyChildBus(studentId: string): Promise<ChildBus | null> {
+  const ride = (await sharedFamilyRides()).find((r) => r.learnerId === studentId);
+  if (!ride || !ride.assigned) return null;
+  const l = ride.location;
+  const routeName = ride.route?.name ?? "Route";
+  const vehicle: Vehicle | null = ride.vehiclePlate !== null || l !== null
+    ? {
+      id: ride.trip?.id ?? ride.learnerId, tenant_id: familyTenantId(), plate_number: ride.vehiclePlate ?? "Bus", make_model: null, capacity: null, active: true,
+      last_lat: l?.lat ?? null, last_lng: l?.lng ?? null, last_ping_at: l?.recordedAt ?? null, created_at: "",
+    }
+    : null;
+  const direction = ride.trip?.direction === "to_school" || ride.trip?.direction === "from_school" ? ride.trip.direction : null;
+  return {
+    routeName,
+    driverName: ride.driverFirstName,
+    vehicle,
+    stop: ride.stop ? { id: ride.stop.id, name: ride.stop.name, lat: null, lng: null } : null,
+    bus: vehicle ? { vehicle, driverName: ride.driverFirstName, driver: null, route: ride.route, stops: [], direction } : null,
+  };
+}
+
+/** The kinds the API writes (migration 086) in the words the family screens use. A trip cancelled has no word of its own there: it shows as a delay, in the API's own title and text. */
+const BUS_UPDATE_KIND: Record<string, BusUpdate["kind"]> = {
+  trip_started: "trip_started", learner_boarded: "boarded", learner_dropped_off: "alighted", learner_not_boarded: "absent",
+  school_arrived: "arrived", trip_delayed: "delay", trip_cancelled: "delay",
+};
+
+/** A notification as a bus update. A row of a kind this does not know, or without an id or a time, is left out rather than guessed at. */
+export function busUpdatesFromNotifications(body: unknown): BusUpdate[] {
+  const rows = isRecord(body) && Array.isArray(body.notifications) ? body.notifications : [];
+  return rows.flatMap((r): BusUpdate[] => {
+    if (!isRecord(r)) return [];
+    const id = str(r.id);
+    const createdAt = str(r.created_at);
+    const kind = BUS_UPDATE_KIND[str(r.kind) ?? ""];
+    if (!id || !createdAt || !kind) return [];
+    const learner = str(r.learner_id);
+    return [{
+      id, trip_id: str(r.trip_id) ?? "", vehicle_id: null, stop_id: null, student_ids: learner ? [learner] : [], kind,
+      title: str(r.title) ?? "Bus update", body: str(r.body) ?? "", distance_m: null, eta_at: null, created_at: createdAt,
+    }];
+  });
+}
+
+/** The newest notifications of the signed-in guardian, newest first: one page, never the whole history. */
+async function newestNotifications(limit: number, signal?: AbortSignal): Promise<BusUpdate[]> {
+  const tenantId = familyTenantId();
+  return busUpdatesFromNotifications(await apiClient().get("/v1/tenants/{tenantId}/me/transport/notifications", { path: { tenantId }, query: { limit }, tenantId, signal }));
+}
+
+/** How many of the newest notifications "today" and the live feed look at (the API's page is at most 200). */
+const TODAY_NOTIFICATIONS = 100;
+const FEED_NOTIFICATIONS = 50;
+
+/** `listBusUpdates` on the API: today's updates for these children, newest first, at most 50 (as the Supabase read). */
+export async function apiListBusUpdates(studentIds: string[], since: Date): Promise<BusUpdate[]> {
+  if (!studentIds.length) return [];
+  const mine = new Set(studentIds);
+  const from = since.getTime();
+  return (await newestNotifications(TODAY_NOTIFICATIONS))
+    .filter((u) => u.student_ids.some((id) => mine.has(id)) && new Date(u.created_at).getTime() >= from)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, 50);
+}
+
+/** `subscribeBusUpdates` on the API: the newest notifications every 10 s, each one new since the last answer handed over, oldest first. Returns the stop function. */
+export function apiPollBusUpdates(onInsert: (u: BusUpdate) => void): () => void {
+  return pollNewItems(
+    async (signal) => (await newestNotifications(FEED_NOTIFICATIONS, signal)).reverse(),
+    (u) => u.id,
+    onInsert,
+    { intervalMs: POLL_MS.live },
+  );
 }
