@@ -83,7 +83,7 @@ const SETUP_ON_SUPABASE: SetupCapabilities = {
 const SETUP_ON_API: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, nextYearClasses: true, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: true, changeSubjectTeacher: true,
-  feeSetup: true, paymentMethods: true, schoolCrest: false, aiSettings: true,
+  feeSetup: true, paymentMethods: true, schoolCrest: true, aiSettings: true,
 };
 
 export function setupCapabilities(): SetupCapabilities {
@@ -154,8 +154,8 @@ const PEOPLE_ON_SUPABASE: PeopleCapabilities = {
 
 const PEOPLE_ON_API: PeopleCapabilities = {
   deleteLearner: false, learnerLogins: true, inviteGuardians: false, guardianInvitations: true, staffSignIn: true, signInInvitations: true, guardianColumn: false, learnerFees: true,
-  learnerHome: true, learnerHealth: true, bioData: true, learnerDocuments: false, learnerEarlySignOuts: true, learnerActivities: true, learnerBehaviour: true,
-  photos: false, passwordResets: false, staffAccounts: false, staffSubjects: true, staffCalls: false, staffArchive: true, guardianContactForm: true,
+  learnerHome: true, learnerHealth: true, bioData: true, learnerDocuments: true, learnerEarlySignOuts: true, learnerActivities: true, learnerBehaviour: true,
+  photos: true, passwordResets: false, staffAccounts: false, staffSubjects: true, staffCalls: false, staffArchive: true, guardianContactForm: true,
   importByAreaHolders: false, learnerWithoutClass: true, unassignClass: true,
 };
 
@@ -191,7 +191,7 @@ const ALL_ANNOUNCEMENTS: AnnouncementsCapabilities = {
 };
 
 const API_ANNOUNCEMENTS: AnnouncementsCapabilities = {
-  reachCounts: true, recipientsChoice: false, attachments: false, signatures: false, aiHelper: false, smsAndEmail: false,
+  reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, smsAndEmail: false,
 };
 
 export function announcementsCapabilities(): AnnouncementsCapabilities {
@@ -207,7 +207,7 @@ export interface FeesCapabilities {
 }
 
 const FEES_ON_SUPABASE: FeesCapabilities = { invoiceSignatures: true, proofFiles: true };
-const FEES_ON_API: FeesCapabilities = { invoiceSignatures: false, proofFiles: false };
+const FEES_ON_API: FeesCapabilities = { invoiceSignatures: false, proofFiles: true };
 
 export function feesCapabilities(): FeesCapabilities {
   return onApi() ? FEES_ON_API : FEES_ON_SUPABASE;
@@ -228,7 +228,7 @@ export interface AccountCapabilities {
 }
 
 const ACCOUNT_ON_SUPABASE: AccountCapabilities = { editProfile: true, photo: true, calls: true, security: false, notificationChoices: false };
-const ACCOUNT_ON_API: AccountCapabilities = { editProfile: true, photo: false, calls: false, security: true, notificationChoices: true };
+const ACCOUNT_ON_API: AccountCapabilities = { editProfile: true, photo: true, calls: false, security: true, notificationChoices: true };
 
 export function accountCapabilities(): AccountCapabilities {
   return onApi() ? ACCOUNT_ON_API : ACCOUNT_ON_SUPABASE;
@@ -464,7 +464,7 @@ export interface ChatCapabilities {
 }
 
 const CHAT_ON_SUPABASE: ChatCapabilities = { attachments: true, calls: true, oversight: true, unreadCounts: true };
-const CHAT_ON_API: ChatCapabilities = { attachments: false, calls: false, oversight: false, unreadCounts: true };
+const CHAT_ON_API: ChatCapabilities = { attachments: true, calls: false, oversight: false, unreadCounts: true };
 
 export function chatCapabilities(): ChatCapabilities {
   return onApi() ? CHAT_ON_API : CHAT_ON_SUPABASE;
@@ -613,9 +613,9 @@ const PARENT_ON_SUPABASE: ParentCapabilities = {
 };
 
 const PARENT_ON_API: ParentCapabilities = {
-  inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: true,
+  inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: false, signatures: false, calls: false, childProfile: true,
   progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: true, activityEvents: true,
-  medicationRequests: false, sickBayNotices: true, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true,
+  medicationRequests: false, sickBayNotices: true, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: false, schoolPaymentDetails: true,
   childLogins: false, timetablePage: true,
 };
 
@@ -979,7 +979,7 @@ const EXAM_PAPERS_ON_SUPABASE: ExamPapersCapabilities = {
 };
 
 const EXAM_PAPERS_ON_API: ExamPapersCapabilities = {
-  readMode: true, scheduling: true, fileAttachments: false, examLink: true, draftWorkflow: true, unpublishPaper: false,
+  readMode: true, scheduling: true, fileAttachments: true, examLink: true, draftWorkflow: true, unpublishPaper: false,
   editPaper: true, deletePaper: true, writtenQuestions: true, scripts: true, promptMaxChars: 1000, oneStepCreate: true,
 };
 
@@ -1024,7 +1024,7 @@ const MATERIALS_ON_SUPABASE: MaterialsCapabilities = {
 };
 
 const MATERIALS_ON_API: MaterialsCapabilities = {
-  filesAndLinks: false, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+  filesAndLinks: true, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
 };
 
 export function materialsCapabilities(): MaterialsCapabilities {
@@ -1088,7 +1088,7 @@ const HOMEWORK_ON_API: HomeworkCapabilities = {
   handInMethod: true,
   parentGuide: true,
   submissions: true,
-  attachments: false,
+  attachments: true,
   optionalInstructions: true,
 };
 
@@ -1257,9 +1257,9 @@ const STUDENT_ON_SUPABASE: StudentCapabilities = {
 };
 
 const STUDENT_ON_API: StudentCapabilities = {
-  homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: true,
+  homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: false, higherEdPages: true,
   progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: true,
-  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, examScores: true, studyHelperChecks: true,
+  signatures: false, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: false, examScores: true, studyHelperChecks: true,
 };
 
 export function studentCapabilities(): StudentCapabilities {

@@ -20218,8 +20218,11 @@ paths:
                     - general
                     - payment_proof
                     - homework_attachment
+                    - homework_hand_in
                     - learning_material
                     - exam_paper
+                    - announcement_attachment
+                    - chat_attachment
                     - avatar
                     - school_logo
                 owner_resource_id:
@@ -27497,6 +27500,174 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/tenants/{tenantId}/attachments:
+    get:
+      tags: [Storage]
+      summary: List file attachments for one or more owners (F2-F5)
+      operationId: listFileAttachments
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: authenticated
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: ownerType
+          in: query
+          required: true
+          schema: { type: string }
+        - name: ownerIds
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: File attachments
+          content:
+            application/json:
+              schema: { type: object, required: [attachments], properties: { attachments: { type: array, items: { type: object, additionalProperties: true } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Storage]
+      summary: Link an uploaded storage object or URL to a domain record (F2-F5)
+      operationId: createFileAttachment
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: authenticated
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [owner_type, owner_id, title]
+              additionalProperties: false
+              properties:
+                owner_type: { type: string, enum: [announcement, homework, homework_hand_in, learning_material, exam_paper, chat_message, payment_proof, document] }
+                owner_id: { type: string, format: uuid }
+                storage_object_id: { type: [string, "null"], format: uuid }
+                kind: { type: string, enum: [document, video, image, audio, link] }
+                title: { type: string, minLength: 1, maxLength: 255 }
+                url: { type: [string, "null"], maxLength: 2000 }
+                original_filename: { type: [string, "null"], maxLength: 255 }
+                content_type: { type: [string, "null"], maxLength: 128 }
+                byte_size: { type: [integer, "null"] }
+      responses:
+        "201":
+          description: Created attachment
+          content:
+            application/json:
+              schema: { type: object, required: [attachment], properties: { attachment: { type: object, additionalProperties: true } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/tenants/{tenantId}/attachments/{attachmentId}:
+    delete:
+      tags: [Storage]
+      summary: Remove a file attachment and soft-delete its storage object (F2-F5)
+      operationId: deleteFileAttachment
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: authenticated
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: attachmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { type: object, required: [ok], properties: { ok: { type: boolean } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/school-profile/logo:
+    patch:
+      tags: [Storage]
+      summary: Set or clear the school's crest/logo storage object (F4)
+      operationId: setSchoolLogo
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.school_profile.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [object_id]
+              additionalProperties: false
+              properties:
+                object_id: { type: [string, "null"], format: uuid }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { type: object, required: [ok, logo_object_id], properties: { ok: { type: boolean }, logo_object_id: { type: [string, "null"] } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/staff/{staffId}/avatar:
+    patch:
+      tags: [Storage]
+      summary: Set or clear a staff member's avatar storage object (F4)
+      operationId: setStaffAvatar
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.staff.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: staffId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [object_id]
+              additionalProperties: false
+              properties:
+                object_id: { type: [string, "null"], format: uuid }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { type: object, required: [ok, avatar_object_id], properties: { ok: { type: boolean }, avatar_object_id: { type: [string, "null"] } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/tenants/{tenantId}/me/chat-contacts:
     get:
       tags:

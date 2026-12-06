@@ -1,7 +1,7 @@
 import { Upload, type DetailedError } from "tus-js-client";
 import {
   LEARNING_MEDIA_BUCKET, RESUMABLE_THRESHOLD_BYTES, addAttachment, attachmentFilePath, draftTitle, filesOnS3, kindForLink, kindForMime,
-  currentAccessToken, mimeForFile, removeMediaFiles, storeFile, type AttachmentOwner, type MediaDraft,
+  currentAccessToken, mimeForFile, onApi, removeMediaFiles, storeFile, type AttachmentOwner, type MediaDraft,
 } from "@figbloom/shared";
 
 /**
@@ -56,7 +56,7 @@ function tusMessage(err: Error): string {
  * 0 to 1. Nothing is overwritten: paths carry a timestamp.
  */
 export function uploadLearningMedia(path: string, file: File, contentType: string, onProgress: (fraction: number) => void): UploadHandle {
-  if (filesOnS3()) {
+  if (onApi() || filesOnS3()) {
     // S3, through the files API: big files go in parts (each retried), with progress, and cancelling stops the upload
     // and throws away the parts already sent.
     const abort = new AbortController();
