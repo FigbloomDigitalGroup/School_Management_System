@@ -14,8 +14,12 @@ import {registerGlobals} from '@livekit/react-native';
 
 import {AppRegistry} from 'react-native';
 import App from './App';
+import {installPhonePollEnvironment} from './src/lib/pollEnv';
 import {name as appName} from './app.json';
 
 registerGlobals();
+
+// Polling in place of realtime (the API build has no push channel): every poll pauses while the app is in the background.
+installPhonePollEnvironment();
 
 AppRegistry.registerComponent(appName, () => App);

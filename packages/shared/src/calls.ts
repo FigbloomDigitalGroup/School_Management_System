@@ -1,3 +1,5 @@
+import { onApi } from "./backend";
+import { NotOnApiError } from "./capabilities";
 import { invokeEdge } from "./edge";
 import { supabase } from "./supabase";
 
@@ -151,6 +153,7 @@ export async function joinCall(callId: string): Promise<RoomPass & { call: Call 
 
 /** accepted / declined (the callee), missed (the caller giving up), ended (either). */
 export async function setCallStatus(callId: string, status: Exclude<CallStatus, "ringing">): Promise<Call> {
+  if (onApi()) throw new NotOnApiError("Calls");
   const { data, error } = await supabase().rpc("set_call_status", { p_call_id: callId, p_status: status });
   if (error) throw new Error(error.message);
   return data as Call;
@@ -158,6 +161,7 @@ export async function setCallStatus(callId: string, status: Exclude<CallStatus, 
 
 /** Calls this person made or got, newest first. */
 export async function fetchCallLog(profileId: string, limit = 30): Promise<Call[]> {
+  if (onApi()) throw new NotOnApiError("Calls");
   const { data, error } = await supabase()
     .from("calls").select("*").or(`caller_id.eq.${profileId},callee_id.eq.${profileId}`)
     .order("created_at", { ascending: false }).limit(limit).returns<Call[]>();
@@ -184,6 +188,8 @@ export async function fetchSchoolCallLog(tenantId: string, limit = 500): Promise
  * see the school's, hence the filter on their id).
  */
 export function subscribeMyCalls(profileId: string, onChange: (call: Call) => void): () => void {
+  // Calls are not in the API contract (C13): there is nothing to poll. Callers check `chatCapabilities().calls` first, or use the phone's subscribeSafely.
+  if (onApi()) throw new NotOnApiError("Calls");
   const sb = supabase();
   const tag = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const channel = sb.channel(`calls-${profileId}-${tag}`);
@@ -200,6 +206,7 @@ export function subscribeMyCalls(profileId: string, onChange: (call: Call) => vo
 
 /** Live classes running now in some classes (a learner's one, a parent's children's). */
 export async function fetchRunningLiveClasses(classIds?: string[]): Promise<LiveClass[]> {
+  if (onApi()) throw new NotOnApiError("Live classes");
   if (classIds && classIds.length === 0) return [];
   let q = supabase().from("live_classes").select("*").is("ended_at", null);
   if (classIds) q = q.in("class_id", classIds);
@@ -210,6 +217,8 @@ export async function fetchRunningLiveClasses(classIds?: string[]): Promise<Live
 
 /** Any live class starting or ending in this school. */
 export function subscribeLiveClasses(tenantId: string, onChange: () => void): () => void {
+  // Live classes are not in the API contract either (C13): nothing to poll. See subscribeMyCalls.
+  if (onApi()) throw new NotOnApiError("Live classes");
   const sb = supabase();
   const channel = sb
     .channel(`live-classes-${tenantId}-${Date.now()}-${Math.random().toString(36).slice(2)}`)

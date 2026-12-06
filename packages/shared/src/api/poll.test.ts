@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { IDLE_AFTER_MS, MAX_BACKOFF_MS, POLL_MS, pollChanges, pollNewItems, startPolling, webPollEnvironment, resetWebPollEnvironment, type PollEnvironment } from "./poll";
+import { IDLE_AFTER_MS, MAX_BACKOFF_MS, POLL_MS, defaultPollEnvironment, pollChanges, pollNewItems, setDefaultPollEnvironment, startPolling, webPollEnvironment, resetWebPollEnvironment, type PollEnvironment } from "./poll";
 
 /** A page with a clock the test turns by hand, and a count of the listeners the polls have left on it. */
 function fakePage(opts: { input?: boolean; visibility?: boolean } = {}) {
@@ -648,5 +648,45 @@ describe("the usual waits", () => {
     expect(POLL_MS.list).toBeGreaterThanOrEqual(20_000);
     expect(POLL_MS.badge).toBeLessThanOrEqual(60_000);
     expect(IDLE_AFTER_MS).toBe(10 * 60_000);
+  });
+});
+
+describe("the default environment (what the phone sets once, wired to AppState)", () => {
+  afterEach(() => setDefaultPollEnvironment(null));
+
+  it("is the browser's until an app sets one, and goes back to it when set to null", () => {
+    expect(defaultPollEnvironment()).toBe(webPollEnvironment());
+    const page = fakePage();
+    setDefaultPollEnvironment(page.env);
+    expect(defaultPollEnvironment()).toBe(page.env);
+    setDefaultPollEnvironment(null);
+    expect(defaultPollEnvironment()).toBe(webPollEnvironment());
+  });
+
+  it("is used by a poll that passes no env of its own, so the app pauses it and asks once when it is back", async () => {
+    const page = fakePage({ input: false });
+    setDefaultPollEnvironment(page.env);
+    const tick = vi.fn();
+    const stop = startPolling(tick, { intervalMs: 10 * SECOND });
+    await page.advance(10 * SECOND);
+    expect(tick).toHaveBeenCalledTimes(1);
+    await page.hide();
+    await page.advance(10 * 60 * SECOND);
+    expect(tick).toHaveBeenCalledTimes(1);
+    await page.show();
+    expect(tick).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it("does not change a poll that passes its own env, nor one that already started", async () => {
+    const own = fakePage();
+    const later = fakePage();
+    const early = vi.fn();
+    const stopEarly = startPolling(early, { intervalMs: 5 * SECOND, env: own.env });
+    setDefaultPollEnvironment(later.env);
+    await own.advance(5 * SECOND);
+    expect(early).toHaveBeenCalledTimes(1);
+    expect(later.pendingTimers()).toBe(0);
+    stopEarly();
   });
 });

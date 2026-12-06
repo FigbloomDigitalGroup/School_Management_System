@@ -4,6 +4,7 @@ import {
   apiMarkRider, apiMyActiveTrip, apiMyAssignment, apiPingLocation, apiPollAlerts, apiPollVehiclePositions, apiReportBreakdown, apiStartTrip, apiUndoRiderMark,
   locationBody, riderMarkEventBody,
 } from "./api/fleetApi";
+import { apiListBusUpdates, apiMyChildBus, apiPollBusUpdates } from "./api/parentBusApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { writeErrorFrom, type WriteQueue } from "./queue";
@@ -233,7 +234,8 @@ export async function pingLocation(input: LocationPingInput): Promise<void> {
 export interface BusUpdate {
   id: string;
   trip_id: string;
-  vehicle_id: string;
+  /** null on the API build: the family's notification read does not say which vehicle. */
+  vehicle_id: string | null;
   /** null for a rider update about a child with no stop (see 20261025020000_bus_riders_and_homes.sql) */
   stop_id: string | null;
   student_ids: string[];
@@ -250,6 +252,7 @@ export interface BusUpdate {
 
 /** Today's updates for these children, newest first. RLS limits a family to their own. */
 export async function listBusUpdates(studentIds: string[], since: Date): Promise<BusUpdate[]> {
+  if (onApi()) return apiListBusUpdates(studentIds, since);
   if (!studentIds.length) return [];
   const { data, error } = await supabase().from("bus_updates").select("*")
     .overlaps("student_ids", studentIds).gte("created_at", since.toISOString())
@@ -260,6 +263,8 @@ export async function listBusUpdates(studentIds: string[], since: Date): Promise
 
 /** New updates as they're written. Realtime applies the same RLS, so only the family's own arrive. */
 export function subscribeBusUpdates(tenantId: string, onInsert: (u: BusUpdate) => void): () => void {
+  // No realtime on the API: the family's newest notifications every 10 s (api/parentBusApi.ts, api/poll.ts).
+  if (onApi()) return apiPollBusUpdates(onInsert);
   const channel = supabase()
     .channel(`bus-updates-${tenantId}-${Date.now()}-${Math.random().toString(36).slice(2)}`)
     .on(
@@ -581,12 +586,17 @@ export function isLive(lastPingAt: string | null, now = Date.now()): boolean {
 
 // ---------------------------------------------------------------- family view
 
-/** The child's bus (as a BusOnRoute) and their own stop, via student_transport — null if not on a route. */
-export async function myChildBus(studentId: string): Promise<{
+/** What `myChildBus` answers. */
+export interface ChildBus {
   routeName: string; driverName: string | null; vehicle: Vehicle | null;
-  stop: { id: string; name: string; lat: number; lng: number } | null;
+  /** lat and lng are null on the API build: the family's read gives the stop's name, not where it is. */
+  stop: { id: string; name: string; lat: number | null; lng: number | null } | null;
   bus: BusOnRoute | null;
-} | null> {
+}
+
+/** The child's bus (as a BusOnRoute) and their own stop, via student_transport — null if not on a route. */
+export async function myChildBus(studentId: string): Promise<ChildBus | null> {
+  if (onApi()) return apiMyChildBus(studentId);
   const { data: link, error: linkErr } = await supabase()
     .from("student_transport")
     .select("route_id, stop_id, routes(name), route_stops(id, name, lat, lng)")
