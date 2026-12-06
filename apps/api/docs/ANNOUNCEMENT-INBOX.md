@@ -67,13 +67,19 @@ found by id (`GET .../announcements/{announcementId}`). Only the admin "Recently
 asks. Nothing is deleted, hidden from the author or changed in the database.
 
 **Cost, honestly.** No migration. The table's only index is `(tenant_id, published_at DESC NULLS LAST, created_at DESC)`; the list orders by
-`(created_at DESC, id DESC)`, which no index serves, with or without this parameter. For one school the planner reads that school's
-announcement rows (the `tenant_id` prefix of the index) and keeps the newest page by a top-N sort, so the cost grows with the number of
-rows the school has, not with the limit. The new filter makes no row cheaper to find and adds no cost per row beyond one JSON key
-comparison. A school with thousands of personal notices is thousands of rows read per call (milliseconds, and it is the same read the
-unfiltered call already did). **Owner note, not done here:** if one school ever holds hundreds of thousands of announcement rows, an
-index on `(tenant_id, created_at DESC, id DESC)` would let the list stop after the first page, and a partial one `WHERE audience->>'kind'
-<> 'user'` would make this filtered list cheap on its own. Add it then, as a new migration; it is not needed at today's volumes.
+`(created_at DESC, id DESC)`, which no index serves, with or without this parameter. So a call reads the school's announcement rows that match
+the WHERE (the planner may use the `tenant_id` prefix of that index) and keeps the newest page by a top-N sort: the cost grows with the number
+of rows the school has, not with the limit, and the new filter adds one JSON key comparison per row and makes no row cheaper to find.
+Measured once on a throwaway local Postgres 16 (owner role, so no row-level security in the plan; warm cache; one school with 40,301
+published rows, the newest 40,000 of them personal): the unfiltered call (what the page did before) is a Seq Scan plus top-N heapsort, 8.1 ms;
+the filtered call is the same plan, 6.7 ms (301 rows kept, 40,000 removed by the filter). A school with thousands of personal notices is
+therefore thousands of rows read per call, milliseconds, and it is the same read the unfiltered call already did.
+**Owner note, not done here (no migration was added):** an index on `(tenant_id, created_at DESC, id DESC)` does NOT help the filtered call
+in that worst case (the planner walks 40,000 personal rows to find 6 kept ones: same buffers as the scan). A partial index
+`(tenant_id, created_at DESC, id DESC) WHERE audience->>'kind' <> 'user'` did: 0.04 ms in the same test. If one school ever holds hundreds
+of thousands of announcement rows, add that as a new migration, and write the clause as `audience->>'kind' <> 'user'` so the planner can
+prove it matches the index predicate (the shipped clause uses `IS DISTINCT FROM`, which it cannot, because it also accepts a missing kind;
+the table's CHECK forbids a missing kind, so the two are the same rows). It is not needed at today's volumes.
 
 **Web.** `apiFetchAnnouncementsData` (`packages/shared/src/api/announcementsApi.ts`) sends `published=true&exclude_personal=true&limit=5`
 for the "Recently sent" list. The Supabase build does not use this endpoint and is untouched. Against an API that does not know the
