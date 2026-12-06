@@ -913,13 +913,24 @@ export function dashboardCapabilities(): DashboardCapabilities {
 
 /** Online exam papers & tests (admin/papers, later teacher/exams). */
 export interface ExamPapersCapabilities {
-  /** Read-only PDF/typed papers alongside online MCQ papers (API only has /online-exam-papers). */
+  /**
+   * Read-only papers alongside online ones: the learner reads the paper and answers on paper. On the API build the paper is TYPED in
+   * (`mode: "read"` with a `body`, migration 156, W2.12); a PDF needs file storage and stays off (`fileAttachments`). `mode` can be
+   * switched until a learner starts the paper (409 after).
+   */
   readMode: boolean;
-  /** Paper instructions, open/close window, duration timer, and paper kind (exam vs assessment). */
+  /**
+   * Paper instructions, the open/close window, the time allowed and the paper kind (exam vs assessment). On the API build these are the
+   * `instructions`, `opens_at`, `closes_at`, `duration_minutes` and `kind` fields of migration 156; the API enforces the window and the
+   * time allowed on a learner's attempt (409 with a reason in `error.details[0].code`).
+   */
   scheduling: boolean;
-  /** Reference sheet / PDF file uploads on papers (not part of /online-exam-papers). */
+  /** Reference sheet / PDF file uploads on papers. Off on the API build: the API stores no file bytes (roadmap F3). */
   fileAttachments: boolean;
-  /** Linking a paper to a term exam so scores flow to the Gradebook. */
+  /**
+   * Linking a paper to a term exam ("Counts towards"). On the API build it is `assessment_id` (migration 156): a DRAFT exam of the paper's
+   * class and subject in the current term.
+   */
   examLink: boolean;
   /**
    * A new paper is a draft that learners cannot see until the office publishes it: the Status column and the Publish button
@@ -968,7 +979,7 @@ const EXAM_PAPERS_ON_SUPABASE: ExamPapersCapabilities = {
 };
 
 const EXAM_PAPERS_ON_API: ExamPapersCapabilities = {
-  readMode: false, scheduling: false, fileAttachments: false, examLink: false, draftWorkflow: true, unpublishPaper: false,
+  readMode: true, scheduling: true, fileAttachments: false, examLink: true, draftWorkflow: true, unpublishPaper: false,
   editPaper: true, deletePaper: true, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
 };
 
