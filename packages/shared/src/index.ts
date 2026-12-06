@@ -73,6 +73,7 @@ export * from "./chat";
 // reportCardPdf.ts is deliberately not exported here: it pulls in pdf-lib, and
 // the web app loads it only when someone downloads (apps/web/src/lib/reportCardPdf.ts).
 export * from "./reportCards";
+export * from "./reportCardCommentEdits";
 export * from "./competencies";
 export * from "./ai";
 export * from "./aiHelper";

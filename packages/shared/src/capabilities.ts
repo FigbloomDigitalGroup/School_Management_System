@@ -266,11 +266,20 @@ export function leaveCapabilities(): LeaveCapabilities {
 
 /** The Report cards screens (admin/report-cards, teacher/report-cards). */
 export interface ReportCardsCapabilities {
-  /** Choose which exams count and configure optional sections (attendance, fees, activities, position, next term date). On the API, publishing always uses every published assessment for the class and term. */
+  /**
+   * Choose which exams count and set the optional sections: position, attendance, fees and the next-term date. On the API build
+   * (W2.9, apps/api/docs/REPORT-CARDS-OPTIONS.md) `POST /report-cards` takes `assessment_ids` and `options`; an exam there is every
+   * published assessment of the class that shares a title.
+   */
   selectExamsAndOptions: boolean;
-  /** Draft, send-to-families, and withdraw workflow (POST /report-cards publishes immediately with no draft or withdraw endpoint). */
+  /** The "Clubs and achievements" option. Not on the API build: `POST /report-cards` refuses `show_activities` until the API has events and achievements (W2.22). */
+  activitiesOption: boolean;
+  /** Draft, send-to-families, and withdraw workflow (POST /report-cards publishes immediately with no draft or withdraw endpoint; W2.10 is the draft design). */
   draftWorkflow: boolean;
-  /** Per-learner class teacher and principal comments (not stored on the API's report_card_publications yet). */
+  /**
+   * Per-learner class teacher and principal comments. On the API build (W2.9) they are kept per school, term, class and learner
+   * (`GET`/`PUT /report-card-comments`) and copied onto the card when it is published; the class teacher writes the class teacher's text only.
+   */
   comments: boolean;
   /** Signing report cards and printing signatures on PDFs (waits on C12 / FIG-1880). */
   signatures: boolean;
@@ -281,11 +290,11 @@ export interface ReportCardsCapabilities {
 }
 
 const REPORT_CARDS_ON_SUPABASE: ReportCardsCapabilities = {
-  selectExamsAndOptions: true, draftWorkflow: true, comments: true, signatures: true, aiComments: true, clearCompetencyRating: true,
+  selectExamsAndOptions: true, activitiesOption: true, draftWorkflow: true, comments: true, signatures: true, aiComments: true, clearCompetencyRating: true,
 };
 
 const REPORT_CARDS_ON_API: ReportCardsCapabilities = {
-  selectExamsAndOptions: false, draftWorkflow: false, comments: false, signatures: false, aiComments: false, clearCompetencyRating: true,
+  selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: false, comments: true, signatures: false, aiComments: false, clearCompetencyRating: true,
 };
 
 export function reportCardsCapabilities(): ReportCardsCapabilities {

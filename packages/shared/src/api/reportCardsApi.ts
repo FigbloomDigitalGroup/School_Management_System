@@ -1,8 +1,9 @@
 import { COMPETENCY_LEVELS, competencyKey, ratedItems, type CompetencyKind } from "../competencies";
 import { gradingSchemeFor, rubricFor } from "../gradingSchemes";
+import { REPORT_CARD_COMMENT_MAX } from "../reportCardCommentEdits";
 import {
-  buildReportCards, defaultReportCardOptions,
-  type ReportCardCbeArea, type ReportCardData, type ReportCardSetup, type StoredReportCard,
+  buildReportCards,
+  type ExamChoice, type ReportCardCbeArea, type ReportCardData, type ReportCardOptions, type ReportCardSetup, type StoredReportCard,
 } from "../reportCards";
 import { apiFetchTeacherClasses } from "./attendanceApi";
 import { apiClient } from "./client";
@@ -18,10 +19,15 @@ import { byYear, classGroupFromApi, listAcademicTerms, listAcademicYears, listAp
  * Report cards and core competencies on apps/api: the API side of reportCards.ts and competencies.ts.
  *
  * Differences from Supabase, handled here rather than in the screens:
- *  - `POST /v1/tenants/{tenantId}/report-cards` publishes one class-level snapshot immediately (no draft state,
- *    no per-exam subset selection, no withdraw/unpublish, no per-learner comments).
+ *  - `POST /v1/tenants/{tenantId}/report-cards` publishes one class-level snapshot immediately (no draft state, no
+ *    withdraw/unpublish). W2.9 (apps/api/docs/REPORT-CARDS-OPTIONS.md) adds `assessment_ids` (which assessments count) and
+ *    `options` (position, attendance, fees, next term date; `show_activities` is refused, so it is never sent), and the
+ *    comments kept by `GET`/`PUT /report-card-comments` are copied onto the card at publish time.
+ *  - An API "assessment" belongs to one class and one subject, so the screen's "exam" is every assessment of the class that
+ *    shares a title (and kind): choosing an exam sends all of its published assessments.
  *  - `GET /v1/tenants/{tenantId}/report-cards` returns snapshots newest first. We hydrate the latest snapshot
- *    into one `StoredReportCard` per learner using its `figures`, plus the snapshot's assessment marks and
+ *    into one `StoredReportCard` per learner using its `figures` (marks, CBE, competencies, and the W2.9 sections position,
+ *    attendance, fees and next term date), the current comments, plus the snapshot's assessment marks and
  *    learner/class/term metadata where the caller has permission to read them, so the table and client-side
  *    PDF downloads work cleanly.
  *  - Plain teachers (OD-2) can read `/classes`, `/report-cards`, `/assessments`, `/assessments/{id}/marks`,
@@ -130,21 +136,48 @@ async function listAssessments(tenantId: string, query: { termId?: string; class
   });
 }
 
-export async function apiFetchTermExams(termId: string): Promise<{ id: string; name: string; outOf: number; published: boolean }[]> {
+/** One exam of the screen on the API: the assessments of a class that share a kind and a title (one per subject). */
+const examKeyOf = (a: Pick<ApiAssessment, "kind" | "title">) => `${a.kind}|${a.title.trim().toLowerCase()}`;
+/** Only a published, not archived assessment can count on a card: `POST /report-cards` refuses any other (a closed one too). */
+const countsOnCard = (a: ApiAssessment) => a.status === "published" && !a.archived_at;
+
+/**
+ * The term's exams. With a class (the report cards screen): the class's assessments grouped by title, with the assessments behind each
+ * (`assessmentIds` all of them, `publishedAssessmentIds` those that can count) because the API wants assessment ids, one per subject.
+ * Without one: every assessment of the term, one by one (older callers).
+ */
+export async function apiFetchTermExams(termId: string, classId?: string): Promise<ExamChoice[]> {
   const tenantId = activeTenantId();
-  const rows = await listAssessments(tenantId, { termId }).catch(whenForbidden([]));
-  return [...rows]
-    .sort((a, b) => {
-      const aPub = a.published_at ? 0 : 1;
-      const bPub = b.published_at ? 0 : 1;
-      return aPub - bPub || (a.published_at ?? "").localeCompare(b.published_at ?? "") || a.title.localeCompare(b.title);
-    })
-    .map((a) => ({
+  const rows = await listAssessments(tenantId, classId ? { termId, classId } : { termId }).catch(whenForbidden([]));
+  const byPublication = (a: ApiAssessment, b: ApiAssessment) => {
+    const aPub = a.published_at ? 0 : 1;
+    const bPub = b.published_at ? 0 : 1;
+    return aPub - bPub || (a.published_at ?? "").localeCompare(b.published_at ?? "") || a.title.localeCompare(b.title);
+  };
+  if (!classId) {
+    return [...rows].sort(byPublication).map((a) => ({
       id: a.id,
       name: a.title,
       outOf: Number(a.max_score) || 100,
       published: a.status === "published" || a.status === "closed",
     }));
+  }
+  const groups = new Map<string, { first: ApiAssessment; all: string[]; counted: string[] }>();
+  for (const a of [...rows].filter((r) => !r.archived_at).sort(byPublication)) {
+    const key = examKeyOf(a);
+    const g = groups.get(key) ?? { first: a, all: [], counted: [] };
+    g.all.push(a.id);
+    if (countsOnCard(a)) g.counted.push(a.id);
+    groups.set(key, g);
+  }
+  return [...groups.entries()].map(([key, g]) => ({
+    id: key,
+    name: g.first.title,
+    outOf: Number(g.first.max_score) || 100,
+    published: g.counted.length > 0,
+    assessmentIds: g.all,
+    publishedAssessmentIds: g.counted,
+  }));
 }
 
 export async function apiFetchUnpublishedMarks(
@@ -229,7 +262,7 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
   for (const l of latest.figures.competencies?.learners ?? []) learnerIds.add(l.learner_id);
   if (learnerIds.size === 0) return [];
 
-  const [school, years, terms, classes, subjects, learners, assessments] = await Promise.all([
+  const [school, years, terms, classes, subjects, learners, assessments, comments] = await Promise.all([
     fetchSchoolSummary(tenantId),
     listAcademicYears(tenantId).catch(whenForbidden([])),
     listAcademicTerms(tenantId).catch(whenForbidden([])),
@@ -244,7 +277,9 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
       return { items: r.learners, page: r.page };
     }).catch(whenForbidden([] as ApiLearner[])),
     listAssessments(tenantId, { classId, termId }).catch(whenForbidden([])),
+    apiFetchReportCardComments(tenantId, termId, classId).catch(whenForbidden([] as ReportCardCommentRow[])),
   ]);
+  const commentOf = new Map(comments.map((c) => [c.learnerId, c]));
 
   const termRow = terms.find((t) => t.id === termId);
   const yearRow = termRow ? years.find((y) => y.id === termRow.academic_year_id) : undefined;
@@ -260,6 +295,16 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
       const bPub = b.published_at ? 0 : 1;
       return aPub - bPub || (a.published_at ?? "").localeCompare(b.published_at ?? "") || a.title.localeCompare(b.title);
     });
+
+  // One column per exam (the assessments of the class that share a title), not one per subject's assessment. Scores go to the card as
+  // percentages so a subject marked out of 50 and another out of 100 in the same exam sit in one column.
+  const examOf = new Map<string, string>();
+  const examColumns: { id: string; name: string; outOf: number }[] = [];
+  for (const a of includedAssessments) {
+    const key = examKeyOf(a);
+    examOf.set(a.id, key);
+    if (!examColumns.some((e) => e.id === key)) examColumns.push({ id: key, name: a.title, outOf: 100 });
+  }
 
   // Fetch marks for the snapshot's assessments so subject rows and PDFs have exact scores.
   const markBatches = await settlePool(includedAssessments, MARK_FETCH_CONCURRENCY, async (a) => ({
@@ -277,13 +322,14 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
     for (const m of marks) {
       if (!learnerIds.has(m.learner_id)) continue;
       const numeric = m.score === null ? NaN : Number(m.score);
+      const outOf = Number(assessment.max_score);
       marksInput.push({
         studentId: m.learner_id,
-        examId: assessment.id,
+        examId: examOf.get(assessment.id) ?? assessment.id,
         subjectId: assessment.subject_id,
         subjectName: subj?.name ?? assessment.title,
         subjectCode: subj?.code ?? "",
-        score: Number.isFinite(numeric) ? numeric : null,
+        score: Number.isFinite(numeric) ? (outOf > 0 ? (numeric / outOf) * 100 : 0) : null,
       });
     }
   }
@@ -332,6 +378,12 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 
+  // The W2.9 sections come from the snapshot, never from what the screen would default to: a figure the publisher did not choose is not shown.
+  const fig = latest.figures;
+  const positionOf = new Map((fig.position?.learners ?? []).map((l) => [l.learner_id, l.position]));
+  const attendance = new Map((fig.attendance?.learners ?? []).map((l) => [l.learner_id, { present: l.present, days: l.days }]));
+  const fees = new Map((fig.fees?.learners ?? []).map((l) => [l.learner_id, { billedCents: l.billed_minor, paidCents: l.paid_minor }]));
+
   const built = buildReportCards({
     school,
     term: {
@@ -343,19 +395,31 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
     className: classRow?.name ?? "Class",
     classTeacher: null,
     scheme,
-    exams: includedAssessments.map((a) => ({ id: a.id, name: a.title, outOf: Number(a.max_score) || 100 })),
+    exams: examColumns,
     learners: learnerList,
     marks: marksInput,
     cbe: cbeMap,
     competencies: compMap,
     rubric: rubric?.map((r) => ({ code: r.code, label: r.label })) ?? null,
-    options: defaultReportCardOptions(scheme),
+    attendance,
+    fees,
+    options: {
+      showPosition: false,
+      showAttendance: fig.attendance !== undefined,
+      showFees: fig.fees !== undefined,
+      showActivities: false,
+      nextTermBegins: fig.next_term_begins ?? null,
+    },
     today: latest.published_at.slice(0, 10),
   });
 
   // If marks weren't readable or empty, keep the server snapshot's exact mean & grade.
   const snapshotByLearner = new Map(latest.figures.learners.map((l) => [l.learner_id, l]));
   return built.map((card) => {
+    if (fig.position) {
+      card.summary.position = positionOf.get(card.learner.id) ?? null;
+      card.summary.ranked = fig.position.ranked;
+    }
     const snap = snapshotByLearner.get(card.learner.id);
     if (snap && card.summary.mean === null && snap.average !== null) {
       const avg = Math.round(Number(snap.average));
@@ -371,12 +435,56 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
       studentId: card.learner.id,
       classId: latest.class_id,
       data: card,
-      teacherComment: null,
-      principalComment: null,
+      teacherComment: commentOf.get(card.learner.id)?.teacherComment ?? null,
+      principalComment: commentOf.get(card.learner.id)?.principalComment ?? null,
+      onPublishedCard: commentOf.get(card.learner.id)?.onPublishedCard ?? null,
       publishedAt: latest.published_at,
       preparedAt: latest.published_at,
     };
   });
+}
+
+/** What the person chose on the screen: the published assessments that count (empty: no marks on the card) and the optional sections. */
+export interface ApiReportCardChoice {
+  assessmentIds: string[];
+  options: ReportCardOptions;
+}
+
+/**
+ * The body of `POST /report-cards`. Without a choice it is the three-field body the API has always taken. With one, the options go as
+ * the API names them (snake_case, a key left out is off). `show_activities` is never sent: the API refuses it (no events or achievements
+ * yet), and the screen hides that option on this build.
+ */
+export function reportCardPostBody(termId: string, classId: string, choice?: ApiReportCardChoice): components["schemas"]["PostReportCardsRequest"] {
+  if (!choice) return { term_id: termId, class_id: classId };
+  const o = choice.options;
+  return {
+    term_id: termId,
+    class_id: classId,
+    assessment_ids: [...new Set(choice.assessmentIds)],
+    options: {
+      show_position: o.showPosition,
+      show_attendance: o.showAttendance,
+      show_fees: o.showFees,
+      ...(o.nextTermBegins ? { next_term_begins: o.nextTermBegins } : {}),
+    },
+  };
+}
+
+const PUBLISH_NOT_ALLOWED =
+  "Only staff with Academics access can publish report cards on the new system. Attendance figures also need Attendance access, and fee figures need Finance access.";
+const PUBLISH_EXAM_GONE = "One of the chosen exams is no longer published for this class and term. Reload the page and choose the exams again.";
+const PUBLISH_NOT_FOUND = "This class or term was not found. Reload the page and try again.";
+
+function publishRefusal(err: unknown): unknown {
+  if (!isApiError(err)) return err;
+  if (err.code === "forbidden") return new Error(PUBLISH_NOT_ALLOWED);
+  if (err.code === "not_found") return new Error(PUBLISH_NOT_FOUND);
+  if (err.code === "validation_error") {
+    if (/not published for this class and term|can be chosen only once/i.test(err.message)) return new Error(PUBLISH_EXAM_GONE);
+    return new Error(err.message);
+  }
+  return err;
 }
 
 /** Publishes a class report card snapshot on the API and returns the publication id and learner count. */
@@ -384,12 +492,17 @@ export async function apiPublishClassReportCard(
   tenantId: string,
   termId: string,
   classId: string,
+  choice?: ApiReportCardChoice,
 ): Promise<{ reportCardId: string; learnerCount: number }> {
-  const res = await apiClient().post("/v1/tenants/{tenantId}/report-cards", {
-    path: { tenantId },
-    body: { term_id: termId, class_id: classId },
-    tenantId,
-  });
+  const res = await apiClient()
+    .post("/v1/tenants/{tenantId}/report-cards", {
+      path: { tenantId },
+      body: reportCardPostBody(termId, classId, choice),
+      tenantId,
+    })
+    .catch((err: unknown) => {
+      throw publishRefusal(err);
+    });
   const rc = res.report_card;
   const ids = new Set<string>();
   for (const l of rc.figures.learners) ids.add(l.learner_id);
@@ -402,9 +515,130 @@ export async function apiSaveReportCards(
   tenantId: string,
   termId: string,
   classId: string,
+  choice?: ApiReportCardChoice,
 ): Promise<{ saved: number; skippedPublished: number }> {
-  const { learnerCount } = await apiPublishClassReportCard(tenantId, termId, classId);
+  const { learnerCount } = await apiPublishClassReportCard(tenantId, termId, classId, choice);
   return { saved: learnerCount, skippedPublished: 0 };
+}
+
+// ---------------------------------------------------------------- comments (W2.9)
+
+/** One learner's stored comments for a class and term, and whether the newest published card holds them. */
+export interface ReportCardCommentRow {
+  learnerId: string;
+  teacherComment: string | null;
+  principalComment: string | null;
+  /** null: nothing published for the class and term yet. true: the newest card holds these texts. false: changed since it was sent. */
+  onPublishedCard: boolean | null;
+}
+
+/** Only the texts the person changed, per learner: `teacher` and/or `principal`; null or blank clears. */
+export interface ReportCardCommentEntry {
+  learnerId: string;
+  teacher?: string | null;
+  principal?: string | null;
+}
+
+/** `PUT /report-card-comments` takes up to 200 learners and is all or nothing for the request. */
+export const COMMENT_PUT_LIMIT = 200;
+
+const COMMENT_NOT_ALLOWED =
+  "Only the class teacher of this class or the school office can write these comments. The principal's comment is written by the office.";
+const COMMENT_LOCKED =
+  "The report cards of this class have already been published, so only the school office can change a comment now. Ask the office to change it; it reaches families with the next publication.";
+const COMMENT_TOO_LONG = `A comment can be at most ${REPORT_CARD_COMMENT_MAX} characters. Shorten it and save again.`;
+const COMMENT_LEARNER_GONE = "One of these learners is no longer in this class. Reload the page and try again.";
+const COMMENT_NOT_FOUND = "This class or term was not found. Reload the page and try again.";
+
+function commentRefusal(err: unknown): unknown {
+  if (!isApiError(err)) return err;
+  if (err.code === "forbidden") return new Error(COMMENT_NOT_ALLOWED);
+  if (err.code === "conflict") return new Error(COMMENT_LOCKED);
+  if (err.code === "not_found") return new Error(COMMENT_NOT_FOUND);
+  if (err.code === "validation_error") {
+    if (/at most \d+ characters/i.test(err.message)) return new Error(COMMENT_TOO_LONG);
+    if (/not in this class/i.test(err.message)) return new Error(COMMENT_LEARNER_GONE);
+    return new Error(err.message);
+  }
+  return err;
+}
+
+const commentRowFromApi = (c: components["schemas"]["ReportCardComment"]): ReportCardCommentRow => ({
+  learnerId: c.learner_id,
+  teacherComment: c.teacher_comment,
+  principalComment: c.principal_comment,
+  onPublishedCard: c.on_published_card,
+});
+
+/** Every stored comment of a class and term (all pages). Learners with no comment at all are not listed. */
+export async function apiFetchReportCardComments(tenantId: string, termId: string, classId: string): Promise<ReportCardCommentRow[]> {
+  const rows = await listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/report-card-comments", {
+      path: { tenantId },
+      query: { classId, termId, limit: API_PAGE_LIMIT, cursor },
+      tenantId,
+    });
+    return { items: r.items, page: r.page };
+  });
+  return rows.map(commentRowFromApi);
+}
+
+/**
+ * Saves comments. Only the fields named in an entry are sent (snake_case, trimmed; blank clears as null), and an entry that names none is
+ * dropped. A text over the limit is refused here, before anything is sent. More than 200 learners go in several requests, each all or nothing.
+ * Answers the saved rows, with `onPublishedCard`.
+ */
+export async function apiSaveReportCardComments(
+  tenantId: string,
+  termId: string,
+  classId: string,
+  entries: ReportCardCommentEntry[],
+): Promise<ReportCardCommentRow[]> {
+  const comments: { learner_id: string; teacher_comment?: string | null; principal_comment?: string | null }[] = [];
+  for (const e of entries) {
+    const c: { learner_id: string; teacher_comment?: string | null; principal_comment?: string | null } = { learner_id: e.learnerId };
+    for (const [key, text] of [["teacher_comment", e.teacher], ["principal_comment", e.principal]] as const) {
+      if (text === undefined) continue;
+      const t = text === null ? "" : text.trim();
+      if (t.length > REPORT_CARD_COMMENT_MAX) throw new Error(COMMENT_TOO_LONG);
+      c[key] = t === "" ? null : t;
+    }
+    if (c.teacher_comment !== undefined || c.principal_comment !== undefined) comments.push(c);
+  }
+  const saved: ReportCardCommentRow[] = [];
+  for (let i = 0; i < comments.length; i += COMMENT_PUT_LIMIT) {
+    const r = await apiClient()
+      .put("/v1/tenants/{tenantId}/report-card-comments", {
+        path: { tenantId },
+        body: { class_id: classId, term_id: termId, comments: comments.slice(i, i + COMMENT_PUT_LIMIT) },
+        tenantId,
+      })
+      .catch((err: unknown) => {
+        throw commentRefusal(err);
+      });
+    saved.push(...r.items.map(commentRowFromApi));
+  }
+  return saved;
+}
+
+/** What the signed-in person may do with a report card on the API; the screen offers only what will be accepted. */
+export interface ReportCardRights {
+  /** `resource.academics.write`: publishes, and writes the class teacher's and the principal's comments. */
+  office: boolean;
+  /** `resource.attendance.read`: needed, as well as the above, for the attendance figure on the card. */
+  attendance: boolean;
+  /** `resource.finance.read`: needed, as well as the above, for the fee figure on the card. */
+  fees: boolean;
+}
+
+export async function apiReportCardRights(tenantId?: string): Promise<ReportCardRights> {
+  const tid = tenantId ?? activeTenantId();
+  const codes = await permissionCodes(tid).catch(() => [] as string[]);
+  return {
+    office: codes.includes("resource.academics.write"),
+    attendance: codes.includes("resource.attendance.read"),
+    fees: codes.includes("resource.finance.read"),
+  };
 }
 
 // ---------------------------------------------------------------- competencies
