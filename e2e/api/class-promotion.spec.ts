@@ -17,6 +17,9 @@ import { axeFindings, isKnownContrast } from "../support/qa16";
  *
  * The Promote window sends Graduating rows as `graduates` and Leaving rows as `leavers`, so the API stores the reason (`departure_reason`: graduated or left,
  * read back through `GET /learners/{id}`), and a learner chosen as "Repeat" lands in next year's class of the SAME year-group (scenario 3b).
+ * It also ALWAYS asks the API to tell the families (`notify_families: true`): the toast counts the notices ("... 2 notices sent." or, when nobody had a login
+ * linked, "No one could be reached..."), and scenario 3c reads the notices back through the API as the learners who were told (the office makes each learner's own login;
+ * a guardian's account needs the invitation flow, so the guardian recipient is covered by apps/api/test/classes.promotionNotices.test.ts, not here).
  *
  * Set PROMOTION_SHOTS_DIR to a folder to also save screenshots of both windows at 1280, 760 and 390 px (nothing is written otherwise).
  */
@@ -95,6 +98,8 @@ interface Fixture {
 }
 
 const MAIN_EDIT = " Edited";
+/** What the toast adds when the families were asked for but nobody the learners named has a guardian account or login to read it. */
+const NOBODY_REACHED = "No one could be reached with a notice (no guardian or learner login linked).";
 
 test.describe.configure({ mode: "serial" });
 
@@ -280,11 +285,14 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
       await expect(dialog.getByText("4 moving up")).toBeVisible();
     }
 
-    // The words: no exam-mean control, no claim that anybody is notified, and the notice names "Set up next year" only when it is true.
+    // The words: no exam-mean control; who is told (each guardian and the learner's own login), that a repeat is announced as repeating and that a learner
+    // left at Stay is told nothing; and the notice names "Set up next year" only when it is true.
     const text = (await dialog.innerText()).replace(/\s+/g, " ");
     expect(text).not.toMatch(/exam/i);
-    expect(text).not.toMatch(/will be (sent|notified)|are notified|guardians? (is|are) (sent|told)/i);
-    expect(text).toContain("Nobody is sent a notice from here.");
+    expect(text).toContain("Families are told in the app: each guardian and the learner's own login gets a notice.");
+    expect(text).toContain("A learner moved into a class of the same year-group (a repeat) is announced as repeating.");
+    expect(text).toContain("A learner left at Stay is not named, and is not told anything.");
+    expect(text).not.toContain("Nobody is sent a notice");
     const notice = dialog.getByRole("note");
     if (fx.laterClassesExisted) {
       await expect(notice).toHaveCount(0);
@@ -442,11 +450,12 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     await dialog.getByRole("button", { name: "Apply" }).click();
     const confirm = page.getByRole("alertdialog");
     await expect(confirm).toContainText(`Apply this to ${fx.main.name}?`);
-    await expect(confirm).toContainText("Move 2 up, take 1 off the roll. 1 stay.");
+    await expect(confirm).toContainText("Move 2 up, take 1 off the roll. 1 stay. Each guardian and each learner's own login will get a notice in the app.");
     await shot("w1280-promote-confirm");
     await confirm.getByRole("button", { name: "Apply" }).click();
 
-    await expect(page.getByRole("status").getByText("2 moved up, 1 taken off the roll.")).toBeVisible({ timeout: 20_000 });
+    // These ZZ learners have no guardian account and no login: the promotion happens and the toast says, plainly, that nobody could be reached.
+    await expect(page.getByRole("status").getByText(`2 moved up, 1 taken off the roll. ${NOBODY_REACHED}`)).toBeVisible({ timeout: 20_000 });
     await expect(dialog).toHaveCount(0);
 
     // The roll, by the API: the stayer is still here, the movers are in next year's class, the leaver is on neither.
@@ -537,7 +546,7 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     const confirm = page.getByRole("alertdialog");
     await expect(confirm).toContainText("Move 2 up, graduate 1, take 1 off the roll as leaving the school. 0 stay.");
     await confirm.getByRole("button", { name: "Apply" }).click();
-    await expect(page.getByRole("status").getByText("2 moved up, 1 graduated, 1 left the school.")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("status").getByText(`2 moved up, 1 graduated, 1 left the school. ${NOBODY_REACHED}`)).toBeVisible({ timeout: 20_000 });
     await expect(dialog).toHaveCount(0);
 
     // The API: the repeater is in next year's Form 2, the other mover in Form 3, nobody is left in the class.
@@ -558,6 +567,108 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
       expect(r.active, l.name).toBe(true);
       expect(r.departure_reason ?? null, l.name).toBeNull();
     }
+  });
+
+  test("3c. The family notices: the call asks for them, the toast counts them, and the learner who was told reads the notice in their own inbox", async () => {
+    // A class of this spec's own with next year's Form 3 (the default) and Form 2 (Repeat) in one stream. Three learners get their own login
+    // (made by the office, as the People page does), one has none, so exactly two of the four who are named can be reached.
+    const years = (await api<{ academic_years: ApiYear[] }>("GET", tenantPath("/academic-years?limit=100"))).academic_years;
+    const nextId = years.find((y) => y.label === fx.nextLabel)!.id;
+    const stream = `Tell ${fx.sfx}`;
+    const makeIn = async (yearId: string, name: string, formLevel: number) => (await api<{ school_class: ApiClass }>("POST", tenantPath("/classes"), {
+      academic_year_id: yearId, name, education_level: "secondary", form_level: formLevel, pathway: null, stream, class_teacher_staff_id: null,
+    })).school_class.id;
+    const sourceName = `ZZ Form 2 Tell ${fx.sfx}`;
+    const againName = `ZZ Form 2 TellAgain ${fx.sfx}`;
+    const onwardName = `ZZ Form 3 TellOnward ${fx.sfx}`;
+    const sourceId = await makeIn(fx.currentYear.id, sourceName, 2);
+    const againId = await makeIn(nextId, againName, 2);
+    const onwardId = await makeIn(nextId, onwardName, 3);
+    let n = 0;
+    const makeLearner = async (fullName: string) => {
+      n += 1;
+      const made = await api<{ learner: { id: string } }>("POST", tenantPath("/learners"), {
+        admission_no: `ZZ${fx.sfx}-T${String(n).padStart(2, "0")}`, full_name: fullName, gender: "female", boarding: false, date_of_birth: "2010-06-09",
+      });
+      await api("POST", tenantPath("/class-memberships"), { learner_id: made.learner.id, class_id: sourceId });
+      return { id: made.learner.id, name: fullName };
+    };
+    const mover = await makeLearner(`ZZ Mona Moved ${fx.sfx}`);
+    const repeater = await makeLearner(`ZZ Rosa Repeats ${fx.sfx}`);
+    const stayer = await makeLearner(`ZZ Sara Stays ${fx.sfx}`);
+    const unreachable = await makeLearner(`ZZ Una Unlinked ${fx.sfx}`);
+
+    // The learner's own login, then a first sign-in that sets the learner's own password (the one-time one only opens the password page).
+    const PASSWORD = "ZZ-notice-Pass-2026!";
+    const loginOf = async (l: { id: string }): Promise<string> => {
+      const issued = (await api<{ account: { login_id: string; one_time_password: string } }>("POST", tenantPath(`/learners/${l.id}/student-account`), {})).account;
+      const signIn = await fetch(`${seed.apiUrl}/v1/auth/login/login-id`, {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ tenantId: seed.tenantId, loginId: issued.login_id, password: issued.one_time_password }),
+      });
+      expect(signIn.status, "the learner's first sign-in").toBe(200);
+      const first = ((await signIn.json()) as { token: string }).token;
+      const changed = await fetch(`${seed.apiUrl}/v1/auth/password/change`, {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${first}` },
+        body: JSON.stringify({ currentPassword: issued.one_time_password, newPassword: PASSWORD }),
+      });
+      expect(changed.status, "the learner sets their own password").toBe(200);
+      return first;
+    };
+    const inboxOf = async (bearer: string): Promise<{ subject: string; body: string }[]> => {
+      const res = await fetch(`${seed.apiUrl}${tenantPath("/communications/announcements/inbox?limit=100")}`, {
+        headers: { Accept: "application/json", Authorization: `Bearer ${bearer}`, "X-Tenant-Id": seed.tenantId },
+      });
+      expect(res.status, "the learner reads their inbox").toBe(200);
+      return ((await res.json()) as { announcements: { subject: string; body: string }[] }).announcements;
+    };
+    const moverToken = await loginOf(mover);
+    const repeaterToken = await loginOf(repeater);
+    const stayerToken = await loginOf(stayer);
+    const ours = (list: { subject: string }[]) => list.filter((a) => a.subject.includes(fx.sfx));
+    for (const t of [moverToken, repeaterToken, stayerToken]) expect(ours(await inboxOf(t)), "nothing yet, before the promotion").toEqual([]);
+
+    await openClasses();
+    const dialog = await openPromote(sourceName);
+    // Before Apply the window says who is told, that a repeat is announced as repeating, and that a learner left at Stay is told nothing.
+    await expect(dialog).toContainText("Families are told in the app: each guardian and the learner's own login gets a notice.");
+    await expect(dialog).toContainText("A learner moved into a class of the same year-group (a repeat) is announced as repeating.");
+    await expect(dialog).toContainText("A learner left at Stay is not named, and is not told anything.");
+    await expect(dialog).not.toContainText("Nobody is sent a notice");
+
+    const repeatLabel = `Repeat — same year-group next year (${againName}, ${fx.nextLabel})`;
+    for (const l of [mover, repeater, stayer, unreachable]) expect(await selectedText(whereSelect(dialog, l.name))).toBe(onwardName);
+    await whereSelect(dialog, repeater.name).selectOption({ label: repeatLabel });
+    await whereSelect(dialog, stayer.name).selectOption(sourceId);
+    await expect(dialog.getByText("3 moving up")).toBeVisible();
+    await expect(dialog.getByText("1 staying")).toBeVisible();
+
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm).toContainText("Move 3 up, take 0 off the roll. 1 stay. Each guardian and each learner's own login will get a notice in the app.");
+    const promotionCall = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(`/classes/${sourceId}/promotion`));
+    await confirm.getByRole("button", { name: "Apply" }).click();
+    // The call asks for the notices (and a learner left at Stay is in none of its lists).
+    const sentBody = (await promotionCall).postDataJSON() as { moves: { to_class_id: string; learner_ids: string[] }[]; notify_families?: boolean };
+    expect(sentBody.notify_families).toBe(true);
+    expect(sentBody.moves.flatMap((m) => m.learner_ids).sort()).toEqual([mover.id, repeater.id, unreachable.id].sort());
+    await expect(page.getByRole("status").getByText("3 moved up, 0 taken off the roll. 2 notices sent.")).toBeVisible({ timeout: 20_000 });
+    await expect(dialog).toHaveCount(0);
+
+    // The roll, by the API.
+    expect((await activeMembers(againId)).map((m) => m.learner_id)).toEqual([repeater.id]);
+    expect((await activeMembers(onwardId)).map((m) => m.learner_id).sort()).toEqual([mover.id, unreachable.id].sort());
+    expect((await activeMembers(sourceId)).map((m) => m.learner_id)).toEqual([stayer.id]);
+
+    // The notices, read back through the API as the recipients: the mover is congratulated with the class they moved into, the repeater is
+    // announced as repeating (the API reads it from the two classes: the same year-group), the learner left at Stay is told nothing.
+    const moved = ours(await inboxOf(moverToken));
+    expect(moved.map((a) => a.subject)).toEqual([`Congratulations, ${mover.name}!`]);
+    expect(moved[0]!.body).toBe(`${mover.name} has been promoted from ${sourceName} to ${onwardName}. Well done this year!`);
+    const repeated = ours(await inboxOf(repeaterToken));
+    expect(repeated.map((a) => a.subject)).toEqual([`${repeater.name} will repeat ${sourceName}`]);
+    expect(repeated[0]!.body).toBe(`${repeater.name} will repeat ${sourceName} next term rather than moving up. Reach out to the school office if you'd like to talk it through.`);
+    expect(ours(await inboxOf(stayerToken))).toEqual([]);
   });
 
   test("4. The top class defaults to Graduating, and a learner who moved elsewhere meanwhile gives a plain error and keeps the window open", async () => {
@@ -752,9 +863,14 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
       await dialog.getByRole("button", { name: "Apply" }).click();
       const confirm = teacher.getByRole("alertdialog");
       await expect(confirm).toContainText(`Apply this to ${leadName}?`);
-      await expect(confirm).toContainText("Move 1 up, take 0 off the roll. 1 stay.");
+      await expect(confirm).toContainText("Move 1 up, take 0 off the roll. 1 stay. Each guardian and each learner's own login will get a notice in the app.");
+      const teacherCall = teacher.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(`/classes/${leadId}/promotion`));
       await confirm.getByRole("button", { name: "Apply" }).click();
-      await expect(teacher.getByRole("status").getByText("1 moved up, 0 taken off the roll.")).toBeVisible({ timeout: 20_000 });
+      // A class teacher's call carries the moves and the notices only: never a leaver or a graduate (the API refuses those with 403).
+      const teacherBody = (await teacherCall).postDataJSON() as Record<string, unknown>;
+      expect(Object.keys(teacherBody).sort()).toEqual(["moves", "notify_families"]);
+      expect(teacherBody.notify_families).toBe(true);
+      await expect(teacher.getByRole("status").getByText(`1 moved up, 0 taken off the roll. ${NOBODY_REACHED}`)).toBeVisible({ timeout: 20_000 });
       await expect(dialog).toHaveCount(0);
 
       // The roll, by the API: the mover is in next year's class, the stayer is still in this one, nobody is off the roll.
