@@ -105,10 +105,10 @@ describe("reading the new fields", () => {
     expect(paperWhenLabel({ opensAt: "2026-05-03T08:00:00Z", closesAt: null, publishedAt: null }, now)).toBe(windowLabel(draft, now));
   });
 
-  it("has the three controls on and the rest off on the API build", () => {
+  it("has the completed controls on and unpublishPaper off on the API build", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(examPapersCapabilities()).toMatchObject({
-      readMode: true, scheduling: true, examLink: true, fileAttachments: false, writtenQuestions: false, scripts: false, unpublishPaper: false,
+      readMode: true, scheduling: true, examLink: true, fileAttachments: true, writtenQuestions: true, scripts: true, unpublishPaper: false,
     });
     initBackend({ kind: "supabase" });
     expect(examPapersCapabilities()).toMatchObject({ readMode: true, scheduling: true, examLink: true, fileAttachments: true, writtenQuestions: true, scripts: true });
