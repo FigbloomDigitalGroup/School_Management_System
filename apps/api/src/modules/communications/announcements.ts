@@ -173,6 +173,14 @@ export async function listAnnouncements(
     cursorId?: string;
     /** Poll filter (FIG-1875): only announcements written or published at or after this time (there is no edit). */
     since?: string | null;
+    /**
+     * Leave out personal notices: announcements whose audience is ONE person (`{"kind":"user",...}`, written by leave approvals,
+     * behaviour entries and class promotion). The admin "Recently sent" list asks for this so the school's own announcements are
+     * not pushed out of its few slots. Added to the WHERE only when asked, as a literal with no bind parameter, so without it the
+     * query text, its parameters and the cursors it issues are exactly what they were. A cursor issued with the filter does not
+     * fit a call without it (and the other way round): the cursor fingerprint covers the query text.
+     */
+    excludePersonal?: boolean;
   },
 ): Promise<{ announcements: AnnouncementRow[]; page: PageInfo }> {
   const page: PageInput = { limit: input.limit, rawCursor: input.rawCursor };
@@ -184,6 +192,8 @@ export async function listAnnouncements(
     params.push(input.since);
     inner += ` AND (created_at >= $2::timestamptz OR published_at >= $2::timestamptz)`;
   }
+  // IS DISTINCT FROM, not <>: a row with no kind (the table's CHECK forbids it) would otherwise drop out through NULL.
+  if (input.excludePersonal) inner += ` AND audience->>'kind' IS DISTINCT FROM 'user'`;
   const res = await pageQuery<AnnouncementRow>(
     tx,
     inner,

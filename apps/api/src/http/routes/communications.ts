@@ -14,7 +14,7 @@ import {
 } from "../../modules/communications/announcements.js";
 import { getAnnouncementReach } from "../../modules/communications/reach.js";
 import { notFound } from "../errors.js";
-import { assertUuid, inTenant, pageFrom, parseSince } from "../routeKit.js";
+import { assertUuid, inTenant, optionalBool, pageFrom, parseSince } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
 const Audience = z.record(z.string(), z.unknown());
@@ -32,6 +32,14 @@ export const COMMUNICATIONS_REQUEST_SCHEMAS = {
 } as const;
 
 const P = "/v1/tenants/:tenantId/communications";
+
+/** `exclude_personal`: absent or empty is false; true/1 and false/0 are the only other values (anything else is a 400 `validation`). */
+function parseExcludePersonal(query: unknown): boolean {
+  const value = (query as { exclude_personal?: unknown } | undefined)?.exclude_personal;
+  if (value === "1") return true;
+  if (value === "0") return false;
+  return optionalBool(value, "exclude_personal") === true;
+}
 
 export async function registerCommunicationsRoutes(app: FastifyInstance, pool: AppPool): Promise<void> {
   app.post(`${P}/announcements`, async (request, reply) => {
@@ -56,6 +64,8 @@ export async function registerCommunicationsRoutes(app: FastifyInstance, pool: A
     const q = request.query as { published?: string };
     const page = pageFrom(request);
     const publishedOnly = q.published === "true" || q.published === "1";
+    // Validated before the permission check, like the limit and the cursor: a bad value is a 400 for anyone who can reach the route.
+    const excludePersonal = parseExcludePersonal(request.query);
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.announcement.read", { ip, deferAudit: true });
       return listAnnouncements(tx, {
@@ -64,6 +74,7 @@ export async function registerCommunicationsRoutes(app: FastifyInstance, pool: A
         limit: page.limit,
         rawCursor: page.rawCursor,
         since: parseSince(request.query),
+        ...(excludePersonal ? { excludePersonal: true } : {}),
       });
     });
   });
