@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PROMOTION_GRADUATE, PROMOTION_REPEAT_UNAVAILABLE, PROMOTION_WITHDRAWN, planPromotion, type ClassGroup, type PromotionTargetYear } from "@figbloom/shared";
+import { PROMOTION_GRADUATE, PROMOTION_OFFICE_ONLY, PROMOTION_REPEAT_UNAVAILABLE, PROMOTION_TRUNCATED, PROMOTION_WITHDRAWN, planPromotion, type ClassGroup, type PromotionTargetYear } from "@figbloom/shared";
 import { PROMOTE_BLURB_API, PromoteClassView, type PromoteViewRow } from "./PromoteClassView";
 
 const cls = (id: string, name: string, form_level: number, stream: string | null): ClassGroup => ({
@@ -18,8 +19,8 @@ const yearsWithSameYearGroup: PromotionTargetYear[] = [
 ];
 const rows = (...targets: string[]): PromoteViewRow[] => targets.map((target, i) => ({ id: `l${i}`, full_name: `Learner ${i}`, admission_no: `10${i}`, target }));
 
-const html = (p: { years?: PromotionTargetYear[]; rows?: PromoteViewRow[] } = {}) =>
-  renderToStaticMarkup(createElement(PromoteClassView, { sourceClass: source, years, rows: rows("f3e"), onTarget: () => {}, onReset: () => {}, ...p }));
+const html = (p: { years?: PromotionTargetYear[]; rows?: PromoteViewRow[]; mayTakeOffRoll?: boolean; truncated?: boolean } = {}) =>
+  renderToStaticMarkup(createElement(PromoteClassView, { sourceClass: source, years, rows: rows("f3e"), mayTakeOffRoll: true, truncated: false, onTarget: () => {}, onReset: () => {}, ...p }));
 const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
 describe("the Promote window body on the API build", () => {
@@ -96,7 +97,7 @@ describe("the Promote window body on the API build", () => {
       const top = cls("f4", "Form 4 East", 4, "East");
       const out = renderToStaticMarkup(createElement(PromoteClassView, {
         sourceClass: top, years: [{ id: "y27", label: "2027", starts_on: "2027-01-01", classes: [cls("f4-27", "Form 4 East", 4, "East")] }],
-        rows: rows(PROMOTION_GRADUATE), onTarget: () => {}, onReset: () => {},
+        rows: rows(PROMOTION_GRADUATE), mayTakeOffRoll: true, truncated: false, onTarget: () => {}, onReset: () => {},
       }));
       expect(repeatOption(out)).toBe('<option value="f4-27">Repeat — same year-group next year (Form 4 East, 2027)</option>');
       expect(out).toMatch(new RegExp(`<option value="${PROMOTION_GRADUATE}" selected=""`));
@@ -157,7 +158,7 @@ describe("the words under the title on the API build", () => {
   it("keeps each learner's select inside its row when a class has a long name (it can shrink, and is capped at over half the row)", () => {
     const longName = "ZZ Form 3 Crowd with a deliberately very long class name";
     const out = renderToStaticMarkup(createElement(PromoteClassView, {
-      sourceClass: { ...source, name: longName }, years, rows: rows("src"), onTarget: () => {}, onReset: () => {},
+      sourceClass: { ...source, name: longName }, years, rows: rows("src"), mayTakeOffRoll: true, truncated: false, onTarget: () => {}, onReset: () => {},
     }));
     const select = /<select[^>]*>/.exec(out)?.[0] ?? "";
     expect(out).toContain(`Stay in ${longName} (not moved)`);
@@ -166,5 +167,78 @@ describe("the words under the title on the API build", () => {
     // The one column of the list may shrink below its widest row (the same trap as the dialog's own, FIG-1471), or the select is pushed past the window.
     expect(out).toMatch(/<ul class="[^"]*grid-cols-\[minmax\(0,1fr\)\]/);
     expect(out).toMatch(/<div class="grid grid-cols-\[minmax\(0,1fr\)\]/);
+  });
+});
+
+describe("the Promote window body for someone who may move learners but not take them off the roll (a class teacher)", () => {
+  const noRoll = (p: Parameters<typeof html>[0] = {}) => html({ mayTakeOffRoll: false, ...p });
+
+  it("offers Stay, Repeat and the classes of the later years, and neither Graduating nor Leaving", () => {
+    const out = noRoll();
+    expect(out).toContain("Stay in Form 2 East (not moved)");
+    expect(out).toContain("Repeat — same year-group next year");
+    expect(out).toContain('<optgroup label="2027">');
+    expect(out).not.toContain("Graduating —");
+    expect(out).not.toContain("Leaving — withdrawn");
+    expect(out).not.toContain("<option value=\"GRADUATE\"");
+    expect(out).not.toContain(`value="${PROMOTION_GRADUATE}"`);
+    expect(out).not.toContain(`value="${PROMOTION_WITHDRAWN}"`);
+  });
+
+  it("says in plain words that the school office graduates and removes learners, and only to them", () => {
+    expect(text(noRoll())).toContain(PROMOTION_OFFICE_ONLY);
+    expect(PROMOTION_OFFICE_ONLY).toBe("Graduating and leaving are done by the school office.");
+    expect(text(html())).not.toContain(PROMOTION_OFFICE_ONLY);
+  });
+
+  it("does not offer the leaving choices in the no-later-year note either", () => {
+    const out = text(noRoll({ years: [], rows: rows("src") }));
+    expect(out).toContain("Press Set up next year on the Classes page");
+    expect(out).not.toContain("You can still take learners off the roll");
+    expect(text(html({ years: [], rows: rows("src") }))).toContain("You can still take learners off the roll");
+  });
+
+  it("counts a row that somehow holds Graduating as staying, never as graduating", () => {
+    const out = text(noRoll({ rows: rows(PROMOTION_GRADUATE, PROMOTION_WITHDRAWN, "f3e") }));
+    expect(out).toContain("1 moving up");
+    expect(out).toContain("2 staying");
+    expect(out).toContain("0 leaving the roll");
+  });
+});
+
+describe("the Promote window body when the roster read was cut short", () => {
+  it("says so plainly and shows no learner, no choice and no way to change anything", () => {
+    const out = html({ truncated: true, rows: rows("f3e", "f3e") });
+    expect(text(out)).toContain(PROMOTION_TRUNCATED);
+    expect(text(out)).toMatch(/over 500/);
+    expect(out).not.toContain("<select");
+    expect(out).not.toContain("Learner 0");
+    expect(out).not.toContain("Reset to suggested");
+  });
+
+  it("is the usual window when the read was not cut short", () => {
+    expect(html({ truncated: false })).toContain("<select");
+  });
+});
+
+describe("what the API window reads", () => {
+  const source = readFileSync(new URL("./PromoteClassOnApi.tsx", import.meta.url), "utf8");
+
+  it("builds the class from the ONE roster read, and uses none of the lists it used to read", () => {
+    expect(source).toContain("apiFetchPromotionRosterRead");
+    for (const old of ["apiFetchPromotionTargets", "apiFetchPromotionRoster(", "fetchPromotionRoster", "listClasses", "listAcademicYears"]) {
+      expect(source, old).not.toContain(old);
+    }
+  });
+
+  it("asks whether the person may take learners off the roll, and plans with the answer", () => {
+    expect(source).toContain("apiMayTakeLearnersOffRoll");
+    expect(source).toMatch(/planPromotion\(cls\.id, rows \?\? \[\], \{ mayTakeOffRoll \}\)/);
+    expect(source).toMatch(/defaultPromotionTarget\(roster\.sourceClass, roster\.years, mayOffRoll\)/);
+  });
+
+  it("offers no Apply button for a read that was cut short", () => {
+    expect(source).toMatch(/\{!truncated && \(\s*<Button variant="accent"/);
+    expect(source).toContain("promotionMayApply({ truncated, named })");
   });
 });

@@ -1,5 +1,6 @@
 import {
-  PROMOTION_GRADUATE, PROMOTION_MAX_LEARNERS, PROMOTION_REPEAT_UNAVAILABLE, PROMOTION_REPEAT_UNAVAILABLE_VALUE, PROMOTION_WITHDRAWN,
+  PROMOTION_GRADUATE, PROMOTION_MAX_LEARNERS, PROMOTION_OFFICE_ONLY, PROMOTION_REPEAT_UNAVAILABLE, PROMOTION_REPEAT_UNAVAILABLE_VALUE, PROMOTION_TRUNCATED,
+  PROMOTION_WITHDRAWN,
   describePromotionSummary, planPromotion, repeatTargetFor,
   type ClassGroup, type PromotionTargetYear,
 } from "@figbloom/shared";
@@ -18,15 +19,22 @@ export interface PromoteViewRow { id: string; full_name: string; admission_no: s
  * the very row value that picking the class from the list sets (and the select shows it as Repeat, being the first option with that value).
  * With no such class it is shown disabled with the reason, and no other year-group is offered in its place. There is no exam-mean control
  * here (the API has none); a learner who stays is simply not moved.
+ * `mayTakeOffRoll` is whether the person may take learners off the roll (the People right). Without it Graduating and Leaving are not offered,
+ * and one line says the school office does them. `truncated` (the roster read was cut short) shows the reason instead of the learners.
  */
-export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }: {
+export function PromoteClassView({ sourceClass, years, rows, mayTakeOffRoll, truncated, onTarget, onReset }: {
   sourceClass: ClassGroup;
   years: PromotionTargetYear[];
   rows: PromoteViewRow[];
+  mayTakeOffRoll: boolean;
+  truncated: boolean;
   onTarget: (learnerId: string, target: string) => void;
   onReset: () => void;
 }) {
-  const plan = planPromotion(sourceClass.id, rows);
+  if (truncated) {
+    return <p role="alert" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">{PROMOTION_TRUNCATED}</p>;
+  }
+  const plan = planPromotion(sourceClass.id, rows, { mayTakeOffRoll });
   const named = plan.moved + plan.offRoll;
   const repeat = repeatTargetFor(sourceClass, years);
   return (
@@ -40,8 +48,11 @@ export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }
       {years.length === 0 && (
         <p role="note" className="rounded-lg border border-line-soft bg-sunken px-3 py-2.5 text-[12.5px] text-ink-muted">
           There are no classes in a later academic year yet, so nobody can be moved up from here. Press Set up next year on the Classes page to make
-          next year&apos;s classes first. You can still take learners off the roll.
+          next year&apos;s classes first.{mayTakeOffRoll ? " You can still take learners off the roll." : ""}
         </p>
+      )}
+      {!mayTakeOffRoll && (
+        <p role="note" className="rounded-lg border border-line-soft bg-sunken px-3 py-2.5 text-[12.5px] text-ink-muted">{PROMOTION_OFFICE_ONLY}</p>
       )}
       {named > PROMOTION_MAX_LEARNERS && (
         <p role="alert" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">
@@ -85,8 +96,8 @@ export function PromoteClassView({ sourceClass, years, rows, onTarget, onReset }
                   {y.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </optgroup>
               ))}
-              <option value={PROMOTION_GRADUATE}>Graduating — completed {sourceClass.name}</option>
-              <option value={PROMOTION_WITHDRAWN}>Leaving — withdrawn from school</option>
+              {mayTakeOffRoll && <option value={PROMOTION_GRADUATE}>Graduating — completed {sourceClass.name}</option>}
+              {mayTakeOffRoll && <option value={PROMOTION_WITHDRAWN}>Leaving — withdrawn from school</option>}
             </select>
           </li>
         ))}

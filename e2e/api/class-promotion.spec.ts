@@ -11,7 +11,8 @@ import { axeFindings, isKnownContrast } from "../support/qa16";
  * Classes page. One admin sign-in (the API accepts each TOTP step once), then the scenarios run in order on classes this spec makes itself.
  *
  * It shares the seeded school with the other API specs, so it only ever ticks its own ZZ class in "Set up next year" (the seeded classes are
- * left unticked, so no next-year copy of a class another spec uses is made). It does make next year's academic year when the school has none.
+ * left unticked, so no next-year copy of a class another spec uses is made; that holds for the rows for the SAME year-group again too, "New intake"
+ * and "For learners who repeat": scenario 2 ticks only its own class's row for the year above, scenario 2b only its own class's intake row). It does make next year's academic year when the school has none.
  * Every name carries a per-run suffix, so a second run against the same database does not meet the first run's classes; the one thing that
  * differs on a second run is whether next year already existed, and the few lines that depend on it read the API first.
  *
@@ -69,7 +70,10 @@ async function signInAdmin(page: Page, seed: SeedOutput) {
   }
 }
 
-interface ApiClass { id: string; name: string; academic_year_id: string; form_level: number }
+interface ApiClass {
+  id: string; name: string; academic_year_id: string; form_level: number;
+  education_level?: string; stream?: string | null; pathway?: string | null; class_teacher_staff_id?: string | null;
+}
 interface ApiYear { id: string; label: string; is_current: boolean }
 interface ApiMembership { id: string; learner_id: string; class_id: string }
 interface ApiLearnerRead { id: string; active: boolean; departure_reason?: "graduated" | "left" | null }
@@ -333,7 +337,7 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     }
 
     // The proposal for this spec's class: the next year-group in the name, the same stream; the year-group column carries "Form 2".
-    const mainRow = dialog.locator("tr", { hasText: fx.main.name });
+    const mainRow = dialog.locator('tr[data-kind="new"][data-purpose="above"]', { hasText: fx.main.name });
     await expect(mainRow).toHaveAttribute("data-kind", "new");
     await expect(mainRow.getByLabel(`Name of next year's class for ${fx.main.name}`)).toHaveValue(fx.main.nextName);
     await expect(mainRow.getByRole("checkbox")).toBeChecked();
@@ -341,7 +345,7 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     await expect(mainRow).toContainText(fx.main.stream);
 
     // The top of the school has nothing above it: greyed, with its words, and not tickable.
-    const topRow = dialog.locator("tr", { hasText: fx.top.name });
+    const topRow = dialog.locator('tr[data-kind="graduating"]', { hasText: fx.top.name });
     await expect(topRow).toHaveAttribute("data-kind", "graduating");
     await expect(topRow).toContainText("Graduating, no class above");
     await expect(topRow.getByRole("checkbox")).toBeDisabled();
@@ -350,17 +354,19 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     const crowdRow = dialog.locator("tr", { hasText: fx.crowd.name });
     await expect(crowdRow.getByLabel(`Name of next year's class for ${fx.crowd.name}`)).toHaveValue(fx.crowd.name.replace("Form 3", "Form 4"));
 
-    // Untick every row but this spec's own (so no seeded class gets a next-year copy).
+    // Untick every row but this spec's own row for the year above (so no seeded class gets a next-year copy, and the intake row of this spec's own
+    // class is left for scenario 2b).
     const boxes = dialog.locator('tr[data-kind="new"]');
     for (let i = 0; i < (await boxes.count()); i += 1) {
       const row = boxes.nth(i);
-      if (!(await row.innerText()).includes(fx.main.name)) await row.getByRole("checkbox").uncheck();
+      const own = (await row.getAttribute("data-purpose")) === "above" && (await row.innerText()).includes(fx.main.name);
+      if (!own) await row.getByRole("checkbox").uncheck();
     }
     await expect(dialog.locator('tr[data-kind="new"] input[type="checkbox"]:checked')).toHaveCount(1);
     await expect(dialog.getByText("1 to make", { exact: false }).first()).toBeVisible();
 
     // A name clash: two ticked rows with the same name. Apply is off and the sentence is on screen. Then untick the other and it clears.
-    const east = dialog.locator('tr[data-kind="new"]', { hasText: "Form 1 East" });
+    const east = dialog.locator('tr[data-kind="new"][data-purpose="above"]', { hasText: "Form 1 East" });
     await east.getByRole("checkbox").check();
     await mainRow.getByLabel(`Name of next year's class for ${fx.main.name}`).fill("Form 2 East");
     await expect(dialog.getByRole("alert").filter({ hasText: /Form 2 East/ }).first()).toContainText(/also called Form 2 East|already has a class called Form 2 East/);
@@ -412,6 +418,76 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     await expect(crowdAgain.getByRole("alert")).toHaveText(`${fx.nextLabel} already has a class called ${editedName}.`);
     await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
     await shot("w1280-setup-reopened-clash");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("2b. Set up next year, the entry year-group: the Form 1 class gets a New intake row, made as a class of its own, and the rows that name why show their label", async () => {
+    await openClasses();
+    await page.getByRole("button", { name: "Set up next year" }).click();
+    const dialog = setUpDialog();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(/to make/)).toBeVisible({ timeout: 15_000 });
+
+    // The Form 1 class: nothing below Form 1 feeds next year's Form 1, so there is a row for the SAME year-group, ticked, with the class's own name and stream.
+    const intake = dialog.locator('tr[data-kind="new"][data-purpose="intake"]', { hasText: fx.main.name });
+    await expect(intake).toHaveCount(1);
+    await expect(intake).toContainText("New intake");
+    await expect(intake.getByRole("checkbox")).toBeChecked();
+    await expect(intake.getByLabel(`New intake: name of the class like ${fx.main.name}`)).toHaveValue(fx.main.name);
+    await expect(intake).toContainText("Form 1");
+    await expect(intake).toContainText(fx.main.stream);
+    // The row for the year above (made in scenario 2) is still "Already made", once.
+    await expect(dialog.locator('tr[data-kind="already"]', { hasText: fx.main.name })).toHaveCount(1);
+    // A class that nothing below feeds but whose year-group has a year below: "For learners who repeat", never "New intake".
+    const repeat = dialog.locator('tr[data-kind="new"][data-purpose="repeat"]', { hasText: fx.crowd.name });
+    await expect(repeat).toHaveCount(1);
+    await expect(repeat).toContainText("For learners who repeat");
+    await expect(repeat).not.toContainText("New intake");
+    // The top of the school keeps its greyed row, and its own year-group again is the repeat row.
+    await expect(dialog.locator('tr[data-kind="graduating"]', { hasText: fx.top.name })).toHaveCount(1);
+    await expect(dialog.locator('tr[data-kind="new"][data-purpose="repeat"]', { hasText: fx.top.name })).toHaveCount(1);
+
+    // Make only this spec's own intake class (no seeded class gets a next-year copy).
+    const rows = dialog.locator('tr[data-kind="new"]');
+    for (let i = 0; i < (await rows.count()); i += 1) {
+      const row = rows.nth(i);
+      const own = (await row.getAttribute("data-purpose")) === "intake" && (await row.innerText()).includes(fx.main.name);
+      if (!own) await row.getByRole("checkbox").uncheck();
+    }
+    await expect(dialog.locator('tr[data-kind="new"] input[type="checkbox"]:checked')).toHaveCount(1);
+    await expect(dialog.getByText("1 to make", { exact: false }).first()).toBeVisible();
+
+    // The new rows can be unticked and renamed like the others, and a blank name is said and holds Apply back (then it clears).
+    await intake.getByRole("checkbox").uncheck();
+    await expect(intake.getByLabel(`New intake: name of the class like ${fx.main.name}`)).toBeDisabled();
+    await intake.getByRole("checkbox").check();
+    await intake.getByLabel(`New intake: name of the class like ${fx.main.name}`).fill("");
+    await expect(intake.getByRole("alert")).toHaveText("Give the class a name.");
+    await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await intake.getByLabel(`New intake: name of the class like ${fx.main.name}`).fill(fx.main.name);
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(page.getByRole("status").getByText(`1 class made in ${fx.nextLabel}.`)).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByText(`${fx.nextLabel}: 1 class made`)).toBeVisible();
+    await dialog.locator("button", { hasText: /^Close$/ }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // The API: next year holds a Form 1 class of this run's stream, a secondary class, and no class teacher; and nothing else of this run's was made.
+    const years = (await api<{ academic_years: ApiYear[] }>("GET", tenantPath("/academic-years?limit=100"))).academic_years;
+    const next = years.find((y) => y.label === fx.nextLabel)!;
+    const madeClasses = (await api<{ classes: ApiClass[] }>("GET", tenantPath(`/classes?academicYearId=${next.id}&limit=100`))).classes;
+    const intakeClasses = madeClasses.filter((c) => c.name === fx.main.name);
+    expect(intakeClasses).toHaveLength(1);
+    expect(intakeClasses[0]).toMatchObject({ form_level: 1, education_level: "secondary", stream: fx.main.stream, pathway: null, class_teacher_staff_id: null });
+    expect(madeClasses.filter((c) => c.name.includes(fx.sfx)).map((c) => c.name).sort()).toEqual([`${fx.main.nextName}${MAIN_EDIT}`, fx.main.name].sort());
+
+    // Run again: the intake class is there, so its row is gone (and the Form 2 row is still Already made).
+    await page.getByRole("button", { name: "Set up next year" }).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(/to make/)).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.locator('tr[data-purpose="intake"]', { hasText: fx.main.name })).toHaveCount(0);
+    await expect(dialog.locator('tr[data-kind="already"]', { hasText: fx.main.name })).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
   });
@@ -560,6 +636,35 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     }
   });
 
+  test("3c. Repeat in the entry year-group: a learner chosen as Repeat in the Form 1 class lands in the Form 1 class that Set up next year made", async () => {
+    const { gamma } = fx.main.learners;
+    const years = (await api<{ academic_years: ApiYear[] }>("GET", tenantPath("/academic-years?limit=100"))).academic_years;
+    const nextId = years.find((y) => y.label === fx.nextLabel)!.id;
+    const intakeClass = (await api<{ classes: ApiClass[] }>("GET", tenantPath(`/classes?academicYearId=${nextId}&limit=100`))).classes.find((c) => c.name === fx.main.name)!;
+    expect(intakeClass, "scenario 2b made next year's Form 1 class").toBeTruthy();
+    // Scenario 3 left Gamma in the class.
+    expect((await activeMembers(fx.main.id)).map((m) => m.learner_id)).toEqual([gamma.id]);
+
+    await openClasses();
+    const dialog = await openPromote(fx.main.name);
+    const repeatLabel = `Repeat — same year-group next year (${fx.main.name}, ${fx.nextLabel})`;
+    // Repeat is on offer and enabled, and names the Form 1 class that was made for new intake (it is not the "no class for this year-group" case any more).
+    await expect(repeatOption(dialog, gamma.name)).toBeEnabled();
+    await expect(repeatOption(dialog, gamma.name)).toHaveText(repeatLabel);
+    await expect(dialog).toContainText(`Repeat puts a learner in ${fx.main.name} (${fx.nextLabel}), the same year-group again.`);
+    await expect(dialog).not.toContainText("Repeat is not available");
+    await whereSelect(dialog, gamma.name).selectOption({ label: repeatLabel });
+    expect(await selectedText(whereSelect(dialog, gamma.name))).toBe(repeatLabel);
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click();
+    await expect(page.getByRole("status").getByText(/1 moved up/)).toBeVisible({ timeout: 20_000 });
+    await expect(dialog).toHaveCount(0);
+
+    // The API: Gamma is in next year's Form 1 class, and nobody is left in this year's.
+    expect((await activeMembers(intakeClass.id)).map((m) => m.learner_id)).toEqual([gamma.id]);
+    expect(await activeMembers(fx.main.id)).toEqual([]);
+  });
+
   test("4. The top class defaults to Graduating, and a learner who moved elsewhere meanwhile gives a plain error and keeps the window open", async () => {
     await openClasses();
     const dialog = await openPromote(fx.top.name);
@@ -662,6 +767,123 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
       if (SHOTS_DIR) await teacher.screenshot({ path: resolve(SHOTS_DIR, "teacher-admin-classes.png") });
       await expect(teacher.getByRole("button", { name: "Set up next year" })).toHaveCount(0);
       await expect(teacher.getByRole("button", { name: "Promote" })).toHaveCount(0);
+      expect(teacherErrors).toEqual([]);
+    } finally {
+      await teacherContext.close();
+    }
+  });
+
+  test("6b. A class teacher promotes their own class from My classes: Promote only on a class they lead, no Graduating or Leaving, and the learner is in next year's class", async ({ browser }, testInfo) => {
+    const teacherContext = await browser.newContext({ baseURL: testInfo.project.use.baseURL, viewport: { width: 1280, height: 720 } });
+    const teacher = await teacherContext.newPage();
+    const teacherErrors: string[] = [];
+    let teacherToken: string | null = null;
+    teacher.on("pageerror", (err) => teacherErrors.push(err.message));
+    teacher.on("request", (req) => {
+      const auth = req.headers().authorization;
+      if (auth && req.url().startsWith(seed.apiUrl)) teacherToken = auth.replace(/^Bearer /, "");
+    });
+    try {
+      await signInTeacher(teacher, seed);
+      await expect.poll(() => teacherToken, { timeout: 15_000 }).not.toBeNull();
+      // The teacher's own staff id (the seeded teacher has a staff record linked to the sign-in), asked as the teacher.
+      const meRes = await fetch(`${seed.apiUrl}${tenantPath("/staff/me")}`, { headers: { Accept: "application/json", Authorization: `Bearer ${teacherToken ?? ""}`, "X-Tenant-Id": seed.tenantId } });
+      expect(meRes.status).toBe(200);
+      const staffId = ((await meRes.json()) as { staff: { id: string } }).staff.id;
+
+      // This run's own classes, made by the admin through the API: two the teacher LEADS (Form 1 with a mover and a stayer, Form 4 with one
+      // learner), one they only TEACH A SUBJECT in, and next year's Form 2 for the mover.
+      const years = (await api<{ academic_years: ApiYear[] }>("GET", tenantPath("/academic-years?limit=100"))).academic_years;
+      const nextYear = years.find((y) => y.label === fx.nextLabel);
+      if (!nextYear) throw new Error("Next year's academic year does not exist: scenario 2 makes it.");
+      const makeClass = async (yearId: string, name: string, formLevel: number, stream: string, teacherStaffId: string | null) => (await api<{ school_class: ApiClass }>("POST", tenantPath("/classes"), {
+        academic_year_id: yearId, name, education_level: "secondary", form_level: formLevel, pathway: null, stream, class_teacher_staff_id: teacherStaffId,
+      })).school_class.id;
+      const leadName = `ZZ Form 1 Lead ${fx.sfx}`;
+      const topName = `ZZ Form 4 Lead ${fx.sfx}`;
+      const subjName = `ZZ Form 1 Subject ${fx.sfx}`;
+      const nextName = `ZZ Form 2 Lead ${fx.sfx}`;
+      const leadId = await makeClass(fx.currentYear.id, leadName, 1, `Lead ${fx.sfx}`, staffId);
+      const topId = await makeClass(fx.currentYear.id, topName, 4, `LeadTop ${fx.sfx}`, staffId);
+      const subjId = await makeClass(fx.currentYear.id, subjName, 1, `Subject ${fx.sfx}`, null);
+      const nextId = await makeClass(nextYear.id, nextName, 2, `Lead ${fx.sfx}`, null);
+      const subjects = (await api<{ subjects: { id: string }[] }>("GET", tenantPath("/subjects?limit=1"))).subjects;
+      await api("POST", tenantPath("/teaching-assignments"), { staff_member_id: staffId, class_id: subjId, subject_id: subjects[0]!.id });
+      let n = 0;
+      const makeLearner = async (classId: string, fullName: string) => {
+        n += 1;
+        const made = await api<{ learner: { id: string } }>("POST", tenantPath("/learners"), {
+          admission_no: `ZZ${fx.sfx}-L${String(n).padStart(2, "0")}`, full_name: fullName, gender: "female", boarding: false, date_of_birth: "2011-03-14",
+        });
+        await api("POST", tenantPath("/class-memberships"), { learner_id: made.learner.id, class_id: classId });
+        return { id: made.learner.id, name: fullName };
+      };
+      const mover = await makeLearner(leadId, `ZZ Lead Mover ${fx.sfx}`);
+      const stayer = await makeLearner(leadId, `ZZ Lead Stayer ${fx.sfx}`);
+      const topLearner = await makeLearner(topId, `ZZ Lead Top ${fx.sfx}`);
+      await makeLearner(subjId, `ZZ Subject Learner ${fx.sfx}`);
+
+      await teacher.goto(`/s/${seed.slug}/teacher/classes`);
+      await expect(teacher.getByRole("heading", { name: "My classes", exact: true })).toBeVisible({ timeout: 15_000 });
+      const perPage = teacher.getByLabel("Rows per page");
+      if (await perPage.count()) await perPage.selectOption("100");
+      const row = (name: string) => teacher.locator('[role="row"]', { hasText: name }).first();
+      for (const name of [leadName, topName, subjName]) await expect(row(name)).toBeVisible({ timeout: 15_000 });
+
+      // Promote on the classes they lead, never on the one they only teach a subject in; Attendance and Gradebook stay on every row.
+      await expect(row(leadName)).toContainText("Class teacher");
+      await expect(row(subjName)).toContainText("Subject teacher");
+      await expect(row(leadName).getByRole("button", { name: "Promote" })).toBeVisible();
+      await expect(row(topName).getByRole("button", { name: "Promote" })).toBeVisible();
+      await expect(row(subjName).getByRole("button", { name: "Promote" })).toHaveCount(0);
+      await expect(row(subjName).getByRole("button", { name: "Attendance" })).toBeVisible();
+      await expect(row(subjName).getByRole("button", { name: "Gradebook" })).toBeVisible();
+
+      // The window: built from the one roster read for a person with no Academics or People right; no Graduating, no Leaving, the plain line.
+      await row(leadName).getByRole("button", { name: "Promote" }).click();
+      const dialog = teacher.getByRole("dialog", { name: `Promote · ${leadName}` });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText(/moving up/)).toBeVisible({ timeout: 15_000 });
+      await expect(dialog.getByText("Graduating and leaving are done by the school office.")).toBeVisible();
+      await expect(dialog.getByText(mover.name, { exact: true })).toBeVisible();
+      await expect(dialog.getByText(stayer.name, { exact: true })).toBeVisible();
+      await expect(dialog.locator("option", { hasText: /Graduating|Leaving/ })).toHaveCount(0);
+      // The default is next year's Form 2 of the same stream for both; the teacher leaves the stayer where they are.
+      expect(await selectedText(whereSelect(dialog, mover.name))).toBe(nextName);
+      expect(await selectedText(whereSelect(dialog, stayer.name))).toBe(nextName);
+      await whereSelect(dialog, stayer.name).selectOption({ label: `Stay in ${leadName} (not moved)` });
+      await expect(dialog.getByText("1 moving up")).toBeVisible();
+      await expect(dialog.getByText("1 staying")).toBeVisible();
+      await dialog.getByRole("button", { name: "Apply" }).click();
+      const confirm = teacher.getByRole("alertdialog");
+      await expect(confirm).toContainText(`Apply this to ${leadName}?`);
+      await expect(confirm).toContainText("Move 1 up, take 0 off the roll. 1 stay.");
+      await confirm.getByRole("button", { name: "Apply" }).click();
+      await expect(teacher.getByRole("status").getByText("1 moved up, 0 taken off the roll.")).toBeVisible({ timeout: 20_000 });
+      await expect(dialog).toHaveCount(0);
+
+      // The roll, by the API: the mover is in next year's class, the stayer is still in this one, nobody is off the roll.
+      expect((await activeMembers(nextId)).map((m) => m.learner_id)).toEqual([mover.id]);
+      expect((await activeMembers(leadId)).map((m) => m.learner_id)).toEqual([stayer.id]);
+      for (const l of [mover, stayer]) {
+        const read = (await api<{ learner: ApiLearnerRead }>("GET", tenantPath(`/learners/${l.id}`))).learner;
+        expect(read.active, l.name).toBe(true);
+        expect(read.departure_reason ?? null, l.name).toBeNull();
+      }
+
+      // The top of the school: the default is Stay (never Graduating), nothing can be applied, and the plain line is there.
+      await row(topName).getByRole("button", { name: "Promote" }).click();
+      const top = teacher.getByRole("dialog", { name: `Promote · ${topName}` });
+      await expect(top.getByText(/moving up/)).toBeVisible({ timeout: 15_000 });
+      expect(await selectedText(whereSelect(top, topLearner.name))).toBe(`Stay in ${topName} (not moved)`);
+      await expect(top.getByText("1 staying")).toBeVisible();
+      await expect(top.locator("option", { hasText: /Graduating|Leaving/ })).toHaveCount(0);
+      await expect(top.getByText(/\d+ graduating/)).toHaveCount(0);
+      await expect(top.getByRole("button", { name: "Apply" })).toBeDisabled();
+      await expect(top.getByText("Graduating and leaving are done by the school office.")).toBeVisible();
+      await teacher.keyboard.press("Escape");
+      await expect(top).toHaveCount(0);
+      expect((await activeMembers(topId)).map((m) => m.learner_id)).toEqual([topLearner.id]);
       expect(teacherErrors).toEqual([]);
     } finally {
       await teacherContext.close();

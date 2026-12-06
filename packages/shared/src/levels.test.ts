@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isValidYear, levelsForTenant, nextYear, subjectOffered, yearLabel, yearMatches, yearRangeLabel, yearSortKey, yearsBackwards, yearsFor } from "./levels";
+import { LEVEL_ORDER, hasYearBelow, isValidYear, levelsForTenant, nextYear, previousYear, subjectOffered, yearLabel, yearMatches, yearRangeLabel, yearSortKey, yearsBackwards, yearsFor } from "./levels";
 
 describe("yearLabel", () => {
   it("names a year the way the school does", () => {
@@ -103,5 +103,47 @@ describe("yearMatches", () => {
   it("keeps a pre-levels row (no level) matching any class of that year", () => {
     expect(yearMatches({ level: null, year: 1 }, { level: "secondary", year: 1 })).toBe(true);
     expect(yearMatches({ level: null, year: 2 }, { level: "secondary", year: 1 })).toBe(false);
+  });
+});
+
+describe("previousYear and hasYearBelow", () => {
+  it("steps one year-group down inside a level", () => {
+    expect(previousYear("primary", 4)).toEqual({ level: "primary", year: 3 });
+    expect(previousYear("pre_primary", 2)).toEqual({ level: "pre_primary", year: 1 });
+    expect(previousYear("secondary", 3)).toEqual({ level: "secondary", year: 2 });
+    expect(previousYear("senior_school", 11)).toEqual({ level: "senior_school", year: 10 });
+  });
+
+  it("crosses levels the way nextYear does, the other way: Grade 1 follows PP2, Grade 7 follows Grade 6, Grade 10 follows Grade 9", () => {
+    expect(previousYear("primary", 1)).toEqual({ level: "pre_primary", year: 2 });
+    expect(previousYear("junior_secondary", 7)).toEqual({ level: "primary", year: 6 });
+    expect(previousYear("senior_school", 10)).toEqual({ level: "junior_secondary", year: 9 });
+  });
+
+  it("is null at the bottom of each track: PP1 on CBE, Form 1 on 8-4-4 (the two tracks do not join)", () => {
+    expect(previousYear("pre_primary", 1)).toBeNull();
+    expect(previousYear("secondary", 1)).toBeNull();
+  });
+
+  it("undoes nextYear for every year of both tracks", () => {
+    for (const level of LEVEL_ORDER) {
+      for (const year of yearsFor(level)) {
+        const up = nextYear(level, year);
+        if (up) expect(previousYear(up.level, up.year)).toEqual({ level, year });
+      }
+    }
+  });
+
+  it("says whether the school teaches a year-group below: not for the entry year, and not when the level below is not taught", () => {
+    expect(hasYearBelow("secondary", 1)).toBe(false);
+    expect(hasYearBelow("secondary", 2)).toBe(true);
+    expect(hasYearBelow("pre_primary", 1)).toBe(false);
+    expect(hasYearBelow("pre_primary", 2)).toBe(true);
+    expect(hasYearBelow("primary", 1)).toBe(true);
+    expect(hasYearBelow("primary", 1, ["primary", "junior_secondary"])).toBe(false);
+    expect(hasYearBelow("junior_secondary", 7, levelsForTenant("secondary"))).toBe(false);
+    expect(hasYearBelow("junior_secondary", 7, levelsForTenant("primary"))).toBe(true);
+    expect(hasYearBelow("junior_secondary", 8, ["junior_secondary"])).toBe(true);
+    expect(hasYearBelow("senior_school", 10, levelsForTenant("secondary"))).toBe(true);
   });
 });
