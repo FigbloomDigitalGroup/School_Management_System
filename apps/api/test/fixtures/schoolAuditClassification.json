@@ -81,6 +81,7 @@
   "account.invitation.accepted": "access",
   "account.invitation.created": "access",
   "account.invitation.revoked": "access",
+  "account.invitations.bulk": "access",
   "account.membership.deactivated": "access",
   "activities.activity.archived": "operations",
   "activities.activity.created": "operations",
