@@ -7170,7 +7170,11 @@ paths:
       tags:
         - academics
       summary: Publish a report card
-      description: Snapshot of published scores. A later mark correction does not rewrite a published report card.
+      description: "Snapshot of published scores. A later mark correction does not rewrite a published report card. W2.9
+        (apps/api/docs/REPORT-CARDS-OPTIONS.md): optional `assessment_ids` choose which published assessments count (an empty
+        list puts no marks on the card) and optional `options` add the sections position, attendance (also needs
+        resource.attendance.read), fees (also needs resource.finance.read) and next_term_begins; the comments stored for the
+        class and term are copied into `figures.comments`. A call with only term_id, class_id and grading_scheme_id is unchanged."
       operationId: publishReportCard
       security:
         - bearerAuth: []
@@ -7280,6 +7284,185 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/report-card-comments:
+    get:
+      tags:
+        - academics
+      summary: List the report card comments of a class and term
+      description: "W2.9 (apps/api/docs/REPORT-CARDS-OPTIONS.md). The class teacher's and principal's comments stored for the class
+        and term (active members of the class, a text on at least one side), newest change first, paged. `classId` and `termId`
+        are required. A teacher without academics.read reads only the classes they teach (an other class answers an empty
+        list). `on_published_card` says whether the newest publication of the class and term holds these texts."
+      operationId: listReportCardComments
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: classId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: termId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                  - page
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ReportCardComment"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags:
+        - academics
+      summary: Write the report card comments of several learners of a class and term
+      description: "W2.9. Upserts the class teacher's and the principal's comment per learner, all or nothing (1 to 200 entries, a
+        learner once, at least one text per entry). A text left out keeps its value; null or blank clears it; a text is trimmed
+        and holds at most 600 characters. A holder of resource.academics.write writes both texts. The CLASS TEACHER of the class
+        (resource.teaching.read) writes teacher_comment only (naming principal_comment is 403). A learner who is not an active
+        member of the class is 400. After a publication the class teacher is refused with 409; the office may still change a
+        comment, which reaches families with the next publication (`on_published_card` false). Saving the texts already stored
+        changes nothing and writes no audit event. The audit event holds counts only, never a comment."
+      operationId: saveReportCardComments
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutReportCardCommentsRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ReportCardComment"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      tags:
+        - academics
+      summary: Clear the report card comments of a class and term
+      description: "W2.9. Clears every text the caller may change for the class and term (the class teacher's only, for a class
+        teacher; both for a holder of resource.academics.write). The rows stay with empty texts, nothing is deleted. Answers how
+        many texts were cleared. A class teacher is refused with 409 after a publication."
+      operationId: clearReportCardComments
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: classId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: termId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - cleared
+                properties:
+                  cleared:
+                    type: integer
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/curriculum-provenance:
     post:
       tags:
@@ -9716,6 +9899,41 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/online-exam-papers/{paperId}:
+    get:
+      tags: [academics]
+      summary: Read one online exam paper with its typed body (W2.12)
+      description: "The paper as the list shows it, plus `body`: the typed text of a read-only paper (null for an online paper). No questions and no answer key (finding exam-papers-9 stays). Who: resource.academics.write, or a teacher with an active teaching assignment for the paper's class and subject (the rule of PATCH); anyone else gets 403, the same for another teacher's paper and a missing id. An archived paper can be read."
+      operationId: getOnlineExamPaper
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: paperId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The paper
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [paper]
+                additionalProperties: false
+                properties:
+                  paper: { $ref: "#/components/schemas/OnlineExamPaper" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     patch:
       tags: [academics]
       summary: Edit an online exam paper
@@ -24887,6 +25105,53 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/me/learner/online-exams/{paperId}:
+    get:
+      tags:
+        - family
+      summary: "One of the learner's online exam papers, with its instructions, window and (read-only papers, once open) its text (W2.12)"
+      description: "A learner signed in with a student account; a paper that is not published, not of their own current class, archived or another school's is 404. The typed text of a read-only paper is `body` from the moment the paper opens (it stays after it closes); before that, and for an online paper, `body` is null. No question, answer key or score."
+      operationId: studentMyOnlineExam
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.student.self.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: paperId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [paper]
+                properties:
+                  paper:
+                    $ref: "#/components/schemas/StudentOnlineExam"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/me/learner/online-exam-attempts/{attemptId}:
     get:
       tags:
@@ -29266,6 +29531,219 @@ components:
                                 - ME
                                 - AE
                                 - BE
+            position:
+              type: object
+              description: "W2.9. Present only when the card was published with `options.show_position`. Per subject the whole-percent
+                average of score / max_score over the counted assessments; the mean is the whole-percent average of the subject
+                averages; equal means share a place and the next place is skipped (1, 2, 2, 4). Active class members only."
+              additionalProperties: false
+              required:
+                - method
+                - ranked
+                - learners
+              properties:
+                method:
+                  type: string
+                  enum:
+                    - mean_of_subject_percent
+                ranked:
+                  type: integer
+                learners:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - learner_id
+                      - mean_percent
+                      - position
+                    properties:
+                      learner_id:
+                        type: string
+                        format: uuid
+                      mean_percent:
+                        type: integer
+                      position:
+                        type: integer
+            attendance:
+              type: object
+              description: "W2.9. Present only with `options.show_attendance`. The counted units of the term in the school's current
+                counting mode (both registers, early sign-outs applied)."
+              additionalProperties: false
+              required:
+                - mode
+                - learners
+              properties:
+                mode:
+                  type: string
+                  enum:
+                    - session
+                    - day
+                learners:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - learner_id
+                      - present
+                      - days
+                    properties:
+                      learner_id:
+                        type: string
+                        format: uuid
+                      present:
+                        type: integer
+                      days:
+                        type: integer
+            fees:
+              type: object
+              description: "W2.9. Present only with `options.show_fees`. The learner's live (not voided) invoice for the term, in minor units."
+              additionalProperties: false
+              required:
+                - currency
+                - learners
+              properties:
+                currency:
+                  type: string
+                  enum:
+                    - KES
+                learners:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - learner_id
+                      - billed_minor
+                      - paid_minor
+                    properties:
+                      learner_id:
+                        type: string
+                        format: uuid
+                      billed_minor:
+                        type: integer
+                      paid_minor:
+                        type: integer
+            next_term_begins:
+              type: string
+              pattern: ^\d{4}-\d{2}-\d{2}$
+              description: W2.9. Present only with `options.next_term_begins`.
+            comments:
+              type: object
+              description: "W2.9. The class teacher's and principal's comments stored for the class and term when the card was published.
+                Absent when none was stored."
+              additionalProperties: false
+              required:
+                - learners
+              properties:
+                learners:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - learner_id
+                      - teacher_comment
+                      - principal_comment
+                    properties:
+                      learner_id:
+                        type: string
+                        format: uuid
+                      teacher_comment:
+                        type:
+                          - string
+                          - "null"
+                      principal_comment:
+                        type:
+                          - string
+                          - "null"
+    ReportCardComment:
+      type: object
+      additionalProperties: false
+      required:
+        - learner_id
+        - class_id
+        - term_id
+        - teacher_comment
+        - principal_comment
+        - updated_by
+        - updated_at
+        - on_published_card
+      properties:
+        learner_id:
+          type: string
+          format: uuid
+        class_id:
+          type: string
+          format: uuid
+        term_id:
+          type: string
+          format: uuid
+        teacher_comment:
+          type:
+            - string
+            - "null"
+          maxLength: 600
+        principal_comment:
+          type:
+            - string
+            - "null"
+          maxLength: 600
+        updated_by:
+          type:
+            - string
+            - "null"
+          format: uuid
+        updated_at:
+          type: string
+          format: date-time
+        on_published_card:
+          type:
+            - boolean
+            - "null"
+          description: "null = nothing published for this class and term yet; true = the texts equal what the newest publication holds;
+            false = changed since (publish again to reach the family)."
+    PutReportCardCommentsRequest:
+      type: object
+      properties:
+        class_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        term_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        comments:
+          minItems: 1
+          maxItems: 200
+          type: array
+          items:
+            type: object
+            properties:
+              learner_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              teacher_comment:
+                anyOf:
+                  - type: string
+                    maxLength: 4000
+                  - type: "null"
+              principal_comment:
+                anyOf:
+                  - type: string
+                    maxLength: 4000
+                  - type: "null"
+            required:
+              - learner_id
+            additionalProperties: false
+      required:
+        - class_id
+        - term_id
+        - comments
+      additionalProperties: false
     CurriculumProvenance:
       type: object
       additionalProperties: false
@@ -30285,6 +30763,14 @@ components:
         - max_score
         - created_at
         - archived_at
+        - kind
+        - mode
+        - instructions
+        - has_body
+        - opens_at
+        - closes_at
+        - duration_minutes
+        - assessment_id
       properties:
         id:
           type: string
@@ -30306,6 +30792,38 @@ components:
         created_at:
           type: string
           format: date-time
+        kind:
+          type: string
+          enum: [exam, assessment]
+          description: An exam, or a test / CAT (migration 156, W2.12). "exam" for every paper made before it.
+        mode:
+          type: string
+          enum: [online, read]
+          description: "online: the learner sits it in the app. read: the learner reads its typed text and nothing is sat online. \"online\" for every paper made before migration 156."
+        instructions:
+          type: string
+          description: What the learner is told before and while sitting it (at most 4000 characters; empty when none).
+        has_body:
+          type: boolean
+          description: Whether a read-only paper has its typed text (the text itself is only on GET .../online-exam-papers/{paperId}). Always false for an online paper.
+        opens_at:
+          type: [string, "null"]
+          format: date-time
+          description: When learners may start it; null means as soon as it is published.
+        closes_at:
+          type: [string, "null"]
+          format: date-time
+          description: When it closes (a learner cannot start it from then, and an attempt in progress is due by then); null means never.
+        duration_minutes:
+          type: [integer, "null"]
+          description: The time allowed once a learner starts (1 to 600); null means no limit beyond closes_at. Online papers only.
+        assessment_id:
+          type: [string, "null"]
+          format: uuid
+          description: The exam (assessment) its scores will go into (same school, class and subject; W2.13 sends them); null for none.
+        body:
+          type: [string, "null"]
+          description: "Only on GET .../online-exam-papers/{paperId}: the typed text of a read-only paper (null for an online paper). Never in a list or an answer to a write."
         published_at:
           type:
             - string
@@ -31543,6 +32061,28 @@ components:
               format: uuid
               pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
             - type: "null"
+        assessment_ids:
+          maxItems: 100
+          type: array
+          items:
+            type: string
+            format: uuid
+            pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        options:
+          type: object
+          properties:
+            show_position:
+              type: boolean
+            show_attendance:
+              type: boolean
+            show_fees:
+              type: boolean
+            next_term_begins:
+              anyOf:
+                - type: string
+                  pattern: ^\d{4}-\d{2}-\d{2}$
+                - type: "null"
+          additionalProperties: false
       required:
         - term_id
         - class_id
@@ -32235,6 +32775,48 @@ components:
                   - points
                 additionalProperties: false
             - type: "null"
+        kind:
+          type: string
+          enum:
+            - exam
+            - assessment
+        mode:
+          type: string
+          enum:
+            - online
+            - read
+        instructions:
+          type: string
+          maxLength: 4000
+        body:
+          anyOf:
+            - type: string
+              maxLength: 50000
+            - type: "null"
+        opens_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+            - type: "null"
+        closes_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+            - type: "null"
+        duration_minutes:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 600
+            - type: "null"
+        assessment_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            - type: "null"
       required:
         - class_id
         - subject_id
@@ -32290,6 +32872,48 @@ components:
                   - correct_answer
                   - points
                 additionalProperties: false
+            - type: "null"
+        kind:
+          type: string
+          enum:
+            - exam
+            - assessment
+        mode:
+          type: string
+          enum:
+            - online
+            - read
+        instructions:
+          type: string
+          maxLength: 4000
+        body:
+          anyOf:
+            - type: string
+              maxLength: 50000
+            - type: "null"
+        opens_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+            - type: "null"
+        closes_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+            - type: "null"
+        duration_minutes:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 600
+            - type: "null"
+        assessment_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
             - type: "null"
       additionalProperties: false
     PostOnlineExamPapersAttemptsRequest:
@@ -38324,9 +38948,13 @@ components:
           type: number
     StudentOnlineExamAttemptSummary:
       type: object
-      required: [id, status, started_at, submitted_at]
+      required: [id, status, started_at, submitted_at, deadline]
       additionalProperties: false
       properties:
+        deadline:
+          type: [string, "null"]
+          format: date-time
+          description: When an in-progress attempt has to be in (the earlier of start + the time allowed and the paper's closing time); null for a submitted attempt or a paper with neither. Saving or submitting more than two minutes later is refused with 409 (details code exam_time_up).
         id:
           type: string
           format: uuid
@@ -38341,9 +38969,32 @@ components:
           format: date-time
     StudentOnlineExam:
       type: object
-      required: [id, title, max_score, class, subject, published_at, question_count, attempts]
+      required: [id, title, max_score, class, subject, published_at, question_count, kind, mode, instructions, opens_at, closes_at, duration_minutes, window_state, attempts]
       additionalProperties: false
       properties:
+        kind:
+          type: string
+          enum: [exam, assessment]
+        mode:
+          type: string
+          enum: [online, read]
+        instructions:
+          type: string
+        opens_at:
+          type: [string, "null"]
+          format: date-time
+        closes_at:
+          type: [string, "null"]
+          format: date-time
+        duration_minutes:
+          type: [integer, "null"]
+        window_state:
+          type: string
+          enum: [upcoming, open, closed]
+          description: Judged by the database clock. A new attempt can be started only while "open" (409 exam_not_open before, exam_closed after).
+        body:
+          type: [string, "null"]
+          description: "Only on GET .../me/learner/online-exams/{paperId}: the typed text of a read-only paper once it has opened; otherwise null. Never in the list."
         id:
           type: string
           format: uuid
@@ -38369,9 +39020,13 @@ components:
             $ref: "#/components/schemas/StudentOnlineExamAttemptSummary"
     StudentOnlineExamAttempt:
       type: object
-      required: [id, status, started_at, submitted_at, answers, paper]
+      required: [id, status, started_at, submitted_at, answers, deadline, paper]
       additionalProperties: false
       properties:
+        deadline:
+          type: [string, "null"]
+          format: date-time
+          description: When the attempt has to be in; null once submitted or when the paper has no time limit and no closing time.
         id:
           type: string
           format: uuid
@@ -38391,9 +39046,13 @@ components:
             type: string
         paper:
           type: object
-          required: [id, title, max_score, subject, questions]
+          required: [id, title, max_score, instructions, duration_minutes, subject, questions]
           additionalProperties: false
           properties:
+            instructions:
+              type: string
+            duration_minutes:
+              type: [integer, "null"]
             id:
               type: string
               format: uuid

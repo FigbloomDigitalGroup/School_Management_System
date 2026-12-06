@@ -62,6 +62,8 @@
   "academics.online_exam.published": "academic",
   "academics.online_exam.updated": "academic",
   "academics.report_card.published": "academic",
+  "academics.report_card_comments.cleared": "academic",
+  "academics.report_card_comments.saved": "academic",
   "academics.subject.created": "provisioning",
   "academics.subject.updated": "provisioning",
   "academics.teaching_assignment.archived": "provisioning",

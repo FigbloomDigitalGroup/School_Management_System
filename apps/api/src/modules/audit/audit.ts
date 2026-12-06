@@ -77,6 +77,8 @@ export type SecurityEventType =
   | "academics.material.unpublished"
   | "academics.material.archived"
   | "academics.report_card.published"
+  | "academics.report_card_comments.saved"
+  | "academics.report_card_comments.cleared"
   | "academics.cbe.provenance.created"
   | "academics.cbe.learning_area.created"
   | "academics.cbe.strand.created"

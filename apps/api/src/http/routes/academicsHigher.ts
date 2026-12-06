@@ -18,6 +18,7 @@ import {
   getHeMeetingById,
   getHeSectionById,
   getOnlinePaperById,
+  readOnlinePaper,
   getOnlineAttempt,
   listHeCourses,
   listHeEnrolments,
@@ -125,17 +126,43 @@ const QuestionSchema = z.strictObject({
   correct_answer: z.string().min(1).max(200),
   points: z.number().positive().max(1000),
 });
+/**
+ * W2.12 (migration 156, docs/EXAM-PAPERS.md): the optional fields of a paper, on create and on PATCH. All optional, so a
+ * body from before them is accepted exactly as it was. `null` clears opens_at, closes_at, duration_minutes, assessment_id
+ * and body where the paper may be without them (a read-only paper cannot lose its body). The rules that tie them together
+ * (a read-only paper needs its text and has no questions or time limit, the window closes after it opens, the link is to an
+ * exam of the same class and subject) are checked against the stored paper in `modules/academics/higherEd.ts`.
+ */
+const PaperFields = {
+  /** An exam, or a test / CAT (the same engine; the word the school uses). Default "exam". */
+  kind: z.enum(["exam", "assessment"]).optional(),
+  /** "online": the learner sits it in the app (default). "read": the learner reads its typed text, nothing is sat online. */
+  mode: z.enum(["online", "read"]).optional(),
+  /** Shown to the learner before and while they sit it; at most 4000 characters after trimming. */
+  instructions: z.string().max(4000).optional(),
+  /** The typed text of a read-only paper (1 to 50000 characters after trimming). */
+  body: z.string().max(50000).nullable().optional(),
+  /** When learners may start it (null: as soon as it is published) and when it closes (null: never). */
+  opens_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  closes_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  /** The time allowed once started, in minutes (1 to 600); an online paper only. */
+  duration_minutes: z.number().int().min(1).max(600).nullable().optional(),
+  /** The exam (assessment) its scores will go into: same class and subject, kind exam, a draft, of the current term. */
+  assessment_id: z.guid().nullable().optional(),
+};
 const PaperBody = z.strictObject({
   class_id: z.guid(),
   subject_id: z.guid(),
   title: z.string().min(1).max(160),
   max_score: z.number().positive(),
   questions: z.array(QuestionSchema).nullable().optional(),
+  ...PaperFields,
 });
 const PaperPatch = z.strictObject({
   title: z.string().min(1).max(160).optional(),
   max_score: z.number().positive().max(10000).optional(),
   questions: z.array(QuestionSchema).nullable().optional(),
+  ...PaperFields,
 }).refine((body) => Object.keys(body).length > 0, "At least one exam paper field is required");
 const AttemptBody = z.strictObject({ learner_id: z.guid() });
 const SubmitBody = z.strictObject({
@@ -556,6 +583,20 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
       await requirePermission(tx, auth.authz, "resource.academics.read", { ip, deferAudit: true });
       const out = await listOnlinePapers(tx, { tenantId: params.tenantId, page: pageFrom(request) });
       return { papers: out.items, page: out.page };
+    });
+  });
+
+  // W2.12: one paper with its typed body, for the person who may edit it (the same rule as PATCH: resource.academics.write, or a
+  // teacher assigned to its class and subject). The list has no body (`has_body` says one exists); no questions here either.
+  app.get("/v1/tenants/:tenantId/online-exam-papers/:paperId", async (request) => {
+    const params = request.params as { tenantId: string; paperId: string };
+    assertUuid(params.paperId, "paperId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await authoriseContentWrite(tx, auth, ip, async () => {
+        const now = await getOnlinePaperById(tx, { tenantId: params.tenantId, id: params.paperId });
+        return now ? [{ classId: now.class_id, subjectId: now.subject_id }] : [];
+      });
+      return { paper: await readOnlinePaper(tx, { tenantId: params.tenantId, id: params.paperId }) };
     });
   });
 
