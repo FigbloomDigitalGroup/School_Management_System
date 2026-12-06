@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "./supabase";
-import { NotOnApiError } from "./capabilities";
 import {
   askWhoIsSignedIn, changeMyPassword, currentAccessToken, currentUserId, fetchHomeDestination, fetchPhoneProfile, fetchPhoneSchool, fetchSignInProfile, hasSession, loadMyWorkspaces,
   loadOrgSession, loadSchoolSession, onSessionChange, sendPasswordResetEmail, sessionEventOf, signInWithEmail, signOutHere,
@@ -159,16 +158,7 @@ describe("the profile and school the phone opens from", () => {
     expect(await fetchPhoneSchool("t1")).toBeNull();
   });
 
-  it("says so, by throwing, on an API build where the phone has no such read yet", async () => {
-    const { initBackend } = await import("./backend");
-    initBackend({ kind: "api", apiUrl: "https://api.example.com" });
-    try {
-      await expect(fetchPhoneProfile("u1")).rejects.toBeInstanceOf(NotOnApiError);
-      await expect(fetchPhoneSchool("t1")).rejects.toBeInstanceOf(NotOnApiError);
-    } finally {
-      initBackend({ kind: "supabase" });
-    }
-  });
+  // On an API build both answer from apps/api: api/phoneOpenApi.test.ts.
 });
 
 describe("onSessionChange", () => {

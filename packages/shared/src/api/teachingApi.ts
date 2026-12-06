@@ -1,5 +1,6 @@
 import type { ClassGroup } from "../types";
-import type { MyClassRow } from "../teacherData";
+import { NotOnApiError } from "../capabilities";
+import type { MyClassRow, TeacherSubjectAssignment } from "../teacherData";
 import { apiClient } from "./client";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import { apiFetchTeacherClasses, teachingLearners } from "./attendanceApi";
@@ -69,4 +70,27 @@ export async function apiFetchMyClasses(teacherUserId: string, tenantId?: string
     subjects: (subjectsByClass.get(c.id) ?? []).sort((a, b) => a.localeCompare(b)),
     learnerCount: counts.get(c.id) ?? 0,
   }));
+}
+
+// ---------------------------------------------------------------- my (class, subject) pairs
+
+/**
+ * Every (class, subject) pair the signed-in teacher is assigned to (the API side of `fetchTeacherSubjectAssignments`): their own active
+ * teaching assignments, found through their own staff id, with the subject's name when they may read the subject list. A subject whose
+ * name they may not read has `subjects: null` (the screens then leave the name out) rather than a guessed one.
+ *
+ * Only the signed-in person's own: the API names assignments by staff id, and finding another teacher's staff id needs the staff list.
+ */
+export async function apiFetchMyTeachingAssignments(teacherUserId: string, tenantId?: string): Promise<TeacherSubjectAssignment[]> {
+  const signedInAs = apiClient().session()?.userId;
+  if (signedInAs && signedInAs !== teacherUserId) throw new NotOnApiError("Another teacher's classes and subjects");
+  const tid = tenantIdOrThrow(tenantId);
+  const [myStaffId, assignments, names] = await Promise.all([apiMyStaffId(tid), apiListTeachingAssignments(tid), apiSubjectNames(tid)]);
+  if (!myStaffId) return [];
+  return assignments
+    .filter((a) => a.staff_member_id === myStaffId)
+    .map((a) => {
+      const name = names.get(a.subject_id);
+      return { class_id: a.class_id, subject_id: a.subject_id, subjects: name ? { name } : null };
+    });
 }

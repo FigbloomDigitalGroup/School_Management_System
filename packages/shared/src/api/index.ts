@@ -12,6 +12,7 @@ export { apiLoadSchoolSession, adminAreasFromPermissions, accentFromApi, tenantF
 export * from "./sessionEvents";
 export * from "./signInFlow";
 export { apiLookupSchool, apiLoginWithSchool, schoolFromInput, parseSchoolLookup, SchoolNotFoundError, type SchoolLookup } from "./schoolLookupApi";
+export { apiPhoneProfile, apiPhoneSchool, apiMyAdminAreas, apiMySchoolSuspended, apiSetActiveSchool } from "./phoneOpenApi";
 export { apiActiveRole, apiFetchOwnLearner, isNoLearnerError, type OwnLearner } from "./ownLearner";
 export { weekFromFamilyTimetable, workItemFromFamily } from "./studentApi";
 export { apiFetchChildTimetable, type ChildTimetableView } from "./familyTimetableApi";
@@ -28,6 +29,10 @@ export {
   type InvitationDelivery, type InvitationSent, type StaffInviteRole, type GuardianInviteMethod, type GuardianInvitation, type GuardianInvitationStatus,
   type GuardianInvitationPreview,
 } from "./invitationsApi";
+export {
+  apiBulkInviteStaff, apiBulkInviteGuardians, apiBulkCreateStudentAccounts, apiSignInStatus, apiSignInStatusAll, apiSignInAccess, splitInvitationAnswer, splitLoginAnswer,
+  signInPersonFromApi, type BulkAnswer, type GuardianToInvite, type SignInStatusPage,
+} from "./bulkInvitationsApi";
 export { recentAnnouncementFromApi, activeApiChannels } from "./announcementsApi";
 export { feeItemFromApi } from "./feesApi";
 export { earlySignOutFromApi, ATTENDANCE_WRITE_CONCURRENCY } from "./attendanceApi";

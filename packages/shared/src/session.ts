@@ -2,10 +2,10 @@ import { apiLoginWithEmail, apiLogout, apiMe } from "./api/authApi";
 import { apiClient } from "./api/client";
 import { apiLoadMyWorkspaces, apiLoadOrgSession } from "./api/orgApi";
 import { apiOnSessionChange } from "./api/sessionEvents";
+import { apiPhoneProfile, apiPhoneSchool } from "./api/phoneOpenApi";
 import { apiHomeDestination, apiLoadSchoolSession, apiSignInProfile, forgetApiSchools } from "./api/sessionApi";
 import { fetchMyAdminAreas, mayHoldAdminAreas, type AdminArea } from "./adminAreas";
 import { onApi } from "./backend";
-import { NotOnApiError } from "./capabilities";
 import { isNoSignalError, type WhoIsSignedIn } from "./openSession";
 import { fetchAllMyOrganizationTenantSummaries, fetchMyOrganizations } from "./organizations";
 import { sessionSchoolSuspended } from "./suspended";
@@ -316,11 +316,12 @@ export interface PhoneProfile {
 /**
  * The profile the phone opens from. Null when the account has no profile row. Throws the service's message when the read
  * fails, which the phone treats as "cannot reach the server", never as signed out.
+ *
+ * On the API (FIG-1907) it is the signed-in session's own answer (`GET /v1/auth/me`), so `userId` is not used; a 401 is thrown as the
+ * client's `unauthorized` error, which the phone's open path (lib/apiOpen.ts) reads as signed out. `staff_title` is null there.
  */
 export async function fetchPhoneProfile(userId: string): Promise<PhoneProfile | null> {
-  // The API's account has no staff title and no must-change flag in one answer with the role (apiSignInProfile has role and
-  // school only): the phone reads this from Supabase until its own move to the API (FIG-1890).
-  if (onApi()) throw new NotOnApiError("The phone's sign-in profile");
+  if (onApi()) return apiPhoneProfile();
   const { data, error } = await supabase()
     .from("profiles").select("role, tenant_id, full_name, login_id, must_change_password, staff_title").eq("id", userId)
     .maybeSingle<PhoneProfile>();
@@ -340,9 +341,13 @@ export interface PhoneSchool {
 /**
  * The school row of `tenantId`. Null when it cannot be read, for any reason (the phone then asks whether the school was
  * suspended, which hides its row, and otherwise carries on with the defaults), so this never throws on a failed read.
+ *
+ * On the API (FIG-1907) a refusal or a missing school is null, but a read that failed for another reason (no signal, a server
+ * fault, a 401) is thrown, so the open path can tell it from a hidden school. `role` (the person's role in that school) says whether
+ * they may read the school's profile, which holds its colour and country; the Supabase path ignores it.
  */
-export async function fetchPhoneSchool(tenantId: string): Promise<PhoneSchool | null> {
-  if (onApi()) throw new NotOnApiError("The phone's school look-up");
+export async function fetchPhoneSchool(tenantId: string, role?: string): Promise<PhoneSchool | null> {
+  if (onApi()) return apiPhoneSchool(tenantId, role);
   const { data } = await supabase()
     .from("tenants").select("accent, country, name, slug, timezone").eq("id", tenantId)
     .maybeSingle<PhoneSchool>();

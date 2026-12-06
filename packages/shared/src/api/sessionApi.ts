@@ -158,7 +158,7 @@ export function roleOutsideSchools(me: MeView): Role | null {
 /** school id -> its record, so a person's schools are asked about once per page load, not per screen. */
 const tenantRecords = new Map<string, TenantRecord>();
 
-async function tenantRecord(tenantId: string): Promise<TenantRecord | null> {
+export async function tenantRecord(tenantId: string): Promise<TenantRecord | null> {
   const known = tenantRecords.get(tenantId);
   if (known) return known;
   try {
@@ -175,11 +175,11 @@ async function tenantRecord(tenantId: string): Promise<TenantRecord | null> {
  * Only a school administrator may read the school's profile (`resource.school_profile.read`: no area, and no other role, carries it).
  * Anyone else would be refused, and the refusal is recorded in the audit log on every page load, so they are not asked.
  */
-function mayReadSchoolProfile(role: string): boolean {
+export function mayReadSchoolProfile(role: string): boolean {
   return role === "school_admin";
 }
 
-async function schoolProfile(tenantId: string): Promise<SchoolProfile | null> {
+export async function schoolProfile(tenantId: string): Promise<SchoolProfile | null> {
   try {
     const res = await apiClient().get("/v1/tenants/{tenantId}/school-profile", { path: { tenantId }, tenantId });
     return res.schoolProfile;
