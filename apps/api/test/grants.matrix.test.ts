@@ -371,7 +371,8 @@ const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
   // Migration 135 (W2.1): the marking columns only. The item, the learner and the school never change on a row.
   homework_submissions: ["cleared_at", "cleared_by", "marked_at", "marked_by", "marked_by_role", "updated_at"],
   assessments: ["archived_at", "published_at", "status", "title", "updated_at", "version"],
-  online_exam_papers: ["archived_at", "max_score", "published_at", "questions", "title"],
+  // Migration 156 (W2.12) adds the paper fields: kind, mode, instructions, body, the window, the time allowed and the assessment link.
+  online_exam_papers: ["archived_at", "assessment_id", "body", "closes_at", "duration_minutes", "instructions", "kind", "max_score", "mode", "opens_at", "published_at", "questions", "title"],
   learning_materials: ["archived_at", "class_id", "description", "published_at", "subject_id", "title", "url"],
 };
 

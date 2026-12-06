@@ -2944,7 +2944,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Read one online exam paper with its typed body (W2.12)
+         * @description The paper as the list shows it, plus `body`: the typed text of a read-only paper (null for an online paper). No questions and no answer key (finding exam-papers-9 stays). Who: resource.academics.write, or a teacher with an active teaching assignment for the paper's class and subject (the rule of PATCH); anyone else gets 403, the same for another teacher's paper and a missing id. An archived paper can be read.
+         */
+        get: operations["getOnlineExamPaper"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7247,6 +7251,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/bulk-invitations/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invite up to 25 staff records at once (or send their invitations again), each as its own invitation
+         * @description A school administrator (identity.accounts.manage, re-checked in the database). Every person is invited by the same database function as POST /v1/tenants/{tenantId}/invitations (own invitation row, token hash, audit event and e-mail); the role is the staff record's classification and the address is the record's e-mail, so the body names records, never addresses. A school administrator record is refused (`administrator_role`: the platform invites those). Partial success: HTTP 200 with one result per person in request order. mode `invite` (default) skips a person with a live invitation (`already_invited`); mode `resend` voids the old invitation and makes a new one for a person invited and not accepted (open or expired), `not_invited` for anyone else. Running the same list again changes nothing. The e-mails go out after the commit, one at a time with a pause (Resend allows 2 a second); a failed send reports `failed` and never returns its token (send again). With e-mail off the token is returned once per person (`not_configured`), as the single route does. Rate limited per school and for the platform by the number of people (429 with Retry-After): send the rest after waiting. One audit event per batch (account.invitations.bulk) with counts only, besides each person's own account.invitation.created. No Idempotency-Key. docs/BULK-INVITATIONS.md
+         */
+        post: operations["bulkInviteStaff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/bulk-invitations/guardians": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invite up to 25 guardians by e-mail at once (or send their invitations again), each as its own invitation
+         * @description A school administrator (identity.accounts.manage, re-checked in the database). Each guardian record is invited by the same database function as POST .../guardians/{guardianId}/invitations with method `email`, to the address on the record (a guardian with none is refused, `no_email`; a phone invitation is never made in bulk). Without a learner_id the guardian's earliest active relationship is used. One live login per guardian record, so a guardian who already has one is `already_has_account`. mode `invite` (default) skips a guardian with a live invitation; mode `resend` makes a new invitation (the old one is superseded: its link stops working) for a guardian invited and not accepted, `not_invited` for anyone else. The e-mail, the pace, the 200-with-results answer, the rate limit, the token rule and the audit event are those of POST /bulk-invitations/staff; the delivery status is stored on the invitation (sent or failed) and shown by GET /sign-in-status/guardians. docs/BULK-INVITATIONS.md
+         */
+        post: operations["bulkInviteGuardians"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/bulk-student-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make logins for up to 50 learners at once; each answer carries its one-time password, shown once
+         * @description The school office (resource.learner.write, re-checked in the database, as for one login). Each learner gets a login by the same database function as POST .../learners/{learnerId}/student-account: the next free ST-NNNN, a random one-time password the learner must change at first sign-in, an audit event of its own. Partial success: HTTP 200 with one result per learner; a learner who already has a login is `already_has_account` (nothing changes, no password is shown again), an archived learner `refused` (`archived`), a school with no login numbers left `refused` (`logins_exhausted`, the 9,999 limit), an id that is not a learner of this school `not_found`. The one-time passwords are in this answer ONLY (`Cache-Control: no-store`); they are not stored, logged or audited, and there is no Idempotency-Key replay: if the answer is lost, reset each login with POST .../student-account/reset-password. Rate limited per school and for the platform by the number of learners. One audit event per batch (account.invitations.bulk) with counts only. docs/BULK-INVITATIONS.md
+         */
+        post: operations["bulkCreateStudentAccounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/sign-in-status/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who has not signed in yet: staff, with counts per state and a paged list
+         * @description A school administrator who may read the staff directory (identity.accounts.manage and resource.staff.read, re-checked in the database). One row per active person of the school with an opaque person id, the invitation state (not_invited, invited, expired, accepted) and the last sign-in the API knows (the newest session of the linked account, or null). Counts cover the whole school whatever the filter or page. `state` filters (not_signed_in = everyone who is not accepted-and-signed-in: the list to chase). Names are the directory's; no address, phone, token or admission number. Ordered by person id (sort in the client). docs/BULK-INVITATIONS.md
+         */
+        get: operations["getStaffSignInStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/sign-in-status/guardians": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who has not signed in yet: guardians, with counts per state and a paged list
+         * @description A school administrator who may read the guardian directory (identity.accounts.manage and resource.guardian.read, re-checked in the database). One row per guardian record with at least one active relationship; learner_id is the relationship an invitation would use. One row per active person of the school with an opaque person id, the invitation state (not_invited, invited, expired, accepted) and the last sign-in the API knows (the newest session of the linked account, or null). Counts cover the whole school whatever the filter or page. `state` filters (not_signed_in = everyone who is not accepted-and-signed-in: the list to chase). Names are the directory's; no address, phone, token or admission number. Ordered by person id (sort in the client). docs/BULK-INVITATIONS.md
+         */
+        get: operations["getGuardianSignInStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/sign-in-status/learners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who has not signed in yet: learners, with counts per state and a paged list
+         * @description The school office who may read the learner directory (resource.learner.write and resource.learner.read; the database re-checks the office as for a login status). invited = a login that has never signed in. One row per active person of the school with an opaque person id, the invitation state (not_invited, invited, expired, accepted) and the last sign-in the API knows (the newest session of the linked account, or null). Counts cover the whole school whatever the filter or page. `state` filters (not_signed_in = everyone who is not accepted-and-signed-in: the list to chase). Names are the directory's; no address, phone, token or admission number. Ordered by person id (sort in the client). docs/BULK-INVITATIONS.md
+         */
+        get: operations["getLearnerSignInStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/learners/{learnerId}/student-account": {
         parameters: {
             query?: never;
@@ -7343,6 +7467,26 @@ export interface paths {
          * @description A learner signed in with a student account. No question, answer key, score or other learner's attempt is in this list. Start an attempt with POST /online-exam-papers/{paperId}/attempts (learner_id = their own).
          */
         get: operations["studentMyOnlineExams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/me/learner/online-exams/{paperId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of the learner's online exam papers, with its instructions, window and (read-only papers, once open) its text (W2.12)
+         * @description A learner signed in with a student account; a paper that is not published, not of their own current class, archived or another school's is 404. The typed text of a read-only paper is `body` from the moment the paper opens (it stays after it closes); before that, and for an online paper, `body` is null. No question, answer key or score.
+         */
+        get: operations["studentMyOnlineExam"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9332,6 +9476,39 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /**
+             * @description An exam, or a test / CAT (migration 156, W2.12). "exam" for every paper made before it.
+             * @enum {string}
+             */
+            kind: "exam" | "assessment";
+            /**
+             * @description online: the learner sits it in the app. read: the learner reads its typed text and nothing is sat online. "online" for every paper made before migration 156.
+             * @enum {string}
+             */
+            mode: "online" | "read";
+            /** @description What the learner is told before and while sitting it (at most 4000 characters; empty when none). */
+            instructions: string;
+            /** @description Whether a read-only paper has its typed text (the text itself is only on GET .../online-exam-papers/{paperId}). Always false for an online paper. */
+            has_body: boolean;
+            /**
+             * Format: date-time
+             * @description When learners may start it; null means as soon as it is published.
+             */
+            opens_at: string | null;
+            /**
+             * Format: date-time
+             * @description When it closes (a learner cannot start it from then, and an attempt in progress is due by then); null means never.
+             */
+            closes_at: string | null;
+            /** @description The time allowed once a learner starts (1 to 600); null means no limit beyond closes_at. Online papers only. */
+            duration_minutes: number | null;
+            /**
+             * Format: uuid
+             * @description The exam (assessment) its scores will go into (same school, class and subject; W2.13 sends them); null for none.
+             */
+            assessment_id: string | null;
+            /** @description Only on GET .../online-exam-papers/{paperId}: the typed text of a read-only paper (null for an online paper). Never in a list or an answer to a write. */
+            body?: string | null;
+            /**
              * Format: date-time
              * @description When the paper was published to the learners of its class (null until then; migration 110).
              */
@@ -9925,6 +10102,16 @@ export interface components {
                 correct_answer: string;
                 points: number;
             }[] | null;
+            /** @enum {string} */
+            kind?: "exam" | "assessment";
+            /** @enum {string} */
+            mode?: "online" | "read";
+            instructions?: string;
+            body?: string | null;
+            opens_at?: string | null;
+            closes_at?: string | null;
+            duration_minutes?: number | null;
+            assessment_id?: string | null;
         };
         PatchOnlineExamPapersRequest: {
             title?: string;
@@ -9938,6 +10125,16 @@ export interface components {
                 correct_answer: string;
                 points: number;
             }[] | null;
+            /** @enum {string} */
+            kind?: "exam" | "assessment";
+            /** @enum {string} */
+            mode?: "online" | "read";
+            instructions?: string;
+            body?: string | null;
+            opens_at?: string | null;
+            closes_at?: string | null;
+            duration_minutes?: number | null;
+            assessment_id?: string | null;
         };
         PostOnlineExamPapersAttemptsRequest: {
             /** Format: uuid */
@@ -11985,6 +12182,151 @@ export interface components {
             /** @description Earlier logins of this learner that were revoked */
             revoked_logins: number;
         };
+        /**
+         * @description created: a new invitation (or login) was made. already_invited: a live invitation exists (mode invite). already_has_account: the person already belongs to the school (staff), has a live login (guardian, learner). not_invited: mode resend and nothing to send again. refused: see reason. not_found: not a person of this school.
+         * @enum {string}
+         */
+        BulkInvitationOutcome: "created" | "already_invited" | "already_has_account" | "not_invited" | "refused" | "not_found";
+        /** @enum {string} */
+        BulkInvitationReason: "administrator_role" | "no_email" | "no_relationship" | "archived" | "invalid" | "logins_exhausted";
+        BulkStaffInvitationsRequest: {
+            staff_ids: string[];
+            /**
+             * @default invite
+             * @enum {string}
+             */
+            mode: "invite" | "resend";
+        };
+        BulkGuardianInvitationsRequest: {
+            guardians: {
+                /** Format: uuid */
+                guardian_id: string;
+                /**
+                 * Format: uuid
+                 * @description The relationship the invitation is for; the guardian's earliest active relationship when absent
+                 */
+                learner_id?: string;
+            }[];
+            /**
+             * @default invite
+             * @enum {string}
+             */
+            mode: "invite" | "resend";
+        };
+        BulkStudentAccountsRequest: {
+            learner_ids: string[];
+        };
+        BulkInvitationCounts: {
+            requested: number;
+            created: number;
+            already_invited: number;
+            already_has_account: number;
+            not_invited: number;
+            refused: number;
+            not_found: number;
+            /** @description E-mails the provider accepted */
+            sent: number;
+            /** @description E-mails the provider did not accept (the invitation exists; send again) */
+            failed: number;
+        };
+        BulkInvitationResult: {
+            /**
+             * Format: uuid
+             * @description The staff or guardian id the caller sent
+             */
+            person_id: string;
+            outcome: components["schemas"]["BulkInvitationOutcome"];
+            reason?: components["schemas"]["BulkInvitationReason"];
+            /** @description Only for `created` */
+            invitation?: {
+                /** Format: uuid */
+                id: string;
+                /** Format: date-time */
+                expires_at: string;
+                /** @enum {string} */
+                delivery: "sent" | "failed" | "not_configured";
+                /** @description Only when delivery is not_configured (e-mail is off): shown once, never again */
+                token?: string;
+            };
+        };
+        BulkInvitationsResponse: {
+            /** @enum {string} */
+            mode: "invite" | "resend";
+            counts: components["schemas"]["BulkInvitationCounts"];
+            results: components["schemas"]["BulkInvitationResult"][];
+        };
+        BulkStudentAccountCounts: {
+            requested: number;
+            created: number;
+            already_invited: number;
+            already_has_account: number;
+            not_invited: number;
+            refused: number;
+            not_found: number;
+        };
+        BulkStudentAccountResult: {
+            /**
+             * Format: uuid
+             * @description The learner id the caller sent
+             */
+            person_id: string;
+            outcome: components["schemas"]["BulkInvitationOutcome"];
+            reason?: components["schemas"]["BulkInvitationReason"];
+            /** @description Only for `created` */
+            login_id?: string;
+            /** @description Only for `created`. Shown once, for the printable slip; the learner changes it at first sign-in */
+            one_time_password?: string;
+        };
+        BulkStudentAccountsResponse: {
+            counts: components["schemas"]["BulkStudentAccountCounts"];
+            results: components["schemas"]["BulkStudentAccountResult"][];
+        };
+        SignInPerson: {
+            /**
+             * Format: uuid
+             * @description The staff record, guardian record or learner id (the id to send to the bulk routes)
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Guardians only. The relationship an invitation would use
+             */
+            learner_id: string | null;
+            full_name: string;
+            /** @description Staff only. The record's classification (school_admin, teacher, driver, staff) */
+            role: string | null;
+            /** @description Staff and guardians. False means they cannot be invited until the school records an address. Null for learners */
+            has_email: boolean | null;
+            /** @enum {string} */
+            state: "not_invited" | "invited" | "expired" | "accepted";
+            /** Format: date-time */
+            invited_at: string | null;
+            /** Format: date-time */
+            expires_at: string | null;
+            /**
+             * @description Guardians with an open or expired invitation only
+             * @enum {string|null}
+             */
+            delivery: "not_configured" | "pending" | "sent" | "failed" | null;
+            /** Format: date-time */
+            last_sign_in_at: string | null;
+        };
+        SignInCounts: {
+            total: number;
+            not_invited: number;
+            invited: number;
+            expired: number;
+            accepted: number;
+            /** @description Accepted and has signed in at least once */
+            signed_in: number;
+        };
+        SignInStatusResponse: {
+            /** @enum {string} */
+            kind: "staff" | "guardians" | "learners";
+            counts: components["schemas"]["SignInCounts"];
+            items: components["schemas"]["SignInPerson"][];
+            page: components["schemas"]["PageInfo"];
+        };
         /** @description The answer to a create or a reset: the ONLY place the one-time password ever appears. */
         StudentAccountIssued: {
             /** Format: uuid */
@@ -12016,6 +12358,11 @@ export interface components {
             points: number;
         };
         StudentOnlineExamAttemptSummary: {
+            /**
+             * Format: date-time
+             * @description When an in-progress attempt has to be in (the earlier of start + the time allowed and the paper's closing time); null for a submitted attempt or a paper with neither. Saving or submitting more than two minutes later is refused with 409 (details code exam_time_up).
+             */
+            deadline: string | null;
             /** Format: uuid */
             id: string;
             /** @enum {string} */
@@ -12026,6 +12373,23 @@ export interface components {
             submitted_at: string | null;
         };
         StudentOnlineExam: {
+            /** @enum {string} */
+            kind: "exam" | "assessment";
+            /** @enum {string} */
+            mode: "online" | "read";
+            instructions: string;
+            /** Format: date-time */
+            opens_at: string | null;
+            /** Format: date-time */
+            closes_at: string | null;
+            duration_minutes: number | null;
+            /**
+             * @description Judged by the database clock. A new attempt can be started only while "open" (409 exam_not_open before, exam_closed after).
+             * @enum {string}
+             */
+            window_state: "upcoming" | "open" | "closed";
+            /** @description Only on GET .../me/learner/online-exams/{paperId}: the typed text of a read-only paper once it has opened; otherwise null. Never in the list. */
+            body?: string | null;
             /** Format: uuid */
             id: string;
             title: string;
@@ -12040,6 +12404,11 @@ export interface components {
             attempts: components["schemas"]["StudentOnlineExamAttemptSummary"][];
         };
         StudentOnlineExamAttempt: {
+            /**
+             * Format: date-time
+             * @description When the attempt has to be in; null once submitted or when the paper has no time limit and no closing time.
+             */
+            deadline: string | null;
             /** Format: uuid */
             id: string;
             /** @enum {string} */
@@ -12053,6 +12422,8 @@ export interface components {
                 [key: string]: string;
             };
             paper: {
+                instructions: string;
+                duration_minutes: number | null;
                 /** Format: uuid */
                 id: string;
                 title: string;
@@ -19438,6 +19809,38 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    getOnlineExamPaper: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                paperId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The paper */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        paper: components["schemas"]["OnlineExamPaper"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     updateOnlineExamPaper: {
@@ -31000,6 +31403,207 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    bulkInviteStaff: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkStaffInvitationsRequest"];
+            };
+        };
+        responses: {
+            /** @description Processed; one result per person */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkInvitationsResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    bulkInviteGuardians: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkGuardianInvitationsRequest"];
+            };
+        };
+        responses: {
+            /** @description Processed; one result per guardian */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkInvitationsResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    bulkCreateStudentAccounts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkStudentAccountsRequest"];
+            };
+        };
+        responses: {
+            /** @description Processed; the one-time passwords are in this answer only */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkStudentAccountsResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getStaffSignInStatus: {
+        parameters: {
+            query?: {
+                state?: "not_invited" | "invited" | "expired" | "accepted" | "not_signed_in";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInStatusResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getGuardianSignInStatus: {
+        parameters: {
+            query?: {
+                state?: "not_invited" | "invited" | "expired" | "accepted" | "not_signed_in";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInStatusResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getLearnerSignInStatus: {
+        parameters: {
+            query?: {
+                state?: "not_invited" | "invited" | "expired" | "accepted" | "not_signed_in";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInStatusResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     getStudentAccount: {
         parameters: {
             query?: never;
@@ -31189,6 +31793,38 @@ export interface operations {
                 content: {
                     "application/json": {
                         papers: components["schemas"]["StudentOnlineExam"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    studentMyOnlineExam: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                paperId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        paper: components["schemas"]["StudentOnlineExam"];
                     };
                 };
             };
