@@ -109,3 +109,4 @@ export { auditEventFromApi, API_AUDIT_SEARCH_MAX, AUDIT_SYSTEM_ACTOR } from "./a
 export { apiCreateStudentAccount, apiFetchStudentAccountStatuses, STUDENT_ACCOUNT_STATUS_CONCURRENCY } from "./studentAccountsApi";
 
 export * from "./orgSignupApi";
+export * from "./storageApi";
