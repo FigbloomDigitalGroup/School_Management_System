@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  apiFetchNextYearSetup, apiSetUpNextYear, classesToMake, levelsForTenant, nextYearNameProblems, userMessage,
+  apiFetchNextYearSetup, apiSetUpNextYear, classesToMake, levelsForTenant, newClassesFromProposals, nextYearNameProblems, userMessage,
   type ApiNextYearSetup, type NextYearChoice, type Tenant,
 } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
@@ -26,7 +26,7 @@ export function SetUpNextYear({ tenantId, tenantLevel, onClose, onDone }: {
   const [setup, setSetup] = useState<ApiNextYearSetup | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  // What the person changed, by the id of this year's class. It survives a re-read, so a refused Apply does not lose the names typed.
+  // What the person changed, by the row's key (`NextYearRow.key`: this year's class id, plus ":again" for its same-year-group row). It survives a re-read, so a refused Apply does not lose the names typed.
   const [edits, setEdits] = useState<Map<string, Partial<NextYearChoice>>>(new Map());
   const [progress, setProgress] = useState<{ made: number; total: number } | null>(null);
   const [done, setDone] = useState<{ label: string; made: number; yearMade: boolean } | null>(null);
@@ -41,27 +41,23 @@ export function SetUpNextYear({ tenantId, tenantLevel, onClose, onDone }: {
 
   const rows = setup?.rows ?? [];
   const choices = new Map<string, NextYearChoice>(rows.map((r) => [
-    r.sourceId,
-    { name: edits.get(r.sourceId)?.name ?? (r.kind === "new" ? r.name : ""), checked: edits.get(r.sourceId)?.checked ?? true },
+    r.key,
+    { name: edits.get(r.key)?.name ?? (r.kind === "new" ? r.name : ""), checked: edits.get(r.key)?.checked ?? true },
   ]));
   const problems = setup?.target ? nextYearNameProblems(rows, choices, setup.madeNames, setup.target.label) : new Map<string, string>();
-  const viewRows: NextYearViewRow[] = rows.map((row) => ({ row, name: choices.get(row.sourceId)!.name, checked: choices.get(row.sourceId)!.checked, problem: problems.get(row.sourceId) ?? null }));
+  const viewRows: NextYearViewRow[] = rows.map((row) => ({ row, name: choices.get(row.key)!.name, checked: choices.get(row.key)!.checked, problem: problems.get(row.key) ?? null }));
   const toMake = classesToMake(rows, choices);
   const saving = progress !== null;
 
-  function change(sourceId: string, patch: Partial<NextYearChoice>) {
-    setEdits((m) => new Map(m).set(sourceId, { ...m.get(sourceId), ...patch }));
+  function change(key: string, patch: Partial<NextYearChoice>) {
+    setEdits((m) => new Map(m).set(key, { ...m.get(key), ...patch }));
   }
 
   async function apply() {
     if (!setup?.target || toMake.length === 0 || problems.size > 0 || saving) return;
     setProgress({ made: 0, total: toMake.length });
     try {
-      const out = await apiSetUpNextYear(
-        tenantId, setup.target.number,
-        toMake.map((c) => ({ name: c.name, level: c.level, formLevel: c.formLevel, pathway: c.pathway, stream: c.stream, room: c.room, classTeacherId: null })),
-        (made, total) => setProgress({ made, total }),
-      );
+      const out = await apiSetUpNextYear(tenantId, setup.target.number, newClassesFromProposals(toMake), (made, total) => setProgress({ made, total }));
       toast(`${out.classesMade} class${out.classesMade === 1 ? "" : "es"} made in ${out.year.label}.`);
       setDone({ label: out.year.label, made: out.classesMade, yearMade: out.yearMade });
       onDone();
