@@ -2916,7 +2916,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Read one online exam paper with its typed body (W2.12)
+         * @description The paper as the list shows it, plus `body`: the typed text of a read-only paper (null for an online paper). No questions and no answer key (finding exam-papers-9 stays). Who: resource.academics.write, or a teacher with an active teaching assignment for the paper's class and subject (the rule of PATCH); anyone else gets 403, the same for another teacher's paper and a missing id. An archived paper can be read.
+         */
+        get: operations["getOnlineExamPaper"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7323,6 +7327,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/me/learner/online-exams/{paperId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of the learner's online exam papers, with its instructions, window and (read-only papers, once open) its text (W2.12)
+         * @description A learner signed in with a student account; a paper that is not published, not of their own current class, archived or another school's is 404. The typed text of a read-only paper is `body` from the moment the paper opens (it stays after it closes); before that, and for an online paper, `body` is null. No question, answer key or score.
+         */
+        get: operations["studentMyOnlineExam"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/me/learner/online-exam-attempts/{attemptId}": {
         parameters: {
             query?: never;
@@ -9231,6 +9255,39 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /**
+             * @description An exam, or a test / CAT (migration 156, W2.12). "exam" for every paper made before it.
+             * @enum {string}
+             */
+            kind: "exam" | "assessment";
+            /**
+             * @description online: the learner sits it in the app. read: the learner reads its typed text and nothing is sat online. "online" for every paper made before migration 156.
+             * @enum {string}
+             */
+            mode: "online" | "read";
+            /** @description What the learner is told before and while sitting it (at most 4000 characters; empty when none). */
+            instructions: string;
+            /** @description Whether a read-only paper has its typed text (the text itself is only on GET .../online-exam-papers/{paperId}). Always false for an online paper. */
+            has_body: boolean;
+            /**
+             * Format: date-time
+             * @description When learners may start it; null means as soon as it is published.
+             */
+            opens_at: string | null;
+            /**
+             * Format: date-time
+             * @description When it closes (a learner cannot start it from then, and an attempt in progress is due by then); null means never.
+             */
+            closes_at: string | null;
+            /** @description The time allowed once a learner starts (1 to 600); null means no limit beyond closes_at. Online papers only. */
+            duration_minutes: number | null;
+            /**
+             * Format: uuid
+             * @description The exam (assessment) its scores will go into (same school, class and subject; W2.13 sends them); null for none.
+             */
+            assessment_id: string | null;
+            /** @description Only on GET .../online-exam-papers/{paperId}: the typed text of a read-only paper (null for an online paper). Never in a list or an answer to a write. */
+            body?: string | null;
+            /**
              * Format: date-time
              * @description When the paper was published to the learners of its class (null until then; migration 110).
              */
@@ -9817,6 +9874,16 @@ export interface components {
                 correct_answer: string;
                 points: number;
             }[] | null;
+            /** @enum {string} */
+            kind?: "exam" | "assessment";
+            /** @enum {string} */
+            mode?: "online" | "read";
+            instructions?: string;
+            body?: string | null;
+            opens_at?: string | null;
+            closes_at?: string | null;
+            duration_minutes?: number | null;
+            assessment_id?: string | null;
         };
         PatchOnlineExamPapersRequest: {
             title?: string;
@@ -9830,6 +9897,16 @@ export interface components {
                 correct_answer: string;
                 points: number;
             }[] | null;
+            /** @enum {string} */
+            kind?: "exam" | "assessment";
+            /** @enum {string} */
+            mode?: "online" | "read";
+            instructions?: string;
+            body?: string | null;
+            opens_at?: string | null;
+            closes_at?: string | null;
+            duration_minutes?: number | null;
+            assessment_id?: string | null;
         };
         PostOnlineExamPapersAttemptsRequest: {
             /** Format: uuid */
@@ -11908,6 +11985,11 @@ export interface components {
             points: number;
         };
         StudentOnlineExamAttemptSummary: {
+            /**
+             * Format: date-time
+             * @description When an in-progress attempt has to be in (the earlier of start + the time allowed and the paper's closing time); null for a submitted attempt or a paper with neither. Saving or submitting more than two minutes later is refused with 409 (details code exam_time_up).
+             */
+            deadline: string | null;
             /** Format: uuid */
             id: string;
             /** @enum {string} */
@@ -11918,6 +12000,23 @@ export interface components {
             submitted_at: string | null;
         };
         StudentOnlineExam: {
+            /** @enum {string} */
+            kind: "exam" | "assessment";
+            /** @enum {string} */
+            mode: "online" | "read";
+            instructions: string;
+            /** Format: date-time */
+            opens_at: string | null;
+            /** Format: date-time */
+            closes_at: string | null;
+            duration_minutes: number | null;
+            /**
+             * @description Judged by the database clock. A new attempt can be started only while "open" (409 exam_not_open before, exam_closed after).
+             * @enum {string}
+             */
+            window_state: "upcoming" | "open" | "closed";
+            /** @description Only on GET .../me/learner/online-exams/{paperId}: the typed text of a read-only paper once it has opened; otherwise null. Never in the list. */
+            body?: string | null;
             /** Format: uuid */
             id: string;
             title: string;
@@ -11932,6 +12031,11 @@ export interface components {
             attempts: components["schemas"]["StudentOnlineExamAttemptSummary"][];
         };
         StudentOnlineExamAttempt: {
+            /**
+             * Format: date-time
+             * @description When the attempt has to be in; null once submitted or when the paper has no time limit and no closing time.
+             */
+            deadline: string | null;
             /** Format: uuid */
             id: string;
             /** @enum {string} */
@@ -11945,6 +12049,8 @@ export interface components {
                 [key: string]: string;
             };
             paper: {
+                instructions: string;
+                duration_minutes: number | null;
                 /** Format: uuid */
                 id: string;
                 title: string;
@@ -19218,6 +19324,38 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    getOnlineExamPaper: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                paperId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The paper */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        paper: components["schemas"]["OnlineExamPaper"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     updateOnlineExamPaper: {
@@ -30969,6 +31107,38 @@ export interface operations {
                 content: {
                     "application/json": {
                         papers: components["schemas"]["StudentOnlineExam"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    studentMyOnlineExam: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                paperId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        paper: components["schemas"]["StudentOnlineExam"];
                     };
                 };
             };

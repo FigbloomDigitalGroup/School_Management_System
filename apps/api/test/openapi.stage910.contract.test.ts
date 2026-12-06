@@ -78,7 +78,8 @@ describe("OA-1 static contract", () => {
     // + migration 132 (W1.8): PATCH he-course, list/add a section meeting, PATCH/archive a meeting, withdraw an enrolment;
     // + W2.15 (no migration): promote a class;
     // + the promotion roster read (no migration): everything the Promote window needs about a class.
-    expect(stage910Ops().length).toBe(112);
+    // + migration 156 (W2.12): GET one online exam paper with its typed body.
+    expect(stage910Ops().length).toBe(113);
   });
 });
 
@@ -275,6 +276,7 @@ describe("OA-1 runtime conformance tour", () => {
     await call("POST", `${T}/online-exam-papers/{paperId}/publish`, v); // migration 110 (docs/STUDENT-ACCOUNTS.md)
     v.attemptId =(await call("POST", `${T}/online-exam-papers/{paperId}/attempts`, v, { learner_id: v.learnerId })).attempt.id;
     await call("POST", `${T}/online-exam-attempts/{attemptId}/submit`, v, { score: 15 });
+    await call("GET", `${T}/online-exam-papers/{paperId}`, v); // W2.12 (the paper with its typed body)
     await call("PATCH", `${T}/online-exam-papers/{paperId}`, v, { title: "Tour paper, edited" }); // migration 128 (a title may change after attempts)
     await call("POST", `${T}/online-exam-papers/{paperId}/archive`, v);
 
