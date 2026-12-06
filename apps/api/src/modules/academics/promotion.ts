@@ -6,6 +6,7 @@ import { hasPermission, requirePermission, type AuthzContext } from "../rbac/aut
 import { userIsClassTeacher } from "./attendance.js";
 import type { EducationLevel, Pathway } from "./structure.js";
 import { TEACHING_READ } from "./teaching.js";
+import { sendPromotionNotices, type NoticeClass, type PromotionNoticeCounts } from "./promotionNotices.js";
 
 /**
  * Class promotion (roadmap W2.15, docs/CLASS-PROMOTION.md): at year end the school moves a class's learners into classes of
@@ -76,6 +77,8 @@ export interface PromotionRequest {
   leavers: string[];
   /** Taken off the roll, reason `graduated` (completed their last class). */
   graduates: string[];
+  /** Tell each learner's guardians and the learner's own login what happened (migration 149, docs/CLASS-PROMOTION.md "Family notices"). Absent or false: nobody is told. */
+  notify_families?: boolean;
 }
 
 export interface PublicPromotion {
@@ -86,6 +89,8 @@ export interface PublicPromotion {
   left: number;
   departures: { graduated: number; left: number };
   destinations: Array<{ class_id: string; count: number }>;
+  /** Only when `notify_families` was true: how many notices were written. A count, never a person. */
+  notices?: { sent: number };
 }
 
 /**
@@ -93,7 +98,7 @@ export interface PublicPromotion {
  * Idempotency-Key, same request) is therefore answered from the request, with the id the first call stored. No promotion
  * row exists, and the audit table cannot be read by the API.
  */
-export function promotionView(promotionId: string, classId: string, req: PromotionRequest): PublicPromotion {
+export function promotionView(promotionId: string, classId: string, req: PromotionRequest, noticesSent?: number): PublicPromotion {
   const destinations = req.moves.map((m) => ({ class_id: m.to_class_id, count: m.learner_ids.length }));
   return {
     promotion_id: promotionId,
@@ -102,15 +107,34 @@ export function promotionView(promotionId: string, classId: string, req: Promoti
     left: req.leavers.length + req.graduates.length,
     departures: { graduated: req.graduates.length, left: req.leavers.length },
     destinations,
+    ...(req.notify_families === true && noticesSent !== undefined ? { notices: { sent: noticesSent } } : {}),
   };
 }
 
 /**
  * What an Idempotency-Key is bound to. A call that names no graduates has the same fingerprint as before `graduates` existed (the field is
- * left out), so a retry of an old-shape call is still a retry.
+ * left out), so a retry of an old-shape call is still a retry. Likewise `notify_families` is part of it ONLY when it is true: a call that
+ * leaves it out or sends false has the fingerprint it always had, and the same key with `notify_families: true` is a different request (422).
  */
 export function promotionFingerprintBody(req: PromotionRequest): Record<string, unknown> {
-  return req.graduates.length > 0 ? { ...req } : { moves: req.moves, leavers: req.leavers };
+  const body: Record<string, unknown> = { moves: req.moves, leavers: req.leavers };
+  if (req.graduates.length > 0) body.graduates = req.graduates;
+  if (req.notify_families === true) body.notify_families = true;
+  return body;
+}
+
+/**
+ * A promotion has no row, so the count of notices it wrote is kept where a replay can read it: in the type recorded with the Idempotency-Key
+ * (`class_promotion` when nobody was to be told, `class_promotion:notices=N` when `notify_families` was true). A replay answers the same
+ * `notices.sent` as the first call, and writes nothing.
+ */
+export const PROMOTION_RESOURCE_TYPE = "class_promotion";
+export function promotionResourceType(noticesSent: number | undefined): string {
+  return noticesSent === undefined ? PROMOTION_RESOURCE_TYPE : `${PROMOTION_RESOURCE_TYPE}:notices=${noticesSent}`;
+}
+export function noticesSentFromResourceType(resourceType: string): number | undefined {
+  const m = /^class_promotion:notices=(\d{1,9})$/.exec(resourceType);
+  return m ? Number(m[1]) : undefined;
 }
 
 /** Ids compare as lower-case text (the schema accepts either case), so the same learner cannot be named twice by spelling. */
@@ -119,6 +143,7 @@ export function normalisePromotionRequest(req: PromotionRequest): PromotionReque
     moves: req.moves.map((m) => ({ to_class_id: m.to_class_id.toLowerCase(), learner_ids: m.learner_ids.map((l) => l.toLowerCase()) })),
     leavers: req.leavers.map((l) => l.toLowerCase()),
     graduates: req.graduates.map((l) => l.toLowerCase()),
+    ...(req.notify_families === true ? { notify_families: true } : {}),
   };
 }
 
@@ -140,7 +165,8 @@ export async function promoteClass(
   tx: Tx,
   input: { tenantId: string; classId: string; actorUserId: string; request: PromotionRequest; ip?: string | null },
 ): Promise<PublicPromotion> {
-  const { moves, leavers, graduates } = normalisePromotionRequest(input.request);
+  const normalised = normalisePromotionRequest(input.request);
+  const { moves, leavers, graduates } = normalised;
   const offRoll = [...leavers, ...graduates];
   const learnerIds = [...moves.flatMap((m) => m.learner_ids), ...offRoll];
   if (learnerIds.length === 0) throw validationError("Name at least one learner to move or to take off the roll");
@@ -151,8 +177,8 @@ export async function promoteClass(
   if (moves.some((m) => m.learner_ids.length === 0)) throw validationError("Each target class needs at least one learner");
 
   // The class being promoted. A missing id and another school's id are the same 404 (the query is filtered by school).
-  const source = await tx.query<{ id: string; active: boolean; academic_year_id: string }>(
-    `SELECT id, active, academic_year_id FROM classes WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+  const source = await tx.query<{ id: string; active: boolean; academic_year_id: string } & NoticeClass>(
+    `SELECT id, active, academic_year_id, name, form_level, education_level FROM classes WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
     [input.tenantId, input.classId],
   );
   const sourceClass = source.rows[0];
@@ -162,9 +188,10 @@ export async function promoteClass(
   // The target classes: held with a share lock so a class cannot be archived while learners are being placed in it
   // (archiveClass takes FOR UPDATE and then counts its learners). Years only ever go forward, so two promotions can
   // never wait on each other in a circle.
+  const targetClasses = new Map<string, NoticeClass>();
   if (targetIds.length > 0) {
-    const targets = await tx.query<{ id: string; active: boolean; later: boolean }>(
-      `SELECT c.id, ${targetClassIsActiveSql("c")} AS active, ${targetYearIsLaterSql("y", 1, 3)} AS later
+    const targets = await tx.query<{ id: string; active: boolean; later: boolean } & NoticeClass>(
+      `SELECT c.id, ${targetClassIsActiveSql("c")} AS active, ${targetYearIsLaterSql("y", 1, 3)} AS later, c.name, c.form_level, c.education_level
          FROM classes c
          JOIN academic_years y ON y.tenant_id = c.tenant_id AND y.id = c.academic_year_id
         WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[])
@@ -178,6 +205,7 @@ export async function promoteClass(
     if (targets.rows.some((t) => !t.later)) {
       throw validationError("Learners can only be promoted into a class of a later academic year than the class they are in");
     }
+    for (const t of targets.rows) targetClasses.set(t.id.toLowerCase(), { name: t.name, form_level: t.form_level, education_level: t.education_level });
   }
 
   // Every learner named is an active member of this class and an active learner. An unknown id, another school's
@@ -253,9 +281,26 @@ export async function promoteClass(
     );
   }
 
+  // Tell the families, in THIS transaction and after every write above (the recipient function answers only for what this transaction wrote).
+  // Any failure rolls the whole promotion back: a silent miss is worse than a retry.
+  let notices: PromotionNoticeCounts | undefined;
+  if (normalised.notify_families === true) {
+    notices = await sendPromotionNotices(tx, {
+      tenantId: input.tenantId,
+      classId: input.classId,
+      actorUserId: input.actorUserId,
+      source: { name: sourceClass.name, form_level: sourceClass.form_level, education_level: sourceClass.education_level },
+      targets: targetClasses,
+      moves,
+      leavers,
+      graduates,
+    });
+  }
+
   const promotionId = randomUUID();
-  const view = promotionView(promotionId, input.classId, { moves, leavers, graduates });
-  // Counts and class ids only: never a learner's name or id. `departures` is the count per reason.
+  const view = promotionView(promotionId, input.classId, normalised, notices?.sent);
+  // Counts and class ids only: never a learner's name or id. `departures` is the count per reason. `notices` (only when the families were to
+  // be told) is the count of notices written, in all and by what happened to the learner.
   await recordSecurityEvent(tx, {
     eventType: "academics.class.promoted",
     actorUserId: input.actorUserId,
@@ -267,6 +312,7 @@ export async function promoteClass(
       left: view.left,
       departures: view.departures,
       destinations: view.destinations.map((d) => ({ classId: d.class_id, count: d.count })),
+      ...(notices ? { notices: { sent: notices.sent, ...notices.by_kind } } : {}),
     },
     ip: input.ip,
   });

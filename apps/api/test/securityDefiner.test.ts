@@ -548,6 +548,12 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
     grantees: ["figbloom_app"],
     why: "guardian_accounts is owner-only: the parent accounts to tell about ONE serious entry, and only for the person who recorded it in the last 10 minutes, when the school lets families see that kind of entry; opaque account ids only",
   },
+  // Migration 149 (family notices on class promotion, docs/CLASS-PROMOTION.md).
+  "class_promotion_notice_users(uuid,uuid[])": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "guardian_accounts and learner_accounts are owner-only: the accounts to tell about learners THIS transaction has just promoted out of the class (membership ended now, and either taken off the roll now with a reason, or placed now by the caller in a later year); live guardian and learner logins only; at most 500 learners; opaque (learner, account) ids only; writes nothing",
+  },
   // Migration 055 (leave).
   "leave_requests_guard()": {
     secdef: false,
@@ -623,6 +629,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "transport_my_children()",
   "family_my_children()",
   "behaviour_notice_family_users(uuid)",
+  "class_promotion_notice_users(uuid,uuid[])",
   "student_my_learner()",
   "teacher_chat_parents()",
   "student_account_create(uuid,uuid,text)",

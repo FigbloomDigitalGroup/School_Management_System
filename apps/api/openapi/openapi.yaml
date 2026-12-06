@@ -5403,7 +5403,10 @@ paths:
         active member of this class (an unknown id, another school's learner, one who already moved and one who left get
         this one answer; nothing changes) or already has a class in the year they would move to. Counts only are
         written to the audit log. The current academic year is not changed, and fees, timetable and teaching assignments
-        are not touched. A repeated call with the same `Idempotency-Key` and body returns the first answer."
+        are not touched. With `notify_families: true` each learner named is announced to their guardians and to their own
+        login in the same transaction (any failure rolls the whole promotion back) and the answer carries
+        `notices.sent`. A repeated call with the same `Idempotency-Key` and body returns the first answer and tells nobody
+        again."
       operationId: promoteSchoolClass
       security:
         - bearerAuth: []
@@ -30560,6 +30563,9 @@ components:
             type: string
             format: uuid
             pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        notify_families:
+          type: boolean
+          description: "When true, in the same transaction each learner named is announced to the family, in the Supabase words: every live guardian account of the learner and the learner's own login (if they have one) gets one in-app notice (promoted, repeating, graduated or left), published now and written by the caller. A move into a class of the same form level as this class (or, where a class has no form level, of the same education level and name) is announced as repeating. A learner not named gets none. Absent or false: nobody is told. It is part of the Idempotency-Key fingerprint when true."
       additionalProperties: false
     ClassPromotion:
       type: object
@@ -30619,6 +30625,17 @@ components:
               count:
                 type: integer
                 minimum: 1
+        notices:
+          type: object
+          additionalProperties: false
+          description: "Present only when the request sent `notify_families: true`. A count, never a recipient or a name. A replay with the same Idempotency-Key answers the same count and writes no more."
+          required:
+            - sent
+          properties:
+            sent:
+              type: integer
+              minimum: 0
+              description: In-app notices written (one per recipient account per learner). 0 when nobody the learners named can be reached.
     PromotionRosterClass:
       type: object
       additionalProperties: false
