@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api/errors";
 import {
-  PROMOTION_GRADUATE, PROMOTION_REPEAT_UNAVAILABLE, PROMOTION_WITHDRAWN, defaultPromotionTarget, describePromotionConfirm, describePromotionDone,
-  describePromotionError, describePromotionSummary, planPromotion, promotionMayApply, promotionOutcomeUnknown, promotionSignature, promotionWindowFromRoster,
+  PROMOTION_GRADUATE, PROMOTION_NOBODY_REACHED, PROMOTION_NOTICES_NOT_TOLD, PROMOTION_NOTICES_TOLD, PROMOTION_REPEAT_UNAVAILABLE, PROMOTION_WITHDRAWN,
+  defaultPromotionTarget, describePromotionConfirm, describePromotionDone,
+  describePromotionError, describePromotionSummary, planPromotion, promotionCallInput, promotionMayApply, promotionOutcomeUnknown, promotionSignature, promotionWindowFromRoster,
   repeatTargetFor,
   type PromotionRosterClassInput, type PromotionRosterInput, type PromotionTargetYear,
 } from "./promotion";
@@ -189,6 +190,78 @@ describe("promotionSignature", () => {
     const withStayer = promotionSignature(planPromotion("src", [{ id: "a", target: "f3e" }, { id: "b", target: "src" }]));
     expect(withGraduate).not.toBe(withStayer);
   });
+
+  describe("and the family notices", () => {
+    const rows = [{ id: "a", target: "f3e" }, { id: "b", target: PROMOTION_GRADUATE }, { id: "c", target: PROMOTION_WITHDRAWN }];
+    const plan = planPromotion("src", rows);
+
+    it("is not the signature of the same lists without them: the API reads the same key with and without `notify_families: true` as different requests (422)", () => {
+      expect(promotionSignature(promotionCallInput(plan))).not.toBe(promotionSignature(plan));
+      expect(promotionSignature({ ...plan, notifyFamilies: true })).not.toBe(promotionSignature({ ...plan, notifyFamilies: false }));
+    });
+
+    it("is the signature it always was for a plan alone, and for `notifyFamilies: false` (the API fingerprints the field only when true)", () => {
+      const old = JSON.stringify({ moves: plan.moves, leavers: plan.leavers, graduates: plan.graduates });
+      expect(promotionSignature(plan)).toBe(old);
+      expect(promotionSignature({ ...plan, notifyFamilies: false })).toBe(old);
+    });
+
+    it("is the same for the same choices of a window call, so a retry keeps its Idempotency-Key, and new for any change", () => {
+      expect(promotionSignature(promotionCallInput(planPromotion("src", rows)))).toBe(promotionSignature(promotionCallInput(planPromotion("src", [...rows]))));
+      const changed = planPromotion("src", [{ id: "a", target: "f3e" }, { id: "b", target: PROMOTION_WITHDRAWN }, { id: "c", target: PROMOTION_WITHDRAWN }]);
+      expect(promotionSignature(promotionCallInput(changed))).not.toBe(promotionSignature(promotionCallInput(plan)));
+    });
+  });
+});
+
+describe("promotionCallInput (what the Promote window on the API build sends)", () => {
+  it("is the plan's lists with `notifyFamilies: true`: the window always asks for the notices, there is no opt-out", () => {
+    const plan = planPromotion("src", [{ id: "a", target: "f3e" }, { id: "b", target: PROMOTION_GRADUATE }, { id: "c", target: PROMOTION_WITHDRAWN }, { id: "d", target: "src" }]);
+    expect(promotionCallInput(plan)).toEqual({ moves: [{ to_class_id: "f3e", learner_ids: ["a"] }], leavers: ["c"], graduates: ["b"], notifyFamilies: true });
+  });
+
+  it("for a class teacher's window (mayTakeOffRoll false) carries the moves and the notices only: never a leaver or a graduate", () => {
+    const rows = [{ id: "a", target: "f3e" }, { id: "b", target: PROMOTION_GRADUATE }, { id: "c", target: PROMOTION_WITHDRAWN }, { id: "d", target: "f3e" }];
+    const input = promotionCallInput(planPromotion("src", rows, { mayTakeOffRoll: false }));
+    expect(input).toEqual({ moves: [{ to_class_id: "f3e", learner_ids: ["a", "d"] }], leavers: [], graduates: [], notifyFamilies: true });
+  });
+});
+
+describe("the family notices in the words of the window", () => {
+  it("says before Apply that each guardian and the learner's own login is told, that a repeat is announced as repeating, and that a learner left at Stay is told nothing", () => {
+    expect(PROMOTION_NOTICES_TOLD).toContain("Families are told in the app: each guardian and the learner's own login gets a notice.");
+    expect(PROMOTION_NOTICES_TOLD).toMatch(/same year-group \(a repeat\) is announced as repeating/);
+    expect(PROMOTION_NOTICES_NOT_TOLD).toBe("A learner left at Stay is not named, and is not told anything.");
+  });
+
+  it("ends the confirm sentence with who is told only when the notices are asked for, and keeps the old sentence otherwise", () => {
+    const plan = planPromotion("src", [{ id: "a", target: "f3e" }, { id: "b", target: PROMOTION_WITHDRAWN }, { id: "c", target: "src" }]);
+    expect(describePromotionConfirm(plan)).toBe("Move 1 up, take 1 off the roll. 1 stay.");
+    expect(describePromotionConfirm(plan, { notifyFamilies: false })).toBe("Move 1 up, take 1 off the roll. 1 stay.");
+    expect(describePromotionConfirm(plan, { notifyFamilies: true })).toBe("Move 1 up, take 1 off the roll. 1 stay. Each guardian and each learner's own login will get a notice in the app.");
+    const grad = planPromotion("src", [{ id: "a", target: PROMOTION_GRADUATE }]);
+    expect(describePromotionConfirm(grad, { notifyFamilies: true })).toBe("Move 0 up, graduate 1. 0 stay. Each guardian and each learner's own login will get a notice in the app.");
+  });
+
+  it("adds the count of notices to the toast when the API answers it: plural, singular and none", () => {
+    const base = { moved: 2, left: 2, departures: { graduated: 1, left: 1 } };
+    expect(describePromotionDone({ ...base, notices: { sent: 7 } })).toBe("2 moved up, 1 graduated, 1 left the school. 7 notices sent.");
+    expect(describePromotionDone({ ...base, notices: { sent: 1 } })).toBe("2 moved up, 1 graduated, 1 left the school. 1 notice sent.");
+    expect(describePromotionDone({ moved: 2, left: 1, departures: { graduated: 0, left: 1 }, notices: { sent: 4 } })).toBe("2 moved up, 1 taken off the roll. 4 notices sent.");
+  });
+
+  it("says 'No one could be reached' for 0 notices, in plain words, and never 'No notices sent' or an error", () => {
+    const out = describePromotionDone({ moved: 3, left: 0, departures: { graduated: 0, left: 0 }, notices: { sent: 0 } });
+    expect(out).toBe("3 moved up, 0 taken off the roll. No one could be reached with a notice (no guardian or learner login linked).");
+    expect(PROMOTION_NOBODY_REACHED).toBe("No one could be reached with a notice (no guardian or learner login linked).");
+    expect(out).not.toMatch(/No notices sent/i);
+  });
+
+  it("is the sentence it was, unchanged, when the answer has no `notices` (an API from before the notices)", () => {
+    expect(describePromotionDone({ moved: 2, left: 2, departures: { graduated: 1, left: 1 } })).toBe("2 moved up, 1 graduated, 1 left the school.");
+    expect(describePromotionDone({ moved: 2, left: 1, departures: { graduated: 0, left: 1 } })).toBe("2 moved up, 1 taken off the roll.");
+    expect(describePromotionDone({ moved: 2, left: 1 })).toBe("2 moved up, 1 taken off the roll.");
+  });
 });
 
 describe("what the window says about graduating and leaving", () => {
@@ -250,6 +323,16 @@ describe("describePromotionError", () => {
     expect(describePromotionError(forbidden, graduatesOnly.offRoll > 0)).toBe(sentence);
     expect(describePromotionError(forbidden, leaversOnly.offRoll > 0)).toBe(sentence);
     expect(describePromotionError(forbidden, movesOnly.offRoll > 0)).toBe("Missing permission: resource.learner.write");
+  });
+
+  it("on a 500 (the families could not be told, so the API rolled the whole promotion back) or no answer at all: keeps the key, and says 'Press Apply again', never 'Nothing was changed' (a 5xx or a dropped answer is not proof either way)", () => {
+    for (const status of [0, 500, 502, 503]) {
+      const e = new ApiError({ status, code: status === 0 ? "network_error" : "internal_error", message: "Something went wrong" });
+      expect(promotionOutcomeUnknown(e), String(status)).toBe(true);
+      const words = describePromotionError(e, false);
+      expect(words, String(status)).toContain("Press Apply again to try once more. Nothing is applied twice.");
+      expect(words, String(status)).not.toMatch(/nothing was changed/i);
+    }
   });
 
   it("keeps the API's words for 400, 409 and 422 whatever was sent", () => {

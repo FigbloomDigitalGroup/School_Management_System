@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
 import { isNotOnApiError, setupCapabilities } from "../capabilities";
-import { describePromotionError } from "../promotion";
+import { PROMOTION_GRADUATE, PROMOTION_WITHDRAWN, describePromotionError, planPromotion, promotionCallInput } from "../promotion";
 import {
   createClass, createClasses, createSubject, createSubjects, deleteClass, fetchClassSubjects, fetchClassesOverview, fetchLatestExamMeans, fetchSubjects, fetchTermSetup,
   fetchGuardianProfileIds, sendInAppNotices, markLearnersLeft, moveLearnersToClass, fetchPromotionRoster, saveSchoolAccent, saveSchoolDetails, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
@@ -674,6 +674,39 @@ describe("promoting a class (W2.15)", () => {
       expect(first).not.toHaveProperty("graduates");
       expect(second).toEqual({ graduates: [L(4)] });
       expect(second).not.toHaveProperty("leavers");
+    });
+
+    it("sends `notify_families: true` only when asked, and a call without it is exactly the call it was (an API from before migration 149 accepts it)", async () => {
+      boot({ [PROMOTION]: { body: done } });
+      await apiPromoteClass(T, C1, body, KEY);
+      await apiPromoteClass(T, C1, { ...body, notifyFamilies: false }, KEY);
+      await apiPromoteClass(T, C1, { ...body, notifyFamilies: true }, KEY);
+      const [plain, off, on] = api.callsTo(PROMOTION).map((c) => c.body as Record<string, unknown>);
+      expect(plain).toEqual(body);
+      expect(plain).not.toHaveProperty("notify_families");
+      expect(off).toEqual(body);
+      expect(off).not.toHaveProperty("notify_families");
+      expect(on).toEqual({ ...body, notify_families: true });
+      expect(on).not.toHaveProperty("notifyFamilies");
+    });
+
+    it("gives back `notices.sent` when the API answers it, and nothing when it does not (an API from before the notices)", async () => {
+      boot({ [PROMOTION]: (call) => ({ body: { promotion: { ...done.promotion, ...((call.body as { notify_families?: boolean }).notify_families ? { notices: { sent: 7 } } : {}) } } }) });
+      const told = await apiPromoteClass(T, C1, { ...body, notifyFamilies: true }, KEY);
+      const plain = await apiPromoteClass(T, C1, body, KEY);
+      expect(told.notices).toEqual({ sent: 7 });
+      expect(plain.notices).toBeUndefined();
+      expect(plain).toEqual(done.promotion);
+    });
+
+    it("sends what a Promote window call is made of: lists and `notify_families: true`, and a class teacher's window only moves plus the notices", async () => {
+      boot({ [PROMOTION]: { body: done } });
+      const rows = [{ id: L(1), target: C2 }, { id: L(2), target: PROMOTION_GRADUATE }, { id: L(3), target: PROMOTION_WITHDRAWN }];
+      await apiPromoteClass(T, C1, promotionCallInput(planPromotion(C1, rows)), KEY);
+      await apiPromoteClass(T, C1, promotionCallInput(planPromotion(C1, rows, { mayTakeOffRoll: false })), KEY);
+      const [office, teacher] = api.callsTo(PROMOTION).map((c) => c.body);
+      expect(office).toEqual({ moves: [{ to_class_id: C2, learner_ids: [L(1)] }], leavers: [L(3)], graduates: [L(2)], notify_families: true });
+      expect(teacher).toEqual({ moves: [{ to_class_id: C2, learner_ids: [L(1)] }], notify_families: true });
     });
 
     it("sends the same key and the same body again on a retry, and the API answers the first result", async () => {

@@ -131,35 +131,74 @@ export function planPromotion(sourceId: string, rows: PromotionChoice[], options
 }
 
 /**
- * What identifies one Apply: the exact lists the call would send. A retry with the same lists reuses the Idempotency-Key; changing any
- * learner's choice (a learner moved from Leaving to Graduating included, which the API reads as a different request) starts a new one.
+ * What one call of the Promote window on the API build sends: the plan's lists and the family notices. The window ALWAYS asks for the notices
+ * (`notifyFamilies: true`): the owner chose "the same notices as Supabase" (apps/api/docs/CLASS-PROMOTION.md, "Family notices") and Supabase's
+ * window always told the families, so there is no opt-out. It is a function, not a literal in the screen, so a test can prove what a window call carries.
  */
-export function promotionSignature(plan: Pick<PromotionPlan, "moves" | "leavers" | "graduates">): string {
-  return JSON.stringify({ moves: plan.moves, leavers: plan.leavers, graduates: plan.graduates });
+export function promotionCallInput(plan: Pick<PromotionPlan, "moves" | "leavers" | "graduates">): {
+  moves: PromotionPlan["moves"]; leavers: string[]; graduates: string[]; notifyFamilies: true;
+} {
+  return { moves: plan.moves, leavers: plan.leavers, graduates: plan.graduates, notifyFamilies: true };
 }
+
+/**
+ * What identifies one Apply: the exact lists the call would send, and whether it asks for the family notices. A retry with the same choices
+ * reuses the Idempotency-Key; changing any learner's choice (a learner moved from Leaving to Graduating included, which the API reads as a
+ * different request) starts a new one. The API fingerprints `notify_families` only when it is true (same key, same body but for the notices
+ * is a 422), so it is in the signature only when true: a plan alone has the signature it always had, a window call (`promotionCallInput`) another.
+ */
+export function promotionSignature(plan: Pick<PromotionPlan, "moves" | "leavers" | "graduates"> & { notifyFamilies?: boolean }): string {
+  return JSON.stringify({ moves: plan.moves, leavers: plan.leavers, graduates: plan.graduates, ...(plan.notifyFamilies === true ? { notifyFamilies: true } : {}) });
+}
+
+/** The two lines under the title, before Apply: who is told and who is not (the words of apps/api/docs/CLASS-PROMOTION.md, "Family notices"). */
+export const PROMOTION_NOTICES_TOLD =
+  "Families are told in the app: each guardian and the learner's own login gets a notice. A learner moved into a class of the same year-group (a repeat) is announced as repeating.";
+export const PROMOTION_NOTICES_NOT_TOLD = "A learner left at Stay is not named, and is not told anything.";
+
+/** What the toast says when the call told the families but nobody could be reached (no guardian or learner login linked, or none that can sign in). */
+export const PROMOTION_NOBODY_REACHED = "No one could be reached with a notice (no guardian or learner login linked).";
 
 /**
  * The sentence in the confirm window. With nobody graduating it is the sentence it always was ("Move 2 up, take 1 off the roll. 3 stay.");
  * with graduates it says graduating and leaving apart ("Move 2 up, graduate 1, take 1 off the roll as leaving the school. 3 stay.").
  */
-export function describePromotionConfirm(plan: Pick<PromotionPlan, "moved" | "leavers" | "graduates" | "staying">): string {
-  if (plan.graduates.length === 0) return `Move ${plan.moved} up, take ${plan.leavers.length} off the roll. ${plan.staying} stay.`;
+export function describePromotionConfirm(
+  plan: Pick<PromotionPlan, "moved" | "leavers" | "graduates" | "staying">,
+  /** With `notifyFamilies` (the API window, which always asks for them) the sentence ends by saying that the families are told. */
+  options: { notifyFamilies?: boolean } = {},
+): string {
+  const told = options.notifyFamilies ? " Each guardian and each learner's own login will get a notice in the app." : "";
+  if (plan.graduates.length === 0) return `Move ${plan.moved} up, take ${plan.leavers.length} off the roll. ${plan.staying} stay.${told}`;
   const parts = [`Move ${plan.moved} up`, `graduate ${plan.graduates.length}`];
   if (plan.leavers.length > 0) parts.push(`take ${plan.leavers.length} off the roll as leaving the school`);
-  return `${parts.join(", ")}. ${plan.staying} stay.`;
+  return `${parts.join(", ")}. ${plan.staying} stay.${told}`;
 }
 
 /**
  * The toast after a successful call, from what the API answered. `departures` is what the API says about the reasons (an older API leaves it
  * out): with graduates it is "2 moved up, 1 graduated, 1 left the school."; otherwise the sentence it always was ("2 moved up, 1 taken off the roll.").
+ * `notices` is what the API says about the family notices (only when the call asked for them; an API from before they existed leaves it out and
+ * the sentence is exactly the one above): "... 7 notices sent." / "... 1 notice sent." and, for 0, the plain "No one could be reached..." line, which is
+ * not an error (the promotion happened; nobody had a linked login to tell).
  */
-export function describePromotionDone(done: { moved: number; left: number; departures?: { graduated: number; left: number } }): string {
+export function describePromotionDone(done: { moved: number; left: number; departures?: { graduated: number; left: number }; notices?: { sent: number } }): string {
+  return `${describePromotionCounts(done)}${describePromotionNotices(done.notices)}`;
+}
+
+function describePromotionCounts(done: { moved: number; left: number; departures?: { graduated: number; left: number } }): string {
   const graduated = done.departures?.graduated ?? 0;
   if (graduated === 0) return `${done.moved} moved up, ${done.left} taken off the roll.`;
   const left = done.departures?.left ?? 0;
   const parts = [`${done.moved} moved up`, `${graduated} graduated`];
   if (left > 0) parts.push(`${left} left the school`);
   return `${parts.join(", ")}.`;
+}
+
+function describePromotionNotices(notices: { sent: number } | undefined): string {
+  if (!notices) return "";
+  if (notices.sent <= 0) return ` ${PROMOTION_NOBODY_REACHED}`;
+  return notices.sent === 1 ? " 1 notice sent." : ` ${notices.sent} notices sent.`;
 }
 
 /** The counts above the list: "2 moving up", "1 staying", and the roll either as one count ("1 leaving the roll") or, once someone graduates, as "graduating" and "leaving the school". */
