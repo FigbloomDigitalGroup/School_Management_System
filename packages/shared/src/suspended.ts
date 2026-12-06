@@ -1,3 +1,5 @@
+import { apiMySchoolSuspended } from "./api/phoneOpenApi";
+import { onApi } from "./backend";
 import { EdgeError } from "./edge";
 import { FIGBLOOM_SUPPORT_EMAIL } from "./legalLinks";
 import { supabase } from "./supabase";
@@ -46,6 +48,8 @@ export function isSuspendedSignInError(err: unknown): boolean {
  * it would have; it never invents a suspension.
  */
 export async function mySchoolSuspended(): Promise<boolean> {
+  // On the API the membership in `GET /v1/auth/me` says so (FIG-1907).
+  if (onApi()) return apiMySchoolSuspended();
   try {
     const { data, error } = await supabase().rpc("my_school_suspended");
     if (error) return isBannedAuthError(error);

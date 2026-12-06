@@ -12,6 +12,7 @@ export { apiLoadSchoolSession, adminAreasFromPermissions, accentFromApi, tenantF
 export * from "./sessionEvents";
 export * from "./signInFlow";
 export { apiLookupSchool, apiLoginWithSchool, schoolFromInput, parseSchoolLookup, SchoolNotFoundError, type SchoolLookup } from "./schoolLookupApi";
+export { apiPhoneProfile, apiPhoneSchool, apiMyAdminAreas, apiMySchoolSuspended, apiSetActiveSchool } from "./phoneOpenApi";
 export { apiActiveRole, apiFetchOwnLearner, isNoLearnerError, type OwnLearner } from "./ownLearner";
 export { weekFromFamilyTimetable, workItemFromFamily } from "./studentApi";
 export { apiFetchChildTimetable, type ChildTimetableView } from "./familyTimetableApi";
