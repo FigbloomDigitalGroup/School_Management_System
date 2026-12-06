@@ -295,4 +295,163 @@ export async function registerFamilyRoutes(app: FastifyInstance, pool: AppPool):
       return { contacts: reader === "student" ? await studentChatContacts(tx, params.tenantId) : await myChatContacts(tx, params.tenantId) };
     });
   });
+
+  // W2.7c / W2.7d: Guardian child bio data & home address updates
+  const ChildBioBody = z.strictObject({
+    full_name: z.string().trim().min(1).max(120).optional(),
+    date_of_birth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    gender: z.enum(["male", "female"]).nullable().optional(),
+    birth_cert_no: z.string().max(30).nullable().optional(),
+    upi_no: z.string().max(20).nullable().optional(),
+    nationality: z.string().max(80).nullable().optional(),
+    religion: z.string().max(80).nullable().optional(),
+    previous_school: z.string().max(160).nullable().optional(),
+  });
+
+  app.put(`${C}/bio`, async (request) => {
+    const body = parseOrThrow(ChildBioBody, request.body, "Invalid bio payload");
+    return inChild(
+      app,
+      pool,
+      request,
+      async ({ tx, auth, tenantId, learnerId }) => {
+        const curRes = await tx.query<{
+          full_name: string; date_of_birth: string | null; gender: string | null;
+          birth_cert_no: string | null; upi_no: string | null;
+          nationality: string | null; religion: string | null; previous_school: string | null;
+        }>(
+          `SELECT full_name, date_of_birth::text AS date_of_birth, gender, birth_cert_no, upi_no,
+                  nationality, religion, previous_school
+             FROM learners WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+          [tenantId, learnerId],
+        );
+        const cur = curRes.rows[0];
+        if (!cur) throw validationError("Learner not found");
+
+        const saved: string[] = [];
+        const pending: string[] = [];
+        const everydaySets: string[] = [];
+        const everydayParams: unknown[] = [learnerId, tenantId];
+
+        for (const f of ["nationality", "religion", "previous_school"] as const) {
+          if (body[f] !== undefined) {
+            const val = body[f]?.trim() || null;
+            if (val !== cur[f]) {
+              everydayParams.push(val);
+              everydaySets.push(`${f} = $${everydayParams.length}`);
+              saved.push(f);
+            }
+          }
+        }
+        if (everydaySets.length > 0) {
+          everydayParams.push(auth.user.id);
+          everydaySets.push(`bio_updated_at = now()`, `bio_updated_by = $${everydayParams.length}`, `updated_at = now()`);
+          await tx.query(
+            `UPDATE learners SET ${everydaySets.join(", ")} WHERE id = $1 AND tenant_id = $2`,
+            everydayParams,
+          );
+        }
+
+        const idChanges: Record<string, string | null> = {};
+        const idPrev: Record<string, string | null> = {};
+        for (const f of ["full_name", "date_of_birth", "gender", "birth_cert_no", "upi_no"] as const) {
+          if (body[f] !== undefined) {
+            let val = body[f] == null ? null : String(body[f]).trim() || null;
+            if (val && (f === "birth_cert_no" || f === "upi_no")) val = val.replace(/\s/g, "").toUpperCase();
+            if (val !== cur[f]) {
+              idChanges[f] = val;
+              idPrev[f] = cur[f];
+              pending.push(f);
+            }
+          }
+        }
+        if (pending.length > 0) {
+          await tx.query(
+            `UPDATE learner_bio_requests SET status = 'withdrawn', decided_at = now()
+              WHERE tenant_id = $1 AND learner_id = $2 AND status = 'pending'`,
+            [tenantId, learnerId],
+          );
+          await tx.query(
+            `INSERT INTO learner_bio_requests (tenant_id, learner_id, requested_by, changes, previous, status)
+             VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, 'pending')`,
+            [tenantId, learnerId, auth.user.id, JSON.stringify(idChanges), JSON.stringify(idPrev)],
+          );
+        }
+        return { saved, pending };
+      },
+      { studentAllowed: false },
+    );
+  });
+
+  app.get(`${C}/bio-request`, async (request) =>
+    inChild(
+      app,
+      pool,
+      request,
+      async ({ tx, tenantId, learnerId }) => {
+        const r = await tx.query(
+          `SELECT id, tenant_id, learner_id, requested_by, changes, previous, status, decided_by, decided_at, note, created_at
+             FROM learner_bio_requests
+            WHERE tenant_id = $1 AND learner_id = $2 AND status = 'pending'
+            ORDER BY created_at DESC LIMIT 1`,
+          [tenantId, learnerId],
+        );
+        return { request: r.rows[0] ?? null };
+      },
+      { studentAllowed: false },
+    ),
+  );
+
+  app.post(`${C}/bio-request/:requestId/withdraw`, async (request) => {
+    const { requestId } = request.params as { requestId: string };
+    assertUuid(requestId, "requestId");
+    return inChild(
+      app,
+      pool,
+      request,
+      async ({ tx, auth, tenantId, learnerId }) => {
+        await tx.query(
+          `UPDATE learner_bio_requests
+              SET status = 'withdrawn', decided_by = $4, decided_at = now()
+            WHERE tenant_id = $1 AND learner_id = $2 AND id = $3 AND status = 'pending'`,
+          [tenantId, learnerId, requestId, auth.user.id],
+        );
+        return { ok: true };
+      },
+      { studentAllowed: false },
+    );
+  });
+
+  const ChildHomeBody = z.strictObject({
+    home_address: z.string().max(300).nullable().optional(),
+    home_landmark: z.string().max(200).nullable().optional(),
+    home_lat: z.number().min(-90).max(90).nullable().optional(),
+    home_lng: z.number().min(-180).max(180).nullable().optional(),
+  });
+
+  app.put(`${C}/home`, async (request) => {
+    const body = parseOrThrow(ChildHomeBody, request.body, "Invalid home payload");
+    return inChild(
+      app,
+      pool,
+      request,
+      async ({ tx, tenantId, learnerId }) => {
+        await tx.query(
+          `UPDATE learners
+              SET home_address = $3, home_landmark = $4, home_lat = $5, home_lng = $6, updated_at = now()
+            WHERE tenant_id = $1 AND id = $2`,
+          [
+            tenantId,
+            learnerId,
+            body.home_address?.trim() || null,
+            body.home_landmark?.trim() || null,
+            body.home_lat ?? null,
+            body.home_lng ?? null,
+          ],
+        );
+        return { ok: true };
+      },
+      { studentAllowed: false },
+    );
+  });
 }

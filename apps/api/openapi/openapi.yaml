@@ -20710,6 +20710,41 @@ paths:
                     - type: string
                       maxLength: 1000
                     - type: "null"
+                medications:
+                  anyOf:
+                    - type: string
+                      maxLength: 1000
+                    - type: "null"
+                special_needs:
+                  anyOf:
+                    - type: string
+                      maxLength: 1000
+                    - type: "null"
+                doctor_name:
+                  anyOf:
+                    - type: string
+                      maxLength: 160
+                    - type: "null"
+                doctor_phone:
+                  anyOf:
+                    - type: string
+                      maxLength: 40
+                    - type: "null"
+                emergency_name:
+                  anyOf:
+                    - type: string
+                      maxLength: 160
+                    - type: "null"
+                emergency_relationship:
+                  anyOf:
+                    - type: string
+                      maxLength: 80
+                    - type: "null"
+                emergency_phone:
+                  anyOf:
+                    - type: string
+                      maxLength: 40
+                    - type: "null"
               additionalProperties: false
       responses:
         "200":
@@ -26061,6 +26096,377 @@ paths:
           $ref: "#/components/responses/MyHrBadGateway"
         "503":
           $ref: "#/components/responses/MyHrUnavailable"
+  /v1/tenants/{tenantId}/staff-subjects:
+    get:
+      tags: [directory]
+      summary: List all staff-subject links for the school (W2.8)
+      operationId: listStaffSubjects
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.staff.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Staff subject links
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [staff_id, subject_id]
+                      properties:
+                        staff_id: { type: string, format: uuid }
+                        subject_id: { type: string, format: uuid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/staff/{staffId}/subjects:
+    get:
+      tags: [directory]
+      summary: List subjects assigned to a staff member (W2.8)
+      operationId: getStaffSubjects
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.staff.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: staffId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Staff subject ids
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject_ids]
+                properties:
+                  subject_ids: { type: array, items: { type: string, format: uuid } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [directory]
+      summary: Replace subjects a staff member can teach (W2.8)
+      operationId: setStaffSubjects
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.staff.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: staffId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject_ids]
+              additionalProperties: false
+              properties:
+                subject_ids: { type: array, items: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Updated staff subject ids
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject_ids]
+                properties:
+                  subject_ids: { type: array, items: { type: string, format: uuid } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/bio-requests:
+    get:
+      tags: [directory]
+      summary: List pending learner bio-data change requests (W2.7c)
+      operationId: listBioRequests
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.learner.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Pending bio requests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requests]
+                properties:
+                  requests: { type: array, items: { type: object, additionalProperties: true } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/learners/{learnerId}/bio-requests:
+    get:
+      tags: [directory]
+      summary: List bio-data change requests for one learner (W2.7c)
+      operationId: listLearnerBioRequests
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.learner.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: learnerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Bio requests for learner
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requests]
+                properties:
+                  requests: { type: array, items: { type: object, additionalProperties: true } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/bio-requests/{requestId}/decide:
+    post:
+      tags: [directory]
+      summary: Approve or reject a learner bio-data change request (W2.7c)
+      operationId: decideBioRequest
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.learner.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approve]
+              additionalProperties: false
+              properties:
+                approve: { type: boolean }
+                note: { type: [string, "null"], maxLength: 500 }
+      responses:
+        "200":
+          description: Decision recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, status]
+                properties:
+                  ok: { type: boolean }
+                  status: { type: string }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenants/{tenantId}/me/children/{learnerId}/bio:
+    put:
+      tags: [family]
+      summary: Update a child's bio data (everyday fields immediate, identity fields queued for approval)
+      operationId: updateChildBio
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.family.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: learnerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                full_name: { type: string, minLength: 1, maxLength: 120 }
+                date_of_birth: { type: [string, "null"] }
+                gender: { type: [string, "null"], enum: [male, female, null] }
+                birth_cert_no: { type: [string, "null"], maxLength: 30 }
+                upi_no: { type: [string, "null"], maxLength: 20 }
+                nationality: { type: [string, "null"], maxLength: 80 }
+                religion: { type: [string, "null"], maxLength: 80 }
+                previous_school: { type: [string, "null"], maxLength: 160 }
+      responses:
+        "200":
+          description: Applied and pending fields
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved, pending]
+                properties:
+                  saved: { type: array, items: { type: string } }
+                  pending: { type: array, items: { type: string } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/me/children/{learnerId}/bio-request:
+    get:
+      tags: [family]
+      summary: Read pending bio-data change request for a child
+      operationId: getChildBioRequest
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.family.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: learnerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Pending bio request or null
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request]
+                properties:
+                  request: { anyOf: [{ type: object, additionalProperties: true }, { type: "null" }] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/me/children/{learnerId}/bio-request/{requestId}/withdraw:
+    post:
+      tags: [family]
+      summary: Withdraw a pending bio-data change request
+      operationId: withdrawChildBioRequest
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.family.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: learnerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Withdrawn
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/me/children/{learnerId}/home:
+    put:
+      tags: [family]
+      summary: Update a child's home address and coordinates
+      operationId: updateChildHome
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.family.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: learnerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                home_address: { type: [string, "null"], maxLength: 300 }
+                home_landmark: { type: [string, "null"], maxLength: 200 }
+                home_lat: { type: [number, "null"] }
+                home_lng: { type: [number, "null"] }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/tenants/{tenantId}/me/chat-contacts:
     get:
       tags:
@@ -27729,6 +28135,33 @@ components:
             - string
             - "null"
           format: date
+        home_address:
+          type: [string, "null"]
+        home_landmark:
+          type: [string, "null"]
+        home_lat:
+          type: [number, "null"]
+        home_lng:
+          type: [number, "null"]
+        birth_cert_no:
+          type: [string, "null"]
+        upi_no:
+          type: [string, "null"]
+        nationality:
+          type: [string, "null"]
+        religion:
+          type: [string, "null"]
+        previous_school:
+          type: [string, "null"]
+        bio_updated_at:
+          type: [string, "null"]
+          format: date-time
+        bio_updated_by:
+          type: [string, "null"]
+          format: uuid
+        avatar_object_id:
+          type: [string, "null"]
+          format: uuid
         active:
           type: boolean
         archived_at:
@@ -28073,6 +28506,34 @@ components:
             - "null"
           format: date
           pattern: ^\d{4}-\d{2}-\d{2}$
+        home_address:
+          type: [string, "null"]
+          maxLength: 300
+        home_landmark:
+          type: [string, "null"]
+          maxLength: 200
+        home_lat:
+          type: [number, "null"]
+        home_lng:
+          type: [number, "null"]
+        birth_cert_no:
+          type: [string, "null"]
+          maxLength: 30
+        upi_no:
+          type: [string, "null"]
+          maxLength: 20
+        nationality:
+          type: [string, "null"]
+          maxLength: 80
+        religion:
+          type: [string, "null"]
+          maxLength: 80
+        previous_school:
+          type: [string, "null"]
+          maxLength: 160
+        avatar_object_id:
+          type: [string, "null"]
+          format: uuid
     StaffMember:
       description: >
         A staff directory record. Directory identity only: it grants no RBAC power and carries no credentials. `userId`
@@ -38721,6 +39182,32 @@ components:
           type: string
         boarding:
           type: boolean
+        gender:
+          type: [string, "null"]
+        date_of_birth:
+          type: [string, "null"]
+          format: date
+        home_address:
+          type: [string, "null"]
+        home_landmark:
+          type: [string, "null"]
+        home_lat:
+          type: [number, "null"]
+        home_lng:
+          type: [number, "null"]
+        birth_cert_no:
+          type: [string, "null"]
+        upi_no:
+          type: [string, "null"]
+        nationality:
+          type: [string, "null"]
+        religion:
+          type: [string, "null"]
+        previous_school:
+          type: [string, "null"]
+        avatar_object_id:
+          type: [string, "null"]
+          format: uuid
         relationship:
           type: string
           enum: [mother, father, guardian]

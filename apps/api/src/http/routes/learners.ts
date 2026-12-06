@@ -35,6 +35,16 @@ const PatchLearnerSchema = z
     gender: z.enum(["male", "female"]).optional(),
     boarding: z.boolean().optional(),
     date_of_birth: calendarDateString.nullable().optional(),
+    home_address: z.string().max(300).nullable().optional(),
+    home_landmark: z.string().max(200).nullable().optional(),
+    home_lat: z.number().min(-90).max(90).nullable().optional(),
+    home_lng: z.number().min(-180).max(180).nullable().optional(),
+    birth_cert_no: z.string().max(30).nullable().optional(),
+    upi_no: z.string().max(20).nullable().optional(),
+    nationality: z.string().max(80).nullable().optional(),
+    religion: z.string().max(80).nullable().optional(),
+    previous_school: z.string().max(160).nullable().optional(),
+    avatar_object_id: uuidString.nullable().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "At least one field is required" });
 
@@ -251,6 +261,97 @@ export async function registerLearnerRoutes(app: FastifyInstance, pool: AppPool)
         ip: clientIp(request),
       });
       return { learner };
+    });
+  });
+
+  // W2.7c: Learner bio-data approval requests (office read & decide)
+  app.get("/v1/tenants/:tenantId/bio-requests", async (request) => {
+    const params = request.params as { tenantId: string };
+    if (!UuidParam.safeParse(params.tenantId).success) throw validationError("tenantId must be a UUID");
+    return withTenantRequest(pool, app.appConfig, request, async ({ tx, auth }) => {
+      assertSameTenant(auth.authz.tenantId, params.tenantId);
+      await requirePermission(tx, auth.authz, "resource.learner.read", { ip: clientIp(request), deferAudit: true });
+      const res = await tx.query<{
+        id: string; tenant_id: string; learner_id: string; requested_by: string | null;
+        changes: Record<string, string | null>; previous: Record<string, string | null>;
+        status: string; decided_by: string | null; decided_at: string | null; note: string | null;
+        created_at: string; learner_name: string; requester_name: string | null;
+      }>(
+        `SELECT r.id, r.tenant_id, r.learner_id, r.requested_by, r.changes, r.previous,
+                r.status, r.decided_by, r.decided_at, r.note, r.created_at,
+                l.full_name AS learner_name, u.full_name AS requester_name
+           FROM learner_bio_requests r
+           JOIN learners l ON l.id = r.learner_id AND l.tenant_id = r.tenant_id
+           LEFT JOIN users u ON u.id = r.requested_by
+          WHERE r.tenant_id = $1 AND r.status = 'pending'
+          ORDER BY r.created_at ASC`,
+        [params.tenantId],
+      );
+      return { requests: res.rows };
+    });
+  });
+
+  app.get("/v1/tenants/:tenantId/learners/:learnerId/bio-requests", async (request) => {
+    const params = request.params as { tenantId: string; learnerId: string };
+    if (!UuidParam.safeParse(params.tenantId).success) throw validationError("tenantId must be a UUID");
+    if (!UuidParam.safeParse(params.learnerId).success) throw validationError("learnerId must be a UUID");
+    return withTenantRequest(pool, app.appConfig, request, async ({ tx, auth }) => {
+      assertSameTenant(auth.authz.tenantId, params.tenantId);
+      await requirePermission(tx, auth.authz, "resource.learner.read", { ip: clientIp(request), deferAudit: true });
+      const res = await tx.query(
+        `SELECT id, tenant_id, learner_id, requested_by, changes, previous, status, decided_by, decided_at, note, created_at
+           FROM learner_bio_requests
+          WHERE tenant_id = $1 AND learner_id = $2
+          ORDER BY created_at DESC`,
+        [params.tenantId, params.learnerId],
+      );
+      return { requests: res.rows };
+    });
+  });
+
+  const DecideBioSchema = z.strictObject({
+    approve: z.boolean(),
+    note: z.string().max(500).nullable().optional(),
+  });
+
+  app.post("/v1/tenants/:tenantId/bio-requests/:requestId/decide", async (request) => {
+    const params = request.params as { tenantId: string; requestId: string };
+    if (!UuidParam.safeParse(params.tenantId).success) throw validationError("tenantId must be a UUID");
+    if (!UuidParam.safeParse(params.requestId).success) throw validationError("requestId must be a UUID");
+    const parsed = parseOrThrow(DecideBioSchema, request.body, "approve boolean is required");
+    return withTenantRequest(pool, app.appConfig, request, async ({ tx, auth }) => {
+      assertSameTenant(auth.authz.tenantId, params.tenantId);
+      await requirePermission(tx, auth.authz, "resource.learner.write", { ip: clientIp(request), deferAudit: true });
+      const rowRes = await tx.query<{
+        id: string; learner_id: string; changes: Record<string, string | null>; status: string;
+      }>(
+        `SELECT id, learner_id, changes, status FROM learner_bio_requests WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+        [params.tenantId, params.requestId],
+      );
+      const reqRow = rowRes.rows[0];
+      if (!reqRow) throw validationError("Bio request not found");
+      if (reqRow.status !== "pending") throw validationError("Bio request has already been decided");
+      if (parsed.approve) {
+        const ch = reqRow.changes ?? {};
+        await updateLearner(tx, {
+          tenantId: params.tenantId,
+          learnerId: reqRow.learner_id,
+          actorUserId: auth.user.id,
+          ...(ch.full_name ? { full_name: ch.full_name } : {}),
+          ...(ch.date_of_birth !== undefined ? { date_of_birth: ch.date_of_birth } : {}),
+          ...(ch.gender === "male" || ch.gender === "female" ? { gender: ch.gender } : {}),
+          ...(ch.birth_cert_no !== undefined ? { birth_cert_no: ch.birth_cert_no } : {}),
+          ...(ch.upi_no !== undefined ? { upi_no: ch.upi_no } : {}),
+          ip: clientIp(request),
+        });
+      }
+      await tx.query(
+        `UPDATE learner_bio_requests
+            SET status = $3, decided_by = $4, decided_at = now(), note = $5
+          WHERE tenant_id = $1 AND id = $2`,
+        [params.tenantId, params.requestId, parsed.approve ? "approved" : "rejected", auth.user.id, parsed.note?.trim() || null],
+      );
+      return { ok: true, status: parsed.approve ? "approved" : "rejected" };
     });
   });
 }

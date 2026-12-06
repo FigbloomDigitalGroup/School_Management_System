@@ -35,6 +35,13 @@ const ProfileBody = z.strictObject({
   chronic_conditions: z.array(z.string().min(1).max(120)).max(50).optional(),
   dietary_notes: z.string().max(1000).nullable().optional(),
   emergency_notes: z.string().max(1000).nullable().optional(),
+  medications: z.string().max(1000).nullable().optional(),
+  special_needs: z.string().max(1000).nullable().optional(),
+  doctor_name: z.string().max(160).nullable().optional(),
+  doctor_phone: z.string().max(40).nullable().optional(),
+  emergency_name: z.string().max(160).nullable().optional(),
+  emergency_relationship: z.string().max(80).nullable().optional(),
+  emergency_phone: z.string().max(40).nullable().optional(),
 });
 
 const CreateAuthBody = z.strictObject({

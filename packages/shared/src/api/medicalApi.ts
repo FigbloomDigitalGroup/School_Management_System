@@ -62,6 +62,13 @@ interface ApiHealthProfile {
   chronic_conditions: string[];
   dietary_notes: string | null;
   emergency_notes: string | null;
+  medications?: string | null;
+  special_needs?: string | null;
+  doctor_name?: string | null;
+  doctor_phone?: string | null;
+  emergency_name?: string | null;
+  emergency_relationship?: string | null;
+  emergency_phone?: string | null;
   updated_at: string;
 }
 
@@ -134,16 +141,16 @@ export function studentHealthFromApi(p: ApiHealthProfile): StudentHealth {
     tenant_id: p.tenant_id,
     allergies: Array.isArray(p.allergies) ? p.allergies : [],
     medical_conditions: Array.isArray(p.chronic_conditions) ? p.chronic_conditions : [],
-    medications: null,
+    medications: text(p.medications),
     blood_group: blood,
     dietary_needs: text(p.dietary_notes),
-    special_needs: null,
+    special_needs: text(p.special_needs),
     notes: text(p.emergency_notes),
-    doctor_name: null,
-    doctor_phone: null,
-    emergency_name: null,
-    emergency_relationship: null,
-    emergency_phone: null,
+    doctor_name: text(p.doctor_name),
+    doctor_phone: text(p.doctor_phone),
+    emergency_name: text(p.emergency_name),
+    emergency_relationship: text(p.emergency_relationship),
+    emergency_phone: text(p.emergency_phone),
     updated_at: p.updated_at,
     updated_by: null,
   };
@@ -428,21 +435,11 @@ export async function apiFetchStudentHealth(studentId: string): Promise<StudentH
   return profile ? studentHealthFromApi(profile) : null;
 }
 
-/** What the API's health record cannot hold, by field, as the screens call them. */
-const NOT_STORED: ReadonlyArray<readonly [keyof StudentHealthInput, string]> = [
-  ["medications", "medicines taken"], ["special_needs", "support needs"], ["doctor_name", "family doctor"], ["doctor_phone", "family doctor"],
-  ["emergency_name", "emergency contact"], ["emergency_relationship", "emergency contact"], ["emergency_phone", "emergency contact"],
-];
-
 /**
- * Saves a learner's health record. The API keeps a blood group, allergies, conditions, diet notes and emergency notes. A form that
- * fills in anything else is refused whole, so nothing is dropped without a word. The API keeps the old value when a text field or
- * the blood group is sent as null, so a cleared field is sent as "" (and a cleared blood group as "unknown").
+ * Saves a learner's full health record on apps/api (W2.7b).
  */
 export async function apiSaveStudentHealth(tenantId: string, studentId: string, input: StudentHealthInput): Promise<StudentHealth> {
   const cleaned = cleanHealthInput(input);
-  const unsaved = [...new Set(NOT_STORED.filter(([k]) => cleaned[k] != null).map(([, label]) => label))];
-  if (unsaved.length > 0) throw new NotOnApiError(`Saving the learner's ${unsaved.join(", ")}`);
   const res = await apiClient().put("/v1/tenants/{tenantId}/health/learners/{learnerId}/profile", {
     path: { tenantId, learnerId: studentId },
     body: {
@@ -451,6 +448,13 @@ export async function apiSaveStudentHealth(tenantId: string, studentId: string, 
       chronic_conditions: cleaned.medical_conditions,
       dietary_notes: cleaned.dietary_needs ?? "",
       emergency_notes: cleaned.notes ?? "",
+      medications: cleaned.medications ?? "",
+      special_needs: cleaned.special_needs ?? "",
+      doctor_name: cleaned.doctor_name ?? "",
+      doctor_phone: cleaned.doctor_phone ?? "",
+      emergency_name: cleaned.emergency_name ?? "",
+      emergency_relationship: cleaned.emergency_relationship ?? "",
+      emergency_phone: cleaned.emergency_phone ?? "",
     },
     tenantId,
   });
