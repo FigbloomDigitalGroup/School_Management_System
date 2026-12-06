@@ -1616,6 +1616,8 @@ export interface PublicReportCard {
   tenantId: string;
   term_id: string;
   class_id: string;
+  status: "draft" | "published";
+  sent_at: string | null;
   published_at: string;
   published_by: string | null;
   figures: {
@@ -1678,6 +1680,8 @@ export async function publishReportCard(
     assessmentIds?: string[] | null;
     /** W2.9: optional sections; undefined or null = none. */
     options?: ReportCardOptions | null;
+    /** W2.10: true saves a draft hidden from families until sent; false/omitted publishes immediately. */
+    draft?: boolean;
     actorUserId: string;
     ip?: string | null;
   },
@@ -1835,20 +1839,13 @@ export async function publishReportCard(
   const comments = await commentsSection(tx, scope);
   if (comments) figures.comments = comments;
   const usedNewFields = chosen !== null || input.options != null;
-  const res = await tx.query<{
-    id: string;
-    tenant_id: string;
-    term_id: string;
-    class_id: string;
-    published_at: Date | string;
-    published_by: string | null;
-    figures: PublicReportCard["figures"];
-  }>(
+  const isDraft = input.draft === true;
+  const res = await tx.query<ReportCardRow>(
     `INSERT INTO report_card_publications
-       (tenant_id, term_id, class_id, published_by, figures)
-     VALUES ($1, $2, $3, $4, $5::jsonb)
-     RETURNING id, tenant_id, term_id, class_id, published_at, published_by, figures`,
-    [input.tenantId, input.termId, input.classId, input.actorUserId, JSON.stringify(figures)],
+       (tenant_id, term_id, class_id, status, sent_at, published_by, figures)
+     VALUES ($1, $2, $3, $4, CASE WHEN $4 = 'published' THEN now() ELSE NULL END, $5, $6::jsonb)
+     RETURNING id, tenant_id, term_id, class_id, status, sent_at, published_at, published_by, figures`,
+    [input.tenantId, input.termId, input.classId, isDraft ? "draft" : "published", input.actorUserId, JSON.stringify(figures)],
   );
   const row = res.rows[0]!;
   await recordSecurityEvent(tx, {
@@ -1859,6 +1856,7 @@ export async function publishReportCard(
       reportCardId: row.id,
       classId: row.class_id,
       termId: row.term_id,
+      status: row.status,
       assessmentIds: figures.assessment_ids,
       // W2.9: counts and names only, never a comment's words. Absent for a call that uses none of the new fields.
       ...(usedNewFields || comments
@@ -1867,15 +1865,33 @@ export async function publishReportCard(
     },
     ip: input.ip,
   });
-  return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    term_id: row.term_id,
-    class_id: row.class_id,
-    published_at: isoStamp(row.published_at)!,
-    published_by: row.published_by,
-    figures: row.figures,
-  };
+  return mapReportCard(row);
+}
+
+/** W2.10: Send a draft report card to families (transitions draft -> published, idempotent). Withdraw stays out (N11). */
+export async function sendReportCard(
+  tx: Tx,
+  input: { tenantId: string; reportCardId: string; actorUserId: string; ip?: string | null },
+): Promise<PublicReportCard> {
+  const res = await tx.query<ReportCardRow>(
+    `UPDATE report_card_publications
+        SET status = 'published',
+            sent_at = COALESCE(sent_at, now()),
+            published_at = CASE WHEN status = 'draft' THEN now() ELSE published_at END
+      WHERE tenant_id = $1 AND id = $2
+      RETURNING id, tenant_id, term_id, class_id, status, sent_at, published_at, published_by, figures`,
+    [input.tenantId, input.reportCardId],
+  );
+  const row = res.rows[0];
+  if (!row) throw notFound("Report card not found");
+  await recordSecurityEvent(tx, {
+    eventType: "academics.report_card.published",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { reportCardId: row.id, classId: row.class_id, termId: row.term_id, action: "sent" },
+    ip: input.ip,
+  });
+  return mapReportCard(row);
 }
 
 type ReportCardRow = {
@@ -1883,6 +1899,8 @@ type ReportCardRow = {
   tenant_id: string;
   term_id: string;
   class_id: string;
+  status?: string;
+  sent_at?: Date | string | null;
   published_at: Date | string;
   published_by: string | null;
   figures: PublicReportCard["figures"];
@@ -1894,6 +1912,8 @@ function mapReportCard(row: ReportCardRow): PublicReportCard {
     tenantId: row.tenant_id,
     term_id: row.term_id,
     class_id: row.class_id,
+    status: row.status === "draft" ? "draft" : "published",
+    sent_at: row.sent_at ? isoStamp(row.sent_at) : null,
     published_at: isoStamp(row.published_at)!,
     published_by: row.published_by,
     figures: row.figures,
@@ -1905,7 +1925,7 @@ export async function getReportCardById(
   input: { tenantId: string; reportCardId: string },
 ): Promise<PublicReportCard> {
   const res = await tx.query<ReportCardRow>(
-    `SELECT id, tenant_id, term_id, class_id, published_at, published_by, figures
+    `SELECT id, tenant_id, term_id, class_id, status, sent_at, published_at, published_by, figures
        FROM report_card_publications WHERE tenant_id = $1 AND id = $2`,
     [input.tenantId, input.reportCardId],
   );
@@ -1956,7 +1976,7 @@ export async function listReportCards(
   }
   const res = await pageQuery<{ id: string }>(
     tx,
-    `SELECT id, tenant_id, term_id, class_id, published_at, published_by, figures
+    `SELECT id, tenant_id, term_id, class_id, status, sent_at, published_at, published_by, figures
        FROM report_card_publications WHERE ${filters.join(" AND ")}`,
     params,
     { name: "report_card_publications", expr: "q.published_at", type: "timestamptz", dir: "desc" },

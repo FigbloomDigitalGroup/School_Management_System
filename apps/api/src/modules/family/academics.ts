@@ -260,6 +260,19 @@ export interface ChildReportCard {
     teacher_feedback: string | null;
   }>;
   competencies: Array<{ kind: string; item: string; level_code: string }>;
+  subject_rows: Array<{
+    subject_id: string;
+    subject_name: string;
+    score: number;
+    max_score: number;
+    percent: number;
+  }>;
+  position: { rank: number; out_of: number; mean_percent: number } | null;
+  attendance: { present: number; absent: number; late: number; excused: number } | null;
+  fees: { billed_minor: number; paid_minor: number; balance_minor: number } | null;
+  next_term_begins: string | null;
+  teacher_comment: string | null;
+  principal_comment: string | null;
 }
 
 /**
@@ -270,7 +283,7 @@ export async function childReportCards(tx: Tx, input: { tenantId: string; learne
   const res = await tx.query<{
     id: string;
     published_at: Date;
-    figures: Figures;
+    figures: Figures & Record<string, unknown>;
     term_id: string;
     term_label: string;
     class_id: string;
@@ -282,18 +295,57 @@ export async function childReportCards(tx: Tx, input: { tenantId: string; learne
        JOIN academic_terms t ON t.tenant_id = r.tenant_id AND t.id = r.term_id
        JOIN classes c ON c.tenant_id = r.tenant_id AND c.id = r.class_id
       WHERE r.tenant_id = $1
+        AND r.status = 'published'
         AND (EXISTS (SELECT 1 FROM class_memberships cm
                       WHERE cm.tenant_id = r.tenant_id AND cm.class_id = r.class_id AND cm.learner_id = $2)
              OR r.figures->'learners' @> jsonb_build_array(jsonb_build_object('learner_id', $2::text)))
       ORDER BY r.term_id, r.class_id, r.published_at DESC, r.id DESC`,
     [input.tenantId, input.learnerId],
   );
-  const out = res.rows.map((row): ChildReportCard => {
+  const out: ChildReportCard[] = [];
+  for (const row of res.rows) {
     const f = row.figures ?? {};
     const mine = (f.learners ?? []).find((l) => l.learner_id === input.learnerId);
     const cbe = (f.cbe?.learners ?? []).find((l) => l.learner_id === input.learnerId);
     const comp = (f.competencies?.learners ?? []).find((l) => l.learner_id === input.learnerId);
-    return {
+
+    // W2.11: subject rows for this learner's card (from published marks of the card's assessments)
+    const assessmentIds = Array.isArray((f as { assessment_ids?: string[] }).assessment_ids)
+      ? ((f as { assessment_ids: string[] }).assessment_ids)
+      : null;
+    const marksRes = await tx.query<{ subject_id: string; subject_name: string; score: string; max_score: string }>(
+      `SELECT a.subject_id, s.name AS subject_name, m.score::text AS score, a.max_score::text AS max_score
+         FROM marks m
+         JOIN assessments a ON a.id = m.assessment_id AND a.tenant_id = m.tenant_id
+         JOIN subjects s ON s.id = a.subject_id AND s.tenant_id = a.tenant_id
+        WHERE m.tenant_id = $1 AND m.learner_id = $2 AND a.term_id = $3 AND a.class_id = $4
+          AND a.status = 'published' AND a.archived_at IS NULL
+          AND ($5::uuid[] IS NULL OR a.id = ANY($5::uuid[]))
+        ORDER BY s.name, a.created_at`,
+      [input.tenantId, input.learnerId, row.term_id, row.class_id, assessmentIds && assessmentIds.length > 0 ? assessmentIds : null],
+    );
+    const bySubj = new Map<string, { subject_id: string; subject_name: string; score: number; max_score: number }>();
+    for (const m of marksRes.rows) {
+      const cur = bySubj.get(m.subject_id) ?? { subject_id: m.subject_id, subject_name: m.subject_name, score: 0, max_score: 0 };
+      cur.score += Number(m.score);
+      cur.max_score += Number(m.max_score);
+      bySubj.set(m.subject_id, cur);
+    }
+    const subject_rows = [...bySubj.values()].map((s) => ({
+      ...s,
+      percent: s.max_score > 0 ? Math.round((s.score / s.max_score) * 100) : 0,
+    }));
+
+    const posSec = f.position as { out_of?: number; learners?: Array<{ learner_id: string; rank: number; mean_percent: number }> } | undefined;
+    const myPos = posSec?.learners?.find((x) => x.learner_id === input.learnerId);
+    const attSec = f.attendance as { learners?: Array<{ learner_id: string; present: number; absent: number; late: number; excused: number }> } | undefined;
+    const myAtt = attSec?.learners?.find((x) => x.learner_id === input.learnerId);
+    const feeSec = f.fees as { learners?: Array<{ learner_id: string; billed_minor: number; paid_minor: number; balance_minor: number }> } | undefined;
+    const myFee = feeSec?.learners?.find((x) => x.learner_id === input.learnerId);
+    const comSec = f.comments as { learners?: Array<{ learner_id: string; teacher_comment?: string | null; principal_comment?: string | null }> } | undefined;
+    const myCom = comSec?.learners?.find((x) => x.learner_id === input.learnerId);
+
+    out.push({
       id: row.id,
       published_at: row.published_at.toISOString(),
       term: { id: row.term_id, label: row.term_label },
@@ -309,8 +361,15 @@ export async function childReportCards(tx: Tx, input: { tenantId: string; learne
         teacher_feedback: typeof r.teacher_feedback === "string" ? r.teacher_feedback : null,
       })),
       competencies: (comp?.ratings ?? []).map((r) => ({ kind: r.kind, item: r.item, level_code: r.level_code })),
-    };
-  });
+      subject_rows,
+      position: myPos ? { rank: myPos.rank, out_of: posSec?.out_of ?? 0, mean_percent: myPos.mean_percent } : null,
+      attendance: myAtt ? { present: myAtt.present, absent: myAtt.absent, late: myAtt.late, excused: myAtt.excused } : null,
+      fees: myFee ? { billed_minor: myFee.billed_minor, paid_minor: myFee.paid_minor, balance_minor: myFee.balance_minor } : null,
+      next_term_begins: typeof f.next_term_begins === "string" ? f.next_term_begins : null,
+      teacher_comment: myCom?.teacher_comment ?? null,
+      principal_comment: myCom?.principal_comment ?? null,
+    });
+  }
   out.sort((a, b) => b.published_at.localeCompare(a.published_at) || a.id.localeCompare(b.id));
   return out;
 }

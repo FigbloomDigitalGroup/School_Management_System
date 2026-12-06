@@ -41,7 +41,7 @@ import { requirePermission } from "../../modules/rbac/authorize.js";
 import { startMyAttempt, submitMyAttempt } from "../../modules/student/exams.js";
 import { assertMyOwnLearner, LEARNER_NOT_FOUND, myOwnLearner } from "../../modules/student/self.js";
 import type { Tx } from "../../db/sql.js";
-import { notFound } from "../errors.js";
+import { notFound, validationError } from "../errors.js";
 import type { RequestAuth } from "../middleware/authContext.js";
 import { assertUuid, authoriseContentWrite, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
@@ -121,9 +121,10 @@ const GradeCorrectionBody = z.strictObject({
 const QuestionSchema = z.strictObject({
   id: z.string().min(1).max(64),
   prompt: z.string().min(1).max(1000),
-  kind: z.enum(["mcq", "true_false"]),
+  kind: z.enum(["mcq", "true_false", "short_answer", "long_answer"]),
   options: z.array(z.string().min(1).max(200)).optional(),
-  correct_answer: z.string().min(1).max(200),
+  correct_answer: z.string().max(200).optional(),
+  model_answer: z.string().max(4000).nullable().optional(),
   points: z.number().positive().max(1000),
 });
 /**
@@ -743,6 +744,210 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
     });
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
+  });
+
+  // ---- W2.13: online exam scripts, marking, release (N17), override and send-to-gradebook
+
+  app.get("/v1/tenants/:tenantId/online-exam-papers/:paperId/attempts", async (request) => {
+    const params = request.params as { tenantId: string; paperId: string };
+    assertUuid(params.paperId, "paperId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.read", { ip, deferAudit: true });
+      const paperRes = await tx.query<{
+        id: string; title: string; max_score: string; questions: unknown; results_released_at: Date | null; assessment_id: string | null;
+      }>(
+        `SELECT id, title, max_score::text AS max_score, questions, results_released_at, assessment_id
+           FROM online_exam_papers WHERE tenant_id = $1 AND id = $2`,
+        [params.tenantId, params.paperId],
+      );
+      const paper = paperRes.rows[0];
+      if (!paper) throw notFound("Online exam paper not found");
+
+      const res = await tx.query<{
+        id: string; learner_id: string; learner_name: string; admission_no: string;
+        status: string; created_at: Date; submitted_at: Date | null;
+        answers: Record<string, string> | null;
+        auto_score: string | null; manual_marks: Record<string, number> | null;
+        feedback: Record<string, string> | null; final_score: string | null;
+        marked_at: Date | null; extended_until: Date | null;
+        excused: boolean; excuse_reason: string | null; sent_to_gradebook_at: Date | null;
+      }>(
+        `SELECT a.id, a.learner_id, l.full_name AS learner_name, l.admission_no,
+                a.status, a.created_at, a.submitted_at,
+                (SELECT jsonb_object_agg(ans.question_id, ans.answer)
+                   FROM online_exam_answers ans
+                  WHERE ans.tenant_id = a.tenant_id AND ans.attempt_id = a.id) AS answers,
+                (SELECT m.score::text FROM online_exam_marks m
+                  WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1) AS auto_score,
+                a.manual_marks, a.feedback, a.final_score::text AS final_score,
+                a.marked_at, a.extended_until, a.excused, a.excuse_reason, a.sent_to_gradebook_at
+           FROM online_exam_attempts a
+           JOIN learners l ON l.id = a.learner_id AND l.tenant_id = a.tenant_id
+          WHERE a.tenant_id = $1 AND a.paper_id = $2
+          ORDER BY l.full_name, a.created_at`,
+        [params.tenantId, params.paperId],
+      );
+
+      return {
+        paper: {
+          id: paper.id,
+          title: paper.title,
+          max_score: Number(paper.max_score),
+          questions: Array.isArray(paper.questions) ? paper.questions : [],
+          results_released_at: paper.results_released_at ? paper.results_released_at.toISOString() : null,
+          assessment_id: paper.assessment_id,
+        },
+        attempts: res.rows.map((r) => ({
+          id: r.id,
+          learner_id: r.learner_id,
+          learner_name: r.learner_name,
+          admission_no: r.admission_no,
+          status: r.status,
+          started_at: r.created_at.toISOString(),
+          submitted_at: r.submitted_at ? r.submitted_at.toISOString() : null,
+          answers: r.answers ?? {},
+          auto_score: r.auto_score != null ? Number(r.auto_score) : null,
+          manual_marks: r.manual_marks ?? {},
+          feedback: r.feedback ?? {},
+          final_score: r.final_score != null ? Number(r.final_score) : (r.auto_score != null ? Number(r.auto_score) : null),
+          marked_at: r.marked_at ? r.marked_at.toISOString() : null,
+          extended_until: r.extended_until ? r.extended_until.toISOString() : null,
+          excused: r.excused,
+          excuse_reason: r.excuse_reason,
+          sent_to_gradebook_at: r.sent_to_gradebook_at ? r.sent_to_gradebook_at.toISOString() : null,
+        })),
+      };
+    });
+  });
+
+  const MarkAttemptBody = z.strictObject({
+    manual_marks: z.record(z.string(), z.number().min(0).max(1000)).optional(),
+    feedback: z.record(z.string(), z.string().max(1000)).optional(),
+    final_score: z.number().min(0).max(10000),
+  });
+
+  app.post("/v1/tenants/:tenantId/online-exam-attempts/:attemptId/mark", async (request) => {
+    const params = request.params as { tenantId: string; attemptId: string };
+    assertUuid(params.attemptId, "attemptId");
+    const body = parseOrThrow(MarkAttemptBody, request.body, "final_score is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const res = await tx.query<{ id: string; final_score: string; marked_at: Date }>(
+        `UPDATE online_exam_attempts
+            SET manual_marks = COALESCE($3::jsonb, manual_marks),
+                feedback = COALESCE($4::jsonb, feedback),
+                final_score = $5,
+                marked_at = now(),
+                marked_by = $6
+          WHERE tenant_id = $1 AND id = $2
+          RETURNING id, final_score::text AS final_score, marked_at`,
+        [
+          params.tenantId,
+          params.attemptId,
+          body.manual_marks ? JSON.stringify(body.manual_marks) : null,
+          body.feedback ? JSON.stringify(body.feedback) : null,
+          body.final_score,
+          auth.user.id,
+        ],
+      );
+      const row = res.rows[0];
+      if (!row) throw notFound("Attempt not found");
+      return { attempt: { id: row.id, final_score: Number(row.final_score), marked_at: row.marked_at.toISOString() } };
+    });
+  });
+
+  app.post("/v1/tenants/:tenantId/online-exam-papers/:paperId/release", async (request) => {
+    const params = request.params as { tenantId: string; paperId: string };
+    assertUuid(params.paperId, "paperId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const res = await tx.query<{ id: string; results_released_at: Date }>(
+        `UPDATE online_exam_papers
+            SET results_released_at = COALESCE(results_released_at, now()),
+                results_released_by = COALESCE(results_released_by, $3)
+          WHERE tenant_id = $1 AND id = $2 AND archived_at IS NULL
+          RETURNING id, results_released_at`,
+        [params.tenantId, params.paperId, auth.user.id],
+      );
+      const row = res.rows[0];
+      if (!row) throw notFound("Online exam paper not found");
+      return { paper_id: row.id, results_released_at: row.results_released_at.toISOString() };
+    });
+  });
+
+  const OverrideAttemptBody = z.strictObject({
+    extended_until: z.iso.datetime({ offset: true }).nullable().optional(),
+    excused: z.boolean().optional(),
+    excuse_reason: z.string().max(500).nullable().optional(),
+  });
+
+  app.post("/v1/tenants/:tenantId/online-exam-papers/:paperId/attempts/:attemptId/override", async (request) => {
+    const params = request.params as { tenantId: string; paperId: string; attemptId: string };
+    assertUuid(params.paperId, "paperId");
+    assertUuid(params.attemptId, "attemptId");
+    const body = parseOrThrow(OverrideAttemptBody, request.body, "Invalid override payload");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const res = await tx.query<{ id: string; extended_until: Date | null; excused: boolean; excuse_reason: string | null }>(
+        `UPDATE online_exam_attempts
+            SET extended_until = COALESCE($4::timestamptz, extended_until),
+                excused = COALESCE($5::boolean, excused),
+                excuse_reason = COALESCE($6, excuse_reason)
+          WHERE tenant_id = $1 AND paper_id = $2 AND id = $3
+          RETURNING id, extended_until, excused, excuse_reason`,
+        [params.tenantId, params.paperId, params.attemptId, body.extended_until ?? null, body.excused ?? null, body.excuse_reason ?? null],
+      );
+      const row = res.rows[0];
+      if (!row) throw notFound("Attempt not found");
+      return {
+        attempt: {
+          id: row.id,
+          extended_until: row.extended_until ? row.extended_until.toISOString() : null,
+          excused: row.excused,
+          excuse_reason: row.excuse_reason,
+        },
+      };
+    });
+  });
+
+  app.post("/v1/tenants/:tenantId/online-exam-papers/:paperId/send-to-gradebook", async (request) => {
+    const params = request.params as { tenantId: string; paperId: string };
+    assertUuid(params.paperId, "paperId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const paperRes = await tx.query<{ id: string; assessment_id: string | null; max_score: string }>(
+        `SELECT id, assessment_id, max_score::text AS max_score FROM online_exam_papers WHERE tenant_id = $1 AND id = $2`,
+        [params.tenantId, params.paperId],
+      );
+      const paper = paperRes.rows[0];
+      if (!paper) throw notFound("Online exam paper not found");
+      if (!paper.assessment_id) throw validationError("Link this paper to a term exam first.");
+
+      const attempts = await tx.query<{ id: string; learner_id: string; score: string | null }>(
+        `SELECT a.id, a.learner_id,
+                COALESCE(a.final_score, (SELECT m.score FROM online_exam_marks m WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1))::text AS score
+           FROM online_exam_attempts a
+          WHERE a.tenant_id = $1 AND a.paper_id = $2 AND a.excused = false AND a.status = 'submitted'`,
+        [params.tenantId, params.paperId],
+      );
+      let written = 0;
+      for (const att of attempts.rows) {
+        if (att.score == null) continue;
+        await tx.query(
+          `INSERT INTO marks (tenant_id, assessment_id, learner_id, score, entered_by)
+           VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (tenant_id, assessment_id, learner_id) DO UPDATE
+             SET score = EXCLUDED.score, entered_by = EXCLUDED.entered_by, updated_at = now()`,
+          [params.tenantId, paper.assessment_id, att.learner_id, Number(att.score), auth.user.id],
+        );
+        await tx.query(
+          `UPDATE online_exam_attempts SET sent_to_gradebook_at = now() WHERE tenant_id = $1 AND id = $2`,
+          [params.tenantId, att.id],
+        );
+        written += 1;
+      }
+      return { ok: true, assessment_id: paper.assessment_id, written };
+    });
   });
 
   app.post("/v1/tenants/:tenantId/live-classes/token", async (request, reply) => {

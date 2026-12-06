@@ -33,12 +33,16 @@ export {
   apiBulkInviteStaff, apiBulkInviteGuardians, apiBulkCreateStudentAccounts, apiSignInStatus, apiSignInStatusAll, apiSignInAccess, splitInvitationAnswer, splitLoginAnswer,
   signInPersonFromApi, type BulkAnswer, type GuardianToInvite, type SignInStatusPage,
 } from "./bulkInvitationsApi";
+export {
+  apiListExamAttempts, apiMarkExamAttempt, apiReleaseExamResults, apiOverrideExamAttempt, apiSendExamToGradebook, apiFetchChildOnlineExams,
+  type ApiExamAttemptRow,
+} from "./examPapersApi";
 export { recentAnnouncementFromApi, activeApiChannels } from "./announcementsApi";
 export { feeItemFromApi } from "./feesApi";
 export { earlySignOutFromApi, ATTENDANCE_WRITE_CONCURRENCY } from "./attendanceApi";
 export { API_LEAVE_REASON_MIN, leaveRequestFromApi, leaveStatusFromApi } from "./leaveApi";
 export {
-  apiPublishClassReportCard, apiCanWriteCompetencyRatings, resetCompetencyRatingVersions, apiFetchReportCardComments, apiSaveReportCardComments,
+  apiPublishClassReportCard, apiSendReportCard, apiCanWriteCompetencyRatings, resetCompetencyRatingVersions, apiFetchReportCardComments, apiSaveReportCardComments,
   apiReportCardRights, reportCardPostBody, COMMENT_PUT_LIMIT,
   type ApiReportCardChoice, type ReportCardCommentRow, type ReportCardCommentEntry, type ReportCardRights,
 } from "./reportCardsApi";

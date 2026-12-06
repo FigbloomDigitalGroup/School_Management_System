@@ -491,3 +491,78 @@ export async function apiFetchMyTeachingPairs(tenantId?: string): Promise<Set<st
       .map((a) => `${a.class_id}:${a.subject_id}`),
   );
 }
+
+// ---------------------------------------------------------------- W2.13 scripts, marking, release, override, gradebook
+
+export interface ApiExamAttemptRow {
+  id: string;
+  learner_id: string;
+  learner_name: string;
+  admission_no: string;
+  status: string;
+  started_at: string;
+  submitted_at: string | null;
+  answers: Record<string, string>;
+  auto_score: number | null;
+  manual_marks: Record<string, number>;
+  feedback: Record<string, string>;
+  final_score: number | null;
+  marked_at: string | null;
+  extended_until: string | null;
+  excused: boolean;
+  excuse_reason: string | null;
+  sent_to_gradebook_at: string | null;
+}
+
+export async function apiListExamAttempts(paperId: string, tenantId: string = activeTenantId()) {
+  return apiClient().get("/v1/tenants/{tenantId}/online-exam-papers/{paperId}/attempts", {
+    path: { tenantId, paperId },
+    tenantId,
+  });
+}
+
+export async function apiMarkExamAttempt(
+  attemptId: string,
+  input: { manual_marks?: Record<string, number>; feedback?: Record<string, string>; final_score: number },
+  tenantId: string = activeTenantId(),
+) {
+  return apiClient().post("/v1/tenants/{tenantId}/online-exam-attempts/{attemptId}/mark", {
+    path: { tenantId, attemptId },
+    tenantId,
+    body: input,
+  });
+}
+
+export async function apiReleaseExamResults(paperId: string, tenantId: string = activeTenantId()) {
+  return apiClient().post("/v1/tenants/{tenantId}/online-exam-papers/{paperId}/release", {
+    path: { tenantId, paperId },
+    tenantId,
+  });
+}
+
+export async function apiOverrideExamAttempt(
+  paperId: string,
+  attemptId: string,
+  input: { extended_until?: string | null; excused?: boolean; excuse_reason?: string | null },
+  tenantId: string = activeTenantId(),
+) {
+  return apiClient().post("/v1/tenants/{tenantId}/online-exam-papers/{paperId}/attempts/{attemptId}/override", {
+    path: { tenantId, paperId, attemptId },
+    tenantId,
+    body: input,
+  });
+}
+
+export async function apiSendExamToGradebook(paperId: string, tenantId: string = activeTenantId()) {
+  return apiClient().post("/v1/tenants/{tenantId}/online-exam-papers/{paperId}/send-to-gradebook", {
+    path: { tenantId, paperId },
+    tenantId,
+  });
+}
+
+export async function apiFetchChildOnlineExams(learnerId: string, tenantId: string = activeTenantId()) {
+  return apiClient().get("/v1/tenants/{tenantId}/me/children/{learnerId}/online-exams", {
+    path: { tenantId, learnerId },
+    tenantId,
+  });
+}

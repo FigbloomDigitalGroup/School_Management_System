@@ -21,6 +21,7 @@ import { countUnreadNotices, listChildNotices, markChildNoticesRead } from "../.
 import { assertKnownQuery } from "../../modules/health/listQuery.js";
 import { myChatContacts, studentChatContacts } from "../../modules/family/contacts.js";
 import { assertMyOwnLearner } from "../../modules/student/self.js";
+import { listMyOnlineExams } from "../../modules/student/exams.js";
 import type { AuthzContext } from "../../modules/rbac/authorize.js";
 import { validationError } from "../errors.js";
 import type { RequestAuth } from "../middleware/authContext.js";
@@ -454,4 +455,17 @@ export async function registerFamilyRoutes(app: FastifyInstance, pool: AppPool):
       { studentAllowed: false },
     );
   });
+
+  // W2.13: Parent read of child's online exam papers & released scores
+  app.get(`${C}/online-exams`, async (request) =>
+    inChild(
+      app,
+      pool,
+      request,
+      async ({ tx, tenantId, learnerId }) => ({
+        exams: await listMyOnlineExams(tx, { tenantId, learnerId }),
+      }),
+      { studentAllowed: true },
+    ),
+  );
 }

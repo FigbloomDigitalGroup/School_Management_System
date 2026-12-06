@@ -763,3 +763,11 @@ async function apiClearCompetencyRating(
   ratingVersions.delete(key);
   ratingIds.delete(key);
 }
+
+/** W2.10: Sends a draft report card to families (`POST /report-cards/{reportCardId}/send`). */
+export async function apiSendReportCard(tenantId: string, reportCardId: string): Promise<void> {
+  await apiClient().post("/v1/tenants/{tenantId}/report-cards/{reportCardId}/send", {
+    path: { tenantId, reportCardId },
+    tenantId,
+  });
+}

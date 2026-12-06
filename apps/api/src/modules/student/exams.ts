@@ -24,7 +24,7 @@ const MAX_ANSWER_LENGTH = 1000;
 export interface LearnerQuestion {
   id: string;
   prompt: string;
-  kind: "mcq" | "true_false";
+  kind: "mcq" | "true_false" | "short_answer" | "long_answer";
   options: string[] | null;
   points: number;
 }
@@ -50,13 +50,15 @@ interface PaperRow {
   opens_at: Date | null;
   closes_at: Date | null;
   duration_minutes: number | null;
+  results_released_at?: Date | null;
   db_now: Date;
 }
 
 /** Published papers of the learner's active memberships of active classes in the current academic year. */
 const PAPERS_SQL = `
   SELECT p.id, p.title, p.max_score::text AS max_score, p.class_id, c.name AS class_name, p.subject_id, s.name AS subject_name,
-         p.published_at, p.questions, p.kind, p.mode, p.instructions, p.opens_at, p.closes_at, p.duration_minutes, now() AS db_now
+         p.published_at, p.questions, p.kind, p.mode, p.instructions, p.opens_at, p.closes_at, p.duration_minutes,
+         p.results_released_at, now() AS db_now
     FROM online_exam_papers p
     JOIN classes c ON c.tenant_id = p.tenant_id AND c.id = p.class_id AND c.active = true AND c.archived_at IS NULL
     JOIN subjects s ON s.tenant_id = p.tenant_id AND s.id = p.subject_id
@@ -80,6 +82,8 @@ export interface MyAttemptSummary {
   submitted_at: string | null;
   /** When this attempt has to be in (an in-progress attempt of a paper with a time limit or a closing time); otherwise null. */
   deadline: string | null;
+  /** Visible only once the teacher has released results (N17). */
+  score?: number | null;
 }
 
 export interface MyOnlineExam {
@@ -98,15 +102,28 @@ export interface MyOnlineExam {
   duration_minutes: number | null;
   /** Judged by the database clock: upcoming (not open yet), open, or closed. */
   window_state: WindowState;
+  /** True once the teacher has released results (N17). */
+  results_released: boolean;
   /** The learner's own attempts at this paper (oldest first). A learner may start one attempt. */
   attempts: MyAttemptSummary[];
 }
 
 const iso = (v: Date | string): string => new Date(v).toISOString();
 
-function summaryOf(p: PaperRow, a: { id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null }): MyAttemptSummary {
+function summaryOf(
+  p: PaperRow,
+  a: { id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null; released_score?: string | null },
+): MyAttemptSummary {
   const deadline = a.status === "in_progress" ? attemptDeadline(a.created_at, p) : null;
-  return { id: a.id, status: a.status, started_at: iso(a.created_at), submitted_at: a.submitted_at ? iso(a.submitted_at) : null, deadline: deadline ? deadline.toISOString() : null };
+  const released = p.results_released_at != null;
+  return {
+    id: a.id,
+    status: a.status,
+    started_at: iso(a.created_at),
+    submitted_at: a.submitted_at ? iso(a.submitted_at) : null,
+    deadline: deadline ? deadline.toISOString() : null,
+    ...(released && a.released_score != null ? { score: Number(a.released_score) } : {}),
+  };
 }
 
 function examOf(p: PaperRow, attempts: MyAttemptSummary[]): MyOnlineExam {
@@ -125,15 +142,20 @@ function examOf(p: PaperRow, attempts: MyAttemptSummary[]): MyOnlineExam {
     closes_at: p.closes_at ? iso(p.closes_at) : null,
     duration_minutes: p.duration_minutes,
     window_state: windowState(p, new Date(p.db_now)),
+    results_released: p.results_released_at != null,
     attempts,
   };
 }
 
 async function myAttemptsAt(tx: Tx, input: { tenantId: string; learnerId: string; papers: PaperRow[] }) {
-  return tx.query<{ id: string; paper_id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null }>(
-    `SELECT id, paper_id, status, created_at, submitted_at FROM online_exam_attempts
-      WHERE tenant_id = $1 AND learner_id = $2 AND paper_id = ANY($3::uuid[])
-      ORDER BY created_at, id`,
+  return tx.query<{
+    id: string; paper_id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null; released_score: string | null;
+  }>(
+    `SELECT a.id, a.paper_id, a.status, a.created_at, a.submitted_at,
+            COALESCE(a.final_score, (SELECT m.score FROM online_exam_marks m WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1))::text AS released_score
+       FROM online_exam_attempts a
+      WHERE a.tenant_id = $1 AND a.learner_id = $2 AND a.paper_id = ANY($3::uuid[])
+      ORDER BY a.created_at, a.id`,
     [input.tenantId, input.learnerId, input.papers.map((p) => p.id)],
   );
 }

@@ -294,7 +294,7 @@ const REPORT_CARDS_ON_SUPABASE: ReportCardsCapabilities = {
 };
 
 const REPORT_CARDS_ON_API: ReportCardsCapabilities = {
-  selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: false, comments: true, signatures: false, aiComments: false, clearCompetencyRating: true,
+  selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: true, comments: true, signatures: false, aiComments: false, clearCompetencyRating: true,
 };
 
 export function reportCardsCapabilities(): ReportCardsCapabilities {
@@ -614,7 +614,7 @@ const PARENT_ON_SUPABASE: ParentCapabilities = {
 
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: true,
-  progressOverTime: true, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, activityEvents: false,
+  progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: true, activityEvents: false,
   medicationRequests: false, sickBayNotices: true, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true,
   childLogins: false, timetablePage: true,
 };
@@ -980,7 +980,7 @@ const EXAM_PAPERS_ON_SUPABASE: ExamPapersCapabilities = {
 
 const EXAM_PAPERS_ON_API: ExamPapersCapabilities = {
   readMode: true, scheduling: true, fileAttachments: false, examLink: true, draftWorkflow: true, unpublishPaper: false,
-  editPaper: true, deletePaper: true, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
+  editPaper: true, deletePaper: true, writtenQuestions: true, scripts: true, promptMaxChars: 1000, oneStepCreate: true,
 };
 
 export function examPapersCapabilities(): ExamPapersCapabilities {
@@ -1258,8 +1258,8 @@ const STUDENT_ON_SUPABASE: StudentCapabilities = {
 
 const STUDENT_ON_API: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
-  progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true,
-  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, examScores: false, studyHelperChecks: true,
+  progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: true,
+  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, examScores: true, studyHelperChecks: true,
 };
 
 export function studentCapabilities(): StudentCapabilities {

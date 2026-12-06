@@ -10142,6 +10142,38 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /v1/tenants/{tenantId}/online-exam-papers/{paperId}/attempts:
+    get:
+      tags: [academics]
+      summary: List learner attempts/scripts for an online exam paper (W2.13)
+      operationId: listOnlineExamAttempts
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: paperId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Paper and learner attempts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [paper, attempts]
+                properties:
+                  paper: { type: object, additionalProperties: true }
+                  attempts: { type: array, items: { type: object, additionalProperties: true } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags:
         - academics
@@ -26467,6 +26499,231 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/report-cards/{reportCardId}/send:
+    post:
+      tags: [academics]
+      summary: Send a draft report card to families (W2.10)
+      operationId: sendReportCard
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: reportCardId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Sent report card
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [report_card]
+                properties:
+                  report_card: { $ref: "#/components/schemas/ReportCard" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/online-exam-attempts/{attemptId}/mark:
+    post:
+      tags: [academics]
+      summary: Record manual marks and feedback for an online exam attempt (W2.13)
+      operationId: markOnlineExamAttempt
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: attemptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [final_score]
+              additionalProperties: false
+              properties:
+                manual_marks: { type: object, additionalProperties: { type: number } }
+                feedback: { type: object, additionalProperties: { type: string } }
+                final_score: { type: number }
+      responses:
+        "200":
+          description: Marked attempt
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attempt]
+                properties:
+                  attempt: { type: object, additionalProperties: true }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/online-exam-papers/{paperId}/release:
+    post:
+      tags: [academics]
+      summary: Release marked online exam results to learners and parents (W2.13, N17)
+      operationId: releaseOnlineExamResults
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: paperId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Results released
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [paper_id, results_released_at]
+                properties:
+                  paper_id: { type: string, format: uuid }
+                  results_released_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/online-exam-papers/{paperId}/attempts/{attemptId}/override:
+    post:
+      tags: [academics]
+      summary: Extend deadline or excuse a learner attempt (W2.13)
+      operationId: overrideOnlineExamAttempt
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: paperId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: attemptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                extended_until: { type: [string, "null"], format: date-time }
+                excused: { type: boolean }
+                excuse_reason: { type: [string, "null"], maxLength: 500 }
+      responses:
+        "200":
+          description: Override applied
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attempt]
+                properties:
+                  attempt: { type: object, additionalProperties: true }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/online-exam-papers/{paperId}/send-to-gradebook:
+    post:
+      tags: [academics]
+      summary: Copy marked online exam scores to the linked term exam assessment (W2.13)
+      operationId: sendOnlineExamToGradebook
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: paperId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Scores sent to gradebook
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, assessment_id, written]
+                properties:
+                  ok: { type: boolean }
+                  assessment_id: { type: string, format: uuid }
+                  written: { type: integer }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/tenants/{tenantId}/me/children/{learnerId}/online-exams:
+    get:
+      tags: [family]
+      summary: List published online exam papers and released scores for a child (W2.13)
+      operationId: getChildOnlineExams
+      security: [{ bearerAuth: [] }]
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.family.read]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: learnerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Published exams and released attempts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exams]
+                properties:
+                  exams: { type: array, items: { $ref: "#/components/schemas/StudentOnlineExam" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/tenants/{tenantId}/me/chat-contacts:
     get:
       tags:
@@ -29942,6 +30199,12 @@ components:
         class_id:
           type: string
           format: uuid
+        status:
+          type: string
+          enum: [draft, published]
+        sent_at:
+          type: [string, "null"]
+          format: date-time
         published_at:
           type: string
           format: date-time
@@ -32687,6 +32950,8 @@ components:
                   pattern: ^\d{4}-\d{2}-\d{2}$
                 - type: "null"
           additionalProperties: false
+        draft:
+          type: boolean
       required:
         - term_id
         - class_id
@@ -39940,6 +40205,51 @@ components:
                 type: string
               level_code:
                 type: string
+        subject_rows:
+          type: array
+          items:
+            type: object
+            required: [subject_id, subject_name, score, max_score, percent]
+            properties:
+              subject_id: { type: string, format: uuid }
+              subject_name: { type: string }
+              score: { type: number }
+              max_score: { type: number }
+              percent: { type: number }
+        position:
+          anyOf:
+            - type: object
+              required: [rank, out_of, mean_percent]
+              properties:
+                rank: { type: integer }
+                out_of: { type: integer }
+                mean_percent: { type: number }
+            - type: "null"
+        attendance:
+          anyOf:
+            - type: object
+              required: [present, absent, late, excused]
+              properties:
+                present: { type: number }
+                absent: { type: number }
+                late: { type: number }
+                excused: { type: number }
+            - type: "null"
+        fees:
+          anyOf:
+            - type: object
+              required: [billed_minor, paid_minor, balance_minor]
+              properties:
+                billed_minor: { type: integer }
+                paid_minor: { type: integer }
+                balance_minor: { type: integer }
+            - type: "null"
+        next_term_begins:
+          type: [string, "null"]
+        teacher_comment:
+          type: [string, "null"]
+        principal_comment:
+          type: [string, "null"]
     FamilyHomework:
       type: object
       description: "A parent's read includes all parent_guide fields; a learner's own read includes only needs and minutes. teacher_name is a name only. done and done_by say whether the learner has marked it done and who did, from the reader's side."
