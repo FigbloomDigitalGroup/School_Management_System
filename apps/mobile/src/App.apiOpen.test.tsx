@@ -109,7 +109,7 @@ beforeEach(async () => {
   server.routes = {};
   server.calls = [];
   server.down = false;
-  global.fetch = fakeFetch as unknown as typeof fetch;
+  globalThis.fetch = fakeFetch as unknown as typeof fetch;
   shared.initBackend({ kind: "api", apiUrl: "https://api.example.test" });
   shared.resetApiClient();
   shared.forgetApiSchools();
