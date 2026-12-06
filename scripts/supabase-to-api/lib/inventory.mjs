@@ -69,6 +69,12 @@ export const CARRIED = {
   attendance_settings: { carried: "yes", note: "afternoon register on or off, and how percentages are counted" },
   early_sign_outs: { carried: "partly", note: "only a sign-out from the day of the copy: the API dates a sign-out itself" },
   early_sign_out_collectors: { carried: "partly", note: "goes with its sign-out" },
+  assignments: { carried: "partly", note: "homework: class, subject, title, instructions, due date, hand-in method and parent guide; the term is the one the due date falls in; who set it and when is not kept; one whose due date is in no copied term, or whose text is over the API's limits, is blocked" },
+  assignment_submissions: { carried: "no", note: "hand-in marks: the API takes one only from the learner's own login or a parent's, and the copy makes no logins; counted in the plan" },
+  learning_materials: { carried: "partly", note: "links (title, description, class, subject, published or draft); an uploaded file is blocked until the API has the file bucket" },
+  announcements: { carried: "partly", note: "in-app only, as the school's notice to a whole school, role, class or year; a notice to named people or to guardians-only or learners-only is blocked; sender and sent time are not kept" },
+  announcement_reads: { carried: "no", note: "who read a notice: the API records a read only for the person themselves; counted in the plan" },
+  attachments: { carried: "no", note: "files and links on homework and announcements: the API has nowhere to put them; counted in the plan" },
 };
 
 export const carriedFor = (table) => CARRIED[table] ?? { carried: "no", note: "" };

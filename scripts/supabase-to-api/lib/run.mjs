@@ -1,6 +1,6 @@
 // Carries one school's plan out against apps/api, in the order the API needs: the school, its years and terms,
 // staff, classes, class teachers, subjects, teaching assignments, learners, class placements, guardians and links,
-// attendance (settings, registers, early sign-outs), and last the archiving (an archived learner can no longer be placed, linked or marked, and an archived staff
+// attendance (settings, registers, early sign-outs), homework, learning materials and announcements, and last the archiving (an archived learner can no longer be placed, linked or marked, and an archived staff
 // member can no longer be given a class or a subject, so nothing is archived until everything else is in).
 //
 // Resumable and safe to re-run: every created record goes in the ledger, every create carries a deterministic
@@ -10,6 +10,7 @@
 import { appendFileSync } from "node:fs";
 import { ApiError } from "./api.mjs";
 import { applyAttendance } from "./attendance-run.mjs";
+import { applyContent } from "./content-run.mjs";
 
 const T = (tenantId) => `/v1/tenants/${tenantId}`;
 const idem = (key) => `mig:${key}`;
@@ -22,7 +23,7 @@ export function describe(e) {
 }
 
 export async function applySchool(ctx, plan) {
-  const { api, ledger, adopt = {}, secretsFile = null, log = () => {}, readAttendance = null, now = () => new Date(), concurrency = 4 } = ctx;
+  const { api, ledger, adopt = {}, secretsFile = null, log = () => {}, readAttendance = null, readContent = null, now = () => new Date(), concurrency = 4 } = ctx;
   const { school } = plan;
   const stats = {};
   const failures = [];
@@ -369,6 +370,9 @@ export async function applySchool(ctx, plan) {
   // learner can no longer be marked or signed out. A learner whose marks are not all in is left active this run. ----
   const keepLearnersActive = new Set();
   await applyAttendance({ api, ledger, tenantId, stat, failures, describe, ensure, log, keepLearnersActive, readAttendance, now, concurrency }, plan);
+
+  // ---- 8c. homework, learning materials, announcements: need the classes, subjects and terms, and nothing else. ----
+  await applyContent({ api, ledger, tenantId, stat, failures, describe, ensure, log, readContent }, plan);
 
   // ---- 9. archive last ----
   for (const [kind, items, path] of [["archived_learners", plan.learners, "learners"], ["archived_staff", plan.staff, "staff"]]) {
