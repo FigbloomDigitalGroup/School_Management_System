@@ -1,7 +1,10 @@
 import { Alert, Platform } from "react-native";
 import Geolocation from "react-native-geolocation-service";
 import { check, request, RESULTS } from "react-native-permissions";
-import { checkLocationSwitch, ensureLocationPermissions, locationSwitchFromError } from "./locationTask";
+import BackgroundService from "react-native-background-actions";
+import { initBackend } from "@figbloom/shared";
+import { prepareApiSession } from "../../lib/apiSwitch";
+import { checkLocationSwitch, ensureLocationPermissions, locationSwitchFromError, startLocationTracking, type LocationTick } from "./locationTask";
 
 // FIG-1491: a trip must not start with the phone's Location switched off, and the driver must be told before Android
 // sends them to its Settings page to choose "Allow all the time".
@@ -17,6 +20,9 @@ jest.mock("react-native-permissions", () => ({
   check: jest.fn(),
   request: jest.fn(),
 }));
+
+// The keychain read the app waits for at start-up (lib/apiSwitch.ts): here a promise the test settles.
+jest.mock("../../lib/apiSwitch", () => ({ prepareApiSession: jest.fn() }));
 
 const geo = Geolocation.getCurrentPosition as unknown as jest.Mock;
 const checkMock = check as unknown as jest.Mock;
@@ -130,3 +136,87 @@ describe("ensureLocationPermissions on Android", () => {
 });
 
 void RESULTS;
+
+// FIG-1907: on an API build every ping is an authenticated call, so the tracker takes no fix before the keychain token has been read.
+describe("the tracker on an API build waits for the session", () => {
+  const prepare = prepareApiSession as unknown as jest.Mock;
+  const background = BackgroundService as unknown as { start: jest.Mock; isRunning: jest.Mock };
+  const flushPromises = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+  const fixAt = (ok: (p: unknown) => void) => ok({ coords: { latitude: -1.2921, longitude: 36.8219, speed: 5, heading: 90 } });
+
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => { resolve = r; });
+    return { promise, resolve };
+  }
+  afterEach(() => { initBackend({ kind: "supabase" }); prepare.mockReset(); background.start.mockReset(); background.isRunning.mockReset().mockReturnValue(false); });
+
+  /** Starts tracking and runs the task the way the background service does: the task function, with the parameters it was given. */
+  async function runTask(onTick: (t: LocationTick) => void): Promise<{ done: Promise<void> }> {
+    await startLocationTracking(onTick);
+    const [task, options] = background.start.mock.calls[0] as [(p: unknown) => Promise<void>, { parameters: { onTick: typeof onTick } }];
+    background.isRunning.mockReturnValueOnce(true).mockReturnValue(false);
+    // wrapped: returning the promise itself would make the caller wait for the task to finish
+    return { done: task({ ...options.parameters, delay: 0 }) };
+  }
+
+  it("takes its first fix only once the token has loaded, then sends it to the screen", async () => {
+    asAndroid();
+    initBackend({ kind: "api", apiUrl: "https://api.test" });
+    const loaded = deferred();
+    prepare.mockReturnValue(loaded.promise);
+    geo.mockImplementation(fixAt);
+    const onTick = jest.fn();
+
+    const running = (await runTask(onTick)).done;
+    await flushPromises();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(geo).not.toHaveBeenCalled();
+    expect(onTick).not.toHaveBeenCalled();
+
+    loaded.resolve();
+    await running;
+    expect(geo).toHaveBeenCalledTimes(1);
+    expect(onTick).toHaveBeenCalledWith(expect.objectContaining({ lat: -1.2921, lng: 36.8219, recordedAt: expect.any(String) }));
+  });
+
+  it("still tracks when the keychain read gives up (it answers, whatever it found)", async () => {
+    asAndroid();
+    initBackend({ kind: "api", apiUrl: "https://api.test" });
+    prepare.mockRejectedValue(new Error("keychain locked"));
+    geo.mockImplementation(fixAt);
+    const onTick = jest.fn();
+    await (await runTask(onTick)).done;
+    expect(onTick).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a fix the phone's watch delivers before the token has loaded (iOS), and delivers it after, in order", async () => {
+    jest.replaceProperty(Platform, "OS", "ios");
+    initBackend({ kind: "api", apiUrl: "https://api.test" });
+    const loaded = deferred();
+    prepare.mockReturnValue(loaded.promise);
+    const watch = Geolocation.watchPosition as unknown as jest.Mock;
+    watch.mockReset().mockReturnValue(7);
+    const onTick = jest.fn();
+
+    await startLocationTracking(onTick);
+    const deliver = watch.mock.calls[0]![0] as (p: unknown) => void;
+    deliver({ coords: { latitude: -1.2, longitude: 36.8 } });
+    await flushPromises();
+    expect(onTick).not.toHaveBeenCalled();
+    loaded.resolve();
+    await flushPromises();
+    expect(onTick).toHaveBeenCalledTimes(1);
+    expect(onTick.mock.calls[0]![0]).toMatchObject({ lat: -1.2, lng: 36.8 });
+  });
+
+  it("on a Supabase build does not wait for anything, and does not touch the API session", async () => {
+    asAndroid();
+    initBackend({ kind: "supabase" });
+    geo.mockImplementation(fixAt);
+    const onTick = jest.fn();
+    await (await runTask(onTick)).done;
+    expect(prepare).not.toHaveBeenCalled();
+    expect(onTick).toHaveBeenCalledTimes(1);
+  });
+});

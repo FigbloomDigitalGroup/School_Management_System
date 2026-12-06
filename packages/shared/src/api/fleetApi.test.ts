@@ -475,6 +475,23 @@ describe("the list of children on a trip", () => {
     expect(calls[0]!.body).toEqual({ event_type: "learner_boarded", learner_id: L1, stop_id: S1 });
   });
 
+  it("sends the caller's idempotency key with a mark and a position, and says whether a refused mark is worth holding (a WriteError, as on Supabase)", async () => {
+    boot({ [`POST ${P}/trips/${TRIP}/events`]: { status: 201, body: { event: {}, replayed: false } }, [`POST ${P}/trips/${TRIP}/driver-location`]: { status: 201, body: { location: {}, replayed: false } } });
+    const input = { tenantId: T, tripId: TRIP, studentId: L1, stopId: S1, status: "boarded" as const, markedAt: "2026-11-24T05:50:00Z" };
+    await markRider({ ...input, idempotencyKey: "mark-tap-0001" });
+    await pingLocation({ tenantId: T, vehicleId: V1, tripId: TRIP, lat: 1, lng: 2, idempotencyKey: "fix-0001-abcd" });
+    expect(api.callsTo(`POST ${P}/trips/${TRIP}/events`)[0]!.headers["idempotency-key"]).toBe("mark-tap-0001");
+    expect(api.callsTo(`POST ${P}/trips/${TRIP}/driver-location`)[0]!.headers["idempotency-key"]).toBe("fix-0001-abcd");
+
+    const verdict = async (reply: FakeReply) => { api.on(`POST ${P}/trips/${TRIP}/events`, reply); return isRetryable(await markRider(input).catch((e: unknown) => e)); };
+    expect(await verdict({ networkError: true })).toBe(true);
+    expect(await verdict(refused("service_unavailable", 503))).toBe(true);
+    expect(await verdict(refused("conflict", 409, "The learner is not on this trip's route"))).toBe(false);
+    expect(await verdict(refused("forbidden", 403))).toBe(false);
+    // last: a 401 ends the client's session, so a later call would be refused for having no token
+    expect(await verdict(refused("unauthorized", 401))).toBe(true);
+  });
+
   it("reports a breakdown as an incident with the place in the note, and tells no family", async () => {
     boot({ [`POST ${P}/trips/${TRIP}/events`]: { status: 201, body: { event: {}, replayed: false } } });
     const told = await reportBreakdown({ tripId: TRIP, note: "Flat tyre", lat: -1.28333, lng: 36.81667 });
