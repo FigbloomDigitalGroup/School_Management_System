@@ -258,6 +258,8 @@ function AppContent() {
                 fullName={choosePassword.fullName}
                 loginId={choosePassword.loginId}
                 onDone={() => { passwordChosen.current = true; setChoosePassword(null); }}
+                // The way out is a prop since the API sign-in reuses this screen as a step (it has its own): see ChoosePassword.tsx.
+                onLeave={signOutOfThisPhone}
               />
             ) : session.role === "parent" ? (
               <ParentDataProvider profileId={session.profileId} accent={session.accent} country={session.country} tenantId={session.tenantId}>

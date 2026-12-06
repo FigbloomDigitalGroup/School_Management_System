@@ -16,13 +16,15 @@ function loadClient(settings: { BACKEND?: string; API_URL?: string }) {
   };
   let loaded!: typeof import("./client");
   let store!: typeof import("./keychainTokenStore");
+  let hold!: typeof import("./signInHold");
   jest.isolateModules(() => {
     jest.doMock("@figbloom/shared", () => shared);
     jest.doMock("../env", () => ({ SUPABASE_URL: "https://x.supabase.co", SUPABASE_ANON_KEY: "anon-key", ...settings }));
     loaded = jest.requireActual("./client");
     store = jest.requireActual("./keychainTokenStore");
+    hold = jest.requireActual("./signInHold");
   });
-  return { shared, loaded, store };
+  return { shared, loaded, store, hold };
 }
 
 describe("with no BACKEND set (every build today)", () => {
@@ -52,11 +54,11 @@ describe("with no BACKEND set (every build today)", () => {
 });
 
 describe("with BACKEND=api", () => {
-  it("starts the API at API_URL with the keychain token store and the phone's handlers", () => {
-    const { shared, loaded, store } = loadClient({ BACKEND: "api", API_URL: "https://api.example.test" });
+  it("starts the API at API_URL with the keychain token store (behind the sign-in hold) and the phone's handlers", () => {
+    const { shared, loaded, hold } = loadClient({ BACKEND: "api", API_URL: "https://api.example.test" });
     expect(shared.initBackend).toHaveBeenCalledWith({ kind: "api", apiUrl: "https://api.example.test" });
     expect(shared.setApiTokenStore).toHaveBeenCalledTimes(1);
-    expect(shared.setApiTokenStore).toHaveBeenCalledWith(store.phoneTokenStore());
+    expect(shared.setApiTokenStore).toHaveBeenCalledWith(hold.phoneSessionStore());
     expect(shared.setApiAuthHandlers).toHaveBeenCalledTimes(1);
     expect(Object.keys(shared.setApiAuthHandlers.mock.calls[0]![0])).toEqual(["onSignedOut"]);
     expect(loaded.client).toBeNull();
@@ -77,8 +79,12 @@ describe("with BACKEND=api", () => {
     expect(shared.initSupabase).not.toHaveBeenCalled();
   });
 
-  it("is the same token store the sign-out and the app's start-up use", () => {
+  it("is the same token store the sign-out and the app's start-up use: outside a sign-in hold it IS the keychain store", () => {
     const { shared, store } = loadClient({ BACKEND: "api", API_URL: "https://api.example.test" });
-    expect(shared.setApiTokenStore.mock.calls[0]![0]).toBe(store.phoneTokenStore());
+    const given = shared.setApiTokenStore.mock.calls[0]![0] as import("@figbloom/shared").TokenStore;
+    given.set({ token: "t", expiresAt: "2999-01-01T00:00:00.000Z", userId: "u" });
+    expect(store.phoneTokenStore().get()).toEqual({ token: "t", expiresAt: "2999-01-01T00:00:00.000Z", userId: "u" });
+    given.clear();
+    expect(store.phoneTokenStore().get()).toBeNull();
   });
 });
