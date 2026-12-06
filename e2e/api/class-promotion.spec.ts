@@ -625,7 +625,7 @@ test.describe("Class promotion on the new API (VITE_BACKEND=api)", () => {
     const moverToken = await loginOf(mover);
     const repeaterToken = await loginOf(repeater);
     const stayerToken = await loginOf(stayer);
-    const ours = (list: { subject: string }[]) => list.filter((a) => a.subject.includes(fx.sfx));
+    const ours = <T extends { subject: string }>(list: T[]): T[] => list.filter((a) => a.subject.includes(fx.sfx));
     for (const t of [moverToken, repeaterToken, stayerToken]) expect(ours(await inboxOf(t)), "nothing yet, before the promotion").toEqual([]);
 
     await openClasses();
