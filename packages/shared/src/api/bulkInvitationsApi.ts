@@ -171,3 +171,26 @@ export async function apiSignInAccess(tenantId: string): Promise<SignInAccess> {
     return signInAccess([]);
   }
 }
+
+/** Bulk reset passwords for up to 50 learners (one-time passwords returned once, never cached). */
+export async function apiBulkResetStudentPasswords(tenantId: string, learnerIds: string[]) {
+  return apiClient().post("/v1/tenants/{tenantId}/bulk-student-accounts/reset-passwords", {
+    path: { tenantId },
+    tenantId,
+    body: { learner_ids: learnerIds },
+  });
+}
+
+/** Bulk generate shareable invitation links/codes for phone-only guardians (up to 25 per batch). */
+export async function apiBulkInvitePhoneGuardians(tenantId: string, guardians: GuardianToInvite[]) {
+  return apiClient().post("/v1/tenants/{tenantId}/bulk-invitations/guardians-phone", {
+    path: { tenantId },
+    tenantId,
+    body: {
+      guardians: guardians.map((g) => ({
+        guardian_id: g.guardianId,
+        ...(g.learnerId ? { learner_id: g.learnerId } : {}),
+      })),
+    },
+  });
+}

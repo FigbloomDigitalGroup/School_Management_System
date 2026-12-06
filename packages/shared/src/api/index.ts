@@ -31,7 +31,8 @@ export {
   type GuardianInvitationPreview,
 } from "./invitationsApi";
 export {
-  apiBulkInviteStaff, apiBulkInviteGuardians, apiBulkCreateStudentAccounts, apiSignInStatus, apiSignInStatusAll, apiSignInAccess, splitInvitationAnswer, splitLoginAnswer,
+  apiBulkInviteStaff, apiBulkInviteGuardians, apiBulkInvitePhoneGuardians, apiBulkCreateStudentAccounts, apiBulkResetStudentPasswords,
+  apiSignInStatus, apiSignInStatusAll, apiSignInAccess, splitInvitationAnswer, splitLoginAnswer,
   signInPersonFromApi, type BulkAnswer, type GuardianToInvite, type SignInStatusPage,
 } from "./bulkInvitationsApi";
 export {
