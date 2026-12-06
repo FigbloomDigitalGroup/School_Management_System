@@ -2314,10 +2314,38 @@ export interface paths {
         put?: never;
         /**
          * Publish a report card
-         * @description Snapshot of published scores. A later mark correction does not rewrite a published report card.
+         * @description Snapshot of published scores. A later mark correction does not rewrite a published report card. W2.9 (apps/api/docs/REPORT-CARDS-OPTIONS.md): optional `assessment_ids` choose which published assessments count (an empty list puts no marks on the card) and optional `options` add the sections position, attendance (also needs resource.attendance.read), fees (also needs resource.finance.read) and next_term_begins; the comments stored for the class and term are copied into `figures.comments`. A call with only term_id, class_id and grading_scheme_id is unchanged.
          */
         post: operations["publishReportCard"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/report-card-comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the report card comments of a class and term
+         * @description W2.9 (apps/api/docs/REPORT-CARDS-OPTIONS.md). The class teacher's and principal's comments stored for the class and term (active members of the class, a text on at least one side), newest change first, paged. `classId` and `termId` are required. A teacher without academics.read reads only the classes they teach (an other class answers an empty list). `on_published_card` says whether the newest publication of the class and term holds these texts.
+         */
+        get: operations["listReportCardComments"];
+        /**
+         * Write the report card comments of several learners of a class and term
+         * @description W2.9. Upserts the class teacher's and the principal's comment per learner, all or nothing (1 to 200 entries, a learner once, at least one text per entry). A text left out keeps its value; null or blank clears it; a text is trimmed and holds at most 600 characters. A holder of resource.academics.write writes both texts. The CLASS TEACHER of the class (resource.teaching.read) writes teacher_comment only (naming principal_comment is 403). A learner who is not an active member of the class is 400. After a publication the class teacher is refused with 409; the office may still change a comment, which reaches families with the next publication (`on_published_card` false). Saving the texts already stored changes nothing and writes no audit event. The audit event holds counts only, never a comment.
+         */
+        put: operations["saveReportCardComments"];
+        post?: never;
+        /**
+         * Clear the report card comments of a class and term
+         * @description W2.9. Clears every text the caller may change for the class and term (the class teacher's only, for a class teacher; both for a holder of resource.academics.write). The rows stay with empty texts, nothing is deleted. Answers how many texts were cleared. A class teacher is refused with 409 after a publication.
+         */
+        delete: operations["clearReportCardComments"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8959,7 +8987,80 @@ export interface components {
                         }[];
                     }[];
                 };
+                /** @description W2.9. Present only when the card was published with `options.show_position`. Per subject the whole-percent average of score / max_score over the counted assessments; the mean is the whole-percent average of the subject averages; equal means share a place and the next place is skipped (1, 2, 2, 4). Active class members only. */
+                position?: {
+                    /** @enum {string} */
+                    method: "mean_of_subject_percent";
+                    ranked: number;
+                    learners: {
+                        /** Format: uuid */
+                        learner_id: string;
+                        mean_percent: number;
+                        position: number;
+                    }[];
+                };
+                /** @description W2.9. Present only with `options.show_attendance`. The counted units of the term in the school's current counting mode (both registers, early sign-outs applied). */
+                attendance?: {
+                    /** @enum {string} */
+                    mode: "session" | "day";
+                    learners: {
+                        /** Format: uuid */
+                        learner_id: string;
+                        present: number;
+                        days: number;
+                    }[];
+                };
+                /** @description W2.9. Present only with `options.show_fees`. The learner's live (not voided) invoice for the term, in minor units. */
+                fees?: {
+                    /** @enum {string} */
+                    currency: "KES";
+                    learners: {
+                        /** Format: uuid */
+                        learner_id: string;
+                        billed_minor: number;
+                        paid_minor: number;
+                    }[];
+                };
+                /** @description W2.9. Present only with `options.next_term_begins`. */
+                next_term_begins?: string;
+                /** @description W2.9. The class teacher's and principal's comments stored for the class and term when the card was published. Absent when none was stored. */
+                comments?: {
+                    learners: {
+                        /** Format: uuid */
+                        learner_id: string;
+                        teacher_comment: string | null;
+                        principal_comment: string | null;
+                    }[];
+                };
             };
+        };
+        ReportCardComment: {
+            /** Format: uuid */
+            learner_id: string;
+            /** Format: uuid */
+            class_id: string;
+            /** Format: uuid */
+            term_id: string;
+            teacher_comment: string | null;
+            principal_comment: string | null;
+            /** Format: uuid */
+            updated_by: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description null = nothing published for this class and term yet; true = the texts equal what the newest publication holds; false = changed since (publish again to reach the family). */
+            on_published_card: boolean | null;
+        };
+        PutReportCardCommentsRequest: {
+            /** Format: uuid */
+            class_id: string;
+            /** Format: uuid */
+            term_id: string;
+            comments: {
+                /** Format: uuid */
+                learner_id: string;
+                teacher_comment?: string | null;
+                principal_comment?: string | null;
+            }[];
         };
         CurriculumProvenance: {
             /** Format: uuid */
@@ -9759,6 +9860,13 @@ export interface components {
             /** Format: uuid */
             class_id: string;
             grading_scheme_id?: string | null;
+            assessment_ids?: string[];
+            options?: {
+                show_position?: boolean;
+                show_attendance?: boolean;
+                show_fees?: boolean;
+                next_term_begins?: string | null;
+            };
         };
         PostCurriculumProvenanceRequest: {
             /** @enum {string} */
@@ -17785,6 +17893,118 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    listReportCardComments: {
+        parameters: {
+            query: {
+                classId: string;
+                termId: string;
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ReportCardComment"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    saveReportCardComments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutReportCardCommentsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ReportCardComment"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    clearReportCardComments: {
+        parameters: {
+            query: {
+                classId: string;
+                termId: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        cleared: number;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listCurriculumProvenance: {

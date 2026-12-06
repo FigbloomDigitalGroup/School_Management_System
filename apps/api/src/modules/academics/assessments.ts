@@ -4,6 +4,18 @@ import { recordSecurityEvent } from "../audit/audit.js";
 import { getClassById, getSubjectById, getTermById } from "./structure.js";
 import { pgCode } from "./pgError.js";
 import { pageQuery, type Page, type PageInput } from "./pagination.js";
+import {
+  attendanceSection,
+  chosenAssessmentIds,
+  commentsSection,
+  feesSection,
+  positionSection,
+  type AttendanceSection,
+  type CommentsSection,
+  type FeesSection,
+  type PositionSection,
+  type ReportCardOptions,
+} from "./reportCardSections.js";
 
 /**
  * Report-card figures (also enforced by report_card_publications.figures):
@@ -1646,6 +1658,12 @@ export interface PublicReportCard {
         ratings: Array<{ kind: string; item: string; level_code: string }>;
       }>;
     };
+    /** W2.9: each key below is present only when asked for (or, for comments, when one exists). A call with none of the new fields has none. */
+    position?: PositionSection;
+    attendance?: AttendanceSection;
+    fees?: FeesSection;
+    next_term_begins?: string;
+    comments?: CommentsSection;
   };
 }
 
@@ -1656,6 +1674,10 @@ export async function publishReportCard(
     termId: string;
     classId: string;
     gradingSchemeId?: string | null;
+    /** W2.9: the assessments that count; undefined or null = every published one (today's behaviour). */
+    assessmentIds?: string[] | null;
+    /** W2.9: optional sections; undefined or null = none. */
+    options?: ReportCardOptions | null;
     actorUserId: string;
     ip?: string | null;
   },
@@ -1667,11 +1689,14 @@ export async function publishReportCard(
     scheme = await getGradingSchemeById(tx, { tenantId: input.tenantId, schemeId: input.gradingSchemeId });
     if (!scheme) throw notFound("Grading scheme not found");
   }
+  const scope = { tenantId: input.tenantId, classId: input.classId, termId: input.termId };
+  const chosen: string[] | null = input.assessmentIds ? await chosenAssessmentIds(tx, scope, input.assessmentIds) : null;
   const sources = await tx.query<{ id: string }>(
     `SELECT id FROM assessments
       WHERE tenant_id = $1 AND class_id = $2 AND term_id = $3 AND status = 'published' AND archived_at IS NULL
+        AND ($4::uuid[] IS NULL OR id = ANY($4::uuid[]))
       ORDER BY id`,
-    [input.tenantId, input.classId, input.termId],
+    [input.tenantId, input.classId, input.termId, chosen],
   );
   const perLearner = await tx.query<{
     learner_id: string;
@@ -1688,10 +1713,11 @@ export async function publishReportCard(
        FROM assessments a
        JOIN mark_entries m ON m.assessment_id = a.id AND m.tenant_id = a.tenant_id
       WHERE a.tenant_id = $1 AND a.class_id = $2 AND a.term_id = $3 AND a.status = 'published' AND a.archived_at IS NULL
+        AND ($4::uuid[] IS NULL OR a.id = ANY($4::uuid[]))
         AND m.score IS NOT NULL
       GROUP BY m.learner_id
       ORDER BY m.learner_id`,
-    [input.tenantId, input.classId, input.termId],
+    [input.tenantId, input.classId, input.termId, chosen],
   );
   const cbeAssessments = await tx.query<{ id: string }>(
     `SELECT id FROM cbe_assessments
@@ -1787,6 +1813,28 @@ export async function publishReportCard(
       learners: [...competencyByLearner.entries()].map(([learner_id, ratings]) => ({ learner_id, ratings })),
     },
   };
+  // W2.9: the optional sections, appended in this order, each only when asked for (comments: when one exists).
+  const opts = input.options ?? {};
+  const sections: string[] = [];
+  if (opts.showPosition) {
+    figures.position = await positionSection(tx, scope, chosen);
+    sections.push("position");
+  }
+  if (opts.showAttendance) {
+    figures.attendance = await attendanceSection(tx, scope);
+    sections.push("attendance");
+  }
+  if (opts.showFees) {
+    figures.fees = await feesSection(tx, scope);
+    sections.push("fees");
+  }
+  if (opts.nextTermBegins) {
+    figures.next_term_begins = opts.nextTermBegins;
+    sections.push("next_term_begins");
+  }
+  const comments = await commentsSection(tx, scope);
+  if (comments) figures.comments = comments;
+  const usedNewFields = chosen !== null || input.options != null;
   const res = await tx.query<{
     id: string;
     tenant_id: string;
@@ -1812,6 +1860,10 @@ export async function publishReportCard(
       classId: row.class_id,
       termId: row.term_id,
       assessmentIds: figures.assessment_ids,
+      // W2.9: counts and names only, never a comment's words. Absent for a call that uses none of the new fields.
+      ...(usedNewFields || comments
+        ? { sections, assessmentsChosen: chosen !== null, commentCount: comments ? comments.learners.length : 0 }
+        : {}),
     },
     ip: input.ip,
   });
