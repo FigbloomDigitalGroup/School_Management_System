@@ -267,6 +267,8 @@ function AppContent() {
                 loginId={choosePassword.loginId}
                 // API build: until the password was chosen the server refused every school read, so read again for the full session.
                 onDone={() => { passwordChosen.current = true; setChoosePassword(null); if (onApi()) retry.current(); }}
+                // The way out is a prop since the API sign-in reuses this screen as a step (it has its own): see ChoosePassword.tsx.
+                onLeave={signOutOfThisPhone}
               />
             ) : session.role === "parent" ? (
               <ParentDataProvider profileId={session.profileId} accent={session.accent} country={session.country} tenantId={session.tenantId}>

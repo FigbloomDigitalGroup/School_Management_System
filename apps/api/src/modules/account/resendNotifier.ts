@@ -1,6 +1,7 @@
 import { logError, logInfo } from "../../log.js";
 import type { AccountMessage, AccountNotifier, DeliveryResult } from "./notifier.js";
 import { INVITATION_TTL_HOURS, ORG_SIGNUP_SETUP_TTL_DAYS, ORG_SIGNUP_VERIFY_TTL_HOURS, RESET_TTL_MINUTES } from "./service.js";
+import { GUARDIAN_INVITATION_TTL_HOURS } from "./guardianLinking.js";
 
 /**
  * Account e-mail (invitations and password resets) through Resend (https://resend.com).
@@ -62,8 +63,17 @@ export function accountEmail(message: AccountMessage, linkBaseUrl: string): Acco
         `The link works once and expires in ${RESET_TTL_MINUTES} minutes. If you did not ask for this, ignore this e-mail: your password stays the same.`,
       );
     case "guardian_invitation":
-      // Guardian invitations carry no address (they are handed over as a code or QR by the school).
-      return null;
+      // The single-invitation route sends no address (the school hands the code or QR over), and `send` answers `not_configured`
+      // for an empty address before it gets here, so it is unchanged. The bulk route (docs/BULK-INVITATIONS.md) sends the
+      // guardian's own e-mail address; the page behind the link asks the guardian to type that address back and to confirm.
+      // No learner, school or person name is in the message.
+      return render(
+        "You're invited to FigBloom",
+        "Your school has invited you to FigBloom School Management, to see your child's school information.",
+        "Open the invitation",
+        `${linkBaseUrl}/accept-invite?token=${token}`,
+        `You will be asked to type this e-mail address and to confirm that you are the learner's parent or guardian. The link works once and expires in ${GUARDIAN_INVITATION_TTL_HOURS} hours. If you did not expect this e-mail, you can ignore it.`,
+      );
     // The three organisation sign-up messages carry no text typed by the person (no name, no organisation): the address alone says who.
     case "org_signup_verify":
       return render(

@@ -4,7 +4,7 @@ import {
 } from "@figbloom/shared";
 import { API_URL, BACKEND, SUPABASE_ANON_KEY, SUPABASE_URL } from "../env";
 import { buildApiAuthHandlers } from "./apiSessionEnd";
-import { phoneTokenStore } from "./keychainTokenStore";
+import { phoneSessionStore } from "./signInHold";
 
 /**
  * The build chooses the backend (FIG-1907): BACKEND=api in .env, with API_URL, is the new API; anything else (nothing at
@@ -19,7 +19,8 @@ export const client = backendKindFrom(BACKEND) === "api" ? startApi() : startSup
  */
 function startApi(): null {
   initBackend({ kind: "api", apiUrl: API_URL });
-  setApiTokenStore(phoneTokenStore());
+  // The keychain store with the sign-in hold in front of it (signInHold.ts): a sign-in with steps left is kept in memory only.
+  setApiTokenStore(phoneSessionStore());
   setApiAuthHandlers(buildApiAuthHandlers());
   return null;
 }
