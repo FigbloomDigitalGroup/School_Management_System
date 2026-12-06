@@ -31,6 +31,8 @@ Pages: `admin/papers` (`ExamPapers admin`) and `teacher/exams` (`ExamPapers`). C
 | **Scripts** modal (attempt list, marking written answers, releasing results, extensions/excusals, sending scores to Gradebook) | No `GET /online-exam-papers/{paperId}/attempts` or grading/release endpoints |
 | Bloom AI question drafting & paper import buttons | `aiCapabilities().aiDrafting` is false (calls Supabase edge functions) |
 
+**Update (W2.12, API half, migration 156):** the API now has the missing fields for the first four rows above (paper `kind`, `mode` read or online with a typed `body`, `instructions`, `opens_at`, `closes_at`, `duration_minutes`, and `assessment_id` to link an exam), enforces the window and time allowed on a learner's attempt, and has `GET .../online-exam-papers/{paperId}` (the body) and `GET .../me/learner/online-exams/{paperId}`. The web half is NOT done: the flags `readMode`, `scheduling` and `examLink` stay off until it is. What it needs is in `apps/api/docs/EXAM-PAPERS.md`, section 7. PDF papers and the scripts rows (W2.13, F3) are unchanged.
+
 ## How the model is mapped
 
 - `publishedAt` is `published_at` from the list (null when the API sends null or nothing), never `created_at`. Until W0.1 it was `created_at`, so every paper looked published, and the publish route was never called (see "Bug fixed in W0.1"). The "Created" column still shows `created_at`.

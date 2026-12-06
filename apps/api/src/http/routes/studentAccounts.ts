@@ -10,7 +10,7 @@ import {
   revokeStudentAccount,
   studentAccountStatus,
 } from "../../modules/student/accounts.js";
-import { getMyAttempt, listMyOnlineExams, saveMyAnswers } from "../../modules/student/exams.js";
+import { getMyAttempt, getMyOnlineExam, listMyOnlineExams, saveMyAnswers } from "../../modules/student/exams.js";
 import { getMyLearner, LEARNER_NOT_FOUND, myOwnLearner } from "../../modules/student/self.js";
 import { notFound } from "../errors.js";
 import type { RequestAuth } from "../middleware/authContext.js";
@@ -109,6 +109,16 @@ export async function registerStudentAccountRoutes(app: FastifyInstance, pool: A
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       const learnerId = await ownLearnerId(tx, auth, ip);
       return { papers: await listMyOnlineExams(tx, { tenantId: params.tenantId, learnerId }) };
+    });
+  });
+
+  // W2.12: one of the learner's papers, with its instructions, window and (for a read-only paper, once it has opened) its text.
+  app.get(`${ME}/online-exams/:paperId`, async (request) => {
+    const params = request.params as { tenantId: string; paperId: string };
+    assertUuid(params.paperId, "paperId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      const learnerId = await ownLearnerId(tx, auth, ip);
+      return { paper: await getMyOnlineExam(tx, { tenantId: params.tenantId, learnerId, paperId: params.paperId }) };
     });
   });
 

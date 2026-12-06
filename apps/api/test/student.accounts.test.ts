@@ -562,7 +562,7 @@ describe("student accounts", () => {
       const mark = await owner(`SELECT score::text AS s, marked_by FROM attempt_marks WHERE attempt_id = $1`, [attempt.id]);
       expect(mark[0]).toEqual({ s: "2", marked_by: null });
       const listed = (await call("GET", t("/me/learner/online-exams"), me.token)).json().papers.find((p: { id: string }) => p.id === paper);
-      expect(listed.attempts).toEqual([{ id: attempt.id, status: "submitted", started_at: expect.any(String), submitted_at: expect.any(String) }]);
+      expect(listed.attempts).toEqual([{ id: attempt.id, status: "submitted", started_at: expect.any(String), submitted_at: expect.any(String), deadline: null }]); // W2.12 adds `deadline` (null once submitted)
       // a learner cannot start an attempt for anyone through the staff body either (a random learner id)
       expect((await call("POST", t(`/online-exam-papers/${paper}/attempts`), me.token, { learner_id: randomUUID() })).statusCode).toBe(404);
       // staff keep their own path: an administrator starts and marks an attempt for the classmate

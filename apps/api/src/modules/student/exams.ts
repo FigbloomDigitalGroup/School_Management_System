@@ -1,6 +1,7 @@
 import type { Tx } from "../../db/sql.js";
 import { conflict, forbidden, notFound, validationError } from "../../http/errors.js";
 import { startOnlineAttempt, submitOnlineAttempt, type OnlineExamQuestion } from "../academics/higherEd.js";
+import { assertPaperSittable, assertWithinTime, attemptDeadline, examRefusal, windowState, type PaperKindName, type PaperMode, type WindowState } from "../academics/examWindow.js";
 
 /**
  * A learner's online exams (docs/STUDENT-ACCOUNTS.md, owner decision 4): the PUBLISHED papers of their own current-year
@@ -10,6 +11,11 @@ import { startOnlineAttempt, submitOnlineAttempt, type OnlineExamQuestion } from
  * What a learner never sees: a teacher's answer key (`correct_answer` is never selected into a learner's answer), another
  * learner's attempt, an unpublished paper, a paper of another class, and their own score (the API has no "results
  * released" state yet, finding student-4; the teacher reads marks as before).
+ *
+ * W2.12 (docs/EXAM-PAPERS.md): a paper also carries its kind, how it is taken (online, or read on screen), its instructions,
+ * the window it is open and the time allowed. A learner may START only an online paper whose window is open; may SAVE and
+ * SUBMIT only until the attempt's deadline (the earlier of start + time allowed and the closing time) plus two minutes' grace.
+ * The times are judged against the database's now(), carried in every paper row as db_now.
  */
 export const PAPER_NOT_FOUND = "Exam paper not found";
 export const ATTEMPT_NOT_FOUND = "Attempt not found";
@@ -38,12 +44,19 @@ interface PaperRow {
   subject_name: string;
   published_at: Date;
   questions: OnlineExamQuestion[] | null;
+  kind: PaperKindName;
+  mode: PaperMode;
+  instructions: string;
+  opens_at: Date | null;
+  closes_at: Date | null;
+  duration_minutes: number | null;
+  db_now: Date;
 }
 
 /** Published papers of the learner's active memberships of active classes in the current academic year. */
 const PAPERS_SQL = `
   SELECT p.id, p.title, p.max_score::text AS max_score, p.class_id, c.name AS class_name, p.subject_id, s.name AS subject_name,
-         p.published_at, p.questions
+         p.published_at, p.questions, p.kind, p.mode, p.instructions, p.opens_at, p.closes_at, p.duration_minutes, now() AS db_now
     FROM online_exam_papers p
     JOIN classes c ON c.tenant_id = p.tenant_id AND c.id = p.class_id AND c.active = true AND c.archived_at IS NULL
     JOIN subjects s ON s.tenant_id = p.tenant_id AND s.id = p.subject_id
@@ -65,6 +78,8 @@ export interface MyAttemptSummary {
   status: "in_progress" | "submitted";
   started_at: string;
   submitted_at: string | null;
+  /** When this attempt has to be in (an in-progress attempt of a paper with a time limit or a closing time); otherwise null. */
+  deadline: string | null;
 }
 
 export interface MyOnlineExam {
@@ -75,22 +90,27 @@ export interface MyOnlineExam {
   subject: { id: string; name: string };
   published_at: string;
   question_count: number;
+  kind: PaperKindName;
+  mode: PaperMode;
+  instructions: string;
+  opens_at: string | null;
+  closes_at: string | null;
+  duration_minutes: number | null;
+  /** Judged by the database clock: upcoming (not open yet), open, or closed. */
+  window_state: WindowState;
   /** The learner's own attempts at this paper (oldest first). A learner may start one attempt. */
   attempts: MyAttemptSummary[];
 }
 
 const iso = (v: Date | string): string => new Date(v).toISOString();
 
-export async function listMyOnlineExams(tx: Tx, input: { tenantId: string; learnerId: string }): Promise<MyOnlineExam[]> {
-  const papers = await tx.query<PaperRow>(`${PAPERS_SQL} ORDER BY p.published_at DESC, p.id LIMIT 200`, [input.tenantId, input.learnerId]);
-  if (papers.rows.length === 0) return [];
-  const attempts = await tx.query<{ id: string; paper_id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null }>(
-    `SELECT id, paper_id, status, created_at, submitted_at FROM online_exam_attempts
-      WHERE tenant_id = $1 AND learner_id = $2 AND paper_id = ANY($3::uuid[])
-      ORDER BY created_at, id`,
-    [input.tenantId, input.learnerId, papers.rows.map((p) => p.id)],
-  );
-  return papers.rows.map((p) => ({
+function summaryOf(p: PaperRow, a: { id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null }): MyAttemptSummary {
+  const deadline = a.status === "in_progress" ? attemptDeadline(a.created_at, p) : null;
+  return { id: a.id, status: a.status, started_at: iso(a.created_at), submitted_at: a.submitted_at ? iso(a.submitted_at) : null, deadline: deadline ? deadline.toISOString() : null };
+}
+
+function examOf(p: PaperRow, attempts: MyAttemptSummary[]): MyOnlineExam {
+  return {
     id: p.id,
     title: p.title,
     max_score: p.max_score,
@@ -98,10 +118,51 @@ export async function listMyOnlineExams(tx: Tx, input: { tenantId: string; learn
     subject: { id: p.subject_id, name: p.subject_name },
     published_at: iso(p.published_at),
     question_count: p.questions?.length ?? 0,
-    attempts: attempts.rows
-      .filter((a) => a.paper_id === p.id)
-      .map((a) => ({ id: a.id, status: a.status, started_at: iso(a.created_at), submitted_at: a.submitted_at ? iso(a.submitted_at) : null })),
-  }));
+    kind: p.kind,
+    mode: p.mode,
+    instructions: p.instructions,
+    opens_at: p.opens_at ? iso(p.opens_at) : null,
+    closes_at: p.closes_at ? iso(p.closes_at) : null,
+    duration_minutes: p.duration_minutes,
+    window_state: windowState(p, new Date(p.db_now)),
+    attempts,
+  };
+}
+
+async function myAttemptsAt(tx: Tx, input: { tenantId: string; learnerId: string; papers: PaperRow[] }) {
+  return tx.query<{ id: string; paper_id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null }>(
+    `SELECT id, paper_id, status, created_at, submitted_at FROM online_exam_attempts
+      WHERE tenant_id = $1 AND learner_id = $2 AND paper_id = ANY($3::uuid[])
+      ORDER BY created_at, id`,
+    [input.tenantId, input.learnerId, input.papers.map((p) => p.id)],
+  );
+}
+
+export async function listMyOnlineExams(tx: Tx, input: { tenantId: string; learnerId: string }): Promise<MyOnlineExam[]> {
+  const papers = await tx.query<PaperRow>(`${PAPERS_SQL} ORDER BY p.published_at DESC, p.id LIMIT 200`, [input.tenantId, input.learnerId]);
+  if (papers.rows.length === 0) return [];
+  const attempts = await myAttemptsAt(tx, { tenantId: input.tenantId, learnerId: input.learnerId, papers: papers.rows });
+  return papers.rows.map((p) =>
+    examOf(p, attempts.rows.filter((a) => a.paper_id === p.id).map((a) => summaryOf(p, a))),
+  );
+}
+
+export interface MyOnlineExamDetail extends MyOnlineExam {
+  /** The typed text of a read-only paper, from the moment it opens (and after it closes); null for an online paper and before it opens. */
+  body: string | null;
+}
+
+/** One paper of the learner (the same scope as the list). A read-only paper's text is shown once its window has opened. */
+export async function getMyOnlineExam(tx: Tx, input: { tenantId: string; learnerId: string; paperId: string }): Promise<MyOnlineExamDetail> {
+  const paper = await myPaper(tx, input);
+  if (!paper) throw notFound(PAPER_NOT_FOUND);
+  const attempts = await myAttemptsAt(tx, { tenantId: input.tenantId, learnerId: input.learnerId, papers: [paper] });
+  const exam = examOf(paper, attempts.rows.map((a) => summaryOf(paper, a)));
+  let body: string | null = null;
+  if (paper.mode === "read" && exam.window_state !== "upcoming") {
+    body = (await tx.query<{ body: string | null }>(`SELECT body FROM online_exam_papers WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.paperId])).rows[0]?.body ?? null;
+  }
+  return { ...exam, body };
 }
 
 export interface MyAttempt {
@@ -111,7 +172,9 @@ export interface MyAttempt {
   submitted_at: string | null;
   /** The answers saved so far (or submitted): question id to the chosen answer. */
   answers: Record<string, string>;
-  paper: { id: string; title: string; max_score: string; subject: { id: string; name: string }; questions: LearnerQuestion[] };
+  /** When this attempt has to be in (null: no time limit and no closing time). Saving or submitting later than this plus two minutes is refused. */
+  deadline: string | null;
+  paper: { id: string; title: string; max_score: string; instructions: string; duration_minutes: number | null; subject: { id: string; name: string }; questions: LearnerQuestion[] };
 }
 
 async function loadMyAttempt(tx: Tx, input: { tenantId: string; learnerId: string; attemptId: string; lock?: boolean }) {
@@ -135,10 +198,13 @@ function view(attempt: { id: string; status: MyAttempt["status"]; created_at: Da
     started_at: iso(attempt.created_at),
     submitted_at: attempt.submitted_at ? iso(attempt.submitted_at) : null,
     answers: attempt.answers ?? {},
+    deadline: attempt.status === "in_progress" ? (attemptDeadline(attempt.created_at, paper)?.toISOString() ?? null) : null,
     paper: {
       id: paper.id,
       title: paper.title,
       max_score: paper.max_score,
+      instructions: paper.instructions,
+      duration_minutes: paper.duration_minutes,
       subject: { id: paper.subject_id, name: paper.subject_name },
       questions: (paper.questions ?? []).map(forLearner),
     },
@@ -166,6 +232,7 @@ export async function startMyAttempt(
 ): Promise<MyAttempt> {
   const paper = await myPaper(tx, input);
   if (!paper) throw notFound(PAPER_NOT_FOUND);
+  if (paper.mode === "read") throw examRefusal("exam_read_only", "This paper is read on screen, not sat online");
   if (!paper.questions || paper.questions.length === 0) throw conflict("This paper has no questions to answer online");
   const earlier = await tx.query<{ status: string }>(
     `SELECT status FROM online_exam_attempts WHERE tenant_id = $1 AND paper_id = $2 AND learner_id = $3 LIMIT 1`,
@@ -174,6 +241,9 @@ export async function startMyAttempt(
   if (earlier.rows[0]) {
     throw conflict(earlier.rows[0].status === "in_progress" ? "This paper is already started: open the attempt to carry on" : "This paper has already been submitted");
   }
+  // W2.12: a new attempt only while the window is open. (A learner who already started is told so above, and may carry on to
+  // their deadline: the window gates STARTING, the deadline gates ANSWERING.)
+  assertPaperSittable(paper, new Date(paper.db_now));
   const started = await startOnlineAttempt(tx, {
     tenantId: input.tenantId,
     actorUserId: input.actorUserId,
@@ -191,6 +261,7 @@ export async function saveMyAnswers(
 ): Promise<MyAttempt> {
   const { attempt, paper } = await loadMyAttempt(tx, { ...input, lock: true });
   if (attempt.status !== "in_progress") throw conflict("This attempt is already submitted");
+  assertWithinTime(attemptDeadline(attempt.created_at, paper), new Date(paper.db_now));
   checkAnswers(paper, input.answers);
   await tx.query(`UPDATE online_exam_attempts SET answers = $3::jsonb WHERE tenant_id = $1 AND id = $2 AND status = 'in_progress'`, [
     input.tenantId,
@@ -211,6 +282,7 @@ export async function submitMyAttempt(
   if (input.score !== undefined) throw forbidden("A learner submits answers, not a score");
   const { attempt, paper } = await loadMyAttempt(tx, { ...input, lock: true });
   if (attempt.status !== "in_progress") throw conflict("This attempt is already submitted");
+  assertWithinTime(attemptDeadline(attempt.created_at, paper), new Date(paper.db_now));
   const answers = input.answers ?? attempt.answers ?? {};
   checkAnswers(paper, answers);
   const done = await submitOnlineAttempt(tx, {

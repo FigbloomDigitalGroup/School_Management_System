@@ -9899,6 +9899,41 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/online-exam-papers/{paperId}:
+    get:
+      tags: [academics]
+      summary: Read one online exam paper with its typed body (W2.12)
+      description: "The paper as the list shows it, plus `body`: the typed text of a read-only paper (null for an online paper). No questions and no answer key (finding exam-papers-9 stays). Who: resource.academics.write, or a teacher with an active teaching assignment for the paper's class and subject (the rule of PATCH); anyone else gets 403, the same for another teacher's paper and a missing id. An archived paper can be read."
+      operationId: getOnlineExamPaper
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions: [resource.academics.write]
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: paperId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The paper
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [paper]
+                additionalProperties: false
+                properties:
+                  paper: { $ref: "#/components/schemas/OnlineExamPaper" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     patch:
       tags: [academics]
       summary: Edit an online exam paper
@@ -25070,6 +25105,53 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/me/learner/online-exams/{paperId}:
+    get:
+      tags:
+        - family
+      summary: "One of the learner's online exam papers, with its instructions, window and (read-only papers, once open) its text (W2.12)"
+      description: "A learner signed in with a student account; a paper that is not published, not of their own current class, archived or another school's is 404. The typed text of a read-only paper is `body` from the moment the paper opens (it stays after it closes); before that, and for an online paper, `body` is null. No question, answer key or score."
+      operationId: studentMyOnlineExam
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.student.self.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: paperId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [paper]
+                properties:
+                  paper:
+                    $ref: "#/components/schemas/StudentOnlineExam"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/me/learner/online-exam-attempts/{attemptId}:
     get:
       tags:
@@ -30681,6 +30763,14 @@ components:
         - max_score
         - created_at
         - archived_at
+        - kind
+        - mode
+        - instructions
+        - has_body
+        - opens_at
+        - closes_at
+        - duration_minutes
+        - assessment_id
       properties:
         id:
           type: string
@@ -30702,6 +30792,38 @@ components:
         created_at:
           type: string
           format: date-time
+        kind:
+          type: string
+          enum: [exam, assessment]
+          description: An exam, or a test / CAT (migration 156, W2.12). "exam" for every paper made before it.
+        mode:
+          type: string
+          enum: [online, read]
+          description: "online: the learner sits it in the app. read: the learner reads its typed text and nothing is sat online. \"online\" for every paper made before migration 156."
+        instructions:
+          type: string
+          description: What the learner is told before and while sitting it (at most 4000 characters; empty when none).
+        has_body:
+          type: boolean
+          description: Whether a read-only paper has its typed text (the text itself is only on GET .../online-exam-papers/{paperId}). Always false for an online paper.
+        opens_at:
+          type: [string, "null"]
+          format: date-time
+          description: When learners may start it; null means as soon as it is published.
+        closes_at:
+          type: [string, "null"]
+          format: date-time
+          description: When it closes (a learner cannot start it from then, and an attempt in progress is due by then); null means never.
+        duration_minutes:
+          type: [integer, "null"]
+          description: The time allowed once a learner starts (1 to 600); null means no limit beyond closes_at. Online papers only.
+        assessment_id:
+          type: [string, "null"]
+          format: uuid
+          description: The exam (assessment) its scores will go into (same school, class and subject; W2.13 sends them); null for none.
+        body:
+          type: [string, "null"]
+          description: "Only on GET .../online-exam-papers/{paperId}: the typed text of a read-only paper (null for an online paper). Never in a list or an answer to a write."
         published_at:
           type:
             - string
@@ -32653,6 +32775,48 @@ components:
                   - points
                 additionalProperties: false
             - type: "null"
+        kind:
+          type: string
+          enum:
+            - exam
+            - assessment
+        mode:
+          type: string
+          enum:
+            - online
+            - read
+        instructions:
+          type: string
+          maxLength: 4000
+        body:
+          anyOf:
+            - type: string
+              maxLength: 50000
+            - type: "null"
+        opens_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+            - type: "null"
+        closes_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+            - type: "null"
+        duration_minutes:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 600
+            - type: "null"
+        assessment_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            - type: "null"
       required:
         - class_id
         - subject_id
@@ -32708,6 +32872,48 @@ components:
                   - correct_answer
                   - points
                 additionalProperties: false
+            - type: "null"
+        kind:
+          type: string
+          enum:
+            - exam
+            - assessment
+        mode:
+          type: string
+          enum:
+            - online
+            - read
+        instructions:
+          type: string
+          maxLength: 4000
+        body:
+          anyOf:
+            - type: string
+              maxLength: 50000
+            - type: "null"
+        opens_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+            - type: "null"
+        closes_at:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+            - type: "null"
+        duration_minutes:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 600
+            - type: "null"
+        assessment_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
             - type: "null"
       additionalProperties: false
     PostOnlineExamPapersAttemptsRequest:
@@ -38742,9 +38948,13 @@ components:
           type: number
     StudentOnlineExamAttemptSummary:
       type: object
-      required: [id, status, started_at, submitted_at]
+      required: [id, status, started_at, submitted_at, deadline]
       additionalProperties: false
       properties:
+        deadline:
+          type: [string, "null"]
+          format: date-time
+          description: When an in-progress attempt has to be in (the earlier of start + the time allowed and the paper's closing time); null for a submitted attempt or a paper with neither. Saving or submitting more than two minutes later is refused with 409 (details code exam_time_up).
         id:
           type: string
           format: uuid
@@ -38759,9 +38969,32 @@ components:
           format: date-time
     StudentOnlineExam:
       type: object
-      required: [id, title, max_score, class, subject, published_at, question_count, attempts]
+      required: [id, title, max_score, class, subject, published_at, question_count, kind, mode, instructions, opens_at, closes_at, duration_minutes, window_state, attempts]
       additionalProperties: false
       properties:
+        kind:
+          type: string
+          enum: [exam, assessment]
+        mode:
+          type: string
+          enum: [online, read]
+        instructions:
+          type: string
+        opens_at:
+          type: [string, "null"]
+          format: date-time
+        closes_at:
+          type: [string, "null"]
+          format: date-time
+        duration_minutes:
+          type: [integer, "null"]
+        window_state:
+          type: string
+          enum: [upcoming, open, closed]
+          description: Judged by the database clock. A new attempt can be started only while "open" (409 exam_not_open before, exam_closed after).
+        body:
+          type: [string, "null"]
+          description: "Only on GET .../me/learner/online-exams/{paperId}: the typed text of a read-only paper once it has opened; otherwise null. Never in the list."
         id:
           type: string
           format: uuid
@@ -38787,9 +39020,13 @@ components:
             $ref: "#/components/schemas/StudentOnlineExamAttemptSummary"
     StudentOnlineExamAttempt:
       type: object
-      required: [id, status, started_at, submitted_at, answers, paper]
+      required: [id, status, started_at, submitted_at, answers, deadline, paper]
       additionalProperties: false
       properties:
+        deadline:
+          type: [string, "null"]
+          format: date-time
+          description: When the attempt has to be in; null once submitted or when the paper has no time limit and no closing time.
         id:
           type: string
           format: uuid
@@ -38809,9 +39046,13 @@ components:
             type: string
         paper:
           type: object
-          required: [id, title, max_score, subject, questions]
+          required: [id, title, max_score, instructions, duration_minutes, subject, questions]
           additionalProperties: false
           properties:
+            instructions:
+              type: string
+            duration_minutes:
+              type: [integer, "null"]
             id:
               type: string
               format: uuid
