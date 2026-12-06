@@ -4109,6 +4109,7 @@ export interface paths {
          * List announcements (composer)
          * @description Lists announcements for staff with `resource.announcement.read`. Optional `published=true` filters to published only.
          *     Poll filter: `since` keeps the announcements written, or published, at or after it (`created_at` or `published_at`; an announcement cannot be edited).
+         *     Optional `exclude_personal=true` (or `1`) leaves out personal notices: announcements whose audience is ONE person (`audience.kind` = `user`), which leave approvals, behaviour entries and class promotion write, one row per recipient. The admin "Recently sent" list asks for it so those rows do not push the school's own announcements out of its few slots. Absent, empty, `false` or `0` is exactly the list without the parameter, with the same cursors. It works with `published`, `since`, `limit` and `cursor`; a cursor belongs to the query it came from (a cursor issued with the parameter is refused without it and the other way round: `400 validation_error`, "cursor does not match this query"). Any other value is `400 validation_error`. Only the list leaves them out: the notices remain announcements, are still found by id, and still appear in the recipient's inbox.
          */
         get: operations["communicationsListAnnouncements"];
         put?: never;
@@ -21895,6 +21896,8 @@ export interface operations {
         parameters: {
             query?: {
                 published?: "true" | "false" | "1" | "0";
+                /** @description `true` or `1` leaves out personal notices (audience kind `user`, one person). Absent, `false` or `0` leaves the list as it is. */
+                exclude_personal?: "true" | "false" | "1" | "0";
                 /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */

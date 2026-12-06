@@ -108,7 +108,9 @@ export async function apiFetchAnnouncementsData(tenantId: string): Promise<Annou
     listClassesForComposer(tenantId),
     apiClient().get("/v1/tenants/{tenantId}/communications/announcements", {
       path: { tenantId },
-      query: { published: "true", limit: 5 },
+      // "Recently sent" is the school's own announcements: personal notices to one person (leave approvals, behaviour entries,
+      // class promotion: one row per recipient) are left out by the server, or they would fill the five slots.
+      query: { published: "true", exclude_personal: "true", limit: 5 },
       tenantId,
     }),
     readReach(tenantId),
