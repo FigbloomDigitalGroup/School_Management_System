@@ -146,13 +146,19 @@ describe("the Promote window body on the API build", () => {
 });
 
 describe("the words under the title on the API build", () => {
-  it("says plainly that moved learners go to a later year, that nobody is sent a notice, and that the current year is changed separately", () => {
-    expect(PROMOTE_BLURB_API).toContain("Learners you move are placed in a class of a later academic year. Nobody is sent a notice from here. The current academic year is changed separately.");
-    expect(PROMOTE_BLURB_API).not.toMatch(/notice home|sends a notice/i);
+  it("says plainly that moved learners go to a later year, who is told in the app, who is not, and that the current year is changed separately", () => {
+    expect(PROMOTE_BLURB_API).toContain("Learners you move are placed in a class of a later academic year. Families are told in the app: each guardian and the learner's own login gets a notice.");
+    expect(PROMOTE_BLURB_API).toContain("A learner moved into a class of the same year-group (a repeat) is announced as repeating.");
+    expect(PROMOTE_BLURB_API).toContain("A learner left at Stay is not named, and is not told anything. The current academic year is changed separately.");
   });
 
-  it("does not say that repeaters are unsupported", () => {
-    expect(PROMOTE_BLURB_API).not.toMatch(/repeat/i);
+  it("no longer says that nobody is sent a notice (the call sends them now)", () => {
+    expect(PROMOTE_BLURB_API).not.toMatch(/nobody is sent a notice|no notice/i);
+  });
+
+  it("shows the notice lines in the window itself, under the title (the Modal renders the blurb), and does not say that repeaters are unsupported", () => {
+    expect(PROMOTE_BLURB_API).toMatch(/announced as repeating/);
+    expect(PROMOTE_BLURB_API).not.toMatch(/not supported|cannot repeat/i);
   });
 
   it("keeps each learner's select inside its row when a class has a long name (it can shrink, and is capped at over half the row)", () => {
@@ -235,6 +241,16 @@ describe("what the API window reads", () => {
     expect(source).toContain("apiMayTakeLearnersOffRoll");
     expect(source).toMatch(/planPromotion\(cls\.id, rows \?\? \[\], \{ mayTakeOffRoll \}\)/);
     expect(source).toMatch(/defaultPromotionTarget\(roster\.sourceClass, roster\.years, mayOffRoll\)/);
+  });
+
+  it("always asks the API to tell the families: the call's input comes from promotionCallInput, the key's signature covers it, and the confirm and the toast speak of it", () => {
+    expect(source).toContain("const input = promotionCallInput(plan);");
+    expect(source).toContain("promotionSignature(input)");
+    expect(source).toContain("apiPromoteClass(tenantId, cls.id, input, sent.current.key)");
+    expect(source).toContain("describePromotionConfirm(plan, { notifyFamilies: true })");
+    expect(source).toContain("toast(describePromotionDone(done))");
+    // No opt-out: nothing in the window turns the notices off.
+    expect(source).not.toMatch(/notifyFamilies:\s*false|setNotify|notify\w*Checkbox/);
   });
 
   it("offers no Apply button for a read that was cut short", () => {

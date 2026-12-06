@@ -1,15 +1,17 @@
 import {
   PROMOTION_GRADUATE, PROMOTION_MAX_LEARNERS, PROMOTION_OFFICE_ONLY, PROMOTION_REPEAT_UNAVAILABLE, PROMOTION_REPEAT_UNAVAILABLE_VALUE, PROMOTION_TRUNCATED,
-  PROMOTION_WITHDRAWN,
+  PROMOTION_NOTICES_NOT_TOLD, PROMOTION_NOTICES_TOLD, PROMOTION_WITHDRAWN,
   describePromotionSummary, planPromotion, repeatTargetFor,
   type ClassGroup, type PromotionTargetYear,
 } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
 
-/** The words under the title on the API build: what moving a learner does there, and what it does not. */
+/** The words under the title on the API build: what moving a learner does there, who is told in the app (the call sends the notices itself), and what it does not do. */
 export const PROMOTE_BLURB_API =
   "Pick where each learner goes next. A likely choice is already made for every row: check it, don't just trust it. "
-  + "Learners you move are placed in a class of a later academic year. Nobody is sent a notice from here. The current academic year is changed separately.";
+  + "Learners you move are placed in a class of a later academic year. "
+  + `${PROMOTION_NOTICES_TOLD} ${PROMOTION_NOTICES_NOT_TOLD} `
+  + "The current academic year is changed separately.";
 
 export interface PromoteViewRow { id: string; full_name: string; admission_no: string; target: string }
 
