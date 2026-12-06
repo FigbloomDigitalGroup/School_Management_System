@@ -51,7 +51,8 @@ export const blobUtilTransport: UploadTransport = {
 export const UPLOAD_PIXELS: Readonly<Record<StorageOwnerType, number>> = {
   avatar: 1024, school_logo: 1024, payment_proof: 2000,
   directory_document: 2000, export_artifact: 2000, medication_authorization: 2000, general: 2000,
-  homework_attachment: 2000, learning_material: 2000, exam_paper: 2000,
+  homework_attachment: 2000, homework_hand_in: 2000, learning_material: 2000, exam_paper: 2000,
+  announcement_attachment: 2000, chat_attachment: 2000,
 };
 
 /**
