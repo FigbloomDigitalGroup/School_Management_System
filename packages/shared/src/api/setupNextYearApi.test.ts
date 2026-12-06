@@ -4,7 +4,8 @@ import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } fro
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { userMessage } from "./errors";
 import { forgetApiSchools } from "./sessionApi";
-import { apiCreateClassesInYear, apiEnsureAcademicYear, apiFetchNextYearSetup, apiSetUpNextYear } from "./setupApi";
+import { classesToMake } from "../nextYearPlan";
+import { apiCreateClassesInYear, apiEnsureAcademicYear, apiFetchNextYearSetup, apiSetUpNextYear, newClassesFromProposals } from "./setupApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 /**
@@ -157,8 +158,10 @@ describe("apiFetchNextYearSetup", () => {
     const out = await apiFetchNextYearSetup(T, [...levels]);
     expect(out.currentYear).toEqual({ id: YEAR_26, label: "2026", number: 2026 });
     expect(out.target).toEqual({ number: 2027, label: "2027", startsOn: "2027-01-01", endsOn: "2027-12-31", yearId: null });
-    expect(out.rows.map((r) => `${r.sourceName}:${r.kind}`)).toEqual(["Form 1 East:new", "Form 4:graduating"]);
+    // One row each for the year-group above, then the same year-group again where no class feeds it: Form 1 (the entry year) and Form 4 (nothing below it here).
+    expect(out.rows.map((r) => `${r.sourceName}:${r.kind}${r.kind === "new" ? `:${r.purpose}` : ""}`)).toEqual(["Form 1 East:new:above", "Form 1 East:new:intake", "Form 4:graduating", "Form 4:new:repeat"]);
     expect(out.rows[0]).toMatchObject({ name: "Form 2 East", level: "secondary", formLevel: 2, stream: "East" });
+    expect(out.rows[1]).toMatchObject({ name: "Form 1 East", level: "secondary", formLevel: 1, stream: "East", key: "e:again" });
     expect(out.madeCount).toBe(0);
     expect(out.madeNames).toEqual([]);
     // Nothing is written, and next year's classes are not read when next year does not exist.
@@ -176,7 +179,7 @@ describe("apiFetchNextYearSetup", () => {
     });
     const out = await apiFetchNextYearSetup(T, [...levels]);
     expect(out.target).toMatchObject({ number: 2027, yearId: YEAR_27 });
-    expect(out.rows.map((r) => `${r.sourceName}:${r.kind}`)).toEqual(["Form 1 East:already", "Form 1 West:new"]);
+    expect(out.rows.map((r) => `${r.sourceName}:${r.kind}${r.kind === "new" ? `:${r.purpose}` : ""}`)).toEqual(["Form 1 East:already", "Form 1 East:new:intake", "Form 1 West:new:above", "Form 1 West:new:intake"]);
     expect(out.madeCount).toBe(2);
     expect(out.madeNames).toEqual(["Form 2 East", "Hall"]);
     expect(api.callsTo(`GET ${P}/classes`).map((c) => c.query.get("academicYearId")).sort()).toEqual([YEAR_26, YEAR_27].sort());
@@ -254,5 +257,69 @@ describe("apiSetUpNextYear", () => {
     expect(api.callsTo(`POST ${P}/academic-years`)).toHaveLength(1);
     expect(api.callsTo(`POST ${P}/classes`).map((c) => (c.body as { name: string }).name)).toEqual(["A", "B", "C", "C"]);
     expect(inYear27).toHaveLength(3);
+  });
+});
+
+describe("the classes proposed for the same year-group again, made through the API", () => {
+  const levels = ["pre_primary", "primary", "junior_secondary", "senior_school", "secondary"] as const;
+  const senior = (o: Record<string, unknown> = {}) => klass({ id: "g10", name: "Grade 10 A", form_level: 10, education_level: "senior_school", pathway: "stem", stream: "A", room: " Lab 2 ", ...o });
+
+  it("makes the new-intake and repeat classes with the level, year-group, pathway, stream and room of the class they come from, and no class teacher", async () => {
+    const inYear27: unknown[] = [];
+    boot({
+      [`GET ${P}/academic-years`]: list("academic_years", [year(), year27()]),
+      [`GET ${P}/classes`]: (call) => list("classes", call.query.get("academicYearId") === YEAR_27 ? inYear27 : [
+        klass({ id: "e", name: "Form 1 East", form_level: 1, stream: "East", room: "Hall 3" }), senior(),
+      ]),
+      [`POST ${P}/classes`]: (call) => {
+        const b = call.body as Record<string, unknown>;
+        inYear27.push(klass({ id: `n${inYear27.length}`, academic_year_id: YEAR_27, name: b.name, form_level: b.form_level, education_level: b.education_level, pathway: b.pathway, stream: b.stream }));
+        return { status: 201, body: { school_class: klass() } };
+      },
+    });
+    const setup = await apiFetchNextYearSetup(T, [...levels]);
+    expect(setup.rows.map((r) => `${r.sourceName}:${r.kind === "new" ? `${r.purpose}:${r.name}` : r.kind}`)).toEqual([
+      "Grade 10 A:above:Grade 11 A", "Grade 10 A:repeat:Grade 10 A", "Form 1 East:above:Form 2 East", "Form 1 East:intake:Form 1 East",
+    ]);
+    const toMake = classesToMake(setup.rows, new Map());
+    const out = await apiSetUpNextYear(T, 2027, newClassesFromProposals(toMake));
+    expect(out.classesMade).toBe(4);
+    const sent = api.callsTo(`POST ${P}/classes`).map((c) => c.body);
+    expect(sent).toEqual([
+      { academic_year_id: YEAR_27, name: "Grade 11 A", form_level: 11, education_level: "senior_school", pathway: "stem", stream: "A", room: "Lab 2", class_teacher_staff_id: null },
+      { academic_year_id: YEAR_27, name: "Grade 10 A", form_level: 10, education_level: "senior_school", pathway: "stem", stream: "A", room: "Lab 2", class_teacher_staff_id: null },
+      { academic_year_id: YEAR_27, name: "Form 2 East", form_level: 2, education_level: "secondary", pathway: null, stream: "East", room: "Hall 3", class_teacher_staff_id: null },
+      { academic_year_id: YEAR_27, name: "Form 1 East", form_level: 1, education_level: "secondary", pathway: null, stream: "East", room: "Hall 3", class_teacher_staff_id: null },
+    ]);
+    // The source classes had class teachers; none was sent, and nothing but the year and the classes was written.
+    expect(sent.every((b) => (b as { class_teacher_staff_id: unknown }).class_teacher_staff_id === null)).toBe(true);
+    expect(posts()).toEqual(["/classes", "/classes", "/classes", "/classes"]);
+
+    // Run again after they were made: nothing is left to propose, so nothing is sent.
+    const again = await apiFetchNextYearSetup(T, [...levels]);
+    expect(again.rows.some((r) => r.kind === "new")).toBe(false);
+    expect(again.madeCount).toBe(4);
+  });
+
+  it("run again after a refusal part-way, proposes only the classes still missing (the intake class too)", async () => {
+    const inYear27: unknown[] = [];
+    let refuse = true;
+    boot({
+      [`GET ${P}/academic-years`]: list("academic_years", [year(), year27()]),
+      [`GET ${P}/classes`]: (call) => list("classes", call.query.get("academicYearId") === YEAR_27 ? inYear27 : [klass({ id: "e", name: "Form 1 East", form_level: 1, stream: "East" })]),
+      [`POST ${P}/classes`]: (call) => {
+        const b = call.body as Record<string, unknown>;
+        if (b.name === "Form 1 East" && refuse) return refused("conflict", 409, "A class with that name exists");
+        inYear27.push(klass({ id: `n${inYear27.length}`, academic_year_id: YEAR_27, name: b.name, form_level: b.form_level, education_level: b.education_level, pathway: b.pathway, stream: b.stream }));
+        return { status: 201, body: { school_class: klass() } };
+      },
+    });
+    const first = await apiFetchNextYearSetup(T, [...levels]);
+    await expect(apiSetUpNextYear(T, 2027, newClassesFromProposals(classesToMake(first.rows, new Map())))).rejects.toThrow('1 of 2 classes were added. "Form 1 East" was not');
+    refuse = false;
+    const second = await apiFetchNextYearSetup(T, [...levels]);
+    expect(second.rows.map((r) => `${r.kind}${r.kind === "new" ? `:${r.purpose}` : ""}`)).toEqual(["already", "new:intake"]);
+    expect(await apiSetUpNextYear(T, 2027, newClassesFromProposals(classesToMake(second.rows, new Map())))).toMatchObject({ classesMade: 1 });
+    expect((await apiFetchNextYearSetup(T, [...levels])).rows.some((r) => r.kind === "new")).toBe(false);
   });
 });

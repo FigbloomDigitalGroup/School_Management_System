@@ -1,8 +1,18 @@
-import { CLASS_NAME_MAX, yearLabel, type NextYearRow, type NextYearTarget } from "@figbloom/shared";
+import { CLASS_NAME_MAX, yearLabel, type NewClassProposal, type NextYearRow, type NextYearTarget } from "@figbloom/shared";
 
 /** The words under the title of the "Set up next year" window: what it does, and what it leaves alone. */
 export const NEXT_YEAR_BLURB =
   "Makes next year's classes now so you can move learners into them. Nothing changes for this year. Teachers, subjects and timetables are not copied.";
+
+/**
+ * The short label on a class proposed for the SAME year-group as the class it is made from (the others carry none). "New intake": no year-group
+ * below this one is taught here, so this is where new learners join (Form 1, PP1). "For learners who repeat": the learners come from the year-group
+ * below, and this class is for the ones who stay in their year-group.
+ */
+export const NEXT_YEAR_INTAKE_LABEL = "New intake";
+export const NEXT_YEAR_REPEAT_LABEL = "For learners who repeat";
+export const nextYearPurposeLabel = (purpose: NewClassProposal["purpose"]): string | null =>
+  purpose === "intake" ? NEXT_YEAR_INTAKE_LABEL : purpose === "repeat" ? NEXT_YEAR_REPEAT_LABEL : null;
 
 /** What to do once the classes exist (said in the window after Apply, and nowhere before). */
 export const NEXT_YEAR_NEXT_STEPS = "Next: open each class and press Promote. Start next year's term when everyone has moved.";
@@ -38,8 +48,9 @@ export function SetUpNextYearView({ currentLabel, target, madeCount, rows, disab
   madeCount: number;
   rows: NextYearViewRow[];
   disabled?: boolean;
-  onName: (sourceId: string, name: string) => void;
-  onTick: (sourceId: string, checked: boolean) => void;
+  /** `key` is the row's `NextYearRow.key`: a class can have two rows (the year-group above, and the same one again). */
+  onName: (key: string, name: string) => void;
+  onTick: (key: string, checked: boolean) => void;
 }) {
   if (!currentLabel || !target) {
     return (
@@ -97,7 +108,7 @@ export function SetUpNextYearView({ currentLabel, target, madeCount, rows, disab
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => <NextYearTableRow key={r.row.sourceId} r={r} disabled={disabled} onName={onName} onTick={onTick} />)}
+                {rows.map((r) => <NextYearTableRow key={r.row.key} r={r} disabled={disabled} onName={onName} onTick={onTick} />)}
               </tbody>
             </table>
           </div>
@@ -108,7 +119,7 @@ export function SetUpNextYearView({ currentLabel, target, madeCount, rows, disab
 }
 
 function NextYearTableRow({ r, disabled, onName, onTick }: {
-  r: NextYearViewRow; disabled?: boolean; onName: (sourceId: string, name: string) => void; onTick: (sourceId: string, checked: boolean) => void;
+  r: NextYearViewRow; disabled?: boolean; onName: (key: string, name: string) => void; onTick: (key: string, checked: boolean) => void;
 }) {
   const row = r.row;
   if (row.kind === "graduating") {
@@ -137,15 +148,17 @@ function NextYearTableRow({ r, disabled, onName, onTick }: {
       </tr>
     );
   }
+  // The year-group above is the plain case; a class made for the SAME year-group says why, and is named for a screen reader by that.
+  const purposeLabel = nextYearPurposeLabel(row.purpose);
   return (
-    <tr data-kind="new" className="border-b border-line-soft align-top last:border-0">
+    <tr data-kind="new" data-purpose={row.purpose} className="border-b border-line-soft align-top last:border-0">
       <td className="px-3 py-2">
         <input
           type="checkbox"
           checked={r.checked}
           disabled={disabled}
-          onChange={(e) => onTick(row.sourceId, e.target.checked)}
-          aria-label={`Make next year's class for ${row.sourceName}`}
+          onChange={(e) => onTick(row.key, e.target.checked)}
+          aria-label={purposeLabel ? `${purposeLabel}: make a class like ${row.sourceName}` : `Make next year's class for ${row.sourceName}`}
           style={{ accentColor: "#17402A" }}
         />
       </td>
@@ -155,11 +168,12 @@ function NextYearTableRow({ r, disabled, onName, onTick }: {
           value={r.name}
           disabled={disabled || !r.checked}
           maxLength={CLASS_NAME_MAX}
-          onChange={(e) => onName(row.sourceId, e.target.value)}
-          aria-label={`Name of next year's class for ${row.sourceName}`}
+          onChange={(e) => onName(row.key, e.target.value)}
+          aria-label={purposeLabel ? `${purposeLabel}: name of the class like ${row.sourceName}` : `Name of next year's class for ${row.sourceName}`}
           aria-invalid={r.problem ? true : undefined}
           className="w-full rounded-md border border-[#D3DAD5] px-2.5 py-1.5 text-[13px] outline-none disabled:bg-sunken disabled:text-ink-faint"
         />
+        {purposeLabel && <span data-testid="purpose" className="mt-1 inline-block rounded-full border border-line-soft px-2 py-0.5 text-[11px] text-ink-muted">{purposeLabel}</span>}
         {r.problem && <span role="alert" className="mt-1 block text-[11.5px] text-warn-ink">{r.problem}</span>}
       </td>
       <td className="px-2 py-2 font-mono text-[12px]">{yearLabel(row.level, row.formLevel)}</td>

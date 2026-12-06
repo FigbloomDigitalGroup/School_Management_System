@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "./api/errors";
 import {
   PROMOTION_GRADUATE, PROMOTION_REPEAT_UNAVAILABLE, PROMOTION_WITHDRAWN, defaultPromotionTarget, describePromotionConfirm, describePromotionDone,
-  describePromotionError, describePromotionSummary, planPromotion, promotionOutcomeUnknown, promotionSignature, repeatTargetFor,
-  type PromotionTargetYear,
+  describePromotionError, describePromotionSummary, planPromotion, promotionMayApply, promotionOutcomeUnknown, promotionSignature, promotionWindowFromRoster,
+  repeatTargetFor,
+  type PromotionRosterClassInput, type PromotionRosterInput, type PromotionTargetYear,
 } from "./promotion";
 import type { ClassGroup, ClassLevel } from "./types";
 
@@ -257,5 +258,124 @@ describe("describePromotionError", () => {
     expect(describePromotionError(e(409, "conflict", "Some of these learners are not active members of this class."), true))
       .toBe("Some of these learners are not active members of this class. Close this window and open the class again, then check who is still in it.");
     expect(describePromotionError(e(422, "idempotency_key_reused", "Idempotency-Key was used with a different request"), true)).toMatch(/already used for different choices/);
+  });
+});
+
+describe("defaultPromotionTarget for someone who may not take learners off the roll", () => {
+  it("is Stay, not Graduating, at the top of the school (Form 4, Grade 12)", () => {
+    const form4 = cls("f4", "secondary", 4, "East");
+    expect(defaultPromotionTarget(form4, [])).toBe(PROMOTION_GRADUATE);
+    expect(defaultPromotionTarget(form4, [], true)).toBe(PROMOTION_GRADUATE);
+    expect(defaultPromotionTarget(form4, [], false)).toBe("f4");
+    expect(defaultPromotionTarget(cls("g12", "senior_school", 12, null), [], false)).toBe("g12");
+  });
+
+  it("is the same class as before below the top (a move up, or Stay when next year has no class yet)", () => {
+    const years = [year("y27", "2027-01-01", [cls("f3e", "secondary", 3, "East")])];
+    expect(defaultPromotionTarget(cls("src", "secondary", 2, "East"), years, false)).toBe("f3e");
+    expect(defaultPromotionTarget(cls("src", "secondary", 2, "East"), [], false)).toBe("src");
+  });
+});
+
+describe("planPromotion for someone who may not take learners off the roll", () => {
+  const rows = [
+    { id: "a", target: "f3e" }, { id: "b", target: PROMOTION_GRADUATE }, { id: "c", target: PROMOTION_WITHDRAWN }, { id: "d", target: "src" }, { id: "e", target: "f3e" },
+  ];
+
+  it("never names leavers or graduates: such a row stays, and the rest of the plan is the same", () => {
+    const plan = planPromotion("src", rows, { mayTakeOffRoll: false });
+    expect(plan.leavers).toEqual([]);
+    expect(plan.graduates).toEqual([]);
+    expect(plan.offRoll).toBe(0);
+    expect(plan.moves).toEqual([{ to_class_id: "f3e", learner_ids: ["a", "e"] }]);
+    expect(plan.moved).toBe(2);
+    expect(plan.staying).toBe(3);
+  });
+
+  it("is unchanged for everyone else, with the option or without it", () => {
+    const plain = planPromotion("src", rows);
+    expect(planPromotion("src", rows, { mayTakeOffRoll: true })).toEqual(plain);
+    expect(plain.graduates).toEqual(["b"]);
+    expect(plain.leavers).toEqual(["c"]);
+    expect(plain.offRoll).toBe(2);
+  });
+
+  it("gives a signature with neither list for such a row, so the Idempotency-Key does not depend on a hidden choice", () => {
+    expect(promotionSignature(planPromotion("src", rows, { mayTakeOffRoll: false }))).toBe(
+      JSON.stringify({ moves: [{ to_class_id: "f3e", learner_ids: ["a", "e"] }], leavers: [], graduates: [] }),
+    );
+  });
+});
+
+describe("the roster read, as the window uses it", () => {
+  const rc = (id: string, name: string, academic_year_id: string, form_level: number | null, stream: string | null, o: Partial<PromotionRosterClassInput> = {}): PromotionRosterClassInput => ({
+    id, name, academic_year_id, education_level: "secondary", form_level, pathway: null, stream, room: null, ...o,
+  });
+  const ry = (id: string, label: string, starts_on: string, is_current = false) => ({ id, label, starts_on, ends_on: `${starts_on.slice(0, 4)}-12-31`, is_current });
+  const roster = (o: Partial<PromotionRosterInput> = {}): PromotionRosterInput => ({
+    class: rc("src", "Form 2 East", "y26", 2, "East", { room: "B2" }),
+    current_academic_year_id: "y26",
+    years: [ry("y27", "2027", "2027-01-01"), ry("y28", "2028", "2028-01-01")],
+    targets: [rc("f3e", "Form 3 East", "y27", 3, "East"), rc("f3w", "Form 3 West", "y27", 3, "West"), rc("f4e", "Form 4 East", "y28", 4, "East")],
+    learners: [{ id: "l1", full_name: "Amina Otieno", admission_no: "1001" }, { id: "l2", full_name: "Brian Kamau", admission_no: "1002" }],
+    truncated: false,
+    ...o,
+  });
+
+  it("builds the class, the years with their classes grouped under each, the learners and the current year from the one answer", () => {
+    const w = promotionWindowFromRoster(roster(), "t1");
+    expect(w.sourceClass).toEqual({ id: "src", tenant_id: "t1", name: "Form 2 East", level: "secondary", form_level: 2, pathway: null, stream: "East", class_teacher_id: null, room: "B2" });
+    expect(w.currentAcademicYearId).toBe("y26");
+    expect(w.years.map((y) => [y.id, y.label, y.starts_on, y.classes.map((c) => c.id)])).toEqual([
+      ["y27", "2027", "2027-01-01", ["f3e", "f3w"]],
+      ["y28", "2028", "2028-01-01", ["f4e"]],
+    ]);
+    expect(w.years[0]!.classes[0]).toMatchObject({ tenant_id: "t1", level: "secondary", form_level: 3, stream: "East", name: "Form 3 East" });
+    expect(w.learners).toEqual([{ id: "l1", full_name: "Amina Otieno", admission_no: "1001" }, { id: "l2", full_name: "Brian Kamau", admission_no: "1002" }]);
+    expect(w.truncated).toBe(false);
+  });
+
+  it("sorts the years earliest first whatever order they arrive in, and keeps the API's order of classes inside a year", () => {
+    const w = promotionWindowFromRoster(roster({ years: [ry("y28", "2028", "2028-01-01"), ry("y27", "2027", "2027-01-01")] }), "t1");
+    expect(w.years.map((y) => y.id)).toEqual(["y27", "y28"]);
+    expect(w.years[0]!.classes.map((c) => c.id)).toEqual(["f3e", "f3w"]);
+  });
+
+  it("never lists the class itself as a target, even if the read does", () => {
+    const w = promotionWindowFromRoster(roster({ targets: [rc("src", "Form 2 East", "y27", 2, "East"), rc("f3e", "Form 3 East", "y27", 3, "East")] }), "t1");
+    expect(w.years.flatMap((y) => y.classes.map((c) => c.id))).toEqual(["f3e"]);
+  });
+
+  it("leaves out a year with no active class, and a class whose year is not in the list", () => {
+    const w = promotionWindowFromRoster(roster({ targets: [rc("f3e", "Form 3 East", "y27", 3, "East"), rc("lost", "Form 9", "y-unknown", 3, null)] }), "t1");
+    expect(w.years.map((y) => y.id)).toEqual(["y27"]);
+    expect(w.years[0]!.classes.map((c) => c.id)).toEqual(["f3e"]);
+    expect(promotionWindowFromRoster(roster({ targets: [] }), "t1").years).toEqual([]);
+    expect(promotionWindowFromRoster(roster({ years: [], targets: [] }), "t1").years).toEqual([]);
+  });
+
+  it("carries a missing current year as null, and reads a class with no level or year as the first of its level", () => {
+    const w = promotionWindowFromRoster(roster({ current_academic_year_id: null, class: rc("src", "Class", "y26", null, null, { education_level: "junior_secondary" }) }), "t1");
+    expect(w.currentAcademicYearId).toBeNull();
+    expect(w.sourceClass).toMatchObject({ level: "junior_secondary", form_level: 7, stream: null, room: null });
+    expect(promotionWindowFromRoster(roster({ class: rc("src", "Class", "y26", null, null, { education_level: null }) }), "t1").sourceClass).toMatchObject({ level: "secondary", form_level: 1 });
+  });
+
+  it("carries truncated through, so the window can refuse to apply", () => {
+    expect(promotionWindowFromRoster(roster({ truncated: true }), "t1").truncated).toBe(true);
+  });
+});
+
+describe("promotionMayApply", () => {
+  it("is false for a read that was cut short, whatever is chosen", () => {
+    expect(promotionMayApply({ truncated: true, named: 3 })).toBe(false);
+    expect(promotionMayApply({ truncated: true, named: 500 })).toBe(false);
+  });
+
+  it("needs at least one learner named and no more than one call holds", () => {
+    expect(promotionMayApply({ truncated: false, named: 0 })).toBe(false);
+    expect(promotionMayApply({ truncated: false, named: 1 })).toBe(true);
+    expect(promotionMayApply({ truncated: false, named: 500 })).toBe(true);
+    expect(promotionMayApply({ truncated: false, named: 501 })).toBe(false);
   });
 });

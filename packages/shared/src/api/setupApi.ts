@@ -1,13 +1,14 @@
 import { LEVELS, subjectOffered, yearSortKey } from "../levels";
 import type { ClassGroup, ClassLevel, Subject, Term } from "../types";
 import { NotOnApiError } from "../capabilities";
-import { planNextYear, type NextYearRow } from "../nextYearPlan";
-import { PROMOTION_MAX_CLASSES, PROMOTION_MAX_LEARNERS, type PromotionTargetYear } from "../promotion";
+import { planNextYear, type NewClassProposal, type NextYearRow } from "../nextYearPlan";
+import { PROMOTION_MAX_CLASSES, PROMOTION_MAX_LEARNERS, promotionWindowFromRoster, type PromotionTargetYear, type PromotionWindowData } from "../promotion";
 import type { PromotionRosterRow } from "../schoolSetup";
 import { apiClient } from "./client";
 import { isApiError, userMessage } from "./errors";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
+import { permissionCodes } from "./sessionApi";
 
 /**
  * Setting a school up on the API (FIG-1890): the API side of schoolSetup.ts. The screens call the same functions; on an API
@@ -425,6 +426,14 @@ export async function apiFetchNextYearSetup(tenantId: string, schoolLevels: Clas
 export interface NextYearResult { year: AcademicYear; yearMade: boolean; classesMade: number }
 
 /**
+ * What `apiSetUpNextYear` is given for the ticked proposals (`classesToMake`): the name as edited, the level, year-group, pathway, stream and room,
+ * and NEVER a class teacher, whichever way the class was proposed (the year-group above, new intake, or for learners who repeat).
+ */
+export function newClassesFromProposals(proposals: NewClassProposal[]): ApiNewClass[] {
+  return proposals.map((c) => ({ name: c.name, level: c.level, formLevel: c.formLevel, pathway: c.pathway, stream: c.stream, room: c.room, classTeacherId: null }));
+}
+
+/**
  * Applies "Set up next year": finds or makes the year (not current), then makes the classes one by one. A refusal of the year stops it before any
  * class; a refusal of a class says how many were made (the year and those classes stay, and running it again proposes only the rest).
  * No learner, teacher, subject or timetable is touched, and the current year is not changed.
@@ -466,7 +475,33 @@ export async function apiPromoteClass(tenantId: string, classId: string, input: 
 }
 
 /**
- * The class's active learners, by name: the API side of `fetchPromotionRoster`. A learner who was archived keeps an ACTIVE membership
+ * Everything the Promote window needs about ONE class, in ONE call (`GET .../classes/{classId}/promotion-roster`, "The roster read" in
+ * apps/api/docs/CLASS-PROMOTION.md): the class, its active learners, the later academic years and the active classes in them. It answers the
+ * people who may promote the class (a holder of the Academics right, and the class teacher of THIS class) and nobody else, so it works for an
+ * Academics-only administrator (no People right) and for a class teacher (who sees no other teacher's class in `GET /classes`). The API's own
+ * refusal (403, 404, 400) is raised and shown, never an empty window. `truncated` says the lists were cut short: the window then offers no Apply.
+ */
+export async function apiFetchPromotionRosterRead(tenantId: string, classId: string): Promise<PromotionWindowData> {
+  const r = await apiClient().get("/v1/tenants/{tenantId}/classes/{classId}/promotion-roster", { path: { tenantId, classId }, tenantId });
+  return promotionWindowFromRoster(r.promotion_roster, tenantId);
+}
+
+/**
+ * Whether the signed-in person may take learners off the roll (`resource.learner.write`, the People right: archiving a learner needs it, and so
+ * does naming leavers or graduates in a promotion, a class teacher included, until the owner decides otherwise). Read from the person's own
+ * permission list (`GET /v1/rbac/permissions`); when it cannot be read the answer is NO, so Graduating and Leaving stay hidden rather than
+ * offered and refused. Only what the screen shows: the API decides.
+ */
+export async function apiMayTakeLearnersOffRoll(tenantId: string): Promise<boolean> {
+  try {
+    return (await permissionCodes(tenantId)).includes("resource.learner.write");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Not used by the Promote window any more (it reads `apiFetchPromotionRosterRead`). The class's active learners, by name: the API side of `fetchPromotionRoster`. A learner who was archived keeps an ACTIVE membership
  * (archiving does not end it), and the promotion refuses such a learner, so only learners who are active themselves are listed.
  * Reading the names needs `resource.learner.read` (the People area): without it the API's own refusal is raised and shown, never an
  * empty roster. `profile_id` is null here: it only served the notices, which the API call does not send.
@@ -491,7 +526,7 @@ export async function apiFetchPromotionRoster(classId: string): Promise<Promotio
 }
 
 /**
- * Where a class's learners may go: the school's active classes in academic years that START AFTER the class's own year (the API's rule),
+ * Not used by the Promote window any more (it reads `apiFetchPromotionRosterRead`). Where a class's learners may go: the school's active classes in academic years that START AFTER the class's own year (the API's rule),
  * grouped by year, earliest year first, a year with no active class left out. Empty when the school has no later year or no class in
  * one: the screen then says so. The class must be one of the school's active classes (an archived class has nobody to promote).
  */

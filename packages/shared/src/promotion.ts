@@ -1,6 +1,6 @@
 import { isApiError, userMessage } from "./api/errors";
-import { nextYear } from "./levels";
-import type { ClassGroup } from "./types";
+import { LEVELS, nextYear } from "./levels";
+import type { ClassGroup, ClassLevel } from "./types";
 
 /**
  * Promoting a class at the year's end, the parts that need no network (W2.15, apps/api/docs/CLASS-PROMOTION.md). The API's
@@ -17,6 +17,14 @@ export const PROMOTION_REPEAT_UNAVAILABLE_VALUE = "REPEAT_UNAVAILABLE";
 
 /** The one line shown when the Repeat choice is disabled: next year has no class of this year-group. */
 export const PROMOTION_REPEAT_UNAVAILABLE = "Next year has no class for this year-group yet. Set up next year first.";
+
+/** Shown to someone who may move learners but may not take them off the roll (a class teacher without the People right): why Graduating and Leaving are not offered. */
+export const PROMOTION_OFFICE_ONLY = "Graduating and leaving are done by the school office.";
+
+/** Shown instead of the learners when the roster read was cut short: a list that is cut short would leave learners out of the call. */
+export const PROMOTION_TRUNCATED =
+  "This class cannot be promoted from here. The school has more learners in this class (over 500), more classes next year (over 500) or more academic years later on (over 100) than one promotion can hold, "
+  + "and promoting from a cut-short list would leave learners out. Nothing has been changed. Ask the school office for help.";
 
 /** The API's limits for one call (`PromotionBody`, apps/api/src/http/routes/academicsStructure.ts). */
 export const PROMOTION_MAX_LEARNERS = 500;
@@ -57,7 +65,7 @@ function firstClassOf(
 /**
  * Where a class's learners go unless the person says otherwise. SAFE: it never sends a class off the roll because next year's
  * classes were not made yet.
- *  - The top of the school (`nextYear` is null: Grade 12, Form 4): Graduating.
+ *  - The top of the school (`nextYear` is null: Grade 12, Form 4): Graduating, or Stay for someone who may not take learners off the roll.
  *  - Otherwise the class of the next year-group (across levels: PP2 to Grade 1, Grade 6 to Grade 7, Grade 9 to Grade 10) in the
  *    EARLIEST later academic year that has one, the same stream first, else the first of the list.
  *  - Otherwise (there is a next year-group but no class for it yet): stay, not moved (the source class's own id).
@@ -65,9 +73,11 @@ function firstClassOf(
 export function defaultPromotionTarget(
   source: Pick<ClassGroup, "id" | "level" | "form_level" | "stream">,
   years: PromotionTargetYear[],
+  /** False for someone who may move learners but not take them off the roll: the top of the school is then Stay, never Graduating. */
+  mayTakeOffRoll = true,
 ): string {
   const next = nextYear(source.level, source.form_level);
-  if (!next) return PROMOTION_GRADUATE;
+  if (!next) return mayTakeOffRoll ? PROMOTION_GRADUATE : source.id;
   const found = firstClassOf(years, next.level, next.year, (atNext) => atNext.find((c) => c.stream === source.stream) ?? atNext[0]!);
   return found ? found.cls.id : source.id;
 }
@@ -100,15 +110,18 @@ export function repeatTargetFor(
 /**
  * The one call a screen sends: movers grouped by target class (in the order each class first appears), Graduating rows as `graduates` and
  * Leaving rows as `leavers`, and the rest are not named. The same rows always give the same plan, in the same order, so a retry sends the
- * same body.
+ * same body. With `mayTakeOffRoll: false` (a class teacher without the People right) no row is ever sent as a leaver or a graduate.
  */
-export function planPromotion(sourceId: string, rows: PromotionChoice[]): PromotionPlan {
+export function planPromotion(sourceId: string, rows: PromotionChoice[], options: { mayTakeOffRoll?: boolean } = {}): PromotionPlan {
+  const mayTakeOffRoll = options.mayTakeOffRoll ?? true;
   const byClass = new Map<string, string[]>();
   const leavers: string[] = [];
   const graduates: string[] = [];
   let staying = 0;
   for (const r of rows) {
-    if (r.target === PROMOTION_GRADUATE) graduates.push(r.id);
+    // Someone who may not take learners off the roll never sends `leavers` or `graduates`: a row that somehow holds either stays (not named).
+    if (!mayTakeOffRoll && (r.target === PROMOTION_GRADUATE || r.target === PROMOTION_WITHDRAWN)) staying++;
+    else if (r.target === PROMOTION_GRADUATE) graduates.push(r.id);
     else if (r.target === PROMOTION_WITHDRAWN) leavers.push(r.id);
     else if (r.target === sourceId) staying++;
     else byClass.set(r.target, [...(byClass.get(r.target) ?? []), r.id]);
@@ -174,4 +187,67 @@ export function describePromotionError(err: unknown, sentLeavers: boolean): stri
   if (err.status === 422) return "That request was already used for different choices. Press Apply again to send what is on the screen now.";
   if (promotionOutcomeUnknown(err)) return `${words} Press Apply again to try once more. Nothing is applied twice.`;
   return words;
+}
+
+// ---------------------------------------------------------------- the roster read
+
+/** What `GET .../classes/{classId}/promotion-roster` answers, as far as the window uses it (the generated `ClassPromotionRoster` fits). */
+export interface PromotionRosterClassInput {
+  id: string; name: string; academic_year_id: string;
+  education_level: ClassLevel | null; form_level: number | null; pathway: NonNullable<ClassGroup["pathway"]> | null; stream: string | null; room: string | null;
+}
+export interface PromotionRosterInput {
+  class: PromotionRosterClassInput;
+  current_academic_year_id: string | null;
+  years: { id: string; label: string; starts_on: string; ends_on: string; is_current: boolean }[];
+  targets: PromotionRosterClassInput[];
+  learners: { id: string; full_name: string; admission_no: string }[];
+  truncated: boolean;
+}
+
+/** Everything the Promote window on the API build needs about one class, from that one read. */
+export interface PromotionWindowData {
+  sourceClass: ClassGroup;
+  /** The school's current academic year, or null when none is set. */
+  currentAcademicYearId: string | null;
+  /** Later years, earliest first, each with its active classes; a year with no active class is left out. The class itself is never among them. */
+  years: PromotionTargetYear[];
+  learners: { id: string; full_name: string; admission_no: string }[];
+  /** True when the read was cut short (over 500 learners, 500 target classes or 100 years): the window then offers no Apply. */
+  truncated: boolean;
+}
+
+/** The screen's class model from the read's class: a class that never said its level or year is read as the first of its level, never a made-up 0 (as `classGroupFromApi`). */
+function classGroupOfRoster(c: PromotionRosterClassInput, tenantId: string): ClassGroup {
+  const level: ClassLevel = c.education_level ?? "secondary";
+  return {
+    id: c.id, tenant_id: tenantId, name: c.name, level, form_level: c.form_level ?? LEVELS[level].min,
+    pathway: c.pathway, stream: c.stream, class_teacher_id: null, room: c.room ?? null,
+  };
+}
+
+/**
+ * The roster read as the window uses it: years sorted by start date (the API sends them earliest first; this does not rely on it), the
+ * target classes grouped under their year in the order the API listed them, the class itself never a target (the API never lists it; a
+ * class of an unknown year is dropped, not guessed), learners by name. Nothing here asks for anything else.
+ */
+export function promotionWindowFromRoster(roster: PromotionRosterInput, tenantId: string): PromotionWindowData {
+  const sourceClass = classGroupOfRoster(roster.class, tenantId);
+  const years: PromotionTargetYear[] = [...roster.years]
+    .sort((a, b) => a.starts_on.localeCompare(b.starts_on) || a.id.localeCompare(b.id))
+    .map((y) => ({
+      id: y.id, label: y.label, starts_on: y.starts_on,
+      classes: roster.targets.filter((c) => c.academic_year_id === y.id && c.id !== sourceClass.id).map((c) => classGroupOfRoster(c, tenantId)),
+    }))
+    .filter((y) => y.classes.length > 0);
+  return {
+    sourceClass, currentAcademicYearId: roster.current_academic_year_id, years,
+    learners: roster.learners.map((l) => ({ id: l.id, full_name: l.full_name, admission_no: l.admission_no })),
+    truncated: roster.truncated,
+  };
+}
+
+/** Whether Apply is offered: never for a read that was cut short, and only with at least one learner named and no more than one call holds. */
+export function promotionMayApply(state: { truncated: boolean; named: number }): boolean {
+  return !state.truncated && state.named > 0 && state.named <= PROMOTION_MAX_LEARNERS;
 }
