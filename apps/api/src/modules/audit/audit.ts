@@ -139,6 +139,8 @@ export type SecurityEventType =
   | "account.invitation.created"
   | "account.invitation.revoked"
   | "account.invitation.accepted"
+  // Bulk invitations (docs/BULK-INVITATIONS.md): ONE event per batch with the kind, the mode and counts only.
+  | "account.invitations.bulk"
   | "account.membership.deactivated"
   | "auth.password.reset_requested"
   | "auth.password.reset_issued"

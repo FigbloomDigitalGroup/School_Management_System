@@ -56,6 +56,7 @@ import { registerPlatformSchoolRoutes } from "./http/routes/platformSchools.js";
 import { registerPlatformUsageRoutes } from "./http/routes/platformUsage.js";
 import { registerUnmatchedCallbackRoutes } from "./http/routes/unmatchedCallbacks.js";
 import { registerAccountRoutes } from "./http/routes/accounts.js";
+import { registerBulkInvitationRoutes } from "./http/routes/bulkInvitations.js";
 import { registerGuardianInvitationRoutes } from "./http/routes/guardianInvitations.js";
 import { registerFamilyRoutes } from "./http/routes/family.js";
 import { registerStudentAccountRoutes } from "./http/routes/studentAccounts.js";
@@ -265,6 +266,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerUnmatchedCallbackRoutes(app, pool);
   await registerAccountRoutes(app, pool);
   await registerGuardianInvitationRoutes(app, pool);
+  await registerBulkInvitationRoutes(app, pool);
   await registerFamilyRoutes(app, pool);
   await registerStudentAccountRoutes(app, pool);
   await registerTeachingRoutes(app, pool);
