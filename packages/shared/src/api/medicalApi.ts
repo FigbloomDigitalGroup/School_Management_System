@@ -1,4 +1,4 @@
-import { NotOnApiError, type MedicalAccess } from "../capabilities";
+import type { MedicalAccess } from "../capabilities";
 import type {
   DoseStatus,
   LearnerHit,
