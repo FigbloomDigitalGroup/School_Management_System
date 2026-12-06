@@ -77,6 +77,8 @@ export type SecurityEventType =
   | "academics.material.unpublished"
   | "academics.material.archived"
   | "academics.report_card.published"
+  | "academics.report_card_comments.saved"
+  | "academics.report_card_comments.cleared"
   | "academics.cbe.provenance.created"
   | "academics.cbe.learning_area.created"
   | "academics.cbe.strand.created"
@@ -139,6 +141,8 @@ export type SecurityEventType =
   | "account.invitation.created"
   | "account.invitation.revoked"
   | "account.invitation.accepted"
+  // Bulk invitations (docs/BULK-INVITATIONS.md): ONE event per batch with the kind, the mode and counts only.
+  | "account.invitations.bulk"
   | "account.membership.deactivated"
   | "auth.password.reset_requested"
   | "auth.password.reset_issued"

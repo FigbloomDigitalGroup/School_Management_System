@@ -2314,10 +2314,38 @@ export interface paths {
         put?: never;
         /**
          * Publish a report card
-         * @description Snapshot of published scores. A later mark correction does not rewrite a published report card.
+         * @description Snapshot of published scores. A later mark correction does not rewrite a published report card. W2.9 (apps/api/docs/REPORT-CARDS-OPTIONS.md): optional `assessment_ids` choose which published assessments count (an empty list puts no marks on the card) and optional `options` add the sections position, attendance (also needs resource.attendance.read), fees (also needs resource.finance.read) and next_term_begins; the comments stored for the class and term are copied into `figures.comments`. A call with only term_id, class_id and grading_scheme_id is unchanged.
          */
         post: operations["publishReportCard"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/report-card-comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the report card comments of a class and term
+         * @description W2.9 (apps/api/docs/REPORT-CARDS-OPTIONS.md). The class teacher's and principal's comments stored for the class and term (active members of the class, a text on at least one side), newest change first, paged. `classId` and `termId` are required. A teacher without academics.read reads only the classes they teach (an other class answers an empty list). `on_published_card` says whether the newest publication of the class and term holds these texts.
+         */
+        get: operations["listReportCardComments"];
+        /**
+         * Write the report card comments of several learners of a class and term
+         * @description W2.9. Upserts the class teacher's and the principal's comment per learner, all or nothing (1 to 200 entries, a learner once, at least one text per entry). A text left out keeps its value; null or blank clears it; a text is trimmed and holds at most 600 characters. A holder of resource.academics.write writes both texts. The CLASS TEACHER of the class (resource.teaching.read) writes teacher_comment only (naming principal_comment is 403). A learner who is not an active member of the class is 400. After a publication the class teacher is refused with 409; the office may still change a comment, which reaches families with the next publication (`on_published_card` false). Saving the texts already stored changes nothing and writes no audit event. The audit event holds counts only, never a comment.
+         */
+        put: operations["saveReportCardComments"];
+        post?: never;
+        /**
+         * Clear the report card comments of a class and term
+         * @description W2.9. Clears every text the caller may change for the class and term (the class teacher's only, for a class teacher; both for a holder of resource.academics.write). The rows stay with empty texts, nothing is deleted. Answers how many texts were cleared. A class teacher is refused with 409 after a publication.
+         */
+        delete: operations["clearReportCardComments"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7223,6 +7251,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/bulk-invitations/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invite up to 25 staff records at once (or send their invitations again), each as its own invitation
+         * @description A school administrator (identity.accounts.manage, re-checked in the database). Every person is invited by the same database function as POST /v1/tenants/{tenantId}/invitations (own invitation row, token hash, audit event and e-mail); the role is the staff record's classification and the address is the record's e-mail, so the body names records, never addresses. A school administrator record is refused (`administrator_role`: the platform invites those). Partial success: HTTP 200 with one result per person in request order. mode `invite` (default) skips a person with a live invitation (`already_invited`); mode `resend` voids the old invitation and makes a new one for a person invited and not accepted (open or expired), `not_invited` for anyone else. Running the same list again changes nothing. The e-mails go out after the commit, one at a time with a pause (Resend allows 2 a second); a failed send reports `failed` and never returns its token (send again). With e-mail off the token is returned once per person (`not_configured`), as the single route does. Rate limited per school and for the platform by the number of people (429 with Retry-After): send the rest after waiting. One audit event per batch (account.invitations.bulk) with counts only, besides each person's own account.invitation.created. No Idempotency-Key. docs/BULK-INVITATIONS.md
+         */
+        post: operations["bulkInviteStaff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/bulk-invitations/guardians": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invite up to 25 guardians by e-mail at once (or send their invitations again), each as its own invitation
+         * @description A school administrator (identity.accounts.manage, re-checked in the database). Each guardian record is invited by the same database function as POST .../guardians/{guardianId}/invitations with method `email`, to the address on the record (a guardian with none is refused, `no_email`; a phone invitation is never made in bulk). Without a learner_id the guardian's earliest active relationship is used. One live login per guardian record, so a guardian who already has one is `already_has_account`. mode `invite` (default) skips a guardian with a live invitation; mode `resend` makes a new invitation (the old one is superseded: its link stops working) for a guardian invited and not accepted, `not_invited` for anyone else. The e-mail, the pace, the 200-with-results answer, the rate limit, the token rule and the audit event are those of POST /bulk-invitations/staff; the delivery status is stored on the invitation (sent or failed) and shown by GET /sign-in-status/guardians. docs/BULK-INVITATIONS.md
+         */
+        post: operations["bulkInviteGuardians"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/bulk-student-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make logins for up to 50 learners at once; each answer carries its one-time password, shown once
+         * @description The school office (resource.learner.write, re-checked in the database, as for one login). Each learner gets a login by the same database function as POST .../learners/{learnerId}/student-account: the next free ST-NNNN, a random one-time password the learner must change at first sign-in, an audit event of its own. Partial success: HTTP 200 with one result per learner; a learner who already has a login is `already_has_account` (nothing changes, no password is shown again), an archived learner `refused` (`archived`), a school with no login numbers left `refused` (`logins_exhausted`, the 9,999 limit), an id that is not a learner of this school `not_found`. The one-time passwords are in this answer ONLY (`Cache-Control: no-store`); they are not stored, logged or audited, and there is no Idempotency-Key replay: if the answer is lost, reset each login with POST .../student-account/reset-password. Rate limited per school and for the platform by the number of learners. One audit event per batch (account.invitations.bulk) with counts only. docs/BULK-INVITATIONS.md
+         */
+        post: operations["bulkCreateStudentAccounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/sign-in-status/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who has not signed in yet: staff, with counts per state and a paged list
+         * @description A school administrator who may read the staff directory (identity.accounts.manage and resource.staff.read, re-checked in the database). One row per active person of the school with an opaque person id, the invitation state (not_invited, invited, expired, accepted) and the last sign-in the API knows (the newest session of the linked account, or null). Counts cover the whole school whatever the filter or page. `state` filters (not_signed_in = everyone who is not accepted-and-signed-in: the list to chase). Names are the directory's; no address, phone, token or admission number. Ordered by person id (sort in the client). docs/BULK-INVITATIONS.md
+         */
+        get: operations["getStaffSignInStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/sign-in-status/guardians": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who has not signed in yet: guardians, with counts per state and a paged list
+         * @description A school administrator who may read the guardian directory (identity.accounts.manage and resource.guardian.read, re-checked in the database). One row per guardian record with at least one active relationship; learner_id is the relationship an invitation would use. One row per active person of the school with an opaque person id, the invitation state (not_invited, invited, expired, accepted) and the last sign-in the API knows (the newest session of the linked account, or null). Counts cover the whole school whatever the filter or page. `state` filters (not_signed_in = everyone who is not accepted-and-signed-in: the list to chase). Names are the directory's; no address, phone, token or admission number. Ordered by person id (sort in the client). docs/BULK-INVITATIONS.md
+         */
+        get: operations["getGuardianSignInStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/sign-in-status/learners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who has not signed in yet: learners, with counts per state and a paged list
+         * @description The school office who may read the learner directory (resource.learner.write and resource.learner.read; the database re-checks the office as for a login status). invited = a login that has never signed in. One row per active person of the school with an opaque person id, the invitation state (not_invited, invited, expired, accepted) and the last sign-in the API knows (the newest session of the linked account, or null). Counts cover the whole school whatever the filter or page. `state` filters (not_signed_in = everyone who is not accepted-and-signed-in: the list to chase). Names are the directory's; no address, phone, token or admission number. Ordered by person id (sort in the client). docs/BULK-INVITATIONS.md
+         */
+        get: operations["getLearnerSignInStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/learners/{learnerId}/student-account": {
         parameters: {
             query?: never;
@@ -8863,7 +9011,80 @@ export interface components {
                         }[];
                     }[];
                 };
+                /** @description W2.9. Present only when the card was published with `options.show_position`. Per subject the whole-percent average of score / max_score over the counted assessments; the mean is the whole-percent average of the subject averages; equal means share a place and the next place is skipped (1, 2, 2, 4). Active class members only. */
+                position?: {
+                    /** @enum {string} */
+                    method: "mean_of_subject_percent";
+                    ranked: number;
+                    learners: {
+                        /** Format: uuid */
+                        learner_id: string;
+                        mean_percent: number;
+                        position: number;
+                    }[];
+                };
+                /** @description W2.9. Present only with `options.show_attendance`. The counted units of the term in the school's current counting mode (both registers, early sign-outs applied). */
+                attendance?: {
+                    /** @enum {string} */
+                    mode: "session" | "day";
+                    learners: {
+                        /** Format: uuid */
+                        learner_id: string;
+                        present: number;
+                        days: number;
+                    }[];
+                };
+                /** @description W2.9. Present only with `options.show_fees`. The learner's live (not voided) invoice for the term, in minor units. */
+                fees?: {
+                    /** @enum {string} */
+                    currency: "KES";
+                    learners: {
+                        /** Format: uuid */
+                        learner_id: string;
+                        billed_minor: number;
+                        paid_minor: number;
+                    }[];
+                };
+                /** @description W2.9. Present only with `options.next_term_begins`. */
+                next_term_begins?: string;
+                /** @description W2.9. The class teacher's and principal's comments stored for the class and term when the card was published. Absent when none was stored. */
+                comments?: {
+                    learners: {
+                        /** Format: uuid */
+                        learner_id: string;
+                        teacher_comment: string | null;
+                        principal_comment: string | null;
+                    }[];
+                };
             };
+        };
+        ReportCardComment: {
+            /** Format: uuid */
+            learner_id: string;
+            /** Format: uuid */
+            class_id: string;
+            /** Format: uuid */
+            term_id: string;
+            teacher_comment: string | null;
+            principal_comment: string | null;
+            /** Format: uuid */
+            updated_by: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description null = nothing published for this class and term yet; true = the texts equal what the newest publication holds; false = changed since (publish again to reach the family). */
+            on_published_card: boolean | null;
+        };
+        PutReportCardCommentsRequest: {
+            /** Format: uuid */
+            class_id: string;
+            /** Format: uuid */
+            term_id: string;
+            comments: {
+                /** Format: uuid */
+                learner_id: string;
+                teacher_comment?: string | null;
+                principal_comment?: string | null;
+            }[];
         };
         CurriculumProvenance: {
             /** Format: uuid */
@@ -9696,6 +9917,13 @@ export interface components {
             /** Format: uuid */
             class_id: string;
             grading_scheme_id?: string | null;
+            assessment_ids?: string[];
+            options?: {
+                show_position?: boolean;
+                show_attendance?: boolean;
+                show_fees?: boolean;
+                next_term_begins?: string | null;
+            };
         };
         PostCurriculumProvenanceRequest: {
             /** @enum {string} */
@@ -11953,6 +12181,151 @@ export interface components {
             last_sign_in_at: string | null;
             /** @description Earlier logins of this learner that were revoked */
             revoked_logins: number;
+        };
+        /**
+         * @description created: a new invitation (or login) was made. already_invited: a live invitation exists (mode invite). already_has_account: the person already belongs to the school (staff), has a live login (guardian, learner). not_invited: mode resend and nothing to send again. refused: see reason. not_found: not a person of this school.
+         * @enum {string}
+         */
+        BulkInvitationOutcome: "created" | "already_invited" | "already_has_account" | "not_invited" | "refused" | "not_found";
+        /** @enum {string} */
+        BulkInvitationReason: "administrator_role" | "no_email" | "no_relationship" | "archived" | "invalid" | "logins_exhausted";
+        BulkStaffInvitationsRequest: {
+            staff_ids: string[];
+            /**
+             * @default invite
+             * @enum {string}
+             */
+            mode: "invite" | "resend";
+        };
+        BulkGuardianInvitationsRequest: {
+            guardians: {
+                /** Format: uuid */
+                guardian_id: string;
+                /**
+                 * Format: uuid
+                 * @description The relationship the invitation is for; the guardian's earliest active relationship when absent
+                 */
+                learner_id?: string;
+            }[];
+            /**
+             * @default invite
+             * @enum {string}
+             */
+            mode: "invite" | "resend";
+        };
+        BulkStudentAccountsRequest: {
+            learner_ids: string[];
+        };
+        BulkInvitationCounts: {
+            requested: number;
+            created: number;
+            already_invited: number;
+            already_has_account: number;
+            not_invited: number;
+            refused: number;
+            not_found: number;
+            /** @description E-mails the provider accepted */
+            sent: number;
+            /** @description E-mails the provider did not accept (the invitation exists; send again) */
+            failed: number;
+        };
+        BulkInvitationResult: {
+            /**
+             * Format: uuid
+             * @description The staff or guardian id the caller sent
+             */
+            person_id: string;
+            outcome: components["schemas"]["BulkInvitationOutcome"];
+            reason?: components["schemas"]["BulkInvitationReason"];
+            /** @description Only for `created` */
+            invitation?: {
+                /** Format: uuid */
+                id: string;
+                /** Format: date-time */
+                expires_at: string;
+                /** @enum {string} */
+                delivery: "sent" | "failed" | "not_configured";
+                /** @description Only when delivery is not_configured (e-mail is off): shown once, never again */
+                token?: string;
+            };
+        };
+        BulkInvitationsResponse: {
+            /** @enum {string} */
+            mode: "invite" | "resend";
+            counts: components["schemas"]["BulkInvitationCounts"];
+            results: components["schemas"]["BulkInvitationResult"][];
+        };
+        BulkStudentAccountCounts: {
+            requested: number;
+            created: number;
+            already_invited: number;
+            already_has_account: number;
+            not_invited: number;
+            refused: number;
+            not_found: number;
+        };
+        BulkStudentAccountResult: {
+            /**
+             * Format: uuid
+             * @description The learner id the caller sent
+             */
+            person_id: string;
+            outcome: components["schemas"]["BulkInvitationOutcome"];
+            reason?: components["schemas"]["BulkInvitationReason"];
+            /** @description Only for `created` */
+            login_id?: string;
+            /** @description Only for `created`. Shown once, for the printable slip; the learner changes it at first sign-in */
+            one_time_password?: string;
+        };
+        BulkStudentAccountsResponse: {
+            counts: components["schemas"]["BulkStudentAccountCounts"];
+            results: components["schemas"]["BulkStudentAccountResult"][];
+        };
+        SignInPerson: {
+            /**
+             * Format: uuid
+             * @description The staff record, guardian record or learner id (the id to send to the bulk routes)
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Guardians only. The relationship an invitation would use
+             */
+            learner_id: string | null;
+            full_name: string;
+            /** @description Staff only. The record's classification (school_admin, teacher, driver, staff) */
+            role: string | null;
+            /** @description Staff and guardians. False means they cannot be invited until the school records an address. Null for learners */
+            has_email: boolean | null;
+            /** @enum {string} */
+            state: "not_invited" | "invited" | "expired" | "accepted";
+            /** Format: date-time */
+            invited_at: string | null;
+            /** Format: date-time */
+            expires_at: string | null;
+            /**
+             * @description Guardians with an open or expired invitation only
+             * @enum {string|null}
+             */
+            delivery: "not_configured" | "pending" | "sent" | "failed" | null;
+            /** Format: date-time */
+            last_sign_in_at: string | null;
+        };
+        SignInCounts: {
+            total: number;
+            not_invited: number;
+            invited: number;
+            expired: number;
+            accepted: number;
+            /** @description Accepted and has signed in at least once */
+            signed_in: number;
+        };
+        SignInStatusResponse: {
+            /** @enum {string} */
+            kind: "staff" | "guardians" | "learners";
+            counts: components["schemas"]["SignInCounts"];
+            items: components["schemas"]["SignInPerson"][];
+            page: components["schemas"]["PageInfo"];
         };
         /** @description The answer to a create or a reset: the ONLY place the one-time password ever appears. */
         StudentAccountIssued: {
@@ -17626,6 +17999,118 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    listReportCardComments: {
+        parameters: {
+            query: {
+                classId: string;
+                termId: string;
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ReportCardComment"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    saveReportCardComments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutReportCardCommentsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ReportCardComment"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    clearReportCardComments: {
+        parameters: {
+            query: {
+                classId: string;
+                termId: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        cleared: number;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listCurriculumProvenance: {
@@ -30911,6 +31396,207 @@ export interface operations {
                         events: components["schemas"]["SchoolAuditEvent"][];
                         page: components["schemas"]["PageInfo"];
                     };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    bulkInviteStaff: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkStaffInvitationsRequest"];
+            };
+        };
+        responses: {
+            /** @description Processed; one result per person */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkInvitationsResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    bulkInviteGuardians: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkGuardianInvitationsRequest"];
+            };
+        };
+        responses: {
+            /** @description Processed; one result per guardian */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkInvitationsResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    bulkCreateStudentAccounts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkStudentAccountsRequest"];
+            };
+        };
+        responses: {
+            /** @description Processed; the one-time passwords are in this answer only */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkStudentAccountsResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getStaffSignInStatus: {
+        parameters: {
+            query?: {
+                state?: "not_invited" | "invited" | "expired" | "accepted" | "not_signed_in";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInStatusResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getGuardianSignInStatus: {
+        parameters: {
+            query?: {
+                state?: "not_invited" | "invited" | "expired" | "accepted" | "not_signed_in";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInStatusResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getLearnerSignInStatus: {
+        parameters: {
+            query?: {
+                state?: "not_invited" | "invited" | "expired" | "accepted" | "not_signed_in";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInStatusResponse"];
                 };
             };
             400: components["responses"]["ValidationError"];

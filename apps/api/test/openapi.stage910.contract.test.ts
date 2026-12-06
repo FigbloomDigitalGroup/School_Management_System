@@ -77,9 +77,10 @@ describe("OA-1 static contract", () => {
     // + W1.10c (migration 134): DELETE (clear) a competency rating;
     // + migration 132 (W1.8): PATCH he-course, list/add a section meeting, PATCH/archive a meeting, withdraw an enrolment;
     // + W2.15 (no migration): promote a class;
-    // + the promotion roster read (no migration): everything the Promote window needs about a class.
+    // + the promotion roster read (no migration): everything the Promote window needs about a class;
+    // + W2.9 (migration 153): list, save and clear the report card comments of a class and term (+3);
     // + migration 156 (W2.12): GET one online exam paper with its typed body.
-    expect(stage910Ops().length).toBe(113);
+    expect(stage910Ops().length).toBe(116);
   });
 });
 
@@ -213,6 +214,11 @@ describe("OA-1 runtime conformance tour", () => {
     await call("GET", `${T}/grading-schemes`, v);
     await call("POST", `${T}/report-cards`, v, { term_id: v.termId, class_id: v.classId });
     await call("GET", `${T}/report-cards`, v, undefined, `?classId=${v.classId}&termId=${v.termId}`);
+    // W2.9: report card options and comments (migration 153)
+    await call("POST", `${T}/report-cards`, v, { term_id: v.termId, class_id: v.classId, assessment_ids: [], options: { show_position: true, next_term_begins: "2031-01-06" } });
+    await call("PUT", `${T}/report-card-comments`, v, { class_id: v.classId, term_id: v.termId, comments: [{ learner_id: v.learnerId, teacher_comment: "Tour comment" }] });
+    await call("GET", `${T}/report-card-comments`, v, undefined, `?classId=${v.classId}&termId=${v.termId}`);
+    await call("DELETE", `${T}/report-card-comments`, v, undefined, `?classId=${v.classId}&termId=${v.termId}`);
 
     // CBC/CBE
     v.provenanceId = (await call("POST", `${T}/curriculum-provenance`, v, { source_kind: "school_configured", source_label: "Tour notes", source_uri: "https://example.org/x", notes: "School configured" })).provenance.id;

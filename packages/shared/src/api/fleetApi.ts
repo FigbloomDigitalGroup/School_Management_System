@@ -1,4 +1,5 @@
 import { NotOnApiError } from "../capabilities";
+import { isRetryableStatus, WriteError } from "../queue";
 import type {
   AlertRow, AssignmentRow, BusOnRoute, DriverOption, DriverProfile, LocationPingInput, RiderMarkInput, RiderStatus, TripPoint, TripRider, TripRow,
 } from "../fleet";
@@ -363,11 +364,17 @@ export function riderMarkEventBody(input: Pick<RiderMarkInput, "studentId" | "st
  * (it answers 200 with `replayed`); a mark cannot be taken back, and its time is the server's, not the tap's.
  */
 export async function apiMarkRider(input: RiderMarkInput): Promise<void> {
-  await apiClient().post("/v1/tenants/{tenantId}/trips/{tripId}/events", {
-    path: { tenantId: input.tenantId, tripId: input.tripId },
-    body: riderMarkEventBody(input),
-    tenantId: input.tenantId,
-  });
+  const body = riderMarkEventBody(input);
+  try {
+    await apiClient().post("/v1/tenants/{tenantId}/trips/{tripId}/events", {
+      path: { tenantId: input.tenantId, tripId: input.tripId }, body, tenantId: input.tenantId, idempotencyKey: input.idempotencyKey,
+    });
+  } catch (err) {
+    // As on Supabase (markRider's doc): a WriteError says whether holding the mark and sending it later can help (no answer, a server in
+    // trouble, an expiring session) or the server refused it for good (the child is not on this trip), which holding would never fix.
+    if (isApiError(err)) throw new WriteError(err.message, isRetryableStatus(err.status), err.status);
+    throw err;
+  }
 }
 
 /**
@@ -483,6 +490,7 @@ export function locationBody(input: Pick<LocationPingInput, "lat" | "lng" | "spe
 export async function apiPingLocation(input: LocationPingInput): Promise<void> {
   await apiClient().post("/v1/tenants/{tenantId}/trips/{tripId}/driver-location", {
     path: { tenantId: input.tenantId, tripId: input.tripId }, body: locationBody(input), tenantId: input.tenantId,
+    idempotencyKey: input.idempotencyKey,
   });
 }
 

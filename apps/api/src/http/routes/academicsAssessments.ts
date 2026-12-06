@@ -38,6 +38,12 @@ import {
   type PublicAssessment,
 } from "../../modules/academics/assessments.js";
 import { teacherClassIds, userMayAssessClassSubject } from "../../modules/academics/structure.js";
+import {
+  authoriseCommentWrite,
+  clearReportCardComments,
+  listReportCardComments,
+  saveReportCardComments,
+} from "../../modules/academics/reportCardComments.js";
 import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/idempotency.js";
 import { hasPermission, requirePermission } from "../../modules/rbac/authorize.js";
 import type { Tx } from "../../db/sql.js";
@@ -140,6 +146,28 @@ const ReportBody = z.strictObject({
   term_id: z.guid(),
   class_id: z.guid(),
   grading_scheme_id: z.guid().nullable().optional(),
+  /** W2.9: the assessments that count; left out = every published one. An empty list = no marks on the card. */
+  assessment_ids: z.array(z.guid()).max(100).optional(),
+  /** W2.9: optional sections; a key left out is off. */
+  options: z
+    .strictObject({
+      show_position: z.boolean().optional(),
+      show_attendance: z.boolean().optional(),
+      show_fees: z.boolean().optional(),
+      next_term_begins: DateString.nullable().optional(),
+    })
+    .optional(),
+});
+/** One learner's texts. A field left out keeps its value; null or blank clears it (docs/REPORT-CARDS-OPTIONS.md). */
+const ReportCardCommentEntry = z.strictObject({
+  learner_id: z.guid(),
+  teacher_comment: z.string().max(4000).nullable().optional(),
+  principal_comment: z.string().max(4000).nullable().optional(),
+});
+const ReportCardCommentsBody = z.strictObject({
+  class_id: z.guid(),
+  term_id: z.guid(),
+  comments: z.array(ReportCardCommentEntry).min(1).max(200),
 });
 
 /** Request bodies by OpenAPI operation key; test/openapi.stage910.contract.test.ts compares them with the spec. */
@@ -154,6 +182,7 @@ export const ASSESSMENT_REQUEST_SCHEMAS = {
   "PATCH /v1/tenants/{tenantId}/learning-materials/{materialId}": MaterialPatch,
   "POST /v1/tenants/{tenantId}/grading-schemes": SchemeBody,
   "POST /v1/tenants/{tenantId}/report-cards": ReportBody,
+  "PUT /v1/tenants/{tenantId}/report-card-comments": ReportCardCommentsBody,
 } as const;
 
 function expectedRowVersion(request: FastifyRequest, bodyVersion: number | null | undefined): number | null {
@@ -708,6 +737,9 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     const parsed = parseOrThrow(ReportBody, request.body, "term_id and class_id are required");
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      // W2.9: a card must not carry a figure the person who makes it cannot read, so these sections also need that area's read right.
+      if (parsed.options?.show_attendance) await requirePermission(tx, auth.authz, "resource.attendance.read", { ip, deferAudit: true });
+      if (parsed.options?.show_fees) await requirePermission(tx, auth.authz, "resource.finance.read", { ip, deferAudit: true });
       return runIdempotent(tx, {
         key: parseIdempotencyKey(request.headers["idempotency-key"]),
         config: app.appConfig,
@@ -720,6 +752,15 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
             termId: parsed.term_id,
             classId: parsed.class_id,
             gradingSchemeId: parsed.grading_scheme_id ?? null,
+            assessmentIds: parsed.assessment_ids ?? null,
+            options: parsed.options
+              ? {
+                  showPosition: parsed.options.show_position,
+                  showAttendance: parsed.options.show_attendance,
+                  showFees: parsed.options.show_fees,
+                  nextTermBegins: parsed.options.next_term_begins,
+                }
+              : null,
             actorUserId: auth.user.id,
             ip,
           });
@@ -752,6 +793,65 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
         scopeClassIds: scope,
       });
       return { report_cards: out.items, page: out.page };
+    });
+  });
+
+  // ---- W2.9: report card comments (migration 153, docs/REPORT-CARDS-OPTIONS.md)
+  app.get("/v1/tenants/:tenantId/report-card-comments", async (request) => {
+    const params = request.params as { tenantId: string };
+    const query = request.query as { classId?: string; termId?: string };
+    const classId = String(query.classId ?? "");
+    const termId = String(query.termId ?? "");
+    assertUuid(classId, "classId");
+    assertUuid(termId, "termId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      const scope = await classReadScope(tx, auth, ip, "resource.academics.read");
+      const page = pageFrom(request);
+      if (scope !== null && !scope.includes(classId)) return { items: [], page: { next_cursor: null, limit: page.limit } };
+      const out = await listReportCardComments(tx, { tenantId: params.tenantId, classId, termId, page });
+      return { items: out.items, page: out.page };
+    });
+  });
+
+  app.put("/v1/tenants/:tenantId/report-card-comments", async (request) => {
+    const params = request.params as { tenantId: string };
+    const parsed = parseOrThrow(ReportCardCommentsBody, request.body, "class_id, term_id and comments are required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      const authority = await authoriseCommentWrite(tx, auth.authz, parsed.class_id, ip);
+      const items = await saveReportCardComments(tx, {
+        tenantId: params.tenantId,
+        classId: parsed.class_id,
+        termId: parsed.term_id,
+        authority,
+        comments: parsed.comments.map((c) => ({
+          learnerId: c.learner_id,
+          teacher: c.teacher_comment,
+          principal: c.principal_comment,
+        })),
+        actorUserId: auth.user.id,
+        ip,
+      });
+      return { items };
+    });
+  });
+
+  app.delete("/v1/tenants/:tenantId/report-card-comments", async (request) => {
+    const params = request.params as { tenantId: string };
+    const query = request.query as { classId?: string; termId?: string };
+    const classId = String(query.classId ?? "");
+    const termId = String(query.termId ?? "");
+    assertUuid(classId, "classId");
+    assertUuid(termId, "termId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      const authority = await authoriseCommentWrite(tx, auth.authz, classId, ip);
+      return clearReportCardComments(tx, {
+        tenantId: params.tenantId,
+        classId,
+        termId,
+        authority,
+        actorUserId: auth.user.id,
+        ip,
+      });
     });
   });
 

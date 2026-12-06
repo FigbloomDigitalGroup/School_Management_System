@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import {
-  arrangeRiders, isRetryable, listTripRiders, markRider, pushRiderUpdates, riderMarkRow,
+  arrangeRiders, enqueueRiderMark, isRetryable, listTripRiders, markRider, newIdempotencyKey, onApi, pushRiderUpdates, undoRiderMark,
   type ArrangedRider, type QueuedWrite, type RiderStatus, type Trip, type TripRider,
 } from "@figbloom/shared";
 import { queue } from "../../storage";
@@ -90,19 +90,29 @@ export function TripRiders({ trip, tenantId, stops, tint }: {
   async function mark(r: ArrangedRider, status: RiderStatus) {
     setError(null);
     setBusy(r.student_id);
-    const input = { tenantId, tripId: trip.id, studentId: r.student_id, stopId: r.stop_id, status, markedAt: new Date().toISOString() };
+    // One key per tap: the live attempt and the held copy of it are the same request (API build; Supabase ignores it).
+    const input = { tenantId, tripId: trip.id, studentId: r.student_id, stopId: r.stop_id, status, markedAt: new Date().toISOString(), idempotencyKey: newIdempotencyKey() };
+    // On the API build an Undo is not a new mark: it takes back the mark in force, which needs the server's answer, so it is never held.
+    const undoing = onApi() && ((r.status === "alighted" && status === "boarded") || (r.status === "absent" && status === "expected"));
     try {
-      try {
-        await markRider(input);
-      } catch (err) {
-        // The server said no: holding it would never fix that. No answer at all: hold it and send it later.
-        if (!isRetryable(err)) throw err;
-        await queue.enqueue("trip_riders", [riderMarkRow(input)]);
-        void queue.flush().catch(() => {});
-        setHeld((n) => n + 1);
-        heldBefore.current += 1;
+      if (undoing) {
+        // The id of the mark in force comes with the list; after a new mark it has not been read yet, so read the list again.
+        const eventId = r.undo_event_id ?? (await listTripRiders(trip.id)).find((x) => x.student_id === r.student_id)?.undo_event_id;
+        if (!eventId) throw new Error("That mark could not be found. Reload the list and try again.");
+        await undoRiderMark({ tenantId, tripId: trip.id, eventId });
+      } else {
+        try {
+          await markRider(input);
+        } catch (err) {
+          // The server said no: holding it would never fix that. No answer at all: hold it and send it later.
+          if (!isRetryable(err)) throw err;
+          await enqueueRiderMark(queue, input);
+          void queue.flush().catch(() => {});
+          setHeld((n) => n + 1);
+          heldBefore.current += 1;
+        }
       }
-      setRiders((prev) => prev?.map((p) => (p.student_id === r.student_id ? { ...p, status } : p)) ?? prev);
+      setRiders((prev) => prev?.map((p) => (p.student_id === r.student_id ? { ...p, status, ...(onApi() ? { undo_event_id: null } : {}) } : p)) ?? prev);
     } catch (err) {
       setError(err instanceof Error ? `Could not mark ${r.full_name}: ${err.message}` : `Could not mark ${r.full_name}.`);
     } finally {
