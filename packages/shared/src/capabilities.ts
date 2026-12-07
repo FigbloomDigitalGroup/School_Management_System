@@ -294,7 +294,7 @@ const REPORT_CARDS_ON_SUPABASE: ReportCardsCapabilities = {
 };
 
 const REPORT_CARDS_ON_API: ReportCardsCapabilities = {
-  selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: true, comments: true, signatures: false, aiComments: false, clearCompetencyRating: true,
+  selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: false, comments: true, signatures: false, aiComments: false, clearCompetencyRating: true,
 };
 
 export function reportCardsCapabilities(): ReportCardsCapabilities {
@@ -888,7 +888,7 @@ const ORG_ON_SUPABASE: OrgCapabilities = {
 };
 
 const ORG_ON_API: OrgCapabilities = {
-  schoolFigures: false, schoolKind: true, schoolUpdated: true, addSchool: false, openForSignIn: false, schoolAdmins: true, openSchoolConsole: true,
+  schoolFigures: false, schoolKind: true, schoolUpdated: false, addSchool: false, openForSignIn: false, schoolAdmins: true, openSchoolConsole: true,
   inviteOrgAdmin: false, createOrganization: true, pageViewLog: false, schoolAccess: true,
 };
 

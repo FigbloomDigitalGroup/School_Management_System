@@ -251,11 +251,13 @@ jobs:
       # REST and Storage).
       - run: supabase start -x ${{ matrix.part == 'rls' && 'studio,postgres-meta,realtime,edge-runtime,imgproxy,mailpit' || 'studio,postgres-meta' }}
       # The keys below belong to this throwaway stack, not to any real project.
+      # VITE_BACKEND=supabase is explicit: the web build now defaults to the API, and these flows test the Supabase build.
       - name: Write .env from the local stack
         run: |
           eval "$(supabase status -o env)"
           {
             echo "SUPABASE_URL=$API_URL"
+            echo "VITE_BACKEND=supabase"
             echo "VITE_SUPABASE_URL=$API_URL"
             echo "VITE_SUPABASE_ANON_KEY=$ANON_KEY"
             echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
