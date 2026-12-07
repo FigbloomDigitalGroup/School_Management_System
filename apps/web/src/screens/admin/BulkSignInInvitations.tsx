@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BULK_CHUNK_SIZE, administratorsNote, apiBulkCreateStudentAccounts, apiBulkInviteGuardians, apiBulkInviteStaff, apiSignInAccess, apiSignInStatusAll,
+  BULK_CHUNK_SIZE, administratorsNote, apiBulkCreateStudentAccounts, apiBulkInviteGuardians, apiBulkInvitePhoneGuardians, apiBulkInviteStaff,
+  apiBulkResetStudentPasswords, apiSignInAccess, apiSignInStatusAll,
   bulkChunks, guardianNoEmailNote, holdsSecrets, inviteTargets, learnerResendNote, mergeResults, progressText, rateWaitText, resendTargets,
   runChunks, runFailureText, summaryLine, tallyResults, userMessage,
   type BulkAnswer, type BulkKind, type BulkMode, type BulkResult, type InviteLink, type LearnerLogin, type SignInAccess, type SignInCounts,
@@ -84,10 +85,12 @@ function firstAllowed(a: SignInAccess): BulkKind | null {
 
 type Loaded = { counts: SignInCounts; people: SignInPerson[] };
 
+type BulkAction = BulkMode | "phone_invite" | "reset_passwords";
+
 type RunView =
   | { status: "idle" }
-  | { status: "running"; mode: BulkMode; answered: number; of: number; people: number; wait: WaitInfo | null }
-  | { status: "finished"; mode: BulkMode; text: string; ok: boolean };
+  | { status: "running"; mode: BulkAction; answered: number; of: number; people: number; wait: WaitInfo | null }
+  | { status: "finished"; mode: BulkAction; text: string; ok: boolean };
 
 interface Batch { index: number; logins: LearnerLogin[] }
 
@@ -97,9 +100,13 @@ async function sleepUnlessStopped(ms: number, stopped: () => boolean): Promise<v
   while (Date.now() < end && !stopped()) await new Promise<void>((r) => setTimeout(r, Math.min(500, Math.max(0, end - Date.now()))));
 }
 
-function sendChunk(kind: BulkKind, tenantId: string, mode: BulkMode, people: SignInPerson[]): Promise<BulkAnswer> {
-  if (kind === "staff") return apiBulkInviteStaff(tenantId, people.map((p) => p.id), mode);
-  if (kind === "guardians") return apiBulkInviteGuardians(tenantId, people.map((p) => ({ guardianId: p.id, learnerId: p.learnerId })), mode);
+function sendChunk(kind: BulkKind, tenantId: string, mode: BulkAction, people: SignInPerson[]): Promise<BulkAnswer> {
+  if (kind === "staff") return apiBulkInviteStaff(tenantId, people.map((p) => p.id), mode === "resend" ? "resend" : "invite");
+  if (kind === "guardians") {
+    if (mode === "phone_invite") return apiBulkInvitePhoneGuardians(tenantId, people.map((p) => ({ guardianId: p.id, learnerId: p.learnerId })));
+    return apiBulkInviteGuardians(tenantId, people.map((p) => ({ guardianId: p.id, learnerId: p.learnerId })), mode === "resend" ? "resend" : "invite");
+  }
+  if (mode === "reset_passwords") return apiBulkResetStudentPasswords(tenantId, people.map((p) => p.id));
   return apiBulkCreateStudentAccounts(tenantId, people.map((p) => p.id));
 }
 
@@ -169,30 +176,45 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
 
   const inviting = data ? inviteTargets(kind, data.people) : null;
   const again = data ? resendTargets(kind, data.people, Date.now()) : [];
+  const resettable = kind === "learners" && data ? data.people.filter((p) => p.state === "accepted") : [];
+  const phoneOnly = kind === "guardians" && inviting ? inviting.noEmail : [];
   const running = run.status === "running";
 
-  async function start(mode: BulkMode, targets: SignInPerson[]) {
+  async function start(mode: BulkAction, targets: SignInPerson[]) {
     if (running || targets.length === 0) return;
     const batchesToSend = bulkChunks(kind, targets).length;
     const who = `${targets.length} ${kindNoun(kind, targets.length)}`;
     const ok = await confirmDialog(
-      kind === "learners"
+      mode === "reset_passwords"
         ? {
-            title: `Make logins for ${who}?`,
-            body: `They go ${BULK_CHUNK_SIZE.learners} at a time (${batchesToSend} ${batchesToSend === 1 ? "batch" : "batches"}). After each batch the passwords are shown on a slip, and the next batch waits until you press Continue. The passwords cannot be shown again, so print each slip.`,
-            confirmLabel: "Make logins",
+            title: `Reset passwords for ${who}?`,
+            body: `Each learner gets a new one-time password and any active sign-in ends. They go ${BULK_CHUNK_SIZE.learners} at a time (${batchesToSend} ${batchesToSend === 1 ? "batch" : "batches"}). After each batch the new passwords appear on a printable slip, and the next batch waits until you press Continue.`,
+            confirmLabel: "Reset passwords",
+            danger: true,
           }
-        : mode === "resend"
+        : mode === "phone_invite"
           ? {
-              title: `Send again to ${who}?`,
-              body: `Each gets a new invitation by e-mail, and the old link stops working. They go ${BULK_CHUNK_SIZE[kind]} at a time (${batchesToSend} ${batchesToSend === 1 ? "batch" : "batches"}); the system may ask us to wait between batches.`,
-              confirmLabel: "Send again",
+              title: `Create phone handoff links for ${who}?`,
+              body: `Each guardian without an e-mail address gets a one-time invitation link shown once on this page to share by phone or SMS. They go ${BULK_CHUNK_SIZE.guardians} at a time (${batchesToSend} ${batchesToSend === 1 ? "batch" : "batches"}).`,
+              confirmLabel: "Create phone links",
             }
-          : {
-              title: `Invite ${who}?`,
-              body: `Each gets an invitation by e-mail that lasts 72 hours. They go ${BULK_CHUNK_SIZE[kind]} at a time (${batchesToSend} ${batchesToSend === 1 ? "batch" : "batches"}); the system may ask us to wait between batches. Anyone already invited is skipped.`,
-              confirmLabel: "Send invitations",
-            },
+          : kind === "learners"
+            ? {
+                title: `Make logins for ${who}?`,
+                body: `They go ${BULK_CHUNK_SIZE.learners} at a time (${batchesToSend} ${batchesToSend === 1 ? "batch" : "batches"}). After each batch the passwords are shown on a slip, and the next batch waits until you press Continue. The passwords cannot be shown again, so print each slip.`,
+                confirmLabel: "Make logins",
+              }
+            : mode === "resend"
+              ? {
+                  title: `Send again to ${who}?`,
+                  body: `Each gets a new invitation by e-mail, and the old link stops working. They go ${BULK_CHUNK_SIZE[kind]} at a time (${batchesToSend} ${batchesToSend === 1 ? "batch" : "batches"}); the system may ask us to wait between batches.`,
+                  confirmLabel: "Send again",
+                }
+              : {
+                  title: `Invite ${who}?`,
+                  body: `Each gets an invitation by e-mail that lasts 72 hours. They go ${BULK_CHUNK_SIZE[kind]} at a time (${batchesToSend} ${batchesToSend === 1 ? "batch" : "batches"}); the system may ask us to wait between batches. Anyone already invited is skipped.`,
+                  confirmLabel: "Send invitations",
+                },
     );
     if (!ok || !alive.current) return;
 
@@ -284,6 +306,16 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
               {kind !== "learners" && (
                 <Button disabled={running || again.length === 0} onClick={() => void start("resend", again)}>
                   Send again ({again.length})
+                </Button>
+              )}
+              {kind === "guardians" && phoneOnly.length > 0 && (
+                <Button disabled={running} onClick={() => void start("phone_invite", phoneOnly)}>
+                  Create phone links ({phoneOnly.length})
+                </Button>
+              )}
+              {kind === "learners" && resettable.length > 0 && (
+                <Button disabled={running} onClick={() => void start("reset_passwords", resettable)}>
+                  Reset passwords ({resettable.length})
                 </Button>
               )}
               <Button disabled={running} onClick={() => void load()}>Reload the list</Button>

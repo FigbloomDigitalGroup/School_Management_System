@@ -84,10 +84,10 @@ describe("mapping", () => {
 });
 
 describe("capabilities", () => {
-  it("on the API: the reads, school kind, a school's admins, creating an organization and school access; figures, last-updated, adding schools and inviting org admins hidden", () => {
+  it("on the API: the reads, school kind, last-updated, a school's admins, creating an organization and school access; figures, adding schools and inviting org admins hidden", () => {
     boot({});
     expect(orgCapabilities()).toEqual({
-      schoolFigures: false, schoolKind: true, schoolUpdated: false, addSchool: false, openForSignIn: false, schoolAdmins: true, openSchoolConsole: true,
+      schoolFigures: false, schoolKind: true, schoolUpdated: true, addSchool: false, openForSignIn: false, schoolAdmins: true, openSchoolConsole: true,
       inviteOrgAdmin: false, createOrganization: true, pageViewLog: false, schoolAccess: true,
     });
   });

@@ -1,7 +1,7 @@
 # Supabase Replacement — Status, Remaining Work, Blockers & Decisions
 
-**Date:** 6 December 2026  
-**Branch:** `feature/complete-supabase-replacement` (branched from `dev-joe` at `eb8bb9cd`)  
+**Date:** 7 December 2026  
+**Branch:** `dev-joe` (PR #561 merged at `1824d0ff`) + follow-up `feature/finalize-supabase-replacement-controls`  
 **Strategic Scope:** Clean-start database (fresh operational records). **Historical data migration from the 135 Supabase tables is cancelled**; the legacy Supabase project remains untouched as a read-only archive.  
 **Production status:** **NOT deployed.** Production DNS, certificates, AWS infrastructure, and production databases were not modified.
 
@@ -50,16 +50,13 @@
 - **API & Shared**: `apps/api/src/http/routes/attachments.ts` (`GET/POST /attachments`, `DELETE /attachments/:attachmentId`, `PATCH /school-profile/logo`, `PATCH /staff/:staffId/avatar`); presigned S3 upload flow (`apiUploadBlob`) in `packages/shared/src/api/storageApi.ts`; `onApi()` branches across `packages/shared/src/files.ts`, `packages/shared/src/materials.ts`, and `apps/web/src/lib/resumableUpload.ts`.
 - **Capabilities enabled**: `Setup.schoolCrest`, `People.learnerDocuments`, `People.photos`, `Fees.proofFiles`, `Account.photo`, `Chat.attachments`, `Parent.homeworkFiles`, `Parent.materialFiles`, `Parent.paymentProofFiles`, `ExamPapers.fileAttachments`, `Materials.filesAndLinks`, `Homework.attachments`, `Student.homeworkFiles`, `Student.materialFiles`, `Student.paymentProofFiles`, `Announcements.attachments`.
 
-### 8. Supabase Runtime Removal & Deployment Prep
-- **API (`apps/api/src/`)**: verified **zero** runtime Supabase dependencies.
-- **Shared (`packages/shared/src/`)**: guarded all remaining direct Supabase modules (`functionsService.ts`, `healthConsent.ts`, `paidPayments.ts`, `adminPeople.ts`, `messageRoster.ts`, `curriculum.ts`, `onlineClasses.ts`) — **0 unguarded `supabase()` modules remain**.
-- **Web (`apps/web/src/`)**: `apps/web/src/lib/client.ts` now defaults to `BACKEND = "api"` when `VITE_BACKEND` is unset; `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are optional in `env.d.ts` and `.env.example`. Verified production web build succeeds with **zero Supabase environment variables set**.
-- **Contract & Build Verification**:
-  - Mandatory `.agents/SECURITY.md` scan: **passed** (11 config files clean, `.gitignore` protects `.env*`).
-  - OpenAPI contract: **passed** (`430 paths, 541 operations`, `packages/shared/src/api/schema.d.ts` in sync).
-  - `@figbloom/api` production build: **passed** (0 TS errors).
-  - `@figbloom/shared` typecheck + targeted unit tests (`82/82`): **passed**.
-  - `@figbloom/web` typecheck + zero-Supabase production build (`VITE_BACKEND=api`): **passed**.
+### 8. Final Unblocked Controls, Auth UI & Zero-Supabase Mobile/Web Runtime
+- **Org last-updated timestamp (`Org.schoolUpdated = true`, migration `166_org_school_updated_at.sql`)**: added narrow `SECURITY DEFINER` reader `public.org_school_updated_at(uuid[])` (documented in `SECURITY-DEFINER-INVENTORY.md` and `securityDefiner.test.ts`), returned `updatedAt` in `GET /v1/org/schools`, and re-enabled `Org.schoolUpdated`.
+- **Report-card draft & send workflow (`ReportCards.draftWorkflow = true`)**: wired `apiPublishClassReportCard(..., { draft: true })`, draft hydration (`status === "draft" -> publishedAt: null`), deduplicated `setReportCardsPublished(ids, true) -> POST /report-cards/:id/send`, kept withdraw hidden/refused on API per N11, and allowed class teacher comments until published.
+- **Bulk Sign-In Invitations UI (`BulkSignInInvitations.tsx`)**: wired **"Reset passwords"** for learners with accounts (batches of 50, printable one-time `LearnerSlip`) and **"Create phone links"** for guardians without email (batches of 25, state-only one-time `LinksOnce` panel), preserving every secret-handling invariant.
+- **Mobile (`apps/mobile`) zero-Supabase API bundle**: switched `apps/mobile/src/env.ts` from `@env` imports (`allowUndefined: false`) to `process.env.X` lookups and updated `apps/mobile/.env.example` so `BACKEND=api` bundles cleanly with zero `SUPABASE_*` env vars.
+- **API (`apps/api/src/`) & Shared (`packages/shared/src/`) & Web (`apps/web/src/`)**: verified **zero** runtime Supabase dependencies; web defaults to `BACKEND = "api"` and builds cleanly with zero `VITE_SUPABASE_*` env vars.
+- **Feature flag completion**: **173 / 173 (100%)** of unblocked, approved buildable controls are ON (`225` total = `173` ON + `28` intentionally hidden + `23` externally gated + `1` open product decision `ReportCards.activitiesOption`).
 
 ### 9. Intentionally Preserved Hidden / Gated Flags (Unchanged)
 - **28 decided-hidden controls** (`People.deleteLearner`, `ExamPapers.unpublishPaper`, `Grades.withdrawResults`, `Platform.curriculumPage`, `Platform.impersonationPage`, etc.) remain OFF.
@@ -69,18 +66,12 @@
 
 ## B. Remaining (Non-Blocking Follow-Up / Manual QA Scope)
 
-1. **Comprehensive Manual QA & End-to-End Integration Testing**:
-   - Run full disposable-Postgres API test suite (`npm test --workspace @figbloom/api`) in CI / Linux container to exercise migrations `157`–`161` and RLS/grant assertions against live PostgreSQL 16.
-   - Manually QA every web portal (School Admin, Teacher, Parent, Student, Driver, Org Admin, Platform Admin) against a freshly migrated clean database with `VITE_BACKEND=api` and no Supabase env vars.
-2. **Thin UI Wiring for Newly Added Endpoints**:
-   - Bulk learner password reset (`apiBulkResetStudentPasswords`) and phone-only guardian invitations (`apiBulkInvitePhoneGuardians`) are live on the API and exported in `packages/shared`, ready to wire into `BulkSignInInvitationsView` once Decision #11 and SMS/handoff copy are finalized.
-   - New API endpoints in `modulesCompletion.ts` (HE section assessments/marks, saved Bloom chats history panel, activity events creation/listing, period cover UI) have typed shared clients in `packages/shared/src/api/modulesApi.ts`; verify each screen's UX during manual QA.
-3. **Mobile App (`apps/mobile`) Parity Check**:
-   - Verify `apps/mobile` API build configuration defaults cleanly to `api` (no Supabase env required) and run Jest suite (`npm test --workspace @figbloom/mobile`) in CI.
-4. **Optional Post-Cutover Cleanup (After Read-Only Archive Retirement)**:
-   - Once the legacy Supabase read-only archive is permanently retired, legacy `if (!onApi())` fallback branches and `@supabase/supabase-js` can be pruned cleanly from `packages/shared` and `apps/web`.
-5. **Pre-PR Gate Before Merging to `dev-staging` or `main`**:
-   - Merge `main` into the release branch (resolving any migration timestamp / conflict questions with Mike first) and run `sh scripts/pre-pr-check.sh` before opening a PR into `dev-staging` or `main`.
+1. **Comprehensive Manual QA**:
+   - Manually QA every web portal (School Admin, Teacher, Parent, Student, Driver, Org Admin, Platform Admin) and mobile (`BACKEND=api`) against a freshly migrated clean database (migrations `001`–`166`) with no Supabase env vars.
+2. **Optional Post-Cutover Cleanup (After Read-Only Archive Retirement)**:
+   - Once the legacy Supabase read-only archive is permanently retired, legacy `if (!onApi())` fallback branches and `@supabase/supabase-js` can be pruned cleanly from `packages/shared`, `apps/web`, and `apps/mobile`.
+3. **Pre-PR Gate Before Merging to `dev-staging` or `main`**:
+   - Merge `main` into the release branch (resolving the 4 pre-existing attendance migration timestamp conflicts with Mike first) and run `sh scripts/pre-pr-check.sh` before opening a PR into `dev-staging` or `main`.
 
 ---
 

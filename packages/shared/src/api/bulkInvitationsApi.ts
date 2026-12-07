@@ -172,25 +172,77 @@ export async function apiSignInAccess(tenantId: string): Promise<SignInAccess> {
   }
 }
 
-/** Bulk reset passwords for up to 50 learners (one-time passwords returned once, never cached). */
-export async function apiBulkResetStudentPasswords(tenantId: string, learnerIds: string[]) {
-  return apiClient().post("/v1/tenants/{tenantId}/bulk-student-accounts/reset-passwords", {
+/** Bulk reset passwords for up to 50 learners (one-time passwords split into secrets, shown once, never cached). */
+export async function apiBulkResetStudentPasswords(
+  tenantId: string,
+  learnerIds: readonly string[],
+  opts: CallOptions = {},
+): Promise<BulkAnswer> {
+  const ids = uniqueIds(learnerIds, "learners");
+  const res = await apiClient().post("/v1/tenants/{tenantId}/bulk-student-accounts/reset-passwords", {
     path: { tenantId },
     tenantId,
-    body: { learner_ids: learnerIds },
+    body: { learner_ids: ids },
+    signal: opts.signal,
   });
+  const results: BulkResult[] = [];
+  const logins: LearnerLogin[] = [];
+  const rows = (res.results ?? []) as unknown as Array<{
+    person_id: string;
+    outcome: "reset" | "not_found" | "refused";
+    reason?: string;
+    login_id?: string;
+    one_time_password?: string;
+  }>;
+  for (const r of rows) {
+    const outcome: BulkOutcome = r.outcome === "reset" ? "created" : r.outcome;
+    results.push({ personId: r.person_id, outcome, reason: (r.reason as BulkReason | undefined) ?? null, delivery: null });
+    if (r.outcome === "reset" && r.login_id && r.one_time_password) {
+      logins.push({ personId: r.person_id, loginId: r.login_id, password: r.one_time_password });
+    }
+  }
+  return { mode: "resend", results, totals: tallyResults(results), secrets: { logins, links: [] } };
 }
 
-/** Bulk generate shareable invitation links/codes for phone-only guardians (up to 25 per batch). */
-export async function apiBulkInvitePhoneGuardians(tenantId: string, guardians: GuardianToInvite[]) {
-  return apiClient().post("/v1/tenants/{tenantId}/bulk-invitations/guardians-phone", {
+/** Bulk generate shareable invitation links/codes for phone-only guardians (up to 25 per batch; tokens split into secrets). */
+export async function apiBulkInvitePhoneGuardians(
+  tenantId: string,
+  guardians: readonly GuardianToInvite[],
+  opts: CallOptions = {},
+): Promise<BulkAnswer> {
+  const seen = new Set<string>();
+  const list: { guardian_id: string; learner_id?: string }[] = [];
+  for (const g of guardians) {
+    if (seen.has(g.guardianId)) continue;
+    seen.add(g.guardianId);
+    list.push(g.learnerId ? { guardian_id: g.guardianId, learner_id: g.learnerId } : { guardian_id: g.guardianId });
+  }
+  if (list.length === 0) throw new Error("Name at least one guardian.");
+  if (list.length > BULK_CHUNK_SIZE.guardians) throw new Error(`At most ${BULK_CHUNK_SIZE.guardians} guardians can be sent in one go.`);
+  const res = await apiClient().post("/v1/tenants/{tenantId}/bulk-invitations/guardians-phone", {
     path: { tenantId },
     tenantId,
-    body: {
-      guardians: guardians.map((g) => ({
-        guardian_id: g.guardianId,
-        ...(g.learnerId ? { learner_id: g.learnerId } : {}),
-      })),
-    },
+    body: { guardians: list },
+    signal: opts.signal,
   });
+  const results: BulkResult[] = [];
+  const links: InviteLink[] = [];
+  const rows = (res.results ?? []) as unknown as Array<{
+    person_id: string;
+    outcome: "created" | "refused" | "not_found";
+    reason?: string;
+    invitation?: { expires_at: string; token: string };
+  }>;
+  for (const r of rows) {
+    results.push({
+      personId: r.person_id,
+      outcome: r.outcome,
+      reason: (r.reason as BulkReason | undefined) ?? null,
+      delivery: r.outcome === "created" ? "not_configured" : null,
+    });
+    if (r.outcome === "created" && r.invitation?.token) {
+      links.push({ personId: r.person_id, kind: "guardians", token: r.invitation.token, expiresAt: r.invitation.expires_at });
+    }
+  }
+  return { mode: "invite", results, totals: tallyResults(results), secrets: { logins: [], links } };
 }

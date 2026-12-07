@@ -126,9 +126,8 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
           params,
         );
 
-        // No `updatedAt`: `tenants` has no update time, and school_profiles.updated_at is tenant-scoped under forced RLS, so
-        // an organisation administrator cannot read it here. The optional field in the contract is simply not sent (the
-        // client then uses its own default), rather than a made-up date.
+        // `updatedAt` and `institutionType` are attached below via the narrow definer readers (`org_school_kinds`,
+        // `org_school_updated_at`) for the page's ids.
         const rows = result.rows.map((r) => ({
           id: r.id,
           name: r.name,
@@ -152,27 +151,45 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
       { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
     );
 
-    // The school's kind (K-12 or higher-ed) lives in school_profiles, which an organisation administrator cannot read
-    // (tenant-scoped, forced RLS). One narrow definer read for this page's ids (migration 133), not one query per school.
-    // The caller's id comes from the verified session above; the function re-checks the organisation membership.
+    // The school's kind (K-12 or higher-ed) and last-updated timestamp live in school_profiles, which an organisation
+    // administrator cannot read directly (tenant-scoped, forced RLS). Two narrow definer reads for this page's ids
+    // (migrations 133 and 166), not one query per school. The caller's id comes from the verified session above; both
+    // functions re-check the organisation membership.
     const kinds = new Map<string, string | null>();
+    const updatedAts = new Map<string, string>();
     if (listed.paged.items.length > 0) {
+      const ids = listed.paged.items.map((s) => s.id);
       const found = await withIdentityUserScope(
         pool,
         listed.userId,
-        async (db) =>
-          (
-            await db.query<{ tenant_id: string; institution_type: string | null }>(
+        async (db) => {
+          const [kindRows, updatedRows] = await Promise.all([
+            db.query<{ tenant_id: string; institution_type: string | null }>(
               `SELECT tenant_id, institution_type FROM public.org_school_kinds($1::uuid[])`,
-              [listed.paged.items.map((s) => s.id)],
-            )
-          ).rows,
+              [ids],
+            ),
+            db.query<{ tenant_id: string; updated_at: Date | string | null }>(
+              `SELECT tenant_id, updated_at FROM public.org_school_updated_at($1::uuid[])`,
+              [ids],
+            ),
+          ]);
+          return { kindRows: kindRows.rows, updatedRows: updatedRows.rows };
+        },
         { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
       );
-      for (const r of found) kinds.set(r.tenant_id, r.institution_type);
+      for (const r of found.kindRows) kinds.set(r.tenant_id, r.institution_type);
+      for (const r of found.updatedRows) {
+        if (r.updated_at) {
+          updatedAts.set(r.tenant_id, r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at));
+        }
+      }
     }
     return {
-      items: listed.paged.items.map((s) => ({ ...s, institutionType: kinds.get(s.id) ?? null })),
+      items: listed.paged.items.map((s) => ({
+        ...s,
+        institutionType: kinds.get(s.id) ?? null,
+        ...(updatedAts.has(s.id) ? { updatedAt: updatedAts.get(s.id) } : {}),
+      })),
       page: listed.paged.page,
     };
   });

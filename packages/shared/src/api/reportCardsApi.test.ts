@@ -104,9 +104,9 @@ describe("capabilities & unsupported writes", () => {
       clearCompetencyRating: true,
     });
     initBackend({ kind: "api", apiUrl: BASE });
-    // W2.9: exam choice, the options and comments are on; clubs and achievements stay off (the API refuses show_activities).
+    // W2.9 + W2.10: exam choice, options, draft/send workflow and comments are on; clubs and achievements stay off.
     expect(reportCardsCapabilities()).toEqual({
-      selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: false, comments: true, signatures: false, aiComments: false,
+      selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: true, comments: true, signatures: false, aiComments: false,
       clearCompetencyRating: true,
     });
   });
@@ -433,5 +433,18 @@ describe("competency ratings on API", () => {
       "GET /v1/rbac/permissions": () => list("items", ["resource.attendance.read"]),
     });
     expect(await apiCanWriteCompetencyRatings(T)).toBe(false);
+  });
+
+  it("supports draft creation and deduplicated send via setReportCardsPublished(ids, true)", async () => {
+    boot({
+      [`POST ${P}/report-cards`]: () => ({ status: 201, body: { report_card: apiReportCard({ id: RC1, status: "draft" } as Record<string, unknown>) } }),
+      [`POST ${P}/report-cards/${RC1}/send`]: () => ({ status: 200, body: { report_card: apiReportCard({ id: RC1, status: "published" } as Record<string, unknown>) } }),
+    });
+    const out = await apiPublishClassReportCard(T, TERM1, CLS1, undefined, { draft: true });
+    expect(out.reportCardId).toBe(RC1);
+    expect(api.callsTo(`POST ${P}/report-cards`)[0]?.body).toEqual({ term_id: TERM1, class_id: CLS1, draft: true });
+
+    await setReportCardsPublished([`${RC1}:${L1}`, `${RC1}:${L2}`], true);
+    expect(api.callsTo(`POST ${P}/report-cards/${RC1}/send`)).toHaveLength(1);
   });
 });

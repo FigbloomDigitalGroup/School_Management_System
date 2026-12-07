@@ -130,17 +130,22 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
   }
 
   const prepare = () => run("prepare", async () => {
-    if (!caps.draftWorkflow) {
+    if (onApi()) {
       if (!termId || !classId) return;
       if (caps.selectExamsAndOptions && (!options || !examIds)) return;
       // The assessments behind the chosen exams, and the options as ticked: `showActivities` is never sent (the API refuses it).
       const choice = caps.selectExamsAndOptions && options && examIds
         ? { assessmentIds: assessmentIdsOf(exams.data ?? [], examIds, "counted"), options }
         : undefined;
-      const { learnerCount } = await apiPublishClassReportCard(tenant.id, termId, classId, choice);
+      const asDraft = caps.draftWorkflow;
+      const { learnerCount } = await apiPublishClassReportCard(tenant.id, termId, classId, choice, asDraft ? { draft: true } : undefined);
       toast(learnerCount
-        ? `Report cards published for ${learnerCount} learner${learnerCount === 1 ? "" : "s"}.`
-        : "Published. No learners had published marks, CBE results, or competency ratings in this class yet.");
+        ? (asDraft
+          ? `${learnerCount} draft report card${learnerCount === 1 ? "" : "s"} prepared. Review comments and press Send to families when ready.`
+          : `Report cards published for ${learnerCount} learner${learnerCount === 1 ? "" : "s"}.`)
+        : (asDraft
+          ? "Draft prepared. No learners had published marks, CBE results, or competency ratings in this class yet."
+          : "Published. No learners had published marks, CBE results, or competency ratings in this class yet."));
       setReloadKey((k) => k + 1);
       return;
     }
@@ -393,7 +398,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
                     )}
                     {caps.comments && !teacher && !onApi() && <Button disabled={!!busy || !drafts.length} onClick={fillComments}>{busy === "fill" ? "Filling…" : "Suggest missing comments"}</Button>}
                     {caps.draftWorkflow && !teacher && drafts.length > 0 && <Button variant="accent" disabled={!!busy} onClick={() => publish(drafts.map((c) => c.id), true)}>Send {drafts.length} to families</Button>}
-                    {caps.draftWorkflow && !teacher && published.length > 0 && <Button disabled={!!busy} onClick={() => publish(published.map((c) => c.id), false)}>Withdraw all</Button>}
+                    {caps.draftWorkflow && !teacher && !onApi() && published.length > 0 && <Button disabled={!!busy} onClick={() => publish(published.map((c) => c.id), false)}>Withdraw all</Button>}
                   </div>
                 ) : undefined}
                 columns={[
@@ -464,7 +469,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
           className={cls.name}
           termName={term?.name ?? "Term"}
           teacher={teacher}
-          published={rows.length > 0}
+          published={published.length > 0}
           cards={rows}
           focusLearnerId={classComments.focus}
           onClose={() => setClassComments(null)}
