@@ -3,6 +3,7 @@ import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import {
   apiFetchClassReportCards, apiFetchReportCardSetup, apiFetchTermExams, apiFetchUnpublishedMarks, apiSaveReportCardComments, apiSaveReportCards,
+  apiSendReportCards,
   type ApiReportCardChoice,
 } from "./api/reportCardsApi";
 import { activeTenantId } from "./api/peopleApi";
@@ -472,9 +473,14 @@ export async function saveTeacherComment(id: string, comment: string, card?: Pic
   if (error) throw new Error(error.message);
 }
 
-/** Sends cards out to families (or withdraws them). */
+/** Sends cards out to families (or withdraws them on Supabase; withdrawing published cards is refused on the API per N11). */
 export async function setReportCardsPublished(ids: string[], published: boolean): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Withdrawing or sending individual report cards");
+  if (onApi()) {
+    if (!published) throw new NotOnApiError("Withdrawing published report cards");
+    if (!ids.length) return;
+    await apiSendReportCards(activeTenantId(), ids);
+    return;
+  }
   if (!ids.length) return;
   const { error } = await supabase().from("report_cards")
     .update({ published_at: published ? new Date().toISOString() : null }).in("id", ids);

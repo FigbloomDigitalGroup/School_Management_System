@@ -92,6 +92,7 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 133: the school kind on the organisation school list (docs/ORG-CONSOLE.md, W1.10a)
   "org_school_admins(uuid,uuid)": { secdef: true, grantees: ["figbloom_app"], why: "school_memberships is tenant-scoped (forced RLS) and an org admin has no school context: the active school administrators of ONE school of an organisation the CALLER (app_current_user_id) administers; name, e-mail, status, since; 42501 for anything else; at most 200 rows" },
   "org_school_kinds(uuid[])": { secdef: true, grantees: ["figbloom_app"], why: "school_profiles is tenant-scoped (forced RLS) and an org admin has no school context: the CALLER's own schools' institution_type only (actor from app.user_id, no actor argument; only active organisations the actor is an org_admin of); no other profile column; at most 500 ids per call" },
+  "org_school_updated_at(uuid[])": { secdef: true, grantees: ["figbloom_app"], why: "school_profiles is tenant-scoped (forced RLS) and an org admin has no school context: the CALLER's own schools' COALESCE(school_profiles.updated_at, tenants.created_at) only (actor from app.user_id, no actor argument; only active organisations the actor is an org_admin of); no other profile column; at most 500 ids per call" },
   // Migration 106: the school's audit log (docs/SCHOOL-AUDIT.md)
   "school_audit_events(text,timestamp with time zone,text,timestamp with time zone,uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "security_audit_events has no SELECT grant: the business events of the school of the request (tenant from app.tenant_id, no tenant argument; refused without a school and an account); sign-in, session, two-step, refusal, read and unlisted events are never returned, nor the detail and ip columns; at most 201 rows" },
   "transport_fanout_notifications(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "tenant-bound fan-out of a trip event to linked guardian accounts (deduplicated); guardian_accounts is owner-only" },
@@ -650,6 +651,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "org_my_audit_events(uuid,timestamp with time zone,uuid,integer)",
   "org_school_admins(uuid,uuid)",
   "org_school_kinds(uuid[])",
+  "org_school_updated_at(uuid[])",
   "school_audit_events(text,timestamp with time zone,text,timestamp with time zone,uuid,integer)",
   "auth_credential_by_email(text)",
   "auth_credential_by_login_id(uuid,text)",

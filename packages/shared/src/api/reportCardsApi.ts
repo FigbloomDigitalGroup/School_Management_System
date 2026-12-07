@@ -429,6 +429,7 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
         if (snap.grade) card.summary.grade = snap.grade;
       }
     }
+    const isDraft = latest.status === "draft";
     return {
       id: `${latest.id}:${card.learner.id}`,
       termId: latest.term_id,
@@ -438,7 +439,7 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
       teacherComment: commentOf.get(card.learner.id)?.teacherComment ?? null,
       principalComment: commentOf.get(card.learner.id)?.principalComment ?? null,
       onPublishedCard: commentOf.get(card.learner.id)?.onPublishedCard ?? null,
-      publishedAt: latest.published_at,
+      publishedAt: isDraft ? null : (latest.sent_at ?? latest.published_at),
       preparedAt: latest.published_at,
     };
   });
@@ -455,8 +456,14 @@ export interface ApiReportCardChoice {
  * the API names them (snake_case, a key left out is off). `show_activities` is never sent: the API refuses it (no events or achievements
  * yet), and the screen hides that option on this build.
  */
-export function reportCardPostBody(termId: string, classId: string, choice?: ApiReportCardChoice): components["schemas"]["PostReportCardsRequest"] {
-  if (!choice) return { term_id: termId, class_id: classId };
+export function reportCardPostBody(
+  termId: string,
+  classId: string,
+  choice?: ApiReportCardChoice,
+  opts?: { draft?: boolean },
+): components["schemas"]["PostReportCardsRequest"] {
+  const draftPart = opts?.draft ? { draft: true as const } : {};
+  if (!choice) return { term_id: termId, class_id: classId, ...draftPart };
   const o = choice.options;
   return {
     term_id: termId,
@@ -468,6 +475,7 @@ export function reportCardPostBody(termId: string, classId: string, choice?: Api
       show_fees: o.showFees,
       ...(o.nextTermBegins ? { next_term_begins: o.nextTermBegins } : {}),
     },
+    ...draftPart,
   };
 }
 
@@ -493,11 +501,12 @@ export async function apiPublishClassReportCard(
   termId: string,
   classId: string,
   choice?: ApiReportCardChoice,
+  opts?: { draft?: boolean },
 ): Promise<{ reportCardId: string; learnerCount: number }> {
   const res = await apiClient()
     .post("/v1/tenants/{tenantId}/report-cards", {
       path: { tenantId },
-      body: reportCardPostBody(termId, classId, choice),
+      body: reportCardPostBody(termId, classId, choice, opts),
       tenantId,
     })
     .catch((err: unknown) => {
@@ -770,4 +779,15 @@ export async function apiSendReportCard(tenantId: string, reportCardId: string):
     path: { tenantId, reportCardId },
     tenantId,
   });
+}
+
+/**
+ * W2.10: Sends one or more hydrated API report-card ids (`publicationId:learnerId` or raw `publicationId`) to families.
+ * Deduplicates by class publication id so selecting 40 learner rows sends the class publication once.
+ */
+export async function apiSendReportCards(tenantId: string, cardIds: string[]): Promise<void> {
+  const pubIds = [...new Set(cardIds.map((id) => id.split(":")[0]!).filter(Boolean))];
+  for (const pubId of pubIds) {
+    await apiSendReportCard(tenantId, pubId);
+  }
 }
