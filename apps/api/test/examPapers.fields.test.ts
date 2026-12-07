@@ -408,12 +408,13 @@ describe("online exam paper fields (W2.12)", () => {
       const late = await save({ q1: "Nairobi", q2: "true" });
       expect(late.statusCode, late.body).toBe(409);
       expect(refusalCode(late)).toBe("exam_time_up");
+      // Late submit after grace accepts nothing new, and auto-submits the previously saved answers ("Mombasa") as of deadline.
       const lateSubmit = await call("POST", t(`/online-exam-attempts/${attemptId}/submit`), sitter.token, { answers: { q1: "Nairobi" } });
-      expect(lateSubmit.statusCode, lateSubmit.body).toBe(409);
-      expect(refusalCode(lateSubmit)).toBe("exam_time_up");
-      const row = (await owner(`SELECT status, answers FROM online_exam_attempts WHERE id = $1`, [attemptId]))[0];
-      expect(row).toMatchObject({ status: "in_progress", answers: { q1: "Mombasa" } }); // what was saved in time is kept, nothing new taken
-      expect((await call("GET", t(`/me/learner/online-exam-attempts/${attemptId}`), sitter.token)).statusCode).toBe(200); // still readable
+      expect(lateSubmit.statusCode, lateSubmit.body).toBe(200);
+      expect(lateSubmit.json().attempt.status).toBe("submitted");
+      const row = (await owner(`SELECT status, answers, submitted_at FROM online_exam_attempts WHERE id = $1`, [attemptId]))[0];
+      expect(row).toMatchObject({ status: "submitted", answers: { q1: "Mombasa" } }); // what was saved in time is kept, nothing new taken
+      expect((await call("GET", t(`/me/learner/online-exam-attempts/${attemptId}`), sitter.token)).statusCode).toBe(200);
       // the closing time: an attempt with plenty of time left is still due by closes_at
       const other = await newLearner(A(), "W212 Second sitter", class1A);
       const second = await signedIn(other);
@@ -425,10 +426,22 @@ describe("online exam paper fields (W2.12)", () => {
       expect(new Date(start2.json().attempt.deadline).getTime()).toBeLessThan(Date.now() + 2 * HOUR + 5_000); // the closing time, not start + 120 minutes... equal here
       await owner(`UPDATE online_exam_papers SET closes_at = now() - make_interval(secs => $2) WHERE id = $1`, [id2, ATTEMPT_GRACE_SECONDS + 5]);
       const closed = await call("POST", t(`/online-exam-attempts/${att2}/submit`), second, { answers: { q1: "Nairobi" } });
-      expect(closed.statusCode, closed.body).toBe(409);
-      expect(refusalCode(closed)).toBe("exam_time_up");
-      await owner(`UPDATE online_exam_papers SET closes_at = now() - make_interval(secs => $2) WHERE id = $1`, [id2, 5]); // inside the grace
-      expect((await call("POST", t(`/online-exam-attempts/${att2}/submit`), second, { answers: { q1: "Nairobi" } })).statusCode).toBe(200);
+      expect(closed.statusCode, closed.body).toBe(200);
+      expect((await owner(`SELECT status, answers FROM online_exam_attempts WHERE id = $1`, [att2]))[0]).toMatchObject({
+        status: "submitted",
+        answers: {}, // late payload ignored after grace; previously saved answers (empty) submitted
+      });
+      // Inside the 120-second grace window, new answers ARE still accepted on submit
+      const third = await newLearner(A(), "W212 Third sitter", class1A);
+      const thirdToken = await signedIn(third);
+      const id3 = await makePaper({ duration_minutes: 120, closes_at: inMs(2 * HOUR) });
+      await publish(id3);
+      const start3 = await call("POST", t(`/online-exam-papers/${id3}/attempts`), thirdToken, { learner_id: third });
+      expect(start3.statusCode, start3.body).toBe(201);
+      const att3 = start3.json().attempt.id as string;
+      await owner(`UPDATE online_exam_papers SET closes_at = now() - make_interval(secs => $2) WHERE id = $1`, [id3, 5]); // inside the grace
+      expect((await call("POST", t(`/online-exam-attempts/${att3}/submit`), thirdToken, { answers: { q1: "Nairobi" } })).statusCode).toBe(200);
+      expect((await owner(`SELECT answers FROM online_exam_attempts WHERE id = $1`, [att3]))[0]).toMatchObject({ answers: { q1: "Nairobi" } });
     });
 
     it("an office submission with a score is not held to the learner's clock", async () => {

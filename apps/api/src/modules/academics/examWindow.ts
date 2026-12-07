@@ -36,13 +36,24 @@ export function windowState(paper: Pick<PaperTiming, "opens_at" | "closes_at">, 
 
 /**
  * When an attempt has to be in: the earlier of `started + duration` and the paper's closing time; null when the paper has
- * neither. (W2.13 adds a learner's extra minutes to both, as Supabase's exam extensions do.)
+ * neither. If an office extension (`extended_until`) is later than that deadline (or there was no deadline), it becomes the deadline.
  */
-export function attemptDeadline(startedAt: Date | string, paper: Pick<PaperTiming, "closes_at" | "duration_minutes">): Date | null {
+export function attemptDeadline(
+  startedAt: Date | string,
+  paper: Pick<PaperTiming, "closes_at" | "duration_minutes">,
+  extendedUntil: Date | string | null = null,
+): Date | null {
   const closes = ms(paper.closes_at);
   const byDuration = paper.duration_minutes === null ? null : new Date(startedAt).getTime() + paper.duration_minutes * 60_000;
-  const deadline = byDuration === null ? closes : closes === null ? byDuration : Math.min(byDuration, closes);
+  const base = byDuration === null ? closes : closes === null ? byDuration : Math.min(byDuration, closes);
+  const ext = ms(extendedUntil);
+  const deadline = ext !== null && (base === null || ext > base) ? ext : base;
   return deadline === null ? null : new Date(deadline);
+}
+
+/** True once the deadline plus the two-minute connection grace window has elapsed. */
+export function isOverduePastGrace(deadline: Date | null, now: Date): boolean {
+  return deadline !== null && now.getTime() > deadline.getTime() + ATTEMPT_GRACE_SECONDS * 1000;
 }
 
 /** A 409 `conflict` whose `details` carry the reason, so a client need not match the words. */

@@ -27675,6 +27675,516 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/holidays:
+    get:
+      tags:
+        - academics
+      summary: List shared Kenya public holidays and school custom days off
+      operationId: listSchoolHolidays
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: authenticated
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Shared public holidays and school days off
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [country_code, public_holidays, school_days_off]
+                additionalProperties: false
+                properties:
+                  country_code:
+                    type: string
+                  public_holidays:
+                    type: array
+                    items:
+                      type: object
+                  school_days_off:
+                    type: array
+                    items:
+                      type: object
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/holidays/days-off:
+    post:
+      tags:
+        - academics
+      summary: Add a per-school day off or break
+      operationId: createSchoolDayOff
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [starts_on, ends_on, name]
+              additionalProperties: false
+              properties:
+                starts_on:
+                  type: string
+                  format: date
+                ends_on:
+                  type: string
+                  format: date
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                kind:
+                  type: string
+                  enum: [school_holiday, mid_term, closure, other]
+      responses:
+        "201":
+          description: Created school day off
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [day_off]
+                additionalProperties: false
+                properties:
+                  day_off:
+                    type: object
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/holidays/days-off/{dayOffId}/archive:
+    post:
+      tags:
+        - academics
+      summary: Archive a school day off
+      operationId: archiveSchoolDayOff
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: dayOffId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Archived school day off
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [day_off]
+                additionalProperties: false
+                properties:
+                  day_off:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/platform/public-holidays:
+    get:
+      tags:
+        - platform
+      summary: List shared statutory public holidays (platform)
+      operationId: listPlatformPublicHolidays
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.tenants.read
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: country_code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: year
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 2000
+            maximum: 2100
+      responses:
+        "200":
+          description: Public holiday calendar
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [public_holidays]
+                additionalProperties: false
+                properties:
+                  public_holidays:
+                    type: array
+                    items:
+                      type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - platform
+      summary: Upsert a shared statutory public holiday (platform)
+      operationId: upsertPlatformPublicHoliday
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.holidays.manage
+      x-figbloom-tenantScope: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [holiday_date, name]
+              additionalProperties: false
+              properties:
+                country_code:
+                  type: string
+                  pattern: "^[A-Z]{2}$"
+                holiday_date:
+                  type: string
+                  format: date
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+      responses:
+        "201":
+          description: Upserted public holiday
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [public_holiday]
+                additionalProperties: false
+                properties:
+                  public_holiday:
+                    type: object
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/platform/public-holidays/{holidayId}:
+    delete:
+      tags:
+        - platform
+      summary: Delete a shared statutory public holiday (platform)
+      operationId: deletePlatformPublicHoliday
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.holidays.manage
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: holidayId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, id]
+                additionalProperties: false
+                properties:
+                  deleted:
+                    type: boolean
+                  id:
+                    type: string
+                    format: uuid
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/inventory/stock-insights:
+    post:
+      tags:
+        - inventory
+      summary: Generate AI stock insights briefing (gated OFF until Bloom AI enabled)
+      operationId: inventoryStockInsights
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.inventory.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to]
+              additionalProperties: false
+              properties:
+                from:
+                  type: string
+                  pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+                to:
+                  type: string
+                  pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+      responses:
+        "200":
+          description: Stock insights briefing
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, to, insights]
+                additionalProperties: false
+                properties:
+                  from:
+                    type: string
+                  to:
+                    type: string
+                  insights:
+                    type: object
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          description: Stock AI insights disabled or AI provider unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/tenants/{tenantId}/finance/opening-balances:
+    post:
+      tags:
+        - finance
+      summary: Create a single-learner opening balance invoice (cutover carry-forward)
+      operationId: financeCreateOpeningBalance
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.administer
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [learner_id, term_id, amount_minor, due_on]
+              additionalProperties: false
+              properties:
+                learner_id:
+                  type: string
+                  format: uuid
+                term_id:
+                  type: string
+                  format: uuid
+                amount_minor:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000000000
+                due_on:
+                  type: string
+                  pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+      responses:
+        "201":
+          description: Opening balance invoice created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invoice]
+                additionalProperties: false
+                properties:
+                  invoice:
+                    $ref: "#/components/schemas/FinanceInvoice"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/internal/platform-schools:
+    post:
+      tags:
+        - platform
+      summary: Figbloom console server-to-server Schools switch (list / set_status)
+      operationId: internalPlatformSchools
+      x-figbloom-authz: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Schools list or updated school row
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/internal/platform-sync:
+    post:
+      tags:
+        - platform
+      summary: Trigger platform registration sync / reconcile / backfill
+      operationId: internalPlatformSync
+      x-figbloom-authz: public
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Sync report
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/internal/platform-decisions:
+    post:
+      tags:
+        - platform
+      summary: Receive signed organization status decisions from Figbloom platform
+      operationId: internalPlatformDecisions
+      x-figbloom-authz: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Decision acknowledged or applied
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/internal/platform-events:
+    post:
+      tags:
+        - platform
+      summary: Receive signed cross-product HR events from Figbloom platform
+      operationId: internalPlatformEvents
+      x-figbloom-authz: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Event acknowledged or applied
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 components:
   securitySchemes:
     bearerAuth:

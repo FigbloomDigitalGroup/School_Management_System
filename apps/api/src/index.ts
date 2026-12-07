@@ -6,6 +6,7 @@ import { startServer } from "./server.js";
 import { describeError, logError, logInfo, logWarn } from "./log.js";
 import { setAccountNotifier } from "./modules/account/notifier.js";
 import { resendNotifierFromEnv } from "./modules/account/resendNotifier.js";
+import { sesNotifierFromEnv } from "./modules/account/sesNotifier.js";
 import { myHrSetup } from "./modules/hr/myHr.js";
 import { handoffSetup } from "./modules/hr/handoff.js";
 import { hrLeaveSetup } from "./modules/hr/hrLeave.js";
@@ -13,11 +14,13 @@ import { hrLeaveSetup } from "./modules/hr/hrLeave.js";
 async function main(): Promise<void> {
   loadDotEnvForLocal();
   const config = loadConfig();
-  // Account e-mail (invitations, password resets). Off unless RESEND_API_KEY is a real key; then issuers no
-  // longer receive tokens, so the links must open a working page (ACCOUNT_LINK_BASE_URL).
-  const notifier = resendNotifierFromEnv(process.env, config.appEnv);
+  // Account e-mail (invitations, password resets). Prefer AWS SES from a verified figbloom.org address;
+  // fall back to Resend only when explicitly configured, else not_configured (issuer gets one-time links).
+  const sesNotifier = sesNotifierFromEnv(process.env, config.appEnv);
+  const resendNotifier = sesNotifier ? null : resendNotifierFromEnv(process.env, config.appEnv);
+  const notifier = sesNotifier ?? resendNotifier;
   if (notifier) setAccountNotifier(notifier);
-  logInfo("account_email", { outcome: notifier ? "resend" : "not_configured" });
+  logInfo("account_email", { outcome: sesNotifier ? "ses" : resendNotifier ? "resend" : "not_configured" });
   // My HR (docs/MY-HR.md): off unless MY_HR_ENABLED=true and every setting is there. Setting names only, never values.
   const myHr = myHrSetup(config);
   if (myHr.state === "incomplete") logWarn("my_hr", { outcome: "incomplete", reason: `missing ${myHr.missing.join(", ")}` });

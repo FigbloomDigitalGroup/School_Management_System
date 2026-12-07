@@ -370,6 +370,78 @@ export async function applySchool(ctx, plan) {
   const keepLearnersActive = new Set();
   await applyAttendance({ api, ledger, tenantId, stat, failures, describe, ensure, log, keepLearnersActive, readAttendance, now, concurrency }, plan);
 
+  // ---- 8c. opening fee balances (December 2026 clean-start cutover): create a dedicated prior-year Opening Balances
+  // term (non-current) so Term 1 2027 billing runs cleanly, then POST one opening-balance invoice per learner with net > 0. ----
+  if (plan.openingBalances?.eligible && plan.openingBalances.owed.length > 0) {
+    const obYearKey = `opening_year:${school.sourceId}`;
+    const existingYears = await api.listAll(`${T(tenantId)}/academic-years`, "academic_years", { tenantId });
+    const existingObYear = existingYears.find((y) => y.label === "2026 Opening Balances");
+    let obYearId = ledger.get(obYearKey) ?? existingObYear?.id;
+    if (obYearId && !ledger.has(obYearKey)) {
+      ledger.set(obYearKey, obYearId);
+      stat("opening_balance_terms").adopted += 1;
+    }
+    if (!obYearId) {
+      obYearId = await ensure("opening_balance_terms", obYearKey, async () =>
+        (await api.request("POST", `${T(tenantId)}/academic-years`, {
+          tenantId,
+          body: { label: "2026 Opening Balances", starts_on: "2026-12-01", ends_on: "2026-12-31", is_current: false },
+          idempotencyKey: idem(obYearKey),
+        })).body.academic_year.id,
+      );
+    }
+
+    const obTermKey = `opening_term:${school.sourceId}`;
+    let obTermId = ledger.get(obTermKey);
+    if (!obTermId && obYearId) {
+      const existingTerms = await api.listAll(`${T(tenantId)}/academic-terms`, "terms", { tenantId });
+      const foundTerm = existingTerms.find((t) => t.academic_year_id === obYearId && Number(t.index) === 1);
+      if (foundTerm) {
+        obTermId = foundTerm.id;
+        ledger.set(obTermKey, obTermId);
+        stat("opening_balance_terms").adopted += 1;
+      }
+    }
+    if (!obTermId && obYearId) {
+      obTermId = await ensure("opening_balance_terms", obTermKey, async () =>
+        (await api.request("POST", `${T(tenantId)}/academic-terms`, {
+          tenantId,
+          body: { academic_year_id: obYearId, index: 1, name: "Opening Balances", starts_on: "2026-12-01", ends_on: "2026-12-31", is_current: false },
+          idempotencyKey: idem(obTermKey),
+        })).body.term.id,
+      );
+    }
+
+    if (obTermId) {
+      await api.reauth();
+      for (const ob of plan.openingBalances.owed) {
+        const learnerId = ledger.get(ob.learnerKey);
+        if (!learnerId) {
+          stat("opening_balances").parentFailed += 1;
+          continue;
+        }
+        await ensure(
+          "opening_balances",
+          ob.key,
+          async () =>
+            (await api.request("POST", `${T(tenantId)}/finance/opening-balances`, {
+              tenantId,
+              body: {
+                learner_id: learnerId,
+                term_id: obTermId,
+                amount_minor: ob.amountMinor,
+                due_on: "2026-12-31",
+                reason: ob.reason,
+              },
+              idempotencyKey: idem(ob.key),
+            })).body.invoice.id,
+          { conflictIsDone: true },
+        );
+      }
+      log(`  opening balances: ${stat("opening_balances").created} new`);
+    }
+  }
+
   // ---- 9. archive last ----
   for (const [kind, items, path] of [["archived_learners", plan.learners, "learners"], ["archived_staff", plan.staff, "staff"]]) {
     for (const item of items) {

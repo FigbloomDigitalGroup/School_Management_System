@@ -285,6 +285,16 @@ const ConfigSchema = z.object({
    * The Supabase function allowed 50 a day. Past it the route answers 503 to every caller until the oldest request is a day old.
    */
   orgSignupDailyCap: z.coerce.number().int().min(1).max(10_000).default(50),
+  /** Stock AI insights (Decision: keep OFF at launch until Bloom AI contract is enabled). */
+  bloomStockInsightsEnabled: z.boolean().default(false),
+  /** Server-to-server secret for Figbloom Console (`POST /v1/internal/platform-schools`). */
+  platformConsoleSecret: z.string().min(32).max(256).optional(),
+  /** Server-to-server key for platform sync trigger (`POST /v1/internal/platform-sync`). */
+  platformSyncKey: z.string().min(32).max(256).optional(),
+  /** Whether incoming signed platform organization decisions (`POST /v1/internal/platform-decisions`) are applied. */
+  platformDecisionsEnabled: z.boolean().default(false),
+  /** Shared HMAC secret verifying platform webhook signatures (`platform-decisions` & `platform-events`). */
+  platformWebhookSecret: z.string().min(32).max(256).optional(),
 });
 
 export type AppConfig = z.infer<typeof ConfigSchema>;
@@ -416,6 +426,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     hrLeaveEnabled: (env.HR_LEAVE_ENABLED ?? "").trim().toLowerCase() === "true",
     orgSignupEnabled: (env.ORG_SIGNUP_ENABLED ?? "").trim().toLowerCase() === "true",
     orgSignupDailyCap: env.ORG_SIGNUP_DAILY_CAP?.trim() || undefined,
+    bloomStockInsightsEnabled: (env.BLOOM_STOCK_INSIGHTS_ENABLED ?? "").trim().toLowerCase() === "true",
+    platformConsoleSecret: env.PLATFORM_CONSOLE_SECRET?.trim() || undefined,
+    platformSyncKey: env.PLATFORM_SYNC_KEY?.trim() || undefined,
+    platformDecisionsEnabled: (env.PLATFORM_DECISIONS_ENABLED ?? "").trim().toLowerCase() === "true",
+    platformWebhookSecret: env.PLATFORM_WEBHOOK_SECRET?.trim() || undefined,
   });
   if (!parsed.success) {
     throw new Error(

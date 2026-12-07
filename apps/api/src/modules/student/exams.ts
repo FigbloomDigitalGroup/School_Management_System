@@ -1,7 +1,17 @@
 import type { Tx } from "../../db/sql.js";
 import { conflict, forbidden, notFound, validationError } from "../../http/errors.js";
 import { startOnlineAttempt, submitOnlineAttempt, type OnlineExamQuestion } from "../academics/higherEd.js";
-import { assertPaperSittable, assertWithinTime, attemptDeadline, examRefusal, windowState, type PaperKindName, type PaperMode, type WindowState } from "../academics/examWindow.js";
+import {
+  assertPaperSittable,
+  assertWithinTime,
+  attemptDeadline,
+  examRefusal,
+  isOverduePastGrace,
+  windowState,
+  type PaperKindName,
+  type PaperMode,
+  type WindowState,
+} from "../academics/examWindow.js";
 
 /**
  * A learner's online exams (docs/STUDENT-ACCOUNTS.md, owner decision 4): the PUBLISHED papers of their own current-year
@@ -112,9 +122,9 @@ const iso = (v: Date | string): string => new Date(v).toISOString();
 
 function summaryOf(
   p: PaperRow,
-  a: { id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null; released_score?: string | null },
+  a: { id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null; extended_until?: Date | null; released_score?: string | null },
 ): MyAttemptSummary {
-  const deadline = a.status === "in_progress" ? attemptDeadline(a.created_at, p) : null;
+  const deadline = a.status === "in_progress" ? attemptDeadline(a.created_at, p, a.extended_until ?? null) : null;
   const released = p.results_released_at != null;
   return {
     id: a.id,
@@ -149,9 +159,9 @@ function examOf(p: PaperRow, attempts: MyAttemptSummary[]): MyOnlineExam {
 
 async function myAttemptsAt(tx: Tx, input: { tenantId: string; learnerId: string; papers: PaperRow[] }) {
   return tx.query<{
-    id: string; paper_id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null; released_score: string | null;
+    id: string; paper_id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null; extended_until: Date | null; released_score: string | null;
   }>(
-    `SELECT a.id, a.paper_id, a.status, a.created_at, a.submitted_at,
+    `SELECT a.id, a.paper_id, a.status, a.created_at, a.submitted_at, a.extended_until,
             COALESCE(a.final_score, (SELECT m.score FROM attempt_marks m WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1))::text AS released_score
        FROM online_exam_attempts a
       WHERE a.tenant_id = $1 AND a.learner_id = $2 AND a.paper_id = ANY($3::uuid[])
@@ -200,8 +210,8 @@ export interface MyAttempt {
 }
 
 async function loadMyAttempt(tx: Tx, input: { tenantId: string; learnerId: string; attemptId: string; lock?: boolean }) {
-  const res = await tx.query<{ id: string; paper_id: string; status: MyAttempt["status"]; created_at: Date; submitted_at: Date | null; answers: Record<string, string> | null }>(
-    `SELECT id, paper_id, status, created_at, submitted_at, answers FROM online_exam_attempts
+  const res = await tx.query<{ id: string; paper_id: string; status: MyAttempt["status"]; created_at: Date; submitted_at: Date | null; extended_until: Date | null; answers: Record<string, string> | null }>(
+    `SELECT id, paper_id, status, created_at, submitted_at, extended_until, answers FROM online_exam_attempts
       WHERE tenant_id = $1 AND id = $2 AND learner_id = $3${input.lock ? " FOR UPDATE" : ""}`,
     [input.tenantId, input.attemptId, input.learnerId],
   );
@@ -213,14 +223,14 @@ async function loadMyAttempt(tx: Tx, input: { tenantId: string; learnerId: strin
   return { attempt, paper };
 }
 
-function view(attempt: { id: string; status: MyAttempt["status"]; created_at: Date; submitted_at: Date | null; answers: Record<string, string> | null }, paper: PaperRow): MyAttempt {
+function view(attempt: { id: string; status: MyAttempt["status"]; created_at: Date; submitted_at: Date | null; extended_until?: Date | null; answers: Record<string, string> | null }, paper: PaperRow): MyAttempt {
   return {
     id: attempt.id,
     status: attempt.status,
     started_at: iso(attempt.created_at),
     submitted_at: attempt.submitted_at ? iso(attempt.submitted_at) : null,
     answers: attempt.answers ?? {},
-    deadline: attempt.status === "in_progress" ? (attemptDeadline(attempt.created_at, paper)?.toISOString() ?? null) : null,
+    deadline: attempt.status === "in_progress" ? (attemptDeadline(attempt.created_at, paper, attempt.extended_until ?? null)?.toISOString() ?? null) : null,
     paper: {
       id: paper.id,
       title: paper.title,
@@ -233,9 +243,71 @@ function view(attempt: { id: string; status: MyAttempt["status"]; created_at: Da
   };
 }
 
-export async function getMyAttempt(tx: Tx, input: { tenantId: string; learnerId: string; attemptId: string }): Promise<MyAttempt> {
-  const { attempt, paper } = await loadMyAttempt(tx, input);
-  return view(attempt, paper);
+/**
+ * Decision #7: When an attempt passes deadline + grace, auto-submit ONLY the already-saved answers as of the deadline.
+ * Never accepts new answers after the grace window. Safe to call on overdue reads or late submits.
+ */
+export async function closeOverduePaperAttempts(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    actorUserId: string;
+    paperId: string;
+    closes_at: Date | null;
+    duration_minutes: number | null;
+    now: Date;
+    ip: string | null;
+  },
+): Promise<number> {
+  const open = await tx.query<{ id: string; created_at: Date; extended_until: Date | null; answers: Record<string, string> | null }>(
+    `SELECT id, created_at, extended_until, answers
+       FROM online_exam_attempts
+      WHERE tenant_id = $1 AND paper_id = $2 AND status = 'in_progress'
+      FOR UPDATE`,
+    [input.tenantId, input.paperId],
+  );
+  let closed = 0;
+  for (const row of open.rows) {
+    const deadline = attemptDeadline(row.created_at, { closes_at: input.closes_at, duration_minutes: input.duration_minutes }, row.extended_until);
+    if (!isOverduePastGrace(deadline, input.now)) continue;
+    await submitOnlineAttempt(tx, {
+      tenantId: input.tenantId,
+      actorUserId: input.actorUserId,
+      attemptId: row.id,
+      answers: row.answers ?? {},
+      ip: input.ip,
+      markedBy: null,
+      submittedAtOverride: deadline!,
+      autoSubmitted: true,
+    });
+    closed += 1;
+  }
+  return closed;
+}
+
+export async function getMyAttempt(
+  tx: Tx,
+  input: { tenantId: string; learnerId: string; attemptId: string; actorUserId?: string; ip?: string | null },
+): Promise<MyAttempt> {
+  const loaded = await loadMyAttempt(tx, { ...input, lock: Boolean(input.actorUserId) });
+  if (input.actorUserId && loaded.attempt.status === "in_progress") {
+    const deadline = attemptDeadline(loaded.attempt.created_at, loaded.paper, loaded.attempt.extended_until);
+    if (isOverduePastGrace(deadline, new Date(loaded.paper.db_now))) {
+      await submitOnlineAttempt(tx, {
+        tenantId: input.tenantId,
+        actorUserId: input.actorUserId,
+        attemptId: loaded.attempt.id,
+        answers: loaded.attempt.answers ?? {},
+        ip: input.ip ?? null,
+        markedBy: null,
+        submittedAtOverride: deadline!,
+        autoSubmitted: true,
+      });
+      const refreshed = await loadMyAttempt(tx, input);
+      return view(refreshed.attempt, refreshed.paper);
+    }
+  }
+  return view(loaded.attempt, loaded.paper);
 }
 
 /** Only answers to this paper's questions, each a short string. */
@@ -283,7 +355,7 @@ export async function saveMyAnswers(
 ): Promise<MyAttempt> {
   const { attempt, paper } = await loadMyAttempt(tx, { ...input, lock: true });
   if (attempt.status !== "in_progress") throw conflict("This attempt is already submitted");
-  assertWithinTime(attemptDeadline(attempt.created_at, paper), new Date(paper.db_now));
+  assertWithinTime(attemptDeadline(attempt.created_at, paper, attempt.extended_until), new Date(paper.db_now));
   checkAnswers(paper, input.answers);
   await tx.query(`UPDATE online_exam_attempts SET answers = $3::jsonb WHERE tenant_id = $1 AND id = $2 AND status = 'in_progress'`, [
     input.tenantId,
@@ -296,15 +368,32 @@ export async function saveMyAnswers(
 /**
  * Submit the learner's own attempt with their answers. It is marked automatically against the paper's questions (the
  * learner is not told the score). A learner never sends a score: that is a teacher's act, refused with 403.
+ * Decision #7: once past deadline + grace, ignore any new answers in the request and auto-submit what was already saved
+ * as of the deadline so a learner on a slow connection never loses saved work.
  */
 export async function submitMyAttempt(
   tx: Tx,
   input: { tenantId: string; actorUserId: string; learnerId: string; attemptId: string; answers?: Record<string, string>; score?: number; ip: string | null },
-): Promise<{ id: string; status: "submitted"; submitted_at: string }> {
+): Promise<{ id: string; status: "submitted"; submitted_at: string; auto_submitted?: boolean }> {
   if (input.score !== undefined) throw forbidden("A learner submits answers, not a score");
   const { attempt, paper } = await loadMyAttempt(tx, { ...input, lock: true });
   if (attempt.status !== "in_progress") throw conflict("This attempt is already submitted");
-  assertWithinTime(attemptDeadline(attempt.created_at, paper), new Date(paper.db_now));
+  const deadline = attemptDeadline(attempt.created_at, paper, attempt.extended_until);
+  const now = new Date(paper.db_now);
+  if (isOverduePastGrace(deadline, now)) {
+    const saved = attempt.answers ?? {};
+    const done = await submitOnlineAttempt(tx, {
+      tenantId: input.tenantId,
+      actorUserId: input.actorUserId,
+      attemptId: input.attemptId,
+      answers: saved,
+      ip: input.ip,
+      markedBy: null,
+      submittedAtOverride: deadline!,
+      autoSubmitted: true,
+    });
+    return { id: done.id, status: "submitted", submitted_at: done.submitted_at!, auto_submitted: true };
+  }
   const answers = input.answers ?? attempt.answers ?? {};
   checkAnswers(paper, answers);
   const done = await submitOnlineAttempt(tx, {

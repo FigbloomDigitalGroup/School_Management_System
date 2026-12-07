@@ -68,6 +68,9 @@ import { registerHrHandoffRoutes } from "./http/routes/hrHandoff.js";
 import { registerHrLeaveRoutes } from "./http/routes/hrLeave.js";
 import { registerModulesCompletionRoutes } from "./http/routes/modulesCompletion.js";
 import { registerAttachmentRoutes } from "./http/routes/attachments.js";
+import { registerHolidayRoutes } from "./http/routes/holidays.js";
+import { registerPlatformConsoleSchoolsRoutes } from "./http/routes/platformConsoleSchools.js";
+import { registerPlatformSyncRoutes } from "./http/routes/platformSync.js";
 import { mpesaProviderFromConfig, type MpesaProvider } from "./modules/finance/mpesaProvider.js";
 
 export interface RouteEntry {
@@ -279,6 +282,9 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerHrLeaveRoutes(app, pool);
   await registerModulesCompletionRoutes(app, pool);
   await registerAttachmentRoutes(app, pool);
+  await registerHolidayRoutes(app, pool);
+  await registerPlatformConsoleSchoolsRoutes(app, pool);
+  await registerPlatformSyncRoutes(app, pool);
 
   return app;
 }

@@ -37,7 +37,11 @@ export type ErrorCode =
   | "not_cancellable"
   | "leave_rules"
   | "document_too_large"
-  | "exam_in_progress";
+  | "exam_in_progress"
+  | "ai_feature_disabled"
+  | "ai_provider_not_configured"
+  | "ai_provider_unavailable"
+  | "ai_bad_response";
 
 /** Additive field-level validation detail (OI-4 / FIG-1621). Never carries submitted values. */
 export type ErrorDetail = {

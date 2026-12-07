@@ -19,12 +19,13 @@ import { assertOutsideRepo } from "./lib/safety.mjs";
 pg.types.setTypeParser(1082, (v) => v);
 
 function parseArgs(argv) {
-  const out = { schools: [] };
+  const out = { schools: [], cutoverKeyData: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--out") out.out = argv[(i += 1)];
     else if (a === "--page-size") out.pageSize = Number(argv[(i += 1)]);
     else if (a === "--school") out.schools.push(argv[(i += 1)]);
+    else if (a === "--cutover-key-data") out.cutoverKeyData = true;
     else throw new Error(`Unknown argument: ${a}`);
   }
   return out;
@@ -87,6 +88,14 @@ export const EXTRACTS = [
     name: "early_sign_out_collectors",
     optionalTable: "early_sign_out_collectors",
     sql: `select * from public.early_sign_out_collectors where tenant_id = any($1) order by tenant_id, sign_out_id`,
+  },
+  {
+    name: "fee_invoices",
+    optionalTable: "fee_invoices",
+    sql: `select id, tenant_id, student_id, term_id, total_cents, paid_cents, charges_cents, due_on, status
+            from public.fee_invoices
+           where tenant_id = any($1)
+           order by tenant_id, student_id, term_id`,
   },
 ];
 
@@ -164,7 +173,14 @@ async function main() {
     const hasTable = async (table) =>
       (await client.query("select to_regclass($1) is not null as there", [`public.${table}`])).rows[0].there;
     const line = (name, n, note = "") => console.log(`  ${name.padEnd(26)} ${String(n).padStart(7)}${note}`);
+    const skipAttendanceTables = new Set(["attendance_settings", "early_sign_outs", "early_sign_out_collectors"]);
     for (const { name, sql, optionalTable } of EXTRACTS) {
+      if (args.cutoverKeyData && skipAttendanceTables.has(name)) {
+        writeFileSync(join(outDir, `${name}.json`), "[]");
+        counts[name] = 0;
+        line(name, 0, "  (skipped in --cutover-key-data mode)");
+        continue;
+      }
       if (optionalTable && !(await hasTable(optionalTable))) {
         writeFileSync(join(outDir, `${name}.json`), "[]");
         counts[name] = 0;
@@ -179,6 +195,12 @@ async function main() {
     }
     for (const { name, table, optionalTable } of STREAMED) {
       const file = join(outDir, `${name}.jsonl`);
+      if (args.cutoverKeyData) {
+        writeFileSync(file, "");
+        counts[name] = 0;
+        line(name, 0, "  (skipped in --cutover-key-data mode)");
+        continue;
+      }
       if (optionalTable && !(await hasTable(optionalTable))) {
         writeFileSync(file, "");
         counts[name] = 0;

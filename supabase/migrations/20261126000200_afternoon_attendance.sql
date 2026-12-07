@@ -45,10 +45,10 @@ alter table attendance_settings enable row level security;
 -- everyone at the school reads it (the apps need to know whether there is an afternoon register and how to count); the attendance
 -- area and full admins change it
 create policy attendance_settings_read on attendance_settings for select
-  using (is_super() or tenant_id = my_tenant() or has_perm(tenant_id, 'attendance'));
+  using ((select is_super()) or tenant_id = (select my_tenant()) or tenant_id in (select my_perm_tenant_ids('attendance')));
 create policy attendance_settings_write on attendance_settings for all
-  using (has_perm(tenant_id, 'attendance'))
-  with check (has_perm(tenant_id, 'attendance'));
+  using ((select is_super()) or tenant_id in (select my_perm_tenant_ids('attendance')))
+  with check ((select is_super()) or tenant_id in (select my_perm_tenant_ids('attendance')));
 
 create or replace function attendance_settings_touch() returns trigger
 language plpgsql set search_path = public as $$
@@ -100,18 +100,20 @@ alter table attendance_afternoon enable row level security;
 
 -- the same rules as attendance (20261031000001): the attendance area, a teacher of the class, the class teacher
 create policy attendance_afternoon_read on attendance_afternoon for select
-  using (is_super() or (student_id in (select my_students())) or has_perm(tenant_id, 'attendance'));
+  using ((select is_super()) or (student_id in (select my_students())) or tenant_id in (select my_perm_tenant_ids('attendance')));
 create policy attendance_afternoon_write on attendance_afternoon for all
-  using (has_perm(tenant_id, 'attendance')
-         or (tenant_id = my_tenant() and my_role() = 'teacher'::app_role
-             and exists (select 1 from teaching_assignments ta where ta.teacher_id = auth.uid() and ta.class_id = attendance_afternoon.class_id))
-         or (tenant_id = my_tenant()
-             and exists (select 1 from classes c where c.id = attendance_afternoon.class_id and c.class_teacher_id = auth.uid())))
-  with check (has_perm(tenant_id, 'attendance')
-         or (tenant_id = my_tenant() and my_role() = 'teacher'::app_role
-             and exists (select 1 from teaching_assignments ta where ta.teacher_id = auth.uid() and ta.class_id = attendance_afternoon.class_id))
-         or (tenant_id = my_tenant()
-             and exists (select 1 from classes c where c.id = attendance_afternoon.class_id and c.class_teacher_id = auth.uid())));
+  using ((select is_super())
+         or tenant_id in (select my_perm_tenant_ids('attendance'))
+         or (tenant_id = (select my_tenant()) and (select my_role()) = 'teacher'::app_role
+             and class_id in (select ta.class_id from teaching_assignments ta where ta.teacher_id = (select auth.uid())))
+         or (tenant_id = (select my_tenant())
+             and class_id in (select c.id from classes c where c.class_teacher_id = (select auth.uid()))))
+  with check ((select is_super())
+         or tenant_id in (select my_perm_tenant_ids('attendance'))
+         or (tenant_id = (select my_tenant()) and (select my_role()) = 'teacher'::app_role
+             and class_id in (select ta.class_id from teaching_assignments ta where ta.teacher_id = (select auth.uid())))
+         or (tenant_id = (select my_tenant())
+             and class_id in (select c.id from classes c where c.class_teacher_id = (select auth.uid()))));
 
 -- A new afternoon entry only while the school takes an afternoon register. This fires for every INSERT, including INSERT ... ON
 -- CONFLICT DO UPDATE (the apps' upsert and the offline queue), so while the register is off the apps cannot write it at all, and an

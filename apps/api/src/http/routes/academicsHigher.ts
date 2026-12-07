@@ -38,7 +38,7 @@ import {
 import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/idempotency.js";
 import { getLiveKitProvider } from "../../modules/communications/livekitProvider.js";
 import { requirePermission } from "../../modules/rbac/authorize.js";
-import { startMyAttempt, submitMyAttempt } from "../../modules/student/exams.js";
+import { closeOverduePaperAttempts, startMyAttempt, submitMyAttempt } from "../../modules/student/exams.js";
 import { assertMyOwnLearner, LEARNER_NOT_FOUND, myOwnLearner } from "../../modules/student/self.js";
 import type { Tx } from "../../db/sql.js";
 import { conflict, notFound, validationError } from "../errors.js";
@@ -769,13 +769,25 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
       await requirePermission(tx, auth.authz, "resource.academics.read", { ip, deferAudit: true });
       const paperRes = await tx.query<{
         id: string; title: string; max_score: string; questions: unknown; results_released_at: Date | null; assessment_id: string | null;
+        closes_at: Date | null; duration_minutes: number | null; db_now: Date;
       }>(
-        `SELECT id, title, max_score::text AS max_score, questions, results_released_at, assessment_id
+        `SELECT id, title, max_score::text AS max_score, questions, results_released_at, assessment_id,
+                closes_at, duration_minutes, now() AS db_now
            FROM online_exam_papers WHERE tenant_id = $1 AND id = $2`,
         [params.tenantId, params.paperId],
       );
       const paper = paperRes.rows[0];
       if (!paper) throw notFound("Online exam paper not found");
+
+      await closeOverduePaperAttempts(tx, {
+        tenantId: params.tenantId,
+        actorUserId: auth.user.id,
+        paperId: params.paperId,
+        closes_at: paper.closes_at,
+        duration_minutes: paper.duration_minutes,
+        now: new Date(paper.db_now),
+        ip,
+      });
 
       const res = await tx.query<{
         id: string; learner_id: string; learner_name: string; admission_no: string;

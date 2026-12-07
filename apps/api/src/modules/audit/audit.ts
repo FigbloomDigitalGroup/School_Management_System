@@ -238,6 +238,10 @@ export type SecurityEventType =
   | "transport.assignment.created"
   | "ai.bloom.queried"
   | "ai.bloom.denied"
+  | "ai.stock_insights.requested"
+  | "academics.school_day_off.created"
+  | "academics.school_day_off.archived"
+  | "finance.opening_balance.created"
   | "family.child.denied"
   // Student accounts (migration 110, docs/STUDENT-ACCOUNTS.md): written by the definer functions, and the per-learner denial.
   | "student.learner.denied"
