@@ -104,6 +104,8 @@ export async function updateOwnProfile(
   db: Db,
   input: {
     userId: string;
+    /** The caller's session. The write names the account through it, never through a user id (migration 162). */
+    sessionId: string;
     activeTenantId: string | null;
     fullName?: string;
     phone?: string | null;
@@ -114,7 +116,7 @@ export async function updateOwnProfile(
 ): Promise<PublicUser> {
   if (input.fullName !== undefined && input.activeTenantId) {
     const roleCheck = await db.query<{ role: string }>(
-      `SELECT role FROM tenant_memberships WHERE user_id = $1 AND tenant_id = $2 AND status = 'active'`,
+      `SELECT role FROM school_memberships WHERE user_id = $1 AND tenant_id = $2 AND archived_at IS NULL`,
       [input.userId, input.activeTenantId],
     );
     if (roleCheck.rows[0]?.role === "driver") {
@@ -122,44 +124,36 @@ export async function updateOwnProfile(
     }
   }
 
-  const sets: string[] = [];
-  const params: unknown[] = [];
-  const changedFields: string[] = [];
+  // The only write path to users.full_name / phone / second_phone / avatar_object_id (migration 162): the runtime role
+  // holds no UPDATE on users (R-02). One atomic database call that reads the account from the session, checks the values,
+  // changes only the fields marked as set and writes the auth.profile.updated audit row (field names, never values).
+  const setFullName = input.fullName !== undefined;
+  const setPhone = input.phone !== undefined;
+  const setSecondPhone = input.secondPhone !== undefined;
+  const setAvatar = input.avatarObjectId !== undefined;
 
-  if (input.fullName !== undefined) {
-    params.push(input.fullName.trim());
-    sets.push(`full_name = $${params.length}`);
-    changedFields.push("full_name");
-  }
-  if (input.phone !== undefined) {
-    const val = input.phone?.trim() || null;
-    params.push(val);
-    sets.push(`phone = $${params.length}`);
-    changedFields.push("phone");
-  }
-  if (input.secondPhone !== undefined) {
-    const val = input.secondPhone?.trim() || null;
-    params.push(val);
-    sets.push(`second_phone = $${params.length}`);
-    changedFields.push("second_phone");
-  }
-  if (input.avatarObjectId !== undefined) {
-    params.push(input.avatarObjectId);
-    sets.push(`avatar_object_id = $${params.length}`);
-    changedFields.push("avatar_object_id");
-  }
-
-  if (sets.length > 0) {
-    sets.push(`updated_at = now()`);
-    params.push(input.userId);
-    await db.query(`UPDATE users SET ${sets.join(", ")} WHERE id = $${params.length}`, params);
-    await recordSecurityEvent(db, {
-      eventType: "auth.profile.updated",
-      actorUserId: input.userId,
-      tenantId: input.activeTenantId,
-      detail: { fields: changedFields },
-      ip: input.ip ?? null,
-    });
+  if (setFullName || setPhone || setSecondPhone || setAvatar) {
+    const changed = await db.query<{ changed: boolean }>(
+      `SELECT public.auth_update_own_profile(
+         $1::uuid, $2::boolean, $3::text, $4::boolean, $5::text, $6::boolean, $7::text, $8::boolean, $9::uuid, $10::inet
+       ) AS changed`,
+      [
+        input.sessionId,
+        setFullName,
+        setFullName ? input.fullName!.trim() : null,
+        setPhone,
+        setPhone ? (input.phone?.trim() || null) : null,
+        setSecondPhone,
+        setSecondPhone ? (input.secondPhone?.trim() || null) : null,
+        setAvatar,
+        setAvatar ? input.avatarObjectId : null,
+        normalizeIp(input.ip),
+      ],
+    );
+    if (changed.rows[0]?.changed !== true) {
+      // The session ended or the account was disabled in the meantime: nothing was written.
+      throw unauthorized("Invalid session");
+    }
   }
 
   return loadUser(db, input.userId);

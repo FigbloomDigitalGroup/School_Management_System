@@ -1,7 +1,7 @@
 -- Forward-only. File storage object links across all school modules (F2-F5):
 --   - Widens storage_objects_owner_type_chk with announcement_attachment, chat_attachment, homework_hand_in
 --   - Adds file_attachments tenant table (forced RLS) for multi-file attachments across homework, announcements, chat, papers, materials
---   - Adds storage_object_id link columns on payment_proofs, learning_materials and online_exam_papers
+--   - Adds storage_object_id link columns on finance_payment_proofs, learning_materials and online_exam_papers
 
 ALTER TABLE storage_objects
   DROP CONSTRAINT IF EXISTS storage_objects_owner_type_chk;
@@ -26,9 +26,9 @@ ALTER TABLE storage_objects
   );
 
 -- Direct object links on existing domain tables
-ALTER TABLE payment_proofs
+ALTER TABLE finance_payment_proofs
   ADD COLUMN IF NOT EXISTS storage_object_id uuid;
-GRANT UPDATE (storage_object_id) ON payment_proofs TO figbloom_app;
+GRANT UPDATE (storage_object_id) ON finance_payment_proofs TO figbloom_app;
 
 ALTER TABLE learning_materials
   ADD COLUMN IF NOT EXISTS storage_object_id uuid;

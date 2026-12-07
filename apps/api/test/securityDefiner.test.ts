@@ -199,6 +199,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 013 (WP-A1 review R-02, R-04).
   "auth_change_own_password(uuid,text,text,inet)": { secdef: true, grantees: ["figbloom_app"], why: "the only write path to users.password_hash; account derived from the session, compare-and-swap, audited" },
   "prune_idempotency_keys(interval,integer)": { secdef: false, grantees: [], why: "owner-run housekeeping; not an API call" },
+  // Migration 162 (restores R-02 after 157 granted UPDATE on users).
+  "auth_update_own_profile(uuid,boolean,text,boolean,text,boolean,text,boolean,uuid,inet)": { secdef: true, grantees: ["figbloom_app"], why: "the only write path to users.full_name, phone, second_phone and avatar_object_id; account derived from the session, audited" },
   // Migration 014 (OD-1 / R-02 session mint containment).
   "auth_hmac_sha256_hex(bytea,bytea)": { secdef: false, grantees: [], why: "internal HMAC helper; not an API call" },
   "auth_hmac_hex_equals(text,text)": { secdef: false, grantees: [], why: "internal constant-time compare; not an API call" },
@@ -651,6 +653,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "auth_credential_by_login_id(uuid,text)",
   "auth_password_credential(uuid)",
   "auth_change_own_password(uuid,text,text,inet)",
+  "auth_update_own_profile(uuid,boolean,text,boolean,text,boolean,text,boolean,uuid,inet)",
   "auth_mint_session(uuid,text,timestamp with time zone,uuid,uuid,text,inet,text,uuid,timestamp with time zone,text,text)",
   "auth_touch_session(text,double precision)",
   "auth_revoke_session(uuid,uuid,timestamp with time zone,text,text)",

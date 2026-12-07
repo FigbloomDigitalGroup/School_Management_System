@@ -185,21 +185,30 @@ export async function registerAuthRoutes(
 
   app.patch("/v1/auth/me", async (request) => {
     const body = parseOrThrow(PatchMeSchema, request.body, "Invalid profile update payload");
-    const updated = await withIdentityAccess(
+    const auth = await withIdentityAccess(
       pool,
       async (db) => {
-        const auth = await requireSessionAuth(db, request);
-        assertPasswordChangeNotRequired(auth.user, request);
-        return updateOwnProfile(db, {
+        const a = await requireSessionAuth(db, request);
+        assertPasswordChangeNotRequired(a.user, request);
+        return a;
+      },
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
+    // User-scoped (app.user_id only), so the driver check can read the caller's own membership row (self-read policy).
+    const updated = await withIdentityUserScope(
+      pool,
+      auth.user.id,
+      (db) =>
+        updateOwnProfile(db, {
           userId: auth.user.id,
+          sessionId: auth.session.id,
           activeTenantId: auth.session.active_tenant_id,
           fullName: body.full_name,
           phone: body.phone,
           secondPhone: body.second_phone,
           avatarObjectId: body.avatar_object_id,
           ip: clientIp(request),
-        });
-      },
+        }),
       { acquireTimeoutMs: config.poolAcquireTimeoutMs },
     );
     return { user: updated };
