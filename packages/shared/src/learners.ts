@@ -1,5 +1,6 @@
+import { apiClient } from "./api/client";
 import { apiFetchActiveLearnerOptions } from "./api/coursesApi";
-import { apiArchiveLearners, apiFetchArchivedLearners, apiRestoreLearners } from "./api/peopleApi";
+import { activeTenantId, apiArchiveLearners, apiFetchArchivedLearners, apiRestoreLearners } from "./api/peopleApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { setHealthConsent } from "./healthConsent";
@@ -199,6 +200,23 @@ export interface LearnerHomeAndTransport {
 
 /** A learner's saved home details (with boarding flag) and current bus assignment, for Manage learner. */
 export async function fetchLearnerHomeAndTransport(studentId: string): Promise<LearnerHomeAndTransport> {
+  if (onApi()) {
+    const tenantId = activeTenantId();
+    const { learner } = await apiClient().get("/v1/tenants/{tenantId}/learners/{learnerId}", {
+      path: { tenantId, learnerId: studentId },
+      tenantId,
+    });
+    return {
+      home: {
+        home_address: learner.home_address ?? null,
+        home_landmark: learner.home_landmark ?? null,
+        home_lat: learner.home_lat ?? null,
+        home_lng: learner.home_lng ?? null,
+        boarding: learner.boarding,
+      },
+      transport: null,
+    };
+  }
   const [{ data: home, error: sErr }, { data: transport, error: tErr }] = await Promise.all([
     supabase()
       .from("students")

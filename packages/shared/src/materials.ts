@@ -4,6 +4,7 @@ import { apiClient } from "./api/client";
 import {
   apiArchiveLearningMaterial, apiCreateLearningMaterial, apiFetchMaterials, apiSetLearningMaterialPublished, apiUpdateLearningMaterial,
 } from "./api/materialsApi";
+import { apiCreateAttachment, apiDeleteAttachment, apiListAttachments } from "./api/storageApi";
 import { activeTenantId } from "./api/peopleApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
@@ -464,7 +465,10 @@ export async function createMaterial(
   input: MaterialInput,
   media: { kind: MaterialKind; url: string } | { kind: MaterialKind; id: string; filePath: string; fileName: string; mimeType: string; sizeBytes: number },
 ): Promise<string> {
-  if (onApi()) throw new NotOnApiError("Material file uploads and links");
+  if (onApi()) {
+    if ("url" in media) return apiCreateLearningMaterial(tenantId, { ...input, url: media.url });
+    throw new NotOnApiError("Material file uploads");
+  }
   const row = "url" in media
     ? { kind: media.kind, url: media.url }
     : { id: media.id, kind: media.kind, file_path: media.filePath, file_name: media.fileName, mime_type: media.mimeType, size_bytes: media.sizeBytes };
@@ -521,10 +525,27 @@ const OWNER_COLUMN: Record<AttachmentOwner, "announcement_id" | "assignment_id">
 
 /** Attachments for several announcements or homework at once, keyed by owner id, oldest first. */
 export async function fetchAttachments(owner: AttachmentOwner, ownerIds: string[]): Promise<Map<string, MediaItem[]>> {
-  if (onApi()) return new Map();
   const out = new Map<string, MediaItem[]>();
   const ids = [...new Set(ownerIds)];
   if (!ids.length) return out;
+  if (onApi()) {
+    const res = await apiListAttachments(owner, ids).catch(() => ({ attachments: [] as Record<string, unknown>[] }));
+    for (const r of res.attachments as Record<string, unknown>[]) {
+      const key = String(r.owner_id);
+      const item: MediaItem = {
+        id: String(r.id),
+        kind: (r.kind as MaterialKind) ?? "document",
+        title: String(r.title ?? ""),
+        filePath: r.storage_object_id ? `storage:${String(r.storage_object_id)}` : null,
+        fileName: (r.original_filename as string | null) ?? null,
+        mimeType: (r.content_type as string | null) ?? null,
+        sizeBytes: r.byte_size != null ? Number(r.byte_size) : null,
+        url: (r.url as string | null) ?? null,
+      };
+      out.set(key, [...(out.get(key) ?? []), item]);
+    }
+    return out;
+  }
   const col = OWNER_COLUMN[owner];
   const { data, error } = await supabase()
     .from("attachments")
@@ -546,7 +567,26 @@ export async function addAttachment(
   ownerId: string,
   item: { kind: MaterialKind; title: string; url: string } | { kind: MaterialKind; title: string; filePath: string; fileName: string; mimeType: string; sizeBytes: number },
 ): Promise<void> {
-  if (onApi()) throw new NotOnApiError("File attachments");
+  if (onApi()) {
+    const storageObjectId = "url" in item
+      ? null
+      : (item.filePath.startsWith("storage:") ? item.filePath.slice("storage:".length) : null);
+    await apiCreateAttachment({
+      owner_type: owner,
+      owner_id: ownerId,
+      kind: item.kind,
+      title: item.title,
+      ...("url" in item
+        ? { url: item.url }
+        : {
+            storage_object_id: storageObjectId,
+            original_filename: item.fileName,
+            content_type: item.mimeType,
+            byte_size: item.sizeBytes,
+          }),
+    });
+    return;
+  }
   const media = "url" in item
     ? { url: item.url }
     : { file_path: item.filePath, file_name: item.fileName, mime_type: item.mimeType, size_bytes: item.sizeBytes };
@@ -562,7 +602,10 @@ export async function addAttachment(
 
 /** Removes one attachment and its file. */
 export async function removeAttachment(a: Pick<MediaItem, "id" | "filePath">): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Removing file attachments");
+  if (onApi()) {
+    await apiDeleteAttachment(a.id);
+    return;
+  }
   await removeMediaFiles([a.filePath]);
   const { data, error } = await supabase().from("attachments").delete().eq("id", a.id).select("id");
   if (error) throw new Error(error.message);

@@ -1,10 +1,11 @@
-import { NotOnApiError, type MedicalAccess } from "../capabilities";
+import type { MedicalAccess } from "../capabilities";
 import type {
   DoseStatus,
   LearnerHit,
   MedicalRecord,
   MedicalStockLine,
   MedicationDose,
+  MedicationSchedule,
   NotifyPolicy,
   SickBayVisit,
   SickBayVisitDraft,
@@ -61,6 +62,13 @@ interface ApiHealthProfile {
   chronic_conditions: string[];
   dietary_notes: string | null;
   emergency_notes: string | null;
+  medications?: string | null;
+  special_needs?: string | null;
+  doctor_name?: string | null;
+  doctor_phone?: string | null;
+  emergency_name?: string | null;
+  emergency_relationship?: string | null;
+  emergency_phone?: string | null;
   updated_at: string;
 }
 
@@ -133,16 +141,16 @@ export function studentHealthFromApi(p: ApiHealthProfile): StudentHealth {
     tenant_id: p.tenant_id,
     allergies: Array.isArray(p.allergies) ? p.allergies : [],
     medical_conditions: Array.isArray(p.chronic_conditions) ? p.chronic_conditions : [],
-    medications: null,
+    medications: text(p.medications),
     blood_group: blood,
     dietary_needs: text(p.dietary_notes),
-    special_needs: null,
+    special_needs: text(p.special_needs),
     notes: text(p.emergency_notes),
-    doctor_name: null,
-    doctor_phone: null,
-    emergency_name: null,
-    emergency_relationship: null,
-    emergency_phone: null,
+    doctor_name: text(p.doctor_name),
+    doctor_phone: text(p.doctor_phone),
+    emergency_name: text(p.emergency_name),
+    emergency_relationship: text(p.emergency_relationship),
+    emergency_phone: text(p.emergency_phone),
     updated_at: p.updated_at,
     updated_by: null,
   };
@@ -427,21 +435,11 @@ export async function apiFetchStudentHealth(studentId: string): Promise<StudentH
   return profile ? studentHealthFromApi(profile) : null;
 }
 
-/** What the API's health record cannot hold, by field, as the screens call them. */
-const NOT_STORED: ReadonlyArray<readonly [keyof StudentHealthInput, string]> = [
-  ["medications", "medicines taken"], ["special_needs", "support needs"], ["doctor_name", "family doctor"], ["doctor_phone", "family doctor"],
-  ["emergency_name", "emergency contact"], ["emergency_relationship", "emergency contact"], ["emergency_phone", "emergency contact"],
-];
-
 /**
- * Saves a learner's health record. The API keeps a blood group, allergies, conditions, diet notes and emergency notes. A form that
- * fills in anything else is refused whole, so nothing is dropped without a word. The API keeps the old value when a text field or
- * the blood group is sent as null, so a cleared field is sent as "" (and a cleared blood group as "unknown").
+ * Saves a learner's full health record on apps/api (W2.7b).
  */
 export async function apiSaveStudentHealth(tenantId: string, studentId: string, input: StudentHealthInput): Promise<StudentHealth> {
   const cleaned = cleanHealthInput(input);
-  const unsaved = [...new Set(NOT_STORED.filter(([k]) => cleaned[k] != null).map(([, label]) => label))];
-  if (unsaved.length > 0) throw new NotOnApiError(`Saving the learner's ${unsaved.join(", ")}`);
   const res = await apiClient().put("/v1/tenants/{tenantId}/health/learners/{learnerId}/profile", {
     path: { tenantId, learnerId: studentId },
     body: {
@@ -450,6 +448,13 @@ export async function apiSaveStudentHealth(tenantId: string, studentId: string, 
       chronic_conditions: cleaned.medical_conditions,
       dietary_notes: cleaned.dietary_needs ?? "",
       emergency_notes: cleaned.notes ?? "",
+      medications: cleaned.medications ?? "",
+      special_needs: cleaned.special_needs ?? "",
+      doctor_name: cleaned.doctor_name ?? "",
+      doctor_phone: cleaned.doctor_phone ?? "",
+      emergency_name: cleaned.emergency_name ?? "",
+      emergency_relationship: cleaned.emergency_relationship ?? "",
+      emergency_phone: cleaned.emergency_phone ?? "",
     },
     tenantId,
   });
@@ -526,4 +531,108 @@ export async function apiFetchNotifyPolicy(tenantId: string): Promise<NotifyPoli
 
 export async function apiSaveNotifyPolicy(tenantId: string, policy: NotifyPolicy): Promise<void> {
   await apiClient().put("/v1/tenants/{tenantId}/health/medical-settings", { path: { tenantId }, body: { notify_guardians: policy }, tenantId });
+}
+
+// ---------------------------------------------------------------- medication schedules & compliance (W2.2c)
+
+/** School-wide medication schedules for compliance reporting (`GET /health/medications/schedules` + `/authorizations`). Tolerates 403 (admins only). */
+export async function apiFetchSchedules(tenantId: string, from: string, to: string): Promise<MedicationSchedule[]> {
+  const [schedules, auths] = await Promise.all([
+    tolerantRead(
+      () => listAllPages(async (cursor) => {
+        const r = await apiClient().get("/v1/tenants/{tenantId}/health/medications/schedules", {
+          path: { tenantId },
+          query: { limit: API_PAGE_LIMIT, cursor },
+          tenantId,
+        });
+        return { items: r.schedules, page: r.page };
+      }),
+      [],
+      ["forbidden"],
+    ),
+    tolerantRead(
+      () => listAllPages(async (cursor) => {
+        const r = await apiClient().get("/v1/tenants/{tenantId}/health/medications/authorizations", {
+          path: { tenantId },
+          query: { limit: API_PAGE_LIMIT, cursor },
+          tenantId,
+        });
+        return { items: r.authorizations, page: r.page };
+      }),
+      [],
+      ["forbidden"],
+    ),
+  ]);
+  if (!schedules.length) return [];
+
+  const authById = new Map(auths.map((a) => [a.id, a]));
+  const learnerIds = [...new Set(schedules.map((s) => s.learner_id))];
+  const [learners, classNames] = await Promise.all([
+    fetchLearnersById(tenantId, learnerIds),
+    classNamesFor(tenantId, learnerIds),
+  ]);
+
+  const out: MedicationSchedule[] = [];
+  for (const s of schedules) {
+    const auth = authById.get(s.authorization_id);
+    const startsOn = auth?.start_date ?? s.created_at.slice(0, 10);
+    const endsOn = auth?.end_date ?? null;
+    if (startsOn > to) continue;
+    if (endsOn && endsOn < from) continue;
+    const learner = learners.get(s.learner_id);
+    const clsName = classNames.get(s.learner_id);
+    out.push({
+      id: s.id,
+      tenant_id: s.tenant_id,
+      student_id: s.learner_id,
+      drug: auth?.medication_name ?? "Prescribed medicine",
+      dose: auth?.dosage_instruction ?? "",
+      times: s.schedule_times,
+      starts_on: startsOn,
+      ends_on: endsOn,
+      prescribed_by: "doctor",
+      prescriber: null,
+      notes: auth?.frequency_instruction ?? null,
+      stopped_at: s.cancelled_at ?? (!s.active ? s.created_at : null),
+      created_at: s.created_at,
+      students: learner
+        ? { full_name: learner.full_name, admission_no: learner.admission_no, classes: clsName ? { name: clsName } : null }
+        : HIDDEN_LEARNER,
+    });
+  }
+  return out.sort((a, b) => a.starts_on.localeCompare(b.starts_on));
+}
+
+/** School-wide medication doses in a date range (`GET /health/medications/administrations`). Tolerates 403 (admins only). */
+export async function apiFetchDoses(tenantId: string, from: string, to: string): Promise<MedicationDose[]> {
+  const allRecords: ApiMarRecord[] = [];
+  const allCorrections: ApiMarCorrection[] = [];
+  const ok = await tolerantRead(async () => {
+    let cursor: string | undefined;
+    for (;;) {
+      const r = await apiClient().get("/v1/tenants/{tenantId}/health/medications/administrations", {
+        path: { tenantId },
+        query: { from, to, limit: API_PAGE_LIMIT, cursor },
+        tenantId,
+      });
+      allRecords.push(...(r.records as unknown as ApiMarRecord[]));
+      allCorrections.push(...(r.corrections as unknown as ApiMarCorrection[]));
+      if (!r.page.next_cursor) break;
+      cursor = r.page.next_cursor;
+    }
+    return true;
+  }, false, ["forbidden"]);
+  if (!ok) return [];
+
+  const latest = new Map<string, string>();
+  for (const c of [...allCorrections].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+    latest.set(c.mar_id, c.corrected_outcome);
+  }
+  const doses: MedicationDose[] = [];
+  for (const r of allRecords) {
+    const outcome = latest.get(r.id) ?? r.outcome;
+    if (outcome === "held" || outcome === "exception") continue;
+    doses.push(marRecordToDose(r, outcome));
+  }
+  return doses;
 }

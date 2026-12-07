@@ -626,7 +626,7 @@ function WorkspaceSwitcher({ current, options }: { current: string; options: { s
             {orgCapabilities().createOrganization && (
               <button
                 type="button"
-                onClick={() => { setOpen(false); setCreating(true); }}
+                onClick={() => { setOpen(false); if (onApi()) nav("/signup"); else setCreating(true); }}
                 className="block w-full px-3 py-2 text-left text-[12.5px] font-medium text-forest hover:bg-page"
               >
                 + Create new organization

@@ -18,6 +18,7 @@ import {
   loginWithLoginId,
   logout,
   selectTenant,
+  updateOwnProfile,
 } from "../../modules/auth/service.js";
 import {
   AUTH_ME_MEMBERSHIP_HARD_CAP,
@@ -68,6 +69,13 @@ export const MFA_REQUEST_SCHEMAS = {
 const ChangePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(256),
   newPassword: z.string().min(1).max(256),
+});
+
+const PatchMeSchema = z.strictObject({
+  full_name: z.string().trim().min(1).max(160).optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+  second_phone: z.string().trim().max(40).nullable().optional(),
+  avatar_object_id: uuidString.nullable().optional(),
 });
 
 export async function registerAuthRoutes(
@@ -173,6 +181,37 @@ export async function registerAuthRoutes(
         ? { role: authz.role, tenantId: authz.tenantId, isSuperAdmin: authz.isSuperAdmin }
         : null,
     };
+  });
+
+  app.patch("/v1/auth/me", async (request) => {
+    const body = parseOrThrow(PatchMeSchema, request.body, "Invalid profile update payload");
+    const auth = await withIdentityAccess(
+      pool,
+      async (db) => {
+        const a = await requireSessionAuth(db, request);
+        assertPasswordChangeNotRequired(a.user, request);
+        return a;
+      },
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
+    // User-scoped (app.user_id only), so the driver check can read the caller's own membership row (self-read policy).
+    const updated = await withIdentityUserScope(
+      pool,
+      auth.user.id,
+      (db) =>
+        updateOwnProfile(db, {
+          userId: auth.user.id,
+          sessionId: auth.session.id,
+          activeTenantId: auth.session.active_tenant_id,
+          fullName: body.full_name,
+          phone: body.phone,
+          secondPhone: body.second_phone,
+          avatarObjectId: body.avatar_object_id,
+          ip: clientIp(request),
+        }),
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
+    return { user: updated };
   });
 
   app.post("/v1/auth/select-tenant", async (request, reply) => {

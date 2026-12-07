@@ -1,4 +1,5 @@
 import { apiAskTutor, apiFetchAiStatus } from "./api/aiApi";
+import { apiSaveAiSchoolSettings } from "./api/modulesApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
@@ -226,7 +227,7 @@ export async function fetchAiStatus(tenantId: string): Promise<AiStatus | null> 
 }
 
 export async function saveAiSettings(tenantId: string, enabled: boolean, tutorEnabled: boolean, webSearchEnabled: boolean): Promise<void> {
-  if (onApi()) throw new NotOnApiError("AI settings");
+  if (onApi()) { await apiSaveAiSchoolSettings(tenantId, enabled && tutorEnabled); return; }
   const { error } = await supabase().rpc("set_ai_settings", {
     p_tenant_id: tenantId, p_enabled: enabled, p_tutor_enabled: tutorEnabled, p_web_search_enabled: webSearchEnabled,
   });

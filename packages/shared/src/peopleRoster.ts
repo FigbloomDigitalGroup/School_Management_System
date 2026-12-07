@@ -1,3 +1,4 @@
+import { apiClient } from "./api/client";
 import {
   apiAddLearner, apiFetchPeopleRoster, apiUpdateLearnerDetails, apiUpdateStaffDetails,
 } from "./api/peopleApi";
@@ -185,7 +186,21 @@ export async function reviewStaffPhoto(profileId: string, remove: boolean): Prom
 
 /** Mark a teacher qualified, or no longer qualified, to teach a subject. */
 export async function setTeacherQualified(input: { tenantId: string; teacherId: string; subjectId: string; qualified: boolean }): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Choosing the subjects a teacher teaches");
+  if (onApi()) {
+    const cur = await apiClient().get("/v1/tenants/{tenantId}/staff/{staffId}/subjects", {
+      path: { tenantId: input.tenantId, staffId: input.teacherId },
+      tenantId: input.tenantId,
+    });
+    const next = new Set(cur.subject_ids);
+    if (input.qualified) next.add(input.subjectId);
+    else next.delete(input.subjectId);
+    await apiClient().put("/v1/tenants/{tenantId}/staff/{staffId}/subjects", {
+      path: { tenantId: input.tenantId, staffId: input.teacherId },
+      tenantId: input.tenantId,
+      body: { subject_ids: [...next] },
+    });
+    return;
+  }
   const { error } = input.qualified
     ? await supabase().from("teacher_subjects").insert({ tenant_id: input.tenantId, teacher_id: input.teacherId, subject_id: input.subjectId })
     : await supabase().from("teacher_subjects").delete().eq("teacher_id", input.teacherId).eq("subject_id", input.subjectId);

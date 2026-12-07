@@ -184,14 +184,24 @@ async function rosterFees(tenantId: string): Promise<{ feesReadable: boolean; fe
 export async function apiFetchPeopleRoster(tenantId: string): Promise<PeopleRoster> {
   return guarded(async () => {
     const year = await tolerant(() => currentAcademicYear(tenantId), null);
-    const [classes, learners, memberships, staff, subjects, fees] = await Promise.all([
+    const [classes, learners, memberships, staff, subjects, fees, staffSubjects] = await Promise.all([
       tolerant(() => listClasses(tenantId, year?.id), []),
       listLearners(tenantId, true),
       tolerant(() => listMemberships(tenantId), []),
       listStaffMembers(tenantId, true),
       tolerant(() => listApiSubjects(tenantId), []),
       rosterFees(tenantId),
+      tolerant(
+        async () => (await apiClient().get("/v1/tenants/{tenantId}/staff-subjects", { path: { tenantId }, tenantId })).items,
+        [] as { staff_id: string; subject_id: string }[],
+      ),
     ]);
+    const subjectIdsByTeacher = new Map<string, string[]>();
+    for (const row of staffSubjects) {
+      const list = subjectIdsByTeacher.get(row.staff_id) ?? [];
+      list.push(row.subject_id);
+      subjectIdsByTeacher.set(row.staff_id, list);
+    }
     const shown = classes.map((c) => classGroupFromApi(c, tenantId)).sort(byYear);
     const classOf = classOfLearners(memberships, new Set(classes.map((c) => c.id)));
     return {
@@ -201,7 +211,7 @@ export async function apiFetchPeopleRoster(tenantId: string): Promise<PeopleRost
       feeByStudent: fees.feeByStudent,
       feesReadable: fees.feesReadable,
       subjects: subjects.map((s) => subjectFromApi(s, tenantId)).sort((a, b) => a.name.localeCompare(b.name)),
-      subjectIdsByTeacher: new Map(),
+      subjectIdsByTeacher,
     };
   });
 }
@@ -284,6 +294,18 @@ export async function apiAddLearner(input: NewLearner): Promise<string> {
     });
     return res.learner.id;
   });
+  if (input.home && (input.home.address || input.home.landmark || input.home.lat != null || input.home.lng != null)) {
+    await apiClient().patch("/v1/tenants/{tenantId}/learners/{learnerId}", {
+      path: { tenantId, learnerId: id },
+      tenantId,
+      body: {
+        home_address: input.home.address ?? null,
+        home_landmark: input.home.landmark ?? null,
+        home_lat: input.home.lat ?? null,
+        home_lng: input.home.lng ?? null,
+      },
+    }).catch(() => {});
+  }
   if (input.classId) {
     try {
       await assignToClass(tenantId, id, input.classId);

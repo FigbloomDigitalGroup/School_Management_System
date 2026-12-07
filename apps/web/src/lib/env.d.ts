@@ -1,11 +1,13 @@
 interface ImportMetaEnv {
-  /** Which backend this build talks to: "api" for the new API (apps/api), anything else (or nothing) for Supabase. */
+  /** Which backend this build talks to: defaults to "api" (apps/api); set "supabase" only for the legacy read-only archive. */
   readonly VITE_BACKEND?: string;
-  /** The new API's address, e.g. https://api.example.com. Required when VITE_BACKEND is "api". */
+  /** The new API's address, e.g. https://sms-api.figbloom.org. Defaults to window.location.origin if omitted. */
   readonly VITE_API_URL?: string;
-  readonly VITE_SUPABASE_URL: string;
-  readonly VITE_SUPABASE_ANON_KEY: string;
-  readonly VITE_APP_NAME: string;
+  /** Legacy Supabase archive only (not required for normal API operations). */
+  readonly VITE_SUPABASE_URL?: string;
+  /** Legacy Supabase archive only (not required for normal API operations). */
+  readonly VITE_SUPABASE_ANON_KEY?: string;
+  readonly VITE_APP_NAME?: string;
   readonly VITE_GOOGLE_MAPS_API_KEY?: string;
   /** Largest upload in MB the hosted project accepts (Dashboard -> Storage -> Settings). Default 50. */
   readonly VITE_MAX_UPLOAD_MB?: string;

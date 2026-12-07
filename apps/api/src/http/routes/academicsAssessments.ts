@@ -28,6 +28,7 @@ import {
   closeAssessment,
   publishAssessment,
   publishReportCard,
+  sendReportCard,
   registerLearningMaterial,
   setLearningMaterialPublished,
   updateLearningMaterial,
@@ -157,6 +158,8 @@ const ReportBody = z.strictObject({
       next_term_begins: DateString.nullable().optional(),
     })
     .optional(),
+  /** W2.10: true saves a draft hidden from families until sent. */
+  draft: z.boolean().optional(),
 });
 /** One learner's texts. A field left out keeps its value; null or blank clears it (docs/REPORT-CARDS-OPTIONS.md). */
 const ReportCardCommentEntry = z.strictObject({
@@ -761,6 +764,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
                   nextTermBegins: parsed.options.next_term_begins,
                 }
               : null,
+            draft: parsed.draft === true,
             actorUserId: auth.user.id,
             ip,
           });
@@ -793,6 +797,22 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
         scopeClassIds: scope,
       });
       return { report_cards: out.items, page: out.page };
+    });
+  });
+
+  // W2.10: send a draft report card to families (no withdraw per N11)
+  app.post("/v1/tenants/:tenantId/report-cards/:reportCardId/send", async (request) => {
+    const params = request.params as { tenantId: string; reportCardId: string };
+    assertUuid(params.reportCardId, "reportCardId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const report_card = await sendReportCard(tx, {
+        tenantId: params.tenantId,
+        reportCardId: params.reportCardId,
+        actorUserId: auth.user.id,
+        ip,
+      });
+      return { report_card };
     });
   });
 

@@ -929,9 +929,9 @@ describe("setupCapabilities", () => {
     expect(caps.promoteClass).toBe(true);
     // "Set up next year" makes next year's classes so promotion has somewhere to go: only where a class belongs to an academic year.
     expect(caps.nextYearClasses).toBe(true);
-    // Not backed, each for its own slice: the KICD catalogue needs a subject-to-learning-area link; the rest are other slices.
+    // The KICD catalogue (subject-to-learning-area link), the school crest (storage) and the AI settings panel are all backed now.
     for (const name of ["kicdCatalogue", "schoolCrest", "aiSettings"] as const) {
-      expect(caps[name], name).toBe(false);
+      expect(caps[name], name).toBe(true);
     }
     // W2.20: the fee structure step counts the term's fee items from the finance list, and the payment methods form saves to the school profile.
     expect(caps.feeSetup).toBe(true);

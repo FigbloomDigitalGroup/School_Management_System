@@ -90,6 +90,7 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 105: org console (docs/ORG-CONSOLE.md)
   "org_my_audit_events(uuid,timestamp with time zone,uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "security_audit_events has no SELECT grant: the CALLER's own events (actor from app.user_id, no actor argument) about one organisation they administer (re-checked in the database: org_admin of an active organisation); no ip column; at most 201 rows" },
   // Migration 133: the school kind on the organisation school list (docs/ORG-CONSOLE.md, W1.10a)
+  "org_school_admins(uuid,uuid)": { secdef: true, grantees: ["figbloom_app"], why: "school_memberships is tenant-scoped (forced RLS) and an org admin has no school context: the active school administrators of ONE school of an organisation the CALLER (app_current_user_id) administers; name, e-mail, status, since; 42501 for anything else; at most 200 rows" },
   "org_school_kinds(uuid[])": { secdef: true, grantees: ["figbloom_app"], why: "school_profiles is tenant-scoped (forced RLS) and an org admin has no school context: the CALLER's own schools' institution_type only (actor from app.user_id, no actor argument; only active organisations the actor is an org_admin of); no other profile column; at most 500 ids per call" },
   // Migration 106: the school's audit log (docs/SCHOOL-AUDIT.md)
   "school_audit_events(text,timestamp with time zone,text,timestamp with time zone,uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "security_audit_events has no SELECT grant: the business events of the school of the request (tenant from app.tenant_id, no tenant argument; refused without a school and an account); sign-in, session, two-step, refusal, read and unlisted events are never returned, nor the detail and ip columns; at most 201 rows" },
@@ -199,6 +200,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 013 (WP-A1 review R-02, R-04).
   "auth_change_own_password(uuid,text,text,inet)": { secdef: true, grantees: ["figbloom_app"], why: "the only write path to users.password_hash; account derived from the session, compare-and-swap, audited" },
   "prune_idempotency_keys(interval,integer)": { secdef: false, grantees: [], why: "owner-run housekeeping; not an API call" },
+  // Migration 162 (restores R-02 after 157 granted UPDATE on users).
+  "auth_update_own_profile(uuid,boolean,text,boolean,text,boolean,text,boolean,uuid,inet)": { secdef: true, grantees: ["figbloom_app"], why: "the only write path to users.full_name, phone, second_phone and avatar_object_id; account derived from the session, audited" },
   // Migration 014 (OD-1 / R-02 session mint containment).
   "auth_hmac_sha256_hex(bytea,bytea)": { secdef: false, grantees: [], why: "internal HMAC helper; not an API call" },
   "auth_hmac_hex_equals(text,text)": { secdef: false, grantees: [], why: "internal constant-time compare; not an API call" },
@@ -645,12 +648,14 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "student_account_revoke(uuid,uuid,text)",
   "student_account_status(uuid,uuid)",
   "org_my_audit_events(uuid,timestamp with time zone,uuid,integer)",
+  "org_school_admins(uuid,uuid)",
   "org_school_kinds(uuid[])",
   "school_audit_events(text,timestamp with time zone,text,timestamp with time zone,uuid,integer)",
   "auth_credential_by_email(text)",
   "auth_credential_by_login_id(uuid,text)",
   "auth_password_credential(uuid)",
   "auth_change_own_password(uuid,text,text,inet)",
+  "auth_update_own_profile(uuid,boolean,text,boolean,text,boolean,text,boolean,uuid,inet)",
   "auth_mint_session(uuid,text,timestamp with time zone,uuid,uuid,text,inet,text,uuid,timestamp with time zone,text,text)",
   "auth_touch_session(text,double precision)",
   "auth_revoke_session(uuid,uuid,timestamp with time zone,text,text)",

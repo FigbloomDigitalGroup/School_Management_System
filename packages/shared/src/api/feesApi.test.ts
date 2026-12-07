@@ -65,11 +65,11 @@ afterEach(() => {
 });
 
 describe("feesCapabilities & mapping", () => {
-  it("disables invoiceSignatures and proofFiles on API and enables both on Supabase", () => {
+  it("disables invoiceSignatures on API, offers proofFiles on both, and enables both on Supabase", () => {
     initBackend({ kind: "supabase" });
     expect(feesCapabilities()).toEqual({ invoiceSignatures: true, proofFiles: true });
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(feesCapabilities()).toEqual({ invoiceSignatures: false, proofFiles: false });
+    expect(feesCapabilities()).toEqual({ invoiceSignatures: false, proofFiles: true });
   });
 
   it("maps FinanceFeeItem to FeeItem", () => {

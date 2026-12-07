@@ -315,7 +315,7 @@ describe("dashboardCapabilities and deferred API features", () => {
     expect(dashboardCapabilities()).toEqual({ pendingSignatures: true, periodCoverage: true });
 
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(dashboardCapabilities()).toEqual({ pendingSignatures: false, periodCoverage: false });
+    expect(dashboardCapabilities()).toEqual({ pendingSignatures: false, periodCoverage: true });
 
     await expect(fetchCoverageForDate(T, "Mon", "2026-05-11")).rejects.toThrow(NotOnApiError);
     await expect(fetchCoverageThisWeek(T)).rejects.toThrow(NotOnApiError);

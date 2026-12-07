@@ -1,4 +1,6 @@
+import { apiClient } from "./api/client";
 import { STAFF_ROLES } from "./audience";
+import { onApi } from "./backend";
 import type { LearnerGuardianContact } from "./learnerBio";
 import { normalisePhoneForCountry } from "./phone";
 import { supabase } from "./supabase";
@@ -42,6 +44,20 @@ export interface FoundStaff {
 export async function searchLearners(tenantId: string, q: string): Promise<FoundLearner[]> {
   const text = searchText(q);
   if (text.length < MIN_SEARCH_LENGTH) return [];
+  if (onApi()) {
+    const res = await apiClient().get("/v1/tenants/{tenantId}/learners", {
+      path: { tenantId },
+      query: { q: text, active: true, limit: SEARCH_LIMIT },
+      tenantId,
+    });
+    return res.learners.map((l) => ({
+      id: l.id,
+      name: l.full_name,
+      admissionNo: l.admission_no,
+      className: null,
+      boarding: l.boarding,
+    }));
+  }
   const { data, error } = await supabase().from("students")
     .select("id, full_name, admission_no, boarding, classes(name)")
     .eq("tenant_id", tenantId).eq("active", true)
@@ -56,6 +72,21 @@ export async function searchLearners(tenantId: string, q: string): Promise<Found
 export async function searchStaff(tenantId: string, q: string): Promise<FoundStaff[]> {
   const text = searchText(q);
   if (text.length < MIN_SEARCH_LENGTH) return [];
+  if (onApi()) {
+    const res = await apiClient().get("/v1/tenants/{tenantId}/staff", {
+      path: { tenantId },
+      query: { q: text, active: true, limit: SEARCH_LIMIT },
+      tenantId,
+    });
+    return res.staff.map((s) => ({
+      id: s.id,
+      name: s.full_name,
+      role: (s.classification as Role) ?? "staff",
+      title: s.staff_title ?? null,
+      phone: s.phone ?? null,
+      email: s.email ?? null,
+    }));
+  }
   const { data, error } = await supabase().from("profiles")
     .select("id, full_name, role, staff_title, phone, email")
     .eq("tenant_id", tenantId).in("role", STAFF_ROLES).ilike("full_name", `%${text}%`)

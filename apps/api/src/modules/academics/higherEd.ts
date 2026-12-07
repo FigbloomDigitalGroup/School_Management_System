@@ -1135,9 +1135,10 @@ export async function getHeGradeVersion(
 export interface OnlineExamQuestion {
   id: string;
   prompt: string;
-  kind: "mcq" | "true_false";
+  kind: "mcq" | "true_false" | "short_answer" | "long_answer";
   options?: string[];
-  correct_answer: string;
+  correct_answer?: string;
+  model_answer?: string | null;
   points: number;
 }
 
@@ -1610,7 +1611,7 @@ export async function submitOnlineAttempt(
     let earned = 0;
     for (const q of row.questions) {
       const ans = input.answers[q.id];
-      if (ans !== undefined && ans.trim().toLowerCase() === q.correct_answer.trim().toLowerCase()) {
+      if (ans !== undefined && q.correct_answer !== undefined && ans.trim().toLowerCase() === q.correct_answer.trim().toLowerCase()) {
         earned += q.points;
       }
     }

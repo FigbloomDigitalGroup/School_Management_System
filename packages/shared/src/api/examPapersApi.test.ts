@@ -3,7 +3,7 @@ import { initBackend } from "../backend";
 import { NotOnApiError, canManageExamPapers, examPapersCapabilities } from "../capabilities";
 import {
   createExamPaper, createOnlineExamPaper, deleteExamPaper, fetchCurrentTermExams, fetchExamPapers, fetchMyTeachingPairs,
-  fetchPaperContent, fetchPaperScripts, markExamAttempt, paperStatus, releaseExamResults, saveExamQuestions, savePaperBody,
+  fetchPaperScripts, markExamAttempt, paperStatus, releaseExamResults, saveExamQuestions, savePaperBody,
   savedPaperPublishProblem, sendExamScoresToGradebook, setPaperFile, setPaperPublished, updateExamPaper, updateOnlineExamPaper,
   ExamPaperChangeRefused, type QuestionDraft,
 } from "../examPapers";
@@ -220,7 +220,7 @@ describe("class sizes for a teacher who may not read the learner list", () => {
 });
 
 describe("examPapersCapabilities and NotOnApiError guards", () => {
-  it("hides unsupported paper features on API and guards Supabase-only mutations", async () => {
+  it("hides unpublish on API and guards the Supabase-only mutations (the API build edits a paper through the online-paper calls)", async () => {
     // The Supabase build keeps every control it had: draft, publish AND unpublish, and the editor that saves in steps.
     expect(examPapersCapabilities()).toEqual({
       readMode: true, scheduling: true, fileAttachments: true, examLink: true, draftWorkflow: true, unpublishPaper: true,
@@ -229,10 +229,11 @@ describe("examPapersCapabilities and NotOnApiError guards", () => {
 
     initBackend({ kind: "api", apiUrl: BASE });
     // W0.1: a paper is a draft until published (draftWorkflow is on), but there is no unpublish (unpublishPaper stays off).
-    // W1.3: editPaper (PATCH) and deletePaper (which archives) are on; the read-mode, window, link and scripts controls are W2.12/W2.13.
+    // W1.3: editPaper (PATCH) and deletePaper (which archives) are on. W2.12 (migration 156): read-only papers, the window and time allowed and the
+    // exam link are on; a PDF (fileAttachments, F3) and the written questions and scripts (W2.13) are now on too.
     expect(examPapersCapabilities()).toEqual({
-      readMode: false, scheduling: false, fileAttachments: false, examLink: false, draftWorkflow: true, unpublishPaper: false,
-      editPaper: true, deletePaper: true, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
+      readMode: true, scheduling: true, fileAttachments: true, examLink: true, draftWorkflow: true, unpublishPaper: false,
+      editPaper: true, deletePaper: true, writtenQuestions: true, scripts: true, promptMaxChars: 1000, oneStepCreate: true,
     });
     expect(await fetchCurrentTermExams(T)).toEqual([]);
 
@@ -240,7 +241,6 @@ describe("examPapersCapabilities and NotOnApiError guards", () => {
       kind: "exam" as const, title: "Test", instructions: "", classId: C1, subjectId: S1, examId: null,
       mode: "online" as const, body: "", opensAt: "2026-05-01T08:00:00Z", closesAt: null, durationMinutes: 60,
     };
-    await expect(fetchPaperContent("p1")).rejects.toThrow(NotOnApiError);
     await expect(createExamPaper(T, sampleInput)).rejects.toThrow(NotOnApiError);
     await expect(updateExamPaper("p1", sampleInput)).rejects.toThrow(NotOnApiError);
     await expect(savePaperBody("p1", "body")).rejects.toThrow(NotOnApiError);
@@ -310,8 +310,10 @@ describe("publishing an exam paper on API (W0.1)", () => {
     expect(byId.draft!.publishedAt).toBeNull();
     expect(byId.live!.publishedAt).toBe("2026-05-04T09:30:00Z");
     expect(byId["old-server"]!.publishedAt).toBeNull();
-    // the "Created" column still shows the creation time, which is NOT when it was published
-    expect(byId.live!.opensAt).toBe("2026-05-03T08:00:00Z");
+    // A paper with no `opens_at` opens when it is published (W2.12), so that is its opening time; a draft shows its creation time but says it was never set.
+    expect(byId.live!.opensAt).toBe("2026-05-04T09:30:00Z");
+    expect(byId.live!.opensWhenPublished).toBe(true);
+    expect(byId.draft!.opensAt).toBe("2026-05-03T08:00:00Z");
   });
 
   it("shows Draft for an unpublished paper and not-Draft once it is published", async () => {
@@ -466,7 +468,7 @@ describe("editing and archiving an exam paper on API (W1.3)", () => {
     const err = await updateOnlineExamPaper("p1", { maxScore: 90 }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ExamPaperChangeRefused);
     expect((err as ExamPaperChangeRefused).reason).toBe("started");
-    expect((err as Error).message).toBe("A learner has already started this paper, so its total marks and questions can no longer change. The title can.");
+    expect((err as Error).message).toBe("A learner has already started this paper, so its total marks, its questions and whether it is sat online or read only can no longer change. Everything else, such as the title, instructions and times, still can.");
   });
 
   it("says in words that an archived paper cannot be changed (409 'archived')", async () => {

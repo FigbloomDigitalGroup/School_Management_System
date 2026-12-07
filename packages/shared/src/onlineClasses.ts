@@ -1,3 +1,5 @@
+import { NotOnApiError } from "./capabilities";
+import { onApi } from "./backend";
 import { supabase } from "./supabase";
 import { WEEKDAYS } from "./timetable";
 import type { TimetableSlot, Weekday } from "./types";
@@ -326,6 +328,7 @@ export function backInPersonAnnouncement(fromDate: string): { subject: string; b
 
 /** Remote-day blocks that haven't finished yet (today included), soonest first. */
 export async function fetchUpcomingRemoteDays(fromDate: string = localIsoDate()): Promise<RemoteDay[]> {
+  if (onApi()) return [];
   const { data, error } = await supabase()
     .from("remote_days").select("*").gte("ends_on", fromDate).order("starts_on").returns<RemoteDay[]>();
   if (error) throw new Error(error.message);
@@ -338,6 +341,7 @@ export async function fetchUpcomingRemoteDays(fromDate: string = localIsoDate())
  * narrows it for an org admin who can read several).
  */
 export async function fetchOnlineDay(date: string, opts: { classIds?: string[]; tenantId?: string } = {}): Promise<OnlineDay> {
+  if (onApi()) return resolveOnlineDay({ date, slots: [], remoteDays: [], links: [], lessons: [] });
   const { classIds, tenantId } = opts;
   if (classIds && classIds.length === 0) return resolveOnlineDay({ date, slots: [], remoteDays: [], links: [], lessons: [] });
   const sb = supabase();
@@ -374,7 +378,7 @@ export async function fetchOnlineDay(date: string, opts: { classIds?: string[]; 
 
 /** Standing links for some classes — the teacher's "your meeting rooms" list. */
 export async function fetchClassMeetingLinks(classIds: string[]): Promise<ClassMeetingLink[]> {
-  if (!classIds.length) return [];
+  if (onApi() || !classIds.length) return [];
   const { data, error } = await supabase()
     .from("class_meeting_links").select("*").in("class_id", classIds).returns<ClassMeetingLink[]>();
   if (error) throw new Error(error.message);
@@ -389,6 +393,7 @@ export async function fetchClassMeetingLinks(classIds: string[]): Promise<ClassM
  * isn't something to lean on ON CONFLICT inference for.
  */
 export async function saveClassMeetingLink(tenantId: string, classId: string, subjectId: string | null, url: string | null): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Online classes");
   const room: MeetingRoom = url === null ? "live" : "link";
   const sb = supabase();
   let q = sb.from("class_meeting_links").select("id").eq("class_id", classId);
@@ -402,6 +407,7 @@ export async function saveClassMeetingLink(tenantId: string, classId: string, su
 }
 
 export async function deleteClassMeetingLink(id: string): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Online classes");
   const { error } = await supabase().from("class_meeting_links").delete().eq("id", id);
   if (error) throw new Error(error.message);
 }
@@ -411,6 +417,7 @@ export async function saveOnlineLesson(row: {
   tenantId: string; classId: string; onDate: string; startTime: string;
   subjectId: string | null; url: string | null; note: string | null; live?: boolean;
 }): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Online classes");
   const { error } = await supabase().from("online_lessons").upsert({
     tenant_id: row.tenantId, class_id: row.classId, on_date: row.onDate, start_time: row.startTime,
     subject_id: row.subjectId, url: row.live ? null : row.url, room: row.live ? "live" : "link", note: row.note?.trim() || null,
@@ -419,6 +426,7 @@ export async function saveOnlineLesson(row: {
 }
 
 export async function deleteOnlineLesson(id: string): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Online classes");
   const { error } = await supabase().from("online_lessons").delete().eq("id", id);
   if (error) throw new Error(error.message);
 }
@@ -448,6 +456,7 @@ async function announceToSchool(tenantId: string, authorId: string, notice: { su
 export async function declareRemoteDays(input: {
   tenantId: string; authorId: string; startsOn: string; endsOn: string; reason: string;
 }): Promise<{ noticeError: string | null }> {
+  if (onApi()) throw new NotOnApiError("Online classes");
   const { error } = await supabase().from("remote_days").insert({
     tenant_id: input.tenantId, starts_on: input.startsOn, ends_on: input.endsOn, reason: input.reason.trim(),
   });
@@ -466,6 +475,7 @@ export async function declareRemoteDays(input: {
 export async function endRemoteDays(input: {
   remoteDay: RemoteDay; backOn: string; tenantId: string; authorId: string;
 }): Promise<{ noticeError: string | null }> {
+  if (onApi()) throw new NotOnApiError("Online classes");
   const { remoteDay, backOn } = input;
   const sb = supabase();
   const { error } = backOn <= remoteDay.starts_on

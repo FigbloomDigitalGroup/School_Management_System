@@ -15,9 +15,10 @@ import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } fro
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { resetDirectory } from "./directoryApi";
 import { fixFromApi, isOpenRidersError, locationBody, riderMarkEventBody, tripFromApi, vehicleFromApi } from "./fleetApi";
+import { setApiActiveRole } from "./ownLearner";
 import { createMemoryTokenStore } from "./tokenStore";
 
-const T = "11111111-1111-4111-8111-111111111111";
+const T ="11111111-1111-4111-8111-111111111111";
 const DRIVER = "d1111111-1111-4111-8111-111111111111";
 const V1 = "v1111111-1111-4111-8111-111111111111";
 const V2 = "v2222222-2222-4222-8222-222222222222";
@@ -91,9 +92,10 @@ describe("capabilities and mappers", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(fleetCapabilities()).toEqual({
       // W2.5: a route's stops can be read, who drives which vehicle is known, and "Dropped off" and "Not here" can be taken back; the
-      // stop editor and the riders panel (names and home pins) are not there.
-      routeStops: true, routeStopEditor: false, routeRiders: false, assignments: true, speedAlerts: false, tripIncidents: true, undoRiderMark: true,
-      breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: false,
+      // stop editor, the riders panel, the speed alerts and the trip alert counts are on too; the families are not told of a breakdown
+      // by the API and the driver's own screen has no live feed.
+      routeStops: true, routeStopEditor: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: true, undoRiderMark: true,
+      breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: true,
     });
   });
 
@@ -124,14 +126,73 @@ describe("capabilities and mappers", () => {
   });
 });
 
-describe("what the API cannot do throws NotOnApiError, and nothing is asked", () => {
-  it("saving stops, a vehicle's active flag, a learner's route", async () => {
+describe("saving a route's stops, a learner's home and a learner's route", () => {
+  it("saves a route's whole ordered stop list with one PUT, keeping the id of a stop that has one", async () => {
+    boot({ [`PUT ${P}/transport-routes/${R1}/stops`]: { body: { stops: [apiStop({ sequence: 1 })] } } });
+    await replaceRouteStops(T, R1, [{ id: S1, name: "Kahawa", lat: -1.18, lng: 36.93 }, { name: "Roysambu", lat: -1.2, lng: 36.9 }]);
+    const calls = api.callsTo(`PUT ${P}/transport-routes/${R1}/stops`);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toEqual({ stops: [{ id: S1, name: "Kahawa", lat: -1.18, lng: 36.93 }, { name: "Roysambu", lat: -1.2, lng: 36.9 }] });
+    expect(api.calls).toHaveLength(1);
+  });
+
+  it("passes on a refusal to save the stops", async () => {
+    boot({ [`PUT ${P}/transport-routes/${R1}/stops`]: refused("forbidden", 403, "Missing permission") });
+    await expect(replaceRouteStops(T, R1, [])).rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("sets a learner's home with a PATCH of the learner (an address left null stays as it is, an empty one clears it), and a parent's own child with the family route", async () => {
+    boot({
+      [`PATCH ${P}/learners/${L1}`]: { body: { learner: { id: L1 } } },
+      [`PUT ${P}/me/children/${L1}/home`]: { body: { ok: true } },
+    });
+    await setLearnerHome(L1, { lat: 1, lng: 2, landmark: "Near the shop", address: null });
+    await setLearnerHome(L1, { lat: null, lng: null, landmark: null, address: "" });
+    const patches = api.callsTo(`PATCH ${P}/learners/${L1}`);
+    expect(patches[0]!.body).toEqual({ home_landmark: "Near the shop", home_lat: 1, home_lng: 2 });
+    expect(patches[1]!.body).toEqual({ home_address: null, home_landmark: null, home_lat: null, home_lng: null });
+    try {
+      setApiActiveRole("parent");
+      await setLearnerHome(L1, { lat: 1, lng: 2, landmark: "Near the shop", address: "Kahawa, Nairobi" });
+    } finally {
+      setApiActiveRole(null);
+    }
+    expect(api.callsTo(`PUT ${P}/me/children/${L1}/home`)[0]!.body).toEqual({ home_address: "Kahawa, Nairobi", home_landmark: "Near the shop", home_lat: 1, home_lng: 2 });
+    expect(api.callsTo(`PATCH ${P}/learners/${L1}`)).toHaveLength(2);
+  });
+
+  it("lists the active routes with their stops in order, leaving out a stop with no position", async () => {
+    boot({
+      [`GET ${P}/transport-routes`]: list("routes", [apiRoute(), apiRoute({ id: "a3333333-3333-4333-8333-333333333333", name: "Retired", active: false })]),
+      [`GET ${P}/transport-routes/${R1}/stops`]: list("stops", [
+        apiStop(),
+        apiStop({ id: "b2222222-2222-4222-8222-222222222222", name: "Gate", sequence: 1, lat: -1.1, lng: 36.9 }),
+        apiStop({ id: "b3333333-3333-4333-8333-333333333333", name: "Nowhere", sequence: 3, lat: null, lng: null }),
+      ]),
+    });
+    expect(await listRoutesWithStops(T)).toEqual([{
+      id: R1, name: "Route A - Thika Road",
+      stops: [
+        { id: "b2222222-2222-4222-8222-222222222222", name: "Gate", lat: -1.1, lng: 36.9, sequence: 1 },
+        { id: S1, name: "Kahawa", lat: -1.18, lng: 36.93, sequence: 2 },
+      ],
+    }]);
+    expect(api.callsTo(`GET ${P}/transport-routes`)[0]!.query.get("limit")).toBe("200");
+  });
+
+  it("takes a learner off the bus without asking, and puts one on a route with one PUT", async () => {
+    boot({ [`PUT ${P}/learner-transport`]: { body: { assignment: { learner_id: L1, route_id: R1 } } } });
+    expect(await assignStudentToRoute({ studentId: L1, routeId: null })).toBeNull();
+    expect(api.calls).toHaveLength(0);
+    expect(await assignStudentToRoute({ studentId: L1, routeId: R1 })).toBeNull();
+    expect(api.callsTo(`PUT ${P}/learner-transport`)[0]!.body).toEqual({ learner_id: L1, route_id: R1 });
+  });
+});
+
+describe("what the API still cannot do throws NotOnApiError, and nothing is asked", () => {
+  it("a vehicle's active flag, who rides a route, rebuilding stops from homes, and a mark of 'expected'", async () => {
     boot({});
-    await expect(replaceRouteStops(T, R1, [])).rejects.toBeInstanceOf(NotOnApiError);
     await expect(setVehicleActive(V1, false)).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(setLearnerHome(L1, { lat: 1, lng: 2, landmark: null, address: null })).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(listRoutesWithStops(T)).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(assignStudentToRoute({ studentId: L1, routeId: R1 })).rejects.toBeInstanceOf(NotOnApiError);
     await expect(listRouteRiders(R1)).rejects.toBeInstanceOf(NotOnApiError);
     await expect(saveRebuiltStops(R1, [])).rejects.toBeInstanceOf(NotOnApiError);
     await expect(markRider({ tenantId: T, tripId: TRIP, studentId: L1, stopId: null, status: "expected", markedAt: "2026-11-24T06:00:00Z" })).rejects.toBeInstanceOf(NotOnApiError);

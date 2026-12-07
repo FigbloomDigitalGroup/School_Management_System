@@ -1,10 +1,12 @@
 import {
-  apiArchiveOnlineExamPaper, apiCreateOnlineExamPaper, apiFetchExamPapers, apiFetchMyTeachingPairs, apiPublishOnlineExamPaper, apiUpdateOnlineExamPaper,
-  type OnlinePaperChanges,
+  apiArchiveOnlineExamPaper, apiCreateOnlineExamPaper, apiFetchExamPapers, apiFetchLinkableExams, apiFetchMyTeachingPairs, apiFetchPaperBody,
+  apiPublishOnlineExamPaper, apiUpdateOnlineExamPaper,
+  type ApiPaperFields, type OnlinePaperChanges,
 } from "./api/examPapersApi";
 import { activeTenantId } from "./api/peopleApi";
-export { ExamPaperChangeRefused, type OnlinePaperChanges } from "./api/examPapersApi";
-import { apiFetchSittingQuestions, apiSaveExamAttempt, apiStartExamAttempt } from "./api/studentExamsApi";
+export { ExamPaperChangeRefused, apiPaperFieldChanges, apiPaperFieldsProblem, type ApiPaperFields, type OnlinePaperChanges } from "./api/examPapersApi";
+import { apiFetchPaperText, apiFetchSittingQuestions, apiSaveExamAttempt, apiStartExamAttempt } from "./api/studentExamsApi";
+export { ExamRefusal, EXAM_REFUSAL_MESSAGE, examRefusalOf, type ExamRefusalCode } from "./api/studentExamsApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
@@ -268,6 +270,17 @@ export function formatTimeLeft(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 }
 
+/**
+ * What a screen reader is told as the clock runs down: nothing until 5 minutes are left, then one sentence at 5 minutes, at 1 minute and at
+ * zero (the text only changes at those three points, so a live region does not read the clock every second).
+ */
+export function timeLeftAnnouncement(ms: number): string {
+  if (ms <= 0) return "Time is up.";
+  if (ms <= 60_000) return "One minute left.";
+  if (ms <= 5 * 60_000) return "Five minutes left.";
+  return "";
+}
+
 export type PaperWindow = "upcoming" | "open" | "closed";
 
 export function paperWindow(p: { opensAt: string; closesAt: string | null }, nowMs: number): PaperWindow {
@@ -297,6 +310,16 @@ export function windowLabel(p: { opensAt: string; closesAt: string | null }, now
   const opens = nowMs < Date.parse(p.opensAt) ? `Opens ${fmtWhen(p.opensAt)}` : `Opened ${fmtWhen(p.opensAt)}`;
   if (!p.closesAt) return opens;
   return `${opens} · ${nowMs < Date.parse(p.closesAt) ? "closes" : "closed"} ${fmtWhen(p.closesAt)}`;
+}
+
+/**
+ * The "When" a staff list shows. Like `windowLabel`, except that a paper never given an opening time (API build) reads "Opens when it is
+ * published" until it is published, not a made-up date.
+ */
+export function paperWhenLabel(p: Pick<ExamPaperRow, "opensAt" | "closesAt" | "publishedAt" | "opensWhenPublished">, nowMs: number): string {
+  if (!p.opensWhenPublished || p.publishedAt) return windowLabel(p, nowMs);
+  if (!p.closesAt) return "Opens when it is published";
+  return `Opens when it is published · ${nowMs < Date.parse(p.closesAt) ? "closes" : "closed"} ${fmtWhen(p.closesAt)}`;
 }
 
 /** `<input type="datetime-local">` value for an ISO time, in this device's timezone. */
@@ -344,6 +367,10 @@ export interface ExamPaperRow {
   attemptCount: number;
   /** Total marks on API online papers (where questions may be omitted). */
   maxScore?: number | null;
+  /** API build only: the paper was never given an opening time, so it opens when it is published (`opens_at` null, migration 156). `opensAt` is then the publication time, or the creation time of a draft. */
+  opensWhenPublished?: boolean;
+  /** API build only: a read-only paper has its typed text (the text is read with `fetchPaperContent`). */
+  hasBody?: boolean;
 }
 
 interface PaperDbRow {
@@ -408,13 +435,24 @@ export async function fetchCurrentTermExams(tenantId: string): Promise<{ id: str
   return ((data ?? []) as { id: string; name: string; out_of: number }[]).map((e) => ({ id: e.id, name: e.name, outOf: e.out_of }));
 }
 
+/**
+ * The exams "Counts towards" offers for a paper of this class and subject. Supabase: this term's exams (whatever the class). API build:
+ * only the DRAFT exams of this class and subject in the current term, because that is what the API lets a paper link to
+ * (`apiFetchLinkableExams`).
+ */
+export async function fetchLinkableExams(tenantId: string, classId: string, subjectId: string): Promise<{ id: string; name: string; outOf: number }[]> {
+  if (onApi()) return apiFetchLinkableExams(tenantId, classId, subjectId);
+  return fetchCurrentTermExams(tenantId);
+}
+
 export interface StaffQuestion extends QuestionDraft {
   id: string;
 }
 
 /** Everything the editor needs: the typed text, and the questions with their keys. */
 export async function fetchPaperContent(paperId: string): Promise<{ body: string; questions: StaffQuestion[] }> {
-  if (onApi()) throw new NotOnApiError("Exam paper content");
+  // API build: the typed text only. The API sends staff no questions and no answer keys (finding exam-papers-9), so there are none to return.
+  if (onApi()) return { body: await apiFetchPaperBody(paperId), questions: [] };
   const [{ data: text, error: e1 }, { data: qs, error: e2 }] = await Promise.all([
     supabase().from("exam_paper_texts").select("body").eq("paper_id", paperId).maybeSingle<{ body: string }>(),
     supabase()
@@ -467,16 +505,17 @@ const NOT_YOURS = "You can only change papers for a class and subject you teach.
 
 export async function createOnlineExamPaper(
   tenantId: string,
-  input: { classId: string; subjectId: string; title: string; maxScore: number; questions: QuestionDraft[] },
+  input: { classId: string; subjectId: string; title: string; maxScore: number; questions: QuestionDraft[] } & ApiPaperFields,
 ): Promise<string> {
   if (onApi()) return apiCreateOnlineExamPaper(tenantId, input);
   throw new Error("createOnlineExamPaper is for the API build only.");
 }
 
 /**
- * API build only: changes a saved online paper's title, total marks or questions (`PATCH`). Giving `questions` replaces the whole set
- * and sets the total marks from them. Once a learner has started the paper the API refuses the marks and questions (the title still
- * goes through): that is an `ExamPaperChangeRefused` with `reason: "started"`. Supabase edits a paper through `updateExamPaper`,
+ * API build only: changes a saved online paper's title, total marks, questions, kind, instructions, mode, typed text, window, time allowed
+ * or the exam it counts towards (`PATCH`). Giving `questions` replaces the whole set and sets the total marks from them. Once a learner has
+ * started the paper the API refuses the marks, the questions and a change of mode (the rest still goes through): that is an
+ * `ExamPaperChangeRefused` with `reason: "started"`. Supabase edits a paper through `updateExamPaper`,
  * `savePaperBody` and `saveExamQuestions` instead.
  */
 export async function updateOnlineExamPaper(paperId: string, changes: OnlinePaperChanges): Promise<void> {
@@ -672,6 +711,7 @@ export async function fetchReleasedAttempts(studentId: string): Promise<Map<stri
 
 /** A read-mode paper's typed text, once it has opened. */
 export async function fetchPaperText(paperId: string): Promise<string> {
+  if (onApi()) return apiFetchPaperText(paperId);
   const { data, error } = await supabase().from("exam_paper_texts").select("body").eq("paper_id", paperId).maybeSingle<{ body: string }>();
   if (error) throw new Error(error.message);
   return data?.body ?? "";

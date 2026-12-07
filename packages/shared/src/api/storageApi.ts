@@ -19,7 +19,8 @@ import { isApiError } from "./errors";
 
 export type StorageOwnerType =
   | "directory_document" | "export_artifact" | "medication_authorization" | "general"
-  | "payment_proof" | "homework_attachment" | "learning_material" | "exam_paper" | "avatar" | "school_logo";
+  | "payment_proof" | "homework_attachment" | "homework_hand_in" | "learning_material" | "exam_paper"
+  | "announcement_attachment" | "chat_attachment" | "avatar" | "school_logo";
 
 export interface StorageLimit {
   maxBytes: number;
@@ -48,8 +49,11 @@ export const STORAGE_LIMITS: Readonly<Record<StorageOwnerType, StorageLimit>> = 
   general: { maxBytes: 25 * MIB, contentTypes: STANDARD, kinds: "a PDF, a photo, a spreadsheet or a Word document" },
   payment_proof: { maxBytes: 10 * MIB, contentTypes: [...IMAGES, "application/pdf"], kinds: "a photo or a PDF" },
   homework_attachment: { maxBytes: 25 * MIB, contentTypes: STANDARD, kinds: "a PDF, a photo, a spreadsheet or a Word document" },
+  homework_hand_in: { maxBytes: 25 * MIB, contentTypes: STANDARD, kinds: "a PDF, a photo, a spreadsheet or a Word document" },
   learning_material: { maxBytes: 25 * MIB, contentTypes: STANDARD, kinds: "a PDF, a photo, a spreadsheet or a Word document" },
   exam_paper: { maxBytes: 25 * MIB, contentTypes: STANDARD, kinds: "a PDF, a photo, a spreadsheet or a Word document" },
+  announcement_attachment: { maxBytes: 25 * MIB, contentTypes: STANDARD, kinds: "a PDF, a photo, a spreadsheet or a Word document" },
+  chat_attachment: { maxBytes: 10 * MIB, contentTypes: STANDARD, kinds: "a PDF, a photo, a spreadsheet or a Word document" },
   avatar: { maxBytes: 5 * MIB, contentTypes: IMAGES, kinds: "a photo" },
   school_logo: { maxBytes: 5 * MIB, contentTypes: IMAGES, kinds: "a photo" },
 };
@@ -306,4 +310,114 @@ export async function apiUploadFile(input: ApiUploadInput, transport: UploadTran
     if (attempt === 2) throw new StorageUploadError("expired", "The upload took too long to start and was stopped. Check your connection and try again.");
   }
   throw new StorageUploadError("expired", "The upload took too long to start and was stopped. Check your connection and try again.");
+}
+
+// ---------------------------------------------------------------- web browser Blob upload (F1) & attachment linking (F2-F5)
+
+/** Uploads a browser Blob/File straight to presigned storage and completes it on the API. */
+export async function apiUploadBlob(input: {
+  tenantId?: string;
+  ownerType: StorageOwnerType;
+  ownerId?: string | null;
+  fileName: string;
+  contentType: string;
+  blob: Blob;
+  onProgress?: (fraction: number) => void;
+  signal?: AbortSignal;
+}): Promise<StorageObjectView> {
+  const byteSize = input.blob.size;
+  const contentType = normalizedContentType(input.contentType || input.blob.type || "application/octet-stream");
+  const problem = check({ ownerType: input.ownerType, contentType, byteSize });
+  if (problem) throw new StorageUploadError(problem.kind, problem.message);
+
+  const started = await apiStartUpload({
+    tenantId: input.tenantId,
+    ownerType: input.ownerType,
+    ownerId: input.ownerId,
+    fileName: input.fileName,
+    contentType,
+    byteSize,
+  });
+
+  input.onProgress?.(0.1);
+  let res: Response;
+  try {
+    res = await fetch(started.url, {
+      method: "PUT",
+      headers: started.headers,
+      body: input.blob.slice(0, byteSize, contentType),
+      signal: input.signal,
+    });
+  } catch (err) {
+    void apiDeleteStorageObject(started.object.id, input.tenantId).catch(() => {});
+    if (input.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+      throw new StorageUploadError("cancelled", "The upload was cancelled.");
+    }
+    throw new StorageUploadError("network", "The file did not go up. Check your connection and try again.");
+  }
+  if (!res.ok) {
+    void apiDeleteStorageObject(started.object.id, input.tenantId).catch(() => {});
+    throw new StorageUploadError("refused", `The file was refused (${res.status}). Try again.`);
+  }
+  input.onProgress?.(0.95);
+  const done = await apiCompleteUpload(started.object.id, input.tenantId);
+  input.onProgress?.(1);
+  return done;
+}
+
+export async function apiListAttachments(ownerType: string, ownerIds: string[], tenantId?: string) {
+  const school = schoolId(tenantId);
+  return apiClient().get("/v1/tenants/{tenantId}/attachments", {
+    path: { tenantId: school },
+    query: { ownerType, ownerIds: ownerIds.join(",") },
+    tenantId: school,
+  });
+}
+
+export async function apiCreateAttachment(
+  body: {
+    owner_type: "announcement" | "homework" | "homework_hand_in" | "learning_material" | "exam_paper" | "chat_message" | "payment_proof" | "document";
+    owner_id: string;
+    storage_object_id?: string | null;
+    kind?: "document" | "video" | "image" | "audio" | "link";
+    title: string;
+    url?: string | null;
+    original_filename?: string | null;
+    content_type?: string | null;
+    byte_size?: number | null;
+  },
+  tenantId?: string,
+) {
+  const school = schoolId(tenantId);
+  return apiClient().post("/v1/tenants/{tenantId}/attachments", {
+    path: { tenantId: school },
+    tenantId: school,
+    body,
+  });
+}
+
+export async function apiDeleteAttachment(attachmentId: string, tenantId?: string) {
+  const school = schoolId(tenantId);
+  return apiClient().delete("/v1/tenants/{tenantId}/attachments/{attachmentId}", {
+    path: { tenantId: school, attachmentId },
+    tenantId: school,
+  });
+}
+
+export async function apiSetSchoolLogo(objectId: string | null, tenantId?: string) {
+  const school = schoolId(tenantId);
+  return apiClient().patch("/v1/tenants/{tenantId}/school-profile/logo", {
+    path: { tenantId: school },
+    tenantId: school,
+    body: { object_id: objectId },
+  });
+}
+
+export async function apiSetStaffAvatar(staffId: string, objectId: string | null, tenantId?: string) {
+  const school = schoolId(tenantId);
+  return apiClient().patch("/v1/tenants/{tenantId}/staff/{staffId}/avatar", {
+    path: { tenantId: school, staffId },
+    tenantId: school,
+    body: { object_id: objectId },
+  });
 }

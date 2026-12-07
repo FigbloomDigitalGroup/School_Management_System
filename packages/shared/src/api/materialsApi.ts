@@ -78,8 +78,8 @@ export async function apiFetchMaterials(tenantId: string): Promise<MaterialRow[]
   return materials.map((m) => mapMaterial(m, classById, subjectById));
 }
 
-/** Registers metadata for a learning material on apps/api and returns its id. */
-export async function apiCreateLearningMaterial(tenantId: string, input: MaterialInput): Promise<string> {
+/** Registers a learning material (with optional HTTPS url) on apps/api and returns its id. */
+export async function apiCreateLearningMaterial(tenantId: string, input: MaterialInput & { url?: string | null }): Promise<string> {
   const checked = validateMaterial(input);
   if (!checked.ok) throw new Error(checked.message);
 
@@ -90,6 +90,7 @@ export async function apiCreateLearningMaterial(tenantId: string, input: Materia
       description: checked.value.description || null,
       class_id: checked.value.classId || null,
       subject_id: checked.value.subjectId || null,
+      ...(input.url ? { url: input.url } : {}),
     },
     tenantId,
   });
@@ -97,10 +98,9 @@ export async function apiCreateLearningMaterial(tenantId: string, input: Materia
 }
 
 /**
- * Edits a material's title, description, class and subject (`PATCH .../{materialId}`, `resource.academics.write`). It does not
- * send `url`, so a link already on the material is kept. An archived material is refused with a 409.
+ * Edits a material's title, description, class, subject and optional URL (`PATCH .../{materialId}`, `resource.academics.write`).
  */
-export async function apiUpdateLearningMaterial(tenantId: string, materialId: string, input: MaterialInput): Promise<void> {
+export async function apiUpdateLearningMaterial(tenantId: string, materialId: string, input: MaterialInput & { url?: string | null }): Promise<void> {
   const checked = validateMaterial(input);
   if (!checked.ok) throw new Error(checked.message);
 
@@ -111,6 +111,7 @@ export async function apiUpdateLearningMaterial(tenantId: string, materialId: st
       description: checked.value.description || null,
       class_id: checked.value.classId || null,
       subject_id: checked.value.subjectId || null,
+      ...(input.url !== undefined ? { url: input.url } : {}),
     },
     tenantId,
   });

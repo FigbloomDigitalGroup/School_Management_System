@@ -1,5 +1,6 @@
 // The new API's client side (FIG-1890). Schema types are in ./schema (generated; `npm run api:types`), not re-exported:
 // import `paths` or `components` from "./api/schema" where a type is needed.
+export * from "./modulesApi";
 export * from "./errors";
 export * from "./tokenStore";
 export * from "./client";
@@ -30,15 +31,20 @@ export {
   type GuardianInvitationPreview,
 } from "./invitationsApi";
 export {
-  apiBulkInviteStaff, apiBulkInviteGuardians, apiBulkCreateStudentAccounts, apiSignInStatus, apiSignInStatusAll, apiSignInAccess, splitInvitationAnswer, splitLoginAnswer,
+  apiBulkInviteStaff, apiBulkInviteGuardians, apiBulkInvitePhoneGuardians, apiBulkCreateStudentAccounts, apiBulkResetStudentPasswords,
+  apiSignInStatus, apiSignInStatusAll, apiSignInAccess, splitInvitationAnswer, splitLoginAnswer,
   signInPersonFromApi, type BulkAnswer, type GuardianToInvite, type SignInStatusPage,
 } from "./bulkInvitationsApi";
+export {
+  apiListExamAttempts, apiMarkExamAttempt, apiReleaseExamResults, apiOverrideExamAttempt, apiSendExamToGradebook, apiFetchChildOnlineExams,
+  type ApiExamAttemptRow,
+} from "./examPapersApi";
 export { recentAnnouncementFromApi, activeApiChannels } from "./announcementsApi";
 export { feeItemFromApi } from "./feesApi";
 export { earlySignOutFromApi, ATTENDANCE_WRITE_CONCURRENCY } from "./attendanceApi";
 export { API_LEAVE_REASON_MIN, leaveRequestFromApi, leaveStatusFromApi } from "./leaveApi";
 export {
-  apiPublishClassReportCard, apiCanWriteCompetencyRatings, resetCompetencyRatingVersions, apiFetchReportCardComments, apiSaveReportCardComments,
+  apiPublishClassReportCard, apiSendReportCard, apiCanWriteCompetencyRatings, resetCompetencyRatingVersions, apiFetchReportCardComments, apiSaveReportCardComments,
   apiReportCardRights, reportCardPostBody, COMMENT_PUT_LIMIT,
   type ApiReportCardChoice, type ReportCardCommentRow, type ReportCardCommentEntry, type ReportCardRights,
 } from "./reportCardsApi";
@@ -47,7 +53,7 @@ export {
   accessLockedReason, apiFetchAccessPeople, apiFetchStaffAreas, apiSetStaffAreas, apiFetchGuardianAccess, apiSetGuardianAccess, guardianAccessFromCodes, apiFetchOrgDelegations,
   apiRevokeOrgDelegations, describeDelegatedCode, GUARDIAN_READ, GUARDIAN_WRITE, type AccessPerson, type GuardianAccess, type OrgDelegation,
 } from "./accessApi";
-export { apiFetchMyProfile, apiFetchNotificationPreferences, apiSetNotificationPreferences, notificationPreferencesFromApi } from "./accountApi";
+export { apiFetchMyAccountSummary, apiFetchMyProfile, apiFetchNotificationPreferences, apiSetNotificationPreferences, apiUpdateMyProfile, notificationPreferencesFromApi } from "./accountApi";
 export {
   apiFetchChildMaterials, apiFetchChildReportCards, apiFetchParentMessages, levelOfChildClass, type FamilyMaterialView, type FamilyReportCardView,
 } from "./parentApi";
@@ -56,7 +62,7 @@ export { apiFetchFamilyRides, apiFetchTransportNotifications, apiMarkTransportNo
 export { apiCountUnreadNotices, inboxItemUnread } from "./noticesApi";
 export { apiFetchMyStaffRecord, myStaffRecordFromApi, staffMayKeepVisitors, staffMayReadItems, type MyStaffRecord } from "./otherStaffApi";
 export { API_BLOOM_PROMPT_MAX, apiFetchBloomReadiness, formatBloomPrompt, type BloomReadiness, type BloomScope } from "./aiApi";
-export { SCHOOL_ACCESS_CODES, apiFetchMySchoolAccess, apiGrantSchoolAccess, apiRemoveSchoolAccess, orgHomePath } from "./orgApi";
+export { SCHOOL_ACCESS_CODES, apiFetchMySchoolAccess, apiFetchOrgSchoolAdmins, apiGrantSchoolAccess, apiRemoveSchoolAccess, orgHomePath, type OrgSchoolAdminItem } from "./orgApi";
 export {
   apiCreatePlatformInvoice,
   apiFetchPlatformAuditEvents,
@@ -113,6 +119,7 @@ export {
 } from "./examPapersApi";
 export { apiArchiveLearningMaterial, apiCreateLearningMaterial, apiSetLearningMaterialPublished, apiUpdateLearningMaterial } from "./materialsApi";
 export { visitFromApi, apiSubscribeVisits } from "./visitorsApi";
+export * from "./storageApi";
 export { apiFetchMyHomework, apiCreateHomework, apiFetchHomeworkSubjectsForClass } from "./homeworkApi";
 export { auditEventFromApi, API_AUDIT_SEARCH_MAX, AUDIT_SYSTEM_ACTOR } from "./auditApi";
 export { apiCreateStudentAccount, apiFetchStudentAccountStatuses, STUDENT_ACCOUNT_STATUS_CONCURRENCY } from "./studentAccountsApi";

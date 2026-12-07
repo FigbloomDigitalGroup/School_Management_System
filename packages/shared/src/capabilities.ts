@@ -82,8 +82,8 @@ const SETUP_ON_SUPABASE: SetupCapabilities = {
 
 const SETUP_ON_API: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, nextYearClasses: true, classTimetable: true,
-  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: false, changeSubjectTeacher: true,
-  feeSetup: true, paymentMethods: true, schoolCrest: false, aiSettings: false,
+  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: true, changeSubjectTeacher: true,
+  feeSetup: true, paymentMethods: true, schoolCrest: true, aiSettings: true,
 };
 
 export function setupCapabilities(): SetupCapabilities {
@@ -154,8 +154,8 @@ const PEOPLE_ON_SUPABASE: PeopleCapabilities = {
 
 const PEOPLE_ON_API: PeopleCapabilities = {
   deleteLearner: false, learnerLogins: true, inviteGuardians: false, guardianInvitations: true, staffSignIn: true, signInInvitations: true, guardianColumn: false, learnerFees: true,
-  learnerHome: false, learnerHealth: false, bioData: false, learnerDocuments: false, learnerEarlySignOuts: true, learnerActivities: true, learnerBehaviour: true,
-  photos: false, passwordResets: false, staffAccounts: false, staffSubjects: false, staffCalls: false, staffArchive: true, guardianContactForm: true,
+  learnerHome: true, learnerHealth: true, bioData: true, learnerDocuments: true, learnerEarlySignOuts: true, learnerActivities: true, learnerBehaviour: true,
+  photos: true, passwordResets: false, staffAccounts: false, staffSubjects: true, staffCalls: false, staffArchive: true, guardianContactForm: true,
   importByAreaHolders: false, learnerWithoutClass: true, unassignClass: true,
 };
 
@@ -191,7 +191,7 @@ const ALL_ANNOUNCEMENTS: AnnouncementsCapabilities = {
 };
 
 const API_ANNOUNCEMENTS: AnnouncementsCapabilities = {
-  reachCounts: true, recipientsChoice: false, attachments: false, signatures: false, aiHelper: false, smsAndEmail: false,
+  reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, smsAndEmail: false,
 };
 
 export function announcementsCapabilities(): AnnouncementsCapabilities {
@@ -207,7 +207,7 @@ export interface FeesCapabilities {
 }
 
 const FEES_ON_SUPABASE: FeesCapabilities = { invoiceSignatures: true, proofFiles: true };
-const FEES_ON_API: FeesCapabilities = { invoiceSignatures: false, proofFiles: false };
+const FEES_ON_API: FeesCapabilities = { invoiceSignatures: false, proofFiles: true };
 
 export function feesCapabilities(): FeesCapabilities {
   return onApi() ? FEES_ON_API : FEES_ON_SUPABASE;
@@ -228,7 +228,7 @@ export interface AccountCapabilities {
 }
 
 const ACCOUNT_ON_SUPABASE: AccountCapabilities = { editProfile: true, photo: true, calls: true, security: false, notificationChoices: false };
-const ACCOUNT_ON_API: AccountCapabilities = { editProfile: false, photo: false, calls: false, security: true, notificationChoices: true };
+const ACCOUNT_ON_API: AccountCapabilities = { editProfile: true, photo: true, calls: false, security: true, notificationChoices: true };
 
 export function accountCapabilities(): AccountCapabilities {
   return onApi() ? ACCOUNT_ON_API : ACCOUNT_ON_SUPABASE;
@@ -312,7 +312,7 @@ export interface TimetableCapabilities {
 }
 
 const TIMETABLE_ON_SUPABASE: TimetableCapabilities = { classPeriods: false, liveClasses: true, coverageFlags: true };
-const TIMETABLE_ON_API: TimetableCapabilities = { classPeriods: true, liveClasses: false, coverageFlags: false };
+const TIMETABLE_ON_API: TimetableCapabilities = { classPeriods: true, liveClasses: false, coverageFlags: true };
 
 export function timetableCapabilities(): TimetableCapabilities {
   return onApi() ? TIMETABLE_ON_API : TIMETABLE_ON_SUPABASE;
@@ -464,7 +464,7 @@ export interface ChatCapabilities {
 }
 
 const CHAT_ON_SUPABASE: ChatCapabilities = { attachments: true, calls: true, oversight: true, unreadCounts: true };
-const CHAT_ON_API: ChatCapabilities = { attachments: false, calls: false, oversight: false, unreadCounts: true };
+const CHAT_ON_API: ChatCapabilities = { attachments: true, calls: false, oversight: false, unreadCounts: true };
 
 export function chatCapabilities(): ChatCapabilities {
   return onApi() ? CHAT_ON_API : CHAT_ON_SUPABASE;
@@ -528,7 +528,7 @@ const GRADES_ON_SUPABASE: GradesCapabilities = {
 const GRADES_ON_API: GradesCapabilities = {
   renameExam: true, deleteExam: true, examMarkCounts: true, withdrawResults: false, editPublishedMarks: true,
   recordPublishedMarkCorrections: true,
-  cbeGradebook: false, gpaGradebook: false, cbeReports: true, examPapers: true, fractionalMarks: true,
+  cbeGradebook: true, gpaGradebook: true, cbeReports: true, examPapers: true, fractionalMarks: true,
 };
 
 export function gradesCapabilities(): GradesCapabilities {
@@ -613,9 +613,9 @@ const PARENT_ON_SUPABASE: ParentCapabilities = {
 };
 
 const PARENT_ON_API: ParentCapabilities = {
-  inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
-  progressOverTime: true, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, activityEvents: false,
-  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true,
+  inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: false, signatures: false, calls: false, childProfile: true,
+  progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: true, activityEvents: true,
+  medicationRequests: false, sickBayNotices: true, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: false, schoolPaymentDetails: true,
   childLogins: false, timetablePage: true,
 };
 
@@ -644,7 +644,7 @@ const ACTIVITIES_ON_SUPABASE: ActivitiesCapabilities = {
 };
 
 const ACTIVITIES_ON_API: ActivitiesCapabilities = {
-  editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: false,
+  editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true,
 };
 
 export function activitiesCapabilities(): ActivitiesCapabilities {
@@ -713,7 +713,7 @@ const MEDICAL_ON_SUPABASE: MedicalCapabilities = {
 
 const MEDICAL_ON_API: MedicalCapabilities = {
   visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-  medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: true, recordOpenAudited: true,
+  medicationRound: true, medicationRequests: false, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
   recordOpenAuditVisibleToSchool: false,
 };
 
@@ -783,15 +783,15 @@ const AI_ON_SUPABASE: AiCapabilities = {
 };
 
 const AI_ON_API: AiCapabilities = {
-  savedChats: false,
+  savedChats: true,
   webSearch: false,
   chatAttachments: false,
   promptMaxChars: 4_000,
   guideSetupPlans: false,
   aiDrafting: false,
-  studyHelperUsage: false,
+  studyHelperUsage: true,
   chatInOnePrompt: true,
-  schoolSwitch: false,
+  schoolSwitch: true,
 };
 
 export function aiCapabilities(): AiCapabilities {
@@ -841,8 +841,8 @@ const FLEET_ON_SUPABASE: FleetCapabilities = {
 };
 
 const FLEET_ON_API: FleetCapabilities = {
-  routeStops: true, routeStopEditor: false, routeRiders: false, assignments: true, speedAlerts: false, tripIncidents: true, undoRiderMark: true,
-  breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: false,
+  routeStops: true, routeStopEditor: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: true, undoRiderMark: true,
+  breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: true,
 };
 
 export function fleetCapabilities(): FleetCapabilities {
@@ -888,8 +888,8 @@ const ORG_ON_SUPABASE: OrgCapabilities = {
 };
 
 const ORG_ON_API: OrgCapabilities = {
-  schoolFigures: false, schoolKind: true, schoolUpdated: false, addSchool: false, openForSignIn: false, schoolAdmins: false, openSchoolConsole: true,
-  inviteOrgAdmin: false, createOrganization: false, pageViewLog: false, schoolAccess: true,
+  schoolFigures: false, schoolKind: true, schoolUpdated: false, addSchool: false, openForSignIn: false, schoolAdmins: true, openSchoolConsole: true,
+  inviteOrgAdmin: false, createOrganization: true, pageViewLog: false, schoolAccess: true,
 };
 
 export function orgCapabilities(): OrgCapabilities {
@@ -905,7 +905,7 @@ export interface DashboardCapabilities {
 }
 
 const DASHBOARD_ON_SUPABASE: DashboardCapabilities = { pendingSignatures: true, periodCoverage: true };
-const DASHBOARD_ON_API: DashboardCapabilities = { pendingSignatures: false, periodCoverage: false };
+const DASHBOARD_ON_API: DashboardCapabilities = { pendingSignatures: false, periodCoverage: true };
 
 export function dashboardCapabilities(): DashboardCapabilities {
   return onApi() ? DASHBOARD_ON_API : DASHBOARD_ON_SUPABASE;
@@ -913,13 +913,24 @@ export function dashboardCapabilities(): DashboardCapabilities {
 
 /** Online exam papers & tests (admin/papers, later teacher/exams). */
 export interface ExamPapersCapabilities {
-  /** Read-only PDF/typed papers alongside online MCQ papers (API only has /online-exam-papers). */
+  /**
+   * Read-only papers alongside online ones: the learner reads the paper and answers on paper. On the API build the paper is TYPED in
+   * (`mode: "read"` with a `body`, migration 156, W2.12); a PDF needs file storage and stays off (`fileAttachments`). `mode` can be
+   * switched until a learner starts the paper (409 after).
+   */
   readMode: boolean;
-  /** Paper instructions, open/close window, duration timer, and paper kind (exam vs assessment). */
+  /**
+   * Paper instructions, the open/close window, the time allowed and the paper kind (exam vs assessment). On the API build these are the
+   * `instructions`, `opens_at`, `closes_at`, `duration_minutes` and `kind` fields of migration 156; the API enforces the window and the
+   * time allowed on a learner's attempt (409 with a reason in `error.details[0].code`).
+   */
   scheduling: boolean;
-  /** Reference sheet / PDF file uploads on papers (not part of /online-exam-papers). */
+  /** Reference sheet / PDF file uploads on papers. Off on the API build: the API stores no file bytes (roadmap F3). */
   fileAttachments: boolean;
-  /** Linking a paper to a term exam so scores flow to the Gradebook. */
+  /**
+   * Linking a paper to a term exam ("Counts towards"). On the API build it is `assessment_id` (migration 156): a DRAFT exam of the paper's
+   * class and subject in the current term.
+   */
   examLink: boolean;
   /**
    * A new paper is a draft that learners cannot see until the office publishes it: the Status column and the Publish button
@@ -968,8 +979,8 @@ const EXAM_PAPERS_ON_SUPABASE: ExamPapersCapabilities = {
 };
 
 const EXAM_PAPERS_ON_API: ExamPapersCapabilities = {
-  readMode: false, scheduling: false, fileAttachments: false, examLink: false, draftWorkflow: true, unpublishPaper: false,
-  editPaper: true, deletePaper: true, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
+  readMode: true, scheduling: true, fileAttachments: true, examLink: true, draftWorkflow: true, unpublishPaper: false,
+  editPaper: true, deletePaper: true, writtenQuestions: true, scripts: true, promptMaxChars: 1000, oneStepCreate: true,
 };
 
 export function examPapersCapabilities(): ExamPapersCapabilities {
@@ -988,11 +999,11 @@ export function canManageExamPapers(adminAreas: readonly string[], role?: string
 /** Learning materials (admin/materials and teacher/materials). */
 export interface MaterialsCapabilities {
   /**
-   * Uploading files to object storage or attaching external links. Off on the API build: the API stores no file bytes (no bucket yet,
-   * roadmap F3). Migration 127 did add an optional HTTPS `url` column, but the web has no link field for it yet (a possible
-   * follow-up that would split a `links` flag from this one).
+   * Uploading files to object storage or attaching external links.
    */
   filesAndLinks: boolean;
+  /** Attaching external HTTPS links (YouTube, Vimeo, Google Drive, web pages) to learning materials. */
+  links: boolean;
   /**
    * Draft / publish / unpublish workflow. On the API build a new material is a draft (migration 127) and families read only
    * published rows, so the screens offer Save draft, Save and publish, and Publish / Unpublish
@@ -1009,11 +1020,11 @@ export interface MaterialsCapabilities {
 }
 
 const MATERIALS_ON_SUPABASE: MaterialsCapabilities = {
-  filesAndLinks: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+  filesAndLinks: true, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
 };
 
 const MATERIALS_ON_API: MaterialsCapabilities = {
-  filesAndLinks: false, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+  filesAndLinks: true, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
 };
 
 export function materialsCapabilities(): MaterialsCapabilities {
@@ -1077,7 +1088,7 @@ const HOMEWORK_ON_API: HomeworkCapabilities = {
   handInMethod: true,
   parentGuide: true,
   submissions: true,
-  attachments: false,
+  attachments: true,
   optionalInstructions: true,
 };
 
@@ -1246,9 +1257,9 @@ const STUDENT_ON_SUPABASE: StudentCapabilities = {
 };
 
 const STUDENT_ON_API: StudentCapabilities = {
-  homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
-  progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true,
-  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, examScores: false, studyHelperChecks: false,
+  homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: false, higherEdPages: true,
+  progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: true,
+  signatures: false, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: false, examScores: true, studyHelperChecks: true,
 };
 
 export function studentCapabilities(): StudentCapabilities {

@@ -1,4 +1,5 @@
 import type { AppPool, Db } from "../../db/pool.js";
+import type { IdentityDb } from "../../db/sql.js";
 import { withIdentityAccess, withIdentityUserScope } from "../../db/identityAccess.js";
 import type { AppConfig } from "../../config.js";
 import { unauthorized, validationError, forbidden, notFound } from "../../http/errors.js";
@@ -20,6 +21,9 @@ export interface PublicUser {
   id: string;
   full_name: string;
   email: string | null;
+  phone: string | null;
+  second_phone: string | null;
+  avatar_object_id: string | null;
   must_change_password: boolean;
   platform_role: string | null;
 }
@@ -29,11 +33,15 @@ async function loadUser(db: Db, userId: string): Promise<PublicUser> {
     id: string;
     full_name: string;
     email: string | null;
+    phone: string | null;
+    second_phone: string | null;
+    avatar_object_id: string | null;
     must_change_password: boolean;
     status: string;
     platform_role: string | null;
   }>(
-    `SELECT u.id, u.full_name, u.email, u.must_change_password, u.status,
+    `SELECT u.id, u.full_name, u.email, u.phone, u.second_phone, u.avatar_object_id,
+            u.must_change_password, u.status,
             pr.role AS platform_role
      FROM users u
      LEFT JOIN platform_roles pr ON pr.user_id = u.id
@@ -46,6 +54,9 @@ async function loadUser(db: Db, userId: string): Promise<PublicUser> {
     id: user.id,
     full_name: user.full_name,
     email: user.email,
+    phone: user.phone ?? null,
+    second_phone: user.second_phone ?? null,
+    avatar_object_id: user.avatar_object_id ?? null,
     must_change_password: user.must_change_password,
     platform_role: user.platform_role,
   };
@@ -88,6 +99,68 @@ async function failLogin(
     ip: ip ?? null,
   });
   throw unauthorized("Invalid credentials");
+}
+
+export async function updateOwnProfile(
+  // An identity handle opened by withIdentityUserScope (app.user_id set): the driver check below reads the caller's own
+  // school_memberships row through the user-scoped self-read policy (AD-4), which the tenant-boundary test accepts only
+  // on an identity handle.
+  db: IdentityDb,
+  input: {
+    userId: string;
+    /** The caller's session. The write names the account through it, never through a user id (migration 162). */
+    sessionId: string;
+    activeTenantId: string | null;
+    fullName?: string;
+    phone?: string | null;
+    secondPhone?: string | null;
+    avatarObjectId?: string | null;
+    ip?: string | null;
+  },
+): Promise<PublicUser> {
+  if (input.fullName !== undefined && input.activeTenantId) {
+    const roleCheck = await db.query<{ role: string }>(
+      `SELECT role FROM school_memberships WHERE user_id = $1 AND tenant_id = $2 AND archived_at IS NULL`,
+      [input.userId, input.activeTenantId],
+    );
+    if (roleCheck.rows[0]?.role === "driver") {
+      throw forbidden("Drivers cannot change their own display name; ask the school office.");
+    }
+  }
+
+  // The only write path to users.full_name / phone / second_phone / avatar_object_id (migration 162): the runtime role
+  // holds no UPDATE on users (R-02). One atomic database call that reads the account from the session, checks the values,
+  // changes only the fields marked as set and writes the auth.profile.updated audit row (field names, never values).
+  const setFullName = input.fullName !== undefined;
+  const setPhone = input.phone !== undefined;
+  const setSecondPhone = input.secondPhone !== undefined;
+  const setAvatar = input.avatarObjectId !== undefined;
+
+  if (setFullName || setPhone || setSecondPhone || setAvatar) {
+    const changed = await db.query<{ changed: boolean }>(
+      `SELECT public.auth_update_own_profile(
+         $1::uuid, $2::boolean, $3::text, $4::boolean, $5::text, $6::boolean, $7::text, $8::boolean, $9::uuid, $10::inet
+       ) AS changed`,
+      [
+        input.sessionId,
+        setFullName,
+        setFullName ? input.fullName!.trim() : null,
+        setPhone,
+        setPhone ? (input.phone?.trim() || null) : null,
+        setSecondPhone,
+        setSecondPhone ? (input.secondPhone?.trim() || null) : null,
+        setAvatar,
+        setAvatar ? input.avatarObjectId : null,
+        normalizeIp(input.ip),
+      ],
+    );
+    if (changed.rows[0]?.changed !== true) {
+      // The session ended or the account was disabled in the meantime: nothing was written.
+      throw unauthorized("Invalid session");
+    }
+  }
+
+  return loadUser(db, input.userId);
 }
 
 export async function loginWithEmail(

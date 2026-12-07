@@ -126,6 +126,9 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
           params,
         );
 
+        // No `updatedAt`: `tenants` has no update time, and school_profiles.updated_at is tenant-scoped under forced RLS, so
+        // an organisation administrator cannot read it here. The optional field in the contract is simply not sent (the
+        // client then uses its own default), rather than a made-up date.
         const rows = result.rows.map((r) => ({
           id: r.id,
           name: r.name,
@@ -361,6 +364,71 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
         detail: r.detail,
       })),
       page: page.page,
+    };
+  });
+
+  /**
+   * School administrators of one school belonging to an organisation the caller administers (W2.23a).
+   * Identity path only: returns name, email, status and since timestamp; school must belong to organizationId.
+   */
+  app.get("/v1/org/organizations/:organizationId/schools/:schoolId/admins", async (request) => {
+    const { organizationId, schoolId } = request.params as { organizationId: string; schoolId: string };
+    assertUuid(organizationId, "organizationId");
+    assertUuid(schoolId, "schoolId");
+    // Who may read, and that the school is the organisation's, are checked before anything is read.
+    const actorUserId = await withIdentityAccess(
+      pool,
+      async (db) => {
+        const { user } = await requireSessionAuth(db, request);
+        const authz = await buildAuthzContext(db, { userId: user.id, tenantId: null });
+        await requirePermission(db, authz, "org.admins.read", { ip: clientIp(request) });
+        await assertOrgAdminOfActiveOrg(db, request, { userId: user.id, organizationId, permission: "org.admins.read" });
+
+        const belongs = await db.query(
+          `SELECT 1 FROM tenants WHERE id = $1::uuid AND organization_id = $2::uuid`,
+          [schoolId, organizationId],
+        );
+        if (belongs.rowCount !== 1) throw forbidden("School does not belong to this organization");
+        return user.id;
+      },
+      { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
+    );
+
+    // school_memberships is tenant-scoped (forced RLS) and this request carries no school, so a direct read sees no rows.
+    // The rows come from org_school_admins() (migration 164), which re-checks the organisation administrator from the
+    // acting user that withIdentityUserScope sets, as platform_school_admins() (114) does for the platform console.
+    const rows = await withIdentityUserScope(
+      pool,
+      actorUserId,
+      async (db) =>
+        (
+          await db.query<{
+            user_id: string;
+            full_name: string;
+            email: string | null;
+            status: string;
+            since: string;
+          }>(
+            `SELECT a.user_id, a.full_name, a.email, a.status,
+                    to_char(a.since AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS since
+               FROM public.org_school_admins($1::uuid, $2::uuid) a
+              ORDER BY a.since, a.membership_id`,
+            [organizationId, schoolId],
+          )
+        ).rows,
+      { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
+    );
+
+    return {
+      organizationId,
+      schoolId,
+      items: rows.map((r) => ({
+        userId: r.user_id,
+        fullName: r.full_name,
+        email: r.email,
+        status: r.status,
+        since: r.since,
+      })),
     };
   });
 }

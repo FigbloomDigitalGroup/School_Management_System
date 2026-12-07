@@ -66,6 +66,8 @@ import { registerAiRoutes } from "./http/routes/ai.js";
 import { registerMyHrRoutes } from "./http/routes/myHr.js";
 import { registerHrHandoffRoutes } from "./http/routes/hrHandoff.js";
 import { registerHrLeaveRoutes } from "./http/routes/hrLeave.js";
+import { registerModulesCompletionRoutes } from "./http/routes/modulesCompletion.js";
+import { registerAttachmentRoutes } from "./http/routes/attachments.js";
 import { mpesaProviderFromConfig, type MpesaProvider } from "./modules/finance/mpesaProvider.js";
 
 export interface RouteEntry {
@@ -275,6 +277,8 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerMyHrRoutes(app, pool);
   await registerHrHandoffRoutes(app, pool);
   await registerHrLeaveRoutes(app, pool);
+  await registerModulesCompletionRoutes(app, pool);
+  await registerAttachmentRoutes(app, pool);
 
   return app;
 }

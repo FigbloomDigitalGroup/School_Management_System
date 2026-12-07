@@ -3,9 +3,9 @@ import { createMemoryTokenStore, initBackend, resetApiClient, setApiActiveTenant
 import { csvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ParseContext } from "./studentImport";
 
 /**
- * The learner CSV import on a build for the new API. The screen parses and checks the file as it always did; what changes is that home and
- * health columns are left alone (the API keeps neither), the template has only the columns the API keeps, and importing goes through the
- * API's own check and then places each learner in their class (shared/api/peopleApi.ts apiImportLearners, tested there).
+ * The learner CSV import on a build for the new API. The screen parses and checks the file as it always did; what changes is that importing
+ * goes through the API's own check and then places each learner in their class (shared/api/peopleApi.ts apiImportLearners, tested there).
+ * Home and health columns are left alone (`skipExtras`) only on a backend that keeps neither; the API keeps them now, so its template has them.
  */
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -42,16 +42,18 @@ describe("a file with home and health columns, on a backend that keeps neither",
 });
 
 describe("the template", () => {
-  it("has the home and health columns on Supabase, and only the columns the API keeps on the API", () => {
+  it("has the home and health columns on both backends now that the API keeps them (peopleCapabilities().learnerHome)", () => {
     initBackend({ kind: "supabase" });
     expect(csvTemplate().split("\n")[0]).toContain("home_address");
     initBackend({ kind: "api", apiUrl: "https://api.test" });
     const t = csvTemplate();
-    expect(t.split("\n")[0]).toBe("admission_no,full_name,gender,class,boarding,date_of_birth");
-    // and it imports clean, once its classes exist
-    const rows = parseStudentCsv(t, ctx({ skipExtras: true, classIdByName: new Map([["form 2 east", "c2"]]) }));
+    expect(t.split("\n")[0]).toBe("admission_no,full_name,gender,class,boarding,date_of_birth,home_address,home_landmark,allergies,medical_conditions,health_consent_signed_by,health_consent_date");
+    // and it imports clean, once its classes exist (the screen no longer skips the extra columns when the backend keeps them)
+    const rows = parseStudentCsv(t, ctx({ classIdByName: new Map([["form 2 east", "c2"]]) }));
     expect(rows).toHaveLength(2);
     expect(rows.map((r) => r.errors)).toEqual([[], []]);
+    // it still imports clean when the extras are skipped (a backend that keeps neither)
+    expect(parseStudentCsv(t, ctx({ skipExtras: true, classIdByName: new Map([["form 2 east", "c2"]]) })).map((r) => r.errors)).toEqual([[], []]);
   });
 });
 

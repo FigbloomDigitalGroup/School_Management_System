@@ -242,18 +242,27 @@ describe("draft, publish, edit and archive on API", () => {
 });
 
 describe("materialsCapabilities and NotOnApiError guards", () => {
-  it("reports Supabase vs API capabilities and still guards the Supabase-only file and link create", async () => {
+  it("reports Supabase vs API capabilities, creates a link material on the API, and still guards the Supabase-only file create", async () => {
     expect(materialsCapabilities()).toEqual({
-      filesAndLinks: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+      filesAndLinks: true, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
     });
 
     initBackend({ kind: "api", apiUrl: BASE });
     expect(materialsCapabilities()).toEqual({
-      filesAndLinks: false, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+      filesAndLinks: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true, links: true,
     });
 
-    await expect(createMaterial(T, { classId: C1, subjectId: S1, title: "T", description: "" }, { kind: "link", url: "https://example.com" }))
+    // A link goes up as one create with the url; the draft id comes back from the API.
+    const server = boot({
+      [`POST ${P}/learning-materials`]: { status: 201, body: { material: { id: "new-link", tenantId: T, title: "T", description: null, class_id: C1, subject_id: S1, url: "https://example.com", storage_status: "metadata_only", published_at: null, archived_at: null, created_at: "2026-05-02T08:00:00Z" } } },
+    });
+    expect(await createMaterial(T, { classId: C1, subjectId: S1, title: "T", description: "" }, { kind: "link", url: "https://example.com" })).toBe("new-link");
+    expect(server.callsTo(`POST ${P}/learning-materials`)[0]!.body).toMatchObject({ title: "T", url: "https://example.com" });
+    // A file still cannot be created this way on the API (it is attached after the draft exists); nothing is asked.
+    server.calls.length = 0;
+    await expect(createMaterial(T, { classId: C1, subjectId: S1, title: "T", description: "" }, { kind: "document", id: "f1", filePath: "x/y.pdf", fileName: "y.pdf", mimeType: "application/pdf", sizeBytes: 10 }))
       .rejects.toThrow(NotOnApiError);
+    expect(server.calls).toHaveLength(0);
   });
 
   it("checks canManageMaterials on Supabase vs API", () => {

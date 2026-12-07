@@ -22,8 +22,11 @@ export const OWNER_RESOURCE_TYPES = [
   "general",
   "payment_proof",
   "homework_attachment",
+  "homework_hand_in",
   "learning_material",
   "exam_paper",
+  "announcement_attachment",
+  "chat_attachment",
   "avatar",
   "school_logo",
 ] as const;
@@ -72,8 +75,11 @@ export const OWNER_TYPE_RULES: Readonly<Record<OwnerResourceType, OwnerTypeRule>
   payment_proof: { read: "resource.finance.read", write: "resource.finance.administer", contentTypes: PROOF, maxBytes: 10 * MIB, owner: "invoice" },
   // Matches /homework-items, /learning-materials and /online-exam-papers (the Academics area or a full administrator).
   homework_attachment: { ...ACADEMICS, contentTypes: STANDARD, maxBytes: 25 * MIB, owner: null },
+  homework_hand_in: { ...ACADEMICS, contentTypes: STANDARD, maxBytes: 25 * MIB, owner: null },
   learning_material: { ...ACADEMICS, contentTypes: STANDARD, maxBytes: 25 * MIB, owner: null },
   exam_paper: { ...ACADEMICS, contentTypes: STANDARD, maxBytes: 25 * MIB, owner: null },
+  announcement_attachment: { read: "resource.announcement.read", write: "resource.announcement.write", contentTypes: STANDARD, maxBytes: 25 * MIB, owner: null },
+  chat_attachment: { read: "resource.chat.read", write: "resource.chat.write", contentTypes: STANDARD, maxBytes: 10 * MIB, owner: null },
   // People staff manage everyone's photo; a member manages their own (the self path below).
   avatar: { ...DOCUMENT, contentTypes: IMAGE_ONLY, maxBytes: 5 * MIB, owner: "person" },
   // School profile changes are a full-administrator power (F-02); reading is open to every member (below).

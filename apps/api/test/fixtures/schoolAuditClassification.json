@@ -115,6 +115,7 @@
   "auth.password.reset": "hidden",
   "auth.password.reset_issued": "access",
   "auth.password.reset_requested": "hidden",
+  "auth.profile.updated": "hidden",
   "auth.reauthenticated": "hidden",
   "auth.school_lookup.missed": "hidden",
   "auth.session.minted": "hidden",
