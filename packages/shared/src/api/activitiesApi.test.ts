@@ -71,11 +71,11 @@ afterEach(() => {
 });
 
 describe("what the activities screen offers", () => {
-  it("offers everything on Supabase, and on the API everything but events (no event endpoints yet)", () => {
+  it("offers everything on Supabase and on the API", () => {
     initBackend({ kind: "supabase" });
     expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true });
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: false });
+    expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true });
   });
 
   it("maps an API activity to the screen's row, with its patrons by sign-in id when they are read", () => {

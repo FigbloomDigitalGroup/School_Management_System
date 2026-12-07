@@ -222,11 +222,15 @@ describe("the timetable", () => {
 });
 
 describe("what a learner cannot do on the API", () => {
-  it("turns off the controls the API has no endpoint for", () => {
+  it("turns off only the controls the API has no endpoint for", () => {
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(studentCapabilities()).toMatchObject({ homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false, progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true });
-    // A pasted payment proof can be sent on the API; a file with it cannot (no storage).
-    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false });
+    // File storage is on the API now (homework and material files, the report card PDF); live classes, signatures and M-Pesa prompts are not.
+    expect(studentCapabilities()).toMatchObject({
+      homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: false, higherEdPages: true, progressOverTime: true, examAbsences: true, reportCardPdf: true,
+      familyReportCards: true, signatures: false, examScores: true, studyHelperChecks: true,
+    });
+    // A pasted payment proof can be sent on the API, and so can a file with it (storage); there is no M-Pesa prompt.
+    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: false });
     initBackend({ kind: "supabase" });
     expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true });
     expect(Object.values(studentCapabilities()).filter((v) => v === false)).toEqual([false]);

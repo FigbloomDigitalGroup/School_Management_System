@@ -106,7 +106,7 @@ describe("capabilities & unsupported writes", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     // W2.9: exam choice, the options and comments are on; clubs and achievements stay off (the API refuses show_activities).
     expect(reportCardsCapabilities()).toEqual({
-      selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: false, comments: true, signatures: false, aiComments: false,
+      selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: true, comments: true, signatures: false, aiComments: false,
       clearCompetencyRating: true,
     });
   });

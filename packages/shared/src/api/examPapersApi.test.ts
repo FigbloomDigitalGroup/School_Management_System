@@ -220,7 +220,7 @@ describe("class sizes for a teacher who may not read the learner list", () => {
 });
 
 describe("examPapersCapabilities and NotOnApiError guards", () => {
-  it("hides unsupported paper features on API and guards Supabase-only mutations", async () => {
+  it("hides unpublish on API and guards the Supabase-only mutations (the API build edits a paper through the online-paper calls)", async () => {
     // The Supabase build keeps every control it had: draft, publish AND unpublish, and the editor that saves in steps.
     expect(examPapersCapabilities()).toEqual({
       readMode: true, scheduling: true, fileAttachments: true, examLink: true, draftWorkflow: true, unpublishPaper: true,
@@ -230,10 +230,10 @@ describe("examPapersCapabilities and NotOnApiError guards", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     // W0.1: a paper is a draft until published (draftWorkflow is on), but there is no unpublish (unpublishPaper stays off).
     // W1.3: editPaper (PATCH) and deletePaper (which archives) are on. W2.12 (migration 156): read-only papers, the window and time allowed and the
-    // exam link are on; a PDF (fileAttachments, F3) and the written questions and scripts (W2.13) are not.
+    // exam link are on; a PDF (fileAttachments, F3) and the written questions and scripts (W2.13) are now on too.
     expect(examPapersCapabilities()).toEqual({
-      readMode: true, scheduling: true, fileAttachments: false, examLink: true, draftWorkflow: true, unpublishPaper: false,
-      editPaper: true, deletePaper: true, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
+      readMode: true, scheduling: true, fileAttachments: true, examLink: true, draftWorkflow: true, unpublishPaper: false,
+      editPaper: true, deletePaper: true, writtenQuestions: true, scripts: true, promptMaxChars: 1000, oneStepCreate: true,
     });
     expect(await fetchCurrentTermExams(T)).toEqual([]);
 

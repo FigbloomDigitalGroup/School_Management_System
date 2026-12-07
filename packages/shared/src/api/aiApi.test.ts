@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("aiCapabilities", () => {
-  it("enables everything on Supabase and hides unsupported features on API", () => {
+  it("enables everything on Supabase; the API has saved chats, the study helper usage and the school switch too, but no web search, attachments, setup plans or drafting", () => {
     initBackend({ kind: "supabase" });
     const sb = aiCapabilities();
     expect(sb).toEqual({
@@ -64,15 +64,15 @@ describe("aiCapabilities", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     const api = aiCapabilities();
     expect(api).toEqual({
-      savedChats: false,
+      savedChats: true,
       webSearch: false,
       chatAttachments: false,
       promptMaxChars: 4_000,
       guideSetupPlans: false,
       aiDrafting: false,
-      studyHelperUsage: false,
+      studyHelperUsage: true,
       chatInOnePrompt: true,
-      schoolSwitch: false,
+      schoolSwitch: true,
     });
   });
 });
@@ -610,10 +610,27 @@ describe("Study helper opt-in refusals", () => {
   });
 });
 
+describe("the school's AI switch on the API", () => {
+  it("saves it with PUT /ai/settings: on only when both the assistant and the tutor are on, and the web search switch is not sent", async () => {
+    const api = boot({ [`PUT /v1/tenants/${T}/ai/settings`]: { body: { settings: { tenant_id: T, ai_enabled: true, access_mode: "all", updated_at: "2026-11-24T13:00:00Z" } } } });
+    await saveAiSettings(T, true, true, false);
+    await saveAiSettings(T, true, false, true);
+    const calls = api.callsTo(`PUT /v1/tenants/${T}/ai/settings`);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.body).toEqual({ ai_enabled: true });
+    expect(calls[1]!.body).toEqual({ ai_enabled: false });
+    expect(api.calls).toHaveLength(2);
+  });
+
+  it("passes on a refusal to save it", async () => {
+    boot({ [`PUT /v1/tenants/${T}/ai/settings`]: refused("forbidden", 403, "Missing permission") });
+    await expect(saveAiSettings(T, true, true, true)).rejects.toMatchObject({ status: 403 });
+  });
+});
+
 describe("NotOnApiError guards for unsupported AI/edge functions", () => {
-  it("throws NotOnApiError for every Supabase-only AI, chat-history, guide-plan and edge function", async () => {
+  it("throws NotOnApiError for every Supabase-only AI drafting, guide-plan and edge function", async () => {
     boot();
-    await expect(saveAiSettings(T, true, true, false)).rejects.toBeInstanceOf(NotOnApiError);
     await expect(draftReportComments("teacher", [])).rejects.toBeInstanceOf(NotOnApiError);
     await expect(draftQuestions({
       subject: "Math", topic: "Fractions", classLabel: "Grade 7", curriculum: "cbc", kind: "exam", choice: 2, short: 1, long: 0, difficulty: "mixed",
@@ -626,6 +643,16 @@ describe("NotOnApiError guards for unsupported AI/edge functions", () => {
     })).rejects.toBeInstanceOf(NotOnApiError);
     await expect(draftMessage({ notes: "Half term", audience: "parents", tone: "warm", language: "en" })).rejects.toBeInstanceOf(NotOnApiError);
     await expect(translateMessage("Sub", "Body", "sw")).rejects.toBeInstanceOf(NotOnApiError);
+    await expect(fetchAiHelperStatus(null)).rejects.toBeInstanceOf(NotOnApiError);
+    await expect(fetchSetupExisting(T)).rejects.toBeInstanceOf(NotOnApiError);
+    await expect(applySetupPlan(T, [], null)).rejects.toBeInstanceOf(NotOnApiError);
+    await expect(invokeEdge("ai-assist", {}, { timeoutMs: 1000 })).rejects.toBeInstanceOf(NotOnApiError);
+  });
+
+  // The API now has the chat routes (GET/POST /ai/chats, PATCH /ai/chats/{chatId}, POST .../archive; apiListAiChats and friends in
+  // modulesApi.ts), but the shared chat-history helpers in aiChat.ts are not wired to them yet, so they still refuse before any call.
+  it("still throws NotOnApiError for the saved Bloom chat helpers, which do not call the API chat routes yet", async () => {
+    boot();
     await expect(fetchAiChats()).rejects.toBeInstanceOf(NotOnApiError);
     await expect(fetchAiChatMessages("c1")).rejects.toBeInstanceOf(NotOnApiError);
     await expect(createAiChat(T, "Chat")).rejects.toBeInstanceOf(NotOnApiError);
@@ -634,9 +661,5 @@ describe("NotOnApiError guards for unsupported AI/edge functions", () => {
     await expect(deleteAiChat("c1")).rejects.toBeInstanceOf(NotOnApiError);
     await expect(saveAiChatTurns("c1", [])).rejects.toBeInstanceOf(NotOnApiError);
     await expect(deleteAiChatMessage("m1")).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(fetchAiHelperStatus(null)).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(fetchSetupExisting(T)).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(applySetupPlan(T, [], null)).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(invokeEdge("ai-assist", {}, { timeoutMs: 1000 })).rejects.toBeInstanceOf(NotOnApiError);
   });
 });

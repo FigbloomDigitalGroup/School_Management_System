@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
 import { canManageHomework, homeworkCapabilities } from "../capabilities";
-import { NotOnApiError } from "../capabilities";
 import {
   createHomework, deleteHomework, fetchHomeworkSubjectsForClass, fetchMyHomework, updateHomework,
 } from "../homework";
@@ -252,7 +251,7 @@ describe("createHomework and fetchHomeworkSubjectsForClass on API", () => {
 });
 
 describe("homeworkCapabilities, canManageHomework, and API guards", () => {
-  it("reports Supabase vs API capabilities and guards unsupported attachment calls", async () => {
+  it("reports Supabase vs API capabilities, and sends attachment calls to the API", async () => {
     expect(homeworkCapabilities()).toEqual({
       editHomework: true,
       deleteHomework: true,
@@ -271,7 +270,7 @@ describe("homeworkCapabilities, canManageHomework, and API guards", () => {
       handInMethod: true,
       parentGuide: true,
       submissions: true,
-      attachments: false,
+      attachments: true,
       optionalInstructions: true,
     });
     // A teacher may set homework for the class and subject they are assigned to (the API checks the assignment); others only with the Academics area.
@@ -281,9 +280,18 @@ describe("homeworkCapabilities, canManageHomework, and API guards", () => {
     expect(canManageHomework([], "parent")).toBe(false);
     expect(canManageHomework([], "staff")).toBe(false);
 
-    await expect(addAttachment("homework", "h1", { kind: "link", title: "Link", url: "https://example.com" }))
-      .rejects.toThrow(NotOnApiError);
-    await expect(removeAttachment({ id: "a1", filePath: null })).rejects.toThrow(NotOnApiError);
-    expect((await fetchAttachments("homework", ["h1"])).size).toBe(0);
+    const server = boot({
+      [`POST ${P}/attachments`]: { status: 201, body: { attachment: { id: "a1" } } },
+      [`DELETE ${P}/attachments/a1`]: { status: 204, body: null },
+      [`GET ${P}/attachments`]: {
+        body: { attachments: [{ id: "a1", owner_type: "homework", owner_id: "h1", kind: "link", title: "Link", url: "https://example.com", storage_object_id: null }] },
+      },
+    });
+    await addAttachment("homework", "h1", { kind: "link", title: "Link", url: "https://example.com" });
+    expect(server.callsTo(`POST ${P}/attachments`)[0]!.body).toMatchObject({ owner_type: "homework", owner_id: "h1", kind: "link", title: "Link", url: "https://example.com" });
+    await removeAttachment({ id: "a1", filePath: null });
+    expect(server.callsTo(`DELETE ${P}/attachments/a1`)).toHaveLength(1);
+    const found = await fetchAttachments("homework", ["h1"]);
+    expect(found.get("h1")).toMatchObject([{ id: "a1", kind: "link", title: "Link", url: "https://example.com", filePath: null }]);
   });
 });

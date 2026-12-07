@@ -130,6 +130,8 @@ describe("the roster", () => {
     [`GET ${P}/class-memberships`]: list("memberships", [member(1, C1), member(2, C2), member(3, C27, YEAR2), member(9, C1)]),
     [`GET ${P}/staff`]: list("staff", [staffRec("s2", "Zed Driver", "driver"), staffRec("s1", "Abel Teacher", "teacher")]),
     [`GET ${P}/subjects`]: list("subjects", [subject("su2", "Maths", "MATH"), subject("su1", "English", "ENG")]),
+    // the school's staff-subject links (one call for the whole school: who teaches what)
+    [`GET ${P}/staff-subjects`]: { body: { items: [{ staff_id: "s1", subject_id: "su1" }, { staff_id: "s1", subject_id: "su2" }] } },
     // an office person with no Fees area: nothing about fees is read
     ["GET /v1/rbac/permissions"]: permissions(...OFFICE),
     ...extra,
@@ -143,7 +145,8 @@ describe("the roster", () => {
     expect(r.staff.map((s) => [s.full_name, s.role])).toEqual([["Abel Teacher", "teacher"], ["Zed Driver", "driver"]]);
     expect(r.subjects.map((s) => s.name)).toEqual(["English", "Maths"]);
     expect(r.feeByStudent.size).toBe(0);
-    expect(r.subjectIdsByTeacher.size).toBe(0);
+    expect([...r.subjectIdsByTeacher]).toEqual([["s1", ["su1", "su2"]]]);
+    expect(api.callsTo(`GET ${P}/staff-subjects`)).toHaveLength(1);
   });
 
   it("asks only for active learners and staff, and the current year's classes", async () => {
@@ -172,6 +175,15 @@ describe("the roster", () => {
     expect(r.staff).toHaveLength(2);
   });
 
+  it("still loads, with no subject links, when the staff-subject list is refused, but fails on any other failure", async () => {
+    boot(roster({ [`GET ${P}/staff-subjects`]: refused("forbidden", 403) }));
+    const r = await fetchPeopleRoster(T);
+    expect(r.subjectIdsByTeacher.size).toBe(0);
+    expect(r.staff).toHaveLength(2);
+    boot(roster({ [`GET ${P}/staff-subjects`]: refused("internal_error", 500) }));
+    await expect(fetchPeopleRoster(T)).rejects.toMatchObject({ code: "internal_error" });
+  });
+
   it("fails when learners cannot be read, and on any other failure, rather than showing an empty school", async () => {
     boot(roster({ [`GET ${P}/learners`]: refused("forbidden", 403, "Insufficient permissions") }));
     await expect(fetchPeopleRoster(T)).rejects.toMatchObject({ code: "forbidden" });
@@ -194,6 +206,7 @@ describe("the roster's fee status (the Fees column)", () => {
     [`GET ${P}/class-memberships`]: list("memberships", []),
     [`GET ${P}/staff`]: list("staff", []),
     [`GET ${P}/subjects`]: list("subjects", []),
+    [`GET ${P}/staff-subjects`]: { body: { items: [] } },
     ["GET /v1/rbac/permissions"]: permissions(...OFFICE, ...BURSAR),
     [`GET ${P}/academic-terms`]: list("terms", [term({ id: "old-term", is_current: false, index: 1 }), term()]),
     [`GET ${P}/finance/invoices`]: list("invoices", [invoice(1, "l-1", 5_000_000, 5_000_000), invoice(2, "l-2", 5_000_000, 1_000_000)]),
@@ -521,10 +534,20 @@ describe("staff", () => {
     expect(api.callsTo(`GET ${P}/staff`)[0]!.query.get("active")).toBe("false");
   });
 
-  it("cannot review a staff photo or set a teacher's subjects on the API", async () => {
+  it("cannot review a staff photo on the API (the roster never flags a changed photo there)", async () => {
     boot({});
     expect(isNotOnApiError(await reviewStaffPhoto("s1", true).catch((e: unknown) => e))).toBe(true);
-    expect(isNotOnApiError(await setTeacherQualified({ tenantId: T, teacherId: "s1", subjectId: "su1", qualified: true }).catch((e: unknown) => e))).toBe(true);
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("sets the subjects a teacher teaches by reading their list and putting it back with the subject added or removed", async () => {
+    boot({
+      [`GET ${P}/staff/s1/subjects`]: { body: { subject_ids: ["su2"] } },
+      [`PUT ${P}/staff/s1/subjects`]: (c: FakeCall) => ({ body: { subject_ids: (c.body as { subject_ids: string[] }).subject_ids } }),
+    });
+    await setTeacherQualified({ tenantId: T, teacherId: "s1", subjectId: "su1", qualified: true });
+    await setTeacherQualified({ tenantId: T, teacherId: "s1", subjectId: "su2", qualified: false });
+    expect(api.callsTo(`PUT ${P}/staff/s1/subjects`).map((c) => c.body)).toEqual([{ subject_ids: ["su2", "su1"] }, { subject_ids: [] }]);
   });
 });
 
@@ -711,12 +734,20 @@ describe("peopleCapabilities", () => {
     expect(c).toMatchObject({ deleteLearner: true, learnerLogins: true, inviteGuardians: true, guardianInvitations: false, staffSignIn: false, signInInvitations: false, staffAccounts: true, learnerHome: true, staffArchive: false, guardianContactForm: false, learnerWithoutClass: false, importByAreaHolders: true, unassignClass: true });
   });
 
-  it("offers on the API the learner record reads and writes it supports", () => {
+  it("offers on the API the learner record reads and writes it supports, and hides only what it has no endpoint for", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     const c = peopleCapabilities();
-    expect(c).toMatchObject({ staffArchive: true, guardianContactForm: true, learnerWithoutClass: true, learnerLogins: true, learnerFees: true, learnerEarlySignOuts: true, learnerActivities: true, unassignClass: true, inviteGuardians: false, guardianInvitations: true, staffSignIn: true, signInInvitations: true, staffAccounts: false });
+    expect(c).toMatchObject({
+      staffArchive: true, guardianContactForm: true, learnerWithoutClass: true, learnerLogins: true, learnerFees: true, learnerEarlySignOuts: true, learnerActivities: true,
+      unassignClass: true, inviteGuardians: false, guardianInvitations: true, staffSignIn: true, signInInvitations: true, staffAccounts: false,
+      learnerHome: true, learnerHealth: true, bioData: true, learnerDocuments: true, photos: true, staffSubjects: true,
+    });
     // learnerBehaviour: the behaviour log is on the API (docs/web-on-api/behaviour.md)
-    const on = ["staffArchive", "guardianContactForm", "learnerWithoutClass", "learnerLogins", "learnerFees", "learnerEarlySignOuts", "learnerActivities", "unassignClass", "guardianInvitations", "staffSignIn", "signInInvitations", "learnerBehaviour"];
+    // learnerHome/learnerHealth/bioData/learnerDocuments/photos/staffSubjects: learner PATCH, the health profile, attachments and the staff subjects endpoints
+    const on = [
+      "staffArchive", "guardianContactForm", "learnerWithoutClass", "learnerLogins", "learnerFees", "learnerEarlySignOuts", "learnerActivities", "unassignClass", "guardianInvitations", "staffSignIn", "signInInvitations", "learnerBehaviour",
+      "learnerHome", "learnerHealth", "bioData", "learnerDocuments", "photos", "staffSubjects",
+    ];
     const off = Object.entries(c).filter(([k]) => !on.includes(k)).filter(([, v]) => v);
     expect(off).toEqual([]);
   });
