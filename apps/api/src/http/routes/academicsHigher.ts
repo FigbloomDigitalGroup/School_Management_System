@@ -41,7 +41,7 @@ import { requirePermission } from "../../modules/rbac/authorize.js";
 import { startMyAttempt, submitMyAttempt } from "../../modules/student/exams.js";
 import { assertMyOwnLearner, LEARNER_NOT_FOUND, myOwnLearner } from "../../modules/student/self.js";
 import type { Tx } from "../../db/sql.js";
-import { notFound, validationError } from "../errors.js";
+import { conflict, notFound, validationError } from "../errors.js";
 import type { RequestAuth } from "../middleware/authContext.js";
 import { assertUuid, authoriseContentWrite, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
@@ -170,6 +170,18 @@ const SubmitBody = z.strictObject({
   score: z.number().optional(),
   answers: z.record(z.string(), z.string()).optional(),
 });
+/** W2.13: the marker's manual marks (by question id), per-question feedback and the final score of one submitted script. */
+const MarkAttemptBody = z.strictObject({
+  manual_marks: z.record(z.string(), z.number().min(0).max(1000)).optional(),
+  feedback: z.record(z.string(), z.string().max(1000)).optional(),
+  final_score: z.number().min(0).max(10000),
+});
+/** W2.13: extend one learner's deadline and/or excuse their attempt (`null` clears the extension or the reason). */
+const OverrideAttemptBody = z.strictObject({
+  extended_until: z.iso.datetime({ offset: true }).nullable().optional(),
+  excused: z.boolean().optional(),
+  excuse_reason: z.string().max(500).nullable().optional(),
+});
 
 /** Request bodies by OpenAPI operation key; test/openapi.stage910.contract.test.ts compares them with the spec. */
 export const HIGHER_REQUEST_SCHEMAS = {
@@ -186,6 +198,8 @@ export const HIGHER_REQUEST_SCHEMAS = {
   "PATCH /v1/tenants/{tenantId}/online-exam-papers/{paperId}": PaperPatch,
   "POST /v1/tenants/{tenantId}/online-exam-papers/{paperId}/attempts": AttemptBody,
   "POST /v1/tenants/{tenantId}/online-exam-attempts/{attemptId}/submit": SubmitBody,
+  "POST /v1/tenants/{tenantId}/online-exam-attempts/{attemptId}/mark": MarkAttemptBody,
+  "POST /v1/tenants/{tenantId}/online-exam-papers/{paperId}/attempts/{attemptId}/override": OverrideAttemptBody,
 } as const;
 
 export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: AppPool): Promise<void> {
@@ -774,10 +788,8 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
       }>(
         `SELECT a.id, a.learner_id, l.full_name AS learner_name, l.admission_no,
                 a.status, a.created_at, a.submitted_at,
-                (SELECT jsonb_object_agg(ans.question_id, ans.answer)
-                   FROM online_exam_answers ans
-                  WHERE ans.tenant_id = a.tenant_id AND ans.attempt_id = a.id) AS answers,
-                (SELECT m.score::text FROM online_exam_marks m
+                a.answers,
+                (SELECT m.score::text FROM attempt_marks m
                   WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1) AS auto_score,
                 a.manual_marks, a.feedback, a.final_score::text AS final_score,
                 a.marked_at, a.extended_until, a.excused, a.excuse_reason, a.sent_to_gradebook_at
@@ -818,12 +830,6 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
         })),
       };
     });
-  });
-
-  const MarkAttemptBody = z.strictObject({
-    manual_marks: z.record(z.string(), z.number().min(0).max(1000)).optional(),
-    feedback: z.record(z.string(), z.string().max(1000)).optional(),
-    final_score: z.number().min(0).max(10000),
   });
 
   app.post("/v1/tenants/:tenantId/online-exam-attempts/:attemptId/mark", async (request) => {
@@ -875,12 +881,6 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
     });
   });
 
-  const OverrideAttemptBody = z.strictObject({
-    extended_until: z.iso.datetime({ offset: true }).nullable().optional(),
-    excused: z.boolean().optional(),
-    excuse_reason: z.string().max(500).nullable().optional(),
-  });
-
   app.post("/v1/tenants/:tenantId/online-exam-papers/:paperId/attempts/:attemptId/override", async (request) => {
     const params = request.params as { tenantId: string; paperId: string; attemptId: string };
     assertUuid(params.paperId, "paperId");
@@ -923,9 +923,21 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
       if (!paper) throw notFound("Online exam paper not found");
       if (!paper.assessment_id) throw validationError("Link this paper to a term exam first.");
 
+      // The linked exam's marks table is mark_entries. Hold the assessment row (FOR SHARE) as upsertMark does, so a
+      // concurrent publish waits for this write, and refuse once it is published: those marks change only by correction.
+      const assessmentRes = await tx.query<{ status: string; max_score: string; archived_at: Date | null }>(
+        `SELECT status, max_score::text AS max_score, archived_at FROM assessments WHERE tenant_id = $1 AND id = $2 FOR SHARE`,
+        [params.tenantId, paper.assessment_id],
+      );
+      const assessment = assessmentRes.rows[0];
+      if (!assessment || assessment.archived_at !== null) throw notFound("Assessment not found");
+      if (assessment.status !== "draft") {
+        throw conflict("Marks of a published assessment are locked. Record a correction instead.");
+      }
+
       const attempts = await tx.query<{ id: string; learner_id: string; score: string | null }>(
         `SELECT a.id, a.learner_id,
-                COALESCE(a.final_score, (SELECT m.score FROM online_exam_marks m WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1))::text AS score
+                COALESCE(a.final_score, (SELECT m.score FROM attempt_marks m WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1))::text AS score
            FROM online_exam_attempts a
           WHERE a.tenant_id = $1 AND a.paper_id = $2 AND a.excused = false AND a.status = 'submitted'`,
         [params.tenantId, params.paperId],
@@ -933,12 +945,18 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
       let written = 0;
       for (const att of attempts.rows) {
         if (att.score == null) continue;
+        // The score goes in as it is (no scaling: open question 7 of docs/SUPABASE-REPLACEMENT-REMAINING.md), so it must fit the exam.
+        const fits = await tx.query<{ ok: boolean }>(`SELECT ($1::numeric >= 0 AND $1::numeric <= $2::numeric) AS ok`, [att.score, assessment.max_score]);
+        if (!fits.rows[0]?.ok) throw validationError("A script's score is above the linked exam's total, so it cannot be sent as it is.");
+        // One mark per learner and exam (mark_entries_assessment_learner_uidx). A replaced mark steps row_version by one
+        // (trigger mark_entries_version_step) and drops any absence flag (score and absence are exclusive).
         await tx.query(
-          `INSERT INTO marks (tenant_id, assessment_id, learner_id, score, entered_by)
-           VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (tenant_id, assessment_id, learner_id) DO UPDATE
-             SET score = EXCLUDED.score, entered_by = EXCLUDED.entered_by, updated_at = now()`,
-          [params.tenantId, paper.assessment_id, att.learner_id, Number(att.score), auth.user.id],
+          `INSERT INTO mark_entries (tenant_id, assessment_id, learner_id, score, marked_by, row_version)
+           VALUES ($1, $2, $3, $4, $5, 1)
+           ON CONFLICT (assessment_id, learner_id) DO UPDATE
+             SET score = EXCLUDED.score, absence = NULL, marked_at = now(), marked_by = EXCLUDED.marked_by,
+                 row_version = mark_entries.row_version + 1`,
+          [params.tenantId, paper.assessment_id, att.learner_id, att.score, auth.user.id],
         );
         await tx.query(
           `UPDATE online_exam_attempts SET sent_to_gradebook_at = now() WHERE tenant_id = $1 AND id = $2`,

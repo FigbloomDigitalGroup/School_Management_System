@@ -1,4 +1,4 @@
--- User self-service profile fields (W2.17) and avatar object link (F4):
+-- Forward-only. User self-service profile fields (W2.17) and avatar object link (F4):
 -- adds optional second_phone (parents' alternate phone) and avatar_object_id to public.users,
 -- with explicit column-level SELECT and UPDATE grants to figbloom_app (matching migration 011).
 

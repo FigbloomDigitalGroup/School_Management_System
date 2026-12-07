@@ -19,10 +19,40 @@ import { parseOrThrow } from "../validation.js";
  *  - W2.21: Period-level timetable coverage
  *  - W2.22: Activity events & parent child activity-events read
  */
+const LinkLearningAreaBody = z.strictObject({ learning_area_id: uuidString.nullable() });
+
+const SectionAssessmentBody = z.strictObject({
+  title: z.string().trim().min(1).max(160),
+  kind: z.enum(["cat", "assignment", "exam", "lab", "other"]).optional(),
+  weight: z.number().positive().max(100).optional(),
+  max_score: z.number().positive().max(10000).optional(),
+});
+
+const SectionMarksBody = z.strictObject({
+  marks: z.array(z.strictObject({ learner_id: uuidString, score: z.number().min(0).max(10000) })).max(500),
+});
+
+const CreateCoverageBody = z.strictObject({
+  slot_id: uuidString,
+  cover_date: calendarDateString,
+  absent_staff_id: uuidString.nullable().optional(),
+  cover_staff_id: uuidString.nullable().optional(),
+  note: z.string().max(500).nullable().optional(),
+});
+
+/**
+ * Request bodies of the Academics-tagged operations of this file by OpenAPI operation key;
+ * test/openapi.stage910.contract.test.ts compares them with the spec (every Academics operation is covered by that guard).
+ */
+export const COMPLETION_REQUEST_SCHEMAS = {
+  "PUT /v1/tenants/{tenantId}/subjects/{subjectId}/learning-area": LinkLearningAreaBody,
+  "POST /v1/tenants/{tenantId}/he-sections/{sectionId}/assessments": SectionAssessmentBody,
+  "PUT /v1/tenants/{tenantId}/he-section-assessments/{assessmentId}/marks": SectionMarksBody,
+  "POST /v1/tenants/{tenantId}/timetable-coverage": CreateCoverageBody,
+} as const;
+
 export async function registerModulesCompletionRoutes(app: FastifyInstance, pool: AppPool): Promise<void> {
   // ---- W2.16a: Link subject to CBE learning area
-  const LinkLearningAreaBody = z.strictObject({ learning_area_id: uuidString.nullable() });
-
   app.put("/v1/tenants/:tenantId/subjects/:subjectId/learning-area", async (request) => {
     const { tenantId, subjectId } = request.params as { tenantId: string; subjectId: string };
     assertUuid(subjectId, "subjectId");
@@ -44,13 +74,6 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
   });
 
   // ---- W2.16b: Higher-ed section assessments & marks
-  const SectionAssessmentBody = z.strictObject({
-    title: z.string().trim().min(1).max(160),
-    kind: z.enum(["cat", "assignment", "exam", "lab", "other"]).optional(),
-    weight: z.number().positive().max(100).optional(),
-    max_score: z.number().positive().max(10000).optional(),
-  });
-
   app.get("/v1/tenants/:tenantId/he-sections/:sectionId/assessments", async (request) => {
     const { tenantId, sectionId } = request.params as { tenantId: string; sectionId: string };
     assertUuid(sectionId, "sectionId");
@@ -84,10 +107,6 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
       return { assessment: r.rows[0] };
     });
     return reply.status(201).send(res);
-  });
-
-  const SectionMarksBody = z.strictObject({
-    marks: z.array(z.strictObject({ learner_id: uuidString, score: z.number().min(0).max(10000) })).max(500),
   });
 
   app.get("/v1/tenants/:tenantId/he-section-assessments/:assessmentId/marks", async (request) => {
@@ -309,6 +328,20 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
         await tx.query(`UPDATE transport_routes SET speed_limit_kph = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, routeId, body.speed_limit_kph]);
       }
 
+      // A route's stops share one unique (route_id, sequence) index, checked row by row, and a removed stop keeps its old number.
+      // So a reorder (two stops swapping places) or a new stop on a number a removed one holds would collide. First move every
+      // stop of the route above every number in use and above the new list, then number the kept ones 1..n, then park the
+      // removed ones after them (n+1..), which keeps the numbers compact from one edit to the next.
+      const nowHeld = await tx.query<{ top: number; total: number }>(
+        `SELECT COALESCE(MAX(sequence), 0)::int AS top, COUNT(*)::int AS total FROM route_stops WHERE tenant_id = $1 AND route_id = $2`,
+        [tenantId, routeId],
+      );
+      const { top, total } = nowHeld.rows[0]!;
+      await tx.query(
+        `UPDATE route_stops SET sequence = sequence + $3 WHERE tenant_id = $1 AND route_id = $2`,
+        [tenantId, routeId, top + body.stops.length + total],
+      );
+
       const keptIds: string[] = [];
       for (let i = 0; i < body.stops.length; i++) {
         const s = body.stops[i]!;
@@ -329,9 +362,12 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
         keptIds.push(ins.rows[0]!.id);
       }
       await tx.query(
-        `UPDATE route_stops SET active = false
-          WHERE tenant_id = $1 AND route_id = $2 AND NOT (id = ANY($3::uuid[]))`,
-        [tenantId, routeId, keptIds],
+        `UPDATE route_stops r SET active = false, sequence = $4 + x.rn
+           FROM (SELECT id, row_number() OVER (ORDER BY sequence, id)::int AS rn
+                   FROM route_stops
+                  WHERE tenant_id = $1 AND route_id = $2 AND NOT (id = ANY($3::uuid[]))) x
+          WHERE r.tenant_id = $1 AND r.route_id = $2 AND r.id = x.id`,
+        [tenantId, routeId, keptIds, body.stops.length],
       );
       const out = await tx.query(
         `SELECT id, tenant_id, route_id, name, sequence, lat, lng
@@ -348,7 +384,7 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
     return inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.transport.read", { ip, deferAudit: true });
       const r = await tx.query(
-        `SELECT lt.learner_id, l.full_name, l.admission_no, lt.pickup_stop_id AS stop_id,
+        `SELECT lt.learner_id, l.full_name, l.admission_no, lt.stop_id,
                 l.home_address, l.home_landmark, l.home_lat, l.home_lng
            FROM learner_transport lt
            JOIN learners l ON l.id = lt.learner_id AND l.tenant_id = lt.tenant_id
@@ -377,14 +413,6 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
       );
       return { items: r.rows };
     });
-  });
-
-  const CreateCoverageBody = z.strictObject({
-    slot_id: uuidString,
-    cover_date: calendarDateString,
-    absent_staff_id: uuidString.nullable().optional(),
-    cover_staff_id: uuidString.nullable().optional(),
-    note: z.string().max(500).nullable().optional(),
   });
 
   app.post("/v1/tenants/:tenantId/timetable-coverage", async (request, reply) => {

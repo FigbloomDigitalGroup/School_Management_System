@@ -39,18 +39,21 @@ export async function registerAttachmentRoutes(app: FastifyInstance, pool: AppPo
   app.get("/v1/tenants/:tenantId/attachments", async (request) => {
     const { tenantId } = request.params as { tenantId: string };
     const q = request.query as { ownerType?: string; ownerIds?: string };
-    if (!q.ownerType || !(OWNER_TYPES as readonly string[]).includes(q.ownerType)) {
-      throw validationError("ownerType is required");
-    }
-    const ids = (q.ownerIds ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (ids.length === 0) return { attachments: [] };
-    if (ids.length > 200) throw validationError("At most 200 ownerIds per request");
-    for (const id of ids) assertUuid(id, "ownerIds");
 
     return inTenant(app, pool, request, tenantId, async ({ tx }) => {
+      // Validated after the caller is authenticated and a member of this school, so an anonymous or cross-school caller
+      // gets the 401/403 and never a 400 or an empty list.
+      if (!q.ownerType || !(OWNER_TYPES as readonly string[]).includes(q.ownerType)) {
+        throw validationError("ownerType is required");
+      }
+      const ids = (q.ownerIds ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (ids.length === 0) return { attachments: [] };
+      if (ids.length > 200) throw validationError("At most 200 ownerIds per request");
+      for (const id of ids) assertUuid(id, "ownerIds");
+
       const r = await tx.query(
         `SELECT id, owner_type, owner_id, storage_object_id, kind, title, url,
                 original_filename, content_type, byte_size::bigint AS byte_size, created_at
@@ -71,10 +74,11 @@ export async function registerAttachmentRoutes(app: FastifyInstance, pool: AppPo
   app.post("/v1/tenants/:tenantId/attachments", async (request, reply) => {
     const { tenantId } = request.params as { tenantId: string };
     const body = parseOrThrow(CreateAttachmentBody, request.body, "Invalid attachment payload");
-    if (!body.storage_object_id && !body.url) {
-      throw validationError("Either storage_object_id or url is required");
-    }
     const out = await inTenant(app, pool, request, tenantId, async ({ tx, auth }) => {
+      // After authentication, like the rest of the route: a caller who is not signed in answers 401, not 400.
+      if (!body.storage_object_id && !body.url) {
+        throw validationError("Either storage_object_id or url is required");
+      }
       if (body.storage_object_id) {
         const obj = await tx.query(
           `SELECT 1 FROM storage_objects WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted'`,

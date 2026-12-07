@@ -1,4 +1,5 @@
 import type { AppPool, Db } from "../../db/pool.js";
+import type { IdentityDb } from "../../db/sql.js";
 import { withIdentityAccess, withIdentityUserScope } from "../../db/identityAccess.js";
 import type { AppConfig } from "../../config.js";
 import { unauthorized, validationError, forbidden, notFound } from "../../http/errors.js";
@@ -101,7 +102,10 @@ async function failLogin(
 }
 
 export async function updateOwnProfile(
-  db: Db,
+  // An identity handle opened by withIdentityUserScope (app.user_id set): the driver check below reads the caller's own
+  // school_memberships row through the user-scoped self-read policy (AD-4), which the tenant-boundary test accepts only
+  // on an identity handle.
+  db: IdentityDb,
   input: {
     userId: string;
     /** The caller's session. The write names the account through it, never through a user id (migration 162). */

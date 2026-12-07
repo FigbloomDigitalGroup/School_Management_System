@@ -9,8 +9,8 @@ import { assertPaperSittable, assertWithinTime, attemptDeadline, examRefusal, wi
  * every statement here is still filtered by school and by that learner.
  *
  * What a learner never sees: a teacher's answer key (`correct_answer` is never selected into a learner's answer), another
- * learner's attempt, an unpublished paper, a paper of another class, and their own score (the API has no "results
- * released" state yet, finding student-4; the teacher reads marks as before).
+ * learner's attempt, an unpublished paper, a paper of another class, and their own score until the teacher
+ * releases the paper's results (N17, migration 159); then each attempt of that paper carries `score`.
  *
  * W2.12 (docs/EXAM-PAPERS.md): a paper also carries its kind, how it is taken (online, or read on screen), its instructions,
  * the window it is open and the time allowed. A learner may START only an online paper whose window is open; may SAVE and
@@ -152,7 +152,7 @@ async function myAttemptsAt(tx: Tx, input: { tenantId: string; learnerId: string
     id: string; paper_id: string; status: MyAttemptSummary["status"]; created_at: Date; submitted_at: Date | null; released_score: string | null;
   }>(
     `SELECT a.id, a.paper_id, a.status, a.created_at, a.submitted_at,
-            COALESCE(a.final_score, (SELECT m.score FROM online_exam_marks m WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1))::text AS released_score
+            COALESCE(a.final_score, (SELECT m.score FROM attempt_marks m WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1))::text AS released_score
        FROM online_exam_attempts a
       WHERE a.tenant_id = $1 AND a.learner_id = $2 AND a.paper_id = ANY($3::uuid[])
       ORDER BY a.created_at, a.id`,

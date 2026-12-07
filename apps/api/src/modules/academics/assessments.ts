@@ -1856,7 +1856,8 @@ export async function publishReportCard(
       reportCardId: row.id,
       classId: row.class_id,
       termId: row.term_id,
-      status: row.status,
+      // W2.10: named only for a draft, so a call that publishes at once keeps the audit detail it always had.
+      ...(isDraft ? { status: "draft" } : {}),
       assessmentIds: figures.assessment_ids,
       // W2.9: counts and names only, never a comment's words. Absent for a call that uses none of the new fields.
       ...(usedNewFields || comments

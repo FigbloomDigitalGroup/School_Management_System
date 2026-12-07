@@ -25311,8 +25311,8 @@ paths:
       tags:
         - family
       summary: "The learner's online exam papers: published papers of their own current classes, with their own attempts (at most 200)"
-      description: "A learner signed in with a student account. No question, answer key, score or other learner's attempt is in
-        this list. Start an attempt with POST /online-exam-papers/{paperId}/attempts (learner_id = their own)."
+      description: "A learner signed in with a student account. No question, answer key or other learner's attempt is in
+        this list, and an attempt carries a score only once the teacher has released the paper's results (results_released). Start an attempt with POST /online-exam-papers/{paperId}/attempts (learner_id = their own)."
       operationId: studentMyOnlineExams
       security:
         - bearerAuth: []
@@ -25355,7 +25355,7 @@ paths:
       tags:
         - family
       summary: "One of the learner's online exam papers, with its instructions, window and (read-only papers, once open) its text (W2.12)"
-      description: "A learner signed in with a student account; a paper that is not published, not of their own current class, archived or another school's is 404. The typed text of a read-only paper is `body` from the moment the paper opens (it stays after it closes); before that, and for an online paper, `body` is null. No question, answer key or score."
+      description: "A learner signed in with a student account; a paper that is not published, not of their own current class, archived or another school's is 404. The typed text of a read-only paper is `body` from the moment the paper opens (it stays after it closes); before that, and for an online paper, `body` is null. No question or answer key; an attempt carries a score only once the teacher has released the paper's results."
       operationId: studentMyOnlineExam
       security:
         - bearerAuth: []
@@ -26606,13 +26606,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [final_score]
-              additionalProperties: false
-              properties:
-                manual_marks: { type: object, additionalProperties: { type: number } }
-                feedback: { type: object, additionalProperties: { type: string } }
-                final_score: { type: number }
+              $ref: "#/components/schemas/PostOnlineExamAttemptsMarkRequest"
       responses:
         "200":
           description: Marked attempt
@@ -26688,12 +26682,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              properties:
-                extended_until: { type: [string, "null"], format: date-time }
-                excused: { type: boolean }
-                excuse_reason: { type: [string, "null"], maxLength: 500 }
+              $ref: "#/components/schemas/PostOnlineExamPapersAttemptsOverrideRequest"
       responses:
         "200":
           description: Override applied
@@ -26743,6 +26732,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /v1/tenants/{tenantId}/me/children/{learnerId}/online-exams:
     get:
       tags: [family]
@@ -26799,11 +26789,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [learning_area_id]
-              additionalProperties: false
-              properties:
-                learning_area_id: { type: [string, "null"], format: uuid }
+              $ref: "#/components/schemas/PutSubjectsLearningAreaRequest"
       responses:
         "200":
           description: Updated subject learning area link
@@ -26864,14 +26850,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [title]
-              additionalProperties: false
-              properties:
-                title: { type: string, minLength: 1, maxLength: 160 }
-                kind: { type: string, enum: [cat, assignment, exam, lab, other] }
-                weight: { type: number }
-                max_score: { type: number }
+              $ref: "#/components/schemas/PostHeSectionsAssessmentsRequest"
       responses:
         "201":
           description: Created section assessment
@@ -26881,6 +26860,7 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/tenants/{tenantId}/he-section-assessments/{assessmentId}/marks:
     get:
       tags: [academics]
@@ -26931,18 +26911,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [marks]
-              additionalProperties: false
-              properties:
-                marks:
-                  type: array
-                  items:
-                    type: object
-                    required: [learner_id, score]
-                    properties:
-                      learner_id: { type: string, format: uuid }
-                      score: { type: number }
+              $ref: "#/components/schemas/PutHeSectionAssessmentsMarksRequest"
       responses:
         "200":
           description: Upserted marks count
@@ -26952,6 +26921,7 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/tenants/{tenantId}/me/learner/he-sections:
     get:
       tags: [student]
@@ -27062,6 +27032,7 @@ paths:
           content:
             application/json:
               schema: { type: object, required: [chat], properties: { chat: { type: object, additionalProperties: true } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
   /v1/tenants/{tenantId}/ai/chats/{chatId}/archive:
@@ -27148,6 +27119,7 @@ paths:
           content:
             application/json:
               schema: { type: object, required: [settings], properties: { settings: { type: object, additionalProperties: true } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /v1/tenants/{tenantId}/health/medications/schedules/{scheduleId}/stop:
@@ -27184,6 +27156,7 @@ paths:
           content:
             application/json:
               schema: { type: object, required: [schedule], properties: { schedule: { type: object, additionalProperties: true } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -27262,15 +27235,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [slot_id, cover_date]
-              additionalProperties: false
-              properties:
-                slot_id: { type: string, format: uuid }
-                cover_date: { type: string }
-                absent_staff_id: { type: [string, "null"], format: uuid }
-                cover_staff_id: { type: [string, "null"], format: uuid }
-                note: { type: [string, "null"], maxLength: 500 }
+              $ref: "#/components/schemas/PostTimetableCoverageRequest"
       responses:
         "201":
           description: Created coverage entry
@@ -27364,7 +27329,7 @@ paths:
               properties:
                 title: { type: string, minLength: 1, maxLength: 160 }
                 kind: { type: string, enum: [fixture, competition, trip, performance, award, other] }
-                event_date: { type: string }
+                event_date: { type: string, pattern: '^\d{4}-\d{2}-\d{2}$' }
                 location: { type: [string, "null"], maxLength: 200 }
                 description: { type: string, maxLength: 4000 }
                 results_summary: { type: [string, "null"], maxLength: 2000 }
@@ -34566,6 +34531,8 @@ components:
                     enum:
                       - mcq
                       - true_false
+                      - short_answer
+                      - long_answer
                   options:
                     type: array
                     items:
@@ -34574,8 +34541,12 @@ components:
                       maxLength: 200
                   correct_answer:
                     type: string
-                    minLength: 1
                     maxLength: 200
+                  model_answer:
+                    anyOf:
+                      - type: string
+                        maxLength: 4000
+                      - type: "null"
                   points:
                     type: number
                     exclusiveMinimum: 0
@@ -34584,7 +34555,6 @@ components:
                   - id
                   - prompt
                   - kind
-                  - correct_answer
                   - points
                 additionalProperties: false
             - type: "null"
@@ -34663,7 +34633,7 @@ components:
                     maxLength: 1000
                   kind:
                     type: string
-                    enum: [mcq, true_false]
+                    enum: [mcq, true_false, short_answer, long_answer]
                   options:
                     type: array
                     items:
@@ -34672,8 +34642,12 @@ components:
                       maxLength: 200
                   correct_answer:
                     type: string
-                    minLength: 1
                     maxLength: 200
+                  model_answer:
+                    anyOf:
+                      - type: string
+                        maxLength: 4000
+                      - type: "null"
                   points:
                     type: number
                     exclusiveMinimum: 0
@@ -34682,7 +34656,6 @@ components:
                   - id
                   - prompt
                   - kind
-                  - correct_answer
                   - points
                 additionalProperties: false
             - type: "null"
@@ -34750,6 +34723,141 @@ components:
             type: string
           additionalProperties:
             type: string
+      additionalProperties: false
+    PostOnlineExamAttemptsMarkRequest:
+      type: object
+      properties:
+        manual_marks:
+          type: object
+          propertyNames:
+            type: string
+          additionalProperties:
+            type: number
+            minimum: 0
+            maximum: 1000
+        feedback:
+          type: object
+          propertyNames:
+            type: string
+          additionalProperties:
+            type: string
+            maxLength: 1000
+        final_score:
+          type: number
+          minimum: 0
+          maximum: 10000
+      required:
+        - final_score
+      additionalProperties: false
+    PostOnlineExamPapersAttemptsOverrideRequest:
+      type: object
+      properties:
+        extended_until:
+          anyOf:
+            - type: string
+              format: date-time
+              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+            - type: "null"
+        excused:
+          type: boolean
+        excuse_reason:
+          anyOf:
+            - type: string
+              maxLength: 500
+            - type: "null"
+      additionalProperties: false
+    PutSubjectsLearningAreaRequest:
+      type: object
+      properties:
+        learning_area_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            - type: "null"
+      required:
+        - learning_area_id
+      additionalProperties: false
+    PostHeSectionsAssessmentsRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        kind:
+          type: string
+          enum:
+            - cat
+            - assignment
+            - exam
+            - lab
+            - other
+        weight:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 100
+        max_score:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 10000
+      required:
+        - title
+      additionalProperties: false
+    PutHeSectionAssessmentsMarksRequest:
+      type: object
+      properties:
+        marks:
+          maxItems: 500
+          type: array
+          items:
+            type: object
+            properties:
+              learner_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              score:
+                type: number
+                minimum: 0
+                maximum: 10000
+            required:
+              - learner_id
+              - score
+            additionalProperties: false
+      required:
+        - marks
+      additionalProperties: false
+    PostTimetableCoverageRequest:
+      type: object
+      properties:
+        slot_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        cover_date:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        absent_staff_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            - type: "null"
+        cover_staff_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            - type: "null"
+        note:
+          anyOf:
+            - type: string
+              maxLength: 500
+            - type: "null"
+      required:
+        - slot_id
+        - cover_date
       additionalProperties: false
     PutAttendanceSettingsRequest:
       type: object
@@ -40778,7 +40886,7 @@ components:
           type: string
         kind:
           type: string
-          enum: [mcq, true_false]
+          enum: [mcq, true_false, short_answer, long_answer]
         options:
           type: [array, "null"]
           items:
@@ -40806,11 +40914,17 @@ components:
         submitted_at:
           type: [string, "null"]
           format: date-time
+        score:
+          type: number
+          description: The attempt's score out of the paper's max_score. Present only once the teacher has released the paper's results (N17); absent before that, and for an attempt that has no score yet.
     StudentOnlineExam:
       type: object
-      required: [id, title, max_score, class, subject, published_at, question_count, kind, mode, instructions, opens_at, closes_at, duration_minutes, window_state, attempts]
+      required: [id, title, max_score, class, subject, published_at, question_count, kind, mode, instructions, opens_at, closes_at, duration_minutes, window_state, results_released, attempts]
       additionalProperties: false
       properties:
+        results_released:
+          type: boolean
+          description: True once the teacher has released this paper's results (N17); only then do the learner's attempts carry a score.
         kind:
           type: string
           enum: [exam, assessment]
@@ -41172,12 +41286,12 @@ components:
         attendance:
           anyOf:
             - type: object
-              required: [present, absent, late, excused]
+              required: [present, absent, days]
+              description: "Counted attendance units for the term as the school counts them. present = present or late; absent = absent or excused (the card snapshot keeps no finer split); days = present + absent."
               properties:
-                present: { type: number }
-                absent: { type: number }
-                late: { type: number }
-                excused: { type: number }
+                present: { type: integer }
+                absent: { type: integer }
+                days: { type: integer }
             - type: "null"
         fees:
           anyOf:
@@ -41563,6 +41677,20 @@ components:
                 dietary_notes:
                   type: [string, "null"]
                 emergency_notes:
+                  type: [string, "null"]
+                medications:
+                  type: [string, "null"]
+                special_needs:
+                  type: [string, "null"]
+                doctor_name:
+                  type: [string, "null"]
+                doctor_phone:
+                  type: [string, "null"]
+                emergency_name:
+                  type: [string, "null"]
+                emergency_relationship:
+                  type: [string, "null"]
+                emergency_phone:
                   type: [string, "null"]
                 updated_at:
                   type: string

@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import type { Tx } from "../../db/sql.js";
+import { AppError } from "../errors.js";
 import { recordSecurityEvent } from "../../modules/audit/audit.js";
 import { recordGuardianDelivery, createGuardianInvitation } from "../../modules/account/guardianLinking.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
@@ -220,125 +221,123 @@ export async function registerBulkInvitationRoutes(app: FastifyInstance, pool: A
 
   // Bulk learner password reset: requires resource.learner.write + recent re-authentication.
   // One-time passwords are returned once with Cache-Control: no-store and never logged.
+  // Each learner is its own transaction: the database function raises for a learner with no login, and a raised error
+  // poisons a transaction (`Tx` refuses SAVEPOINT), so one such learner would otherwise take every other reset with it.
   app.post("/v1/tenants/:tenantId/bulk-student-accounts/reset-passwords", async (request, reply) => {
     const params = request.params as { tenantId: string };
     const body = parseOrThrow(LoginBody, request.body, `1 to ${BULK_LOGIN_MAX} learner ids are required`);
-    const results = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+    // 1. Authorise, check the recent sign-in and spend the rate-limit tokens before any hashing.
+    await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, OFFICE, { ip, deferAudit: true });
       await assertRecentAuth(tx, app.appConfig, auth.session.id);
       await spendBulkTokens(tx, "logins", params.tenantId, body.learner_ids.length);
-      const out: Array<{
-        person_id: string;
-        outcome: "reset" | "not_found" | "refused";
-        reason?: string;
-        login_id?: string;
-        one_time_password?: string;
-      }> = [];
-      for (const learnerId of body.learner_ids) {
-        try {
-          const reset = await resetStudentPassword(tx, { tenantId: params.tenantId, learnerId });
-          out.push({
-            person_id: learnerId,
-            outcome: "reset",
-            login_id: reset.login_id,
-            one_time_password: reset.one_time_password,
-          });
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : "Could not reset password";
-          const notFoundLike = msg.toLowerCase().includes("not found") || msg.toLowerCase().includes("no login");
-          out.push({ person_id: learnerId, outcome: notFoundLike ? "not_found" : "refused", reason: msg });
-        }
+    });
+    // 2. One transaction per learner, so a refusal for one never undoes or blocks the others.
+    const out: Array<{
+      person_id: string;
+      outcome: "reset" | "not_found" | "refused";
+      reason?: string;
+      login_id?: string;
+      one_time_password?: string;
+    }> = [];
+    for (const learnerId of body.learner_ids) {
+      try {
+        const reset = await inTenant(app, pool, request, params.tenantId, ({ tx }) => resetStudentPassword(tx, { tenantId: params.tenantId, learnerId }));
+        out.push({ person_id: learnerId, outcome: "reset", login_id: reset.login_id, one_time_password: reset.one_time_password });
+      } catch (err) {
+        // Only an error the API itself raised carries a message safe to show; anything else is not echoed.
+        const known = err instanceof AppError && err.statusCode < 500;
+        out.push({
+          person_id: learnerId,
+          outcome: known && err.statusCode === 404 ? "not_found" : "refused",
+          reason: known ? err.message : "Could not reset password",
+        });
       }
-      await auditBatch(tx, auth, ip, "learners", "reset_passwords", {
-        requested: out.length,
-        reset: out.filter((x) => x.outcome === "reset").length,
-        not_found: out.filter((x) => x.outcome === "not_found").length,
-        refused: out.filter((x) => x.outcome === "refused").length,
-      });
-      return out;
+    }
+    // 3. The one audit event for the batch (each reset also has its own, written by the database function).
+    const counts = {
+      requested: out.length,
+      reset: out.filter((x) => x.outcome === "reset").length,
+      not_found: out.filter((x) => x.outcome === "not_found").length,
+      refused: out.filter((x) => x.outcome === "refused").length,
+    };
+    await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await auditBatch(tx, auth, ip, "learners", "reset_passwords", counts);
     });
     reply.header("cache-control", "no-store");
-    return {
-      counts: {
-        requested: results.length,
-        reset: results.filter((x) => x.outcome === "reset").length,
-        not_found: results.filter((x) => x.outcome === "not_found").length,
-        refused: results.filter((x) => x.outcome === "refused").length,
-      },
-      results,
-    };
+    return { counts, results: out };
   });
 
   // Bulk invitations for phone-only guardians (generates one-time shareable invite links/codes when SMS provider is not configured).
+  // Each guardian is its own transaction, for the reason given at the password reset above: the database function raises for
+  // a guardian who already has a login, and one raised error would otherwise undo or block the rest of the batch.
   app.post("/v1/tenants/:tenantId/bulk-invitations/guardians-phone", async (request, reply) => {
     const params = request.params as { tenantId: string };
     const body = parseOrThrow(GuardianBody, request.body, `1 to ${BULK_INVITE_MAX} guardians are required`);
-    const results = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+    await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, INVITE, { ip, deferAudit: true });
       await spendBulkTokens(tx, "email", params.tenantId, body.guardians.length);
-      const out: Array<{
-        person_id: string;
-        outcome: "created" | "refused" | "not_found";
-        reason?: string;
-        phone?: string | null;
-        invitation?: { id: string; expires_at: string; delivery: "manual_sms_code"; token: string };
-      }> = [];
-      for (const item of body.guardians) {
-        const gRes = await tx.query<{ id: string; phone: string | null; learner_id: string | null }>(
-          `SELECT g.id, g.phone,
-                  COALESCE($3::uuid, (
-                    SELECT gl.learner_id FROM guardian_learner_links gl
-                     WHERE gl.tenant_id = g.tenant_id AND gl.guardian_id = g.id AND gl.archived_at IS NULL
-                     ORDER BY gl.created_at ASC LIMIT 1
-                  )) AS learner_id
-             FROM guardians g
-            WHERE g.tenant_id = $1 AND g.id = $2 AND g.archived_at IS NULL`,
-          [params.tenantId, item.guardian_id, item.learner_id ?? null],
+    });
+    type PhoneResult = {
+      person_id: string;
+      outcome: "created" | "refused" | "not_found";
+      reason?: string;
+      phone?: string | null;
+      invitation?: { id: string; expires_at: string; delivery: "manual_sms_code"; token: string };
+    };
+    const results: PhoneResult[] = [];
+    for (const item of body.guardians) {
+      try {
+        results.push(
+          await inTenant(app, pool, request, params.tenantId, async ({ tx }): Promise<PhoneResult> => {
+            // The learner is the one named, or the guardian's oldest active link; only a live link to a learner who is not
+            // archived counts, which is what the database function requires (it raises otherwise).
+            const gRes = await tx.query<{ id: string; phone: string | null; learner_id: string | null }>(
+              `SELECT g.id, g.phone,
+                      (SELECT gl.learner_id
+                         FROM guardian_links gl
+                         JOIN learners le ON le.id = gl.learner_id AND le.tenant_id = gl.tenant_id
+                        WHERE gl.tenant_id = g.tenant_id AND gl.guardian_id = g.id AND gl.archived_at IS NULL
+                          AND le.archived_at IS NULL
+                          AND ($3::uuid IS NULL OR gl.learner_id = $3::uuid)
+                        ORDER BY gl.created_at ASC, gl.id ASC LIMIT 1) AS learner_id
+                 FROM guardians g
+                WHERE g.tenant_id = $1 AND g.id = $2 AND g.archived_at IS NULL AND g.active`,
+              [params.tenantId, item.guardian_id, item.learner_id ?? null],
+            );
+            const g = gRes.rows[0];
+            if (!g) return { person_id: item.guardian_id, outcome: "not_found", reason: "Guardian not found" };
+            if (!g.phone || g.phone.replace(/\D/g, "") === "") return { person_id: item.guardian_id, outcome: "refused", reason: "Guardian has no phone number on file" };
+            if (!g.learner_id) return { person_id: item.guardian_id, outcome: "refused", reason: "Guardian is not linked to an active learner" };
+            const created = await createGuardianInvitation(tx, { tenantId: params.tenantId, guardianId: g.id, learnerId: g.learner_id, method: "sms" });
+            return {
+              person_id: g.id,
+              outcome: "created",
+              phone: g.phone,
+              invitation: { id: created.invitationId, expires_at: created.expiresAt.toISOString(), delivery: "manual_sms_code", token: created.token },
+            };
+          }),
         );
-        const g = gRes.rows[0];
-        if (!g) { out.push({ person_id: item.guardian_id, outcome: "not_found", reason: "Guardian not found" }); continue; }
-        if (!g.phone) { out.push({ person_id: item.guardian_id, outcome: "refused", reason: "Guardian has no phone number on file" }); continue; }
-        if (!g.learner_id) { out.push({ person_id: item.guardian_id, outcome: "refused", reason: "Guardian is not linked to an active learner" }); continue; }
-        try {
-          const created = await createGuardianInvitation(tx, {
-            tenantId: params.tenantId,
-            guardianId: g.id,
-            learnerId: g.learner_id,
-            method: "sms",
-          });
-          out.push({
-            person_id: g.id,
-            outcome: "created",
-            phone: g.phone,
-            invitation: {
-              id: created.invitationId,
-              expires_at: created.expiresAt.toISOString(),
-              delivery: "manual_sms_code",
-              token: created.token,
-            },
-          });
-        } catch (err) {
-          out.push({ person_id: g.id, outcome: "refused", reason: err instanceof Error ? err.message : "Could not create invitation" });
-        }
+      } catch (err) {
+        // Only an error the API itself raised carries a message safe to show; anything else is not echoed.
+        results.push({
+          person_id: item.guardian_id,
+          outcome: "refused",
+          reason: err instanceof AppError && err.statusCode < 500 ? err.message : "Could not create invitation",
+        });
       }
-      await auditBatch(tx, auth, ip, "guardians", "phone_invite", {
-        requested: out.length,
-        created: out.filter((x) => x.outcome === "created").length,
-        refused: out.filter((x) => x.outcome === "refused").length,
-        not_found: out.filter((x) => x.outcome === "not_found").length,
-      });
-      return out;
+    }
+    const counts = {
+      requested: results.length,
+      created: results.filter((x) => x.outcome === "created").length,
+      refused: results.filter((x) => x.outcome === "refused").length,
+      not_found: results.filter((x) => x.outcome === "not_found").length,
+    };
+    await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await auditBatch(tx, auth, ip, "guardians", "phone_invite", counts);
     });
     reply.header("cache-control", "no-store");
-    return {
-      counts: {
-        requested: results.length,
-        created: results.filter((x) => x.outcome === "created").length,
-        refused: results.filter((x) => x.outcome === "refused").length,
-        not_found: results.filter((x) => x.outcome === "not_found").length,
-      },
-      results,
-    };
+    return { counts, results };
   });
 
   // ------------------------------------------------------------------ who has not signed in yet

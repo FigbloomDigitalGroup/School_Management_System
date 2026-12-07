@@ -7484,7 +7484,7 @@ export interface paths {
         };
         /**
          * The learner's online exam papers: published papers of their own current classes, with their own attempts (at most 200)
-         * @description A learner signed in with a student account. No question, answer key, score or other learner's attempt is in this list. Start an attempt with POST /online-exam-papers/{paperId}/attempts (learner_id = their own).
+         * @description A learner signed in with a student account. No question, answer key or other learner's attempt is in this list, and an attempt carries a score only once the teacher has released the paper's results (results_released). Start an attempt with POST /online-exam-papers/{paperId}/attempts (learner_id = their own).
          */
         get: operations["studentMyOnlineExams"];
         put?: never;
@@ -7504,7 +7504,7 @@ export interface paths {
         };
         /**
          * One of the learner's online exam papers, with its instructions, window and (read-only papers, once open) its text (W2.12)
-         * @description A learner signed in with a student account; a paper that is not published, not of their own current class, archived or another school's is 404. The typed text of a read-only paper is `body` from the moment the paper opens (it stays after it closes); before that, and for an online paper, `body` is null. No question, answer key or score.
+         * @description A learner signed in with a student account; a paper that is not published, not of their own current class, archived or another school's is 404. The typed text of a read-only paper is `body` from the moment the paper opens (it stays after it closes); before that, and for an online paper, `body` is null. No question or answer key; an attempt carries a score only once the teacher has released the paper's results.
          */
         get: operations["studentMyOnlineExam"];
         put?: never;
@@ -10773,9 +10773,10 @@ export interface components {
                 id: string;
                 prompt: string;
                 /** @enum {string} */
-                kind: "mcq" | "true_false";
+                kind: "mcq" | "true_false" | "short_answer" | "long_answer";
                 options?: string[];
-                correct_answer: string;
+                correct_answer?: string;
+                model_answer?: string | null;
                 points: number;
             }[] | null;
             /** @enum {string} */
@@ -10796,9 +10797,10 @@ export interface components {
                 id: string;
                 prompt: string;
                 /** @enum {string} */
-                kind: "mcq" | "true_false";
+                kind: "mcq" | "true_false" | "short_answer" | "long_answer";
                 options?: string[];
-                correct_answer: string;
+                correct_answer?: string;
+                model_answer?: string | null;
                 points: number;
             }[] | null;
             /** @enum {string} */
@@ -10821,6 +10823,45 @@ export interface components {
             answers?: {
                 [key: string]: string;
             };
+        };
+        PostOnlineExamAttemptsMarkRequest: {
+            manual_marks?: {
+                [key: string]: number;
+            };
+            feedback?: {
+                [key: string]: string;
+            };
+            final_score: number;
+        };
+        PostOnlineExamPapersAttemptsOverrideRequest: {
+            extended_until?: string | null;
+            excused?: boolean;
+            excuse_reason?: string | null;
+        };
+        PutSubjectsLearningAreaRequest: {
+            learning_area_id: string | null;
+        };
+        PostHeSectionsAssessmentsRequest: {
+            title: string;
+            /** @enum {string} */
+            kind?: "cat" | "assignment" | "exam" | "lab" | "other";
+            weight?: number;
+            max_score?: number;
+        };
+        PutHeSectionAssessmentsMarksRequest: {
+            marks: {
+                /** Format: uuid */
+                learner_id: string;
+                score: number;
+            }[];
+        };
+        PostTimetableCoverageRequest: {
+            /** Format: uuid */
+            slot_id: string;
+            cover_date: string;
+            absent_staff_id?: string | null;
+            cover_staff_id?: string | null;
+            note?: string | null;
         };
         PutAttendanceSettingsRequest: {
             afternoon_enabled: boolean;
@@ -13043,7 +13084,7 @@ export interface components {
             id: string;
             prompt: string;
             /** @enum {string} */
-            kind: "mcq" | "true_false";
+            kind: "mcq" | "true_false" | "short_answer" | "long_answer";
             options: string[] | null;
             points: number;
         };
@@ -13061,8 +13102,12 @@ export interface components {
             started_at: string;
             /** Format: date-time */
             submitted_at: string | null;
+            /** @description The attempt's score out of the paper's max_score. Present only once the teacher has released the paper's results (N17); absent before that, and for an attempt that has no score yet. */
+            score?: number;
         };
         StudentOnlineExam: {
+            /** @description True once the teacher has released this paper's results (N17); only then do the learner's attempts carry a score. */
+            results_released: boolean;
             /** @enum {string} */
             kind: "exam" | "assessment";
             /** @enum {string} */
@@ -13264,8 +13309,7 @@ export interface components {
             attendance?: {
                 present: number;
                 absent: number;
-                late: number;
-                excused: number;
+                days: number;
             } | null;
             fees?: {
                 billed_minor: number;
@@ -13467,6 +13511,13 @@ export interface components {
                 chronic_conditions: string[];
                 dietary_notes: string | null;
                 emergency_notes: string | null;
+                medications?: string | null;
+                special_needs?: string | null;
+                doctor_name?: string | null;
+                doctor_phone?: string | null;
+                emergency_name?: string | null;
+                emergency_relationship?: string | null;
+                emergency_phone?: string | null;
                 /** Format: date-time */
                 updated_at: string;
             } | null;
@@ -33613,15 +33664,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    manual_marks?: {
-                        [key: string]: number;
-                    };
-                    feedback?: {
-                        [key: string]: string;
-                    };
-                    final_score: number;
-                };
+                "application/json": components["schemas"]["PostOnlineExamAttemptsMarkRequest"];
             };
         };
         responses: {
@@ -33694,12 +33737,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    /** Format: date-time */
-                    extended_until?: string | null;
-                    excused?: boolean;
-                    excuse_reason?: string | null;
-                };
+                "application/json": components["schemas"]["PostOnlineExamPapersAttemptsOverrideRequest"];
             };
         };
         responses: {
@@ -33755,6 +33793,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getChildOnlineExams: {
@@ -33803,10 +33842,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    /** Format: uuid */
-                    learning_area_id: string | null;
-                };
+                "application/json": components["schemas"]["PutSubjectsLearningAreaRequest"];
             };
         };
         responses: {
@@ -33876,13 +33912,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    title: string;
-                    /** @enum {string} */
-                    kind?: "cat" | "assignment" | "exam" | "lab" | "other";
-                    weight?: number;
-                    max_score?: number;
-                };
+                "application/json": components["schemas"]["PostHeSectionsAssessmentsRequest"];
             };
         };
         responses: {
@@ -33902,6 +33932,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listHeSectionMarks: {
@@ -33951,13 +33982,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    marks: {
-                        /** Format: uuid */
-                        learner_id: string;
-                        score: number;
-                    }[];
-                };
+                "application/json": components["schemas"]["PutHeSectionAssessmentsMarksRequest"];
             };
         };
         responses: {
@@ -33976,6 +34001,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listMyHeSections: {
@@ -34120,6 +34146,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };
@@ -34223,6 +34250,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -34261,6 +34289,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -34346,16 +34375,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    /** Format: uuid */
-                    slot_id: string;
-                    cover_date: string;
-                    /** Format: uuid */
-                    absent_staff_id?: string | null;
-                    /** Format: uuid */
-                    cover_staff_id?: string | null;
-                    note?: string | null;
-                };
+                "application/json": components["schemas"]["PostTimetableCoverageRequest"];
             };
         };
         responses: {

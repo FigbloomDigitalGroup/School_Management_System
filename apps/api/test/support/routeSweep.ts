@@ -198,6 +198,8 @@ export const BODY_FIXTURES: Record<string, unknown> = {
     provenance_id: randomUUID(),
   },
   "POST /v1/tenants/{tenantId}/he-courses": { code: "CS101", title: "Intro" },
+  // W2.16a: the learning area is a nullable id (an anyOf in the generated schema), which the sample generator cannot fill.
+  "PUT /v1/tenants/{tenantId}/subjects/{subjectId}/learning-area": { learning_area_id: null },
   // W1.8: the patch needs at least one field, so the empty sample would answer 400 before the gate.
   "PATCH /v1/tenants/{tenantId}/he-courses/{courseId}": { department: "Fixture department" },
   "POST /v1/tenants/{tenantId}/he-sections": {

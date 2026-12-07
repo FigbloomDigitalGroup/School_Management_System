@@ -28,7 +28,7 @@ ALTER TABLE storage_objects
 -- Direct object links on existing domain tables
 ALTER TABLE finance_payment_proofs
   ADD COLUMN IF NOT EXISTS storage_object_id uuid;
-GRANT UPDATE (storage_object_id) ON finance_payment_proofs TO figbloom_app;
+-- No UPDATE grant on this one: finance_payment_proofs_guard refuses any change outside the review columns, and a link is set on INSERT.
 
 ALTER TABLE learning_materials
   ADD COLUMN IF NOT EXISTS storage_object_id uuid;

@@ -249,7 +249,7 @@ export async function registerStaffRoutes(app: FastifyInstance, pool: AppPool): 
       assertSameTenant(auth.authz.tenantId, params.tenantId);
       await requirePermission(tx, auth.authz, "resource.staff.read", { ip: clientIp(request), deferAudit: true });
       const r = await tx.query<{ staff_id: string; subject_id: string }>(
-        `SELECT staff_id, subject_id FROM staff_subjects WHERE tenant_id = $1 ORDER BY staff_id, subject_id`,
+        `SELECT staff_id, subject_id FROM staff_subjects WHERE tenant_id = $1 AND archived_at IS NULL ORDER BY staff_id, subject_id`,
         [params.tenantId],
       );
       return { items: r.rows };
@@ -264,7 +264,7 @@ export async function registerStaffRoutes(app: FastifyInstance, pool: AppPool): 
       assertSameTenant(auth.authz.tenantId, params.tenantId);
       await requirePermission(tx, auth.authz, "resource.staff.read", { ip: clientIp(request), deferAudit: true });
       const r = await tx.query<{ subject_id: string }>(
-        `SELECT subject_id FROM staff_subjects WHERE tenant_id = $1 AND staff_id = $2 ORDER BY subject_id`,
+        `SELECT subject_id FROM staff_subjects WHERE tenant_id = $1 AND staff_id = $2 AND archived_at IS NULL ORDER BY subject_id`,
         [params.tenantId, params.staffId],
       );
       return { subject_ids: r.rows.map((x) => x.subject_id) };
@@ -294,10 +294,17 @@ export async function registerStaffRoutes(app: FastifyInstance, pool: AppPool): 
           throw validationError("One or more subject_ids do not belong to this school");
         }
       }
-      await tx.query(`DELETE FROM staff_subjects WHERE tenant_id = $1 AND staff_id = $2`, [params.tenantId, params.staffId]);
+      // The runtime role has no DELETE on this table (migration 165): subjects left out of the new set are archived, and a
+      // subject added back clears its archive stamp.
+      await tx.query(
+        `UPDATE staff_subjects SET archived_at = now()
+          WHERE tenant_id = $1 AND staff_id = $2 AND archived_at IS NULL AND NOT (subject_id = ANY($3::uuid[]))`,
+        [params.tenantId, params.staffId, uniqueIds],
+      );
       for (const subjectId of uniqueIds) {
         await tx.query(
-          `INSERT INTO staff_subjects (tenant_id, staff_id, subject_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+          `INSERT INTO staff_subjects (tenant_id, staff_id, subject_id) VALUES ($1, $2, $3)
+           ON CONFLICT (tenant_id, staff_id, subject_id) DO UPDATE SET archived_at = NULL`,
           [params.tenantId, params.staffId, subjectId],
         );
       }

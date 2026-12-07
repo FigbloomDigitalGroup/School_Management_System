@@ -107,13 +107,11 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
           name: string;
           slug: string;
           status: string;
-          updated_at: string;
           organization_id: string;
           organization_name: string;
           organization_slug: string;
         }>(
           `SELECT t.id, t.name, t.slug, t.status,
-                  to_char(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
                   o.id AS organization_id, o.name AS organization_name, o.slug AS organization_slug
            FROM tenants t
            JOIN organizations o ON o.id = t.organization_id
@@ -128,12 +126,14 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
           params,
         );
 
+        // No `updatedAt`: `tenants` has no update time, and school_profiles.updated_at is tenant-scoped under forced RLS, so
+        // an organisation administrator cannot read it here. The optional field in the contract is simply not sent (the
+        // client then uses its own default), rather than a made-up date.
         const rows = result.rows.map((r) => ({
           id: r.id,
           name: r.name,
           slug: r.slug,
           status: r.status,
-          updatedAt: r.updated_at,
           organizationId: r.organization_id,
           organizationName: r.organization_name,
           organizationSlug: r.organization_slug,
@@ -375,7 +375,8 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
     const { organizationId, schoolId } = request.params as { organizationId: string; schoolId: string };
     assertUuid(organizationId, "organizationId");
     assertUuid(schoolId, "schoolId");
-    return withIdentityAccess(
+    // Who may read, and that the school is the organisation's, are checked before anything is read.
+    const actorUserId = await withIdentityAccess(
       pool,
       async (db) => {
         const { user } = await requireSessionAuth(db, request);
@@ -388,38 +389,46 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
           [schoolId, organizationId],
         );
         if (belongs.rowCount !== 1) throw forbidden("School does not belong to this organization");
-
-        const result = await db.query<{
-          user_id: string;
-          full_name: string;
-          email: string | null;
-          status: string;
-          since: string;
-        }>(
-          `SELECT u.id AS user_id, u.full_name, u.email, u.status,
-                  to_char(tm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS since
-             FROM tenant_memberships tm
-             JOIN users u ON u.id = tm.user_id
-            WHERE tm.tenant_id = $1::uuid
-              AND tm.role = 'school_admin'
-              AND tm.status = 'active'
-            ORDER BY tm.created_at, tm.id`,
-          [schoolId],
-        );
-
-        return {
-          organizationId,
-          schoolId,
-          items: result.rows.map((r) => ({
-            userId: r.user_id,
-            fullName: r.full_name,
-            email: r.email,
-            status: r.status,
-            since: r.since,
-          })),
-        };
+        return user.id;
       },
       { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
     );
+
+    // school_memberships is tenant-scoped (forced RLS) and this request carries no school, so a direct read sees no rows.
+    // The rows come from org_school_admins() (migration 164), which re-checks the organisation administrator from the
+    // acting user that withIdentityUserScope sets, as platform_school_admins() (114) does for the platform console.
+    const rows = await withIdentityUserScope(
+      pool,
+      actorUserId,
+      async (db) =>
+        (
+          await db.query<{
+            user_id: string;
+            full_name: string;
+            email: string | null;
+            status: string;
+            since: string;
+          }>(
+            `SELECT a.user_id, a.full_name, a.email, a.status,
+                    to_char(a.since AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS since
+               FROM public.org_school_admins($1::uuid, $2::uuid) a
+              ORDER BY a.since, a.membership_id`,
+            [organizationId, schoolId],
+          )
+        ).rows,
+      { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
+    );
+
+    return {
+      organizationId,
+      schoolId,
+      items: rows.map((r) => ({
+        userId: r.user_id,
+        fullName: r.full_name,
+        email: r.email,
+        status: r.status,
+        since: r.since,
+      })),
+    };
   });
 }

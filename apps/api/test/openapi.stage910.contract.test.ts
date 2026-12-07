@@ -8,6 +8,7 @@ import { ASSESSMENT_REQUEST_SCHEMAS } from "../src/http/routes/academicsAssessme
 import { CBE_REQUEST_SCHEMAS } from "../src/http/routes/academicsCbe.js";
 import { HIGHER_REQUEST_SCHEMAS } from "../src/http/routes/academicsHigher.js";
 import { ATTENDANCE_REQUEST_SCHEMAS } from "../src/http/routes/attendance.js";
+import { COMPLETION_REQUEST_SCHEMAS } from "../src/http/routes/modulesCompletion.js";
 
 /**
  * OA-1 drift guard for the Stage 9/10 contract (both directions):
@@ -26,6 +27,7 @@ const REGISTRY: Record<string, z.ZodType> = {
   ...CBE_REQUEST_SCHEMAS,
   ...HIGHER_REQUEST_SCHEMAS,
   ...ATTENDANCE_REQUEST_SCHEMAS,
+  ...COMPLETION_REQUEST_SCHEMAS,
 };
 
 function stage910Ops(): string[] {
@@ -79,8 +81,12 @@ describe("OA-1 static contract", () => {
     // + W2.15 (no migration): promote a class;
     // + the promotion roster read (no migration): everything the Promote window needs about a class;
     // + W2.9 (migration 153): list, save and clear the report card comments of a class and term (+3);
-    // + migration 156 (W2.12): GET one online exam paper with its typed body.
-    expect(stage910Ops().length).toBe(116);
+    // + migration 156 (W2.12): GET one online exam paper with its typed body;
+    // + migration 160 (modulesCompletion.ts): link a subject to a learning area, list/create a higher-ed section assessment, list/save its marks,
+    //   list/create/cancel period-level timetable cover (+8);
+    // + migrations 159 (W2.10/W2.13, academicsHigher.ts and the report-card routes): list a paper's attempts, mark an attempt, override an attempt,
+    //   release results, send results to the gradebook, send a report card (+6).
+    expect(stage910Ops().length).toBe(130);
   });
 });
 
@@ -188,6 +194,10 @@ describe("OA-1 runtime conformance tour", () => {
     v.slotId = (await call("POST", `${T}/timetable-slots`, v, { class_id: v.classId, subject_id: v.subjectId, teaching_assignment_id: assignmentId, day_of_week: 2, starts_at: "08:00", ends_at: "08:40", room: "Lab" })).slot.id;
     await call("GET", `${T}/timetable-slots`, v, undefined, `?classId=${v.classId}`);
     await call("PATCH", `${T}/timetable-slots/{slotId}`, v, { room: "Lab 2", starts_at: "08:05", ends_at: "08:45" });
+    // migration 160 (W2.21): period-level cover for a slot
+    v.coverageId = (await call("POST", `${T}/timetable-coverage`, v, { slot_id: v.slotId, cover_date: "2030-01-07", absent_staff_id: staff.json().staff.id, note: "Tour cover" })).coverage.id;
+    await call("GET", `${T}/timetable-coverage`, v, undefined, "?from=2030-01-01&to=2030-12-31");
+    await call("POST", `${T}/timetable-coverage/{coverageId}/cancel`, v);
 
     // assessments
     v.assessmentId = (await call("POST", `${T}/assessments`, v, { class_id: v.classId, subject_id: v.subjectId, term_id: v.termId, title: "Tour exam", kind: "exam", max_score: 50, components: [{ name: "Paper 1", max_score: 50 }] })).assessment.id;
@@ -216,6 +226,9 @@ describe("OA-1 runtime conformance tour", () => {
     await call("GET", `${T}/report-cards`, v, undefined, `?classId=${v.classId}&termId=${v.termId}`);
     // W2.9: report card options and comments (migration 153)
     await call("POST", `${T}/report-cards`, v, { term_id: v.termId, class_id: v.classId, assessment_ids: [], options: { show_position: true, next_term_begins: "2031-01-06" } });
+    // W2.10: a draft card stays hidden from families until it is sent
+    v.reportCardId = (await call("POST", `${T}/report-cards`, v, { term_id: v.termId, class_id: v.classId, draft: true })).report_card.id;
+    await call("POST", `${T}/report-cards/{reportCardId}/send`, v);
     await call("PUT", `${T}/report-card-comments`, v, { class_id: v.classId, term_id: v.termId, comments: [{ learner_id: v.learnerId, teacher_comment: "Tour comment" }] });
     await call("GET", `${T}/report-card-comments`, v, undefined, `?classId=${v.classId}&termId=${v.termId}`);
     await call("DELETE", `${T}/report-card-comments`, v, undefined, `?classId=${v.classId}&termId=${v.termId}`);
@@ -233,6 +246,9 @@ describe("OA-1 runtime conformance tour", () => {
       is_core: true,
     })).learning_area.id;
     await call("GET", `${T}/learning-areas`, v);
+    // migration 160 (W2.16a): link a subject to a learning area, then clear the link
+    await call("PUT", `${T}/subjects/{subjectId}/learning-area`, v, { learning_area_id: v.areaId });
+    await call("PUT", `${T}/subjects/{subjectId}/learning-area`, v, { learning_area_id: null });
     v.strandId = (await call("POST", `${T}/strands`, v, { learning_area_id: v.areaId, code: "TS", name: "Tour strand" })).strand.id;
     await call("GET", `${T}/strands`, v);
     v.subStrandId = (await call("POST", `${T}/sub-strands`, v, { strand_id: v.strandId, code: "TSS", name: "Tour sub" })).sub_strand.id;
@@ -266,6 +282,11 @@ describe("OA-1 runtime conformance tour", () => {
     v.sectionId = sectionId;
     await call("GET", `${T}/he-sections`, v);
     await call("PATCH", `${T}/he-sections/{sectionId}`, v, { instructor_staff_id: staff.json().staff.id, room: "LH 3", capacity: 40 });
+    // migration 160 (W2.16b): the section's own assessments and their marks (the GPA gradebook)
+    const sectionAssessmentId = (await call("POST", `${T}/he-sections/{sectionId}/assessments`, v, { title: "Tour CAT", kind: "cat", weight: 30, max_score: 50 })).assessment.id as string;
+    await call("GET", `${T}/he-sections/{sectionId}/assessments`, v);
+    await call("PUT", `${T}/he-section-assessments/{assessmentId}/marks`, { ...v, assessmentId: sectionAssessmentId }, { marks: [{ learner_id: v.learnerId, score: 41.5 }] });
+    await call("GET", `${T}/he-section-assessments/{assessmentId}/marks`, { ...v, assessmentId: sectionAssessmentId });
     v.meetingId = (await call("POST", `${T}/he-sections/{sectionId}/meetings`, v, { day_of_week: 2, starts_at: "09:00", ends_at: "11:00", label: "Lecture", room: "LH 3" })).meeting.id;
     await call("GET", `${T}/he-sections/{sectionId}/meetings`, v);
     await call("PATCH", `${T}/he-section-meetings/{meetingId}`, v, { ends_at: "10:30" });
@@ -277,11 +298,30 @@ describe("OA-1 runtime conformance tour", () => {
     await call("POST", `${T}/he-enrolments/{enrolmentId}/grade-corrections`, v, { score: 65, grade: "B", reason: "Tour correction", row_version: 1 });
     await call("GET", `${T}/he-enrolments/{enrolmentId}/grade-revisions`, v);
     await call("POST", `${T}/he-enrolments/{enrolmentId}/withdraw`, v);
-    v.paperId = (await call("POST", `${T}/online-exam-papers`, v, { class_id: v.classId, subject_id: v.subjectId, title: "Tour paper", max_score: 20 })).paper.id;
+    // W2.13: the paper is linked to a draft exam of the same class, subject and (current) term, so its scores can be sent there
+    const linkedExamId = (await call("POST", `${T}/assessments`, v, { class_id: v.classId, subject_id: v.subjectId, term_id: v.termId, title: "Tour linked exam", kind: "exam", max_score: 50 })).assessment.id as string;
+    v.paperId = (await call("POST", `${T}/online-exam-papers`, v, {
+      class_id: v.classId,
+      subject_id: v.subjectId,
+      title: "Tour paper",
+      max_score: 20,
+      assessment_id: linkedExamId,
+      questions: [
+        { id: "q1", prompt: "Capital of Kenya?", kind: "mcq", options: ["Nairobi", "Mombasa"], correct_answer: "Nairobi", points: 5 },
+        { id: "q2", prompt: "Explain the tour.", kind: "long_answer", model_answer: "A walk through every operation.", points: 15 },
+      ],
+    })).paper.id;
     await call("GET", `${T}/online-exam-papers`, v);
     await call("POST", `${T}/online-exam-papers/{paperId}/publish`, v); // migration 110 (docs/STUDENT-ACCOUNTS.md)
     v.attemptId =(await call("POST", `${T}/online-exam-papers/{paperId}/attempts`, v, { learner_id: v.learnerId })).attempt.id;
     await call("POST", `${T}/online-exam-attempts/{attemptId}/submit`, v, { score: 15 });
+    // W2.13 (migration 159): the scripts of the paper: list, mark, extend, release, send to the Gradebook (the linked draft exam)
+    await call("GET", `${T}/online-exam-papers/{paperId}/attempts`, v);
+    await call("POST", `${T}/online-exam-attempts/{attemptId}/mark`, v, { manual_marks: { q2: 11 }, feedback: { q2: "Good" }, final_score: 16 });
+    await call("POST", `${T}/online-exam-papers/{paperId}/attempts/{attemptId}/override`, v, { extended_until: "2030-01-01T10:00:00Z", excused: false, excuse_reason: "Tour extension" });
+    await call("POST", `${T}/online-exam-papers/{paperId}/release`, v);
+    await call("POST", `${T}/online-exam-papers/{paperId}/send-to-gradebook`, v);
+    await call("GET", `${T}/online-exam-papers/{paperId}/attempts`, v); // again: now marked, extended, released and sent
     await call("GET", `${T}/online-exam-papers/{paperId}`, v); // W2.12 (the paper with its typed body)
     await call("PATCH", `${T}/online-exam-papers/{paperId}`, v, { title: "Tour paper, edited" }); // migration 128 (a title may change after attempts)
     await call("POST", `${T}/online-exam-papers/{paperId}/archive`, v);

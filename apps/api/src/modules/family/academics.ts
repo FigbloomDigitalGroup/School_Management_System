@@ -8,6 +8,7 @@ import {
   type HomeworkParentGuide,
   type MarkAbsence,
 } from "../academics/assessments.js";
+import { balanceMinor } from "../finance/money.js";
 import { schoolToday } from "../tenancy/schoolClock.js";
 import { currentClasses } from "./children.js";
 import { pageMarks, type HomeworkDoneBy } from "./homeworkHandIn.js";
@@ -268,7 +269,7 @@ export interface ChildReportCard {
     percent: number;
   }>;
   position: { rank: number; out_of: number; mean_percent: number } | null;
-  attendance: { present: number; absent: number; late: number; excused: number } | null;
+  attendance: { present: number; absent: number; days: number } | null;
   fees: { billed_minor: number; paid_minor: number; balance_minor: number } | null;
   next_term_begins: string | null;
   teacher_comment: string | null;
@@ -313,16 +314,19 @@ export async function childReportCards(tx: Tx, input: { tenantId: string; learne
     const assessmentIds = Array.isArray((f as { assessment_ids?: string[] }).assessment_ids)
       ? ((f as { assessment_ids: string[] }).assessment_ids)
       : null;
+    // Marks live in mark_entries (an absent mark has a NULL score and is left out, like the card's own sum and mean).
+    // When the snapshot lists its source assessments (even none), only those count, so a card never changes after it is sent.
     const marksRes = await tx.query<{ subject_id: string; subject_name: string; score: string; max_score: string }>(
       `SELECT a.subject_id, s.name AS subject_name, m.score::text AS score, a.max_score::text AS max_score
-         FROM marks m
+         FROM mark_entries m
          JOIN assessments a ON a.id = m.assessment_id AND a.tenant_id = m.tenant_id
          JOIN subjects s ON s.id = a.subject_id AND s.tenant_id = a.tenant_id
         WHERE m.tenant_id = $1 AND m.learner_id = $2 AND a.term_id = $3 AND a.class_id = $4
+          AND m.score IS NOT NULL
           AND a.status = 'published' AND a.archived_at IS NULL
           AND ($5::uuid[] IS NULL OR a.id = ANY($5::uuid[]))
         ORDER BY s.name, a.created_at`,
-      [input.tenantId, input.learnerId, row.term_id, row.class_id, assessmentIds && assessmentIds.length > 0 ? assessmentIds : null],
+      [input.tenantId, input.learnerId, row.term_id, row.class_id, assessmentIds],
     );
     const bySubj = new Map<string, { subject_id: string; subject_name: string; score: number; max_score: number }>();
     for (const m of marksRes.rows) {
@@ -336,11 +340,14 @@ export async function childReportCards(tx: Tx, input: { tenantId: string; learne
       percent: s.max_score > 0 ? Math.round((s.score / s.max_score) * 100) : 0,
     }));
 
-    const posSec = f.position as { out_of?: number; learners?: Array<{ learner_id: string; rank: number; mean_percent: number }> } | undefined;
+    // The optional sections exactly as publishReportCard writes them (reportCardSections.ts): position has `ranked` and a
+    // `position` per learner; attendance has `present` and `days` (counted units, present or late = present); fees has
+    // `billed_minor` and `paid_minor`. Only the child's own entry leaves this function.
+    const posSec = f.position as { ranked?: number; learners?: Array<{ learner_id: string; position: number; mean_percent: number }> } | undefined;
     const myPos = posSec?.learners?.find((x) => x.learner_id === input.learnerId);
-    const attSec = f.attendance as { learners?: Array<{ learner_id: string; present: number; absent: number; late: number; excused: number }> } | undefined;
+    const attSec = f.attendance as { learners?: Array<{ learner_id: string; present: number; days: number }> } | undefined;
     const myAtt = attSec?.learners?.find((x) => x.learner_id === input.learnerId);
-    const feeSec = f.fees as { learners?: Array<{ learner_id: string; billed_minor: number; paid_minor: number; balance_minor: number }> } | undefined;
+    const feeSec = f.fees as { learners?: Array<{ learner_id: string; billed_minor: number; paid_minor: number }> } | undefined;
     const myFee = feeSec?.learners?.find((x) => x.learner_id === input.learnerId);
     const comSec = f.comments as { learners?: Array<{ learner_id: string; teacher_comment?: string | null; principal_comment?: string | null }> } | undefined;
     const myCom = comSec?.learners?.find((x) => x.learner_id === input.learnerId);
@@ -362,9 +369,12 @@ export async function childReportCards(tx: Tx, input: { tenantId: string; learne
       })),
       competencies: (comp?.ratings ?? []).map((r) => ({ kind: r.kind, item: r.item, level_code: r.level_code })),
       subject_rows,
-      position: myPos ? { rank: myPos.rank, out_of: posSec?.out_of ?? 0, mean_percent: myPos.mean_percent } : null,
-      attendance: myAtt ? { present: myAtt.present, absent: myAtt.absent, late: myAtt.late, excused: myAtt.excused } : null,
-      fees: myFee ? { billed_minor: myFee.billed_minor, paid_minor: myFee.paid_minor, balance_minor: myFee.balance_minor } : null,
+      position: myPos ? { rank: myPos.position, out_of: posSec?.ranked ?? 0, mean_percent: myPos.mean_percent } : null,
+      // The snapshot counts a unit as here (present or late) or not (absent or excused); it does not keep late and excused apart.
+      attendance: myAtt ? { present: myAtt.present, absent: Math.max(myAtt.days - myAtt.present, 0), days: myAtt.days } : null,
+      fees: myFee
+        ? { billed_minor: myFee.billed_minor, paid_minor: myFee.paid_minor, balance_minor: balanceMinor(myFee.billed_minor, myFee.paid_minor) }
+        : null,
       next_term_begins: typeof f.next_term_begins === "string" ? f.next_term_begins : null,
       teacher_comment: myCom?.teacher_comment ?? null,
       principal_comment: myCom?.principal_comment ?? null,
