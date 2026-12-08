@@ -867,6 +867,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/figbloom/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Figbloom Cognito sign-in and portal bar configuration */
+        get: operations["figbloomAuthConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/figbloom/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Start Figbloom Cognito OIDC sign-in (or silent auto sign-in) */
+        get: operations["figbloomAuthStart"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/figbloom/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cognito OIDC authorization-code callback for staff/admins */
+        get: operations["figbloomAuthCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/figbloom/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Exchange single-use Cognito callback code for a Schools bearer session */
+        post: operations["figbloomAuthExchange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/figbloom/switch-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch current Schools session to match Figbloom portal account */
+        post: operations["figbloomSwitchAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/me": {
         parameters: {
             query?: never;
@@ -8705,6 +8790,50 @@ export interface components {
                 tenantId?: string | null;
                 isSuperAdmin?: boolean;
             } | null;
+            figbloom?: components["schemas"]["FigbloomSessionContext"];
+        };
+        LogoutResponse: {
+            ok: boolean;
+            figbloomSignOutUrl?: string | null;
+        };
+        FigbloomSessionContext: {
+            barEnabled: boolean;
+            portalUrl: string;
+            cognitoSignIn: boolean;
+            autoSignIn: boolean;
+            userSub: string | null;
+            /** @enum {string} */
+            authMethod: "password" | "cognito";
+            platformTenantId: string | null;
+        };
+        FigbloomAuthConfig: {
+            cognitoSignIn: boolean;
+            passwordSignIn: boolean;
+            autoSignIn: boolean;
+            barEnabled: boolean;
+            portalUrl: string;
+            startUrl: string | null;
+        };
+        FigbloomExchangeRequest: {
+            code: string;
+        };
+        FigbloomExchangeResponse: {
+            token: string;
+            /** Format: date-time */
+            expiresAt: string;
+            user: components["schemas"]["PublicUser"];
+            /** Format: uuid */
+            activeTenantId: string | null;
+            next: string;
+        };
+        FigbloomSwitchAccountRequest: {
+            portalSub: string;
+            next?: string;
+        };
+        FigbloomSwitchAccountResponse: {
+            /** @enum {string} */
+            action: "stay" | "switch";
+            redirectUrl?: string;
         };
         TenantRecord: {
             /** Format: uuid */
@@ -15472,9 +15601,138 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ok"];
+                    "application/json": components["schemas"]["LogoutResponse"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    figbloomAuthConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current Figbloom sign-in and portal bar settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FigbloomAuthConfig"];
+                };
+            };
+        };
+    };
+    figbloomAuthStart: {
+        parameters: {
+            query?: {
+                auto?: string;
+                next?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ignored prefetch or auto sign-in disabled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Redirect to Cognito authorize or back to sign-in */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    figbloomAuthCallback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to SPA callback with single-use exchange fragment or back to sign-in */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    figbloomAuthExchange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FigbloomExchangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Session minted for staff/admin user */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FigbloomExchangeResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    figbloomSwitchAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FigbloomSwitchAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Switch decision (stay or switch with auto sign-in URL) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FigbloomSwitchAccountResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
         };
     };

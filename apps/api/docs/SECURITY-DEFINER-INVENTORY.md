@@ -258,3 +258,17 @@ All functions set `search_path = pg_catalog, pg_temp`. `public_holidays` allows 
 | `platform_org_decision_apply(uuid, text, text, text, timestamptz, text)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | idempotent, ordered application of signed platform organization decisions |
 | `platform_webhook_record_delivery(text, text, boolean)` | DEFINER (168), `VOLATILE` | `figbloom_app` | deduplicates signed webhook deliveries |
 | `platform_staff_left_apply(uuid, uuid, text, text)` | DEFINER (168), `VOLATILE` | `figbloom_app` | idempotent handler for signed `hr.employee.left` webhook; archives staff/membership and revokes active tenant sessions |
+
+## Addendum 2026-12-08 — migration 169 (Figbloom Cognito staff sign-in & `PLATFORM_MEMBERS`)
+
+`figbloom_auth_exchanges` is owner-only (forced RLS, owner policy, no runtime grants). All 7 functions set `search_path = pg_catalog, pg_temp` and grant `EXECUTE` only to `figbloom_app`.
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `auth_resolve_figbloom_staff_user(text, text, boolean)` | DEFINER (169), `VOLATILE` | `figbloom_app` | resolves active staff/admin (`platform_roles`, `organization_memberships`, or `school_memberships` in `school_admin`/`teacher`/`staff`) by active `figbloom_cognito` `sub`, else verified e-mail (linking `sub`); never creates users or allows learners/guardians |
+| `auth_can_switch_figbloom_account(text)` | DEFINER (169), `STABLE` | `figbloom_app` | predicate for `POST /v1/auth/figbloom/switch-account`; verifies portal `sub` maps to an active staff/admin user |
+| `auth_create_figbloom_exchange(text, uuid, text, text, timestamptz)` | DEFINER (169), `VOLATILE` | `figbloom_app` | stores SHA-256 of 60s single-use exchange code in owner-only `figbloom_auth_exchanges` |
+| `auth_consume_figbloom_exchange(text)` | DEFINER (169), `VOLATILE` | `figbloom_app` | atomically consumes an unexpired, unconsumed exchange code hash |
+| `auth_mark_session_cognito(uuid, uuid)` | DEFINER (169), `VOLATILE` | `figbloom_app` | marks an active session owned by `p_user_id` as `auth_method = 'cognito'` |
+| `auth_figbloom_session_context(uuid, uuid, uuid)` | DEFINER (169), `STABLE` | `figbloom_app` | returns `{ auth_method, identity_sub, platform_tenant_id }` for the signed-in session (checking staff/org/super membership for `p_tenant_id`) |
+| `auth_link_figbloom_identity(uuid, text, text, text)` | DEFINER (169), `VOLATILE` | `figbloom_app` | links an active staff/admin user to a `figbloom_cognito` subject idempotently (`figbloom-backfill` and user provisioning) |

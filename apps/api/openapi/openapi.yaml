@@ -2353,7 +2353,133 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Ok"
+                $ref: "#/components/schemas/LogoutResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/auth/figbloom/config:
+    get:
+      tags:
+        - auth
+      summary: Figbloom Cognito sign-in and portal bar configuration
+      operationId: figbloomAuthConfig
+      x-figbloom-authz: public
+      x-figbloom-tenantScope: none
+      responses:
+        "200":
+          description: Current Figbloom sign-in and portal bar settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FigbloomAuthConfig"
+  /v1/auth/figbloom/start:
+    get:
+      tags:
+        - auth
+      summary: Start Figbloom Cognito OIDC sign-in (or silent auto sign-in)
+      operationId: figbloomAuthStart
+      x-figbloom-authz: public
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: auto
+          in: query
+          schema:
+            type: string
+        - name: next
+          in: query
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Ignored prefetch or auto sign-in disabled
+        "302":
+          description: Redirect to Cognito authorize or back to sign-in
+          content:
+            application/json:
+              schema:
+                type: object
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/auth/figbloom/callback:
+    get:
+      tags:
+        - auth
+      summary: Cognito OIDC authorization-code callback for staff/admins
+      operationId: figbloomAuthCallback
+      x-figbloom-authz: public
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to SPA callback with single-use exchange fragment or back to sign-in
+          content:
+            application/json:
+              schema:
+                type: object
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /v1/auth/figbloom/exchange:
+    post:
+      tags:
+        - auth
+      summary: Exchange single-use Cognito callback code for a Schools bearer session
+      operationId: figbloomAuthExchange
+      x-figbloom-authz: public
+      x-figbloom-tenantScope: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FigbloomExchangeRequest"
+      responses:
+        "200":
+          description: Session minted for staff/admin user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FigbloomExchangeResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/auth/figbloom/switch-account:
+    post:
+      tags:
+        - auth
+      summary: Switch current Schools session to match Figbloom portal account
+      operationId: figbloomSwitchAccount
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: authenticated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FigbloomSwitchAccountRequest"
+      responses:
+        "200":
+          description: Switch decision (stay or switch with auto sign-in URL)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FigbloomSwitchAccountResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /v1/auth/me:
@@ -28561,6 +28687,133 @@ components:
               format: uuid
             isSuperAdmin:
               type: boolean
+        figbloom:
+          $ref: "#/components/schemas/FigbloomSessionContext"
+    LogoutResponse:
+      type: object
+      required:
+        - ok
+      properties:
+        ok:
+          type: boolean
+        figbloomSignOutUrl:
+          type:
+            - string
+            - "null"
+    FigbloomSessionContext:
+      type: object
+      required:
+        - barEnabled
+        - portalUrl
+        - cognitoSignIn
+        - autoSignIn
+        - userSub
+        - authMethod
+        - platformTenantId
+      properties:
+        barEnabled:
+          type: boolean
+        portalUrl:
+          type: string
+        cognitoSignIn:
+          type: boolean
+        autoSignIn:
+          type: boolean
+        userSub:
+          type:
+            - string
+            - "null"
+        authMethod:
+          type: string
+          enum:
+            - password
+            - cognito
+        platformTenantId:
+          type:
+            - string
+            - "null"
+    FigbloomAuthConfig:
+      type: object
+      required:
+        - cognitoSignIn
+        - passwordSignIn
+        - autoSignIn
+        - barEnabled
+        - portalUrl
+        - startUrl
+      properties:
+        cognitoSignIn:
+          type: boolean
+        passwordSignIn:
+          type: boolean
+        autoSignIn:
+          type: boolean
+        barEnabled:
+          type: boolean
+        portalUrl:
+          type: string
+        startUrl:
+          type:
+            - string
+            - "null"
+    FigbloomExchangeRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          minLength: 16
+          maxLength: 256
+    FigbloomExchangeResponse:
+      type: object
+      required:
+        - token
+        - expiresAt
+        - user
+        - activeTenantId
+        - next
+      properties:
+        token:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        user:
+          $ref: "#/components/schemas/PublicUser"
+        activeTenantId:
+          type:
+            - string
+            - "null"
+          format: uuid
+        next:
+          type: string
+    FigbloomSwitchAccountRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - portalSub
+      properties:
+        portalSub:
+          type: string
+          minLength: 1
+          maxLength: 256
+        next:
+          type: string
+          maxLength: 512
+    FigbloomSwitchAccountResponse:
+      type: object
+      required:
+        - action
+      properties:
+        action:
+          type: string
+          enum:
+            - stay
+            - switch
+        redirectUrl:
+          type: string
     TenantRecord:
       type: object
       properties:

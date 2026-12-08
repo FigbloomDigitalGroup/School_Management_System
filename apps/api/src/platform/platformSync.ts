@@ -11,7 +11,7 @@ export interface SyncDb {
  */
 export interface SyncQueueRow {
   id: string;
-  kind: "organization" | "school" | "staff_event";
+  kind: "organization" | "school" | "staff_event" | "member";
   organization_id: string | null;
   tenant_id: string | null;
   payload: Record<string, unknown>;
@@ -126,6 +126,28 @@ export async function processPlatformSyncQueue(
         await pool.query(`SELECT public.platform_sync_mark_result($1::uuid, true, NULL, NULL)`, [row.id]);
         report.sent += 1;
         report.events += 1;
+      } else if (row.kind === "member" && row.tenant_id) {
+        const sub = typeof row.payload.sub === "string" ? row.payload.sub.trim() : "";
+        if (!sub) {
+          await pool.query(`SELECT public.platform_sync_mark_result($1::uuid, true, NULL, NULL)`, [row.id]);
+          continue;
+        }
+        try {
+          await client.call("PUT", `/tenants/${row.tenant_id}/members`, {
+            sub,
+            status: row.payload.status === "active" ? "active" : "removed",
+            is_admin: Boolean(row.payload.is_admin),
+          });
+          await pool.query(`SELECT public.platform_sync_mark_result($1::uuid, true, NULL, NULL)`, [row.id]);
+          report.sent += 1;
+        } catch (memberErr) {
+          if (memberErr instanceof PlatformError && memberErr.status === 404) {
+            // Tenant not linked on platform or unknown Cognito sub: drop cleanly per PLATFORM.md.
+            await pool.query(`SELECT public.platform_sync_mark_result($1::uuid, true, NULL, NULL)`, [row.id]);
+            continue;
+          }
+          throw memberErr;
+        }
       } else {
         await pool.query(`SELECT public.platform_sync_mark_result($1::uuid, true, NULL, NULL)`, [row.id]);
       }

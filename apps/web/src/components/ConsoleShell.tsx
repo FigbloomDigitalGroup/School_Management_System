@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
-import { NAV, API_PASSWORD_MIN_LENGTH, orgCapabilities, apiChangePassword, apiPasswordProblem, changeMyPassword, createMyOrganization, groupNav, isApiError, normalizeSlug, onApi, pageIsNotForInstitution, parentCapabilities, showsMyHr, signOutHere, suggestSlug, userMessage, type Organization, type Role } from "@figbloom/shared";
+import { NAV, API_PASSWORD_MIN_LENGTH, orgCapabilities, apiChangePassword, apiLogout, apiPasswordProblem, changeMyPassword, createMyOrganization, forgetApiSchools, groupNav, isApiError, normalizeSlug, onApi, pageIsNotForInstitution, parentCapabilities, showsMyHr, signOutHere, suggestSlug, userMessage, type Organization, type Role } from "@figbloom/shared";
+import { FigbloomBarHost } from "../api/FigbloomBarHost";
 import { uiZoom } from "../lib/a11y";
 import { isMyHrNav, showsMyHrEntry } from "../lib/myHrNav";
 import { SessionCtx } from "../lib/sessionContext";
@@ -188,6 +189,7 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
   // Going to a page (a link in the page, the guide, the address bar) opens the heading it sits under, so the menu never hides where you are.
   // Folding that heading yourself, while you stay on the page, is left alone: this runs only when the page's heading changes.
   const hereHeading = sections.find((s) => s.items.some((i) => i.to === herePage))?.label ?? null;
+  const pageTitleForBar = items.find((i) => i.to === herePage)?.label ?? "Workspace";
   useEffect(() => {
     if (hereHeading) setCollapsed((c) => (c.includes(hereHeading) ? c.filter((l) => l !== hereHeading) : c));
   }, [hereHeading]);
@@ -210,13 +212,29 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
     : null;
 
   async function signOut() {
+    if (onApi()) {
+      const res = await apiLogout();
+      forgetApiSchools();
+      if (res.figbloomSignOutUrl) {
+        window.location.assign(res.figbloomSignOutUrl);
+        return;
+      }
+      if (document.documentElement.dataset.figbloomBar === "on") {
+        window.location.assign(`https://erp.figbloom.org/auth/figbloom/sign-out?return=${encodeURIComponent(`${window.location.origin}/auth/figbloom/signed-out`)}`);
+        return;
+      }
+      nav("/signin", { replace: true });
+      return;
+    }
     await signOutHere();
     nav("/signin", { replace: true });
   }
 
   return (
     <OpenAccessibility.Provider value={() => setA11yOpen(true)}>
-    <div className="relative flex h-screen overflow-hidden bg-white">
+    <div className="flex h-screen flex-col overflow-hidden bg-white">
+      {onApi() && <FigbloomBarHost role={role} pageName={pageTitleForBar} />}
+    <div className="relative flex min-h-0 flex-1 overflow-hidden bg-white">
       {/* Header and account footer stay put; only the page list between them
           scrolls. Previously the whole column was overflow-hidden, so on a
           short or zoomed-in window the footer (Sign out included) was simply
@@ -484,6 +502,7 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
       {guideHost && guideOpen && !guideInPage && <GuidePanel host={guideHost} onClose={() => setGuideOpen(false)} />}
       {changingPw && <ChangePasswordModal onClose={() => setChangingPw(false)} />}
       {a11yOpen && <AccessibilityModal onClose={() => setA11yOpen(false)} />}
+    </div>
     </div>
     </OpenAccessibility.Provider>
   );

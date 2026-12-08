@@ -14,7 +14,7 @@ All production infrastructure for Schools is defined as CDK code in `figbloom-pl
 |---|---|
 | **Origin S3 Bucket** | Private S3 bucket (`BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`), storing the Vite static bundle built from `apps/web` (`VITE_BACKEND=api`, `VITE_API_URL=https://sms-api.figbloom.org`, zero `VITE_SUPABASE_*` env vars). |
 | **CloudFront Distribution** | HTTPS-only (`ViewerProtocolPolicy.REDIRECT_TO_HTTPS`), Origin Access Control (OAC) to the web S3 bucket. SPA fallback: map `403` and `404` responses to `/index.html` with HTTP `200` (so React Router paths like `/s/:slug/...`, `/accept-invite`, `/reset-password` reload cleanly). |
-| **Response Security Headers** | Attach a CloudFront ResponseHeadersPolicy matching `apps/web/vercel.json` CSP (`connect-src 'self' https://sms-api.figbloom.org https://*.s3.eu-west-1.amazonaws.com ...` + Cognito issuer/token endpoints once Point 2 is wired), `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`. |
+| **Response Security Headers** | Attach a CloudFront ResponseHeadersPolicy matching `apps/web/vercel.json` security headers, plus: `Supports-Loading-Mode: credentialed-prerender` (required by `<figbloom-bar>`), and CSP permitting the Figbloom bar & Cognito: `script-src 'self' https://erp.figbloom.org 'inline-speculation-rules'`, `style-src 'self' 'unsafe-inline' https://erp.figbloom.org https://fonts.googleapis.com`, `connect-src 'self' https://sms-api.figbloom.org https://erp.figbloom.org https://*.s3.eu-west-1.amazonaws.com`, `img-src 'self' data: blob: https://erp.figbloom.org https://*.s3.eu-west-1.amazonaws.com` (plus `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`). |
 | **DNS & TLS Certificate** | Route 53 A/AAAA alias for `schoolmanagement.figbloom.org` (and any staging hostname) -> CloudFront; ACM certificate in **`us-east-1`** (CloudFront requirement). |
 
 ---
@@ -26,7 +26,7 @@ All production infrastructure for Schools is defined as CDK code in `figbloom-pl
 | **Engine & Network** | RDS PostgreSQL 16 in private subnets (`publiclyAccessible: false`), security group ingress `5432` **only** from `ApiSg`, `WorkerSg`, and `OpsSg` (mirrors `infra/lib/data-stack.ts`). |
 | **Security Parameters** | `rds.force_ssl = 1`, `password_encryption = scram-sha-256`, `log_parameter_max_length = 0`, `log_parameter_max_length_on_error = 0`, GP3 encrypted storage. |
 | **Roles & Credentials** | Secrets Manager secrets for `figbloom_owner` (migrator/init container only; **never** passed to serving API/worker containers), `figbloom_app` (`DATABASE_URL`), `figbloom_worker` (`WORKER_DATABASE_URL`). |
-| **Migrations & Bootstrap** | Run `apps/api/migrations/001..168` via the release/init task (`npm --workspace @figbloom/api run migrate`), then run `apps/api/scripts/session-hmac.mjs` and `apps/api/scripts/bootstrap-admin.mjs` once on the clean database. |
+| **Migrations & Bootstrap** | Run `apps/api/migrations/001..169` via the release/init task (`npm --workspace @figbloom/api run migrate`), then run `apps/api/scripts/session-hmac.mjs` and `apps/api/scripts/bootstrap-admin.mjs` once on the clean database (followed by `apps/api/scripts/figbloom-backfill.mjs --apply` before enabling Cognito staff sign-in). |
 | **Connection Sizing** | Size `POOL_MAX` per `apps/api/docs/RUNTIME-DATABASE-SECURITY.md`: `floor((max_connections - reserved_superuser - migrator_sessions) / api_task_count)`. Multi-AZ enabled for production cutover. |
 
 ---
@@ -68,7 +68,7 @@ All production infrastructure for Schools is defined as CDK code in `figbloom-pl
 | **Console Schools Switch** | `PLATFORM_CONSOLE_SECRET` (>= 32 chars, shared with `console.figbloom.org` calling `POST https://sms-api.figbloom.org/v1/internal/platform-schools`). |
 | **Platform Sync & Webhooks** | `PLATFORM_SYNC_ENABLED=true` (on Worker), `PLATFORM_CLIENT_ID`, `PLATFORM_CLIENT_SECRET`, `PLATFORM_TOKEN_URL`, `PLATFORM_API_URL`, `PLATFORM_SYNC_KEY` (>= 32 chars), `PLATFORM_WEBHOOK_SECRET` (>= 32 chars), `PLATFORM_DECISIONS_ENABLED`. |
 | **HR Connection** | `MY_HR_ENABLED`, `PLATFORM_HANDOFF_ENABLED`, `HR_LEAVE_ENABLED`, `HR_MY_HR_URL` (shares `PLATFORM_CLIENT_*` / `PLATFORM_TOKEN_URL` / `PLATFORM_API_URL`). |
-| **Staff Cognito Sign-In (Point 2)** | Shared Figbloom Cognito User Pool ID, App Client ID(s), Issuer/JWKS URL, and Figbloom Bar / ERP Portal URLs (exact env names to be finalized from `figbloom-accounting/docs/PLATFORM.md`). |
+| **Staff Cognito Sign-In (Point 2)** | `COGNITO_SIGN_IN=on`, `PASSWORD_SIGN_IN=on` (or `off`), `FIGBLOOM_AUTO_SIGN_IN=on`, `COGNITO_REGION=eu-west-1`, `COGNITO_CUSTOMERS_POOL_ID`, `COGNITO_CUSTOMERS_DOMAIN` (e.g. `figbloom`), `SCHOOLS_WEB_CLIENT_ID`, `SCHOOLS_WEB_CLIENT_SECRET`, `APP_PUBLIC_URL=https://schoolmanagement.figbloom.org`, `API_PUBLIC_URL=https://sms-api.figbloom.org`, `FIGBLOOM_BAR=on`, `FIGBLOOM_PORTAL_URL=https://erp.figbloom.org`, `PLATFORM_MEMBERS=on`. Portal config (`erp.figbloom.org`): add `https://schoolmanagement.figbloom.org` to `BAR_ALLOWED_ORIGINS` and `BAR_RETURN_ORIGINS`; Cognito client `schools-web-<env>` callback = `https://sms-api.figbloom.org/v1/auth/figbloom/callback`, logout = `https://schoolmanagement.figbloom.org/auth/figbloom/signed-out`. |
 
 ---
 

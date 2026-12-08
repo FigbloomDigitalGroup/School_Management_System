@@ -7,6 +7,7 @@ export * from "./client";
 export * from "./paging";
 export * from "./poll";
 export * from "./authApi";
+export * from "./figbloomAuthApi";
 export * from "./sessionLifecycle";
 export * from "./qrCode";
 export { apiLoadSchoolSession, adminAreasFromPermissions, accentFromApi, tenantFromApi, profileFromApi, roleOutsideSchools, viewOfMe, isRole, forgetApiSchools, type ApiSchoolSession, type MeView, type MembershipView } from "./sessionApi";

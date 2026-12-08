@@ -172,4 +172,82 @@ describe("platform-sync, platform-decisions and platform-events", () => {
     expect(decRes.statusCode).toBe(200);
     expect(decRes.json()).toEqual({ ok: true, applied: true, outcome: "applied" });
   });
+
+  it("drains member sync rows to PUT /tenants/{id}/members and drops 404 cleanly", async () => {
+    const marked: Array<{ sql: string; params: unknown[] }> = [];
+    const memberCalls: Array<{ url: string; method: string; body: unknown }> = [];
+    const fakePool = {
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes("platform_sync_claim_due")) {
+          return {
+            rows: [
+              {
+                id: "m1",
+                kind: "member",
+                organization_id: null,
+                tenant_id: "ten-1",
+                payload: { user_id: "u1", sub: "cognito-sub-1", status: "active", is_admin: true },
+                attempts: 1,
+              },
+              {
+                id: "m2",
+                kind: "member",
+                organization_id: null,
+                tenant_id: "ten-missing",
+                payload: { user_id: "u2", sub: "cognito-sub-2", status: "removed", is_admin: false },
+                attempts: 1,
+              },
+            ],
+          };
+        }
+        if (sql.includes("platform_sync_mark_result")) {
+          marked.push({ sql, params });
+          return { rows: [] };
+        }
+        return { rows: [] };
+      },
+    };
+
+    const fetchMock = (async (url: string, init?: RequestInit) => {
+      if (url.includes("/oauth2/token")) {
+        return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }), { status: 200 });
+      }
+      memberCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (url.includes("/tenants/ten-missing/members")) {
+        return new Response(JSON.stringify({ error: { code: "not_found" } }), { status: 404 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof fetch;
+
+    const client = new PlatformTokenClient(
+      {
+        clientId: "cid",
+        clientSecret: "csec",
+        tokenUrl: "https://platform.example/oauth2/token",
+        apiUrl: "https://platform.example/api",
+        timeoutMs: 5000,
+      },
+      { fetch: fetchMock },
+    );
+
+    const report = await processPlatformSyncQueue(fakePool as unknown as SyncDb, client, { limit: 10 });
+    expect(report.claimed).toBe(2);
+    expect(report.sent).toBe(1);
+    expect(report.failed).toEqual([]);
+    expect(memberCalls).toEqual([
+      {
+        url: "https://platform.example/api/tenants/ten-1/members",
+        method: "PUT",
+        body: { sub: "cognito-sub-1", status: "active", is_admin: true },
+      },
+      {
+        url: "https://platform.example/api/tenants/ten-missing/members",
+        method: "PUT",
+        body: { sub: "cognito-sub-2", status: "removed", is_admin: false },
+      },
+    ]);
+    // Both m1 (200) and m2 (404 dropped cleanly) are marked done.
+    expect(marked.map((m) => m.params[0])).toEqual(["m1", "m2"]);
+    expect(marked.every((m) => m.sql.includes(", true,"))).toBe(true);
+  });
 });

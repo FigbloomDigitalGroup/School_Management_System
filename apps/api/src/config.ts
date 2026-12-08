@@ -295,6 +295,27 @@ const ConfigSchema = z.object({
   platformDecisionsEnabled: z.boolean().default(false),
   /** Shared HMAC secret verifying platform webhook signatures (`platform-decisions` & `platform-events`). */
   platformWebhookSecret: z.string().min(32).max(256).optional(),
+  /** Figbloom Cognito staff/admin sign-in (`COGNITO_SIGN_IN=on`). Off by default. */
+  cognitoSignInEnabled: z.boolean().default(false),
+  /** Staff email+password sign-in fallback (`PASSWORD_SIGN_IN=off` hides it when Cognito is on). */
+  passwordSignInEnabled: z.boolean().default(true),
+  /** Automatic `prompt=none` sign-in when arriving from Figbloom portal (`FIGBLOOM_AUTO_SIGN_IN=off` disables). */
+  figbloomAutoSignInEnabled: z.boolean().default(false),
+  /** Figbloom cross-product top bar (`FIGBLOOM_BAR=on`). Off by default. */
+  figbloomBarEnabled: z.boolean().default(false),
+  /** Base HTTPS URL for ERP portal bar script and portal sign-out. */
+  figbloomPortalUrl: z.string().min(1).max(2048).default("https://erp.figbloom.org"),
+  /** Outbox member status sync (`PLATFORM_MEMBERS=on`). Off by default. */
+  platformMembersEnabled: z.boolean().default(false),
+  cognitoRegion: z.string().min(1).max(64).optional(),
+  cognitoCustomersPoolId: z.string().min(1).max(128).optional(),
+  cognitoCustomersDomain: z.string().min(1).max(512).optional(),
+  schoolsWebClientId: z.string().min(1).max(256).optional(),
+  schoolsWebClientSecret: z.string().min(1).max(1024).optional(),
+  /** Public web app origin for OIDC return redirects (`APP_PUBLIC_URL`). */
+  appPublicUrl: z.string().min(1).max(2048).default("http://localhost:5173"),
+  /** Public API base URL for OIDC redirect_uri (`API_PUBLIC_URL`). */
+  apiPublicUrl: z.string().min(1).max(2048).optional(),
 });
 
 export type AppConfig = z.infer<typeof ConfigSchema>;
@@ -343,6 +364,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   const hopsRaw = env.API_TRUST_PROXY_HOPS;
   const cidrs = parseCidrList(env.API_TRUST_PROXY_CIDRS);
+  const corsOrigins = parseCidrList(env.CORS_ALLOWED_ORIGINS);
+  const cognitoSignInEnabled = (env.COGNITO_SIGN_IN ?? "").trim().toLowerCase() === "on";
+  const passwordSignInEnabled = (env.PASSWORD_SIGN_IN ?? "").trim().toLowerCase() !== "off";
+  const figbloomAutoSignInEnabled =
+    cognitoSignInEnabled && (env.FIGBLOOM_AUTO_SIGN_IN ?? "").trim().toLowerCase() !== "off";
 
   const parsed = ConfigSchema.safeParse({
     databaseUrl: env.DATABASE_URL,
@@ -384,7 +410,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     idempotencyFingerprintKey: env.IDEMPOTENCY_FINGERPRINT_KEY || undefined,
     sessionMintHmacKey: env.SESSION_MINT_HMAC_KEY || undefined,
     idempotencyTtlSeconds: env.IDEMPOTENCY_TTL_SECONDS,
-    corsAllowedOrigins: parseCidrList(env.CORS_ALLOWED_ORIGINS),
+    corsAllowedOrigins: corsOrigins,
     corsMaxAgeSeconds: env.CORS_MAX_AGE_SECONDS,
     hstsEnabled: (env.HSTS_ENABLED ?? "").trim().toLowerCase() === "true",
     serverKeepAliveTimeoutMs: env.SERVER_KEEP_ALIVE_TIMEOUT_MS,
@@ -431,6 +457,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     platformSyncKey: env.PLATFORM_SYNC_KEY?.trim() || undefined,
     platformDecisionsEnabled: (env.PLATFORM_DECISIONS_ENABLED ?? "").trim().toLowerCase() === "true",
     platformWebhookSecret: env.PLATFORM_WEBHOOK_SECRET?.trim() || undefined,
+    cognitoSignInEnabled,
+    passwordSignInEnabled,
+    figbloomAutoSignInEnabled,
+    figbloomBarEnabled: (env.FIGBLOOM_BAR ?? "").trim().toLowerCase() === "on",
+    figbloomPortalUrl: env.FIGBLOOM_PORTAL_URL?.trim() || undefined,
+    platformMembersEnabled: (env.PLATFORM_MEMBERS ?? "").trim().toLowerCase() === "on",
+    cognitoRegion: env.COGNITO_REGION?.trim() || undefined,
+    cognitoCustomersPoolId: env.COGNITO_CUSTOMERS_POOL_ID?.trim() || undefined,
+    cognitoCustomersDomain: env.COGNITO_CUSTOMERS_DOMAIN?.trim() || undefined,
+    schoolsWebClientId: env.SCHOOLS_WEB_CLIENT_ID?.trim() || undefined,
+    schoolsWebClientSecret: env.SCHOOLS_WEB_CLIENT_SECRET?.trim() || undefined,
+    appPublicUrl:
+      env.APP_PUBLIC_URL?.trim() ||
+      env.ACCOUNT_EMAIL_APP_URL?.trim() ||
+      corsOrigins[0] ||
+      undefined,
+    apiPublicUrl: env.API_PUBLIC_URL?.trim() || undefined,
   });
   if (!parsed.success) {
     throw new Error(
@@ -471,6 +514,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ["PLATFORM_TOKEN_URL", config.platformTokenUrl],
     ["PLATFORM_API_URL", config.platformApiUrl],
     ["HR_MY_HR_URL", config.hrMyHrUrl],
+    ["FIGBLOOM_PORTAL_URL", config.figbloomPortalUrl],
+    ["API_PUBLIC_URL", config.apiPublicUrl],
+    ["APP_PUBLIC_URL", env.APP_PUBLIC_URL?.trim() || undefined],
   ] as const) {
     if (value !== undefined && !isAllowedPlatformUrl(value, config.appEnv)) {
       throw new Error(
@@ -483,6 +529,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ...config,
     platformApiUrl: config.platformApiUrl?.replace(/\/+$/, ""),
     hrMyHrUrl: config.hrMyHrUrl?.replace(/\/+$/, ""),
+    figbloomPortalUrl: config.figbloomPortalUrl.replace(/\/+$/, ""),
+    appPublicUrl: config.appPublicUrl.replace(/\/+$/, ""),
+    apiPublicUrl: config.apiPublicUrl?.replace(/\/+$/, ""),
   };
   const longestServerStatementMs = Math.max(config.statementTimeoutMs, config.identityStatementTimeoutMs);
   if (config.clientQueryTimeoutMs <= longestServerStatementMs) {
