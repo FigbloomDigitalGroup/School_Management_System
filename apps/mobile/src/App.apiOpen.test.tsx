@@ -22,6 +22,8 @@ jest.mock("./lib/apiSwitch", () => ({ prepareApiSession: jest.fn() }));
 jest.mock("./components/FingerprintLock", () => ({
   FingerprintLock: ({ children, accent }: { children: unknown; accent: string }) => (<><MockText>{`ACCENT ${accent}`}</MockText>{children}</>),
 }));
+// The step-up sheets are tested in components/StepUpHost.test.tsx; App only has to mount the host.
+jest.mock("./components/StepUpHost", () => ({ StepUpHost: () => null }));
 jest.mock("./data", () => ({ ParentDataProvider: ({ children }: { children: unknown }) => children }));
 jest.mock("./studentData", () => ({ StudentDataProvider: ({ children }: { children: unknown }) => children }));
 jest.mock("./screens/SignIn", () => ({
