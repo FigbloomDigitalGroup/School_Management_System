@@ -2,7 +2,7 @@ import { deleteFiles, fileLink } from "./files";
 import { apiPublishAnnouncement } from "./api/announcementsApi";
 import { apiClient } from "./api/client";
 import {
-  apiArchiveLearningMaterial, apiCreateLearningMaterial, apiFetchMaterials, apiSetLearningMaterialPublished, apiUpdateLearningMaterial,
+  apiArchiveLearningMaterial, apiCreateLearningMaterial, apiFetchClassMaterials, apiFetchMaterials, apiSetLearningMaterialPublished, apiUpdateLearningMaterial,
 } from "./api/materialsApi";
 import { apiCreateAttachment, apiDeleteAttachment, apiListAttachments } from "./api/storageApi";
 import { activeTenantId } from "./api/peopleApi";
@@ -425,8 +425,9 @@ export async function fetchMaterials(tenantId: string): Promise<MaterialRow[]> {
   return (data ?? []).map(toMaterial);
 }
 
-/** A class's published materials, for a learner or their parent. RLS hides drafts. */
+/** A class's published materials, for a learner or their parent. RLS hides drafts. On the API build: the family read of the child in that class (apiFetchClassMaterials). */
 export async function fetchClassMaterials(classId: string): Promise<MaterialRow[]> {
+  if (onApi()) return apiFetchClassMaterials(classId);
   const { data, error } = await supabase()
     .from("learning_materials")
     .select(MATERIAL_COLS)
