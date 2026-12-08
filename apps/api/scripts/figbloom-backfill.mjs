@@ -21,11 +21,7 @@ async function main() {
 
   const pool = createPool(runtimePoolOptions(config));
   try {
-    const candidates = await pool.query<{
-      id: string;
-      email: string;
-      full_name: string;
-    }>(
+    const candidates = await pool.query(
       `SELECT u.id, u.email, u.full_name
          FROM users u
         WHERE u.status = 'active'

@@ -62,6 +62,15 @@ export function cognitoJwksUrl(
   return `${cognitoIssuer(config)}/.well-known/jwks.json`;
 }
 
+/** True when the text holds a C0 control character (0x00-0x1f) or DEL (0x7f). */
+function hasControlCharacter(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /**
  * Only allows same-app relative paths; rejects protocol-relative `//`, backslashes,
  * control characters, and external URLs. Root `/` maps to `/signin`.
@@ -76,7 +85,7 @@ export function safeFigbloomNext(raw: string | null | undefined): string {
     !trimmed.startsWith("/") ||
     trimmed.startsWith("//") ||
     trimmed.includes("\\") ||
-    /[\x00-\x1f\x7f]/.test(trimmed)
+    hasControlCharacter(trimmed)
   ) {
     return "/signin";
   }
