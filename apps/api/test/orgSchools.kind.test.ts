@@ -92,12 +92,12 @@ describe("school kind on the organisation school list (W1.10a)", () => {
     ]);
   });
 
-  it("keeps the existing fields and their order, and adds only institutionType", async () => {
+  it("keeps the existing fields and their order, and adds only institutionType and updatedAt (migration 166)", async () => {
     const r = await get("org", "/v1/org/schools");
     expect(r.statusCode, r.body).toBe(200);
     const items = r.json().items as Item[];
     expect(Object.keys(items[0]!).sort()).toEqual(
-      ["id", "institutionType", "name", "organizationId", "organizationName", "organizationSlug", "slug", "status"],
+      ["id", "institutionType", "name", "organizationId", "organizationName", "organizationSlug", "slug", "status", "updatedAt"],
     );
     expect(items[0]).toMatchObject({ id: ids.tenantA, name: "School A", slug: "school-a", status: "active", organizationId: ids.orgA, organizationName: "Org A", organizationSlug: "org-a" });
     // order is still organisation name, school name, id (COLLATE "C")
