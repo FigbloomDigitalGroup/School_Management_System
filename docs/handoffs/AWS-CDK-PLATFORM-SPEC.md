@@ -6,6 +6,9 @@
 
 All production infrastructure for Schools is defined as CDK code in `figbloom-platform`. Nothing is provisioned by hand.
 
+> **Corrected 8 Dec 2026 (owner decision).** The infrastructure is defined in **this repository's `infra/`**, not in a separate `figbloom-platform` repository; the web app's hosting
+> is `infra/lib/web-stack.ts` (section 1 below is built there). DNS for `figbloom.org` is at **cloudoon, not Route 53**: no stack creates a DNS record, the owner adds them (`infra/README.md`, "The web app").
+
 ---
 
 ## 1. Web App Hosting (Replaces Vercel)
