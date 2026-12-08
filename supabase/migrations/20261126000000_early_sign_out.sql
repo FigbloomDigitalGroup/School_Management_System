@@ -77,20 +77,20 @@ alter table early_sign_out_collectors enable row level security;
 -- returns the learner themself, who is not meant to read this record.
 create policy early_sign_outs_read on early_sign_outs for select to authenticated
   using (
-    is_super()
-    or has_perm(tenant_id, 'attendance')
-    or has_perm(tenant_id, 'visitors')
-    or recorded_by = auth.uid()
-    or exists (select 1 from guardians g where g.student_id = early_sign_outs.student_id and g.profile_id = auth.uid())
-    or exists (select 1 from students s join classes c on c.id = s.class_id
-                where s.id = early_sign_outs.student_id and c.class_teacher_id = auth.uid())
+    (select is_super())
+    or tenant_id in (select my_perm_tenant_ids('attendance'))
+    or tenant_id in (select my_perm_tenant_ids('visitors'))
+    or recorded_by = (select auth.uid())
+    or student_id in (select my_guardian_student_ids())
+    or student_id in (select s.id from students s join classes c on c.id = s.class_id
+                where c.class_teacher_id = (select auth.uid()))
   );
 
 create policy early_sign_out_collectors_read on early_sign_out_collectors for select to authenticated
   using (
-    is_super()
-    or has_perm(tenant_id, 'attendance')
-    or exists (select 1 from early_sign_outs e where e.id = early_sign_out_collectors.sign_out_id and e.recorded_by = auth.uid())
+    (select is_super())
+    or tenant_id in (select my_perm_tenant_ids('attendance'))
+    or sign_out_id in (select e.id from early_sign_outs e where e.recorded_by = (select auth.uid()))
   );
 
 -- a school's rows point only at that school's records (20261103600000, FIG-1313); zz_ so it fires after any stamping trigger (20261105300000)

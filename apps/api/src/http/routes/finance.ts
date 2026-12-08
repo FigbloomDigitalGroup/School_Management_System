@@ -10,6 +10,7 @@ import {
   addCharge,
   adjustInvoiceTotal,
   billTerm,
+  createOpeningBalanceInvoice,
   getInvoice,
   getInvoiceDetail,
   listInvoices,
@@ -160,6 +161,13 @@ const BankLineMatchBody = z.strictObject({
 const BankLineIgnoreBody = z.strictObject({
   note: z.string().min(3).max(300),
 });
+const OpeningBalanceBody = z.strictObject({
+  learner_id: z.guid(),
+  term_id: z.guid(),
+  amount_minor: Minor,
+  due_on: DateString,
+  reason: z.string().min(1).max(200).optional(),
+});
 
 const T = "/v1/tenants/{tenantId}/finance";
 /** Request bodies by OpenAPI operation key; test/openapi.stage11.contract.test.ts compares them with the spec. */
@@ -189,6 +197,7 @@ export const FINANCE_REQUEST_SCHEMAS = {
   [`POST ${T}/bank-reconciliation/statements`]: BankStatementImportBody,
   [`POST ${T}/bank-reconciliation/lines/{lineId}/match`]: BankLineMatchBody,
   [`POST ${T}/bank-reconciliation/lines/{lineId}/ignore`]: BankLineIgnoreBody,
+  [`POST ${T}/opening-balances`]: OpeningBalanceBody,
 } as const;
 
 const P = "/v1/tenants/:tenantId/finance";
@@ -301,6 +310,37 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
       return billTerm(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip });
     });
     return reply.status(201).send({ billing_run: result });
+  });
+
+  app.post(`${P}/opening-balances`, async (request, reply) => {
+    const params = request.params as { tenantId: string };
+    const body = parseOrThrow(OpeningBalanceBody, request.body, "learner_id, term_id, amount_minor and due_on are required");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, ADMIN, { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: `POST ${P}/opening-balances`,
+        fingerprintInput: { params, body },
+        status: 201,
+        execute: async () => {
+          const invoice = await createOpeningBalanceInvoice(tx, {
+            tenantId: params.tenantId,
+            actorUserId: auth.user.id,
+            learnerId: body.learner_id,
+            termId: body.term_id,
+            amountMinor: body.amount_minor,
+            dueOn: body.due_on,
+            reason: body.reason,
+            ip,
+          });
+          return { value: { invoice }, resourceType: "opening_balance_invoice", resourceId: invoice.id };
+        },
+        replay: async (_t, id) => ({ invoice: await getInvoice(tx, { tenantId: params.tenantId, invoiceId: id }) }),
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
   });
 
   app.get(`${P}/invoices`, async (request) => {

@@ -79,8 +79,9 @@ describe("seeded upgrade 072 -> latest (migrations 073+)", () => {
               ('ws_CO_U2', 'MR2', 1032, NULL, NULL, NULL, now() - interval '1 hour')`);
 
     const snapshot = async () => ({
-      // every column that existed at 072: migration 117 legitimately adds tenants.hr_requested_at and hr_requested_by (null until a school asks for HR)
-      tenants: (await q(`SELECT md5(string_agg((to_jsonb(t) - 'hr_requested_at' - 'hr_requested_by')::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM tenants t`)).rows[0],
+      // every column that existed at 072: migration 117 legitimately adds tenants.hr_requested_at and hr_requested_by (null until a school asks for HR);
+      // migration 168 adds previous_status, status_reason and status_changed_at (null until the Figbloom console suspends or reactivates a school; asserted null below)
+      tenants: (await q(`SELECT md5(string_agg((to_jsonb(t) - ARRAY['hr_requested_at', 'hr_requested_by', 'previous_status', 'status_reason', 'status_changed_at'])::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM tenants t`)).rows[0],
       // every column that existed at 072: migration 157 legitimately adds users.second_phone and users.avatar_object_id (null until the person sets them)
       users: (await q(`SELECT md5(string_agg((to_jsonb(u) - 'second_phone' - 'avatar_object_id')::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM users u`)).rows[0],
       members: (await q(`SELECT md5(string_agg(m::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM school_memberships m`)).rows[0],
@@ -110,7 +111,8 @@ describe("seeded upgrade 072 -> latest (migrations 073+)", () => {
     // 4. nothing that existed was changed
     const afterSnap = await snapshot();
     expect(afterSnap).toEqual(before);
-    // the columns the snapshot leaves out (157, 158) arrived empty on every existing row: nothing was invented or carried over
+    // the columns the snapshot leaves out (157, 158, 168) arrived empty on every existing row: nothing was invented or carried over
+    expect((await q(`SELECT count(*)::int AS n FROM tenants WHERE previous_status IS NOT NULL OR status_reason IS NOT NULL OR status_changed_at IS NOT NULL`)).rows[0].n).toBe(0);
     expect((await q(`SELECT count(*)::int AS n FROM users WHERE second_phone IS NOT NULL OR avatar_object_id IS NOT NULL`)).rows[0].n).toBe(0);
     expect((await q(`SELECT count(*)::int AS n FROM learners WHERE home_address IS NOT NULL OR home_landmark IS NOT NULL OR home_lat IS NOT NULL OR home_lng IS NOT NULL
         OR birth_cert_no IS NOT NULL OR upi_no IS NOT NULL OR nationality IS NOT NULL OR religion IS NOT NULL OR previous_school IS NOT NULL

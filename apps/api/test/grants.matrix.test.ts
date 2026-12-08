@@ -179,6 +179,9 @@ const EXPECTED: Record<string, string[]> = {
   timetable_coverage: ["INSERT", "SELECT"],
   activity_events: ["INSERT", "SELECT"],
   staff_subjects: ["INSERT", "SELECT"],
+  // Migration 167: shared public holidays (SELECT-only) and per-school days off (column-level UPDATE, no DELETE).
+  public_holidays: ["SELECT"],
+  school_days_off: ["INSERT", "SELECT"],
 };
 
 /** Stage 12: columns figbloom_app may UPDATE on announcements (identity/provenance never listed). */

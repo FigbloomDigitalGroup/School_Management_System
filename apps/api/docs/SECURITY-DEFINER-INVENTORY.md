@@ -239,3 +239,37 @@ route has already checked `platform.org_signups.manage` with no school, and a re
 | `org_school_admins(uuid, uuid)` | DEFINER (164), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | `school_memberships` has forced, tenant-scoped RLS and an organisation administrator has no school context, so a direct read saw no rows and the list was always empty | the actor is `app_current_user_id()` (never an argument) and must be an `org_admin` of an active organisation that owns the school; anything else raises `42501`; returns only name, e-mail, status and since of the active school administrators, at most 200 rows |
 | `org_school_kinds(uuid[])` | DEFINER (133), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | a read of one column, `school_profiles.institution_type` (the table stays tenant-scoped with forced RLS; no policy or grant changes). No actor argument: the actor is `app_current_user_id()`, set by `withIdentityUserScope` from the verified session; 42501 without one. Answers only schools of an `active` organisation the actor is an `org_admin` of; any other id returns no row. Returns `tenant_id` and `institution_type` (`k12`, `higher_ed` or NULL) and nothing else from the profile; at most 500 ids per call (22023 above) |
 | `org_school_updated_at(uuid[])` | DEFINER (166), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | a read of one timestamp, `COALESCE(school_profiles.updated_at, tenants.created_at)` (matching `org_school_kinds(uuid[])`: `app_current_user_id()` only, active organisation where actor is `org_admin`, no other profile column, at most 500 ids per call) |
+
+## Addendum 2026-12-07 — migrations 167 & 168 (shared public holidays, Figbloom console `platform-schools`, and `platform-sync`)
+
+All functions set `search_path = pg_catalog, pg_temp`. `public_holidays` allows `SELECT` for `figbloom_app` and restricts writes to `super_admin` via `app_current_user_id()`. `platform_organization_links`, `platform_sync_queue`, and `platform_webhook_deliveries` are owner-only forced-RLS tables with no direct runtime grants.
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `platform_upsert_public_holiday(text, date, text)` | DEFINER (167), `VOLATILE` | `figbloom_app` | re-checks `super_admin` via `app_current_user_id()`; upserts shared public holiday and audits `platform.public_holiday.upserted` |
+| `platform_delete_public_holiday(uuid)` | DEFINER (167), `VOLATILE` | `figbloom_app` | re-checks `super_admin`; deletes one public holiday and audits `platform.public_holiday.deleted` |
+| `platform_console_list_schools()` | DEFINER (168), `STABLE` | `figbloom_app` | aggregate school counts and up to 20 school-admin emails per school for server-to-server `platform-schools` (`x-platform-secret`) |
+| `platform_console_set_school_status(uuid, text, text, text)` | DEFINER (168), `VOLATILE` | `figbloom_app` | suspends or reactivates one school for `console.figbloom.org`, preserving `previous_status` and writing school + platform audit rows |
+| `platform_sync_enqueue(text, uuid, uuid, jsonb)` | DEFINER (168), `VOLATILE` | `figbloom_app` | enqueues organization/school/staff_event into owner-only `platform_sync_queue` |
+| `platform_sync_claim_due(integer)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | `SKIP LOCKED` claim with 2-minute backoff lease |
+| `platform_sync_mark_result(uuid, boolean, text, timestamptz)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | marks queue item delivered or schedules retry |
+| `platform_school_link_upsert(uuid, text, boolean, text)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | records platform school link & HR status |
+| `platform_org_link_upsert(uuid, text)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | records platform organization link & sync timestamp |
+| `platform_org_decision_apply(uuid, text, text, text, timestamptz, text)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | idempotent, ordered application of signed platform organization decisions |
+| `platform_webhook_record_delivery(text, text, boolean)` | DEFINER (168), `VOLATILE` | `figbloom_app` | deduplicates signed webhook deliveries |
+| `platform_staff_left_apply(uuid, uuid, text, text)` | DEFINER (168), `VOLATILE` | `figbloom_app` | idempotent handler for signed `hr.employee.left` webhook; archives staff/membership and revokes active tenant sessions |
+
+## Addendum 2026-12-08 — migration 169 (Figbloom Cognito staff sign-in & `PLATFORM_MEMBERS`)
+
+`figbloom_auth_exchanges` is owner-only (forced RLS, owner policy, no runtime grants). All 7 functions set `search_path = pg_catalog, pg_temp` and grant `EXECUTE` only to `figbloom_app`. Migration 170 adds one more (`platform_member_enqueue_for_user`) with the same settings; it is the last row below.
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `auth_resolve_figbloom_staff_user(text, text, boolean)` | DEFINER (169), `VOLATILE` | `figbloom_app` | resolves active staff/admin (`platform_roles`, `organization_memberships`, or `school_memberships` in `school_admin`/`teacher`/`staff`) by active `figbloom_cognito` `sub`, else verified e-mail (linking `sub`); never creates users or allows learners/guardians |
+| `auth_can_switch_figbloom_account(text)` | DEFINER (169), `STABLE` | `figbloom_app` | predicate for `POST /v1/auth/figbloom/switch-account`; verifies portal `sub` maps to an active staff/admin user |
+| `auth_create_figbloom_exchange(text, uuid, text, text, timestamptz)` | DEFINER (169), `VOLATILE` | `figbloom_app` | stores SHA-256 of 60s single-use exchange code in owner-only `figbloom_auth_exchanges` |
+| `auth_consume_figbloom_exchange(text)` | DEFINER (169), `VOLATILE` | `figbloom_app` | atomically consumes an unexpired, unconsumed exchange code hash |
+| `auth_mark_session_cognito(uuid, uuid)` | DEFINER (169), `VOLATILE` | `figbloom_app` | marks an active session owned by `p_user_id` as `auth_method = 'cognito'` |
+| `auth_figbloom_session_context(uuid, uuid, uuid)` | DEFINER (169), `STABLE` | `figbloom_app` | returns `{ auth_method, identity_sub, platform_tenant_id }` for the signed-in session (checking staff/org/super membership for `p_tenant_id`) |
+| `auth_link_figbloom_identity(uuid, text, text, text)` | DEFINER (169), `VOLATILE` | `figbloom_app` | links an active staff/admin user to a `figbloom_cognito` subject idempotently (`figbloom-backfill` and user provisioning) |
+| `platform_member_enqueue_for_user(uuid)` | DEFINER (170), `VOLATILE` | `figbloom_app` | queues one `member` row in `platform_sync_queue` per linked school where the user has an active `school_admin`/`teacher`/`staff` membership; the Cognito `sub` is read from the user's own active `figbloom_cognito` identity, never from the caller (the sign-in callback is on the identity plane, where `school_memberships` and `platform_school_links` return no rows) |

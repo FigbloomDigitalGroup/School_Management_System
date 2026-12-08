@@ -9,6 +9,7 @@ import { toClientError } from "./http/errors.js";
 import { registerHealthRoutes, type Lifecycle } from "./http/routes/health.js";
 import { RequestAbortedError } from "./db/cancel.js";
 import { registerAuthRoutes } from "./http/routes/auth.js";
+import { registerFigbloomAuthRoutes } from "./http/routes/figbloomAuth.js";
 import { registerPublicSchoolRoutes } from "./http/routes/publicSchools.js";
 import { registerTenancyRoutes } from "./http/routes/tenancy.js";
 import { registerRbacRoutes } from "./http/routes/rbac.js";
@@ -68,6 +69,9 @@ import { registerHrHandoffRoutes } from "./http/routes/hrHandoff.js";
 import { registerHrLeaveRoutes } from "./http/routes/hrLeave.js";
 import { registerModulesCompletionRoutes } from "./http/routes/modulesCompletion.js";
 import { registerAttachmentRoutes } from "./http/routes/attachments.js";
+import { registerHolidayRoutes } from "./http/routes/holidays.js";
+import { registerPlatformConsoleSchoolsRoutes } from "./http/routes/platformConsoleSchools.js";
+import { registerPlatformSyncRoutes } from "./http/routes/platformSync.js";
 import { mpesaProviderFromConfig, type MpesaProvider } from "./modules/finance/mpesaProvider.js";
 
 export interface RouteEntry {
@@ -220,6 +224,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
 
   await registerHealthRoutes(app, pool, lifecycle);
   await registerAuthRoutes(app, pool, config);
+  await registerFigbloomAuthRoutes(app, pool, config);
   await registerPublicSchoolRoutes(app, pool);
   await registerTenancyRoutes(app, pool);
   await registerOrgRoutes(app, pool);
@@ -279,6 +284,9 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerHrLeaveRoutes(app, pool);
   await registerModulesCompletionRoutes(app, pool);
   await registerAttachmentRoutes(app, pool);
+  await registerHolidayRoutes(app, pool);
+  await registerPlatformConsoleSchoolsRoutes(app, pool);
+  await registerPlatformSyncRoutes(app, pool);
 
   return app;
 }

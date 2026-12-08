@@ -75,7 +75,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(43);
+    expect(financeOps().length).toBe(44);
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -218,6 +218,11 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     await call("POST", `${F}/billing-runs`, v, { term_id: term2, due_on: "2035-12-31" });
     const unused = (await call("GET", `${F}/invoices`, v, undefined, `?termId=${term2}`)).invoices[0].id;
     await call("POST", `${F}/invoices/{invoiceId}/void`, { ...v, invoiceId: unused }, { reason: "Billed in error" });
+
+    // Cutover opening balance: a learner's carried-forward balance on a term of its own, so the billing runs above are unaffected
+    const term3 = (await plain("/academic-terms", { academic_year_id: year, index: 3, label: "C T3", starts_on: "2020-01-01", ends_on: "2035-12-31" })).term.id;
+    const opening = await call("POST", `${F}/opening-balances`, v, { learner_id: learner, term_id: term3, amount_minor: 250_000, due_on: "2035-12-31", reason: "Carried forward" });
+    expect(opening.invoice.charges_minor).toBe(250_000);
 
     await call("GET", `${F}/ai-helper/settings`, v);
     await call("PUT", `${F}/ai-helper/settings`, v, { access_mode: "opt_in", price_minor: 100_000, cancel_days: 7 });

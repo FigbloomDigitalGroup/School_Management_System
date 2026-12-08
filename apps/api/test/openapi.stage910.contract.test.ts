@@ -9,6 +9,7 @@ import { CBE_REQUEST_SCHEMAS } from "../src/http/routes/academicsCbe.js";
 import { HIGHER_REQUEST_SCHEMAS } from "../src/http/routes/academicsHigher.js";
 import { ATTENDANCE_REQUEST_SCHEMAS } from "../src/http/routes/attendance.js";
 import { COMPLETION_REQUEST_SCHEMAS } from "../src/http/routes/modulesCompletion.js";
+import { HOLIDAY_REQUEST_SCHEMAS } from "../src/http/routes/holidays.js";
 
 /**
  * OA-1 drift guard for the Stage 9/10 contract (both directions):
@@ -28,6 +29,7 @@ const REGISTRY: Record<string, z.ZodType> = {
   ...HIGHER_REQUEST_SCHEMAS,
   ...ATTENDANCE_REQUEST_SCHEMAS,
   ...COMPLETION_REQUEST_SCHEMAS,
+  ...HOLIDAY_REQUEST_SCHEMAS,
 };
 
 function stage910Ops(): string[] {
@@ -85,8 +87,9 @@ describe("OA-1 static contract", () => {
     // + migration 160 (modulesCompletion.ts): link a subject to a learning area, list/create a higher-ed section assessment, list/save its marks,
     //   list/create/cancel period-level timetable cover (+8);
     // + migrations 159 (W2.10/W2.13, academicsHigher.ts and the report-card routes): list a paper's attempts, mark an attempt, override an attempt,
-    //   release results, send results to the gradebook, send a report card (+6).
-    expect(stage910Ops().length).toBe(130);
+    //   release results, send results to the gradebook, send a report card (+6);
+    // + the school calendar (migration 167): list the shared holidays and the school's days off, add a day off, archive a day off (+3).
+    expect(stage910Ops().length).toBe(133);
   });
 });
 
@@ -345,6 +348,10 @@ describe("OA-1 runtime conformance tour", () => {
       await call("GET", `${T}/classes/{classId}/promotion-roster`, v);
       await call("POST", `${T}/classes/{classId}/promotion`, v, { moves: [{ to_class_id: nextClass.school_class.id, learner_ids: [v.learnerId] }] });
     }
+    // the school calendar: the shared public holidays with the school's own days off
+    await call("GET", `${T}/holidays`, v);
+    v.dayOffId = (await call("POST", `${T}/holidays/days-off`, v, { starts_on: "2036-04-01", ends_on: "2036-04-05", name: "Tour break", kind: "mid_term" })).day_off.id;
+    await call("POST", `${T}/holidays/days-off/{dayOffId}/archive`, v);
     // W1.9: archive the timetable slot before ending the assignment and class
     await call("POST", `${T}/timetable-slots/{slotId}/archive`, v);
     // migration 101: end the assignment, then archive the class (its only learner has just left it)

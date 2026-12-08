@@ -4,6 +4,8 @@ import { loadDotEnvForLocal } from "../config.js";
 import { createPool, workerPoolOptions } from "../db/pool.js";
 import { assertRuntimeRole } from "../db/roleAssert.js";
 import { mpesaProviderFromConfig } from "../modules/finance/mpesaProvider.js";
+import { PlatformTokenClient } from "../platform/platformClient.js";
+import { processPlatformSyncQueue, reconcilePlatformDecisions } from "../platform/platformSync.js";
 import { logError, logInfo } from "../log.js";
 import { workerHandlers } from "./handlers.js";
 import { leasePolicyViolation } from "./leasePolicy.js";
@@ -52,6 +54,15 @@ const WorkerConfig = z
     payheroCallbackUrl: z.string().url().optional(),
     payheroCallbackSecret: z.string().min(32).max(256).optional(),
     payheroHttpTimeoutMs: z.coerce.number().int().positive().max(60_000).default(10_000),
+    /** Point 4: scheduled platform-sync inside the ECS worker (replaces Supabase pg_cron + pg_net). */
+    platformSyncEnabled: z.boolean().default(false),
+    platformDecisionsEnabled: z.boolean().default(false),
+    platformClientId: z.string().min(1).max(256).optional(),
+    platformClientSecret: z.string().min(1).max(1024).optional(),
+    platformTokenUrl: z.string().url().optional(),
+    platformApiUrl: z.string().url().optional(),
+    platformSyncIntervalMs: z.coerce.number().int().min(10_000).max(3_600_000).default(60_000),
+    platformReconcileIntervalMs: z.coerce.number().int().min(60_000).max(86_400_000).default(3_600_000),
   })
   .superRefine((c, ctx) => {
     const lease = leasePolicyViolation(c);
@@ -97,6 +108,14 @@ async function main(): Promise<void> {
     payheroCallbackUrl: env.PAYHERO_CALLBACK_URL || undefined,
     payheroCallbackSecret: env.PAYHERO_CALLBACK_SECRET || undefined,
     payheroHttpTimeoutMs: env.PAYHERO_HTTP_TIMEOUT_MS,
+    platformSyncEnabled: (env.PLATFORM_SYNC_ENABLED ?? "").trim().toLowerCase() === "true",
+    platformDecisionsEnabled: (env.PLATFORM_DECISIONS_ENABLED ?? "").trim().toLowerCase() === "true",
+    platformClientId: env.PLATFORM_CLIENT_ID?.trim() || undefined,
+    platformClientSecret: env.PLATFORM_CLIENT_SECRET?.trim() || undefined,
+    platformTokenUrl: env.PLATFORM_TOKEN_URL?.trim() || undefined,
+    platformApiUrl: env.PLATFORM_API_URL?.trim().replace(/\/+$/, "") || undefined,
+    platformSyncIntervalMs: env.PLATFORM_SYNC_INTERVAL_MS,
+    platformReconcileIntervalMs: env.PLATFORM_RECONCILE_INTERVAL_MS,
   });
   if (!parsed.success) {
     throw new Error(`Invalid worker config: ${parsed.error.issues.map((i) => i.path.join(".")).join(", ")}`);
@@ -121,6 +140,16 @@ async function main(): Promise<void> {
     probe.release();
   }
   const handlers = workerHandlers(mpesaProviderFromConfig(config));
+  const platformClient =
+    config.platformSyncEnabled && config.platformClientId && config.platformClientSecret && config.platformTokenUrl && config.platformApiUrl
+      ? new PlatformTokenClient({
+          clientId: config.platformClientId,
+          clientSecret: config.platformClientSecret,
+          tokenUrl: config.platformTokenUrl,
+          apiUrl: config.platformApiUrl,
+          timeoutMs: 15_000,
+        })
+      : null;
   let stopping = false;
   let wakePoll: (() => void) | null = null;
   let onStopSignal: (() => void) | null = null;
@@ -160,6 +189,8 @@ async function main(): Promise<void> {
   let activeCycle: Promise<unknown> | null = null;
   let lastMaintenance = 0;
   let lastHeartbeat = 0;
+  let lastPlatformSync = 0;
+  let lastPlatformReconcile = 0;
   while (!stopping) {
     try {
       if (Date.now() - lastHeartbeat > 30_000) {
@@ -175,6 +206,24 @@ async function main(): Promise<void> {
         } catch (err) {
           logError("worker_maintenance_failed", { error_class: err instanceof Error ? err.name : typeof err, ...(err instanceof MaintenanceError ? { outcome: err.failed.join(",") } : {}) });
         }
+      }
+      if (platformClient && Date.now() - lastPlatformSync >= config.platformSyncIntervalMs) {
+        lastPlatformSync = Date.now();
+        const r = await processPlatformSyncQueue(pool, platformClient, {
+          decisionsEnabled: config.platformDecisionsEnabled,
+        }).catch((err) => {
+          logError("worker_platform_sync_failed", { error_class: err instanceof Error ? err.name : typeof err });
+          return null;
+        });
+        if (r && (r.sent > 0 || r.failed.length > 0)) {
+          logInfo("worker_platform_sync", { outcome: `sent=${r.sent},failed=${r.failed.length}` });
+        }
+      }
+      if (platformClient && config.platformDecisionsEnabled && Date.now() - lastPlatformReconcile >= config.platformReconcileIntervalMs) {
+        lastPlatformReconcile = Date.now();
+        await reconcilePlatformDecisions(pool, platformClient, { decisionsEnabled: true }).catch((err) =>
+          logError("worker_platform_reconcile_failed", { error_class: err instanceof Error ? err.name : typeof err }),
+        );
       }
       const cyclePromise = runCycle(pool, { workerName: config.workerName, leaseSeconds: config.leaseSeconds, handlers });
       activeCycle = cyclePromise;

@@ -14,11 +14,12 @@ import { createApi } from "./lib/api.mjs";
 import { readJsonl, summariseAttendance } from "./lib/attendance.mjs";
 import { openLedger } from "./lib/ledger.mjs";
 import { buildPlan, summarisePlan } from "./lib/mapping.mjs";
+import { planOpeningBalances } from "./lib/openingBalances.mjs";
 import { applySchool, describe } from "./lib/run.mjs";
 import { assertOutsideRepo, isLoopbackUrl } from "./lib/safety.mjs";
 
 function parseArgs(argv) {
-  const out = { schools: [], adopt: {}, apply: false, allowRemote: false };
+  const out = { schools: [], adopt: {}, apply: false, allowRemote: false, cutoverKeyData: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--snapshot") out.snapshot = argv[(i += 1)];
@@ -31,6 +32,7 @@ function parseArgs(argv) {
       out.adopt[slug] = id;
     } else if (a === "--apply") out.apply = true;
     else if (a === "--allow-remote") out.allowRemote = true;
+    else if (a === "--cutover-key-data") out.cutoverKeyData = true;
     else throw new Error(`Unknown argument: ${a}`);
   }
   return out;
@@ -51,18 +53,41 @@ async function main() {
   }
   // Subjects and teaching assignments were added after the first snapshots: an older snapshot has no subjects.json.
   // The attendance settings, early sign-outs and their collector details came later still.
-  for (const name of ["subjects", "teaching_assignments", "attendance_settings", "early_sign_outs", "early_sign_out_collectors"]) {
+  for (const name of ["subjects", "teaching_assignments", "attendance_settings", "early_sign_outs", "early_sign_out_collectors", "fee_invoices"]) {
     const file = join(args.snapshot, `${name}.json`);
     if (existsSync(file)) snapshot[name] = readJson(file);
     else console.log(`snapshot has no ${name}.json (taken by an older extract.mjs): ${name} will not be planned. Run extract.mjs again.`);
   }
+  if (args.cutoverKeyData) {
+    snapshot.attendance_settings = [];
+    snapshot.early_sign_outs = [];
+    snapshot.early_sign_out_collectors = [];
+  }
   const overrides = args.overrides ? readJson(args.overrides) : {};
   const plan = buildPlan(snapshot, { overrides, only: args.schools });
 
-  // The registers are streamed from their own files (never held whole); an older snapshot has none.
+  const tenantById = new Map((snapshot.tenants ?? []).map((t) => [t.id, t]));
+  const invoicesByTenant = new Map();
+  for (const inv of snapshot.fee_invoices ?? []) {
+    if (!invoicesByTenant.has(inv.tenant_id)) invoicesByTenant.set(inv.tenant_id, []);
+    invoicesByTenant.get(inv.tenant_id).push(inv);
+  }
+  for (const schoolPlan of plan.schools) {
+    schoolPlan.openingBalances = args.cutoverKeyData || (snapshot.fee_invoices ?? []).length > 0
+      ? planOpeningBalances({
+          tenant: tenantById.get(schoolPlan.school.sourceId),
+          feeInvoices: invoicesByTenant.get(schoolPlan.school.sourceId) ?? [],
+          plannedLearners: schoolPlan.learners,
+          blockedLearners: schoolPlan.blocked.filter((b) => b.kind === "learner"),
+          overrides,
+        })
+      : null;
+  }
+
+  // The registers are streamed from their own files (never held whole); skipped in --cutover-key-data mode.
   const registerFile = (session) => join(args.snapshot, session === "morning" ? "attendance.jsonl" : "attendance_afternoon.jsonl");
-  const readAttendance = (session) => readJsonl(registerFile(session));
-  if (!existsSync(registerFile("morning"))) {
+  const readAttendance = args.cutoverKeyData ? () => [] : (session) => readJsonl(registerFile(session));
+  if (!args.cutoverKeyData && !existsSync(registerFile("morning"))) {
     console.log("snapshot has no attendance.jsonl (taken by an older extract.mjs): attendance registers will not be planned. Run extract.mjs again.");
   }
   const blockedFile = join(stateDir, "attendance-blocked.jsonl");
@@ -76,19 +101,25 @@ async function main() {
   const summary = summarisePlan(plan);
   for (const s of summary) {
     const schoolPlan = plan.schools.find((p) => p.school.slug === s.slug);
-    s.attendanceRegisters = await summariseAttendance(schoolPlan.attendance, {
-      readRows: readAttendance,
-      tenantId: schoolPlan.school.sourceId,
-      onBlockedRow: (b) => {
-        pendingBlocked.push(JSON.stringify({ school: s.slug, ...b }));
-        if (pendingBlocked.length >= 1000) flushBlocked();
-      },
-    });
+    s.attendanceRegisters = args.cutoverKeyData
+      ? {}
+      : await summariseAttendance(schoolPlan.attendance, {
+          readRows: readAttendance,
+          tenantId: schoolPlan.school.sourceId,
+          onBlockedRow: (b) => {
+            pendingBlocked.push(JSON.stringify({ school: s.slug, ...b }));
+            if (pendingBlocked.length >= 1000) flushBlocked();
+          },
+        });
+    if (schoolPlan.openingBalances) s.openingBalances = schoolPlan.openingBalances.stats;
     flushBlocked();
   }
   for (const s of summary) {
     console.log(`\n${s.slug}`);
     console.log("  would create:", JSON.stringify(s.toCreate));
+    if (s.openingBalances) {
+      console.log("  opening balances:", JSON.stringify(s.openingBalances));
+    }
     if (Object.keys(s.blocked).length) {
       console.log("  BLOCKED (will not be copied):", JSON.stringify(s.blocked));
       for (const [reason, n] of Object.entries(s.blockedReasons)) console.log(`    ${n} x ${reason}`);
@@ -104,7 +135,19 @@ async function main() {
   writeFileSync(
     join(stateDir, "plan-report.json"),
     JSON.stringify(
-      { plannedAt: new Date().toISOString(), summary, details: plan.schools.map((s) => ({ slug: s.school.slug, blocked: s.blocked, warnings: s.warnings })) },
+      {
+        plannedAt: new Date().toISOString(),
+        cutoverKeyData: args.cutoverKeyData,
+        summary,
+        details: plan.schools.map((s) => ({
+          slug: s.school.slug,
+          blocked: s.blocked,
+          warnings: s.warnings,
+          ...(s.openingBalances
+            ? { openingBalancesBlocked: s.openingBalances.blocked, openingBalancesCredits: s.openingBalances.credits }
+            : {}),
+        })),
+      },
       null,
       2,
     ),

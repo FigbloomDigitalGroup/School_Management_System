@@ -28,7 +28,12 @@ import {
   stockUsage,
   type ReportBucket,
 } from "../../modules/inventory/stockReports.js";
-import { notFound, validationError } from "../errors.js";
+import { withSystemTenantTransaction } from "../../db/systemTenantTransaction.js";
+import { AppError, notFound, validationError } from "../errors.js";
+import { assertSharedBloomRateLimit, getBloomAiProvider } from "../../modules/ai/bloomProvider.js";
+import { stockFlagsForAi, stockInsightsPrompt, stockInsightsRange, StockInsightsResponseSchema, stockLevelsForAi } from "../../modules/ai/stockInsights.js";
+import { recordSecurityEvent } from "../../modules/audit/audit.js";
+import { schoolToday } from "../../modules/tenancy/schoolClock.js";
 import { assertUuid, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
@@ -135,11 +140,17 @@ const CloseBody = z.strictObject({
   note: z.string().max(1000).nullable().optional(),
 });
 
+const StockInsightsBody = z.strictObject({
+  from: calendarDateString,
+  to: calendarDateString,
+});
+
 export const INVENTORY_STOCK_REQUEST_SCHEMAS = {
   "POST /v1/tenants/{tenantId}/inventory/items": ItemBody,
   "PATCH /v1/tenants/{tenantId}/inventory/items/{itemId}": ItemPatch,
   "POST /v1/tenants/{tenantId}/inventory/issues": IssueBody,
   "POST /v1/tenants/{tenantId}/inventory/movements": MovementBody,
+  "POST /v1/tenants/{tenantId}/inventory/stock-insights": StockInsightsBody,
 } as const;
 
 const P = "/v1/tenants/:tenantId/inventory";
@@ -357,5 +368,86 @@ export async function registerInventoryRoutes(app: FastifyInstance, pool: AppPoo
         }),
       };
     });
+  });
+
+  // Port of Supabase `stock_insights` (kept OFF at launch via BLOOM_STOCK_INSIGHTS_ENABLED=false).
+  app.post(`${P}/stock-insights`, async (request) => {
+    const params = request.params as { tenantId: string };
+    const body = parseOrThrow(StockInsightsBody, request.body, "from and to are required");
+
+    const prep = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.inventory.read", { ip, deferAudit: true });
+      if (!app.appConfig.bloomStockInsightsEnabled) {
+        throw new AppError(503, "ai_feature_disabled", "Stock AI insights are not enabled yet.");
+      }
+      const range = stockInsightsRange(body.from, body.to);
+      const settingsRes = await tx.query<{ ai_enabled?: boolean }>(
+        `SELECT ai_enabled FROM finance_ai_helper_settings WHERE tenant_id = $1`,
+        [params.tenantId],
+      );
+      const schoolAiEnabled = Boolean(settingsRes.rows[0]) && settingsRes.rows[0]?.ai_enabled !== false;
+      if (!schoolAiEnabled && !auth.authz.isSuperAdmin) {
+        throw new AppError(403, "forbidden", "Bloom AI is not enabled for this school.");
+      }
+      await assertSharedBloomRateLimit(tx, { userId: auth.user.id, tenantId: params.tenantId });
+      const schoolRow = await tx.query<{ name: string }>(`SELECT name FROM tenants WHERE id = $1`, [params.tenantId]);
+      const today = await schoolToday(tx, params.tenantId);
+      const flagsRes = await stockFlags(tx, { tenantId: params.tenantId, from: range.from, to: range.to });
+      const levelsRes = await stockLevels(tx, { tenantId: params.tenantId, asOf: today });
+      const flags = stockFlagsForAi(flagsRes.flags);
+      const levels = stockLevelsForAi(levelsRes.levels);
+      return {
+        range,
+        today,
+        schoolName: schoolRow.rows[0]?.name ?? "",
+        flagsCount: flags.length,
+        levelsCount: levels.length,
+        prompt: stockInsightsPrompt({ schoolName: schoolRow.rows[0]?.name ?? "", today, range, flags, levels }),
+        userId: auth.user.id,
+        role: auth.authz.role,
+        isSuperAdmin: auth.authz.isSuperAdmin,
+        ip,
+      };
+    });
+
+    const out = await getBloomAiProvider(app.appConfig).generate({
+      tenantId: params.tenantId,
+      actorUserId: prep.userId,
+      actorRole: prep.role,
+      isSuperAdmin: prep.isSuperAdmin,
+      requestedScope: "school",
+      allowedScopes: ["public", "school"],
+      prompt: prep.prompt,
+    });
+
+    if (out.status === "not_configured") {
+      throw new AppError(503, "ai_provider_not_configured", "Bloom AI provider is not configured.");
+    }
+    if (out.status === "unavailable") {
+      throw new AppError(503, "ai_provider_unavailable", "Bloom AI is temporarily unavailable.");
+    }
+
+    let parsedInsights: unknown;
+    try {
+      parsedInsights = JSON.parse(out.answer);
+    } catch {
+      throw new AppError(502, "ai_bad_response", "Bloom AI returned an invalid stock insights payload.");
+    }
+    const insights = StockInsightsResponseSchema.safeParse(parsedInsights);
+    if (!insights.success) {
+      throw new AppError(502, "ai_bad_response", "Bloom AI returned an invalid stock insights payload.");
+    }
+
+    await withSystemTenantTransaction(pool, { tenantId: params.tenantId, userId: prep.userId }, (tx) =>
+      recordSecurityEvent(tx, {
+        eventType: "ai.stock_insights.requested",
+        actorUserId: prep.userId,
+        tenantId: params.tenantId,
+        detail: { from: prep.range.from, to: prep.range.to, flagsCount: prep.flagsCount, levelsCount: prep.levelsCount },
+        ip: prep.ip,
+      }),
+    );
+
+    return { from: prep.range.from, to: prep.range.to, insights: insights.data };
   });
 }

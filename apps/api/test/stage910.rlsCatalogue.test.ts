@@ -14,7 +14,7 @@ const ALL_NEW_TABLES = tablesCreatedFrom(29, MIGRATIONS_DIR);
  * all (operator-only quarantine, written through a SECURITY DEFINER function). Each is asserted below to be
  * RLS-forced and to hold no privilege for figbloom_app or figbloom_worker, so this is not a silent exemption.
  */
-const OPERATOR_ONLY_TABLES = ["finance_mpesa_unmatched_callbacks", "account_tokens", "worker_heartbeats", "guardian_invitations", "guardian_accounts", "finance_unmatched_cases", "finance_unmatched_case_notes", "learner_accounts", "plan_pricing", "platform_subscriptions", "platform_invoices", "platform_incidents", "organization_signups"];
+const OPERATOR_ONLY_TABLES = ["finance_mpesa_unmatched_callbacks", "account_tokens", "worker_heartbeats", "guardian_invitations", "guardian_accounts", "finance_unmatched_cases", "finance_unmatched_case_notes", "learner_accounts", "plan_pricing", "platform_subscriptions", "platform_invoices", "platform_incidents", "organization_signups", "platform_organization_links", "platform_sync_queue", "platform_webhook_deliveries", "figbloom_auth_exchanges"];
 /** User-scoped (session user GUC), not tenant-scoped school tables. */
 const USER_SCOPED_TABLES = ["notification_preferences", "device_tokens", "mfa_factors", "mfa_recovery_codes"] as const;
 /**
@@ -25,11 +25,18 @@ const USER_SCOPED_TABLES = ["notification_preferences", "device_tokens", "mfa_fa
 const PLATFORM_CATALOGUE_TABLES = ["curriculum_reference_entries"] as const;
 const PLATFORM_CATALOGUE_SELECT_QUAL =
   "((tenant_id IS NULL) OR (tenant_id = app_current_tenant_id()))";
+/**
+ * Platform-wide read-only reference data with no tenant_id (migration 167: the statutory public-holiday calendar): every school
+ * reads the same rows, and the only writes go through platform-only definer functions. figbloom_app may SELECT only.
+ * Asserted separately below, so this is not a silent exemption.
+ */
+const PLATFORM_REFERENCE_TABLES = ["public_holidays"] as const;
 const STAGE910_TABLES = ALL_NEW_TABLES.filter(
   (t) =>
     !OPERATOR_ONLY_TABLES.includes(t) &&
     !(USER_SCOPED_TABLES as readonly string[]).includes(t) &&
-    !(PLATFORM_CATALOGUE_TABLES as readonly string[]).includes(t),
+    !(PLATFORM_CATALOGUE_TABLES as readonly string[]).includes(t) &&
+    !(PLATFORM_REFERENCE_TABLES as readonly string[]).includes(t),
 );
 
 describe("Stage 9/10 RLS catalogue", () => {
@@ -107,6 +114,35 @@ describe("Stage 9/10 RLS catalogue", () => {
         [table],
       );
       expect(policies.rowCount).toBe(0);
+    }
+  });
+
+  it("platform reference tables are RLS-forced, readable by every school, and not writable by figbloom_app", async () => {
+    for (const table of PLATFORM_REFERENCE_TABLES) {
+      expect(ALL_NEW_TABLES).toContain(table);
+      const flags = await ctx.pool.query<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>(
+        `SELECT relrowsecurity, relforcerowsecurity FROM pg_class
+          WHERE relname = $1 AND relnamespace = 'public'::regnamespace`,
+        [table],
+      );
+      expect(flags.rows[0]).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
+      const grants = await ctx.pool.query<{ grantee: string; privilege_type: string }>(
+        `SELECT grantee, privilege_type FROM information_schema.role_table_grants
+          WHERE table_schema = 'public' AND table_name = $1 AND grantee IN ('figbloom_app', 'figbloom_worker')`,
+        [table],
+      );
+      expect(grants.rows).toEqual([{ grantee: "figbloom_app", privilege_type: "SELECT" }]);
+      const policies = await ctx.pool.query<{ policyname: string; qual: string | null; with_check: string | null; cmd: string }>(
+        `SELECT policyname, qual, with_check, cmd FROM pg_policies
+          WHERE schemaname = 'public' AND tablename = $1 AND 'figbloom_app' = ANY (roles::text[])`,
+        [table],
+      );
+      expect(policies.rows.length).toBeGreaterThan(0);
+      for (const p of policies.rows) {
+        expect(p.cmd).toBe("SELECT");
+        expect(p.qual).toBe("true");
+        expect(p.with_check).toBeNull();
+      }
     }
   });
 

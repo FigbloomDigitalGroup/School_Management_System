@@ -20,6 +20,9 @@ import { financeHarness } from "./support/financeHarness.js";
  * | modules/finance/mpesa.ts          | 2 | operator context mismatch; settle without checkout | invariant   | no: the operator path answers 'inconclusive' first; callbacks and the job locate the payment BY checkout id |
  * | modules/finance/mpesaProvider.ts  | 6 | provider unconfigured / auth / push / query failed | operational | no: every caller catches it (503 / inconclusive / retry) |
  * | modules/account/resendNotifier.ts | 4 | RESEND_API_KEY set but ACCOUNT_EMAIL_FROM / ACCOUNT_LINK_BASE_URL unusable | startup config | no: only index.ts main() calls resendNotifierFromEnv, before the server listens |
+ * | modules/account/sesNotifier.ts    | 8 | EMAIL_PROVIDER=ses but the region, sender, link origin or credentials are unusable | startup config | no: only index.ts main() calls sesNotifierFromEnv, before the server listens |
+ * | modules/auth/figbloomCognito.ts   | 16 | Cognito token exchange failed, or the ID token / JWKS did not verify (signature, issuer, audience, expiry, nonce ...) | operational | no: the one caller (the /v1/auth/figbloom/callback route) catches every one, counts the failure against the IP and redirects to the sign-in page; a raw Error never reaches the client |
+ * | platform/figbloomUsers.ts         | 1 | Platform POST /users answered without a user sub    | operational | no: only the figbloom-backfill operator script calls it, and its main() catches and reports |
  * | modules/identity/password.ts      | 1 | crypto.argon2 unavailable (Node < 24.7)            | startup/environment | no |
  * | modules/storage/storageProvider.ts| 2 | S3 provider built with neither static keys nor a credentials provider; signing with static keys that are not there | invariant | no: storageProviderFromEnv builds it only when one of the two exists, and signs with static keys only when they are set |
  * | src/worker/index.ts               | 1 | worker configuration                               | startup     | n/a (not an HTTP path) |
@@ -32,6 +35,8 @@ const EXPECTED: Record<string, number> = {
   "db/tenantContext.ts": 1,
   "db/tenantTransaction.ts": 1,
   "modules/account/resendNotifier.ts": 4, // startup refusals: e-mail on (RESEND_API_KEY) but the sender or link origin is unusable
+  "modules/account/sesNotifier.ts": 8, // startup refusals: e-mail on (EMAIL_PROVIDER=ses) but the region, sender, link origin or credentials are unusable
+  "modules/auth/figbloomCognito.ts": 16, // Cognito code exchange / ID-token verification failures; the callback route catches each one (redirect, never a 500)
   "modules/auth/sessionProof.ts": 2,
   "modules/directory/documents.ts": 1,
   "modules/directory/guardians.ts": 1,
@@ -44,6 +49,7 @@ const EXPECTED: Record<string, number> = {
   "modules/inventory/inventory.ts": 1, // database bigint outside JS safe range; the write path cannot create this condition
   "modules/identity/password.ts": 1,
   "modules/storage/storageProvider.ts": 2, // programming errors: an S3 provider without any credentials source; the env builder never creates one
+  "platform/figbloomUsers.ts": 1, // Platform POST /users answered without a sub; only the operator backfill script calls it
   "worker/index.ts": 1,
 };
 

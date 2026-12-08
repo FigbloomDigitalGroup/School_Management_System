@@ -13,6 +13,10 @@ import { challengeMfa, disableTotp, enrollTotp, regenerateRecoveryCodes, verifyA
 import { guardMfaAttempt, loadMfaState, recordMfaFailure } from "../../modules/auth/mfaPolicy.js";
 import type { IdentityDb } from "../../db/sql.js";
 import {
+  buildFigbloomSignOutUrl,
+  isCognitoConfigured,
+} from "../../modules/auth/figbloomCognito.js";
+import {
   changePassword,
   loginWithEmail,
   loginWithLoginId,
@@ -114,15 +118,29 @@ export async function registerAuthRoutes(
   });
 
   app.post("/v1/auth/logout", async (request, reply) => {
-    await withIdentityAccess(
+    const authMethod = await withIdentityAccess(
       pool,
       async (db) => {
         const auth = await requireSessionAuth(db, request);
+        let method = "password";
+        try {
+          const ctxRes = await db.query<{ ctx: { auth_method?: string } }>(
+            `SELECT public.auth_figbloom_session_context($1::uuid, $2::uuid, NULL::uuid) AS ctx`,
+            [auth.user.id, auth.session.id],
+          );
+          if (ctxRes.rows[0]?.ctx?.auth_method) method = ctxRes.rows[0].ctx.auth_method;
+        } catch {
+          // Graceful fallback during rolling deployments prior to migration 169.
+        }
         await logout(db, config, auth.session, clientIp(request));
+        return method;
       },
       { acquireTimeoutMs: config.poolAcquireTimeoutMs },
     );
-    return reply.send({ ok: true });
+    return reply.send({
+      ok: true,
+      figbloomSignOutUrl: buildFigbloomSignOutUrl(config, authMethod),
+    });
   });
 
   app.get("/v1/auth/me", async (request) => {
@@ -163,6 +181,26 @@ export async function registerAuthRoutes(
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
     }
+    let figbloomCtx: {
+      auth_method?: string;
+      identity_sub?: string | null;
+      platform_tenant_id?: string | null;
+    } = {};
+    try {
+      const fbRes = await withIdentityUserScope(
+        pool,
+        auth.user.id,
+        (db) =>
+          db.query<{ ctx: typeof figbloomCtx }>(
+            `SELECT public.auth_figbloom_session_context($1::uuid, $2::uuid, $3::uuid) AS ctx`,
+            [auth.user.id, auth.session.id, authz?.tenantId ?? null],
+          ),
+        { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+      );
+      figbloomCtx = fbRes.rows[0]?.ctx ?? {};
+    } catch {
+      figbloomCtx = {};
+    }
     return {
       user: auth.user,
       session: {
@@ -180,6 +218,15 @@ export async function registerAuthRoutes(
       authz: authz
         ? { role: authz.role, tenantId: authz.tenantId, isSuperAdmin: authz.isSuperAdmin }
         : null,
+      figbloom: {
+        barEnabled: config.figbloomBarEnabled,
+        portalUrl: config.figbloomPortalUrl,
+        cognitoSignIn: config.cognitoSignInEnabled && isCognitoConfigured(config),
+        autoSignIn: config.figbloomAutoSignInEnabled && isCognitoConfigured(config),
+        userSub: figbloomCtx.identity_sub ?? null,
+        authMethod: figbloomCtx.auth_method === "cognito" ? "cognito" : "password",
+        platformTenantId: figbloomCtx.platform_tenant_id ?? null,
+      },
     };
   });
 

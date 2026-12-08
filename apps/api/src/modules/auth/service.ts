@@ -224,6 +224,55 @@ export async function loginWithEmail(
   });
 }
 
+export async function completeCognitoLogin(
+  pool: AppPool,
+  config: AppConfig,
+  input: {
+    userId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  },
+): Promise<{ token: string; user: PublicUser; session: SessionRow }> {
+  const memberships = await withIdentityUserScope(pool, input.userId, (db) =>
+    listMembershipsForUser(db, input.userId),
+  );
+  const activeTenantId = memberships.length === 1 ? memberships[0]!.tenant_id : null;
+
+  return withIdentityAccess(pool, async (db) => {
+    const org = await db.query<{ organization_id: string }>(
+      `SELECT organization_id FROM organization_memberships WHERE user_id = $1 LIMIT 1`,
+      [input.userId],
+    );
+    const { token, session } = await createSession(db, config, {
+      userId: input.userId,
+      activeTenantId,
+      activeOrganizationId: org.rows[0]?.organization_id ?? null,
+      userAgent: input.userAgent,
+      ip: input.ip,
+    });
+    await db.query(`SELECT public.auth_mark_session_cognito($1::uuid, $2::uuid)`, [
+      session.id,
+      input.userId,
+    ]);
+    const user = await loadUser(db, input.userId);
+    await recordSecurityEvent(db, {
+      eventType: "auth.cognito.sign_in",
+      actorUserId: user.id,
+      tenantId: activeTenantId,
+      detail: { method: "cognito" },
+      ip: input.ip ?? null,
+    });
+    await recordSecurityEvent(db, {
+      eventType: "auth.login.success",
+      actorUserId: user.id,
+      tenantId: activeTenantId,
+      detail: { method: "cognito" },
+      ip: input.ip ?? null,
+    });
+    return { token, user, session };
+  });
+}
+
 export async function loginWithLoginId(
   pool: AppPool,
   config: AppConfig,

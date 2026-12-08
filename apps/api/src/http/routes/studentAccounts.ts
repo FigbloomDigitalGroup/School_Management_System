@@ -127,7 +127,7 @@ export async function registerStudentAccountRoutes(app: FastifyInstance, pool: A
     assertUuid(params.attemptId, "attemptId");
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       const learnerId = await ownLearnerId(tx, auth, ip);
-      return { attempt: await getMyAttempt(tx, { tenantId: params.tenantId, learnerId, attemptId: params.attemptId }) };
+      return { attempt: await getMyAttempt(tx, { tenantId: params.tenantId, learnerId, attemptId: params.attemptId, actorUserId: auth.user.id, ip }) };
     });
   });
 

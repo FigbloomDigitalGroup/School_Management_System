@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  apiChangePassword, apiLoginWithEmail, apiLoginWithSchool, apiLogout, apiMfaChallenge, apiMfaEnroll, apiMfaVerify, apiPasswordProblem, apiReauth,
-  continueSignIn, forgetApiSchools, hasSession, isApiError, safeReturnPath, SchoolNotFoundError, signOutReasonNotice, userMessage,
-  type MfaEnrolment, type SignInStep,
+  apiChangePassword, apiFigbloomConfig, apiLoginWithEmail, apiLoginWithSchool, apiLogout, apiMfaChallenge, apiMfaEnroll, apiMfaVerify, apiPasswordProblem, apiReauth,
+  continueSignIn, figbloomStartUrl, forgetApiSchools, hasSession, isApiError, safeReturnPath, SchoolNotFoundError, shouldAttemptFigbloomAutoSignIn, signOutReasonNotice, userMessage,
+  type FigbloomAuthConfig, type MfaEnrolment, type SignInStep,
 } from "@figbloom/shared";
 import { AuthLayout, type Scene } from "../components/AuthLayout";
 import { Button } from "../components/ui/Button";
@@ -16,6 +16,22 @@ const WELCOME: Scene = {
   headline: "One school, everyone in it.",
   tagline: "Admins, teachers, learners, parents, drivers and every other member of staff each have their own way in.",
 };
+
+const AUTO_TRIED_STORAGE_KEY = "figbloom.signin.auto_tried";
+const AUTO_TRIED_TTL_MS = 5 * 60_000;
+
+function figbloomErrorNotice(code: string | null): string {
+  if (code === "no_account") {
+    return "Your Figbloom account does not have access to Schools. Ask your school administrator to add you.";
+  }
+  if (code === "use_school_login") {
+    return "Learners and parents sign in using the School login ID tab.";
+  }
+  if (code === "sign_in_failed") {
+    return "Figbloom sign-in could not be completed. Try again.";
+  }
+  return "";
+}
 
 type Stage = "checking" | "credentials" | SignInStep;
 
@@ -31,11 +47,20 @@ export function ApiSignIn() {
   const nav = useNavigate();
   const [searchParams] = useSearchParams();
   const nextParam = searchParams.get("next");
+  const figbloomError = searchParams.get("figbloom_error");
   const initialNotice = searchParams.get("invited") === "1"
     ? "Invitation accepted. Sign in with your email and new password."
-    : signOutReasonNotice(searchParams.get("reason"));
+    : figbloomErrorNotice(figbloomError) || signOutReasonNotice(searchParams.get("reason"));
   const [stage, setStage] = useState<Stage>("checking");
   const [notice, setNotice] = useState(initialNotice);
+  const [figbloomCfg, setFigbloomCfg] = useState<FigbloomAuthConfig>({
+    cognitoSignIn: false,
+    passwordSignIn: true,
+    autoSignIn: false,
+    barEnabled: false,
+    portalUrl: "",
+    startUrl: null,
+  });
 
   const proceed = useCallback(async () => {
     try {
@@ -55,15 +80,48 @@ export function ApiSignIn() {
     }
   }, [nav, nextParam]);
 
-  // A session kept from earlier: carry on from where it stands. Without one, the form.
+  // A session kept from earlier: carry on from where it stands. Without one, check portal auto-sign-in or show the form.
   useEffect(() => {
     let alive = true;
-    void hasSession().then((has) => {
+    void Promise.all([hasSession(), apiFigbloomConfig().catch(() => null)]).then(([has, cfg]) => {
       if (!alive) return;
-      if (has) void proceed(); else setStage("credentials");
+      if (cfg) setFigbloomCfg(cfg);
+      if (has) {
+        void proceed();
+        return;
+      }
+      if (
+        cfg &&
+        cfg.cognitoSignIn &&
+        cfg.autoSignIn &&
+        cfg.startUrl &&
+        !figbloomError &&
+        shouldAttemptFigbloomAutoSignIn(window.location.search)
+      ) {
+        let alreadyTried = false;
+        try {
+          const raw = window.sessionStorage.getItem(AUTO_TRIED_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as { at?: number };
+            if (typeof parsed.at === "number" && Date.now() - parsed.at < AUTO_TRIED_TTL_MS) {
+              alreadyTried = true;
+            }
+          }
+          if (!alreadyTried) {
+            window.sessionStorage.setItem(AUTO_TRIED_STORAGE_KEY, JSON.stringify({ at: Date.now() }));
+          }
+        } catch {
+          // Blocked storage: proceed cleanly with server-side loop cookie guard.
+        }
+        if (!alreadyTried) {
+          window.location.assign(figbloomStartUrl(cfg.startUrl, { auto: true, next: nextParam }));
+          return;
+        }
+      }
+      setStage("credentials");
     });
     return () => { alive = false; };
-  }, [proceed]);
+  }, [proceed, figbloomError, nextParam]);
 
   async function abandon() {
     await apiLogout();
@@ -79,7 +137,7 @@ export function ApiSignIn() {
           <p role="alert" className="mb-4 rounded-lg border border-orange-line bg-warn-bg px-4 py-3 text-body text-warn-ink">{notice}</p>
         )}
         {stage === "checking" && <p role="status" className="text-body text-ink-muted">Checking your sign-in…</p>}
-        {stage === "credentials" && <CredentialsStep onSignedIn={proceed} />}
+        {stage === "credentials" && <CredentialsStep onSignedIn={proceed} figbloomCfg={figbloomCfg} nextParam={nextParam} />}
         {stage === "change-password" && <ChangePasswordStep onDone={proceed} onCancel={abandon} />}
         {stage === "mfa-enroll" && <EnrolStep onDone={proceed} onCancel={abandon} />}
         {stage === "mfa-challenge" && <ChallengeStep onDone={proceed} onCancel={abandon} />}
@@ -110,7 +168,15 @@ function CancelLink({ onCancel }: { onCancel: () => void }) {
 
 type SignInMode = "email" | "school";
 
-function CredentialsStep({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
+function CredentialsStep({
+  onSignedIn,
+  figbloomCfg,
+  nextParam,
+}: {
+  onSignedIn: () => Promise<void>;
+  figbloomCfg: FigbloomAuthConfig;
+  nextParam: string | null;
+}) {
   const [mode, setMode] = useState<SignInMode>("email");
   const [email, setEmail] = useState("");
   const [school, setSchool] = useState("");
@@ -120,6 +186,8 @@ function CredentialsStep({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
 
   const bySchool = mode === "school";
+  const showCognito = !bySchool && figbloomCfg.cognitoSignIn && !!figbloomCfg.startUrl;
+  const showPasswordForm = bySchool || figbloomCfg.passwordSignIn || !showCognito;
   const ready = bySchool ? !!school.trim() && !!loginId.trim() && !!password : !!email.trim() && !!password;
 
   function pick(next: SignInMode) {
@@ -148,7 +216,16 @@ function CredentialsStep({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   }
 
   return (
-    <Card title="Sign in" lead={bySchool ? "Use the school address, login ID and password the school office gave you." : "Use the email and password you were given."}>
+    <Card
+      title="Sign in"
+      lead={
+        bySchool
+          ? "Use the school address, login ID and password the school office gave you."
+          : showCognito && !showPasswordForm
+            ? "Staff and administrators sign in with their Figbloom account."
+            : "Use the email and password you were given."
+      }
+    >
       <div role="group" aria-label="How you sign in" className="mb-4 grid grid-cols-2 gap-1 rounded-lg bg-page p-1 text-[12.5px] font-semibold">
         {([["email", "Email"], ["school", "School login ID"]] as const).map(([m, label]) => (
           <button
@@ -159,28 +236,53 @@ function CredentialsStep({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
           </button>
         ))}
       </div>
-      <form onSubmit={(e) => void submit(e)} className="grid gap-3.5">
-        {bySchool ? (
-          <>
-            <TextField
-              id="api-school" label="School address" autoComplete="organization" autoCapitalize="none" spellCheck={false} autoFocus
-              hint="The name in your school's web address, after /s/ (for example alliance)." value={school} onChange={(e) => setSchool(e.target.value)}
-            />
-            <TextField id="api-login-id" label="Login ID" autoComplete="username" autoCapitalize="characters" spellCheck={false} mono value={loginId} onChange={(e) => setLoginId(e.target.value)} />
-          </>
-        ) : (
-          <TextField id="api-email" label="Email" type="email" autoComplete="username" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
-        )}
-        <TextField
-          id="api-password" label="Password" type="password" showToggle autoComplete="current-password"
-          value={password} onChange={(e) => setPassword(e.target.value)} error={error || undefined}
-        />
-        <Button type="submit" variant="primary" block disabled={busy || !ready}>{busy ? "Signing in…" : "Sign in"}</Button>
-      </form>
+      {showCognito && (
+        <div className="mb-4 grid gap-3">
+          <Button
+            type="button"
+            variant="primary"
+            block
+            onClick={() => window.location.assign(figbloomStartUrl(figbloomCfg.startUrl!, { next: nextParam }))}
+          >
+            Sign in with Figbloom
+          </Button>
+          {showPasswordForm && (
+            <div className="flex items-center gap-2 text-[11.5px] text-ink-faint">
+              <div className="h-px flex-1 bg-line" />
+              <span>or email and password</span>
+              <div className="h-px flex-1 bg-line" />
+            </div>
+          )}
+        </div>
+      )}
+      {showPasswordForm ? (
+        <form onSubmit={(e) => void submit(e)} className="grid gap-3.5">
+          {bySchool ? (
+            <>
+              <TextField
+                id="api-school" label="School address" autoComplete="organization" autoCapitalize="none" spellCheck={false} autoFocus
+                hint="The name in your school's web address, after /s/ (for example alliance)." value={school} onChange={(e) => setSchool(e.target.value)}
+              />
+              <TextField id="api-login-id" label="Login ID" autoComplete="username" autoCapitalize="characters" spellCheck={false} mono value={loginId} onChange={(e) => setLoginId(e.target.value)} />
+            </>
+          ) : (
+            <TextField id="api-email" label="Email" type="email" autoComplete="username" autoFocus={!showCognito} value={email} onChange={(e) => setEmail(e.target.value)} />
+          )}
+          <TextField
+            id="api-password" label="Password" type="password" showToggle autoComplete="current-password"
+            value={password} onChange={(e) => setPassword(e.target.value)} error={error || undefined}
+          />
+          <Button type="submit" variant={showCognito ? "secondary" : "primary"} block disabled={busy || !ready}>
+            {busy ? "Signing in…" : "Sign in"}
+          </Button>
+        </form>
+      ) : null}
       <p className="mt-4 text-[12px] leading-relaxed text-ink-faint">
         {bySchool
           ? "Forgot your password or login ID? Ask the school office: they can give you a new one."
-          : <Link to="/forgot-password" className="font-medium text-forest hover:underline">Forgot your password?</Link>}
+          : showCognito && !showPasswordForm
+            ? "Use your Figbloom account password. Forgot it? Reset it on the Figbloom sign-in page."
+            : <Link to="/forgot-password" className="font-medium text-forest hover:underline">Forgot your password?</Link>}
       </p>
       {!bySchool && (
         <p className="mt-2 text-[12px] leading-relaxed text-ink-faint">

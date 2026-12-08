@@ -32,15 +32,20 @@ export function apiMe(): Promise<ApiMe> {
 }
 
 /** Ends this session on the server and forgets it here. The server's answer does not matter: the person is signed out either way. */
-export async function apiLogout(): Promise<void> {
+export async function apiLogout(): Promise<{ figbloomSignOutUrl: string | null }> {
   const c = apiClient();
+  let figbloomSignOutUrl: string | null = null;
   try {
-    if (c.session()) await c.post("/v1/auth/logout", { tenantId: null, keepSessionOn401: true, timeoutMs: 5_000 });
+    if (c.session()) {
+      const res = await c.post("/v1/auth/logout", { tenantId: null, keepSessionOn401: true, timeoutMs: 5_000 });
+      figbloomSignOutUrl = typeof res?.figbloomSignOutUrl === "string" ? res.figbloomSignOutUrl : null;
+    }
   } catch {
     // Already ended, offline or slow: nothing more to do than forget it.
   } finally {
     c.store.clear();
   }
+  return { figbloomSignOutUrl };
 }
 
 /** Confirms the password for the sensitive-action window (default 300 s). A wrong password is a 401 that keeps the session. */

@@ -1586,6 +1586,9 @@ export async function submitOnlineAttempt(
     ip?: string | null;
     /** Who the mark row names (default: the actor). A learner's own submission is auto-marked by nobody: null. */
     markedBy?: string | null;
+    /** When auto-submitting an overdue attempt from previously saved answers, stamp submitted_at as of the deadline. */
+    submittedAtOverride?: Date;
+    autoSubmitted?: boolean;
   },
 ) {
   const attempt = await tx.query<{
@@ -1619,6 +1622,8 @@ export async function submitOnlineAttempt(
     autoMarked = true;
   } else if (input.score !== undefined) {
     finalScore = input.score;
+  } else if (input.autoSubmitted) {
+    finalScore = 0;
   } else {
     throw validationError("Provide score, or answers for a paper with objective questions");
   }
@@ -1630,10 +1635,15 @@ export async function submitOnlineAttempt(
   if (!ok.rows[0]?.ok) throw validationError("score must be between 0 and the paper max_score");
   const updated = await tx.query<{ id: string; status: string; submitted_at: Date | string; auto_marked: boolean }>(
     `UPDATE online_exam_attempts
-        SET status = 'submitted', submitted_at = now(), answers = $2::jsonb, auto_marked = $3
+        SET status = 'submitted', submitted_at = COALESCE($4::timestamptz, now()), answers = $2::jsonb, auto_marked = $3
       WHERE id = $1 AND status = 'in_progress'
       RETURNING id, status, submitted_at, auto_marked`,
-    [input.attemptId, input.answers ? JSON.stringify(input.answers) : null, autoMarked],
+    [
+      input.attemptId,
+      input.answers ? JSON.stringify(input.answers) : null,
+      autoMarked,
+      input.submittedAtOverride ? input.submittedAtOverride.toISOString() : null,
+    ],
   );
   if (updated.rowCount === 0) throw conflict("This attempt is already submitted");
   const mark = await tx.query<{ id: string; score: string }>(
@@ -1646,7 +1656,7 @@ export async function submitOnlineAttempt(
     eventType: "academics.online_exam.attempt_submitted",
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
-    detail: { attemptId: input.attemptId, paperId: row.paper_id, autoMarked },
+    detail: { attemptId: input.attemptId, paperId: row.paper_id, autoMarked, ...(input.autoSubmitted ? { autoSubmitted: true } : {}) },
     ip: input.ip,
   });
   return {
