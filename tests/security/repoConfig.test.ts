@@ -183,7 +183,8 @@ describe("the web host sends every page the web app routes to the app (apps/web/
   });
 
   it("serves each page an e-mail from the API links to", () => {
-    const notifier = read("apps/api/src/modules/account/resendNotifier.ts");
+    // The link templates are in accountEmail.ts, which both the Resend and the SES notifier use.
+    const notifier = read("apps/api/src/modules/account/accountEmail.ts");
     const links = [...notifier.matchAll(/\$\{linkBaseUrl\}(\/[a-z/-]+)\?/g)].map((m) => m[1]!);
     expect(links).toEqual(expect.arrayContaining(["/accept-invite", "/reset-password", "/signup/verify"]));
     for (const link of new Set(links)) expect(served(link), `${link} (linked from an e-mail) has no rewrite`).toBe(true);
