@@ -14,6 +14,7 @@ platform's exports ([`lib/platform.ts`](lib/platform.ts)):
 |---|---|
 | `SchoolsApiData-prod` | PostgreSQL 16 on RDS, the generated secrets, the private files bucket ([File storage](#file-storage-s3)), and the security groups that decide who may reach the database. Termination protected. The database has deletion protection and takes a snapshot on removal. Secrets and the bucket are kept even if the stack goes. |
 | `SchoolsApi-prod` | The image (built from `infra/api/Dockerfile`), the ECS cluster, the **api** service (2 tasks), the **worker** service (1 task), the **ops** task definition for one-off commands (plus, only in a deploy given `-c opsRun`, the custom resource that starts it), and the host rule on the shared load balancer. |
+| `SchoolsWeb-prod` | The web app on AWS instead of Vercel: a private S3 bucket behind CloudFront at `schoolmanagement.figbloom.org` ([The web app](#the-web-app-s3--cloudfront)). Termination protected. Added only when its certificate exists (`infra/scripts/cdk.sh` looks for it). |
 
 `api/entrypoint.mjs` is the container's entrypoint. It builds each process's database URL from what ECS
 injects, so a process gets only its own credential. Modes: `api`, `worker`, `release`, `bootstrap-admin`,
@@ -70,6 +71,53 @@ Needs:
    ```
    Then sign in and enrol two-step (required for platform administrators). The token is also in the
    `/figbloom/schools-api/ops` log group for 7 days; once used it is worthless.
+
+## The web app (S3 + CloudFront)
+
+The web app (`apps/web`, built for the API: `VITE_BACKEND=api`) is served from AWS, not Vercel. `SchoolsWeb-prod` is a **private S3 bucket
+behind CloudFront** at **https://schoolmanagement.figbloom.org** (`settings.webOrigins[0]`, the address the API already allows and e-mails
+link to). The code is `lib/web-stack.ts` (the resources) and `lib/web-headers.ts` (headers and path rules); `test/web.test.ts` pins both.
+
+- Only the distribution can read the bucket (origin access control). No website endpoint, no public access, plain HTTP refused.
+- A path with no file extension is a page of the app and loads `index.html` (the app routes on the client); a path with an extension is
+  a file, and a missing one is a 404 that shows `404.html`. `/privacy` and `/delete-account` keep their short addresses (the policy's
+  own canonical link, the store listings). So a **new app route needs no rewrite**, which `vercel.json` needed.
+- The headers of `apps/web/vercel.json` are on every response (HSTS, frame, nosniff, referrer policy, Content-Security-Policy), and
+  `X-Robots-Tag: noindex` on the sign-in, invitation, Figbloom return and signed-in pages. The policy differs from `vercel.json`'s in
+  four ways: no Supabase hosts, no LiveKit hosts (calls and live classes are off at launch), this stage's API and files bucket only,
+  and `https://erp.figbloom.org` for the Figbloom bar's script. CloudFront refuses a header value over 1,783 characters; the test keeps it under.
+- Hashed files (`assets/`) are cached for a year, pictures for a day, pages not at all. A release uploads the files first and the pages
+  last, then clears CloudFront's copies. Nothing is deleted, so a tab left open on last release still finds its files.
+- DNS for `figbloom.org` is at **cloudoon, not Route 53**: the stack makes no DNS record. It prints the name to point the address at.
+
+Rough cost: a few dollars a month at a school's traffic (CloudFront price class 200, which includes Africa; S3 and the function are cents). An estimate, not a quote.
+
+### First deployment
+
+None of this changes what visitors see: they keep reaching Vercel until the DNS record in step 5 is changed.
+
+1. **Certificate, in us-east-1** (CloudFront reads certificates only from there). Add its validation CNAME at the figbloom.org DNS host and keep it forever:
+   ```sh
+   aws acm request-certificate --profile figbloom-prod --region us-east-1 --domain-name schoolmanagement.figbloom.org --validation-method DNS
+   aws acm describe-certificate --profile figbloom-prod --region us-east-1 --certificate-arn <arn>      --query 'Certificate.[Status, DomainValidationOptions[0].ResourceRecord]'
+   ```
+2. **Deploy the stack.** `sh infra/scripts/cdk.sh diff`, read it, then `sh infra/scripts/cdk.sh deploy`. `cdk.sh` finds the ISSUED certificate and adds `SchoolsWeb-prod`
+   (without one it says so and leaves the stack out). This makes the bucket and the distribution, with no site in it yet. The output `DistributionDomainName`
+   (`dxxxx.cloudfront.net`) is the name to point DNS at. CloudFront takes several minutes to create a distribution.
+3. **Release the site.** `sh infra/scripts/cdk.sh web-release` builds `apps/web` with `VITE_BACKEND=api VITE_API_URL=https://sms-api.figbloom.org` and uploads it.
+   The Google keys the build reads (`VITE_GOOGLE_MAPS_API_KEY`, `VITE_GOOGLE_OAUTH_CLIENT_ID`, `VITE_GOOGLE_PICKER_API_KEY`, `VITE_GOOGLE_CLOUD_PROJECT_NUMBER`,
+   `VITE_MAX_UPLOAD_MB`) come from the environment or `apps/web/.env.production.local`; they are the values in the Vercel project's settings. Needs Node and `npm ci` at the repository root.
+4. **Try it before anyone is sent to it.** Look up a CloudFront address (`nslookup <DistributionDomainName>`), put `<that IP> schoolmanagement.figbloom.org` in your own hosts file,
+   and use the site in a browser: the certificate, the API calls, the file uploads and sign-in then behave exactly as they will after the switch. Remove the line afterwards.
+5. **The switch.** A day before, lower the TTL of the `schoolmanagement` record at cloudoon to 60 seconds. Then change that record from Vercel's name to `DistributionDomainName`.
+   **Rolling back** is changing it back to Vercel's name; keep the Vercel project until the AWS site has run for a while.
+
+Releasing a new version of the site later is `sh infra/scripts/cdk.sh web-release` again.
+
+Staging works the same way: `STAGE=staging WEB_ORIGIN=https://<staging web address> sh infra/scripts/cdk.sh ...`, with the certificate for that address requested in
+**us-east-1 of the staging account**. Its address must also be in the API's `webOrigins` (it is: `WEB_ORIGIN` is the same value).
+
+Not done here: CloudFront access logs, a web application firewall, and a deploy pipeline from GitHub (deploys run from a signed-in machine, like the API's).
 
 ## Releasing a new version
 

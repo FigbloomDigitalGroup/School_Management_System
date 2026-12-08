@@ -5,6 +5,7 @@
 #   sh infra/scripts/cdk.sh diff            # always first: shows what would change
 #   sh infra/scripts/cdk.sh deploy          # asks before widening any permission or network access
 #   sh infra/scripts/cdk.sh synth
+#   sh infra/scripts/cdk.sh web-release     # builds apps/web for the API and uploads it to the web stack (infra/README.md, "The web app")
 #
 # STAGE=staging needs WEB_ORIGIN, the staging web app's address (https://..., comma-separated for more than one: the first is where
 # e-mails link), and defaults the profile to figbloom-staging:
@@ -21,10 +22,11 @@ cd "$(dirname "$0")/.."
 STAGE="${STAGE:-prod}"
 REGION=eu-west-1
 case "$STAGE" in
-  prod) PROFILE="${AWS_PROFILE:-figbloom-prod}"; DOMAIN=sms-api.figbloom.org; STAGE_ARGS="" ;;
+  prod) PROFILE="${AWS_PROFILE:-figbloom-prod}"; DOMAIN=sms-api.figbloom.org; WEB_DOMAIN=schoolmanagement.figbloom.org; STAGE_ARGS="" ;;
   staging)
     PROFILE="${AWS_PROFILE:-figbloom-staging}"; DOMAIN=sms-api-staging.figbloom.org
     [ -n "${WEB_ORIGIN:-}" ] || { echo "STAGE=staging needs WEB_ORIGIN, the staging web app's address (https://...)." >&2; exit 64; }
+    WEB_DOMAIN=$(printf '%s' "${WEB_ORIGIN%%,*}" | sed 's#^https://##; s#:[0-9]*$##')
     STAGE_ARGS="-c stage=staging -c webOrigin=$WEB_ORIGIN" ;;
   *) echo "STAGE must be prod or staging (got '$STAGE')." >&2; exit 64 ;;
 esac
@@ -40,10 +42,29 @@ if [ -z "$CERT" ] || [ "$CERT" = "None" ]; then
   exit 1
 fi
 
+# The web app's certificate lives in us-east-1 (CloudFront reads certificates only from there). Without an ISSUED one the web stack is
+# left out, so the API's stacks deploy exactly as before.
+WEB_CERT=$(aws acm list-certificates --profile "$PROFILE" --region us-east-1 --certificate-statuses ISSUED   --query "CertificateSummaryList[?DomainName=='$WEB_DOMAIN'].CertificateArn | [0]" --output text)
+if [ -z "$WEB_CERT" ] || [ "$WEB_CERT" = "None" ]; then
+  WEB_ARGS=""
+  echo "Note: no ISSUED certificate for $WEB_DOMAIN in us-east-1, so SchoolsWeb-$STAGE is left out (infra/README.md, 'The web app')." >&2
+else
+  WEB_ARGS="-c webCertificateArn=$WEB_CERT"
+fi
+
 case "$cmd" in
+  web-release)
+    # Builds the web app for the API (the only backend the AWS site has) and uploads it: hashed files first, then the pages, then
+    # CloudFront's copies are cleared. The Google keys (VITE_GOOGLE_*) are read from the environment or apps/web/.env.production.local.
+    [ -n "$WEB_ARGS" ] || { echo "No web certificate: deploy the web stack first (infra/README.md, 'The web app')." >&2; exit 1; }
+    ROOT=$(cd .. && { pwd -W 2>/dev/null || pwd; })
+    ( cd "$ROOT" && VITE_BACKEND=api VITE_API_URL="https://$DOMAIN" npm run build --workspace @figbloom/web )
+    [ -f "$ROOT/apps/web/dist/index.html" ] || { echo "The web build produced no apps/web/dist/index.html." >&2; exit 1; }
+    # shellcheck disable=SC2086
+    exec npx cdk deploy "SchoolsWeb-$STAGE" --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS $WEB_ARGS -c webDist="$ROOT/apps/web/dist" --require-approval "${CDK_REQUIRE_APPROVAL:-broadening}" "$@" ;;
   # STAGE_ARGS is two "-c key=value" pairs and is meant to split into words.
   # shellcheck disable=SC2086
-  deploy) exec npx cdk deploy --all --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS --require-approval "${CDK_REQUIRE_APPROVAL:-broadening}" "$@" ;;
+  deploy) exec npx cdk deploy --all --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS $WEB_ARGS --require-approval "${CDK_REQUIRE_APPROVAL:-broadening}" "$@" ;;
   # shellcheck disable=SC2086
-  *) exec npx cdk "$cmd" --all --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS "$@" ;;
+  *) exec npx cdk "$cmd" --all --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS $WEB_ARGS "$@" ;;
 esac

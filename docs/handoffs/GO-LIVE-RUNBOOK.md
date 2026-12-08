@@ -4,6 +4,42 @@ Written 2026-12-04, from the go-live gate run (FIG-1902) and what the repository
 already true, what has to happen before a school uses the system, in what order, and what the school will not have on day one.
 Nothing here was done to production by writing this page.
 
+## Update, 8 December 2026: decisions and the order from here
+
+PR #563 is merged into `dev-joe` (`cb969a4b`), and the plan changed in three ways. **Where this update and the sections below disagree, this update wins.**
+
+Decisions (the owner, 8 Dec):
+
+1. **The web app is served from AWS, not Vercel**: S3 + CloudFront, stack `SchoolsWeb-prod`, defined in this repository's `infra/` (not in a separate `figbloom-platform` repository, which `AWS-CDK-PLATFORM-SPEC.md` says; its Route 53 line is wrong too: `figbloom.org` is at cloudoon). See `infra/README.md`, "The web app".
+2. **`schoolmanagement.figbloom.org` itself switches**: everyone at once, on the cutover day. This replaces section 2's recommendation of a second address.
+3. **Clean start**: every school is created fresh on the API and invites its people again; the Supabase project stays as a read-only archive. Opening balances are typed or imported (`scripts/supabase-to-api/`, cutover key data). Section 5 (copy a school's records) is not used.
+
+What is true now (checked 8 Dec): `dev-joe` is `main` plus 583 commits and includes everything on `main`. Production's API still runs the 24 Nov image (migrations to 098; `dev-joe` has 170). `sms-api.figbloom.org/readyz` answers ready.
+`schoolmanagement.figbloom.org` is a CNAME to Vercel. `figbloom.org`'s name servers are cloudoon. The web app's default backend is now the API (`apps/web/src/lib/client.ts`).
+The production AWS sign-in has expired: `aws login --profile figbloom-prod` (a browser; only the owner can do it).
+
+**A trap to close first.** Vercel builds `main`. The web app now defaults to the API, and production's API cannot yet serve it. Merging `dev-joe` into `main` while Vercel still deploys `main` would put the API build in front of every real school. Either set `VITE_BACKEND=supabase` in the Vercel project's production environment before the merge (reversible, and the Supabase build is still in the code), or merge after the DNS switch.
+
+The order (every step that changes AWS, DNS, `main` or Vercel waits for the owner's go-ahead, one at a time):
+
+| # | Step | Who | Reversible? |
+|---|---|---|---|
+| 1 | Sign in to AWS (`aws login --profile figbloom-prod`). Pin `VITE_BACKEND=supabase` in Vercel (trap above). | Owner | Yes |
+| 2 | Named RDS snapshot of `figbloom-schools-api-prod` (section 3, step 1). Section 1 records the demo school as the only school in production's database (check before relying on it), so the snapshot is insurance, not a rehearsal. | Owner or agent, with go-ahead | n/a |
+| 3 | Pull requests `dev-joe` to `dev-staging` to `main` (`CLAUDE.md`: read `CHANGELOG.md`, run `sh scripts/pre-pr-check.sh`, list the objects and endpoints in the description). | Agent opens, owner merges | No |
+| 4 | **Release the API image**: `sh infra/scripts/cdk.sh diff`, read it, then `deploy` (section 3). It applies migrations 099 to 170 before a task takes traffic. Expect, in the diff, the files bucket and its permissions if it is not deployed yet: ship it in this same release, because the web now has upload buttons switched on (the old advice to hold it back no longer holds). | Owner, with go-ahead | Tasks roll back; the schema does not (snapshot) |
+| 5 | Certificate for `schoolmanagement.figbloom.org` **in us-east-1**, its validation CNAME at cloudoon, then `cdk.sh deploy` (adds `SchoolsWeb-prod`) and `cdk.sh web-release`. | Owner adds the DNS record | Yes: nothing visible changes |
+| 6 | **Try the AWS site before anyone is sent to it**, with a hosts-file line pointing the address at CloudFront (`infra/README.md`, step 4): sign in as `sms.admin@figbloom.org`, open the demo school, make a school, invite someone, upload a file. | Owner | Yes |
+| 7 | The cutover day (the holidays, so Term 1 2027 starts on it): lower the DNS TTL the day before, then change the `schoolmanagement` record from Vercel's name to the distribution's. Roll back by changing it back. | Owner | Yes (minutes) |
+| 8 | After it has run well: retire the Vercel project, delete `apps/web/vercel.json` and its rewrite test (`tests/security/repoConfig.test.ts`; `infra/test/web.test.ts` covers the same ground for AWS). | Owner | No |
+
+Not needed to go live (each can follow): AWS SES in place of Resend (Resend works today; the web address is the same), Figbloom (Cognito) staff sign-in and the Figbloom bar (needs the portal's `BAR_ALLOWED_ORIGINS`
+and the Cognito client secret), the platform sync secrets (`PLATFORM_*`), SMS, M-Pesa, LiveKit and Bloom.
+
+The check that the new image starts with production's existing task definition was run on 8 Dec (the API's configuration loads in `APP_ENV=production` with the environment `infra/lib/service-stack.ts` sets), so the new image does not need a new setting to boot.
+
+---
+
 ## 1. What is true today
 
 | Thing | State | How it is known |
