@@ -20,11 +20,11 @@ const DayOffBody = z.strictObject({
   starts_on: calendarDateString,
   ends_on: calendarDateString,
   name: z.string().min(1).max(120).regex(/\S/),
-  kind: z.enum(DAY_OFF_KINDS).default("school_holiday"),
+  kind: z.enum(DAY_OFF_KINDS).optional(), // absent means "school_holiday" (applied in the route, so the documented schema stays optional)
 });
 
 const PublicHolidayBody = z.strictObject({
-  country_code: z.string().regex(/^[A-Z]{2}$/).default("KE"),
+  country_code: z.string().regex(/^[A-Z]{2}$/).optional(), // absent means "KE" (applied in the route)
   holiday_date: calendarDateString,
   name: z.string().min(1).max(120).regex(/\S/),
 });
@@ -56,7 +56,7 @@ export async function registerHolidayRoutes(app: FastifyInstance, pool: AppPool)
         starts_on: body.starts_on,
         ends_on: body.ends_on,
         name: body.name,
-        kind: body.kind,
+        kind: body.kind ?? "school_holiday",
         ip,
       });
     });
@@ -108,7 +108,7 @@ export async function registerHolidayRoutes(app: FastifyInstance, pool: AppPool)
       async (db) => {
         const res = await db.query<{ id: string }>(
           `SELECT public.platform_upsert_public_holiday($1, $2::date, $3) AS id`,
-          [body.country_code, body.holiday_date, body.name],
+          [body.country_code ?? "KE", body.holiday_date, body.name],
         );
         const id = res.rows[0]!.id;
         const row = (

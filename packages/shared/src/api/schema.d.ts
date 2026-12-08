@@ -13178,6 +13178,18 @@ export interface components {
             due_on: string;
             reason?: string;
         };
+        SchoolDayOffRequest: {
+            starts_on: string;
+            ends_on: string;
+            name: string;
+            /** @enum {string} */
+            kind?: "school_holiday" | "mid_term" | "closure" | "other";
+        };
+        PlatformPublicHolidayRequest: {
+            country_code?: string;
+            holiday_date: string;
+            name: string;
+        };
         GenericObject: {
             [key: string]: unknown;
         };
@@ -35356,15 +35368,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    /** Format: date */
-                    starts_on: string;
-                    /** Format: date */
-                    ends_on: string;
-                    name: string;
-                    /** @enum {string} */
-                    kind?: "school_holiday" | "mid_term" | "closure" | "other";
-                };
+                "application/json": components["schemas"]["SchoolDayOffRequest"];
             };
         };
         responses: {
@@ -35451,12 +35455,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    country_code?: string;
-                    /** Format: date */
-                    holiday_date: string;
-                    name: string;
-                };
+                "application/json": components["schemas"]["PlatformPublicHolidayRequest"];
             };
         };
         responses: {
@@ -35636,6 +35635,7 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -35661,6 +35661,7 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -35686,6 +35687,7 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
         };
     };

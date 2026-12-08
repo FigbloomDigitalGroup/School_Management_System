@@ -27882,23 +27882,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [starts_on, ends_on, name]
-              additionalProperties: false
-              properties:
-                starts_on:
-                  type: string
-                  format: date
-                ends_on:
-                  type: string
-                  format: date
-                name:
-                  type: string
-                  minLength: 1
-                  maxLength: 120
-                kind:
-                  type: string
-                  enum: [school_holiday, mid_term, closure, other]
+              $ref: "#/components/schemas/SchoolDayOffRequest"
       responses:
         "201":
           description: Created school day off
@@ -28020,20 +28004,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [holiday_date, name]
-              additionalProperties: false
-              properties:
-                country_code:
-                  type: string
-                  pattern: "^[A-Z]{2}$"
-                holiday_date:
-                  type: string
-                  format: date
-                name:
-                  type: string
-                  minLength: 1
-                  maxLength: 120
+              $ref: "#/components/schemas/PlatformPublicHolidayRequest"
       responses:
         "201":
           description: Upserted public holiday
@@ -28245,6 +28216,8 @@ paths:
             application/json:
               schema:
                 type: object
+        "400":
+          $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /v1/internal/platform-decisions:
@@ -28267,6 +28240,8 @@ paths:
             application/json:
               schema:
                 type: object
+        "400":
+          $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /v1/internal/platform-events:
@@ -28289,6 +28264,8 @@ paths:
             application/json:
               schema:
                 type: object
+        "400":
+          $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/Unauthorized"
 components:
@@ -41234,6 +41211,50 @@ components:
         - term_id
         - amount_minor
         - due_on
+      additionalProperties: false
+    SchoolDayOffRequest:
+      type: object
+      properties:
+        starts_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        ends_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        kind:
+          type: string
+          enum:
+            - school_holiday
+            - mid_term
+            - closure
+            - other
+      required:
+        - starts_on
+        - ends_on
+        - name
+      additionalProperties: false
+    PlatformPublicHolidayRequest:
+      type: object
+      properties:
+        country_code:
+          type: string
+          pattern: ^[A-Z]{2}$
+        holiday_date:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+      required:
+        - holiday_date
+        - name
       additionalProperties: false
     GenericObject:
       type: object
