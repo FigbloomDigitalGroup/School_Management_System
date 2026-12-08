@@ -175,6 +175,7 @@ export async function fetchCallLog(profileId: string, limit = 30): Promise<Call[
  * communication area.
  */
 export async function fetchSchoolCallLog(tenantId: string, limit = 500): Promise<Call[]> {
+  if (onApi()) throw new NotOnApiError("Calls");
   const { data, error } = await supabase()
     .from("calls").select("*").eq("tenant_id", tenantId)
     .order("created_at", { ascending: false }).limit(limit).returns<Call[]>();
