@@ -1,4 +1,4 @@
-import type { PayInput, PayOptions, PayResult } from "../mpesaPay";
+import type { PayInput, PayOptions, PayResult, PaymentMethods } from "../mpesaPay";
 import { outcomeOf } from "../mpesaPay";
 import type { ParsedPaymentSms } from "../paymentSms";
 import { newIdempotencyKey } from "../queue";
@@ -126,4 +126,29 @@ export async function apiSubmitPaymentProof(input: {
     // The form shows `.message`; the API's own words for a refusal, ours for the failures that have none (offline, timed out).
     throw new Error(isApiError(err) ? userMessage(err) : err instanceof Error ? err.message : "The proof could not be sent.");
   }
+}
+
+// ---------------------------------------------------------------- the school's own ways to pay
+
+/**
+ * The school's paybill, till, bank details and note for payers: the API side of `fetchPaymentMethods`.
+ *
+ * They are four fields of the school record itself (`GET /v1/tenants/{tenantId}`: `paymentPaybill`, `paymentTill`, `paymentBankDetails`,
+ * `paymentNotes`), which the API gives to every member who may read the school (a parent, a learner, the bursar); only a full school
+ * administrator may change them. Nothing here asks for the school profile, which a parent may not read. The record is read fresh each
+ * time, not from the session's kept copy: a payer must never be shown a paybill the school has since changed.
+ *
+ * As on Supabase: null when the school has set no paybill, till or bank (a note alone is not a way to pay), and null when the school
+ * cannot be read by this person (403 or 404, the way row security hides the row). Any other failure (offline, a server error) is thrown.
+ */
+export async function apiFetchPaymentMethods(tenantId: string): Promise<PaymentMethods | null> {
+  let record;
+  try {
+    record = await apiClient().get("/v1/tenants/{tenantId}", { path: { tenantId }, tenantId });
+  } catch (err) {
+    if (isApiError(err) && (err.code === "forbidden" || err.code === "not_found")) return null;
+    throw err;
+  }
+  const methods = { paybill: record.paymentPaybill ?? null, till: record.paymentTill ?? null, bank: record.paymentBankDetails ?? null, notes: record.paymentNotes ?? null };
+  return methods.paybill || methods.till || methods.bank ? methods : null;
 }

@@ -9,7 +9,7 @@ import { fetchExamSubjects } from "../examResults";
 import { loadParentHomework, setHomeworkDone } from "../homework";
 import { fetchLearnerInventory } from "../inventory";
 import { fetchChildMedical } from "../medical";
-import { payWithMpesa } from "../mpesaPay";
+import { fetchPaymentMethods, payWithMpesa } from "../mpesaPay";
 import { fetchParentUnreadCount, loadParentData, markMessageRead } from "../parentData";
 import { fetchChildLogins, fetchOpenPasswordResetRequests } from "../passwordReset";
 import { PAYMENT_PROOF_FILE_NOT_ON_API, sendPaymentProof } from "../paymentProofs";
@@ -706,5 +706,49 @@ describe("what a parent can do on each backend", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     boot({ [`GET ${P}/me/children`]: ok({ children: [] }) });
     expect(await apiFetchChildren()).toEqual([]);
+  });
+});
+
+describe("the school's own ways to pay, on the API", () => {
+  const school = (o: Record<string, unknown> = {}) => ({
+    id: T, name: "Alliance", slug: "alliance", status: "active", timezone: "Africa/Nairobi", organizationId: "o-1",
+    paymentPaybill: "522522", paymentTill: null, paymentBankDetails: "Equity 0123", paymentNotes: "Account = admission number", ...o,
+  });
+
+  it("reads the four details from the school record, as a parent may", async () => {
+    boot({ [`GET ${P}`]: ok(school()) });
+    expect(await fetchPaymentMethods(T)).toEqual({ paybill: "522522", till: null, bank: "Equity 0123", notes: "Account = admission number" });
+    expect(api.callsTo(`GET ${P}`)).toHaveLength(1);
+    // The profile is for administrators: a parent is never asked for it.
+    expect(api.callsTo(`GET ${P}/school-profile`)).toHaveLength(0);
+  });
+
+  it("reads the record again each time, so a changed paybill is never shown stale", async () => {
+    let paybill = "522522";
+    boot({ [`GET ${P}`]: () => ok(school({ paymentPaybill: paybill })) });
+    expect((await fetchPaymentMethods(T))?.paybill).toBe("522522");
+    paybill = "400200";
+    expect((await fetchPaymentMethods(T))?.paybill).toBe("400200");
+  });
+
+  it("is null when the school has set no paybill, till or bank, even with a note, or sends none of the fields", async () => {
+    boot({ [`GET ${P}`]: ok(school({ paymentPaybill: null, paymentBankDetails: null, paymentNotes: "Pay at the office" })) });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+    boot({ [`GET ${P}`]: ok({ id: T, name: "Alliance" }) });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+  });
+
+  it("shows a till on its own", async () => {
+    boot({ [`GET ${P}`]: ok(school({ paymentPaybill: null, paymentBankDetails: null, paymentTill: "123456", paymentNotes: null })) });
+    expect(await fetchPaymentMethods(T)).toEqual({ paybill: null, till: "123456", bank: null, notes: null });
+  });
+
+  it("is null when the school cannot be read by this person, and throws on any other failure", async () => {
+    boot({ [`GET ${P}`]: refused(403, "forbidden") });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+    boot({ [`GET ${P}`]: refused(404, "not_found") });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+    boot({ [`GET ${P}`]: refused(500, "internal_error") });
+    await expect(fetchPaymentMethods(T)).rejects.toMatchObject({ status: 500 });
   });
 });
