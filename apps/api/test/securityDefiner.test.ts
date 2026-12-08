@@ -115,6 +115,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "auth_mark_session_cognito(uuid,uuid)": { secdef: true, grantees: ["figbloom_app"], why: "marks a newly minted session as cognito without altering auth_mint_session signature" },
   "auth_figbloom_session_context(uuid,uuid,uuid)": { secdef: true, grantees: ["figbloom_app"], why: "returns auth_method, active Figbloom sub, and authorized platform_tenant_id for the session" },
   "auth_link_figbloom_identity(uuid,text,text,text)": { secdef: true, grantees: ["figbloom_app"], why: "idempotently links an active user to a Figbloom Cognito sub and audits link events" },
+  // Migration 170: member sync for a user just linked to Figbloom
+  "platform_member_enqueue_for_user(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "queues one member sync row per linked school for an active staff user, reading the sub from the user's own identity (the identity plane cannot read school_memberships or platform_school_links)" },
   // Migration 106: the school's audit log (docs/SCHOOL-AUDIT.md)
   "school_audit_events(text,timestamp with time zone,text,timestamp with time zone,uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "security_audit_events has no SELECT grant: the business events of the school of the request (tenant from app.tenant_id, no tenant argument; refused without a school and an account); sign-in, session, two-step, refusal, read and unlisted events are never returned, nor the detail and ip columns; at most 201 rows" },
   "transport_fanout_notifications(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "tenant-bound fan-out of a trip event to linked guardian accounts (deduplicated); guardian_accounts is owner-only" },
@@ -693,6 +695,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "auth_mark_session_cognito(uuid,uuid)",
   "auth_figbloom_session_context(uuid,uuid,uuid)",
   "auth_link_figbloom_identity(uuid,text,text,text)",
+  "platform_member_enqueue_for_user(uuid)",
   "school_audit_events(text,timestamp with time zone,text,timestamp with time zone,uuid,integer)",
   "auth_credential_by_email(text)",
   "auth_credential_by_login_id(uuid,text)",

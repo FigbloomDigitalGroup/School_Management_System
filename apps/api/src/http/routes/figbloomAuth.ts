@@ -315,7 +315,11 @@ export async function registerFigbloomAuthRoutes(
           ip,
         });
         if (config.platformMembersEnabled) {
-          await enqueueAllStaffMembershipsForUser(db, out.user_id, claims.sub).catch(() => 0);
+          // The link is already stored; a failed member sync must not stop the sign-in, but it must not vanish either.
+          await enqueueAllStaffMembershipsForUser(db, out.user_id).catch((err: unknown) => {
+            logWarn("figbloom_member_enqueue_failed", { error_class: err instanceof Error ? err.name : typeof err });
+            return 0;
+          });
         }
       }
 

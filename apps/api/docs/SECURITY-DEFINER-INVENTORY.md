@@ -261,7 +261,7 @@ All functions set `search_path = pg_catalog, pg_temp`. `public_holidays` allows 
 
 ## Addendum 2026-12-08 — migration 169 (Figbloom Cognito staff sign-in & `PLATFORM_MEMBERS`)
 
-`figbloom_auth_exchanges` is owner-only (forced RLS, owner policy, no runtime grants). All 7 functions set `search_path = pg_catalog, pg_temp` and grant `EXECUTE` only to `figbloom_app`.
+`figbloom_auth_exchanges` is owner-only (forced RLS, owner policy, no runtime grants). All 7 functions set `search_path = pg_catalog, pg_temp` and grant `EXECUTE` only to `figbloom_app`. Migration 170 adds one more (`platform_member_enqueue_for_user`) with the same settings; it is the last row below.
 
 | Function | Owner / mode | Execute | Notes |
 |---|---|---|---|
@@ -272,3 +272,4 @@ All functions set `search_path = pg_catalog, pg_temp`. `public_holidays` allows 
 | `auth_mark_session_cognito(uuid, uuid)` | DEFINER (169), `VOLATILE` | `figbloom_app` | marks an active session owned by `p_user_id` as `auth_method = 'cognito'` |
 | `auth_figbloom_session_context(uuid, uuid, uuid)` | DEFINER (169), `STABLE` | `figbloom_app` | returns `{ auth_method, identity_sub, platform_tenant_id }` for the signed-in session (checking staff/org/super membership for `p_tenant_id`) |
 | `auth_link_figbloom_identity(uuid, text, text, text)` | DEFINER (169), `VOLATILE` | `figbloom_app` | links an active staff/admin user to a `figbloom_cognito` subject idempotently (`figbloom-backfill` and user provisioning) |
+| `platform_member_enqueue_for_user(uuid)` | DEFINER (170), `VOLATILE` | `figbloom_app` | queues one `member` row in `platform_sync_queue` per linked school where the user has an active `school_admin`/`teacher`/`staff` membership; the Cognito `sub` is read from the user's own active `figbloom_cognito` identity, never from the caller (the sign-in callback is on the identity plane, where `school_memberships` and `platform_school_links` return no rows) |

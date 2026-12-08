@@ -28,30 +28,17 @@ export async function enqueuePlatformMemberSync(
 /**
  * Enqueues `member` sync rows for every linked school where the user has an active
  * staff/admin membership (triggered when a user is linked to Figbloom).
+ *
+ * The schools are found inside `platform_member_enqueue_for_user` (migration 170, a narrow definer
+ * function) because the caller is on the identity plane: `school_memberships` and
+ * `platform_school_links` are tenant tables, and without a tenant context their row security
+ * returns no rows. The sub comes from the user's own active Figbloom identity, inside the function.
+ * Returns how many rows were queued.
  */
-export async function enqueueAllStaffMembershipsForUser(
-  db: Pick<Db, "query">,
-  userId: string,
-  sub: string,
-): Promise<number> {
-  if (!sub.trim()) return 0;
-  const rows = await db.query<{ tenant_id: string; role: string }>(
-    `SELECT sm.tenant_id, sm.role
-       FROM school_memberships sm
-       JOIN platform_school_links l ON l.tenant_id = sm.tenant_id
-      WHERE sm.user_id = $1
-        AND sm.archived_at IS NULL
-        AND sm.role IN ('school_admin', 'teacher', 'staff')`,
+export async function enqueueAllStaffMembershipsForUser(db: Pick<Db, "query">, userId: string): Promise<number> {
+  const res = await db.query<{ queued: number | string | null }>(
+    `SELECT public.platform_member_enqueue_for_user($1::uuid) AS queued`,
     [userId],
   );
-  for (const row of rows.rows) {
-    await enqueuePlatformMemberSync(db, {
-      tenantId: row.tenant_id,
-      userId,
-      sub,
-      active: true,
-      isAdmin: row.role === "school_admin",
-    });
-  }
-  return rows.rows.length;
+  return Number(res.rows[0]?.queued ?? 0);
 }
