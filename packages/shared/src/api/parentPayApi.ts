@@ -1,5 +1,6 @@
 import type { PayInput, PayOptions, PayResult, PaymentMethods } from "../mpesaPay";
 import { outcomeOf } from "../mpesaPay";
+import type { PaymentProof } from "../paymentProofs";
 import type { ParsedPaymentSms } from "../paymentSms";
 import { newIdempotencyKey } from "../queue";
 import { apiClient } from "./client";
@@ -33,12 +34,20 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** The child the invoice belongs to, when the caller did not say: found among the parent's own children. */
-async function learnerOfInvoice(invoiceId: string): Promise<string | null> {
+type FamilyInvoice = components["schemas"]["FamilyInvoice"];
+
+/** The invoice and the child it belongs to, found among the caller's own children (a learner's is themselves); null when none of them has it. */
+async function findInvoice(invoiceId: string): Promise<{ learnerId: string; invoice: FamilyInvoice } | null> {
   for (const child of await apiFetchChildren()) {
-    if ((await apiFetchChildFees(child.learner_id)).some((i) => i.id === invoiceId)) return child.learner_id;
+    const invoice = (await apiFetchChildFees(child.learner_id)).find((i) => i.id === invoiceId);
+    if (invoice) return { learnerId: child.learner_id, invoice };
   }
   return null;
+}
+
+/** The child the invoice belongs to, when the caller did not say. */
+async function learnerOfInvoice(invoiceId: string): Promise<string | null> {
+  return (await findInvoice(invoiceId))?.learnerId ?? null;
 }
 
 export async function apiPayWithMpesa(input: PayInput, options: PayOptions = {}): Promise<PayResult> {
@@ -151,4 +160,27 @@ export async function apiFetchPaymentMethods(tenantId: string): Promise<PaymentM
   }
   const methods = { paybill: record.paymentPaybill ?? null, till: record.paymentTill ?? null, bank: record.paymentBankDetails ?? null, notes: record.paymentNotes ?? null };
   return methods.paybill || methods.till || methods.bank ? methods : null;
+}
+
+/**
+ * The payment proofs already sent for one invoice, newest first: the API side of `listPaymentProofs`, which the phone's Payment proof
+ * card reads when it opens and again after each send.
+ *
+ * The API has no read of one invoice's proofs: they come with the invoice on the child's fees (`GET .../me/children/{learnerId}/fees`,
+ * the `proofs` of each invoice), so the invoice is found among the caller's own children, as the M-Pesa read-back does. An invoice that
+ * is not one of theirs has no proofs for them: an empty list, as Supabase's row security gives. Read fresh every time, so a proof just
+ * sent is in the list.
+ *
+ * Differences from Supabase: a proof never carries a stored file here (`file_path` is null; the API keeps the file's name only), and
+ * `uploaded_at` is the API's `created_at`.
+ */
+export async function apiListPaymentProofs(invoiceId: string): Promise<PaymentProof[]> {
+  const found = await findInvoice(invoiceId);
+  if (!found) return [];
+  return found.invoice.proofs
+    .map((p): PaymentProof => ({
+      id: p.id, invoice_id: invoiceId, file_path: null, file_name: p.file_name, note: p.note, status: p.status, uploaded_at: p.created_at,
+      txn_code: p.txn_code, txn_amount_cents: p.txn_amount_minor, rejection_reason: p.rejection_reason,
+    }))
+    .sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at));
 }
