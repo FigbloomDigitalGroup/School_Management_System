@@ -28180,27 +28180,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [learner_id, term_id, amount_minor, due_on]
-              additionalProperties: false
-              properties:
-                learner_id:
-                  type: string
-                  format: uuid
-                term_id:
-                  type: string
-                  format: uuid
-                amount_minor:
-                  type: integer
-                  minimum: 1
-                  maximum: 100000000000
-                due_on:
-                  type: string
-                  pattern: "^\\d{4}-\\d{2}-\\d{2}$"
-                reason:
-                  type: string
-                  minLength: 1
-                  maxLength: 200
+              $ref: "#/components/schemas/FinanceOpeningBalanceRequest"
       responses:
         "201":
           description: Opening balance invoice created
@@ -41226,6 +41206,34 @@ components:
           maxLength: 300
       required:
         - note
+      additionalProperties: false
+    FinanceOpeningBalanceRequest:
+      type: object
+      properties:
+        learner_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        term_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        amount_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000000000
+        due_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+        - learner_id
+        - term_id
+        - amount_minor
+        - due_on
       additionalProperties: false
     GenericObject:
       type: object

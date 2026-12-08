@@ -13169,6 +13169,15 @@ export interface components {
         FinanceBankLineIgnoreRequest: {
             note: string;
         };
+        FinanceOpeningBalanceRequest: {
+            /** Format: uuid */
+            learner_id: string;
+            /** Format: uuid */
+            term_id: string;
+            amount_minor: number;
+            due_on: string;
+            reason?: string;
+        };
         GenericObject: {
             [key: string]: unknown;
         };
@@ -35558,15 +35567,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    /** Format: uuid */
-                    learner_id: string;
-                    /** Format: uuid */
-                    term_id: string;
-                    amount_minor: number;
-                    due_on: string;
-                    reason?: string;
-                };
+                "application/json": components["schemas"]["FinanceOpeningBalanceRequest"];
             };
         };
         responses: {
