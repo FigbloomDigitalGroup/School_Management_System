@@ -23,7 +23,7 @@
 --     they agree at 11:59 and 12:00.
 --   * Percentages (decision J, K): a session is an opportunity on a date only if a register entry exists for it; past dates use the
 --     school's CURRENT mode; an afternoon absence (absent or excused) of a learner with a live early sign-out that day is left out
---     altogether. attendance_counted() does this once for the SQL readers (term_class_figures, the group summary);
+--     altogether. attendance_counted() does this once for the SQL readers (term_class_figures via 20261126060000, the group summary);
 --     packages/shared/src/attendanceSession.ts countAttendance() is the TypeScript twin.
 --   * The sick bay (decision E, L): medical_mark_attendance files the mark in the session of the moment it is about (the school's own
 --     time zone, no longer a fixed Africa/Nairobi), and a morning mark is carried into that day's afternoon register when the school
@@ -202,47 +202,10 @@ language sql stable security definer set search_path = public as $$
    group by e.student_id, e.taken_on
 $$;
 
--- Reports' per-class figures (20261105500000): the attendance part now counts both registers in the school's mode. Everything else is
--- as it was.
-create or replace function term_class_figures(p_tenant_id uuid, p_term_id uuid, p_exam_id uuid default null)
-returns table(class_id uuid, roster bigint, att_here bigint, att_total bigint, billed bigint, paid bigint, mark_sum bigint, mark_count bigint)
-language sql stable security definer set search_path = public as $$
-  with p as (
-    select has_perm(p_tenant_id, 'attendance') as att, has_perm(p_tenant_id, 'fees') as fees,
-           has_perm(p_tenant_id, 'academics') as acad, has_office_perm(p_tenant_id) as people
-  ),
-  r as (
-    select s.class_id, count(*) as n
-      from students s join p on p.people
-     where s.tenant_id = p_tenant_id and s.active
-     group by s.class_id
-  ),
-  a as (
-    select x.class_id, count(*) filter (where x.here) as here, count(*) as total
-      from attendance_counted(p_tenant_id, p_term_id) x join p on p.att
-     group by x.class_id
-  ),
-  f as (
-    select s.class_id, sum(i.total_cents)::bigint as billed, sum(i.paid_cents)::bigint as paid
-      from fee_invoices i join students s on s.id = i.student_id and s.active join p on p.fees
-     where i.tenant_id = p_tenant_id and i.term_id = p_term_id
-     group by s.class_id
-  ),
-  m as (
-    select s.class_id, sum(k.score)::bigint as total, count(k.score) as n
-      from marks k join students s on s.id = k.student_id and s.active join p on p.acad
-     where p_exam_id is not null and k.tenant_id = p_tenant_id and k.exam_id = p_exam_id
-     group by s.class_id
-  )
-  select c.id, coalesce(r.n, 0), coalesce(a.here, 0), coalesce(a.total, 0), coalesce(f.billed, 0), coalesce(f.paid, 0),
-         coalesce(m.total, 0), coalesce(m.n, 0)
-    from classes c cross join p
-    left join r on r.class_id = c.id
-    left join a on a.class_id = c.id
-    left join f on f.class_id = c.id
-    left join m on m.class_id = c.id
-   where c.tenant_id = p_tenant_id and (p.att or p.fees or p.acad or p.people)
-$$;
+-- Reports' per-class figures (term_class_figures): NOT redefined here. This migration is dated after
+-- 20261106050000_learners_marked_in_term_figures.sql (live on main), which gave the function a ninth column, so a
+-- create-or-replace with the old eight columns is refused. 20261126060000_term_figures_both_registers.sql replaces it in place with the
+-- attendance part reading attendance_counted(); until that migration has run, Reports keep the morning register only.
 
 -- The group summary (20260916080000): present_today follows the school's mode. 'session' keeps what it was (the morning register);
 -- 'day' counts each learner once if present in either register today. present_today_pm is the afternoon register's count. The
