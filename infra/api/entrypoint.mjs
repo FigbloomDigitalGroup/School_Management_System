@@ -13,6 +13,9 @@
 //   session-hmac ARGS   as the owner: apps/api/scripts/session-hmac.mjs (status, verify, rotate, retire, purge-nonces)
 //   mfa-reset           as the owner: reset ONE person's two-step sign-in (needs MFA_RESET_EMAIL, MFA_RESET_REASON and
 //                       FIGBLOOM_MFA_RESET_CONFIRM=yes; apps/api/scripts/mfa-reset.mjs). Never prints a secret.
+//   platform-admin      as the owner: add or retire an EXTRA platform administrator (needs PLATFORM_ADMIN_ACTION=add|retire,
+//                       PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_REASON and FIGBLOOM_PLATFORM_ADMIN_CONFIRM=yes;
+//                       apps/api/scripts/platform-admin.mjs). `add` prints a single-use 30-minute setup token.
 //   demo-logins         as the owner: give named people in ONE demo school a sign-in (needs DEMO_SCHOOL_SLUG, DEMO_LOGINS and
 //                       FIGBLOOM_DEMO_LOGINS_CONFIRM=yes; apps/api/scripts/demo-logins.mjs). Prints single-use 30-minute
 //                       password-reset tokens, chooses no password and sends no e-mail.
@@ -154,6 +157,11 @@ async function main() {
       mustSucceed(runNode("scripts/mfa-reset.mjs", [], childEnv({ MIGRATION_DATABASE_URL: ownerUrl })), "mfa-reset");
       return;
     }
+    case "platform-admin": {
+      const ownerUrl = dbUrl(required("OWNER_DB_USERNAME"), required("OWNER_DB_PASSWORD"));
+      mustSucceed(runNode("scripts/platform-admin.mjs", [], childEnv({ MIGRATION_DATABASE_URL: ownerUrl })), "platform-admin");
+      return;
+    }
     case "demo-logins": {
       const ownerUrl = dbUrl(required("OWNER_DB_USERNAME"), required("OWNER_DB_PASSWORD"));
       mustSucceed(runNode("scripts/demo-logins.mjs", [], childEnv({ MIGRATION_DATABASE_URL: ownerUrl })), "demo-logins");
@@ -169,7 +177,7 @@ async function main() {
       return;
     }
     default:
-      die(`unknown mode "${mode ?? ""}" (api | worker | release | bootstrap-admin | mfa-reset | demo-logins | session-hmac)`, 64);
+      die(`unknown mode "${mode ?? ""}" (api | worker | release | bootstrap-admin | mfa-reset | platform-admin | demo-logins | session-hmac)`, 64);
   }
 }
 
