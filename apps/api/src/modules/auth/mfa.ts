@@ -227,17 +227,44 @@ export async function verifyAndActivateTotp(
   return { verified: true };
 }
 
+/**
+ * The fixed step code of a DEMO account (migration 171; only the operator command `demo-logins` can give one). true = this
+ * is the caller's code, false = the caller has one and this is not it, null = the caller has none (the normal rules apply).
+ * Answered for the caller only (app.user_id), so it cannot be used to try codes against somebody else.
+ */
+async function demoStepCodeResult(db: IdentityDb, code: string): Promise<boolean | null> {
+  const r = await db.query<{ ok: boolean | null }>(`SELECT public.auth_demo_step_code_ok($1::text) AS ok`, [code]);
+  return r.rows[0]?.ok ?? null;
+}
+
 export async function challengeMfa(
   db: IdentityDb,
   config: AppConfig,
   input: { userId: string; sessionId: string; code?: string; recoveryCode?: string; ip?: string | null },
 ): Promise<{ verified: true; method: "totp" | "recovery_code" }> {
+  const demo = input.code ? await demoStepCodeResult(db, input.code) : null;
+  if (demo === true) {
+    await db.query(`SELECT public.auth_stamp_session_mfa($1)`, [input.sessionId]);
+    await recordSecurityEvent(db, {
+      eventType: "auth.mfa.verified",
+      actorUserId: input.userId,
+      detail: { method: "demo_code" },
+      ip: input.ip,
+    });
+    // Reported as "totp": the answer's shape is the same one the clients already read.
+    return { verified: true, method: "totp" };
+  }
   const factor = await db.query<{ id: string; secret_encrypted: string; verified_at: Date | null }>(
     `SELECT id, secret_encrypted, verified_at FROM mfa_factors WHERE user_id = $1 AND disabled_at IS NULL`,
     [input.userId],
   );
   const row = factor.rows[0];
-  if (!row || !row.verified_at) throw validationError("No active MFA factor enrolled");
+  if (!row || !row.verified_at) {
+    // A demo account with no authenticator of its own: a wrong code is a wrong code, not "nothing is enrolled". The 401 is
+    // counted and audited by the route (recordMfaFailure), as for every other wrong code.
+    if (demo === false) throw unauthorized("Invalid MFA code");
+    throw validationError("No active MFA factor enrolled");
+  }
 
   if (input.code) {
     const secret = decryptSecret(config, row.secret_encrypted);

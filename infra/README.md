@@ -175,7 +175,14 @@ An operator command runs once in the **ops task**, as the database owner:
   Each entry is `{role, name, login_id?, email?, areas?, title?}`; `role` is `school_admin`, `teacher`, `staff`, `driver`, `parent`, `student` or `org_admin`. A parent's
   guardian must already be linked to a learner. Up to 60 entries (the task override is limited to about 8 KB). Read the `TOKEN` lines in the ops log stream, call
   `POST /v1/auth/password-reset/complete` for each at once, then run a plain `cdk.sh deploy` to remove the one-off resource. Administrators, a group owner and anyone
-  holding the Fees area are always asked for two-step sign-in: enrol those yourself before the account is shared.
+  holding the Fees area are always asked for two-step sign-in (an authenticator app). For a demo school that is the wrong ask, so add `DEMO_STEP_CODE=123456` (exactly
+  six digits) to the run: each entry the API would ask for a code (it asks the database itself) gets that ONE fixed code instead, the sign-in screens show the code
+  prompt, and the same code works every time. It also applies to accounts made by an earlier run, active or not, and never touches a password (so re-run the same
+  entries with just this variable to add it to logins that already exist). It refuses an account that reaches anything outside the one demo school (a platform role, a
+  membership of another school, an organization that has another school), writes a `demo.step_code.set` audit event per account and never prints the code. The code
+  is a hash in the owner-only table `mfa_demo_codes` (migration 171, so the API must be released first), is a shared and known value on purpose, and is passed through
+  the deploy like `DEMO_LOGINS`, so use it only for a school with no real people. `DEMO_STEP_CODE=remove` takes it away again (the account then needs a real
+  authenticator). Roles the API asks for a code only because `MFA_REQUIRED_ROLES` says so are not covered.
   A school made through the platform starts in `onboarding` (hidden from the sign-in page's school search) and becomes `active` when its first invited administrator
   accepts the invitation. The head teacher made here accepts nothing, so add `DEMO_ACTIVATE_SCHOOL=yes` to the same run: in the same transaction it moves an
   `onboarding` school to `active` and writes a `demo.school.activated` audit event. It refuses when the school has no administrator (an entry of the run counts), takes
