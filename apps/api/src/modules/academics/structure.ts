@@ -458,6 +458,11 @@ export interface PublicSubject {
   /** Highest form/grade that takes the subject; null = no upper bound. */
   max_form_level: number | null;
   is_core: boolean;
+  /**
+   * The KICD learning area the subject is linked to (migration 160; set with `PUT .../subjects/{subjectId}/learning-area`);
+   * null = not linked. The CBE gradebook turns a subject into its learning area with this.
+   */
+  learning_area_id: string | null;
   active: boolean;
   archived_at: string | null;
   created_at: string;
@@ -465,7 +470,7 @@ export interface PublicSubject {
 }
 
 const SUBJECT_COLS = `id, tenant_id, code, name, education_level, min_form_level, max_form_level, is_core,
-  active, archived_at, created_at, updated_at`;
+  learning_area_id, active, archived_at, created_at, updated_at`;
 
 type SubjectRow = {
   id: string;
@@ -476,6 +481,7 @@ type SubjectRow = {
   min_form_level: number | null;
   max_form_level: number | null;
   is_core: boolean;
+  learning_area_id: string | null;
   active: boolean;
   archived_at: Date | string | null;
   created_at: Date | string;
@@ -492,6 +498,7 @@ function mapSubject(row: SubjectRow): PublicSubject {
     min_form_level: row.min_form_level,
     max_form_level: row.max_form_level,
     is_core: row.is_core,
+    learning_area_id: row.learning_area_id,
     active: row.active,
     archived_at: row.archived_at ? isoStamp(row.archived_at) : null,
     created_at: isoStamp(row.created_at),

@@ -152,8 +152,8 @@ export function subjectFromApi(s: ApiSubject, tenantId: string): Subject {
   return {
     id: s.id, tenant_id: tenantId, name: s.name, code: s.code, is_core: s.is_core ?? true,
     level: s.education_level ?? null, min_form_level: s.min_form_level ?? null, max_form_level: s.max_form_level ?? null,
-    // The API's subject has no link to a KICD learning area.
-    learning_area_id: null,
+    // The KICD learning area the subject is linked to; null when it is not linked (or the API is older than the field).
+    learning_area_id: s.learning_area_id ?? null,
   };
 }
 

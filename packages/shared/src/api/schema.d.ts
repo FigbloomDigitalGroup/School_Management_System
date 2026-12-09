@@ -9686,6 +9686,11 @@ export interface components {
             /** @description Highest form or grade that takes the subject. Null means no upper bound. */
             max_form_level: number | null;
             is_core: boolean;
+            /**
+             * Format: uuid
+             * @description The KICD learning area the subject is linked to (migration 160; set with PUT .../subjects/{subjectId}/learning-area). Null means not linked.
+             */
+            learning_area_id?: string | null;
             active: boolean;
             /** Format: date-time */
             archived_at: string | null;
