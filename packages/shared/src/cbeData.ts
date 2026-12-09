@@ -1,5 +1,9 @@
 import type { Strand } from "./curriculum";
 import { rubricFor, summariseStrands, type RubricLevel } from "./gradingSchemes";
+import {
+  apiAddSchoolStrand, apiCreateCbeAssessment, apiFetchCbeAssessments, apiFetchCbeEntries, apiFetchStrandsForGrade,
+  apiPublishCbeAssessment, apiSaveCbeEntries,
+} from "./api/cbeGradebookApi";
 import { apiLoadPublishedCbeResults } from "./api/parentApi";
 import { onApi } from "./backend";
 import { supabase } from "./supabase";
@@ -33,6 +37,7 @@ export interface StrandNode extends Strand { subStrands: Strand[] }
 export interface CbeEntry { levels: Record<string, string>; comment: string }
 
 export async function fetchCbeAssessments(classId: string, subjectId: string, termId: string): Promise<CbeAssessment[]> {
+  if (onApi()) return apiFetchCbeAssessments(classId, subjectId, termId);
   const { data, error } = await supabase().from("cbe_assessments").select("*")
     .eq("class_id", classId).eq("subject_id", subjectId).eq("term_id", termId)
     .order("assessed_on", { ascending: false }).order("created_at", { ascending: false })
@@ -44,6 +49,7 @@ export async function fetchCbeAssessments(classId: string, subjectId: string, te
 export async function createCbeAssessment(input: {
   tenantId: string; termId: string; classId: string; subjectId: string; title: string; kind: CbeAssessment["kind"]; createdBy: string;
 }): Promise<CbeAssessment> {
+  if (onApi()) return apiCreateCbeAssessment(input);
   const { data, error } = await supabase().from("cbe_assessments").insert({
     tenant_id: input.tenantId, term_id: input.termId, class_id: input.classId, subject_id: input.subjectId,
     title: input.title, kind: input.kind, created_by: input.createdBy,
@@ -55,6 +61,7 @@ export async function createCbeAssessment(input: {
 /** Strands for one learning area and grade — KICD's official ones plus the
  *  school's own (RLS returns both) — with sub-strands nested under each. */
 export async function fetchStrandsForGrade(learningAreaId: string, grade: number): Promise<StrandNode[]> {
+  if (onApi()) return apiFetchStrandsForGrade(learningAreaId, grade);
   const { data, error } = await supabase().from("strands").select("*")
     .eq("learning_area_id", learningAreaId).eq("grade", grade)
     .order("sort_order").order("name").returns<Strand[]>();
@@ -66,6 +73,7 @@ export async function fetchStrandsForGrade(learningAreaId: string, grade: number
 }
 
 export async function addSchoolStrand(tenantId: string, learningAreaId: string, grade: number, name: string): Promise<Strand> {
+  if (onApi()) return apiAddSchoolStrand(tenantId, learningAreaId, grade, name);
   const { data, error } = await supabase().from("strands").insert({
     tenant_id: tenantId, learning_area_id: learningAreaId, grade, name, sort_order: 1000,
   }).select("*").single<Strand>();
@@ -74,6 +82,7 @@ export async function addSchoolStrand(tenantId: string, learningAreaId: string, 
 }
 
 export async function fetchCbeEntries(assessmentId: string): Promise<Record<string, CbeEntry>> {
+  if (onApi()) return apiFetchCbeEntries(assessmentId);
   const [{ data: results, error: e1 }, { data: comments, error: e2 }] = await Promise.all([
     supabase().from("cbe_results").select("student_id, strand_id, level_code").eq("assessment_id", assessmentId)
       .returns<{ student_id: string; strand_id: string; level_code: string }[]>(),
@@ -100,6 +109,7 @@ export async function saveCbeEntries(input: {
   cleared: { studentId: string; strandId: string }[];
   comments: { studentId: string; comment: string }[];
 }): Promise<void> {
+  if (onApi()) return apiSaveCbeEntries(input);
   const sb = supabase();
   if (input.results.length) {
     const { error, status } = await sb.from("cbe_results").upsert(
@@ -133,6 +143,7 @@ export async function saveCbeEntries(input: {
 }
 
 export async function publishCbeAssessment(assessmentId: string): Promise<void> {
+  if (onApi()) return apiPublishCbeAssessment(assessmentId);
   const { data, error } = await supabase().from("cbe_assessments").update({ published_at: new Date().toISOString() })
     .eq("id", assessmentId).select("id");
   if (error) throw new Error(error.message);
