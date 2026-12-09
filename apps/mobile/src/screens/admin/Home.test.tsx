@@ -91,6 +91,14 @@ describe("the admin home", () => {
     expect(await screen.findByText("Couldn't check who needs cover this week: Network request failed")).toBeTruthy();
   });
 
+  it("leaves the cover card out, with no error, where cover is not on the API build yet", async () => {
+    fetchCoverageThisWeek.mockRejectedValue(new shared.NotOnApiError("Period coverage"));
+    await home(base);
+    expect(await screen.findByText("Needs you")).toBeTruthy();
+    await act(async () => { await new Promise<void>((resolve) => setTimeout(() => resolve(), 0)); });
+    expect(screen.queryByText(/Couldn't check who needs cover/)).toBeNull();
+  });
+
   it("hands a class's register to the navigator when its row is tapped", async () => {
     const onOpenRegister = jest.fn();
     await home(base, false, jest.fn(), onOpenRegister);

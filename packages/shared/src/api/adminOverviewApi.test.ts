@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  NO_FEES, fetchClassAttendanceDetail, fetchOverviewBasics, fetchRegisterDays, remindClassTeacher,
+  NO_FEES, fetchClassAttendanceDetail, fetchClassRegister, fetchLatestRegisters, fetchOverviewBasics, fetchRegisterDays, fetchSchoolOverview, remindClassTeacher,
 } from "../adminOverview";
 import { today } from "../attendance";
 import { fetchPmMissingLearners } from "../attendanceSession";
@@ -326,5 +326,166 @@ describe("dashboardCapabilities and deferred API features", () => {
       coveringTeacherId: null,
     })).rejects.toThrow(NotOnApiError);
     await expect(fetchMySignatureRequests()).rejects.toThrow(NotOnApiError);
+  });
+});
+
+// ---------------------------------------------------------------- the phone's admin Home and class register on the API
+
+/** The registers the API holds, answered the way it does: filtered by session, day and class, newest day first, `limit` honoured. */
+function registersOf(rows: Record<string, unknown>[]): FakeRoute {
+  return (req) => {
+    const session = req.query.get("session");
+    const takenOn = req.query.get("takenOn");
+    const classId = req.query.get("classId");
+    const limit = Number(req.query.get("limit") ?? 200);
+    const found = rows
+      .filter((r) => (!session || r.session === session) && (!takenOn || r.taken_on === takenOn) && (!classId || r.class_id === classId))
+      .sort((a, b) => String(b.taken_on).localeCompare(String(a.taken_on)))
+      .slice(0, limit);
+    return list("registers", found);
+  };
+}
+
+const membership = (learnerId: string, classId: string) =>
+  ({ id: `m-${learnerId}`, tenantId: T, learner_id: learnerId, class_id: classId, academic_year_id: YEAR, active: true, ...stamp });
+
+/** A school with two classes, three active learners, a current term and no fees: the routes every overview read starts with. */
+function schoolRoutes(registers: Record<string, unknown>[], extra: Record<string, FakeRoute> = {}): Record<string, FakeRoute> {
+  return {
+    [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+    [`GET ${P}/academic-terms`]: list("terms", [term()]),
+    [`GET ${P}/classes`]: list("classes", [
+      clsRow({ id: C1, name: "Form 2 East", class_teacher_staff_id: ST1 }),
+      clsRow({ id: C2, name: "Form 1 West", class_teacher_staff_id: null }),
+    ]),
+    [`GET ${P}/learners`]: list("learners", [
+      learnerRow({ id: L1, full_name: "Amina Otieno", admission_no: "ADM001" }),
+      learnerRow({ id: L2, full_name: "Brian Kamau", admission_no: "ADM002" }),
+      learnerRow({ id: L3, full_name: "Cheche Wafula", admission_no: "ADM003" }),
+    ]),
+    // Filtered by `classId` as the API does when the roster asks for one class.
+    [`GET ${P}/class-memberships`]: (req) => {
+      const classId = req.query.get("classId");
+      return list("memberships", [membership(L1, C1), membership(L2, C1), membership(L3, C2)].filter((m) => !classId || m.class_id === classId));
+    },
+    [`GET ${P}/staff`]: list("staff", [staffRow({ id: ST1 })]),
+    [`GET ${P}/finance/invoices`]: list("invoices", []),
+    [`GET ${P}/attendance-registers`]: registersOf(registers),
+    ...extra,
+  };
+}
+
+describe("fetchSchoolOverview on API", () => {
+  it("counts the newest morning register of the term per class: late counts as here, absent does not, afternoon rows are left out", async () => {
+    boot(schoolRoutes([
+      regRow({ id: "r0", learner_id: L1, class_id: C1, taken_on: "2026-05-08", mark: "absent" }), // an older day
+      regRow({ id: "r1", learner_id: L1, class_id: C1, taken_on: "2026-05-12", mark: "present" }),
+      regRow({ id: "r2", learner_id: L2, class_id: C1, taken_on: "2026-05-12", mark: "late" }),
+      regRow({ id: "r3", learner_id: L3, class_id: C2, taken_on: "2026-05-12", mark: "absent" }),
+      regRow({ id: "r4", learner_id: L1, class_id: C1, taken_on: "2026-05-12", session: "afternoon", mark: "absent" }),
+    ]));
+
+    const o = await fetchSchoolOverview(T);
+    expect(o.attendanceDate).toBe("2026-05-12");
+    expect(o.activeStudents).toBe(3);
+    expect(o.studentsByClass.get(C1)).toBe(2);
+    expect([...o.submittedClasses].sort()).toEqual([C1, C2].sort());
+    expect(o.presentByClass.get(C1)).toBe(2);
+    expect(o.lateByClass.get(C1)).toBe(1);
+    expect(o.absentByClass.get(C1) ?? 0).toBe(0);
+    expect(o.presentByClass.get(C2) ?? 0).toBe(0);
+    expect(o.absentByClass.get(C2)).toBe(1);
+  });
+
+  it("marks a class as submitted for a row of a learner who has since left the roll, without counting that learner", async () => {
+    boot(schoolRoutes([
+      regRow({ id: "r1", learner_id: L1, class_id: C1, taken_on: "2026-05-12", mark: "present" }),
+      regRow({ id: "r9", learner_id: "99999999-1111-4111-8111-111111111111", class_id: C2, taken_on: "2026-05-12", mark: "present" }),
+    ]));
+
+    const o = await fetchSchoolOverview(T);
+    expect(o.submittedClasses.has(C2)).toBe(true);
+    expect(o.presentByClass.get(C2) ?? 0).toBe(0);
+    expect(o.presentByClass.get(C1)).toBe(1);
+  });
+
+  it("asked for today it reads today even when the only register is from an earlier day, and with no register at all it has no day", async () => {
+    const d = today();
+    boot(schoolRoutes([regRow({ id: "r1", class_id: C1, taken_on: "2026-05-12", mark: "present" })]));
+    const todayOverview = await fetchSchoolOverview(T, "today");
+    expect(todayOverview.attendanceDate).toBe(d);
+    expect(todayOverview.submittedClasses.size).toBe(0);
+
+    boot(schoolRoutes([]));
+    const none = await fetchSchoolOverview(T);
+    expect(none.attendanceDate).toBeNull();
+    expect(none.submittedClasses.size).toBe(0);
+  });
+
+  it("ignores a newest register that belongs to another term", async () => {
+    boot(schoolRoutes([regRow({ id: "r1", class_id: C1, term_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", taken_on: "2026-04-01" })]));
+    expect((await fetchSchoolOverview(T)).attendanceDate).toBeNull();
+  });
+
+  it("reads no registers when there is no current term, and never touches Supabase", async () => {
+    const server = boot(schoolRoutes([regRow()], { [`GET ${P}/academic-terms`]: list("terms", [term({ is_current: false })]) }));
+    const o = await fetchSchoolOverview(T);
+    expect(o.term).toBeNull();
+    expect(o.attendanceDate).toBeNull();
+    expect(server.calls.some((c) => c.path.endsWith("/attendance-registers"))).toBe(false);
+  });
+});
+
+describe("fetchLatestRegisters on API", () => {
+  it("lists every class with its newest morning register: learners on the roll, who was here, and which classes took one", async () => {
+    boot(schoolRoutes([
+      regRow({ id: "r1", learner_id: L1, class_id: C1, taken_on: "2026-05-12", mark: "present" }),
+      regRow({ id: "r2", learner_id: L2, class_id: C1, taken_on: "2026-05-12", mark: "late" }),
+      regRow({ id: "r3", learner_id: L3, class_id: C2, taken_on: "2026-05-11", mark: "present" }), // C2 took none on the newest day
+    ]));
+
+    const r = await fetchLatestRegisters(T);
+    expect(r.date).toBe("2026-05-12");
+    expect(r.classes).toEqual([{ id: C2, name: "Form 1 West" }, { id: C1, name: "Form 2 East" }]);
+    expect(r.learners.get(C1)).toBe(2);
+    expect(r.learners.get(C2)).toBe(1);
+    expect(r.present.get(C1)).toBe(2);
+    expect([...r.taken]).toEqual([C1]);
+  });
+
+  it("counts the learners a register marked when the class rolls cannot be read (an attendance-only holder), and has no day when none was taken", async () => {
+    boot(schoolRoutes(
+      [
+        regRow({ id: "r1", learner_id: L1, class_id: C1, taken_on: "2026-05-12", mark: "present" }),
+        regRow({ id: "r2", learner_id: L2, class_id: C1, taken_on: "2026-05-12", mark: "absent" }),
+      ],
+      { [`GET ${P}/class-memberships`]: refused("forbidden", 403) },
+    ));
+    const r = await fetchLatestRegisters(T);
+    expect(r.learners.get(C1)).toBe(2);
+    expect(r.present.get(C1)).toBe(1);
+
+    boot(schoolRoutes([]));
+    const empty = await fetchLatestRegisters(T);
+    expect(empty.date).toBeNull();
+    expect(empty.taken.size).toBe(0);
+  });
+});
+
+describe("fetchClassRegister on API", () => {
+  it("lists the class's active learners A to Z with their morning mark for the day; no mark on file reads as present", async () => {
+    const server = boot(schoolRoutes([
+      regRow({ id: "r1", learner_id: L2, class_id: C1, taken_on: "2026-05-12", mark: "absent" }),
+      regRow({ id: "r2", learner_id: L1, class_id: C1, taken_on: "2026-05-12", session: "afternoon", mark: "absent" }), // not the morning's
+      regRow({ id: "r3", learner_id: L1, class_id: C1, taken_on: "2026-05-11", mark: "late" }), // another day
+    ]));
+
+    expect(await fetchClassRegister(C1, "2026-05-12")).toEqual([
+      { id: L1, name: "Amina Otieno", admissionNo: "ADM001", mark: "present" },
+      { id: L2, name: "Brian Kamau", admissionNo: "ADM002", mark: "absent" },
+    ]);
+    const read = server.calls.find((c) => c.path.endsWith("/attendance-registers"));
+    expect(read?.query.get("takenOn")).toBe("2026-05-12");
+    expect(read?.query.get("classId")).toBe(C1);
   });
 });
