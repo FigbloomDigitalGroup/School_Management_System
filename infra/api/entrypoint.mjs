@@ -19,6 +19,10 @@
 //   demo-logins         as the owner: give named people in ONE demo school a sign-in (needs DEMO_SCHOOL_SLUG, DEMO_LOGINS and
 //                       FIGBLOOM_DEMO_LOGINS_CONFIRM=yes; apps/api/scripts/demo-logins.mjs). Prints single-use 30-minute
 //                       password-reset tokens, chooses no password and sends no e-mail.
+//   legacy-school       as the owner: re-create ONE school from the old system with its first administrator's existing bcrypt
+//                       password hash (needs LEGACY_SCHOOL_NAME, LEGACY_SCHOOL_SLUG, LEGACY_ORGANIZATION_NAME, LEGACY_ADMIN_EMAIL,
+//                       LEGACY_ADMIN_NAME, LEGACY_ADMIN_PASSWORD_HASH, LEGACY_SCHOOL_REASON and FIGBLOOM_LEGACY_SCHOOL_CONFIRM=yes;
+//                       apps/api/scripts/legacy-school.mjs). Sends no e-mail, issues no token and never prints the hash.
 //
 // Secrets never go in argv and nothing here prints one. A child process gets only the variables it needs.
 import { spawnSync } from "node:child_process";
@@ -167,6 +171,11 @@ async function main() {
       mustSucceed(runNode("scripts/demo-logins.mjs", [], childEnv({ MIGRATION_DATABASE_URL: ownerUrl })), "demo-logins");
       return;
     }
+    case "legacy-school": {
+      const ownerUrl = dbUrl(required("OWNER_DB_USERNAME"), required("OWNER_DB_PASSWORD"));
+      mustSucceed(runNode("scripts/legacy-school.mjs", [], childEnv({ MIGRATION_DATABASE_URL: ownerUrl })), "legacy-school");
+      return;
+    }
     case "session-hmac": {
       const ownerUrl = dbUrl(required("OWNER_DB_USERNAME"), required("OWNER_DB_PASSWORD"));
       const extra = { MIGRATION_DATABASE_URL: ownerUrl };
@@ -177,7 +186,7 @@ async function main() {
       return;
     }
     default:
-      die(`unknown mode "${mode ?? ""}" (api | worker | release | bootstrap-admin | mfa-reset | platform-admin | demo-logins | session-hmac)`, 64);
+      die(`unknown mode "${mode ?? ""}" (api | worker | release | bootstrap-admin | mfa-reset | platform-admin | demo-logins | legacy-school | session-hmac)`, 64);
   }
 }
 
