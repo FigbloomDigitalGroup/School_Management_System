@@ -19,14 +19,17 @@ import * as cr from "aws-cdk-lib/custom-resources";
  *   MFA_RESET_EMAIL=person@figbloom.org MFA_RESET_REASON="who asked, who approved, why" FIGBLOOM_MFA_RESET_CONFIRM=yes \
  *     CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=mfa-reset
  *
+ *   DEMO_SCHOOL_SLUG=kijani-ridge FIGBLOOM_DEMO_LOGINS_CONFIRM=yes DEMO_LOGINS='[{"login_id":"TC-0001","role":"teacher","name":"..."}]'  *     CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=demo-logins
+ *
  * The command's output lands in the ops log group, stream ops/ops/<task id>. CloudFormation does not wait for the
  * task to finish.
  */
-export const OPS_COMMANDS = ["bootstrap-admin", "mfa-reset", "session-hmac", "release"] as const;
+export const OPS_COMMANDS = ["bootstrap-admin", "mfa-reset", "demo-logins", "session-hmac", "release"] as const;
 /** The only variables passed through, as in ops.sh. Never a secret: task overrides are visible to anyone who can describe the task. */
 export const OPS_ENV = [
   "BOOTSTRAP_ADMIN_EMAIL", "BOOTSTRAP_ADMIN_NAME", "FIGBLOOM_BOOTSTRAP_CONFIRM",
   "MFA_RESET_EMAIL", "MFA_RESET_REASON", "FIGBLOOM_MFA_RESET_CONFIRM",
+  "DEMO_SCHOOL_SLUG", "DEMO_LOGINS", "FIGBLOOM_DEMO_LOGINS_CONFIRM",
 ] as const;
 
 export interface OpsRun {
