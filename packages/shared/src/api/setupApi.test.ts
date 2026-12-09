@@ -488,11 +488,34 @@ describe("subjects and who teaches them", () => {
     expect(b!.body).toEqual({ code: "ART", name: "Art", is_core: true, education_level: null, min_form_level: null, max_form_level: 4 });
   });
 
-  it("refuses to add a subject from the KICD catalogue instead of dropping the link", async () => {
-    boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } } });
-    const err = await createSubject(T, { name: "Maths", code: "MAT", isCore: true, minFormLevel: null, maxFormLevel: null, learningAreaId: "la1" }).then(() => null, (e: unknown) => e);
-    expect(isNotOnApiError(err)).toBe(true);
-    expect(api.calls).toHaveLength(0);
+  describe("a subject added from a learning area", () => {
+    const AREA = "a0000001-1111-4111-8111-111111111111";
+    const link = `PUT ${P}/subjects/${S1}/learning-area`;
+    const maths = { name: "Maths", code: "MAT", isCore: true, minFormLevel: null, maxFormLevel: null, learningAreaId: AREA };
+
+    it("makes the subject, without the link in its body, then links it to the learning area", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } }, [link]: { body: { subject: { id: S1, learning_area_id: AREA } } } });
+      await createSubject(T, maths);
+      expect(api.callsTo(`POST ${P}/subjects`)[0]!.body).toEqual({ code: "MAT", name: "Maths", is_core: true, min_form_level: null, max_form_level: null });
+      expect(api.callsTo(link).map((c) => c.body)).toEqual([{ learning_area_id: AREA }]);
+    });
+
+    it("does not call the link route for a subject made without a learning area", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } } });
+      await createSubject(T, { ...maths, learningAreaId: undefined });
+      expect(api.callsTo(link)).toHaveLength(0);
+    });
+
+    it("says the subject was made when only its link is refused, so the person links it on the Subjects page", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } }, [link]: refused("not_found", 404, "Learning area not found in this school") });
+      await expect(createSubject(T, maths)).rejects.toThrow(/Maths was added, but linking it to its learning area did not work \(Learning area not found in this school\)\. Choose its learning area on the Subjects page/);
+    });
+
+    it("counts a subject whose link was refused as made when several are added", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } }, [link]: refused("not_found", 404, "gone") });
+      await expect(createSubjects(T, [maths, { ...maths, name: "Eng", code: "ENG" }])).rejects.toThrow(/^1 of 2 subjects were added\. Maths was added, but linking/);
+      expect(api.callsTo(`POST ${P}/subjects`)).toHaveLength(1);
+    });
   });
 
   it("adds several one by one and says how far it got", async () => {

@@ -339,7 +339,7 @@ export interface NewSubject {
   level?: ClassLevel | null;
   minFormLevel: number | null;
   maxFormLevel: number | null;
-  /** The KICD learning area it was added from. Supabase only: the API's subject has no such link, and refuses one (NotOnApiError). */
+  /** The KICD learning area it was added from: a `learning_areas` id on Supabase, the school's own learning area's id on the API (linked once the subject is made). */
   learningAreaId?: string;
 }
 

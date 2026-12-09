@@ -60,7 +60,10 @@ export interface SetupCapabilities {
   subjectDetails: boolean;
   /** API only: change a subject's level and its core flag once made, in the Subjects list. Supabase never offered either on a subject that was made. */
   editSubjectLevelAndCore: boolean;
-  /** "Add from KICD": subjects made from the KICD catalogue, linked to a learning area. Not on the API: a subject there has no link to a learning area. */
+  /**
+   * "Add from KICD": subjects made from KICD learning areas, linked to a learning area. Supabase picks from its KICD catalogue; the API picks from the short
+   * KICD reference list it serves and makes the school's OWN learning area from each choice before the subject (`kicdChoices.ts`).
+   */
   kicdCatalogue: boolean;
   /**
    * API only: a "Learning area" choice on each subject in the Subjects list, to link a subject to one of the school's learning areas (or make one from the
