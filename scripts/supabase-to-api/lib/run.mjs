@@ -406,7 +406,7 @@ export async function applySchool(ctx, plan) {
       obTermId = await ensure("opening_balance_terms", obTermKey, async () =>
         (await api.request("POST", `${T(tenantId)}/academic-terms`, {
           tenantId,
-          body: { academic_year_id: obYearId, index: 1, name: "Opening Balances", starts_on: "2026-12-01", ends_on: "2026-12-31", is_current: false },
+          body: { academic_year_id: obYearId, index: 1, label: "Opening Balances", starts_on: "2026-12-01", ends_on: "2026-12-31", is_current: false },
           idempotencyKey: idem(obTermKey),
         })).body.term.id,
       );
