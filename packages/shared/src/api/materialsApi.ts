@@ -4,6 +4,7 @@ import { apiClient } from "./client";
 import { isApiError } from "./errors";
 import { listClassesOrEmpty } from "./feesApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
+import { apiFetchChildren, familyTenantId } from "./parentApi";
 import type { components } from "./schema";
 import { listApiSubjects } from "./setupApi";
 import { mayReadSchoolAcademics } from "./teachingLookups";
@@ -139,4 +140,50 @@ export async function apiArchiveLearningMaterial(tenantId: string, materialId: s
     tenantId,
     idempotencyKey: newIdempotencyKey(),
   });
+}
+
+/**
+ * A class's published materials for a learner or their parent: the API side of `fetchClassMaterials`, which the phone's Learning
+ * materials screens (student and parent) and the web's student page call with a class id.
+ *
+ * The family read is keyed by the CHILD, not the class (`GET .../me/children/{learnerId}/materials`, the materials of the child's
+ * current-year class, published and not archived, newest first, at most 200: a parent reads only their own children's, a learner their own).
+ * So the class id is turned into a learner the caller may read: their own child (or, for a learner, themselves) who is in that class.
+ * A class none of them is in has nothing for this caller: an empty list, as Supabase's row security gives, and no call is made.
+ * Two children of one parent in the same class read the same list, so the first is asked.
+ *
+ * Differences from Supabase, handled here:
+ *  - The API stores metadata only: a row is a link when it has a `url`, otherwise a document with no file to open (`filePath`,
+ *    `mimeType` and `sizeBytes` are null), as `apiFetchMaterials` shows the staff the same rows.
+ *  - A material with no subject is filed under "General", as the family's materials card on the web names it (Supabase's is "—").
+ *  - `publishedAt` is the time the teacher or office published it, `createdAt` when the draft was made; the list is sorted newest
+ *    published first here too, whatever order the server answers in.
+ */
+export async function apiFetchClassMaterials(classId: string): Promise<MaterialRow[]> {
+  const tenantId = familyTenantId();
+  const child = (await apiFetchChildren()).find((c) => c.class?.id === classId);
+  if (!child?.class) return [];
+  const res = await apiClient().get("/v1/tenants/{tenantId}/me/children/{learnerId}/materials", {
+    path: { tenantId, learnerId: child.learner_id },
+    tenantId,
+  });
+  return res.materials
+    .map((m): MaterialRow => ({
+      id: m.id,
+      kind: m.url ? "link" : "document",
+      title: m.title,
+      filePath: null,
+      fileName: null,
+      mimeType: null,
+      sizeBytes: null,
+      url: m.url ?? null,
+      classId,
+      className: child.class!.name,
+      subjectId: m.subject?.id ?? "",
+      subjectName: m.subject?.name ?? "General",
+      description: m.description ?? "",
+      publishedAt: m.published_at,
+      createdAt: m.created_at,
+    }))
+    .sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
 }

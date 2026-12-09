@@ -9,10 +9,10 @@ import { fetchExamSubjects } from "../examResults";
 import { loadParentHomework, setHomeworkDone } from "../homework";
 import { fetchLearnerInventory } from "../inventory";
 import { fetchChildMedical } from "../medical";
-import { payWithMpesa } from "../mpesaPay";
+import { fetchPaymentMethods, payWithMpesa } from "../mpesaPay";
 import { fetchParentUnreadCount, loadParentData, markMessageRead } from "../parentData";
 import { fetchChildLogins, fetchOpenPasswordResetRequests } from "../passwordReset";
-import { PAYMENT_PROOF_FILE_NOT_ON_API, sendPaymentProof } from "../paymentProofs";
+import { PAYMENT_PROOF_FILE_NOT_ON_API, listPaymentProofs, sendPaymentProof } from "../paymentProofs";
 import { parsePaymentSms } from "../paymentSms";
 import { fetchSignableAttachmentIds } from "../signatures";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -706,5 +706,104 @@ describe("what a parent can do on each backend", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     boot({ [`GET ${P}/me/children`]: ok({ children: [] }) });
     expect(await apiFetchChildren()).toEqual([]);
+  });
+});
+
+describe("the school's own ways to pay, on the API", () => {
+  const school = (o: Record<string, unknown> = {}) => ({
+    id: T, name: "Alliance", slug: "alliance", status: "active", timezone: "Africa/Nairobi", organizationId: "o-1",
+    paymentPaybill: "522522", paymentTill: null, paymentBankDetails: "Equity 0123", paymentNotes: "Account = admission number", ...o,
+  });
+
+  it("reads the four details from the school record, as a parent may", async () => {
+    boot({ [`GET ${P}`]: ok(school()) });
+    expect(await fetchPaymentMethods(T)).toEqual({ paybill: "522522", till: null, bank: "Equity 0123", notes: "Account = admission number" });
+    expect(api.callsTo(`GET ${P}`)).toHaveLength(1);
+    // The profile is for administrators: a parent is never asked for it.
+    expect(api.callsTo(`GET ${P}/school-profile`)).toHaveLength(0);
+  });
+
+  it("reads the record again each time, so a changed paybill is never shown stale", async () => {
+    let paybill = "522522";
+    boot({ [`GET ${P}`]: () => ok(school({ paymentPaybill: paybill })) });
+    expect((await fetchPaymentMethods(T))?.paybill).toBe("522522");
+    paybill = "400200";
+    expect((await fetchPaymentMethods(T))?.paybill).toBe("400200");
+  });
+
+  it("is null when the school has set no paybill, till or bank, even with a note, or sends none of the fields", async () => {
+    boot({ [`GET ${P}`]: ok(school({ paymentPaybill: null, paymentBankDetails: null, paymentNotes: "Pay at the office" })) });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+    boot({ [`GET ${P}`]: ok({ id: T, name: "Alliance" }) });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+  });
+
+  it("shows a till on its own", async () => {
+    boot({ [`GET ${P}`]: ok(school({ paymentPaybill: null, paymentBankDetails: null, paymentTill: "123456", paymentNotes: null })) });
+    expect(await fetchPaymentMethods(T)).toEqual({ paybill: null, till: "123456", bank: null, notes: null });
+  });
+
+  it("is null when the school cannot be read by this person, and throws on any other failure", async () => {
+    boot({ [`GET ${P}`]: refused(403, "forbidden") });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+    boot({ [`GET ${P}`]: refused(404, "not_found") });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+    boot({ [`GET ${P}`]: refused(500, "internal_error") });
+    await expect(fetchPaymentMethods(T)).rejects.toMatchObject({ status: 500 });
+  });
+});
+
+describe("a family's payment proofs for an invoice, on the API", () => {
+  const proof = (id: string, createdAt: string, o: Record<string, unknown> = {}) => ({
+    id, status: "pending", txn_code: `CODE${id}`, txn_amount_minor: 250_000, note: null, file_name: null, rejection_reason: null, created_at: createdAt, ...o,
+  });
+  const fees = (learner: string) => per(learner, "fees");
+
+  it("finds the invoice among the children and lists its proofs newest first, as the card shows them", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina"), kid(K2, "Brian", "ADM-1002")] }),
+      [fees(K1)]: ok({ invoices: [invoice({ id: INV_OLD, proofs: [proof("other", "2026-10-01T08:00:00Z")] })] }),
+      [fees(K2)]: ok({ invoices: [invoice({ id: INV1, proofs: [
+        proof("p-old", "2026-11-01T08:00:00Z", { status: "rejected", rejection_reason: "Wrong amount" }),
+        proof("p-new", "2026-11-20T08:00:00Z", { note: "Paid by my aunt", txn_amount_minor: null }),
+        proof("p-mid", "2026-11-10T08:00:00Z", { status: "confirmed", file_name: "slip.pdf" }),
+      ] })] }),
+    });
+    const proofs = await listPaymentProofs(INV1);
+    expect(proofs.map((p) => p.id)).toEqual(["p-new", "p-mid", "p-old"]);
+    expect(proofs[0]).toEqual({
+      id: "p-new", invoice_id: INV1, file_path: null, file_name: null, note: "Paid by my aunt", status: "pending", uploaded_at: "2026-11-20T08:00:00Z",
+      txn_code: "CODEp-new", txn_amount_cents: null, rejection_reason: null,
+    });
+    expect(proofs[1]).toMatchObject({ status: "confirmed", file_name: "slip.pdf", file_path: null, txn_amount_cents: 250_000 });
+    expect(proofs[2]).toMatchObject({ status: "rejected", rejection_reason: "Wrong amount" });
+  });
+
+  it("is empty for an invoice that is not one of the caller's own children's", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina")] }),
+      [fees(K1)]: ok({ invoices: [invoice({ id: INV_OLD })] }),
+    });
+    expect(await listPaymentProofs(INV1)).toEqual([]);
+  });
+
+  it("reads again each time, so a proof just sent is in the list", async () => {
+    let proofs: unknown[] = [];
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina")] }),
+      [fees(K1)]: () => ok({ invoices: [invoice({ proofs })] }),
+    });
+    expect(await listPaymentProofs(INV1)).toEqual([]);
+    proofs = [proof("p-1", "2026-11-21T08:00:00Z")];
+    expect((await listPaymentProofs(INV1)).map((p) => p.id)).toEqual(["p-1"]);
+    expect(api.callsTo(fees(K1))).toHaveLength(2);
+  });
+
+  it("fails when the fees cannot be read, so the card can say so", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina")] }),
+      [fees(K1)]: refused(500, "internal_error"),
+    });
+    await expect(listPaymentProofs(INV1)).rejects.toMatchObject({ status: 500 });
   });
 });

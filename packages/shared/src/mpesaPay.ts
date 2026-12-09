@@ -1,4 +1,4 @@
-import { apiPayWithMpesa } from "./api/parentPayApi";
+import { apiFetchPaymentMethods, apiPayWithMpesa } from "./api/parentPayApi";
 import { onApi } from "./backend";
 import { supabase } from "./supabase";
 import { EdgeError, invokeEdge } from "./edge";
@@ -146,8 +146,9 @@ export interface PaymentMethods {
   notes: string | null;
 }
 
-/** The school's own ways to pay (paybill, till, bank, a note), as set in admin Settings. null when none are set. */
+/** The school's own ways to pay (paybill, till, bank, a note), as set in admin Settings. null when none are set. On the API build they come from the school record (apiFetchPaymentMethods). */
 export async function fetchPaymentMethods(tenantId: string): Promise<PaymentMethods | null> {
+  if (onApi()) return apiFetchPaymentMethods(tenantId);
   const { data } = await supabase()
     .from("tenants")
     .select("payment_paybill, payment_till, payment_bank_details, payment_notes")

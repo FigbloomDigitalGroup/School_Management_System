@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
 import { NotOnApiError, canManageMaterials, materialsCapabilities } from "../capabilities";
 import {
-  createLearningMaterial, createMaterial, deleteMaterial, fetchMaterials, setMaterialPublished, updateMaterial,
+  createLearningMaterial, createMaterial, deleteMaterial, fetchClassMaterials, fetchMaterials, setMaterialPublished, updateMaterial,
 } from "../materials";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
+import { forgetOwnLearner, setApiActiveRole } from "./ownLearner";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -274,5 +275,85 @@ describe("materialsCapabilities and NotOnApiError guards", () => {
     expect(canManageMaterials([], "parent")).toBe(false);
     expect(canManageMaterials(["academics"], "teacher")).toBe(true);
     expect(canManageMaterials([], "school_admin")).toBe(true);
+  });
+});
+
+describe("fetchClassMaterials on API (a learner's or parent's class materials)", () => {
+  const K1 = "a1111111-1111-4111-8111-111111111111";
+  const K2 = "a2222222-2222-4222-8222-222222222222";
+  const C2 = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
+  const kid = (learner: string, name: string, cls: { id: string; name: string } | null) => ({
+    learner_id: learner, full_name: name, admission_no: "ADM-1", boarding: false, relationship: "mother", is_primary_payer: true,
+    class: cls && { ...cls, form_level: 2, stream: null, academic_year_id: YEAR },
+  });
+  const material = (id: string, o: Record<string, unknown> = {}) => ({
+    id, title: `Notes ${id}`, description: null, subject: { id: S1, name: "Biology" }, url: null, storage_status: "metadata_only",
+    created_at: "2026-11-01T08:00:00Z", published_at: "2026-11-05T09:00:00Z", ...o,
+  });
+  const mats = (learner: string) => `GET ${P}/me/children/${learner}/materials`;
+  const ok = (body: unknown): FakeReply => ({ body });
+
+  afterEach(() => {
+    setApiActiveRole(null);
+    forgetOwnLearner();
+  });
+
+  it("asks for the child who is in the class and shows the published materials newest first, links apart from documents", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina", { id: C1, name: "Form 2 East" })] }),
+      [mats(K1)]: ok({ materials: [
+        material("m-old", { published_at: "2026-11-02T09:00:00Z" }),
+        material("m-link", { url: "https://www.youtube.com/watch?v=abc", description: "Watch it", published_at: "2026-11-09T09:00:00Z", created_at: "2026-11-01T00:00:00Z" }),
+        material("m-nosubject", { subject: null, published_at: "2026-11-06T09:00:00Z" }),
+      ] }),
+    });
+    const rows = await fetchClassMaterials(C1);
+    expect(rows.map((r) => r.id)).toEqual(["m-link", "m-nosubject", "m-old"]);
+    expect(rows[0]).toEqual({
+      id: "m-link", kind: "link", title: "Notes m-link", filePath: null, fileName: null, mimeType: null, sizeBytes: null,
+      url: "https://www.youtube.com/watch?v=abc", classId: C1, className: "Form 2 East", subjectId: S1, subjectName: "Biology",
+      description: "Watch it", publishedAt: "2026-11-09T09:00:00Z", createdAt: "2026-11-01T00:00:00Z",
+    });
+    expect(rows[1]).toMatchObject({ kind: "document", url: null, description: "", subjectId: "", subjectName: "General" });
+    expect(api.callsTo(mats(K1))).toHaveLength(1);
+  });
+
+  it("reads only the child of that class when a parent has two children in different classes", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina", { id: C1, name: "Form 2 East" }), kid(K2, "Brian", { id: C2, name: "Form 4 West" })] }),
+      [mats(K1)]: ok({ materials: [material("m-1")] }),
+      [mats(K2)]: ok({ materials: [material("m-2")] }),
+    });
+    expect((await fetchClassMaterials(C2)).map((r) => r.id)).toEqual(["m-2"]);
+    expect(api.callsTo(mats(K1))).toHaveLength(0);
+    expect(api.callsTo(mats(K2))).toHaveLength(1);
+  });
+
+  it("is empty, and asks for nothing, for a class none of the caller's children is in", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina", { id: C1, name: "Form 2 East" }), kid(K2, "Brian", null)] }),
+      [mats(K1)]: ok({ materials: [material("m-1")] }),
+    });
+    expect(await fetchClassMaterials(C2)).toEqual([]);
+    expect(api.callsTo(mats(K1))).toHaveLength(0);
+  });
+
+  it("serves a learner from their own record, never the parent's list of children", async () => {
+    setApiActiveRole("student");
+    boot({
+      [`GET ${P}/me/learner`]: ok({ learner: { learner_id: K1, full_name: "Amina", admission_no: "ADM-1", boarding: false, login_id: "ST-1", class: { id: C1, name: "Form 2 East", form_level: 2, stream: null, academic_year_id: YEAR } } }),
+      [mats(K1)]: ok({ materials: [material("m-1")] }),
+    });
+    expect((await fetchClassMaterials(C1)).map((r) => r.id)).toEqual(["m-1"]);
+    expect(api.callsTo(`GET ${P}/me/children`)).toHaveLength(0);
+    expect(api.callsTo(mats(K1))).toHaveLength(1);
+  });
+
+  it("fails, and does not pretend the class has nothing, when the API refuses the read", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina", { id: C1, name: "Form 2 East" })] }),
+      [mats(K1)]: refused("forbidden", 403),
+    });
+    await expect(fetchClassMaterials(C1)).rejects.toMatchObject({ status: 403 });
   });
 });
