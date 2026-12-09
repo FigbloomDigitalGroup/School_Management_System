@@ -88,4 +88,45 @@ test.describe("Linking a subject to a learning area on the new API (VITE_BACKEND
 
     expect(errors, errors.join("\n")).toEqual([]);
   });
+
+  test("Add from KICD lists the API's KICD learning areas, and adding one makes the school's own learning area and a linked subject", async ({ page }) => {
+    test.setTimeout(120_000);
+    const seed = loadSeed();
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+
+    await signInAdmin(page, seed);
+    await page.goto(`/s/${seed.slug}/admin/subjects`);
+    await expect(page.getByRole("heading", { name: "Subjects" })).toBeVisible();
+    await expect(page.getByLabel("Learning area of Mathematics")).toBeVisible({ timeout: 15_000 });
+
+    await page.getByRole("button", { name: "Add from KICD" }).click();
+    await expect(page.getByText("Add from the KICD curriculum")).toBeVisible();
+    // The list is the API's KICD reference list for the school's levels (not the school's own learning areas), and says it is unchecked.
+    await expect(page.getByText(/not yet checked against KICD's official curriculum designs/)).toBeVisible({ timeout: 15_000 });
+    const science = page.getByRole("checkbox", { name: /Integrated Science/ });
+    await expect(science).toBeVisible();
+
+    if (await science.isEnabled()) {
+      await science.check();
+      await page.getByRole("button", { name: "Add 1 learning area" }).click();
+      await expect(page.getByText("1 learning area added.")).toBeVisible({ timeout: 15_000 });
+    } else {
+      // A re-run on the same database: an earlier run already added it, so the picker shows it as added.
+      await page.getByRole("button", { name: "Cancel" }).click();
+    }
+
+    // The subject exists and is linked to the school's own learning area made from the entry.
+    const area = () => page.getByLabel("Learning area of Integrated Science");
+    await expect(area()).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => shown(area()), { timeout: 15_000 }).toBe("Integrated Science (kicd_js_integrated_science)");
+    await page.reload();
+    await expect.poll(() => shown(page.getByLabel("Learning area of Integrated Science")), { timeout: 15_000 }).toBe("Integrated Science (kicd_js_integrated_science)");
+
+    // Opening the picker again shows it as added, and not offered a second time.
+    await page.getByRole("button", { name: "Add from KICD" }).click();
+    await expect(page.getByRole("checkbox", { name: /Integrated Science/ })).toBeDisabled({ timeout: 15_000 });
+
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
 });

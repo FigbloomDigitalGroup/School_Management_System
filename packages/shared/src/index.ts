@@ -17,6 +17,7 @@ export * from "./levels";
 export * from "./institutionPages";
 export * from "./csv";
 export * from "./curriculum";
+export * from "./kicdChoices";
 export * from "./cbeData";
 export * from "./auth";
 export * from "./session";

@@ -1,11 +1,11 @@
 import { LEVELS, subjectOffered, yearSortKey } from "../levels";
 import type { ClassGroup, ClassLevel, Subject, Term } from "../types";
-import { NotOnApiError } from "../capabilities";
 import { planNextYear, type NewClassProposal, type NextYearRow } from "../nextYearPlan";
 import { PROMOTION_MAX_CLASSES, PROMOTION_MAX_LEARNERS, promotionWindowFromRoster, type PromotionTargetYear, type PromotionWindowData } from "../promotion";
 import type { PromotionRosterRow } from "../schoolSetup";
 import { apiClient } from "./client";
 import { isApiError, userMessage } from "./errors";
+import { apiSetSubjectLearningArea } from "./modulesApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
 import { permissionCodes } from "./sessionApi";
@@ -601,12 +601,11 @@ export async function apiFetchSubjects(tenantId: string): Promise<Subject[]> {
 /** A subject to make. `level` is left out of the request when it is undefined, so the API's own default applies; null means any level. */
 export interface ApiNewSubject {
   name: string; code: string; isCore: boolean; level?: ClassLevel | null; minFormLevel: number | null; maxFormLevel: number | null;
-  /** The KICD learning area it was added from: the API's subject has no such link, so a call that gives one is refused. */
+  /** The school's own learning area (its id on the API) the subject is linked to once it is made, with a second call: the create route takes no link. */
   learningAreaId?: string;
 }
 
 function subjectBody(s: ApiNewSubject) {
-  if (s.learningAreaId !== undefined) throw new NotOnApiError("Adding a subject from the KICD catalogue");
   return {
     code: s.code, name: s.name, is_core: s.isCore,
     ...(s.level !== undefined ? { education_level: s.level } : {}),
@@ -614,19 +613,33 @@ function subjectBody(s: ApiNewSubject) {
   };
 }
 
+/** The subject was made but linking it to its learning area was refused: the subject exists, so it counts as made. */
+export class SubjectLinkError extends Error {}
+
+/** Makes one subject and, when it came from a learning area, links it to that area. */
+async function createOneSubject(tenantId: string, s: ApiNewSubject): Promise<void> {
+  const made = await apiClient().post("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, tenantId, body: subjectBody(s) });
+  if (s.learningAreaId === undefined) return;
+  try {
+    await apiSetSubjectLearningArea(made.subject.id, s.learningAreaId, tenantId);
+  } catch (err) {
+    throw new SubjectLinkError(`${s.name} was added, but linking it to its learning area did not work (${userMessage(err)}). Choose its learning area on the Subjects page to link it.`);
+  }
+}
+
 export async function apiCreateSubject(tenantId: string, s: ApiNewSubject): Promise<void> {
-  await apiClient().post("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, tenantId, body: subjectBody(s) });
+  await createOneSubject(tenantId, s);
 }
 
 /** One at a time (the API has no batch): see apiCreateClasses for what a refusal part-way leaves. */
 export async function apiCreateSubjects(tenantId: string, subjects: ApiNewSubject[]): Promise<void> {
-  const bodies = subjects.map(subjectBody);
   let made = 0;
-  for (const [i, s] of subjects.entries()) {
+  for (const s of subjects) {
     try {
-      await apiClient().post("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, tenantId, body: bodies[i]! });
+      await createOneSubject(tenantId, s);
       made++;
     } catch (err) {
+      if (err instanceof SubjectLinkError) throw new Error(`${made + 1} of ${subjects.length} subjects were added. ${err.message}`);
       throw partialFailure("subjects", made, subjects.length, s.name, err);
     }
   }

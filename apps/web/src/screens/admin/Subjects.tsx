@@ -1,9 +1,9 @@
 import { useState } from "react";
 import {
-  LEVELS, PATHWAY_LABEL, apiCreateLearningAreaForSubject, apiLinkSubjectToLearningArea, apiListSchoolLearningAreas, createSubject, createSubjects,
-  fetchLearningAreas, fetchSubjects, isValidYear, levelsForTenant, setupCapabilities, updateSubject, yearLabel,
+  LEVELS, PATHWAY_LABEL, addSubjectsFromKicd, apiCreateLearningAreaForSubject, apiLinkSubjectToLearningArea, apiListSchoolLearningAreas, createSubject, createSubjects,
+  fetchKicdChoices, fetchSubjects, isValidYear, levelsForTenant, setupCapabilities, updateSubject, yearLabel,
   yearRangeLabel, yearsBackwards,
-  type ClassLevel, type LearningArea, type Pathway, type SchoolLearningArea, type Subject,
+  type ClassLevel, type KicdChoice, type Pathway, type SchoolLearningArea, type Subject,
 } from "@figbloom/shared";
 import { Modal } from "../../components/ui/Modal";
 import { PageHead } from "../../components/ConsoleShell";
@@ -344,10 +344,14 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
 }) {
   const { tenant } = useTenantSession();
   const levels = levelsForTenant(tenant.level).filter((l) => LEVELS[l].track === "cbe");
-  const { data: areas, loading, error } = useAsync(() => fetchLearningAreas(), []);
+  const caps = setupCapabilities();
+  // Never from the cache: on the API a choice says whether the school already has its learning area, which changes each time one is added.
+  const { data: areas, loading, error } = useAsync(() => fetchKicdChoices(), [], { cache: false });
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const linked = new Set(existing.map((s) => s.learning_area_id).filter(Boolean));
+  /** A choice is added once a subject links to the learning area it makes (API: the school's own area, which it may not have yet). */
+  const isAdded = (a: KicdChoice) => a.schoolAreaId !== null && linked.has(a.schoolAreaId);
   const offered = (areas ?? []).filter((a) => levels.includes(a.level));
 
   function toggle(id: string) {
@@ -361,9 +365,9 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
     const codeFor = (base: string) => { let c = base, n = 2; while (taken.has(c)) c = `${base}-${n++}`; taken.add(c); return c; };
     setSaving(true);
     try {
-      await createSubjects(tenant.id, chosen.map((a) => ({
-        name: a.name, code: codeFor(a.code), isCore: a.is_core,
-        level: a.level, minFormLevel: a.min_grade, maxFormLevel: a.max_grade, learningAreaId: a.id,
+      await addSubjectsFromKicd(tenant.id, chosen.map((a) => ({
+        choice: a,
+        subject: { name: a.name, code: codeFor(a.code), isCore: a.is_core, level: a.level, minFormLevel: a.min_grade, maxFormLevel: a.max_grade },
       })));
       onAdded(chosen.length);
     } catch (err) {
@@ -373,7 +377,7 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
     }
   }
 
-  const groups: { key: string; title: string; items: LearningArea[] }[] = [];
+  const groups: { key: string; title: string; items: KicdChoice[] }[] = [];
   for (const level of levels) {
     const inLevel = offered.filter((a) => a.level === level);
     const bands = [...new Set(inLevel.map((a) => `${a.min_grade}-${a.max_grade}`))];
@@ -396,7 +400,9 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
       onClose={onClose}
       eyebrow="Subjects"
       title="Add from the KICD curriculum"
-      blurb="Tick the learning areas your school teaches. Each becomes a subject for the right grades, linked to KICD's strands for CBE assessment."
+      blurb={caps.subjectLearningArea
+        ? "Tick the learning areas your school teaches. Each becomes a subject for the right grades and a learning area of your school's own, linked so the CBE gradebook can find its strands."
+        : "Tick the learning areas your school teaches. Each becomes a subject for the right grades, linked to KICD's strands for CBE assessment."}
       width={680}
       actions={
         <>
@@ -417,7 +423,9 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
         <div className="grid gap-4">
           {unverified && (
             <p className="rounded-md bg-sunken px-3 py-2 text-[12px] text-ink-muted">
-              Parts of this list are still being checked against KICD's official curriculum designs, so a name may change. Anything you add stays linked and picks up corrections.
+              {caps.subjectLearningArea
+                ? "This is a short list of KICD's learning-area titles, not yet checked against KICD's official curriculum designs. What you add becomes your school's own learning area: check its name and years, and add the strands it needs."
+                : "Parts of this list are still being checked against KICD's official curriculum designs, so a name may change. Anything you add stays linked and picks up corrections."}
             </p>
           )}
           {groups.map((g) => (
@@ -425,7 +433,7 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
               <h3 className="mb-1.5 text-[12.5px] font-semibold">{g.title}</h3>
               <div className="grid gap-1" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}>
                 {g.items.map((a) => {
-                  const done = linked.has(a.id);
+                  const done = isAdded(a);
                   return (
                     <label key={a.id} className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${done ? "text-ink-faint" : "hover:bg-page"}`}>
                       <input type="checkbox" checked={done || picked.has(a.id)} disabled={done} onChange={() => toggle(a.id)} style={{ accentColor: "#17402A" }} />

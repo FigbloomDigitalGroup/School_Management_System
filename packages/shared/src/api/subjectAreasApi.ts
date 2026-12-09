@@ -46,16 +46,16 @@ export async function apiListSchoolLearningAreas(tenantId = activeTenantId()): P
   return areas.map(areaFromApi).sort(byName);
 }
 
-/** The school's own provenance record for areas made on the Subjects page: found, or made the first time. */
-async function subjectsPageProvenanceId(tenantId: string): Promise<string> {
+/** The school's own provenance record with this label (school_configured, never official): found, or made the first time. */
+export async function apiSchoolProvenanceId(tenantId: string, label: string): Promise<string> {
   const all = await listAllPages<ApiProvenance>(async (cursor) => {
     const r = await apiClient().get("/v1/tenants/{tenantId}/curriculum-provenance", { path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
     return { items: r.provenance, page: r.page };
   });
-  const found = all.find((p) => p.source_kind === "school_configured" && p.source_label === SUBJECTS_PAGE_PROVENANCE_LABEL);
+  const found = all.find((p) => p.source_kind === "school_configured" && p.source_label === label);
   if (found) return found.id;
   const made = await apiClient().post("/v1/tenants/{tenantId}/curriculum-provenance", {
-    path: { tenantId }, tenantId, body: { source_kind: "school_configured", source_label: SUBJECTS_PAGE_PROVENANCE_LABEL },
+    path: { tenantId }, tenantId, body: { source_kind: "school_configured", source_label: label },
   });
   return made.provenance.id;
 }
@@ -69,7 +69,7 @@ export async function apiCreateLearningAreaForSubject(
   subject: Pick<Subject, "id" | "code" | "name" | "level" | "is_core">,
   tenantId = activeTenantId(),
 ): Promise<SchoolLearningArea> {
-  const provenanceId = await subjectsPageProvenanceId(tenantId);
+  const provenanceId = await apiSchoolProvenanceId(tenantId, SUBJECTS_PAGE_PROVENANCE_LABEL);
   const made = await apiClient().post("/v1/tenants/{tenantId}/learning-areas", {
     path: { tenantId }, tenantId,
     body: {
