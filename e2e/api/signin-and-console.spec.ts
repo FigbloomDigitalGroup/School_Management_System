@@ -21,7 +21,7 @@ test.describe("Web on the new API (VITE_BACKEND=api)", () => {
     const seed = loadSeed();
     await page.goto(`/s/${seed.slug}/admin/fees`);
     await expect(page).toHaveURL(/\/signin/);
-    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
   });
 
   test("school admin signs in with MFA and loads every ported console page", async ({ page }, testInfo) => {
@@ -38,6 +38,7 @@ test.describe("Web on the new API (VITE_BACKEND=api)", () => {
     }
 
     await page.goto("/signin");
+    await page.getByRole("button", { name: "Admin portal" }).click();
     await page.locator("#api-email").fill(seed.admin.email);
     await page.locator("#api-password").fill(seed.admin.password);
     await page.getByRole("button", { name: "Sign in" }).click();
@@ -117,6 +118,9 @@ test.describe("Web on the new API (VITE_BACKEND=api)", () => {
     page.on("pageerror", (err) => errors.push(err.message));
 
     await page.goto("/signin");
+    // The Teacher portal opens on the school login ID tab; the seeded teacher signs in by email.
+    await page.getByRole("button", { name: "Teacher portal" }).click();
+    await page.getByRole("button", { name: "Email", exact: true }).click();
     await page.locator("#api-email").fill(seed.teacher.email);
     await page.locator("#api-password").fill(seed.teacher.password);
     await page.getByRole("button", { name: "Sign in" }).click();

@@ -25,6 +25,16 @@ export function consoleOnApi(_role: Role): boolean {
   return true;
 }
 
+/**
+ * The role of the account that has just signed in, for the sign-in screen to check against the portal the person chose (a teacher who
+ * picked the Admin portal is signed out and pointed to the Teacher one). It reads only the person's own record, which the server
+ * answers before a handed-out password is changed and before two-step verification is done, so it can run straight after the
+ * password is accepted. Null: no role yet (the steps after this say so).
+ */
+export async function signedInRole(): Promise<Role | null> {
+  return (await apiSignInProfile())?.role ?? null;
+}
+
 export type SignInOutcome =
   | { kind: "step"; step: Exclude<SignInStep, "done"> }
   /** Everything is settled: go to this address. */
