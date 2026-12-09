@@ -6,6 +6,7 @@ import "./src/lib/client";
 import { AdminNavigation } from "./src/adminNavigation";
 import { FingerprintLock } from "./src/components/FingerprintLock";
 import { NoConnection, SavedCopyFrame } from "./src/components/OfflineNotice";
+import { StepUpHost } from "./src/components/StepUpHost";
 import { readApiProfile, readSavedForApi } from "./src/lib/apiOpen";
 import { clearSessionEnded, sessionEndedReason, subscribeSessionEnded } from "./src/lib/apiSessionEnd";
 import { prepareApiSession } from "./src/lib/apiSwitch";
@@ -260,6 +261,7 @@ function AppContent() {
           onLeave={onAdmin && canSwitch && cameFrom ? { label: CONSOLE_INFO[cameFrom].backLabel, run: () => setConsoleOn(cameFrom) } : undefined}
         >
           <SavedCopyFrame saved={connection === "saved"} statusColor={a.deep} onRetry={() => retry.current()} retrying={retrying}>
+            <StepUpHost />
             {choosePassword ? (
               <ChoosePassword
                 profileId={session.profileId}
