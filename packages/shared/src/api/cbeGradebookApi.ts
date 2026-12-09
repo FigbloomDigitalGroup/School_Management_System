@@ -18,8 +18,8 @@ import type { components } from "./schema";
  * from Supabase are handled here, not in the screens:
  *
  *  - An assessment belongs to a LEARNING AREA, not a subject. The screens pass a subject id, so it is turned into its
- *    learning area first (`apiLearningAreaOfSubject`). The API stores `subjects.learning_area_id` (migration 160) but
- *    does not return it on any read yet, so that lookup is a NotOnApiError until it does; the strand lookup itself
+ *    learning area first (`apiLearningAreaOfSubject`). The API stores `subjects.learning_area_id` (migration 160) and
+ *    returns it on every subject read; an API from before that field is a NotOnApiError; the strand lookup itself
  *    already takes the learning area id the screen holds.
  *  - Strands belong to a learning area, not to a grade, and sub-strands are their own table. The grade a screen asks
  *    for is carried onto the shared `Strand` it gets back and is not a filter. Every strand is the school's own.
@@ -96,15 +96,15 @@ export function strandCodeFromName(name: string): string {
 // ---------------------------------------------------------------- reads
 
 /**
- * The learning area a subject is linked to. `learning_area_id` is not a field of the API's subject read yet, so a subject
- * row that does not carry it cannot be resolved: that is a NotOnApiError, not "not linked".
+ * The learning area a subject is linked to. A subject row that does not carry `learning_area_id` at all (an API from before
+ * the field) cannot be resolved: that is a NotOnApiError, not "not linked"; a row that carries null is "not linked".
  */
 export async function apiLearningAreaOfSubject(tenantId: string, subjectId: string): Promise<string> {
   const subjects = await listAllPages<ApiSubject>(async (cursor) => {
     const r = await apiClient().get("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
     return { items: r.subjects, page: r.page };
   });
-  const subject = subjects.find((s) => s.id === subjectId) as (ApiSubject & { learning_area_id?: string | null }) | undefined;
+  const subject = subjects.find((s) => s.id === subjectId);
   if (!subject) throw new Error("That subject was not found.");
   if (subject.learning_area_id === undefined) throw new NotOnApiError("A subject's link to its KICD learning area");
   if (!subject.learning_area_id) throw new Error(`${subject.name} isn't linked to a KICD learning area, so there are no strands to assess against.`);

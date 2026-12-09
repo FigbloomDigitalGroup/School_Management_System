@@ -94,6 +94,14 @@ describe("mapping", () => {
       level: "junior_secondary", min_form_level: 7, max_form_level: 9, is_core: false, learning_area_id: null,
     });
   });
+
+  it("carries the KICD learning area a subject is linked to, and null when it is not linked or the API does not say", () => {
+    const area = "0a0a0a0a-1111-4111-8111-0a0a0a0a0a0a";
+    expect(subjectFromApi(subject({ learning_area_id: area }) as never, T).learning_area_id).toBe(area);
+    expect(subjectFromApi(subject({ learning_area_id: null }) as never, T).learning_area_id).toBeNull();
+    // An API from before the field sends no key at all.
+    expect(subjectFromApi(subject() as never, T).learning_area_id).toBeNull();
+  });
 });
 
 describe("classes", () => {

@@ -31171,6 +31171,12 @@ components:
             - "null"
         is_core:
           type: boolean
+        learning_area_id:
+          description: The KICD learning area the subject is linked to (migration 160; set with PUT .../subjects/{subjectId}/learning-area). Null means not linked.
+          type:
+            - string
+            - "null"
+          format: uuid
         active:
           type: boolean
         archived_at:

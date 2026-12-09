@@ -507,7 +507,7 @@ export interface GradesCapabilities {
   editPublishedMarks: boolean;
   /** API only: replace a published mark through the append-only correction endpoint, with a reason and Academics write access. */
   recordPublishedMarkCorrections: boolean;
-  /** The CBE strand gradebook (a subject has no learning area on the API, so its strands cannot be found). */
+  /** The CBE strand gradebook (on the API a subject's learning area is its `learning_area_id`; no screen links a subject to one yet, so until one does the gradebook says "not linked"). */
   cbeGradebook: boolean;
   /** The higher-education gradebook (a section's assessments and marks; the API has one final grade per enrolment). */
   gpaGradebook: boolean;
