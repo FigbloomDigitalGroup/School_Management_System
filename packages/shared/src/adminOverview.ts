@@ -1,4 +1,7 @@
-import { apiFetchClassAttendanceDetail, apiFetchOverviewBasics, apiFetchRegisterDays, apiRemindClassTeacher } from "./api/adminOverviewApi";
+import {
+  apiFetchClassAttendanceDetail, apiFetchClassRegister, apiFetchLatestRegisters, apiFetchOverviewBasics, apiFetchOverviewRegisters, apiFetchRegisterDays,
+  apiRemindClassTeacher,
+} from "./api/adminOverviewApi";
 import { apiFetchTermReport } from "./api/reportsApi";
 import { onApi } from "./backend";
 import { supabase } from "./supabase";
@@ -101,8 +104,6 @@ export async function fetchOverviewBasics(tenantId: string): Promise<OverviewBas
  * a class that has not taken today's register reads as Not taken instead of the overview showing an earlier day as today (FIG-1401).
  */
 export async function fetchSchoolOverview(tenantId: string, day: OverviewDay = "latest"): Promise<SchoolOverview> {
-  const sb = supabase();
-
   const { term, classes, students, staffCount, fees } = await fetchOverviewBasics(tenantId);
   const termId = term?.id ?? null;
 
@@ -114,6 +115,24 @@ export async function fetchSchoolOverview(tenantId: string, day: OverviewDay = "
   const lateByClass = new Map<string, number>();
   const absentByClass = new Map<string, number>();
   const submittedClasses = new Set<string>();
+
+  if (onApi()) {
+    const registers = termId ? await apiFetchOverviewRegisters(tenantId, termId, day, new Set(students.map((s) => s.id))) : null;
+    return {
+      term,
+      classes,
+      studentsByClass,
+      activeStudents: students.length,
+      staffCount,
+      fees,
+      attendanceDate: registers?.attendanceDate ?? null,
+      presentByClass: registers?.presentByClass ?? presentByClass,
+      lateByClass: registers?.lateByClass ?? lateByClass,
+      absentByClass: registers?.absentByClass ?? absentByClass,
+      submittedClasses: registers?.submittedClasses ?? submittedClasses,
+    };
+  }
+  const sb = supabase();
 
   if (termId) {
     if (day === "today") {
@@ -219,6 +238,7 @@ export interface RosterMark { id: string; name: string; admissionNo: string; mar
 
 /** One class's register for a day: every active learner with their mark (no mark on file reads as present, as the register does). */
 export async function fetchClassRegister(classId: string, date: string): Promise<RosterMark[]> {
+  if (onApi()) return apiFetchClassRegister(classId, date);
   const sb = supabase();
   const [{ data: students, error: e1 }, { data: marks, error: e2 }] = await Promise.all([
     sb.from("students").select("id, full_name, admission_no").eq("class_id", classId).eq("active", true).order("full_name")
@@ -253,6 +273,7 @@ export interface LatestRegisters {
 
 /** Every class's most recent register, for someone who holds the attendance area but is not a full admin. */
 export async function fetchLatestRegisters(tenantId: string): Promise<LatestRegisters> {
+  if (onApi()) return apiFetchLatestRegisters(tenantId);
   const sb = supabase();
   const [{ data: classes, error: e1 }, { data: students, error: e2 }, { data: latest, error: e3 }] = await Promise.all([
     sb.from("classes").select("id,name").eq("tenant_id", tenantId).order("name").returns<Pick<ClassGroup, "id" | "name">[]>(),

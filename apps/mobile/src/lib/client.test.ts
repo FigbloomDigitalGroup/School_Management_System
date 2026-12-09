@@ -60,7 +60,7 @@ describe("with BACKEND=api", () => {
     expect(shared.setApiTokenStore).toHaveBeenCalledTimes(1);
     expect(shared.setApiTokenStore).toHaveBeenCalledWith(hold.phoneSessionStore());
     expect(shared.setApiAuthHandlers).toHaveBeenCalledTimes(1);
-    expect(Object.keys(shared.setApiAuthHandlers.mock.calls[0]![0])).toEqual(["onSignedOut"]);
+    expect(Object.keys(shared.setApiAuthHandlers.mock.calls[0]![0])).toEqual(["onSignedOut", "onReauthRequired", "onMfaRequired"]);
     expect(loaded.client).toBeNull();
     // The backend is chosen before the store and the handlers are registered.
     expect(shared.initBackend.mock.invocationCallOrder[0]).toBeLessThan(shared.setApiTokenStore.mock.invocationCallOrder[0]!);

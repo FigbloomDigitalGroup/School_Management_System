@@ -26,6 +26,8 @@ jest.mock("./components/FingerprintLock", () => ({
     </>
   ),
 }));
+// The step-up sheets are tested in components/StepUpHost.test.tsx; App only has to mount the host.
+jest.mock("./components/StepUpHost", () => ({ StepUpHost: () => null }));
 jest.mock("./data", () => ({ ParentDataProvider: ({ children }: { children: unknown }) => children }));
 jest.mock("./studentData", () => ({ StudentDataProvider: ({ children }: { children: unknown }) => children }));
 jest.mock("./screens/SignIn", () => ({
