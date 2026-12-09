@@ -176,6 +176,11 @@ An operator command runs once in the **ops task**, as the database owner:
   guardian must already be linked to a learner. Up to 60 entries (the task override is limited to about 8 KB). Read the `TOKEN` lines in the ops log stream, call
   `POST /v1/auth/password-reset/complete` for each at once, then run a plain `cdk.sh deploy` to remove the one-off resource. Administrators, a group owner and anyone
   holding the Fees area are always asked for two-step sign-in: enrol those yourself before the account is shared.
+  A school made through the platform starts in `onboarding` (hidden from the sign-in page's school search) and becomes `active` when its first invited administrator
+  accepts the invitation. The head teacher made here accepts nothing, so add `DEMO_ACTIVATE_SCHOOL=yes` to the same run: in the same transaction it moves an
+  `onboarding` school to `active` and writes a `demo.school.activated` audit event. It refuses when the school has no administrator (an entry of the run counts), takes
+  only the exact value `yes`, and leaves a school in any other status (active, trial, overdue, stalled in setup, suspended) exactly as it is. It can be given on its own
+  to a school whose logins were made earlier: logins already set up are left alone.
 - `session-hmac status`: keys and replay nonces.
 - `session-hmac verify`: does the secret store's key match the database?
 - `release`: run the release step by hand.

@@ -206,4 +206,67 @@ describe("demo logins for one school (scripts/demo-logins.mjs, the ops task's de
       await ctx.pool.query(`UPDATE tenants SET status = 'active' WHERE id = $1`, [ids.tenantA]);
     }
   });
+  describe("activating the school (DEMO_ACTIVATE_SCHOOL=yes)", () => {
+    const head = (n: string): Entry => ({ role: "school_admin", name: `Head ${n}`, email: `head-${n}@demo.example` });
+    const status = async (slug: string) => (await ctx.pool.query(`SELECT status FROM tenants WHERE slug = $1`, [slug])).rows[0].status as string;
+    const activations = async (slug: string) =>
+      (await ctx.pool.query(`SELECT count(*)::int AS n FROM security_audit_events e JOIN tenants t ON t.id = e.tenant_id WHERE t.slug = $1 AND e.event_type = 'demo.school.activated'`, [slug])).rows[0].n as number;
+    const school = (slug: string, st: string) =>
+      ctx.pool.query(`INSERT INTO tenants (organization_id, name, slug, status) VALUES ($1, $2, $3, $4)`, [ids.orgA, `School ${slug}`, slug, st]);
+
+    it("changes nothing unless asked, and only takes the exact value yes", async () => {
+      await school("onb-plain", "onboarding");
+      const r = run(env([head("plain")], { DEMO_SCHOOL_SLUG: "onb-plain" }));
+      expect(r.code, r.out).toBe(0);
+      expect(await status("onb-plain")).toBe("onboarding"); // the head was made, the school was not touched
+      for (const v of ["true", "YES", "1", "y"]) expect(run(env([head("plain2")], { DEMO_SCHOOL_SLUG: "onb-plain", DEMO_ACTIVATE_SCHOOL: v })).out).toMatch(/must be exactly "yes"/);
+      expect(await status("onb-plain")).toBe("onboarding");
+    });
+
+    it("refuses a school that has no administrator, and writes nothing", async () => {
+      await school("onb-empty", "onboarding");
+      const before = await counts();
+      const r = run(env([{ role: "teacher", login_id: "TC-0301", name: "Lone Teacher" }], { DEMO_SCHOOL_SLUG: "onb-empty", DEMO_ACTIVATE_SCHOOL: "yes" }));
+      expect(r.code).toBe(2);
+      expect(r.out).toMatch(/no administrator yet/);
+      expect(await status("onb-empty")).toBe("onboarding");
+      expect(await counts()).toEqual(before); // the teacher made in the same run was rolled back too
+    });
+
+    it("activates an onboarding school in the run that makes its head teacher, audits it, and a second run changes nothing", async () => {
+      await school("onb-ready", "onboarding");
+      const r = run(env([head("ready")], { DEMO_SCHOOL_SLUG: "onb-ready", DEMO_ACTIVATE_SCHOOL: "yes" }));
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).toMatch(/activated \(was onboarding\)/);
+      expect(await status("onb-ready")).toBe("active");
+      expect(await activations("onb-ready")).toBe(1);
+      const audit = (await ctx.pool.query(`SELECT e.detail FROM security_audit_events e JOIN tenants t ON t.id = e.tenant_id WHERE t.slug = 'onb-ready' AND e.event_type = 'demo.school.activated'`)).rows[0].detail;
+      expect(audit).toMatchObject({ from: "onboarding", to: "active" });
+      const again = run(env([head("ready")], { DEMO_SCHOOL_SLUG: "onb-ready", DEMO_ACTIVATE_SCHOOL: "yes" }));
+      expect(again.code, again.out).toBe(0);
+      expect(again.out).toMatch(/status is active, left as it is/);
+      expect(await activations("onb-ready")).toBe(1);
+    });
+
+    it("activates a school whose head teacher already exists from an earlier run (the logins made, the school still onboarding)", async () => {
+      await school("onb-later", "onboarding");
+      expect(run(env([head("later")], { DEMO_SCHOOL_SLUG: "onb-later" })).code).toBe(0);
+      expect(await status("onb-later")).toBe("onboarding");
+      const r = run(env([head("later")], { DEMO_SCHOOL_SLUG: "onb-later", DEMO_ACTIVATE_SCHOOL: "yes" }));
+      expect(r.code, r.out).toBe(0);
+      expect(await status("onb-later")).toBe("active");
+    });
+
+    it("leaves a school that is not onboarding exactly as it is", async () => {
+      for (const st of ["setup_stalled", "trial", "overdue", "active"]) {
+        const slug = `st-${st.replace("_", "-")}`;
+        await school(slug, st);
+        const r = run(env([head(st.replace("_", ""))], { DEMO_SCHOOL_SLUG: slug, DEMO_ACTIVATE_SCHOOL: "yes" }));
+        expect(r.code, r.out).toBe(0);
+        expect(r.out).toContain(`status is ${st}, left as it is`);
+        expect(await status(slug)).toBe(st);
+        expect(await activations(slug)).toBe(0);
+      }
+    });
+  });
 });
