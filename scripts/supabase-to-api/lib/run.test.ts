@@ -1,10 +1,13 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import { createApi } from "./api.mjs";
 import { openLedger } from "./ledger.mjs";
 import { buildPlan } from "./mapping.mjs";
+import { planOpeningBalances } from "./openingBalances.mjs";
 import { applySchool } from "./run.mjs";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -88,6 +91,7 @@ function fakeApi(
       return reply(201, { learner: { id: id() } });
     }
     if (path === "/T/class-memberships") return reply(201, { membership: { id: id() } });
+    if (path === "/T/finance/opening-balances") return reply(201, { invoice: { id: id() } });
     if (path === "/T/guardians") return reply(201, { guardian: { id: id(), links: [{ id: id() }] } });
     if (/^\/T\/guardians\/[^/]+\/links$/.test(path)) return reply(201, { link: { id: id() } });
     return reply(404, { error: { code: "not_found", message: path } });
@@ -330,5 +334,109 @@ describe("applySchool: class teachers, subjects and teaching assignments", () =>
     expect(result.stats.class_teachers).toMatchObject({ created: 0, parentFailed: 1 });
     expect(result.stats.teaching_assignments).toMatchObject({ created: 0, parentFailed: 2 });
     expect(result.failures).toHaveLength(1);
+  });
+});
+
+/** The plan as load.mjs makes it for a school with fee invoices: the opening-balance plan is attached to it. */
+function planWithFees() {
+  const plan = planFor() as ReturnType<typeof planFor> & { openingBalances?: unknown };
+  plan.openingBalances = planOpeningBalances({
+    tenant: snapshot.tenants[0],
+    feeInvoices: [{ tenant_id: T, student_id: "s1", total_cents: 150000, paid_cents: 50000 }], // owes 1,000.00
+    plannedLearners: plan.learners,
+  });
+  return plan;
+}
+
+async function runPlan(fake: ReturnType<typeof fakeApi>, plan: ReturnType<typeof planWithFees>) {
+  const api = createApi({ baseUrl: "http://x", fetchImpl: fake.fetchImpl, sleep: async () => {} });
+  await api.signIn({ email: "root@x.co", password: "pw" });
+  const ledger = openLedger(join(dir, "ledger.jsonl"));
+  const result = await applySchool({ api, ledger, secretsFile: join(dir, "invitations.jsonl"), log: () => {} }, plan);
+  return { result, ledger };
+}
+
+describe("applySchool: opening fee balances", () => {
+  it("makes the prior-year Opening Balances year and term with the fields the API accepts, then one invoice per learner who owes", async () => {
+    const fake = fakeApi();
+    const { result } = await runPlan(fake, planWithFees());
+    expect(result.failures).toEqual([]);
+    const year = fake.sent.find((s) => s.method === "POST" && s.path === "/T/academic-years" && s.body.label === "2026 Opening Balances");
+    expect(year?.body).toEqual({ label: "2026 Opening Balances", starts_on: "2026-12-01", ends_on: "2026-12-31", is_current: false });
+    const term = fake.sent.filter((s) => s.method === "POST" && s.path === "/T/academic-terms").find((s) => s.body.label === "Opening Balances");
+    // The API's term body is strict: `label`, never `name` (a `name` answered 400 unrecognized_keys in the first real run).
+    expect(Object.keys(term!.body).sort()).toEqual(["academic_year_id", "ends_on", "index", "is_current", "label", "starts_on"]);
+    const invoices = fake.sent.filter((s) => s.method === "POST" && s.path === "/T/finance/opening-balances");
+    expect(invoices).toHaveLength(1);
+    expect(invoices[0]!.body).toMatchObject({ amount_minor: 100000, due_on: "2026-12-31" });
+    expect(invoices[0]!.body.term_id).toBeTruthy();
+    expect(invoices[0]!.body.learner_id).toBeTruthy();
+  });
+
+  it("makes no create the second time, because the ledger remembers", async () => {
+    const fake = fakeApi();
+    await runPlan(fake, planWithFees());
+    const second = fakeApi();
+    const { result } = await runPlan(second, planWithFees());
+    expect(result.failures).toEqual([]);
+    expect(posts(second).filter((s) => s.path !== "/v1/platform/schools")).toEqual([]);
+  });
+});
+
+// The fake API above answers whatever it is sent, which is how a wrong field name reached a real run. This checks every
+// request body the loader sends against the API's own published request schemas, so a field the API does not know, or a
+// required one the loader leaves out, fails here.
+describe("everything the loader sends fits the API's own request schemas (apps/api/openapi/openapi.yaml)", () => {
+  type Schema = { type?: string | string[]; properties?: Record<string, Schema>; required?: string[]; additionalProperties?: unknown; $ref?: string };
+  const spec = parseYaml(readFileSync(fileURLToPath(new URL("../../../apps/api/openapi/openapi.yaml", import.meta.url)), "utf8")) as {
+    paths: Record<string, Record<string, { requestBody?: { content?: Record<string, { schema?: Schema }> } }>>;
+    components: { schemas: Record<string, Schema> };
+  };
+  const templates = Object.keys(spec.paths);
+  const resolve = (s: Schema | undefined): Schema | undefined => (s?.$ref ? spec.components.schemas[s.$ref.replace("#/components/schemas/", "")] : s);
+  const operationFor = (method: string, path: string) => {
+    const full = path.replace(/^\/T(?=\/|$)/, "/v1/tenants/{tenantId}").split("/");
+    const template = templates.find((t) => {
+      const parts = t.split("/");
+      return parts.length === full.length && parts.every((p, i) => p.startsWith("{") || p === full[i]);
+    });
+    return template ? spec.paths[template]?.[method.toLowerCase()] : undefined;
+  };
+  const kind = (v: unknown) => (Array.isArray(v) ? "array" : v === null ? "null" : typeof v === "number" ? (Number.isInteger(v) ? "integer" : "number") : typeof v);
+  const problems = (body: Record<string, unknown>, schema: Schema): string[] => {
+    const out: string[] = [];
+    const props = schema.properties ?? {};
+    for (const key of Object.keys(body)) if (schema.additionalProperties === false && !(key in props)) out.push(`unknown field "${key}"`);
+    for (const key of schema.required ?? []) if (!(key in body)) out.push(`missing required field "${key}"`);
+    for (const [key, value] of Object.entries(body)) {
+      const declared = resolve(props[key])?.type;
+      if (!declared || value === null || value === undefined) continue;
+      const want = Array.isArray(declared) ? declared : [declared];
+      const got = kind(value);
+      if (!want.some((w) => w === got || (w === "number" && got === "integer"))) out.push(`field "${key}" is ${got}, the API wants ${want.join(" or ")}`);
+    }
+    return out;
+  };
+
+  it("sends no unknown field and leaves out no required one, for the whole load including opening balances", async () => {
+    const fake = fakeApi();
+    const { result } = await runPlan(fake, planWithFees());
+    expect(result.failures).toEqual([]);
+    const checked: string[] = [];
+    const bad: string[] = [];
+    for (const s of fake.sent) {
+      if (!["POST", "PATCH", "PUT"].includes(s.method) || s.path.startsWith("/v1/auth/") || !s.body) continue;
+      const op = operationFor(s.method, s.path);
+      const schema = resolve(op?.requestBody?.content?.["application/json"]?.schema);
+      if (!schema) {
+        bad.push(`${s.method} ${s.path}: the API publishes no request schema for it`);
+        continue;
+      }
+      checked.push(`${s.method} ${s.path.replace(/\/id-\d+/g, "/:id")}`);
+      for (const p of problems(s.body, schema)) bad.push(`${s.method} ${s.path.replace(/\/id-\d+/g, "/:id")}: ${p}`);
+    }
+    expect(bad).toEqual([]);
+    expect(new Set(checked).size).toBeGreaterThanOrEqual(10); // it really looked at the calls (school, years, terms, staff, classes, ...)
+    expect(checked).toContain("POST /T/finance/opening-balances");
   });
 });
