@@ -175,12 +175,34 @@ An operator command runs once in the **ops task**, as the database owner:
   Each entry is `{role, name, login_id?, email?, areas?, title?}`; `role` is `school_admin`, `teacher`, `staff`, `driver`, `parent`, `student` or `org_admin`. A parent's
   guardian must already be linked to a learner. Up to 60 entries (the task override is limited to about 8 KB). Read the `TOKEN` lines in the ops log stream, call
   `POST /v1/auth/password-reset/complete` for each at once, then run a plain `cdk.sh deploy` to remove the one-off resource. Administrators, a group owner and anyone
-  holding the Fees area are always asked for two-step sign-in: enrol those yourself before the account is shared.
+  holding the Fees area are always asked for two-step sign-in (an authenticator app). For a demo school that is the wrong ask, so add `DEMO_STEP_CODE=123456` (exactly
+  six digits) to the run: each entry the API would ask for a code (it asks the database itself) gets that ONE fixed code instead, the sign-in screens show the code
+  prompt, and the same code works every time. It also applies to accounts made by an earlier run, active or not, and never touches a password (so re-run the same
+  entries with just this variable to add it to logins that already exist). It refuses an account that reaches anything outside the one demo school (a platform role, a
+  membership of another school, an organization that has another school), writes a `demo.step_code.set` audit event per account and never prints the code. The code
+  is a hash in the owner-only table `mfa_demo_codes` (migration 171, so the API must be released first), is a shared and known value on purpose, and is passed through
+  the deploy like `DEMO_LOGINS`, so use it only for a school with no real people. `DEMO_STEP_CODE=remove` takes it away again (the account then needs a real
+  authenticator). Roles the API asks for a code only because `MFA_REQUIRED_ROLES` says so are not covered.
   A school made through the platform starts in `onboarding` (hidden from the sign-in page's school search) and becomes `active` when its first invited administrator
   accepts the invitation. The head teacher made here accepts nothing, so add `DEMO_ACTIVATE_SCHOOL=yes` to the same run: in the same transaction it moves an
   `onboarding` school to `active` and writes a `demo.school.activated` audit event. It refuses when the school has no administrator (an entry of the run counts), takes
   only the exact value `yes`, and leaves a school in any other status (active, trial, overdue, stalled in setup, suspended) exactly as it is. It can be given on its own
   to a school whose logins were made earlier: logins already set up are left alone.
+- `legacy-school`: re-create ONE school that was on the old system (the self-hosted Supabase), with its first administrator's **existing password**, and tell
+  nobody. `POST /v1/platform/schools` e-mails the administrator an invitation and makes them choose a new password; this does neither. In one transaction it
+  creates the organization (a group owner, active), the school (`onboarding`, then `active`, as accepting the first invitation does), the administrator's new
+  user (active, the e-mail and the **bcrypt hash** you give, no forced password change), their school membership (`school_admin`, login id `AD-0001`) and
+  their organization membership (`org_admin`), and writes a `platform.school.restored` audit event with the reason and the hash format, never the hash. The API
+  accepts a bcrypt hash for checking only and replaces it with an Argon2id one at the first successful sign-in (`identity/password.ts`). It only creates:
+  a web address, organization address or e-mail that is already in use is refused and nothing changes. The hash must be bcrypt (cost 04-12); a plaintext
+  password or any other format is refused, so a password cannot be passed by mistake, and a database error is printed as its code only, never its message.
+  ```sh
+  LEGACY_SCHOOL_NAME="School Name" LEGACY_SCHOOL_SLUG=school-name LEGACY_ORGANIZATION_NAME="Organization Name" LEGACY_ADMIN_EMAIL=admin@example.org   LEGACY_ADMIN_NAME="Admin Name" LEGACY_ADMIN_PASSWORD_HASH='$2a$10$...' LEGACY_SCHOOL_REASON="Moved from the old system; asked and approved by <name> on <date>"   FIGBLOOM_LEGACY_SCHOOL_CONFIRM=yes CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=legacy-school
+  ```
+  Read the ops log stream, then run a plain `cdk.sh deploy` to remove the one-off resource. **The hash passes through the deploy**, the one deliberate
+  exception to "never a secret" above: it is salted and is not the password, but it stays in the CDK template copy in the bootstrap bucket and in the
+  CloudFormation and ECS records of that run, so use it for one school and one run, and treat those places as you treat the database. The new administrator is
+  asked to set up two-step sign-in at the first sign-in (every school administrator and organization administrator is), which the old system did not ask.
 - `session-hmac status`: keys and replay nonces.
 - `session-hmac verify`: does the secret store's key match the database?
 - `release`: run the release step by hand.

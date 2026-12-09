@@ -5,7 +5,7 @@
 //   MIGRATION_DATABASE_URL=postgresql://<owner>@<host>/<db> \
 //   DEMO_SCHOOL_SLUG=kijani-ridge FIGBLOOM_DEMO_LOGINS_CONFIRM=yes \
 //   DEMO_LOGINS='[{"login_id":"TC-0001","role":"teacher","name":"Full Name"}, ...]' \
-//   [DEMO_ACTIVATE_SCHOOL=yes] node scripts/demo-logins.mjs
+//   [DEMO_ACTIVATE_SCHOOL=yes] [DEMO_STEP_CODE=123456|remove] node scripts/demo-logins.mjs
 //
 // Why it exists: the normal ways to make a login do not fit a demo school in production. An invitation is e-mailed (and its
 // token is then not shown), and the demo's addresses are on a domain we do not control; a learner login made by the office
@@ -27,6 +27,17 @@
 // would: it moves the school from 'onboarding' to 'active' and writes a 'demo.school.activated' audit event. It refuses when the
 // school has no administrator (an entry of this run counts), and it only ever touches an 'onboarding' school: one that is
 // active, trial, overdue, stalled in setup or suspended is left exactly as it is.
+//
+// Two-step sign-in: administrators, a group owner and anyone holding the Fees area are always asked for a code (migration 088),
+// which means an authenticator app and a QR code. For a demo school that is the wrong ask, so with DEMO_STEP_CODE=<six digits>
+// each entry of the run that the API would ask for a code (it asks the database, public.auth_mfa_state, so the rule is the
+// API's own) gets that ONE fixed code instead: a hash of it goes in public.mfa_demo_codes (migration 171), the sign-in screens
+// show the code prompt, and the same code works every time. It applies to accounts the run just made AND to ones made earlier,
+// active or not (that is the point: it never touches a password). It REFUSES an account that reaches anything outside this one
+// school (a platform role, a membership of another school, or an organization that has another school), because a code
+// everybody knows must never open a real school. It writes a 'demo.step_code.set' audit event per account and never prints the
+// code. DEMO_STEP_CODE=remove takes the code away from the entries of the run (a 'demo.step_code.removed' event); the account
+// then needs a real authenticator again. Roles the API asks for a code only because MFA_REQUIRED_ROLES says so are not covered.
 //
 // It NEVER chooses a password and it sends NO e-mail. The operator sets each password straight away through the API
 // (POST /v1/auth/password-reset/complete), so the API's own password rules apply and the password never travels through the
@@ -65,11 +76,16 @@ const entries = parseEntries(process.env.DEMO_LOGINS);
 const activateRaw = (process.env.DEMO_ACTIVATE_SCHOOL ?? "").trim();
 if (activateRaw !== "" && activateRaw !== "yes") refuse('DEMO_ACTIVATE_SCHOOL must be exactly "yes" (or left out)');
 const activate = activateRaw === "yes";
+// undefined = leave two-step alone; "remove" = take a demo code away; otherwise exactly six digits.
+const stepRaw = (process.env.DEMO_STEP_CODE ?? "").trim();
+if (stepRaw !== "" && stepRaw !== "remove" && !/^[0-9]{6}$/.test(stepRaw)) refuse('DEMO_STEP_CODE must be exactly six digits (like 123456), or "remove" (or left out)');
+const stepCode = stepRaw === "" ? undefined : stepRaw;
 
 const pool = new pg.Pool({ connectionString: url, max: 1 });
 const client = await pool.connect();
 const issued = [];
 const notes = [];
+let stepSet = 0;
 try {
   await client.query("BEGIN");
   const school = (await client.query("SELECT id, organization_id, status FROM public.tenants WHERE slug = $1 FOR SHARE", [slug])).rows[0];
@@ -86,6 +102,7 @@ try {
   await client.query("COMMIT");
   for (const n of notes) console.log(n);
   for (const t of issued) console.log(`TOKEN\t${t.key}\t${t.role}\t${t.token}`);
+  if (stepCode !== undefined && stepCode !== "remove") console.log(`${stepSet} account(s) now sign in with the demo step code (the code itself is never printed).`);
   console.log(
     `${issued.length} sign-in token(s) issued for "${slug}" (single use, valid 30 minutes). Set each password now with ` +
       "POST /v1/auth/password-reset/complete; no e-mail was sent and no password was chosen here.",
@@ -121,10 +138,16 @@ async function activateSchool(db, school) {
 async function makeLogin(db, school, e) {
   const existing = await findExisting(db, school, e);
   if (existing) {
-    if (existing.status === "active") return { token: null, note: "already set up, left alone (this task never resets an active account)" };
-    if (existing.status !== "invited") throw new Refused(`${e.login_id ?? e.email}: the account exists but is ${existing.status}`);
-    await db.query("UPDATE public.account_tokens SET revoked_at = now() WHERE user_id = $1 AND kind = 'password_reset' AND used_at IS NULL AND revoked_at IS NULL", [existing.user_id]);
-    return { token: await issueToken(db, existing.user_id, e.email ?? null), note: "made earlier, no password set yet: new token issued" };
+    if (existing.status !== "active" && existing.status !== "invited") throw new Refused(`${e.login_id ?? e.email}: the account exists but is ${existing.status}`);
+    let token = null;
+    let note = "already set up, left alone (this task never resets an active account)";
+    if (existing.status === "invited") {
+      await db.query("UPDATE public.account_tokens SET revoked_at = now() WHERE user_id = $1 AND kind = 'password_reset' AND used_at IS NULL AND revoked_at IS NULL", [existing.user_id]);
+      token = await issueToken(db, existing.user_id, e.email ?? null);
+      note = "made earlier, no password set yet: new token issued";
+    }
+    if (stepCode !== undefined) note += `; ${await applyStepCode(db, school, e, existing.user_id)}`;
+    return { token, note };
   }
 
   const user = (
@@ -140,7 +163,56 @@ async function makeLogin(db, school, e) {
     "INSERT INTO public.security_audit_events (actor_user_id, tenant_id, event_type, detail) VALUES (NULL, $1, 'demo.login.created', $2::jsonb)",
     [school.id, JSON.stringify({ userId: user, role: e.role, loginId: e.login_id ?? null, link, via: "demo-logins.mjs" })],
   );
-  return { token: await issueToken(db, user, e.email ?? null), note: `created, ${link}` };
+  const token = await issueToken(db, user, e.email ?? null);
+  let note = `created, ${link}`;
+  if (stepCode !== undefined) note += `; ${await applyStepCode(db, school, e, user)}`;
+  return { token, note };
+}
+
+/**
+ * Gives the account the fixed demo step code (or takes it away, with DEMO_STEP_CODE=remove). Only for an account the API asks for
+ * a code (public.auth_mfa_state decides, so the rule is the API's own), and never for one that reaches anything outside this one
+ * school: a code everybody knows must not open a real school. Returns the note for the run's output; never the code.
+ */
+async function applyStepCode(db, school, e, userId) {
+  const key = e.login_id ?? e.email;
+  const audit = (type, detail) =>
+    db.query("INSERT INTO public.security_audit_events (actor_user_id, tenant_id, event_type, detail) VALUES (NULL, $1, $2, $3::jsonb)", [
+      school.id, type, JSON.stringify({ userId, role: e.role, loginId: e.login_id ?? null, via: "demo-logins.mjs", ...detail }),
+    ]);
+  if (stepCode === "remove") {
+    const gone = await db.query("DELETE FROM public.mfa_demo_codes WHERE user_id = $1 RETURNING user_id", [userId]);
+    if (gone.rowCount === 0) return "no demo step code to remove";
+    await audit("demo.step_code.removed", {});
+    return "demo step code removed (a real authenticator is needed again)";
+  }
+  const asked = (await db.query("SELECT required FROM public.auth_mfa_state(NULL::uuid, $1::uuid, ARRAY[]::text[])", [userId])).rows[0];
+  if (!asked?.required) return "two-step sign-in is not asked of this account, so no step code was set";
+  const reach = (
+    await db.query(
+      `SELECT EXISTS (SELECT 1 FROM public.platform_roles WHERE user_id = $1) AS platform,
+              EXISTS (SELECT 1 FROM public.school_memberships WHERE user_id = $1 AND tenant_id <> $2 AND archived_at IS NULL) AS other_school,
+              EXISTS (SELECT 1 FROM public.organization_memberships o JOIN public.tenants t ON t.organization_id = o.organization_id
+                       WHERE o.user_id = $1 AND t.id <> $2) AS other_org_school`,
+      [userId, school.id],
+    )
+  ).rows[0];
+  if (reach.platform || reach.other_school || reach.other_org_school) {
+    throw new Refused(
+      `${key}: this account reaches more than the school "${slug}" (` +
+        `${[reach.platform && "a platform role", reach.other_school && "a membership of another school", reach.other_org_school && "an organization that has another school"].filter(Boolean).join(", ")}), ` +
+        "so it will not be given a step code that everybody knows",
+    );
+  }
+  await db.query(
+    `INSERT INTO public.mfa_demo_codes (user_id, code_hash)
+     VALUES ($1::uuid, encode(sha256(convert_to('figbloom-demo-step:' || $2::text || ':' || $3::text, 'UTF8')), 'hex'))
+     ON CONFLICT (user_id) DO UPDATE SET code_hash = EXCLUDED.code_hash, created_at = now()`,
+    [userId, userId, stepCode],
+  );
+  await audit("demo.step_code.set", {});
+  stepSet += 1;
+  return "demo step code set (the sign-in asks for it instead of an authenticator app)";
 }
 
 /** An account this entry describes, if one exists; refuses when the id or address belongs to somebody else. */
