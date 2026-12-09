@@ -150,6 +150,18 @@ An operator command runs once in the **ops task**, as the database owner:
     CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=mfa-reset
   ```
   Read the output in the newest `ops/ops/...` stream of `/figbloom/schools-api/ops`, then run a plain `cdk.sh deploy` to remove the one-off resource.
+- `platform-admin`: add or retire an EXTRA platform (super) administrator. `bootstrap-admin` makes only the first one and refuses once one exists, and nothing in
+  the product adds another, so a bounded job only a super administrator can do through the API (copying a school from the old system) had no safe way to get an
+  account, and nothing could retire it. `add` creates a NEW user (it never promotes an existing one), gives it the super_admin role and prints a single-use 30-minute
+  setup token; the person sets a password with `POST /v1/auth/password-reset/complete` and, where two-step is enforced, enrols at the first sign-in. `retire` removes
+  the role, disables the account, signs it out everywhere and revokes its unused tokens, and refuses to retire the last active super administrator. Both need
+  `FIGBLOOM_PLATFORM_ADMIN_CONFIRM=yes` and a reason (who asked, who approved, why), run in one transaction and write a `platform.admin.added` / `platform.admin.retired`
+  audit event carrying the reason:
+  ```sh
+  PLATFORM_ADMIN_ACTION=add PLATFORM_ADMIN_EMAIL=data-load@figbloom.org PLATFORM_ADMIN_REASON="Copy a demo school; asked and approved by <name> on <date>" \
+  FIGBLOOM_PLATFORM_ADMIN_CONFIRM=yes CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=platform-admin
+  ```
+  Read the setup token in the ops log stream, finish the job, then run the same command with `PLATFORM_ADMIN_ACTION=retire`; then a plain `cdk.sh deploy` removes the one-off resource.
 - `demo-logins`: give named people in ONE **demo** school a sign-in with the login id you choose (`TC-0001`, `SF-0006`, `BD-0001`, ...), for a school whose
   people share a known password. The normal routes do not fit: an invitation is e-mailed (and its token is then not shown), a learner login made by the office
   has a random one-time password, and the invitation flow numbers the logins itself. In one transaction it creates a NEW user and school membership for each

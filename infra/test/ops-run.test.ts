@@ -72,6 +72,31 @@ test("mfa-reset is an operator command and passes only its own three variables",
   for (const name of ["MFA_RESET_EMAIL", "MFA_RESET_REASON", "FIGBLOOM_MFA_RESET_CONFIRM"]) assert.ok(opsSh.includes(name), `ops.sh passes ${name}`);
 });
 
+test("platform-admin is an operator command and passes only its own five variables", () => {
+  const run = opsRunFromContext(
+    "platform-admin",
+    {
+      PLATFORM_ADMIN_ACTION: "add", PLATFORM_ADMIN_EMAIL: "data-load@figbloom.org", PLATFORM_ADMIN_REASON: "Copy a demo school; asked and approved by A on 9 Dec",
+      FIGBLOOM_PLATFORM_ADMIN_CONFIRM: "yes", OWNER_DB_PASSWORD: "x", MFA_ENCRYPTION_KEY: "y",
+    },
+    new Date("2026-12-09T09:00:00Z"),
+  );
+  assert.deepEqual(run?.command, ["platform-admin"]);
+  assert.deepEqual(run?.environment, {
+    PLATFORM_ADMIN_ACTION: "add",
+    PLATFORM_ADMIN_EMAIL: "data-load@figbloom.org",
+    PLATFORM_ADMIN_REASON: "Copy a demo school; asked and approved by A on 9 Dec",
+    FIGBLOOM_PLATFORM_ADMIN_CONFIRM: "yes",
+  });
+  assert.ok(!JSON.stringify(run).includes("OWNER_DB_PASSWORD") && !JSON.stringify(run).includes("MFA_ENCRYPTION_KEY"));
+  const entry = readFileSync(join(fileURLToPath(new URL("../", import.meta.url)), "api/entrypoint.mjs"), "utf8");
+  assert.ok(entry.includes('case "platform-admin"') && entry.includes("scripts/platform-admin.mjs"));
+  const opsSh = readFileSync(join(fileURLToPath(new URL("../", import.meta.url)), "scripts/ops.sh"), "utf8");
+  for (const name of ["PLATFORM_ADMIN_ACTION", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_NAME", "PLATFORM_ADMIN_REASON", "FIGBLOOM_PLATFORM_ADMIN_CONFIRM"]) {
+    assert.ok(opsSh.includes(name), `ops.sh passes ${name}`);
+  }
+});
+
 test("demo-logins is an operator command and passes only its own three variables", () => {
   const demo = opsRunFromContext(
     "demo-logins",
