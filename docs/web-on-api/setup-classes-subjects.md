@@ -43,7 +43,8 @@ All of them need `resource.academics.write`. The error sentences come from the A
 
 | Flag | Why |
 |---|---|
-| `kicdCatalogue` ("Add from KICD") | a subject on the API has no link to a KICD learning area (needs the subject-to-learning-area link and owner decision D6). It was part of `subjectDetails` and is now its own flag, false here. `createSubject` refuses a call that carries a learning area (NotOnApiError) instead of dropping the link. |
+| `kicdCatalogue` ("Add from KICD") | the flag is true on the API but the path is not finished: `apiCreateSubject(s)` still refuses a call that carries a learning area (NotOnApiError) instead of dropping the link, and on the API the picker lists the school's own learning areas (D6: each school keeps its own catalogue), not a KICD catalogue. Linking a subject that already exists does not go through it: see `subjectLearningArea` below. |
+| `subjectLearningArea` (API only) | a "Learning area" choice on each subject in the Subjects list: Not linked, one of the school's learning areas, or "+ Make <subject> a learning area" (made from the subject's code, name, level and core flag under the school's own "Added from the Subjects page" provenance, then linked; left out when an area already has that code). It saves at once with `PUT .../subjects/{subjectId}/learning-area` (null unlinks) and is left out of the row when the area list is refused (it needs Academics read). Supabase has no such choice: it links a subject when it is made from the KICD catalogue. |
 | `schoolCrest` | needs file storage |
 | `aiSettings` | the API has no explicit Bloom on/off setting |
 
