@@ -150,6 +150,20 @@ An operator command runs once in the **ops task**, as the database owner:
     CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=mfa-reset
   ```
   Read the output in the newest `ops/ops/...` stream of `/figbloom/schools-api/ops`, then run a plain `cdk.sh deploy` to remove the one-off resource.
+- `demo-logins`: give named people in ONE **demo** school a sign-in with the login id you choose (`TC-0001`, `SF-0006`, `BD-0001`, ...), for a school whose
+  people share a known password. The normal routes do not fit: an invitation is e-mailed (and its token is then not shown), a learner login made by the office
+  has a random one-time password, and the invitation flow numbers the logins itself. In one transaction it creates a NEW user and school membership for each
+  entry, links it to the record that already exists in the school (found by exact full name: the staff record, the guardian, the learner; a missing staff
+  record is created), gives a staff member the admin areas you list, makes a group owner an organization member, and prints a single-use 30-minute
+  password-reset token per login. It never chooses a password and sends no e-mail; it only creates new accounts (an id or address that is taken is refused)
+  and leaves an already-active account alone. Then set each password through the API, which applies its own rules (at least 10 characters with a letter and a digit):
+  ```sh
+  DEMO_SCHOOL_SLUG=kijani-ridge FIGBLOOM_DEMO_LOGINS_CONFIRM=yes   DEMO_LOGINS='[{"login_id":"TC-0001","role":"teacher","name":"Exact Name"},{"role":"school_admin","email":"head@example.org","name":"Exact Name"},{"role":"org_admin","email":"owner@example.org","name":"Group Owner"}]'     CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=demo-logins
+  ```
+  Each entry is `{role, name, login_id?, email?, areas?, title?}`; `role` is `school_admin`, `teacher`, `staff`, `driver`, `parent`, `student` or `org_admin`. A parent's
+  guardian must already be linked to a learner. Up to 60 entries (the task override is limited to about 8 KB). Read the `TOKEN` lines in the ops log stream, call
+  `POST /v1/auth/password-reset/complete` for each at once, then run a plain `cdk.sh deploy` to remove the one-off resource. Administrators, a group owner and anyone
+  holding the Fees area are always asked for two-step sign-in: enrol those yourself before the account is shared.
 - `session-hmac status`: keys and replay nonces.
 - `session-hmac verify`: does the secret store's key match the database?
 - `release`: run the release step by hand.
