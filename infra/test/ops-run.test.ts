@@ -119,6 +119,33 @@ test("demo-logins is an operator command and passes only its own four variables"
   for (const name of ["DEMO_SCHOOL_SLUG", "DEMO_LOGINS", "FIGBLOOM_DEMO_LOGINS_CONFIRM", "DEMO_ACTIVATE_SCHOOL"]) assert.ok(opsSh.includes(name), `ops.sh passes ${name}`);
 });
 
+test("legacy-school is an operator command and passes only its own eight variables, the hash among them", () => {
+  const hash = "$2a$10$abcdefghijklmnopqrstuuVXnBLFLU5JfGWbrHXddZ/3PyNLGYeqO";
+  const legacy = opsRunFromContext(
+    "legacy-school",
+    {
+      LEGACY_SCHOOL_NAME: "School", LEGACY_SCHOOL_SLUG: "school", LEGACY_ORGANIZATION_NAME: "Org", LEGACY_ADMIN_EMAIL: "a@example.org", LEGACY_ADMIN_NAME: "A",
+      LEGACY_ADMIN_PASSWORD_HASH: hash, LEGACY_SCHOOL_REASON: "Moved from the old system; asked and approved by A", FIGBLOOM_LEGACY_SCHOOL_CONFIRM: "yes",
+      MFA_RESET_EMAIL: "p@figbloom.org", OWNER_DB_PASSWORD: "x", MFA_ENCRYPTION_KEY: "y", LEGACY_PASSWORD: "plain-text-password-1",
+    },
+    new Date("2026-12-09T09:00:00Z"),
+  );
+  assert.deepEqual(legacy?.command, ["legacy-school"]);
+  assert.deepEqual(Object.keys(legacy?.environment ?? {}).sort(), [
+    "FIGBLOOM_LEGACY_SCHOOL_CONFIRM", "LEGACY_ADMIN_EMAIL", "LEGACY_ADMIN_NAME", "LEGACY_ADMIN_PASSWORD_HASH", "LEGACY_ORGANIZATION_NAME",
+    "LEGACY_SCHOOL_NAME", "LEGACY_SCHOOL_REASON", "LEGACY_SCHOOL_SLUG", "MFA_RESET_EMAIL",
+  ]);
+  assert.equal(legacy?.environment.LEGACY_ADMIN_PASSWORD_HASH, hash);
+  // Only the hash is allowed through, and only that: no password, no database or encryption secret.
+  assert.ok(!JSON.stringify(legacy).includes("plain-text-password-1") && !JSON.stringify(legacy).includes("OWNER_DB_PASSWORD") && !JSON.stringify(legacy).includes("MFA_ENCRYPTION_KEY"));
+  const entry = readFileSync(join(fileURLToPath(new URL("../", import.meta.url)), "api/entrypoint.mjs"), "utf8");
+  assert.ok(entry.includes('case "legacy-school"') && entry.includes("scripts/legacy-school.mjs"));
+  const opsSh = readFileSync(join(fileURLToPath(new URL("../", import.meta.url)), "scripts/ops.sh"), "utf8");
+  for (const name of ["LEGACY_SCHOOL_NAME", "LEGACY_SCHOOL_SLUG", "LEGACY_ORGANIZATION_NAME", "LEGACY_ADMIN_EMAIL", "LEGACY_ADMIN_NAME", "LEGACY_ADMIN_PASSWORD_HASH", "LEGACY_SCHOOL_REASON", "FIGBLOOM_LEGACY_SCHOOL_CONFIRM"]) {
+    assert.ok(opsSh.includes(name), `ops.sh passes ${name}`);
+  }
+});
+
 test("it starts the ops task once, privately, with the command and variables asked for", () => {
   withRun.resourceCountIs("Custom::OpsRun", 1);
   const props = opsRunResource();
