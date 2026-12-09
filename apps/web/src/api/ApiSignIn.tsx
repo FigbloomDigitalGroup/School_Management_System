@@ -2,20 +2,15 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   apiChangePassword, apiFigbloomConfig, apiLoginWithEmail, apiLoginWithSchool, apiLogout, apiMfaChallenge, apiMfaEnroll, apiMfaVerify, apiPasswordProblem, apiReauth,
-  continueSignIn, figbloomStartUrl, forgetApiSchools, hasSession, isApiError, safeReturnPath, SchoolNotFoundError, shouldAttemptFigbloomAutoSignIn, signOutReasonNotice, userMessage,
+  continueSignIn, figbloomStartUrl, forgetApiSchools, hasSession, isApiError, safeReturnPath, SchoolNotFoundError, shouldAttemptFigbloomAutoSignIn, signedInRole, signOutReasonNotice, userMessage,
   type FigbloomAuthConfig, type MfaEnrolment, type SignInStep,
 } from "@figbloom/shared";
-import { AuthLayout, type Scene } from "../components/AuthLayout";
+import { AuthLayout } from "../components/AuthLayout";
+import { PortalPicker } from "../components/PortalPicker";
+import { portalById, WELCOME, wrongPortalMessage, type Portal, type PortalInfo } from "../lib/portals";
 import { Button } from "../components/ui/Button";
 import { TextField } from "../components/ui/Field";
 import { QrCodeSvg } from "./QrCodeSvg";
-
-/** The illustrated side of sign-in, the same welcome the Supabase build shows. */
-const WELCOME: Scene = {
-  art: "/portals/welcome.webp", tint: "#E3F0E8", accent: "#17402A", accentDeep: "#123420",
-  headline: "One school, everyone in it.",
-  tagline: "Admins, teachers, learners, parents, drivers and every other member of staff each have their own way in.",
-};
 
 const AUTO_TRIED_STORAGE_KEY = "figbloom.signin.auto_tried";
 const AUTO_TRIED_TTL_MS = 5 * 60_000;
@@ -36,9 +31,14 @@ function figbloomErrorNotice(code: string | null): string {
 type Stage = "checking" | "credentials" | SignInStep;
 
 /**
- * Sign-in on the new API: email and password, or the school's address with a login ID and password (a learner's `ST-0001`, or any
+ * Sign-in on the new API. It starts with a portal choice (Admin, Teacher, Student, Parent, Driver, Other staff: the same first step as the
+ * Supabase build), then asks for email and password, or the school's address with a login ID and password (a learner's `ST-0001`, or any
  * login ID the school office hands out; schoolLookupApi.ts turns the address into the school), then whatever the server asks before
  * it lets the session do anything (a new password if the office handed one out, two-step verification), then the school's page.
+ *
+ * A portal is a front door, not a permission: which console someone lands in comes from their real role, and an account that came in
+ * through the wrong portal is signed straight out and told which one is theirs (the role is read right after the password is accepted,
+ * before any password change or two-step is asked of them). A session kept from earlier, or a Figbloom sign-in, carries on without a choice.
  *
  * Where the person is comes from the server each time (continueSignIn), so a reload in the middle of a step, or a
  * session kept from earlier, lands on the right step.
@@ -53,6 +53,7 @@ export function ApiSignIn() {
     : figbloomErrorNotice(figbloomError) || signOutReasonNotice(searchParams.get("reason"));
   const [stage, setStage] = useState<Stage>("checking");
   const [notice, setNotice] = useState(initialNotice);
+  const [portalId, setPortalId] = useState<Portal | null>(null);
   const [figbloomCfg, setFigbloomCfg] = useState<FigbloomAuthConfig>({
     cognitoSignIn: false,
     passwordSignIn: true,
@@ -127,28 +128,40 @@ export function ApiSignIn() {
     await apiLogout();
     forgetApiSchools();
     setNotice("");
+    setPortalId(null);
     setStage("credentials");
   }
 
+  const portal = portalById(portalId);
+
   return (
-    <AuthLayout scene={WELCOME} subtitle="SIGN IN">
+    <AuthLayout scene={portal ?? WELCOME} subtitle={portal ? `${portal.label.toUpperCase()} PORTAL` : "SIGN IN"}>
       <div className="animate-rise">
         {notice && (
           <p role="alert" className="mb-4 rounded-lg border border-orange-line bg-warn-bg px-4 py-3 text-body text-warn-ink">{notice}</p>
         )}
         {stage === "checking" && <p role="status" className="text-body text-ink-muted">Checking your sign-in…</p>}
-        {stage === "credentials" && <CredentialsStep onSignedIn={proceed} figbloomCfg={figbloomCfg} nextParam={nextParam} />}
+        {stage === "credentials" && !portal && <PortalPicker onPick={(id) => { setNotice(""); setPortalId(id); }} />}
+        {stage === "credentials" && portal && (
+          <CredentialsStep portal={portal} onBack={() => { setNotice(""); setPortalId(null); }} onSignedIn={proceed} figbloomCfg={figbloomCfg} nextParam={nextParam} />
+        )}
         {stage === "change-password" && <ChangePasswordStep onDone={proceed} onCancel={abandon} />}
         {stage === "mfa-enroll" && <EnrolStep onDone={proceed} onCancel={abandon} />}
         {stage === "mfa-challenge" && <ChallengeStep onDone={proceed} onCancel={abandon} />}
+        {stage === "credentials" && (
+          <p className="mt-5 text-center text-small text-ink-muted">
+            New organization? <Link to="/signup" className="font-medium text-forest hover:underline">Get started</Link>
+          </p>
+        )}
       </div>
     </AuthLayout>
   );
 }
 
-function Card({ title, lead, children }: { title: string; lead?: string; children: ReactNode }) {
+function Card({ title, lead, above, children }: { title: string; lead?: string; above?: ReactNode; children: ReactNode }) {
   return (
     <>
+      {above}
       <h2 className="text-[22px] font-semibold tracking-tight">{title}</h2>
       {lead && <p className="mt-1 text-body text-ink-muted">{lead}</p>}
       <div className="mt-5 rounded-xl border border-line bg-white p-5">{children}</div>
@@ -169,15 +182,20 @@ function CancelLink({ onCancel }: { onCancel: () => void }) {
 type SignInMode = "email" | "school";
 
 function CredentialsStep({
+  portal,
+  onBack,
   onSignedIn,
   figbloomCfg,
   nextParam,
 }: {
+  portal: PortalInfo;
+  onBack: () => void;
   onSignedIn: () => Promise<void>;
   figbloomCfg: FigbloomAuthConfig;
   nextParam: string | null;
 }) {
-  const [mode, setMode] = useState<SignInMode>("email");
+  // Administrators sign in by email; everyone else with the ID their school gave them (TC-0001, ST-0001, ...). Either way is a tab away.
+  const [mode, setMode] = useState<SignInMode>(portal.id === "admin" ? "email" : "school");
   const [email, setEmail] = useState("");
   const [school, setSchool] = useState("");
   const [loginId, setLoginId] = useState("");
@@ -212,12 +230,31 @@ function CredentialsStep({
       return;
     }
     setPassword("");
+    // Before any password change or two-step: an account that came in through the wrong portal is signed out and pointed to its own.
+    // If the role cannot be read just now, carry on: the steps after this ask again and say what is wrong.
+    let wrongPortal: string | null = null;
+    try {
+      const role = await signedInRole();
+      wrongPortal = role ? wrongPortalMessage(portal, role) : null;
+    } catch { /* nothing to check against yet */ }
+    if (wrongPortal) {
+      await apiLogout();
+      forgetApiSchools();
+      setError(wrongPortal);
+      setBusy(false);
+      return;
+    }
     try { await onSignedIn(); } finally { setBusy(false); }
   }
 
   return (
     <Card
-      title="Sign in"
+      title={`${portal.label} sign in`}
+      above={
+        <button type="button" onClick={onBack} className="mb-4 text-[12px] font-medium text-forest hover:underline">
+          ← Choose a different portal
+        </button>
+      }
       lead={
         bySchool
           ? "Use the school address, login ID and password the school office gave you."
@@ -263,7 +300,7 @@ function CredentialsStep({
                 id="api-school" label="School address" autoComplete="organization" autoCapitalize="none" spellCheck={false} autoFocus
                 hint="The name in your school's web address, after /s/ (for example alliance)." value={school} onChange={(e) => setSchool(e.target.value)}
               />
-              <TextField id="api-login-id" label="Login ID" autoComplete="username" autoCapitalize="characters" spellCheck={false} mono value={loginId} onChange={(e) => setLoginId(e.target.value)} />
+              <TextField id="api-login-id" label="Login ID" placeholder={portal.idHint} autoComplete="username" autoCapitalize="characters" spellCheck={false} mono value={loginId} onChange={(e) => setLoginId(e.target.value)} />
             </>
           ) : (
             <TextField id="api-email" label="Email" type="email" autoComplete="username" autoFocus={!showCognito} value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -284,11 +321,6 @@ function CredentialsStep({
             ? "Use your Figbloom account password. Forgot it? Reset it on the Figbloom sign-in page."
             : <Link to="/forgot-password" className="font-medium text-forest hover:underline">Forgot your password?</Link>}
       </p>
-      {!bySchool && (
-        <p className="mt-2 text-[12px] leading-relaxed text-ink-faint">
-          Registering an organization? <Link to="/signup" className="font-medium text-forest hover:underline">Get started</Link>
-        </p>
-      )}
     </Card>
   );
 }
