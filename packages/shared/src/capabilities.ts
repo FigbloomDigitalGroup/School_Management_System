@@ -62,6 +62,11 @@ export interface SetupCapabilities {
   editSubjectLevelAndCore: boolean;
   /** "Add from KICD": subjects made from the KICD catalogue, linked to a learning area. Not on the API: a subject there has no link to a learning area. */
   kicdCatalogue: boolean;
+  /**
+   * API only: a "Learning area" choice on each subject in the Subjects list, to link a subject to one of the school's learning areas (or make one from the
+   * subject), so the CBE gradebook can find its strands. Supabase links a subject when it is made from the KICD catalogue, so it has no such choice.
+   */
+  subjectLearningArea: boolean;
   /** Change or clear who teaches a subject in a class once one is set. The new teacher must be an active member of staff (400 otherwise). */
   changeSubjectTeacher: boolean;
   /** The fee structure step of the setup checklist (counts the term's fee items; on the API, reading them needs the Fees area, and a refused read is said, not shown as 0). */
@@ -76,13 +81,13 @@ export interface SetupCapabilities {
 
 const SETUP_ON_SUPABASE: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: false, promoteClass: true, nextYearClasses: false, classTimetable: true,
-  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: false, kicdCatalogue: true, changeSubjectTeacher: true,
+  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: false, kicdCatalogue: true, subjectLearningArea: false, changeSubjectTeacher: true,
   feeSetup: true, paymentMethods: true, schoolCrest: true, aiSettings: true,
 };
 
 const SETUP_ON_API: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, nextYearClasses: true, classTimetable: true,
-  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: true, changeSubjectTeacher: true,
+  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: true, subjectLearningArea: true, changeSubjectTeacher: true,
   feeSetup: true, paymentMethods: true, schoolCrest: true, aiSettings: true,
 };
 

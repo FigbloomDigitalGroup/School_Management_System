@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from "react-native";
 import {
   createCbeAssessment, fetchCbeAssessments, fetchCbeEntries, fetchStrandsForGrade, GRADE_INK, isRetryable, publishCbeAssessment,
-  rubricFor, saveCbeEntries, summariseStrands, yearLabel,
+  rubricFor, saveCbeEntries, setupCapabilities, summariseStrands, yearLabel,
   type CbeAssessment, type CbeEntry, type ClassGroup, type StrandNode, type Student, type Subject,
 } from "@figbloom/shared";
 import { accentFor, HIT } from "../../theme";
@@ -297,7 +297,7 @@ export function TeacherCbeGradebookBody({ session, cls, termId, subject, roster 
         ) : !areaId ? (
           <View style={s.card}>
             <Text style={s.small}>
-              {subject.name} isn't linked to a KICD learning area, so there are no strands to assess against. Ask the school admin to add it from the KICD curriculum.
+              {subject.name} isn't linked to a KICD learning area, so there are no strands to assess against. Ask the school admin to {setupCapabilities().subjectLearningArea ? "link it to a learning area under Subjects on the web" : "add it from the KICD curriculum"}.
             </Text>
           </View>
         ) : strands === null || roster === null || assessments === null || (!!assessmentId && entries === null) ? (

@@ -915,10 +915,10 @@ describe("what the API cannot do yet", () => {
 });
 
 describe("setupCapabilities", () => {
-  it("offers every control on Supabase except the three that only the API has", () => {
+  it("offers every control on Supabase except the four that only the API has", () => {
     initBackend({ kind: "supabase" });
     const caps = setupCapabilities();
-    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore", "nextYearClasses"]);
+    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore", "nextYearClasses", "subjectLearningArea"]);
     // The Supabase screens keep the KICD catalogue and every wording they had, and both fee steps.
     expect(caps.kicdCatalogue).toBe(true);
     expect(caps.feeSetup).toBe(true);
@@ -938,7 +938,8 @@ describe("setupCapabilities", () => {
     // "Set up next year" makes next year's classes so promotion has somewhere to go: only where a class belongs to an academic year.
     expect(caps.nextYearClasses).toBe(true);
     // The KICD catalogue (subject-to-learning-area link), the school crest (storage) and the AI settings panel are all backed now.
-    for (const name of ["kicdCatalogue", "schoolCrest", "aiSettings"] as const) {
+    // `subjectLearningArea` is the API-only "Learning area" choice on a subject (it links, or makes, the school's own learning area).
+    for (const name of ["kicdCatalogue", "subjectLearningArea", "schoolCrest", "aiSettings"] as const) {
       expect(caps[name], name).toBe(true);
     }
     // W2.20: the fee structure step counts the term's fee items from the finance list, and the payment methods form saves to the school profile.

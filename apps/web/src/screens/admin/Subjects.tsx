@@ -1,8 +1,9 @@
 import { useState } from "react";
 import {
-  LEVELS, PATHWAY_LABEL, createSubject, createSubjects, fetchLearningAreas, fetchSubjects, isValidYear, levelsForTenant, setupCapabilities, updateSubject, yearLabel,
+  LEVELS, PATHWAY_LABEL, apiCreateLearningAreaForSubject, apiLinkSubjectToLearningArea, apiListSchoolLearningAreas, createSubject, createSubjects,
+  fetchLearningAreas, fetchSubjects, isValidYear, levelsForTenant, setupCapabilities, updateSubject, yearLabel,
   yearRangeLabel, yearsBackwards,
-  type ClassLevel, type LearningArea, type Pathway, type Subject,
+  type ClassLevel, type LearningArea, type Pathway, type SchoolLearningArea, type Subject,
 } from "@figbloom/shared";
 import { Modal } from "../../components/ui/Modal";
 import { PageHead } from "../../components/ConsoleShell";
@@ -11,6 +12,7 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useToast, type ToastFn } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
+import { MAKE_AREA_FROM_SUBJECT, SubjectLearningAreaView } from "./SubjectLearningAreaView";
 
 /** Quotes a field only if it needs it — a plain "History" or "CRE" stays bare. */
 function csvField(value: string): string {
@@ -70,7 +72,7 @@ export function AdminSubjects() {
   const toast = useToast();
   const { tenant } = useTenantSession();
   // What the backend can do (capabilities.ts). On the new API a subject has a code, a name, a level, a year range and a core flag, and
-  // can be changed; it has no link to a KICD learning area, so "Add from KICD" is not offered there.
+  // can be changed and linked to one of the school's own learning areas (`subjectLearningArea`); Supabase links a subject when it is made from the KICD catalogue.
   const caps = setupCapabilities();
   const unit = tenant.level === "primary" ? "Grade" : "Form";
   const [reloadKey, setReloadKey] = useState(0);
@@ -81,6 +83,12 @@ export function AdminSubjects() {
   if (!loading && loadedFor !== tenant.id) setLoadedFor(tenant.id);
   const pending = loading && (!subjects || loadedFor !== tenant.id);
   const reload = () => setReloadKey((k) => k + 1);
+  // API build: the school's learning areas, for the "Learning area" choice on each subject. A school with none still gets the choice to make one from
+  // a subject. If the read is refused (it needs Academics read) the choice is left out and the list is as it was.
+  const { data: areas } = useAsync<SchoolLearningArea[] | null>(
+    () => (caps.subjectLearningArea ? apiListSchoolLearningAreas(tenant.id).catch(() => null) : Promise.resolve(null)),
+    [tenant.id, reloadKey, caps.subjectLearningArea],
+  );
 
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
@@ -213,9 +221,16 @@ export function AdminSubjects() {
             {subjects.length === 0 ? (
               <p className="text-[12.5px] text-ink-muted">No subjects yet — add the school's first one below.</p>
             ) : (
+              <>
+              {areas && (
+                <p className="text-[12px] text-ink-muted">
+                  Link each subject to a learning area. The CBE gradebook on the phone and the web finds a subject's strands through it.
+                  {areas.length === 0 && " This school has no learning areas yet: choose “Make … a learning area” on a subject to start with it."}
+                </p>
+              )}
               <ul className="grid gap-1.5">
                 {subjects.map((s) => caps.editSubject ? (
-                  <SubjectRow key={s.id} subject={s} unit={unit} editLevelAndCore={caps.editSubjectLevelAndCore} onSaved={reload} toast={toast} />
+                  <SubjectRow key={s.id} subject={s} unit={unit} editLevelAndCore={caps.editSubjectLevelAndCore} areas={areas ?? null} onSaved={reload} toast={toast} />
                 ) : (
                   <li key={s.id} className="flex items-center gap-2.5 rounded-lg border border-line-soft px-3 py-2">
                     <span className="min-w-0 flex-1 text-[13px] font-medium">{s.name}</span>
@@ -223,6 +238,7 @@ export function AdminSubjects() {
                   </li>
                 ))}
               </ul>
+              </>
             )}
 
             <div className="grid gap-2.5 rounded-lg border border-line-soft bg-white p-3.5">
@@ -427,12 +443,38 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
   );
 }
 
-function SubjectRow({ subject, unit, editLevelAndCore, onSaved, toast }: {
+function SubjectRow({ subject, unit, editLevelAndCore, areas, onSaved, toast }: {
   subject: Subject; unit: string;
   /** API build: the row also changes the subject's level and core flag (`setupCapabilities().editSubjectLevelAndCore`). */
-  editLevelAndCore: boolean; onSaved: () => void; toast: ToastFn;
+  editLevelAndCore: boolean;
+  /** API build: the school's learning areas, for the "Learning area" choice; null = no such choice (Supabase, or the areas could not be read). */
+  areas: SchoolLearningArea[] | null;
+  onSaved: () => void; toast: ToastFn;
 }) {
   const { tenant } = useTenantSession();
+  const [linking, setLinking] = useState(false);
+
+  /** Saves at once (not with the row's Save): "" unlinks, an area's id links, MAKE_AREA_FROM_SUBJECT makes an area from this subject and links it. */
+  async function chooseArea(value: string) {
+    setLinking(true);
+    try {
+      if (value === MAKE_AREA_FROM_SUBJECT) {
+        await apiCreateLearningAreaForSubject({ id: subject.id, code: subject.code, name: subject.name, level: subject.level, is_core: subject.is_core });
+        toast(`${subject.name} is now a learning area, and the subject is linked to it.`);
+      } else {
+        await apiLinkSubjectToLearningArea(subject.id, value || null);
+        const area = areas?.find((a) => a.id === value);
+        toast(value ? `${subject.name} is linked to ${area?.name ?? "that learning area"}.` : `${subject.name} is no longer linked to a learning area.`);
+      }
+      onSaved();
+    } catch (err) {
+      toast(err instanceof Error ? `Could not change the learning area: ${err.message}` : "Could not change the learning area.", "error");
+      // A made-but-not-linked area is in the list now.
+      onSaved();
+    } finally {
+      setLinking(false);
+    }
+  }
   const [name, setName] = useState(subject.name);
   const [code, setCode] = useState(subject.code);
   const [minForm, setMinForm] = useState(subject.min_form_level != null ? String(subject.min_form_level) : "");
@@ -508,6 +550,7 @@ function SubjectRow({ subject, unit, editLevelAndCore, onSaved, toast }: {
           {saving ? "Saving…" : "Save"}
         </button>
       )}
+      {areas && <SubjectLearningAreaView subject={subject} areas={areas} busy={linking} onChoose={(v) => void chooseArea(v)} />}
     </li>
   );
 }

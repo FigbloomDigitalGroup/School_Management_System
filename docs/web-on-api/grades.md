@@ -125,9 +125,9 @@ page, finding 23; the register and Performance now read the teacher's own learne
     teaches, and the strands of a subject cannot be found. CBE results can be written only by Academics writers. W0.4 uses the
     learning area already recorded on published CBE assessments for read-only charts and reports; it does not add the missing
     subject-to-learning-area link or the CBE strand gradebook. (Update: the subject read now returns `learning_area_id`, so a
-    linked subject can be turned into its learning area. What is still missing is a screen that links a subject to a learning
-    area: `PUT .../subjects/{subjectId}/learning-area` exists and `apiSetSubjectLearningArea` wraps it, but nothing calls it,
-    so on a school's own data every subject reads `null` until something does.)
+    linked subject can be turned into its learning area. The Subjects page on the API build now has the screen that links one:
+    a "Learning area" choice on each subject (`Setup.subjectLearningArea`), which can also make the school's own learning area
+    from the subject, so a school with none can start. See `docs/web-on-api/setup-classes-subjects.md`.)
 28. **Higher education marks.** The API has one grade per enrolment and no section assessments with marks, so the course
     gradebook (`GpaGradebook`) has nothing to run on.
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   GRADE_INK, addSchoolStrand, createCbeAssessment, fetchCbeAssessments, fetchCbeEntries, fetchClassRoster, fetchCurrentTerm,
-  fetchStrandsForGrade, fetchTeacherClasses, fetchTeacherSubjectsForClass, publishCbeAssessment, rubricFor, saveCbeEntries,
+  fetchStrandsForGrade, fetchTeacherClasses, fetchTeacherSubjectsForClass, publishCbeAssessment, rubricFor, saveCbeEntries, setupCapabilities,
   summariseStrands, yearLabel, type CbeAssessment, type CbeEntry,
 } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
@@ -209,7 +209,7 @@ export function CbeGradebook() {
         ) : !areaId ? (
           <Notice>
             {subject.name} isn't linked to a KICD learning area, so there are no strands to assess against. Ask the school admin to
-            add it from the KICD curriculum (Subjects → Add from KICD).
+            {setupCapabilities().subjectLearningArea ? "link it to a learning area (Subjects → Learning area)." : "add it from the KICD curriculum (Subjects → Add from KICD)."}
           </Notice>
         ) : (strandsLoading && !strandList) || rosterLoading || (assessmentsLoading && !assessmentList) || (savedLoading && !saved) ? (
           <TableSkeleton rows={8} />
