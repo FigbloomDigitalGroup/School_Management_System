@@ -17,7 +17,7 @@ platform's exports ([`lib/platform.ts`](lib/platform.ts)):
 | `SchoolsWeb-prod` | The web app on AWS instead of Vercel: a private S3 bucket behind CloudFront at `schoolmanagement.figbloom.org` ([The web app](#the-web-app-s3--cloudfront)). Termination protected. Added only when its certificate exists (`infra/scripts/cdk.sh` looks for it). |
 
 `api/entrypoint.mjs` is the container's entrypoint. It builds each process's database URL from what ECS
-injects, so a process gets only its own credential. Modes: `api`, `worker`, `release`, `bootstrap-admin`,
+injects, so a process gets only its own credential. Modes: `api`, `worker`, `release`, `bootstrap-admin`, `mfa-reset`,
 `session-hmac`.
 
 Every API and worker task first runs `release` as an init container:
@@ -140,6 +140,16 @@ Migrations are forward-only, so old tasks briefly run against the new schema: ke
 An operator command runs once in the **ops task**, as the database owner:
 
 - `bootstrap-admin`: the first platform administrator (above).
+- `mfa-reset`: reset ONE person's two-step sign-in, for someone who has lost their authenticator and every recovery code (and, for the only platform
+  administrator, there is nobody else who could use the product's own reset). It disables their two-step factor, invalidates their recovery codes, signs
+  them out everywhere, clears their two-step throttle and writes an `auth.mfa.operator_reset` audit event carrying your reason. It never changes a
+  password and never reads or prints the secret. They then sign in with their password and enrol again. It refuses without all three variables, for an
+  address that is not an active user, or for a user with no two-step enrolment:
+  ```sh
+  MFA_RESET_EMAIL=person@figbloom.org MFA_RESET_REASON="Lost phone and recovery codes; asked and approved by <name> on <date>" FIGBLOOM_MFA_RESET_CONFIRM=yes \
+    CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=mfa-reset
+  ```
+  Read the output in the newest `ops/ops/...` stream of `/figbloom/schools-api/ops`, then run a plain `cdk.sh deploy` to remove the one-off resource.
 - `session-hmac status`: keys and replay nonces.
 - `session-hmac verify`: does the secret store's key match the database?
 - `release`: run the release step by hand.
