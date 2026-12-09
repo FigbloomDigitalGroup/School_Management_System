@@ -15,8 +15,8 @@
 # Commands: infra/api/entrypoint.mjs. Output also stays in the /figbloom/schools-api/ops log group (kept 7 days).
 # Starting a task needs iam:PassRole on the ops roles; the Deployer role lacks it, so use a deploy instead:
 #   sh infra/scripts/cdk.sh deploy -c opsRun="<command>"   (infra/README.md, Operator commands)
-# Only the bootstrap, mfa-reset, platform-admin and demo-logins variables above are passed through; never pass a secret here (task overrides
-# are visible to anyone who can describe the task).
+# Only the bootstrap, mfa-reset, platform-admin, demo-logins and legacy-school variables are passed through; never pass a secret here (task
+# overrides are visible to anyone who can describe the task). The one exception is legacy-school's LEGACY_ADMIN_PASSWORD_HASH, a bcrypt hash.
 set -eu
 export MSYS_NO_PATHCONV=1 # Git Bash on Windows: do not rewrite /figbloom/... into a Windows path
 
@@ -41,7 +41,7 @@ SG=$(output OpsSecurityGroup)
 LOG_GROUP=$(output OpsLogGroup)
 
 OVERRIDES=$(node -e '
-  const env = ["BOOTSTRAP_ADMIN_EMAIL", "BOOTSTRAP_ADMIN_NAME", "FIGBLOOM_BOOTSTRAP_CONFIRM", "MFA_RESET_EMAIL", "MFA_RESET_REASON", "FIGBLOOM_MFA_RESET_CONFIRM", "PLATFORM_ADMIN_ACTION", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_NAME", "PLATFORM_ADMIN_REASON", "FIGBLOOM_PLATFORM_ADMIN_CONFIRM", "DEMO_SCHOOL_SLUG", "DEMO_LOGINS", "FIGBLOOM_DEMO_LOGINS_CONFIRM", "DEMO_ACTIVATE_SCHOOL", "DEMO_STEP_CODE"]
+  const env = ["BOOTSTRAP_ADMIN_EMAIL", "BOOTSTRAP_ADMIN_NAME", "FIGBLOOM_BOOTSTRAP_CONFIRM", "MFA_RESET_EMAIL", "MFA_RESET_REASON", "FIGBLOOM_MFA_RESET_CONFIRM", "PLATFORM_ADMIN_ACTION", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_NAME", "PLATFORM_ADMIN_REASON", "FIGBLOOM_PLATFORM_ADMIN_CONFIRM", "DEMO_SCHOOL_SLUG", "DEMO_LOGINS", "FIGBLOOM_DEMO_LOGINS_CONFIRM", "DEMO_ACTIVATE_SCHOOL", "DEMO_STEP_CODE", "LEGACY_SCHOOL_NAME", "LEGACY_SCHOOL_SLUG", "LEGACY_ORGANIZATION_NAME", "LEGACY_ADMIN_EMAIL", "LEGACY_ADMIN_NAME", "LEGACY_ADMIN_PASSWORD_HASH", "LEGACY_SCHOOL_REASON", "FIGBLOOM_LEGACY_SCHOOL_CONFIRM"]
     .filter((n) => process.env[n])
     .map((name) => ({ name, value: process.env[name] }));
   console.log(JSON.stringify({ containerOverrides: [{ name: "ops", command: process.argv.slice(1), environment: env }] }));
