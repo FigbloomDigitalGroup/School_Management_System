@@ -11,6 +11,8 @@
 //   bootstrap-admin     as the owner: create the first platform administrator (needs BOOTSTRAP_ADMIN_EMAIL and
 //                       FIGBLOOM_BOOTSTRAP_CONFIRM=yes; prints a single-use 30-minute setup token)
 //   session-hmac ARGS   as the owner: apps/api/scripts/session-hmac.mjs (status, verify, rotate, retire, purge-nonces)
+//   mfa-reset           as the owner: reset ONE person's two-step sign-in (needs MFA_RESET_EMAIL, MFA_RESET_REASON and
+//                       FIGBLOOM_MFA_RESET_CONFIRM=yes; apps/api/scripts/mfa-reset.mjs). Never prints a secret.
 //
 // Secrets never go in argv and nothing here prints one. A child process gets only the variables it needs.
 import { spawnSync } from "node:child_process";
@@ -144,6 +146,11 @@ async function main() {
       mustSucceed(runNode("scripts/bootstrap-admin.mjs", [], childEnv({ MIGRATION_DATABASE_URL: ownerUrl })), "bootstrap-admin");
       return;
     }
+    case "mfa-reset": {
+      const ownerUrl = dbUrl(required("OWNER_DB_USERNAME"), required("OWNER_DB_PASSWORD"));
+      mustSucceed(runNode("scripts/mfa-reset.mjs", [], childEnv({ MIGRATION_DATABASE_URL: ownerUrl })), "mfa-reset");
+      return;
+    }
     case "session-hmac": {
       const ownerUrl = dbUrl(required("OWNER_DB_USERNAME"), required("OWNER_DB_PASSWORD"));
       const extra = { MIGRATION_DATABASE_URL: ownerUrl };
@@ -154,7 +161,7 @@ async function main() {
       return;
     }
     default:
-      die(`unknown mode "${mode ?? ""}" (api | worker | release | bootstrap-admin | session-hmac)`, 64);
+      die(`unknown mode "${mode ?? ""}" (api | worker | release | bootstrap-admin | mfa-reset | session-hmac)`, 64);
   }
 }
 

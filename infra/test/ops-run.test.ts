@@ -1,7 +1,7 @@
 // The one-off operator run during a deploy (-c opsRun=..., lib/ops-run.ts). Run: npm test (in infra/).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +49,27 @@ test("opsRun takes only the operator commands and passes only the bootstrap vari
   assert.throws(() => opsRunFromContext("api", {}), /unknown command/);
   assert.deepEqual(opsRunFromContext("session-hmac status", {})?.command, ["session-hmac", "status"]);
   assert.deepEqual(run?.environment, { BOOTSTRAP_ADMIN_EMAIL: "a@figbloom.org", BOOTSTRAP_ADMIN_NAME: "A", FIGBLOOM_BOOTSTRAP_CONFIRM: "yes" });
+});
+
+test("mfa-reset is an operator command and passes only its own three variables", () => {
+  const reset = opsRunFromContext(
+    "mfa-reset",
+    { MFA_RESET_EMAIL: "p@figbloom.org", MFA_RESET_REASON: "Lost phone; asked and approved by A on 8 Dec", FIGBLOOM_MFA_RESET_CONFIRM: "yes", BOOTSTRAP_ADMIN_EMAIL: "x@figbloom.org", OWNER_DB_PASSWORD: "x", MFA_ENCRYPTION_KEY: "x" },
+    new Date("2026-12-08T15:00:00Z"),
+  );
+  assert.deepEqual(reset?.command, ["mfa-reset"]);
+  assert.deepEqual(reset?.environment, {
+    BOOTSTRAP_ADMIN_EMAIL: "x@figbloom.org",
+    MFA_RESET_EMAIL: "p@figbloom.org",
+    MFA_RESET_REASON: "Lost phone; asked and approved by A on 8 Dec",
+    FIGBLOOM_MFA_RESET_CONFIRM: "yes",
+  });
+  // The script and the entry point are the ones the command names; no secret can be passed through.
+  assert.ok(!JSON.stringify(reset).includes("OWNER_DB_PASSWORD") && !JSON.stringify(reset).includes("MFA_ENCRYPTION_KEY"));
+  const entry = readFileSync(join(fileURLToPath(new URL("../", import.meta.url)), "api/entrypoint.mjs"), "utf8");
+  assert.ok(entry.includes('case "mfa-reset"') && entry.includes("scripts/mfa-reset.mjs"));
+  const opsSh = readFileSync(join(fileURLToPath(new URL("../", import.meta.url)), "scripts/ops.sh"), "utf8");
+  for (const name of ["MFA_RESET_EMAIL", "MFA_RESET_REASON", "FIGBLOOM_MFA_RESET_CONFIRM"]) assert.ok(opsSh.includes(name), `ops.sh passes ${name}`);
 });
 
 test("it starts the ops task once, privately, with the command and variables asked for", () => {
