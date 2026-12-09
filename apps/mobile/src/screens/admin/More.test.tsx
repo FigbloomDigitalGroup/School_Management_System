@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { initBackend } from "@figbloom/shared";
 import { adminScreensFor, ADMIN_SCREENS, hrScreensFor } from "../../adminScreens";
 import type { StaffSession } from "../../lib/staffSession";
 import { ThemeProvider } from "../../ui/ThemeContext";
@@ -22,6 +23,15 @@ const WITHOUT_HR = ["Fees", "People", "SickBay", "Buses", "Announcements", "Chat
 describe("which admin screens a person is offered", () => {
   it("is every screen for a full admin, once HR says they approve leave and they apply through it", () => {
     expect(adminScreensFor("all", { approver: true, staffLeave: true })).toEqual([...ADMIN_SCREENS]);
+  });
+  it("leaves the call log out on the API build, where there are no calls yet, and keeps every other screen", () => {
+    initBackend({ kind: "api", apiUrl: "https://api.test" });
+    try {
+      expect(adminScreensFor("all").map((s) => s.to)).toEqual(WITHOUT_HR.filter((to) => to !== "CallLog"));
+    } finally {
+      initBackend({ kind: "supabase" });
+    }
+    expect(adminScreensFor("all").map((s) => s.to)).toContain("CallLog");
   });
   it("leaves out the two HR screens until HR says so, whatever the areas", () => {
     expect(adminScreensFor("all").map((s) => s.to)).toEqual(WITHOUT_HR);
