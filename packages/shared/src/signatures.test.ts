@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
+import { initBackend } from "./backend";
+import { NotOnApiError } from "./capabilities";
 import { buildReportCards } from "./reportCards";
 import { renderReportCardsPdf } from "./reportCardPdf";
 import {
-  inkLength, normaliseStrokes, parseStrokes, sha256Hex, signatureFor, signatureProblem, signatureTally, strokeBounds,
-  strokesToSvgPath, MAX_SIGNATURE_POINTS, SIGNATURE_BOX, type StoredSignature,
+  fetchDocumentSignatures, inkLength, normaliseStrokes, parseStrokes, sha256Hex, signatureFor, signatureProblem, signatureTally, strokeBounds,
+  signDocuments, strokesToSvgPath, MAX_SIGNATURE_POINTS, SIGNATURE_BOX, type StoredSignature,
 } from "./signatures";
 
 describe("normaliseStrokes", () => {
@@ -115,5 +117,20 @@ describe("signed report card PDF", () => {
     }]);
     const doc = await PDFDocument.load(bytes);
     expect(doc.getPageCount()).toBe(1);
+  });
+});
+
+describe("signatures on the API build", () => {
+  afterEach(() => initBackend({ kind: "supabase" }));
+
+  it("finds no signatures on any document (nothing can be signed there yet), without asking Supabase", async () => {
+    initBackend({ kind: "api", apiUrl: "https://api.test" });
+    await expect(fetchDocumentSignatures("report_card", ["a", "b"])).resolves.toEqual([]);
+  });
+
+  it("refuses to sign, as not on the API yet, before it looks at the mark", async () => {
+    initBackend({ kind: "api", apiUrl: "https://api.test" });
+    const mark = { fullName: "Mary Wanjiku", style: "typed" as const, strokes: null };
+    await expect(signDocuments("report_card", ["a"], "class_teacher", mark)).rejects.toBeInstanceOf(NotOnApiError);
   });
 });
