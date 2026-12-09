@@ -5,7 +5,7 @@
 //   MIGRATION_DATABASE_URL=postgresql://<owner>@<host>/<db> \
 //   DEMO_SCHOOL_SLUG=kijani-ridge FIGBLOOM_DEMO_LOGINS_CONFIRM=yes \
 //   DEMO_LOGINS='[{"login_id":"TC-0001","role":"teacher","name":"Full Name"}, ...]' \
-//   node scripts/demo-logins.mjs
+//   [DEMO_ACTIVATE_SCHOOL=yes] node scripts/demo-logins.mjs
 //
 // Why it exists: the normal ways to make a login do not fit a demo school in production. An invitation is e-mailed (and its
 // token is then not shown), and the demo's addresses are on a domain we do not control; a learner login made by the office
@@ -20,6 +20,13 @@
 //   * gives a staff member or teacher the admin areas you list ('visitors', 'medical', ...);
 //   * for an 'org_admin' (a group owner): an organization membership for the school's organization;
 //   * issues a single-use password-reset token that lasts 30 minutes, and prints it.
+//
+// A school made through the platform starts in 'onboarding' and becomes 'active' when its first invited administrator accepts
+// the invitation. Here the head teacher is made by this task instead, so nobody accepts anything, and an onboarding school is
+// hidden from the sign-in page's school search. With DEMO_ACTIVATE_SCHOOL=yes the same transaction does what that acceptance
+// would: it moves the school from 'onboarding' to 'active' and writes a 'demo.school.activated' audit event. It refuses when the
+// school has no administrator (an entry of this run counts), and it only ever touches an 'onboarding' school: one that is
+// active, trial, overdue, stalled in setup or suspended is left exactly as it is.
 //
 // It NEVER chooses a password and it sends NO e-mail. The operator sets each password straight away through the API
 // (POST /v1/auth/password-reset/complete), so the API's own password rules apply and the password never travels through the
@@ -55,6 +62,9 @@ if (process.env.FIGBLOOM_DEMO_LOGINS_CONFIRM !== "yes") {
   refuse("set FIGBLOOM_DEMO_LOGINS_CONFIRM=yes to confirm these logins are for a demo school that may share known passwords");
 }
 const entries = parseEntries(process.env.DEMO_LOGINS);
+const activateRaw = (process.env.DEMO_ACTIVATE_SCHOOL ?? "").trim();
+if (activateRaw !== "" && activateRaw !== "yes") refuse('DEMO_ACTIVATE_SCHOOL must be exactly "yes" (or left out)');
+const activate = activateRaw === "yes";
 
 const pool = new pg.Pool({ connectionString: url, max: 1 });
 const client = await pool.connect();
@@ -72,6 +82,7 @@ try {
     if (outcome.token) issued.push({ key, role: e.role, token: outcome.token });
     notes.push(`${key} (${e.role}): ${outcome.note}`);
   }
+  if (activate) notes.push(await activateSchool(client, school));
   await client.query("COMMIT");
   for (const n of notes) console.log(n);
   for (const t of issued) console.log(`TOKEN\t${t.key}\t${t.role}\t${t.token}`);
@@ -87,6 +98,23 @@ try {
 } finally {
   client.release();
   await pool.end();
+}
+
+/** Moves an 'onboarding' school to 'active', as accepting the first administrator's invitation would. Nothing else is touched. */
+async function activateSchool(db, school) {
+  if (school.status !== "onboarding") return `school "${slug}": status is ${school.status}, left as it is (only an onboarding school is activated)`;
+  const admin = await db.query(
+    `SELECT 1 FROM public.school_memberships m JOIN public.users u ON u.id = m.user_id
+      WHERE m.tenant_id = $1 AND m.role = 'school_admin' AND m.archived_at IS NULL AND u.status IN ('active', 'invited') LIMIT 1`,
+    [school.id],
+  );
+  if (admin.rowCount === 0) throw new Refused(`the school "${slug}" has no administrator yet, so it is not activated (list a school_admin entry)`);
+  await db.query("UPDATE public.tenants SET status = 'active' WHERE id = $1 AND status = 'onboarding'", [school.id]);
+  await db.query(
+    "INSERT INTO public.security_audit_events (actor_user_id, tenant_id, event_type, detail) VALUES (NULL, $1, 'demo.school.activated', $2::jsonb)",
+    [school.id, JSON.stringify({ from: "onboarding", to: "active", via: "demo-logins.mjs" })],
+  );
+  return `school "${slug}": activated (was onboarding)`;
 }
 
 /** Creates (or, for a person made earlier who has not set a password yet, re-arms) one login. Returns the token or null. */

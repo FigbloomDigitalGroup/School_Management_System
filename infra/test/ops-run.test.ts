@@ -97,10 +97,10 @@ test("platform-admin is an operator command and passes only its own five variabl
   }
 });
 
-test("demo-logins is an operator command and passes only its own three variables", () => {
+test("demo-logins is an operator command and passes only its own four variables", () => {
   const demo = opsRunFromContext(
     "demo-logins",
-    { DEMO_SCHOOL_SLUG: "kijani-ridge", FIGBLOOM_DEMO_LOGINS_CONFIRM: "yes", DEMO_LOGINS: '[{"login_id":"TC-0001","role":"teacher","name":"A"}]', MFA_RESET_EMAIL: "p@figbloom.org", OWNER_DB_PASSWORD: "x", DEMO_PASSWORD: "a-test-password-1" },
+    { DEMO_SCHOOL_SLUG: "kijani-ridge", FIGBLOOM_DEMO_LOGINS_CONFIRM: "yes", DEMO_ACTIVATE_SCHOOL: "yes", DEMO_LOGINS: '[{"login_id":"TC-0001","role":"teacher","name":"A"}]', MFA_RESET_EMAIL: "p@figbloom.org", OWNER_DB_PASSWORD: "x", DEMO_PASSWORD: "a-test-password-1" },
     new Date("2026-12-09T09:00:00Z"),
   );
   assert.deepEqual(demo?.command, ["demo-logins"]);
@@ -109,13 +109,14 @@ test("demo-logins is an operator command and passes only its own three variables
     DEMO_SCHOOL_SLUG: "kijani-ridge",
     DEMO_LOGINS: '[{"login_id":"TC-0001","role":"teacher","name":"A"}]',
     FIGBLOOM_DEMO_LOGINS_CONFIRM: "yes",
+    DEMO_ACTIVATE_SCHOOL: "yes",
   });
   // No password is ever passed through the deploy: the operator sets each one through the API afterwards.
   assert.ok(!JSON.stringify(demo).includes("a-test-password-1") && !JSON.stringify(demo).includes("OWNER_DB_PASSWORD"));
   const entry = readFileSync(join(fileURLToPath(new URL("../", import.meta.url)), "api/entrypoint.mjs"), "utf8");
   assert.ok(entry.includes('case "demo-logins"') && entry.includes("scripts/demo-logins.mjs"));
   const opsSh = readFileSync(join(fileURLToPath(new URL("../", import.meta.url)), "scripts/ops.sh"), "utf8");
-  for (const name of ["DEMO_SCHOOL_SLUG", "DEMO_LOGINS", "FIGBLOOM_DEMO_LOGINS_CONFIRM"]) assert.ok(opsSh.includes(name), `ops.sh passes ${name}`);
+  for (const name of ["DEMO_SCHOOL_SLUG", "DEMO_LOGINS", "FIGBLOOM_DEMO_LOGINS_CONFIRM", "DEMO_ACTIVATE_SCHOOL"]) assert.ok(opsSh.includes(name), `ops.sh passes ${name}`);
 });
 
 test("it starts the ops task once, privately, with the command and variables asked for", () => {
