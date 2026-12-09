@@ -273,3 +273,13 @@ All functions set `search_path = pg_catalog, pg_temp`. `public_holidays` allows 
 | `auth_figbloom_session_context(uuid, uuid, uuid)` | DEFINER (169), `STABLE` | `figbloom_app` | returns `{ auth_method, identity_sub, platform_tenant_id }` for the signed-in session (checking staff/org/super membership for `p_tenant_id`) |
 | `auth_link_figbloom_identity(uuid, text, text, text)` | DEFINER (169), `VOLATILE` | `figbloom_app` | links an active staff/admin user to a `figbloom_cognito` subject idempotently (`figbloom-backfill` and user provisioning) |
 | `platform_member_enqueue_for_user(uuid)` | DEFINER (170), `VOLATILE` | `figbloom_app` | queues one `member` row in `platform_sync_queue` per linked school where the user has an active `school_admin`/`teacher`/`staff` membership; the Cognito `sub` is read from the user's own active `figbloom_cognito` identity, never from the caller (the sign-in callback is on the identity plane, where `school_memberships` and `platform_school_links` return no rows) |
+
+## Addendum 2026-12-09 — migration 171 (the fixed step code of a demo account, `MFA-DESIGN.md` "Demo step codes")
+
+`mfa_demo_codes` has no `tenant_id` and is owner-only (forced RLS, owner policy, no privilege for `figbloom_app` or `figbloom_worker`). Only the
+operator command `demo-logins` (run as the database owner) writes it. One new function reads it; one existing function is replaced.
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `auth_demo_step_code_ok(text)` | DEFINER (171), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | answers for the CALLER only (`app_current_user_id()`; raises `42501` without one; it takes no user id, so it cannot try codes against somebody else): true = the code is the caller's demo step code, false = the caller has one and this is not it, NULL = the caller has none. Compares SHA-256 of `figbloom-demo-step:<user id>:<code>` with the stored hash |
+| `auth_mfa_state(uuid, uuid, text[])` | DEFINER (088, replaced in 171) | `figbloom_app` | unchanged but for one line: `enrolled` is also true for an account that has a demo step code, so the sign-in screens show the code prompt and not the authenticator set-up. Same signature, same three columns, same grants; `required` and `assured` are exactly as before |
