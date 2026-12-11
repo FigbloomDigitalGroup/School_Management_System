@@ -8767,6 +8767,198 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/arrears/carry-forward": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Carry forward unpaid term balances into a target term */
+        post: operations["carryForwardArrears"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/learners/nemis-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export active learner NEMIS UPI and birth certificate records */
+        get: operations["listLearnersNemisExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/learners/{learnerId}/nemis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update a learner's NEMIS UPI or birth certificate number */
+        patch: operations["updateLearnerNemis"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/exeats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List learner exeats */
+        get: operations["listExeats"];
+        put?: never;
+        /** Create a learner exeat request */
+        post: operations["createExeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/exeats/{exeatId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Advance or decide a learner exeat */
+        patch: operations["updateExeatStatus"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/library/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List library catalogue books */
+        get: operations["listLibraryBooks"];
+        put?: never;
+        /** Add a library catalogue title */
+        post: operations["createLibraryBook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/library/loans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List library book loans */
+        get: operations["listLibraryLoans"];
+        put?: never;
+        /** Issue a library book loan */
+        post: operations["issueLibraryLoan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/library/loans/{loanId}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Return or mark lost an active library loan */
+        post: operations["returnLibraryLoan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/boarding/houses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List boarding houses and occupancy */
+        get: operations["listBoardingHouses"];
+        put?: never;
+        /** Create a boarding house */
+        post: operations["createBoardingHouse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/boarding/allocations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List boarding bed allocations */
+        get: operations["listBoardingAllocations"];
+        put?: never;
+        /** Allocate a learner bed in a boarding house */
+        post: operations["allocateBoardingBed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/boarding/allocations/{allocationId}/vacate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Vacate an active boarding allocation */
+        post: operations["vacateBoardingAllocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -13994,6 +14186,194 @@ export interface components {
                 /** Format: date-time */
                 changed_at: string;
             } | null;
+        };
+        ArrearsCarryForwardRequest: {
+            /** Format: uuid */
+            source_term_id: string;
+            /** Format: uuid */
+            target_term_id: string;
+            /** Format: date */
+            due_on: string;
+            reason?: string;
+        };
+        ArrearsCarryForwardResponse: {
+            created: number;
+            skipped: number;
+            total_minor: number;
+            items: {
+                /** Format: uuid */
+                source_invoice_id: string;
+                /** Format: uuid */
+                target_invoice_id: string;
+                /** Format: uuid */
+                learner_id: string;
+                amount_minor: number;
+            }[];
+        };
+        NemisLearnerRow: {
+            /** Format: uuid */
+            id: string;
+            admission_no: string;
+            full_name: string;
+            gender?: string;
+            date_of_birth?: string | null;
+            upi_no: string | null;
+            birth_cert_no: string | null;
+            /** Format: date-time */
+            nemis_synced_at: string | null;
+        };
+        NemisLearnerPatchRequest: {
+            upi_no?: string | null;
+            birth_cert_no?: string | null;
+            mark_synced?: boolean;
+        };
+        LearnerExeat: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            learner_id: string;
+            learner_name?: string;
+            reason: string;
+            destination: string;
+            guardian_contact: string | null;
+            /** Format: date-time */
+            departure_at: string;
+            /** Format: date-time */
+            expected_return_at: string;
+            /** Format: date-time */
+            returned_at: string | null;
+            /** @enum {string} */
+            status: "requested" | "approved" | "rejected" | "out" | "returned" | "cancelled";
+            decision_note: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ExeatCreateRequest: {
+            /** Format: uuid */
+            learner_id: string;
+            reason: string;
+            destination: string;
+            guardian_contact?: string | null;
+            /** Format: date-time */
+            departure_at: string;
+            /** Format: date-time */
+            expected_return_at: string;
+        };
+        ExeatTransitionRequest: {
+            /** @enum {string} */
+            status: "approved" | "rejected" | "out" | "returned" | "cancelled";
+            decision_note?: string | null;
+        };
+        LibraryBook: {
+            /** Format: uuid */
+            id: string;
+            isbn: string | null;
+            title: string;
+            author: string | null;
+            category: string | null;
+            accession_code: string;
+            copies_total: number;
+            copies_available: number;
+            shelf_location: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        LibraryBookCreateRequest: {
+            title: string;
+            accession_code: string;
+            isbn?: string | null;
+            author?: string | null;
+            category?: string | null;
+            shelf_location?: string | null;
+            copies_total?: number;
+        };
+        LibraryLoan: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            book_id: string;
+            book_title?: string;
+            accession_code?: string;
+            /** Format: uuid */
+            learner_id: string | null;
+            /** Format: uuid */
+            staff_user_id: string | null;
+            /** Format: date-time */
+            borrowed_at: string;
+            /** Format: date-time */
+            due_at: string;
+            /** Format: date-time */
+            returned_at: string | null;
+            /** @enum {string} */
+            status: "borrowed" | "returned" | "lost";
+            condition_note: string | null;
+        };
+        LibraryLoanCreateRequest: {
+            /** Format: uuid */
+            book_id: string;
+            /** Format: uuid */
+            learner_id?: string | null;
+            /** Format: uuid */
+            staff_user_id?: string | null;
+            /** Format: date-time */
+            due_at: string;
+        };
+        LibraryLoanReturnRequest: {
+            /** @enum {string} */
+            outcome?: "returned" | "lost";
+            condition_note?: string | null;
+        };
+        BoardingHouse: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            gender: "mixed" | "boys" | "girls";
+            capacity: number;
+            occupied: number;
+            /** Format: uuid */
+            patron_user_id: string | null;
+            active: boolean;
+            /** Format: date-time */
+            created_at: string;
+        };
+        BoardingHouseCreateRequest: {
+            name: string;
+            /** @enum {string} */
+            gender?: "mixed" | "boys" | "girls";
+            capacity: number;
+            /** Format: uuid */
+            patron_user_id?: string | null;
+        };
+        BoardingAllocation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            house_id: string;
+            house_name?: string;
+            /** Format: uuid */
+            learner_id: string;
+            learner_name?: string;
+            /** Format: uuid */
+            academic_year_id: string | null;
+            bed_label: string;
+            /** Format: date-time */
+            allocated_at: string;
+            /** Format: date-time */
+            vacated_at: string | null;
+            /** @enum {string} */
+            status: "active" | "vacated";
+            notes: string | null;
+        };
+        BoardingAllocationCreateRequest: {
+            /** Format: uuid */
+            house_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            /** Format: uuid */
+            academic_year_id?: string | null;
+            bed_label: string;
+            notes?: string | null;
         };
     };
     responses: {
@@ -35800,6 +36180,544 @@ export interface operations {
             };
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    carryForwardArrears: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArrearsCarryForwardRequest"];
+            };
+        };
+        responses: {
+            /** @description Carry-forward charges created or skipped idempotently */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArrearsCarryForwardResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listLearnersNemisExport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active learners with NEMIS identifier fields */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["NemisLearnerRow"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    updateLearnerNemis: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NemisLearnerPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated learner NEMIS fields */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        learner: components["schemas"]["NemisLearnerRow"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listExeats: {
+        parameters: {
+            query?: {
+                status?: "requested" | "approved" | "rejected" | "out" | "returned" | "cancelled";
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description School exeat requests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LearnerExeat"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createExeat: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExeatCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Created exeat request */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        exeat: components["schemas"]["LearnerExeat"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateExeatStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                exeatId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExeatTransitionRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated exeat */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        exeat: components["schemas"]["LearnerExeat"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listLibraryBooks: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active library books */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LibraryBook"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createLibraryBook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryBookCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Created library book */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        book: components["schemas"]["LibraryBook"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listLibraryLoans: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Library loans */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LibraryLoan"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    issueLibraryLoan: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryLoanCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Issued library loan */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        loan: components["schemas"]["LibraryLoan"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    returnLibraryLoan: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                loanId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["LibraryLoanReturnRequest"];
+            };
+        };
+        responses: {
+            /** @description Settled library loan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        loan: components["schemas"]["LibraryLoan"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listBoardingHouses: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description School boarding houses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["BoardingHouse"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createBoardingHouse: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoardingHouseCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Created boarding house */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        house: components["schemas"]["BoardingHouse"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listBoardingAllocations: {
+        parameters: {
+            query?: {
+                house_id?: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Boarding bed allocations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["BoardingAllocation"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    allocateBoardingBed: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoardingAllocationCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Created boarding allocation */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        allocation: components["schemas"]["BoardingAllocation"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    vacateBoardingAllocation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                allocationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    notes?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Vacated boarding allocation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        allocation: components["schemas"]["BoardingAllocation"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
 }

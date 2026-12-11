@@ -312,7 +312,18 @@ export type SecurityEventType =
   | "platform.school.admins_read"
   | "platform.audit.read"
   // Organisation sign-up (docs/ORG-SIGNUP.md): a super administrator read the request list (names, addresses, phones). Count only.
-  | "platform.org_signup.listed";
+  | "platform.org_signup.listed"
+  | "finance.arrears.carried_forward"
+  | "learner.nemis.updated"
+  | "learner.exeat.requested"
+  | "learner.exeat.decided"
+  | "learner.exeat.status_changed"
+  | "library.book.created"
+  | "library.loan.issued"
+  | "library.loan.returned"
+  | "boarding.house.created"
+  | "boarding.allocation.created"
+  | "boarding.allocation.vacated";
 
 export async function recordSecurityEvent(
   db: Db,
