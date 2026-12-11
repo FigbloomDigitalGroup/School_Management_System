@@ -12,6 +12,7 @@ export type SecurityEventType =
   | "auth.password.changed"
   | "auth.password_change.required"
   | "auth.profile.updated"
+  | "auth.account.deleted"
   | "auth.cognito.sign_in"
   | "auth.cognito.switch_account"
   | "auth.cognito.link"

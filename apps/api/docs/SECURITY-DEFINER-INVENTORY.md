@@ -283,3 +283,9 @@ operator command `demo-logins` (run as the database owner) writes it. One new fu
 |---|---|---|---|
 | `auth_demo_step_code_ok(text)` | DEFINER (171), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | answers for the CALLER only (`app_current_user_id()`; raises `42501` without one; it takes no user id, so it cannot try codes against somebody else): true = the code is the caller's demo step code, false = the caller has one and this is not it, NULL = the caller has none. Compares SHA-256 of `figbloom-demo-step:<user id>:<code>` with the stored hash |
 | `auth_mfa_state(uuid, uuid, text[])` | DEFINER (088, replaced in 171) | `figbloom_app` | unchanged but for one line: `enrolled` is also true for an account that has a demo step code, so the sign-in screens show the code prompt and not the authenticator set-up. Same signature, same three columns, same grants; `required` and `assured` are exactly as before |
+
+## Addendum 2026-12-11 — migration 172 (self-service delete-own-account, `docs/DELETE-OWN-ACCOUNT.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `auth_delete_own_account(uuid, text, inet)` | DEFINER (172), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | caller is derived from `(p_session_id, app_current_user_id())` under `FOR UPDATE OF u`; refuses the last active `super_admin`, `org_admin`, or `school_admin`; disables and scrubs `users` PII, revokes `guardian_accounts`/`learner_accounts`/`account_tokens`/`sessions`, archives `school_memberships`, clears `organization_memberships`/`platform_roles`/`mfa_demo_codes`/`external_identities`/`device_tokens`, disables MFA, preserves school legal records, and writes `auth.account.deleted` |

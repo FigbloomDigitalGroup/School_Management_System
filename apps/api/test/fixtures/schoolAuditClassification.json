@@ -104,6 +104,7 @@
   "attendance.register.stale_ignored": "hidden",
   "attendance.register.upserted": "operations",
   "attendance.settings.updated": "provisioning",
+  "auth.account.deleted": "hidden",
   "auth.cognito.link": "hidden",
   "auth.cognito.sign_in": "hidden",
   "auth.cognito.switch_account": "hidden",

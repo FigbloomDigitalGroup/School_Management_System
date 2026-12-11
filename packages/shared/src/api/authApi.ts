@@ -208,3 +208,22 @@ export async function apiAcceptInvitation(input: {
   });
   return { status: res.status, tenantId: res.tenant_id };
 }
+
+/**
+ * Permanently deactivates and scrubs the caller's own account (`POST /v1/auth/me/delete`, FIG-1877).
+ * Clears the local token store only after the server confirms deletion. Step-up refusals (`reauth_required`,
+ * `mfa_required`) are handled automatically by the client's auth handlers; last-admin refusals throw a 409 ApiError.
+ */
+export async function apiDeleteOwnAccount(reason?: string): Promise<{ deleted: true }> {
+  const c = apiClient();
+  const trimmed = reason?.trim();
+  const res = await c.post("/v1/auth/me/delete", {
+    body: { confirmation: "DELETE", ...(trimmed ? { reason: trimmed } : {}) },
+    tenantId: null,
+  });
+  if (res.deleted !== true) {
+    throw new Error("The server's account deletion response was not understood.");
+  }
+  c.store.clear();
+  return { deleted: true };
+}

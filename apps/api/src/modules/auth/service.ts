@@ -2,13 +2,15 @@ import type { AppPool, Db } from "../../db/pool.js";
 import type { IdentityDb } from "../../db/sql.js";
 import { withIdentityAccess, withIdentityUserScope } from "../../db/identityAccess.js";
 import type { AppConfig } from "../../config.js";
-import { unauthorized, validationError, forbidden, notFound } from "../../http/errors.js";
+import { conflict, forbidden, notFound, unauthorized, validationError } from "../../http/errors.js";
 import { hashPassword, passwordNeedsRehash, verifyPassword } from "../identity/password.js";
 import { assertPasswordPolicy } from "../identity/passwordPolicy.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { normalizeIp } from "../../http/ip.js";
+import { loadMfaState, mfaRequired } from "./mfaPolicy.js";
 import { consumeAuthToken } from "./rateLimit.js";
 import { rateLimitBucketForIp } from "./rateLimitBuckets.js";
+import { assertRecentAuth } from "./reauth.js";
 import {
   createSession,
   revokeSession,
@@ -513,4 +515,39 @@ export async function verifyReauthPassword(db: Db, config: AppConfig, input: { u
     await recordSecurityEvent(db, { eventType: "auth.login.failure", actorUserId: input.userId, detail: { method: "reauth", reason: "bad_password" }, ip: input.ip ?? null });
     throw unauthorized("Invalid credentials");
   }
+}
+
+/**
+ * Self-service account deletion/deactivation (FIG-1877, docs/DELETE-OWN-ACCOUNT.md).
+ * Enforces recent password confirmation + MFA assurance (when enrolled or required), blocks the last active
+ * administrator of a school, organization, or platform, scrubs login PII and revokes all access tokens/sessions,
+ * while preserving historical school records.
+ */
+export async function deleteOwnAccount(
+  db: IdentityDb,
+  config: AppConfig,
+  input: { sessionId: string; userId: string; reason?: string | null; ip?: string | null },
+): Promise<{ deleted: true }> {
+  await assertRecentAuth(db as unknown as Db, config, input.sessionId);
+  const mfa = await loadMfaState(db, config, input.sessionId, input.userId);
+  if ((mfa.enrolled || mfa.required) && !mfa.assured) {
+    throw mfaRequired(mfa.enrolled);
+  }
+
+  const r = await db.query<{ outcome: string }>(
+    `SELECT public.auth_delete_own_account($1::uuid, $2::text, $3::inet) AS outcome`,
+    [input.sessionId, input.reason?.trim() || null, normalizeIp(input.ip)],
+  );
+  const outcome = r.rows[0]?.outcome;
+  if (outcome === "deleted") return { deleted: true };
+  if (outcome === "last_school_admin") {
+    throw conflict("You are the only active administrator of a school. Add another school administrator before deleting your account.");
+  }
+  if (outcome === "last_org_admin") {
+    throw conflict("You are the only active administrator of an organization. Add another organization administrator before deleting your account.");
+  }
+  if (outcome === "last_platform_admin") {
+    throw conflict("You are the only active platform administrator. Add another platform administrator before deleting your account.");
+  }
+  throw unauthorized("Invalid session");
 }

@@ -2612,6 +2612,58 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/auth/me/delete:
+    post:
+      tags:
+        - auth
+      summary: Permanently deactivate caller's own account (FIG-1877)
+      description: >
+        Self-service account deletion/deactivation. Requires recent password confirmation (`reauth_required`), MFA
+        assurance when enrolled or required (`mfa_required`), and `confirmation: "DELETE"`. Refuses with 409 if
+        the caller is the sole active administrator of a school, organization, or platform. Scrubs login PII and
+        revokes all sessions, tokens, and links while preserving historical school records.
+      operationId: deleteOwnAccount
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: authenticated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - confirmation
+              properties:
+                confirmation:
+                  type: string
+                  enum:
+                    - DELETE
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Account deactivated and login PII scrubbed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - deleted
+                properties:
+                  deleted:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/auth/select-tenant:
     post:
       tags:

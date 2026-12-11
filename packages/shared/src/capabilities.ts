@@ -233,10 +233,12 @@ export interface AccountCapabilities {
   security: boolean;
   /** API only: real choices for how the school reaches you, saved on the server. */
   notificationChoices: boolean;
+  /** API only: permanently deactivate and scrub your own login identity (`POST /v1/auth/me/delete`, FIG-1877). */
+  deleteOwnAccount: boolean;
 }
 
-const ACCOUNT_ON_SUPABASE: AccountCapabilities = { editProfile: true, photo: true, calls: true, security: false, notificationChoices: false };
-const ACCOUNT_ON_API: AccountCapabilities = { editProfile: true, photo: true, calls: false, security: true, notificationChoices: true };
+const ACCOUNT_ON_SUPABASE: AccountCapabilities = { editProfile: true, photo: true, calls: true, security: false, notificationChoices: false, deleteOwnAccount: false };
+const ACCOUNT_ON_API: AccountCapabilities = { editProfile: true, photo: true, calls: false, security: true, notificationChoices: true, deleteOwnAccount: true };
 
 export function accountCapabilities(): AccountCapabilities {
   return onApi() ? ACCOUNT_ON_API : ACCOUNT_ON_SUPABASE;

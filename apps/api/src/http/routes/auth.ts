@@ -18,6 +18,7 @@ import {
 } from "../../modules/auth/figbloomCognito.js";
 import {
   changePassword,
+  deleteOwnAccount,
   loginWithEmail,
   loginWithLoginId,
   logout,
@@ -80,6 +81,11 @@ const PatchMeSchema = z.strictObject({
   phone: z.string().trim().max(40).nullable().optional(),
   second_phone: z.string().trim().max(40).nullable().optional(),
   avatar_object_id: uuidString.nullable().optional(),
+});
+
+const DeleteMeSchema = z.strictObject({
+  confirmation: z.literal("DELETE"),
+  reason: z.string().trim().max(500).optional(),
 });
 
 export async function registerAuthRoutes(
@@ -259,6 +265,27 @@ export async function registerAuthRoutes(
       { acquireTimeoutMs: config.poolAcquireTimeoutMs },
     );
     return { user: updated };
+  });
+
+  app.post("/v1/auth/me/delete", async (request) => {
+    const body = parseOrThrow(DeleteMeSchema, request.body, "Type DELETE to confirm account deletion");
+    const auth = await withIdentityAccess(
+      pool,
+      (db) => requireSessionAuth(db, request),
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
+    return withIdentityUserScope(
+      pool,
+      auth.user.id,
+      (db) =>
+        deleteOwnAccount(db, config, {
+          sessionId: auth.session.id,
+          userId: auth.user.id,
+          reason: body.reason,
+          ip: clientIp(request),
+        }),
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
   });
 
   app.post("/v1/auth/select-tenant", async (request, reply) => {

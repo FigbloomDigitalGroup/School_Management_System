@@ -990,6 +990,26 @@ export interface paths {
         patch: operations["patchAuthMe"];
         trace?: never;
     };
+    "/v1/auth/me/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Permanently deactivate caller's own account (FIG-1877)
+         * @description Self-service account deletion/deactivation. Requires recent password confirmation (`reauth_required`), MFA assurance when enrolled or required (`mfa_required`), and `confirmation: "DELETE"`. Refuses with 409 if the caller is the sole active administrator of a school, organization, or platform. Scrubs login PII and revokes all sessions, tokens, and links while preserving historical school records.
+         */
+        post: operations["deleteOwnAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/select-tenant": {
         parameters: {
             query?: never;
@@ -15868,6 +15888,40 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    deleteOwnAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    confirmation: "DELETE";
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Account deactivated and login PII scrubbed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        deleted: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     selectTenant: {
