@@ -14210,7 +14210,6 @@ export interface components {
             source_term_id: string;
             /** Format: uuid */
             target_term_id: string;
-            /** Format: date */
             due_on: string;
             reason?: string;
         };

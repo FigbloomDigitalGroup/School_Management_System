@@ -73,7 +73,14 @@ describe("self-service delete-own-account (FIG-1877)", () => {
     });
 
     it("rejects missing/wrong confirmation, oversized reason, and extra fields with 400", async () => {
-      const token = await loginEmail("teacher-a@example.com");
+      // the fixture teacher has no e-mail address, so this test makes its own account
+      const acc = await createAccount({
+        email: `bad-body-${randomUUID().slice(0, 8)}@example.com`,
+        fullName: "Bad Body Teacher",
+        tenantId: ctx.ids.tenantA,
+        role: "teacher",
+      });
+      const token = await loginEmail(acc.email);
       for (const payload of [
         {},
         { confirmation: "delete" },
@@ -101,7 +108,8 @@ describe("self-service delete-own-account (FIG-1877)", () => {
       });
       const token = await loginEmail(acc.email);
       await owner(
-        `UPDATE sessions SET created_at = now() - interval '2 hours', last_reauthenticated_at = NULL WHERE user_id = $1`,
+        // age the session the way auth.reauth.test.ts does: move created_at and expires_at together (the lifetime check ties them)
+        `UPDATE sessions SET created_at = created_at - interval '2 hours', expires_at = expires_at - interval '2 hours', reauthenticated_at = NULL WHERE user_id = $1`,
         [acc.userId],
       );
 
@@ -126,7 +134,7 @@ describe("self-service delete-own-account (FIG-1877)", () => {
       expect(rSchool.statusCode).toBe(409);
       expect(rSchool.json().error.code).toBe("conflict");
 
-      const orgAdminToken = await loginEmail("org-admin@example.com");
+      const orgAdminToken = await loginEmail("orgadmin@example.com");
       const rOrg = await ctx.app.inject({
         method: "POST",
         url: "/v1/auth/me/delete",
@@ -229,10 +237,17 @@ describe("self-service delete-own-account (FIG-1877)", () => {
         `INSERT INTO guardians (id, tenant_id, full_name, phone) VALUES ($1, $2, 'Parent Record', '+254700000222')`,
         [guardianId, ctx.ids.tenantA],
       );
+      const learnerId = (
+        await owner(
+          `INSERT INTO learners (tenant_id, admission_no, full_name, gender) VALUES ($1, $2, 'Child Record', 'female') RETURNING id`,
+          [ctx.ids.tenantA, `DEL-${randomUUID().slice(0, 8)}`],
+        )
+      )[0]!.id as string;
       await owner(
-        `INSERT INTO guardian_invitations (id, tenant_id, guardian_id, method, token_hash, status, expires_at, accepted_at)
-         VALUES ($1, $2, $3, 'email', $4, 'accepted', now() + interval '1 day', now())`,
-        [invId, ctx.ids.tenantA, guardianId, "a".repeat(64)],
+        `INSERT INTO guardian_invitations (id, tenant_id, guardian_id, learner_id, contact_method, contact_value, token_hash, status,
+                                           expires_at, accepted_at, accepted_by, contact_verification)
+         VALUES ($1, $2, $3, $4, 'email', $5, $6, 'accepted', now() + interval '1 day', now(), $7, 'token_and_contact_echo')`,
+        [invId, ctx.ids.tenantA, guardianId, learnerId, parentAcc.email, "a".repeat(64), parentAcc.userId],
       );
       await owner(
         `INSERT INTO guardian_accounts (tenant_id, guardian_id, user_id, invitation_id)

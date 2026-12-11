@@ -613,6 +613,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "mfa_admin_reset(uuid,text)",
   "auth_stamp_session_mfa(uuid)",
   "auth_demo_step_code_ok(text)",
+  "auth_delete_own_account(uuid,text,inet)",
   "auth_mark_reauthenticated(uuid)",
   "finance_unmatched_list(text,uuid,boolean,integer,text,integer)",
   "finance_unmatched_get(uuid)",

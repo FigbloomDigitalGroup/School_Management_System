@@ -35,7 +35,8 @@ export function wholeShillingArrearsMinor(totalMinor: number, paidMinor: number)
   return whole >= 100 ? Math.min(whole, MinorMax) : 0;
 }
 
-const CarryForwardBody = z.strictObject({
+/** Exported: the route is under /finance, so it is part of the Stage 11 finance contract (FINANCE_REQUEST_SCHEMAS). */
+export const CarryForwardBody = z.strictObject({
   source_term_id: z.guid(),
   target_term_id: z.guid(),
   due_on: calendarDateString,

@@ -43596,22 +43596,27 @@ components:
             - type: "null"
     ArrearsCarryForwardRequest:
       type: object
-      required: [source_term_id, target_term_id, due_on]
-      additionalProperties: false
       properties:
         source_term_id:
           type: string
           format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
         target_term_id:
           type: string
           format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
         due_on:
           type: string
-          format: date
+          pattern: ^\d{4}-\d{2}-\d{2}$
         reason:
           type: string
           minLength: 1
           maxLength: 200
+      required:
+        - source_term_id
+        - target_term_id
+        - due_on
+      additionalProperties: false
     ArrearsCarryForwardResponse:
       type: object
       required: [created, skipped, total_minor, items]

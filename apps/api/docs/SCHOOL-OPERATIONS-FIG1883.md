@@ -36,3 +36,6 @@ Phase 3 closing implementation for the five remaining school operations domains 
 ## 6. Data Retention Policy (`migration 174`)
 - `GET /v1/tenants/:tenantId/retention-policy` (`resource.school_profile.read`): returns the stored school retention policy or platform defaults (`DEFAULT_RETENTION_POLICY` with `is_default: true`).
 - `PUT /v1/tenants/:tenantId/retention-policy` (`resource.school_profile.write`, `mayAdminister`, `assertRecentAuth`): validates statutory day windows (`audit` / `attendance`: 365–3650, `finance`: 1825–3650, `learner_records`: 1825–7300, `visitor_log`: 30–1825), upserts `school_retention_policies`, and emits `school.retention_policy.updated`.
+
+## 7. What the school's audit log shows (`migration 175`)
+`school_audit_events` shows an event kind only if it names the kind, so these were hidden until 175: `library.*`, `boarding.*` and `learner.exeat.*` appear under **operations**; `learner.nemis.*` and `school.retention_policy.*` under **provisioning**. `finance.arrears.carried_forward` is shown under **financial** (the `finance.` rule). `auth.account.deleted` (172) stays hidden. The decided category of each kind is in `test/fixtures/schoolAuditClassification.json`; the test `schoolAudit.test.ts` compares it with what the database returns.

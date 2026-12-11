@@ -182,6 +182,14 @@ const EXPECTED: Record<string, string[]> = {
   // Migration 167: shared public holidays (SELECT-only) and per-school days off (column-level UPDATE, no DELETE).
   public_holidays: ["SELECT"],
   school_days_off: ["INSERT", "SELECT"],
+  // Migrations 173-174 (FIG-1883): added, then changed only through column-level UPDATE (no table-level UPDATE, never deleted).
+  finance_arrears_carry_forwards: ["INSERT", "SELECT"],
+  learner_exeats: ["INSERT", "SELECT"],
+  library_books: ["INSERT", "SELECT"],
+  library_loans: ["INSERT", "SELECT"],
+  boarding_houses: ["INSERT", "SELECT"],
+  boarding_allocations: ["INSERT", "SELECT"],
+  school_retention_policies: ["INSERT", "SELECT"],
 };
 
 /** Stage 12: columns figbloom_app may UPDATE on announcements (identity/provenance never listed). */
@@ -278,6 +286,8 @@ const FINANCE_NEVER_UPDATABLE: Array<[string, string[]]> = [
  * the creator), and the object link `avatar_object_id` on learners and staff_members and `logo_object_id` on school_profiles (plain uuid
  * links with no foreign key; the staff and logo routes check the object is in the school, the learner update does not: reviewer finding).
  * 162 revokes the `users` UPDATE that 157 granted: no users row here.
+ * Migration 173 adds `learners.nemis_synced_at` (when the learner's NEMIS identifiers were last marked as synced; `upi_no` and
+ * `birth_cert_no` were already writable from 158).
  */
 const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
   learners: [
@@ -298,6 +308,7 @@ const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
     "home_lat",
     "home_lng",
     "nationality",
+    "nemis_synced_at",
     "previous_school",
     "religion",
     "updated_at",

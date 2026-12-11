@@ -27,12 +27,13 @@ function hasControlChars(value: string): boolean {
 
 const SlugParams = z.strictObject({ slug: z.string().regex(SCHOOL_SLUG_RE) });
 const SearchQuery = z.strictObject({
+  // The control-character check comes BEFORE trim(): trim() removes a trailing newline or tab, which would let "school\n" through.
   q: z
     .string()
+    .refine((s) => !hasControlChars(s), "Invalid characters")
     .trim()
     .min(SCHOOL_SEARCH_MIN_LEN)
-    .max(SCHOOL_SEARCH_MAX_LEN)
-    .refine((s) => !hasControlChars(s), "Invalid characters"),
+    .max(SCHOOL_SEARCH_MAX_LEN),
 });
 
 /**
