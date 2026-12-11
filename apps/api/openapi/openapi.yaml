@@ -2290,6 +2290,62 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /v1/public/schools:
+    get:
+      tags:
+        - auth
+      summary: Search open schools by name or address (for login-id sign-in)
+      description: >
+        Public, rate limited per caller address (`school_search:ip:<address>`, AUTH_RATE_*). Searches schools that
+        are open for sign-in (`active`, `trial`, or `overdue`) by name or slug substring (case-insensitive, LIKE
+        wildcards escaped) and returns at most 10 `{ tenant_id, slug, name }` items. Queries shorter than 2
+        characters, longer than 80 characters, or containing control characters are rejected with 400 before
+        touching the database or consuming a rate-limit token.
+      operationId: searchPublicSchools
+      x-figbloom-authz: public
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: School name or address fragment (2 to 80 characters).
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 80
+      responses:
+        "200":
+          description: Matching open schools (at most 10)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - schools
+                properties:
+                  schools:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - tenant_id
+                        - slug
+                        - name
+                      properties:
+                        tenant_id:
+                          type: string
+                          format: uuid
+                        slug:
+                          type: string
+                        name:
+                          type: string
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /v1/public/schools/{slug}:
     get:
       tags:
