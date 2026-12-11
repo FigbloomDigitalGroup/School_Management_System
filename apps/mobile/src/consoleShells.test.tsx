@@ -26,6 +26,22 @@ jest.mock("./screens/chat/ChatList", () => ({ ChatList: () => <MockText>THE CHAT
 jest.mock("./screens/chat/ChatThread", () => ({ ChatThread: () => null }));
 jest.mock("./screens/teacher/Items", () => ({ TeacherItems: () => <MockText>MY ITEMS</MockText> }));
 jest.mock("./screens/admin/MyLeave", () => ({ MyLeave: () => <MockText>MY LEAVE</MockText> }));
+jest.mock("./screens/staff/StaffVisitors", () => ({ StaffVisitors: () => <MockText>STAFF VISITORS</MockText> }));
+jest.mock("./screens/teacher/Notices", () => ({ TeacherNotices: () => <MockText>TEACHER NOTICES</MockText> }));
+jest.mock("./screens/org/OrgDashboard", () => ({ OrgDashboard: () => <MockText>ORG DASHBOARD</MockText> }));
+jest.mock("./screens/org/OrgSchools", () => ({ OrgSchools: () => <MockText>ORG SCHOOLS</MockText> }));
+jest.mock("./screens/org/OrgAdmins", () => ({ OrgAdmins: () => <MockText>ORG ADMINS</MockText> }));
+jest.mock("./screens/org/OrgAudit", () => ({ OrgAudit: () => <MockText>ORG AUDIT</MockText> }));
+jest.mock("./screens/platform/PlatformTenants", () => ({ PlatformTenants: () => <MockText>PLATFORM TENANTS</MockText> }));
+jest.mock("./screens/platform/PlatformOrganizations", () => ({ PlatformOrganizations: () => <MockText>PLATFORM ORGANIZATIONS</MockText> }));
+jest.mock("./screens/platform/PlatformHealth", () => ({ PlatformHealth: () => <MockText>PLATFORM HEALTH</MockText> }));
+jest.mock("./screens/platform/PlatformUsage", () => ({ PlatformUsage: () => <MockText>PLATFORM USAGE</MockText> }));
+jest.mock("./screens/platform/PlatformIncidents", () => ({ PlatformIncidents: () => <MockText>PLATFORM INCIDENTS</MockText> }));
+jest.mock("./screens/platform/PlatformBilling", () => ({
+  PlatformSubscriptions: () => <MockText>PLATFORM SUBSCRIPTIONS</MockText>,
+  PlatformInvoices: () => <MockText>PLATFORM INVOICES</MockText>,
+}));
+jest.mock("./screens/platform/PlatformAudit", () => ({ PlatformAudit: () => <MockText>PLATFORM AUDIT</MockText> }));
 jest.mock("./screens/teacher/Account", () => ({ TeacherAccount: () => <MockText>STAFF ACCOUNT</MockText> }));
 jest.mock("./lib/useHrLeaveAccess", () => ({ useHrLeaveAccess: jest.fn() }));
 const { useHrLeaveAccess } = jest.requireMock("./lib/useHrLeaveAccess") as { useHrLeaveAccess: jest.Mock };
@@ -46,7 +62,8 @@ async function open(ui: React.ReactElement, title: string, held: { current: Cons
       <ConsoleSwitchProvider value={{ current: held.current, consoles: held.consoles, canSwitch: held.consoles.length > 1, switchTo }}>{ui}</ConsoleSwitchProvider>
     </ThemeProvider>,
   );
-  await screen.findByText(title);
+  await act(async () => {});
+  await screen.findByText(title, {}, { timeout: 5000 });
   return switchTo;
 }
 
@@ -65,7 +82,7 @@ describe("the organization console", () => {
     await open(<OrgNavigation session={orgSession()} />, "Organization console", { current: "org", consoles: ["org"] });
     expect(screen.getByText("Joyce Mwangi · Kijani Schools Trust")).toBeTruthy();
     for (const item of NAV.org_admin) expect(screen.getByText(item.label)).toBeTruthy();
-    expect(screen.getAllByText("On the web")).toHaveLength(NAV.org_admin.length);
+    expect(screen.queryByText("On the web")).toBeNull();
   });
 
   it("has no switcher for someone who holds only this console", async () => {
@@ -73,21 +90,19 @@ describe("the organization console", () => {
     expect(screen.queryByText("Switch console")).toBeNull();
   });
 
-  it("names the area on the page that says it is not on the phone yet, and opens it on the web from there", async () => {
+  it("opens the phone's own Schools screen directly without the web fallback", async () => {
     await open(<OrgNavigation session={orgSession()} />, "Organization console", { current: "org", consoles: ["org"] });
     await press("Schools");
-    expect(await screen.findByText("Schools is not on the phone yet")).toBeTruthy();
-    await press("Open it on the web");
-    expect(openURL).toHaveBeenCalledWith("https://schoolmanagement.figbloom.org/org/kijani-trust/schools");
+    expect(await screen.findByText("ORG SCHOOLS")).toBeTruthy();
+    expect(screen.queryByText("Schools is not on the phone yet")).toBeNull();
   });
 
-  it("says how many organizations an org admin runs, and sends them to the organization picker on the web", async () => {
+  it("says how many organizations an org admin runs, and opens the phone's Dashboard screen", async () => {
     const two = orgSession([ORG, { ...ORG, id: "org-2", name: "Coast Academies", slug: "coast" }]);
     await open(<OrgNavigation session={two} />, "Organization console", { current: "org", consoles: ["org"] });
     expect(screen.getByText("Joyce Mwangi · 2 organizations")).toBeTruthy();
     await press("Dashboard");
-    await press("Open it on the web");
-    expect(openURL).toHaveBeenCalledWith("https://schoolmanagement.figbloom.org/org-picker");
+    expect(await screen.findByText("ORG DASHBOARD")).toBeTruthy();
   });
 
   it("says when the organization is still waiting for Figbloom to approve it", async () => {
@@ -113,12 +128,18 @@ describe("the platform console", () => {
     expect(screen.queryByText("Switch console")).toBeNull();
   });
 
-  it("opens an area on the web at the platform's own address", async () => {
+  it("opens active areas on the phone and leaves web-only areas on the web", async () => {
     await open(<PlatformNavigation session={platformSession} />, "Platform console", { current: "platform", consoles: ["platform"] });
     await press("System health");
-    expect(await screen.findByText("System health is not on the phone yet")).toBeTruthy();
+    expect(await screen.findByText("PLATFORM HEALTH")).toBeTruthy();
+  });
+
+  it("opens web-only platform pages like Impersonation log on the web at the platform's own address", async () => {
+    await open(<PlatformNavigation session={platformSession} />, "Platform console", { current: "platform", consoles: ["platform"] });
+    await press("Impersonation log");
+    expect(await screen.findByText("Impersonation log is not on the phone yet")).toBeTruthy();
     await press("Open it on the web");
-    expect(openURL).toHaveBeenCalledWith("https://schoolmanagement.figbloom.org/platform/health");
+    expect(openURL).toHaveBeenCalledWith("https://schoolmanagement.figbloom.org/platform/impersonation");
   });
 
   it("signs out from the Account tab", async () => {
@@ -148,7 +169,7 @@ describe("the staff console", () => {
     expect(screen.getByText("Leave")).toBeTruthy();
   });
 
-  it.each([["Chats", "THE CHAT LIST"], ["My items", "MY ITEMS"], ["Leave", "MY LEAVE"]])("opens the phone's own screen for %s, not the not-on-the-phone page", async (row, marker) => {
+  it.each([["Notices", "TEACHER NOTICES"], ["Chats", "THE CHAT LIST"], ["My items", "MY ITEMS"], ["Leave", "MY LEAVE"]])("opens the phone's own screen for %s, not the not-on-the-phone page", async (row, marker) => {
     useHrLeaveAccess.mockReturnValue({ status: "available", approver: false });
     await open(<StaffNavigation session={staffSession()} />, "Staff console", { current: "staff", consoles: ["staff"] });
     await press(row);
@@ -156,12 +177,19 @@ describe("the staff console", () => {
     expect(screen.queryByText(`${row} is not on the phone yet`)).toBeNull();
   });
 
+  it("opens Visitors on the phone for staff who hold the visitors area", async () => {
+    await open(<StaffNavigation session={staffSession(["visitors"])} />, "Staff console", { current: "staff", consoles: ["staff"] });
+    await press("Visitors");
+    expect(await screen.findByText("STAFF VISITORS")).toBeTruthy();
+    expect(screen.queryByText("Visitors is not on the phone yet")).toBeNull();
+  });
+
   it("says a page the phone has no screen for is not on the phone yet, and opens it in this school on the web", async () => {
     await open(<StaffNavigation session={staffSession()} />, "Staff console", { current: "staff", consoles: ["staff"] });
-    await press("Notices");
-    expect(await screen.findByText("Notices is not on the phone yet")).toBeTruthy();
+    await press("Loans");
+    expect(await screen.findByText("Loans is not on the phone yet")).toBeTruthy();
     await press("Open it on the web");
-    expect(openURL).toHaveBeenCalledWith("https://schoolmanagement.figbloom.org/s/kijani/staff/notices");
+    expect(openURL).toHaveBeenCalledWith("https://schoolmanagement.figbloom.org/s/kijani/staff/loans");
   });
 
   it("offers the switcher to staff who hold admin areas, and switches to the admin console from it", async () => {
