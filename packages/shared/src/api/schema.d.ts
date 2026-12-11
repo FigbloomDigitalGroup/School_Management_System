@@ -8959,6 +8959,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/retention-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the school's data retention policy (or defaults) */
+        get: operations["getRetentionPolicy"];
+        /** Update the school's data retention policy */
+        put: operations["putRetentionPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -14374,6 +14392,25 @@ export interface components {
             academic_year_id?: string | null;
             bed_label: string;
             notes?: string | null;
+        };
+        SchoolRetentionPolicyRequest: {
+            audit_retention_days: number;
+            attendance_retention_days: number;
+            finance_retention_days: number;
+            learner_records_retention_days: number;
+            visitor_log_retention_days: number;
+            auto_archive_enabled: boolean;
+        };
+        SchoolRetentionPolicy: {
+            audit_retention_days: number;
+            attendance_retention_days: number;
+            finance_retention_days: number;
+            learner_records_retention_days: number;
+            visitor_log_retention_days: number;
+            auto_archive_enabled: boolean;
+            is_default: boolean;
+            /** Format: date-time */
+            updated_at: string | null;
         };
     };
     responses: {
@@ -36718,6 +36755,69 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getRetentionPolicy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description School data retention policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        policy: components["schemas"]["SchoolRetentionPolicy"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    putRetentionPolicy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchoolRetentionPolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved school data retention policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        policy: components["schemas"]["SchoolRetentionPolicy"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
 }

@@ -32,3 +32,7 @@ Phase 3 closing implementation for the five remaining school operations domains 
 - `GET /v1/tenants/:tenantId/boarding/allocations` (`resource.learner.read`)
 - `POST /v1/tenants/:tenantId/boarding/allocations` (`resource.learner.write`): locks house, verifies remaining capacity and active-learner uniqueness (`409 conflict` if full or already allocated), emits `boarding.allocation.created`.
 - `POST /v1/tenants/:tenantId/boarding/allocations/:allocationId/vacate` (`resource.learner.write`, sets `status = 'vacated'`, stamps `vacated_at`, emits `boarding.allocation.vacated`).
+
+## 6. Data Retention Policy (`migration 174`)
+- `GET /v1/tenants/:tenantId/retention-policy` (`resource.school_profile.read`): returns the stored school retention policy or platform defaults (`DEFAULT_RETENTION_POLICY` with `is_default: true`).
+- `PUT /v1/tenants/:tenantId/retention-policy` (`resource.school_profile.write`, `mayAdminister`, `assertRecentAuth`): validates statutory day windows (`audit` / `attendance`: 365–3650, `finance`: 1825–3650, `learner_records`: 1825–7300, `visitor_log`: 30–1825), upserts `school_retention_policies`, and emits `school.retention_policy.updated`.

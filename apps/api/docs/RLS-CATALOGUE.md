@@ -175,6 +175,7 @@ no mode GUC and no application-settable bypass.
 | `library_loans` | tenant (`SELECT, INSERT` + column-level `UPDATE (status, returned_at, returned_by, condition_note)`; no `DELETE`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
 | `boarding_houses` | tenant (`SELECT, INSERT` + column-level `UPDATE (name, gender, capacity, patron_user_id, active, updated_at)`; no `DELETE`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
 | `boarding_allocations` | tenant (`SELECT, INSERT` + column-level `UPDATE (status, vacated_at, bed_label, notes, updated_at)`; partial unique active index per `(tenant_id, learner_id)`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
+| `school_retention_policies` | tenant (`SELECT, INSERT` + column-level `UPDATE (audit_retention_days, attendance_retention_days, finance_retention_days, learner_records_retention_days, visitor_log_retention_days, auto_archive_enabled, updated_by, updated_at)`; no `DELETE`; `tenant_id` primary key) | same | 174 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
 
 Not in this table on purpose: `security_audit_events` carries `tenant_id` for attribution but is an
 append-only log; the runtime role holds `INSERT` only (asserted in `phase3.runtimeIsolation`). Identity-plane

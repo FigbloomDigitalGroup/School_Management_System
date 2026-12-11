@@ -18,6 +18,8 @@ export type BoardingHouse = components["schemas"]["BoardingHouse"];
 export type BoardingHouseCreateRequest = components["schemas"]["BoardingHouseCreateRequest"];
 export type BoardingAllocation = components["schemas"]["BoardingAllocation"];
 export type BoardingAllocationCreateRequest = components["schemas"]["BoardingAllocationCreateRequest"];
+export type SchoolRetentionPolicy = components["schemas"]["SchoolRetentionPolicy"];
+export type SchoolRetentionPolicyRequest = components["schemas"]["SchoolRetentionPolicyRequest"];
 
 // ---------------------------------------------------------------- finance: arrears carry-forward
 
@@ -194,4 +196,26 @@ export async function apiVacateBoardingAllocation(
     tenantId,
   });
   return res.allocation;
+}
+
+// ---------------------------------------------------------------- retention policy
+
+export async function apiFetchRetentionPolicy(tenantId: string): Promise<SchoolRetentionPolicy> {
+  const res = await apiClient().get("/v1/tenants/{tenantId}/retention-policy", {
+    path: { tenantId },
+    tenantId,
+  });
+  return res.policy;
+}
+
+export async function apiSaveRetentionPolicy(
+  tenantId: string,
+  body: SchoolRetentionPolicyRequest,
+): Promise<SchoolRetentionPolicy> {
+  const res = await apiClient().put("/v1/tenants/{tenantId}/retention-policy", {
+    path: { tenantId },
+    body,
+    tenantId,
+  });
+  return res.policy;
 }

@@ -9,6 +9,7 @@ import {
   apiCreateExeat,
   apiCreateLibraryBook,
   apiFetchNemisExport,
+  apiFetchRetentionPolicy,
   apiIssueLibraryLoan,
   apiListBoardingAllocations,
   apiListBoardingHouses,
@@ -16,6 +17,7 @@ import {
   apiListLibraryBooks,
   apiListLibraryLoans,
   apiReturnLibraryLoan,
+  apiSaveRetentionPolicy,
   apiTransitionExeat,
   apiUpdateLearnerNemis,
   apiVacateBoardingAllocation,
@@ -193,5 +195,36 @@ describe("schoolOperationsApi (FIG-1883)", () => {
     expect(api.calls[2]?.url).toContain("house_id=hs-1");
     expect((await apiAllocateBoarding(T, { house_id: "hs-1", learner_id: "l-1", bed_label: "B-12" })).bed_label).toBe("B-12");
     expect((await apiVacateBoardingAllocation(T, "al-1", "Term end")).status).toBe("vacated");
+  });
+
+  it("reads and updates the school data retention policy", async () => {
+    const policy = {
+      audit_retention_days: 2555,
+      attendance_retention_days: 2555,
+      finance_retention_days: 2555,
+      learner_records_retention_days: 3650,
+      visitor_log_retention_days: 365,
+      auto_archive_enabled: false,
+      is_default: true,
+      updated_at: null,
+    };
+    boot({
+      [`GET /v1/tenants/${T}/retention-policy`]: { status: 200, body: { policy } },
+      [`PUT /v1/tenants/${T}/retention-policy`]: {
+        status: 200,
+        body: { policy: { ...policy, auto_archive_enabled: true, is_default: false, updated_at: "2026-12-11T12:00:00.000Z" } },
+      },
+    });
+    expect(await apiFetchRetentionPolicy(T)).toEqual(policy);
+    const saved = await apiSaveRetentionPolicy(T, {
+      audit_retention_days: 2555,
+      attendance_retention_days: 2555,
+      finance_retention_days: 2555,
+      learner_records_retention_days: 3650,
+      visitor_log_retention_days: 365,
+      auto_archive_enabled: true,
+    });
+    expect(saved.auto_archive_enabled).toBe(true);
+    expect(saved.is_default).toBe(false);
   });
 });

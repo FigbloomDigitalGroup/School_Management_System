@@ -4,8 +4,8 @@ import type { AppPool } from "../../db/pool.js";
 import { recordSecurityEvent } from "../../modules/audit/audit.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
 import { CURRENCY, toMinor } from "../../modules/finance/money.js";
-import { requirePermission } from "../../modules/rbac/authorize.js";
-import { conflict, notFound, validationError } from "../errors.js";
+import { mayAdminister, requirePermission } from "../../modules/rbac/authorize.js";
+import { conflict, forbidden, notFound, validationError } from "../errors.js";
 import { assertUuid, inTenant } from "../routeKit.js";
 import { calendarDateString } from "../schemas.js";
 import { parseOrThrow } from "../validation.js";
@@ -111,9 +111,27 @@ const AllocationVacateBody = z.strictObject({
   notes: z.string().trim().min(1).max(300).nullable().optional(),
 });
 
+export const DEFAULT_RETENTION_POLICY = {
+  audit_retention_days: 2555,
+  attendance_retention_days: 2555,
+  finance_retention_days: 2555,
+  learner_records_retention_days: 3650,
+  visitor_log_retention_days: 365,
+  auto_archive_enabled: false,
+} as const;
+
+const RetentionPolicyBody = z.strictObject({
+  audit_retention_days: z.number().int().min(365).max(3650),
+  attendance_retention_days: z.number().int().min(365).max(3650),
+  finance_retention_days: z.number().int().min(1825).max(3650),
+  learner_records_retention_days: z.number().int().min(1825).max(7300),
+  visitor_log_retention_days: z.number().int().min(30).max(1825),
+  auto_archive_enabled: z.boolean(),
+});
+
 /**
  * Registers Phase 3 FIG-1883 school operations routes: arrears carry-forward, NEMIS export/update,
- * learner exeats, library catalog/loans, and boarding houses/allocations.
+ * learner exeats, library catalog/loans, boarding houses/allocations, and data retention policy.
  */
 export async function registerSchoolOperationsRoutes(app: FastifyInstance, pool: AppPool): Promise<void> {
   // ---------------------------------------------------------------- finance: arrears carry-forward
@@ -1035,6 +1053,123 @@ export async function registerSchoolOperationsRoutes(app: FastifyInstance, pool:
           ...out,
           allocated_at: out.allocated_at.toISOString(),
           vacated_at: out.vacated_at ? out.vacated_at.toISOString() : null,
+        },
+      };
+    });
+  });
+
+  // ---------------------------------------------------------------- data retention policy (migration 174)
+  app.get("/v1/tenants/:tenantId/retention-policy", async (request) => {
+    const { tenantId } = request.params as { tenantId: string };
+    return inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.school_profile.read", { ip, deferAudit: true });
+      const row = await tx.query<{
+        audit_retention_days: number;
+        attendance_retention_days: number;
+        finance_retention_days: number;
+        learner_records_retention_days: number;
+        visitor_log_retention_days: number;
+        auto_archive_enabled: boolean;
+        updated_at: Date;
+      }>(
+        `SELECT audit_retention_days, attendance_retention_days, finance_retention_days,
+                learner_records_retention_days, visitor_log_retention_days, auto_archive_enabled, updated_at
+           FROM school_retention_policies
+          WHERE tenant_id = $1`,
+        [tenantId],
+      );
+      const r = row.rows[0];
+      if (!r) {
+        return {
+          policy: {
+            ...DEFAULT_RETENTION_POLICY,
+            is_default: true,
+            updated_at: null,
+          },
+        };
+      }
+      return {
+        policy: {
+          audit_retention_days: r.audit_retention_days,
+          attendance_retention_days: r.attendance_retention_days,
+          finance_retention_days: r.finance_retention_days,
+          learner_records_retention_days: r.learner_records_retention_days,
+          visitor_log_retention_days: r.visitor_log_retention_days,
+          auto_archive_enabled: r.auto_archive_enabled,
+          is_default: false,
+          updated_at: r.updated_at.toISOString(),
+        },
+      };
+    });
+  });
+
+  app.put("/v1/tenants/:tenantId/retention-policy", async (request) => {
+    const { tenantId } = request.params as { tenantId: string };
+    const body = parseOrThrow(RetentionPolicyBody, request.body, "Valid retention days and auto_archive_enabled are required");
+
+    return inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.school_profile.write", { ip, deferAudit: true });
+      if (!mayAdminister(auth.authz)) {
+        throw forbidden("Only a school administrator can change data retention policy");
+      }
+      await assertRecentAuth(tx, app.appConfig, auth.session.id);
+
+      const saved = await tx.query<{
+        audit_retention_days: number;
+        attendance_retention_days: number;
+        finance_retention_days: number;
+        learner_records_retention_days: number;
+        visitor_log_retention_days: number;
+        auto_archive_enabled: boolean;
+        updated_at: Date;
+      }>(
+        `INSERT INTO school_retention_policies (
+           tenant_id, audit_retention_days, attendance_retention_days, finance_retention_days,
+           learner_records_retention_days, visitor_log_retention_days, auto_archive_enabled, updated_by, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+         ON CONFLICT (tenant_id) DO UPDATE SET
+           audit_retention_days = EXCLUDED.audit_retention_days,
+           attendance_retention_days = EXCLUDED.attendance_retention_days,
+           finance_retention_days = EXCLUDED.finance_retention_days,
+           learner_records_retention_days = EXCLUDED.learner_records_retention_days,
+           visitor_log_retention_days = EXCLUDED.visitor_log_retention_days,
+           auto_archive_enabled = EXCLUDED.auto_archive_enabled,
+           updated_by = EXCLUDED.updated_by,
+           updated_at = now()
+         RETURNING audit_retention_days, attendance_retention_days, finance_retention_days,
+                   learner_records_retention_days, visitor_log_retention_days, auto_archive_enabled, updated_at`,
+        [
+          tenantId,
+          body.audit_retention_days,
+          body.attendance_retention_days,
+          body.finance_retention_days,
+          body.learner_records_retention_days,
+          body.visitor_log_retention_days,
+          body.auto_archive_enabled,
+          auth.user.id,
+        ],
+      );
+
+      await recordSecurityEvent(tx, {
+        eventType: "school.retention_policy.updated",
+        actorUserId: auth.user.id,
+        tenantId,
+        detail: { autoArchiveEnabled: body.auto_archive_enabled },
+        ip,
+      });
+
+      const r = saved.rows[0]!;
+      return {
+        policy: {
+          audit_retention_days: r.audit_retention_days,
+          attendance_retention_days: r.attendance_retention_days,
+          finance_retention_days: r.finance_retention_days,
+          learner_records_retention_days: r.learner_records_retention_days,
+          visitor_log_retention_days: r.visitor_log_retention_days,
+          auto_archive_enabled: r.auto_archive_enabled,
+          is_default: false,
+          updated_at: r.updated_at.toISOString(),
         },
       };
     });

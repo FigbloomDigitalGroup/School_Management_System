@@ -323,7 +323,8 @@ export type SecurityEventType =
   | "library.loan.returned"
   | "boarding.house.created"
   | "boarding.allocation.created"
-  | "boarding.allocation.vacated";
+  | "boarding.allocation.vacated"
+  | "school.retention_policy.updated";
 
 export async function recordSecurityEvent(
   db: Db,

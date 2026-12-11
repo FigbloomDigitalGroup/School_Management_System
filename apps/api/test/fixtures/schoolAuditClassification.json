@@ -305,6 +305,7 @@
   "reporting.teacher_report.created": "academic",
   "reporting.teacher_report.reviewed": "academic",
   "reporting.teacher_report.updated": "academic",
+  "school.retention_policy.updated": "provisioning",
   "storage.object.deleted": "operations",
   "storage.object.download_authorized": "hidden",
   "storage.object.upload_completed": "hidden",

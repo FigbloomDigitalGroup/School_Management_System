@@ -29108,6 +29108,85 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/retention-policy:
+    get:
+      tags:
+        - tenancy
+      summary: Read the school's data retention policy (or defaults)
+      operationId: getRetentionPolicy
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.school_profile.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: School data retention policy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policy]
+                additionalProperties: false
+                properties:
+                  policy:
+                    $ref: "#/components/schemas/SchoolRetentionPolicy"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags:
+        - tenancy
+      summary: Update the school's data retention policy
+      operationId: putRetentionPolicy
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.school_profile.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SchoolRetentionPolicyRequest"
+      responses:
+        "200":
+          description: Saved school data retention policy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policy]
+                additionalProperties: false
+                properties:
+                  policy:
+                    $ref: "#/components/schemas/SchoolRetentionPolicy"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 components:
   securitySchemes:
     bearerAuth:
@@ -43894,3 +43973,66 @@ components:
         notes:
           type: [string, "null"]
           maxLength: 300
+    SchoolRetentionPolicyRequest:
+      type: object
+      required:
+        - audit_retention_days
+        - attendance_retention_days
+        - finance_retention_days
+        - learner_records_retention_days
+        - visitor_log_retention_days
+        - auto_archive_enabled
+      additionalProperties: false
+      properties:
+        audit_retention_days:
+          type: integer
+          minimum: 365
+          maximum: 3650
+        attendance_retention_days:
+          type: integer
+          minimum: 365
+          maximum: 3650
+        finance_retention_days:
+          type: integer
+          minimum: 1825
+          maximum: 3650
+        learner_records_retention_days:
+          type: integer
+          minimum: 1825
+          maximum: 7300
+        visitor_log_retention_days:
+          type: integer
+          minimum: 30
+          maximum: 1825
+        auto_archive_enabled:
+          type: boolean
+    SchoolRetentionPolicy:
+      type: object
+      required:
+        - audit_retention_days
+        - attendance_retention_days
+        - finance_retention_days
+        - learner_records_retention_days
+        - visitor_log_retention_days
+        - auto_archive_enabled
+        - is_default
+        - updated_at
+      additionalProperties: false
+      properties:
+        audit_retention_days:
+          type: integer
+        attendance_retention_days:
+          type: integer
+        finance_retention_days:
+          type: integer
+        learner_records_retention_days:
+          type: integer
+        visitor_log_retention_days:
+          type: integer
+        auto_archive_enabled:
+          type: boolean
+        is_default:
+          type: boolean
+        updated_at:
+          type: [string, "null"]
+          format: date-time
