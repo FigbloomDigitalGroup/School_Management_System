@@ -1,5 +1,6 @@
 import { LearnerBehaviour } from "../../components/behaviour/Behaviour";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   addLearner, archiveLearners, deleteLearners, fetchArchivedLearners, fetchPeopleRoster, learnerCount, restoreLearners, reviewStaffPhoto, setTeacherQualified,
   STAFF_TITLE_SUGGESTIONS, updateLearnerDetails, updateStaffDetails, type RosterLearner, type RosterStaff,
@@ -55,6 +56,7 @@ const DOC_TYPES: { value: string; label: string }[] = [
  */
 export function People() {
   const toast = useToast();
+  const navigate = useNavigate();
   const { profile, tenant, adminAreas, actingForTenant, delegatedOrgConsole } = useTenantSession();
   // Admin access (20261031000000) is managed by full admins only; someone here through the people area manages records, not access.
   const myAccess = adminAccessFor(profile.role, adminAreas, actingForTenant, delegatedOrgConsole);
@@ -259,6 +261,7 @@ export function People() {
         actions={
           tab === "students" ? (
             <>
+              {apiBuild && <Button onClick={() => navigate("../admin/operations?tab=nemis")}>NEMIS</Button>}
               {mayImport && <Button onClick={() => setImportOpen(true)}>Import from CSV</Button>}
               <Button variant="accent" onClick={() => setAddOpen(true)}>Add a learner</Button>
             </>
