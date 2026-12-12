@@ -3,7 +3,10 @@ import { initBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiTokenStore } from "./client";
 import { userMessage } from "./errors";
-import { apiLoginWithSchool, apiLookupSchool, keptSchool, parseSchoolLookup, schoolFromInput, SchoolNotFoundError } from "./schoolLookupApi";
+import {
+  apiLoginWithSchool, apiLookupSchool, apiSearchSchools, keptSchool, parseSchoolLookup, parseSchoolSearch,
+  schoolFromInput, SchoolNotFoundError,
+} from "./schoolLookupApi";
 import { createMemoryTokenStore, type TokenStore } from "./tokenStore";
 
 const T = "9f4659ad-93e8-4599-b636-bda735b85149";
@@ -152,5 +155,46 @@ describe("signing in with a school address and a login ID", () => {
     });
     await expect(apiLoginWithSchool("alliance", "ST-0001", "wrong")).rejects.toMatchObject({ code: "unauthorized" });
     expect(store.get()).toBeNull();
+  });
+});
+
+describe("searching schools by name or address", () => {
+  it("returns [] without calling the server when the trimmed query has fewer than 2 characters", async () => {
+    boot({});
+    expect(await apiSearchSchools("")).toEqual([]);
+    expect(await apiSearchSchools("  a  ")).toEqual([]);
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("queries /v1/public/schools without auth/tenant headers and caches every hit", async () => {
+    const ls = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => ls.get(k) ?? null, setItem: (k: string, v: string) => { ls.set(k, v); } });
+    boot({
+      "GET /v1/public/schools": {
+        body: { schools: [{ tenant_id: T, slug: "alliance", name: "Alliance High School" }] },
+      },
+    });
+    const hits = await apiSearchSchools("  Alliance   High ");
+    expect(hits).toEqual([{ tenantId: T, slug: "alliance", name: "Alliance High School" }]);
+    const call = api.callsTo("GET /v1/public/schools")[0]!;
+    expect(call.query.get("q")).toBe("Alliance High");
+    expect(call.headers.authorization).toBeUndefined();
+    expect(call.headers["x-tenant-id"]).toBeUndefined();
+    expect(keptSchool("alliance")).toEqual({ tenantId: T, name: "Alliance High School" });
+  });
+
+  it("rejects malformed search responses and passes on rate-limit errors", async () => {
+    expect(() => parseSchoolSearch(null)).toThrow(/not understood/);
+    expect(() => parseSchoolSearch({ schools: [{ tenant_id: "bad", slug: "alliance", name: "Alliance" }] })).toThrow(/not understood/);
+    expect(() => parseSchoolSearch({ schools: [{ tenant_id: T, slug: "BAD", name: "Alliance" }] })).toThrow(/not understood/);
+
+    boot({
+      "GET /v1/public/schools": {
+        status: 429,
+        body: { error: { code: "rate_limited", message: "Slow down" } },
+        headers: { "retry-after": "15" },
+      },
+    });
+    await expect(apiSearchSchools("Alliance")).rejects.toMatchObject({ code: "rate_limited" });
   });
 });

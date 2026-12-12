@@ -4,7 +4,6 @@ import {
   apiFetchPlatformOrganizationAdmins,
   apiFetchPlatformOrganizations,
   apiFetchPlatformSchools,
-  formatShortDate,
   orgSignupAwaitsReview,
   tenantPath,
   userMessage,
@@ -46,6 +45,12 @@ const ORG_STATUS_LABEL: Record<Organization["status"], string> = {
 
 function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+}
+
+function shortDateInNairobi(timestamp: string): string {
+  const at = new Date(timestamp);
+  if (!Number.isFinite(at.getTime())) return "Not set";
+  return at.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Africa/Nairobi" });
 }
 
 /**
@@ -251,7 +256,7 @@ function OrganizationDetail({ org }: { org: PlatformOrganizationItem }) {
                 <Badge tone={ORG_STATUS_TONE[org.status]}>{ORG_STATUS_LABEL[org.status]}</Badge>
               </div>
               <div className="mt-1 break-words font-mono text-[11.5px] text-ink-muted">
-                {org.slug} · {ORG_KIND_LABEL[org.kind]} · created {formatShortDate(org.createdAt)}
+                {org.slug} · {ORG_KIND_LABEL[org.kind]} · created {shortDateInNairobi(org.createdAt)}
               </div>
             </div>
           </div>
@@ -287,7 +292,7 @@ function OrganizationDetail({ org }: { org: PlatformOrganizationItem }) {
                     <div className="font-mono text-[11.5px] text-ink-muted">{a.email ?? "No email"}</div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] text-ink-faint">since {formatShortDate(a.since)}</span>
+                    <span className="font-mono text-[11px] text-ink-faint">since {shortDateInNairobi(a.since)}</span>
                     <Badge tone={a.status === "active" ? "ok" : "muted"}>{a.status}</Badge>
                   </div>
                 </li>

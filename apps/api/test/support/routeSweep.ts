@@ -31,6 +31,9 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   // present), so the schema generator produces {} and the refine would answer 400 first.
   "PATCH /v1/tenants/{tenantId}/learners/{learnerId}": { full_name: "Fixture Learner" },
   "PATCH /v1/tenants/{tenantId}/inventory/items/{itemId}": { name: "Fixture item revised" },
+  // FIG-1883: both bodies carry a cross-field rule the schema generator cannot satisfy (at least one NEMIS field; exactly one borrower)
+  "PATCH /v1/tenants/{tenantId}/learners/{learnerId}/nemis": { upi_no: "FIXTURE-UPI" },
+  "POST /v1/tenants/{tenantId}/library/loans": { book_id: "00000000-0000-4000-8000-000000000001", learner_id: "00000000-0000-4000-8000-000000000002", due_at: "2035-12-31T00:00:00.000Z" },
   "PATCH /v1/tenants/{tenantId}/school-profile": { county: "Nairobi" },
   "POST /v1/tenants/{tenantId}/staff": { full_name: "Fixture Staff" },
   // Stage 11: the patch body requires at least one field, so the empty sample would answer 400 before the gate.

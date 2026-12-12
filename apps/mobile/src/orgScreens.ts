@@ -3,8 +3,7 @@ import { NAV, SITE_ORIGIN } from "@figbloom/shared";
 import { webUrlFor, type ConsoleScreen, type ScreenDetails } from "./consoleScreens";
 
 /**
- * The organization console's areas on the phone (FIG-1904): the pages of the web's (NAV.org_admin). None has a phone screen yet,
- * so each opens the "not on the phone yet" page that names it; the real screens come in a later milestone.
+ * The organization console's areas on the phone (FIG-1904): every page of the web's (NAV.org_admin) maps to a phone screen.
  */
 export const ORG_DETAILS: ScreenDetails = {
   dashboard: { blurb: "How your schools are doing, at a glance", icon: LayoutDashboard },
@@ -13,12 +12,20 @@ export const ORG_DETAILS: ScreenDetails = {
   audit: { blurb: "Who did what across the organization, and when", icon: ScrollText },
 };
 
+const PHONE_SCREEN: Record<string, string> = {
+  dashboard: "OrgDashboard",
+  schools: "OrgSchools",
+  admins: "OrgAdmins",
+  audit: "OrgAudit",
+};
+
 export const ORG_SCREENS: readonly ConsoleScreen[] = NAV.org_admin.map((item) => ({
   to: item.to,
   label: item.label,
   group: item.group,
   blurb: ORG_DETAILS[item.to]?.blurb ?? "Open it on the web",
   icon: ORG_DETAILS[item.to]?.icon ?? LayoutDashboard,
+  phone: PHONE_SCREEN[item.to],
 }));
 
 /**

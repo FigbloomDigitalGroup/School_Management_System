@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  accentFor, fetchTermSetup, gradingSchemeFor, saveSchoolAccent, saveSchoolDetails, saveSchoolLogo, saveSchoolPaymentMethods, schoolAccents, setClassTeacher,
+  accentFor, fetchTermSetup, gradingSchemeFor, onApi, saveSchoolAccent, saveSchoolDetails, saveSchoolLogo, saveSchoolPaymentMethods, schoolAccents, setClassTeacher,
   setupCapabilities, startTerm, yearGroupsOf, yearLabel,
 } from "@figbloom/shared";
 import type { Profile } from "@figbloom/shared";
@@ -14,6 +14,7 @@ import { useToast, type ToastFn } from "../../components/ui/Toast";
 import { useAsync } from "../../lib/useAsync";
 import { useTenantSession } from "../../lib/sessionContext";
 import { uploadTenantLogo } from "../../lib/uploads";
+import { DataRetentionCard } from "./SchoolOperations";
 import { ROLL_FORWARD_NOTE_API } from "./SetUpNextYearView";
 
 const fmtDay = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
@@ -585,6 +586,21 @@ export function TermSetup() {
               invoices created after the change.
             </p>
           </div>
+        )}
+
+        {onApi() && (
+          <>
+            <DataRetentionCard tenantId={tenant.id} />
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white p-5">
+              <div>
+                <h2 className="text-[14px] font-semibold">School operations</h2>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-ink-muted">
+                  Manage learner exeats, library catalogue &amp; loans, boarding houses &amp; bed allocations, and NEMIS records.
+                </p>
+              </div>
+              <Button variant="primary" onClick={() => navigate("../admin/operations")}>Open operations</Button>
+            </div>
+          </>
         )}
 
         {caps.aiSettings && <AiSettings tenantId={tenant.id} />}

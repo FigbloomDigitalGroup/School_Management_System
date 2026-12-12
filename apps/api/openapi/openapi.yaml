@@ -2290,6 +2290,62 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /v1/public/schools:
+    get:
+      tags:
+        - auth
+      summary: Search open schools by name or address (for login-id sign-in)
+      description: >
+        Public, rate limited per caller address (`school_search:ip:<address>`, AUTH_RATE_*). Searches schools that
+        are open for sign-in (`active`, `trial`, or `overdue`) by name or slug substring (case-insensitive, LIKE
+        wildcards escaped) and returns at most 10 `{ tenant_id, slug, name }` items. Queries shorter than 2
+        characters, longer than 80 characters, or containing control characters are rejected with 400 before
+        touching the database or consuming a rate-limit token.
+      operationId: searchPublicSchools
+      x-figbloom-authz: public
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: School name or address fragment (2 to 80 characters).
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 80
+      responses:
+        "200":
+          description: Matching open schools (at most 10)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - schools
+                properties:
+                  schools:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - tenant_id
+                        - slug
+                        - name
+                      properties:
+                        tenant_id:
+                          type: string
+                          format: uuid
+                        slug:
+                          type: string
+                        name:
+                          type: string
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /v1/public/schools/{slug}:
     get:
       tags:
@@ -2556,6 +2612,58 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/auth/me/delete:
+    post:
+      tags:
+        - auth
+      summary: Permanently deactivate caller's own account (FIG-1877)
+      description: >
+        Self-service account deletion/deactivation. Requires recent password confirmation (`reauth_required`), MFA
+        assurance when enrolled or required (`mfa_required`), and `confirmation: "DELETE"`. Refuses with 409 if
+        the caller is the sole active administrator of a school, organization, or platform. Scrubs login PII and
+        revokes all sessions, tokens, and links while preserving historical school records.
+      operationId: deleteOwnAccount
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: authenticated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - confirmation
+              properties:
+                confirmation:
+                  type: string
+                  enum:
+                    - DELETE
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Account deactivated and login PII scrubbed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - deleted
+                properties:
+                  deleted:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/auth/select-tenant:
     post:
       tags:
@@ -28268,6 +28376,817 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /v1/tenants/{tenantId}/finance/arrears/carry-forward:
+    post:
+      tags:
+        - finance
+      summary: Carry forward unpaid term balances into a target term
+      operationId: carryForwardArrears
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.administer
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArrearsCarryForwardRequest"
+      responses:
+        "201":
+          description: Carry-forward charges created or skipped idempotently
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArrearsCarryForwardResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/learners/nemis-export:
+    get:
+      tags:
+        - learners
+      summary: Export active learner NEMIS UPI and birth certificate records
+      operationId: listLearnersNemisExport
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Active learners with NEMIS identifier fields
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/NemisLearnerRow"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/learners/{learnerId}/nemis:
+    patch:
+      tags:
+        - learners
+      summary: Update a learner's NEMIS UPI or birth certificate number
+      operationId: updateLearnerNemis
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NemisLearnerPatchRequest"
+      responses:
+        "200":
+          description: Updated learner NEMIS fields
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [learner]
+                additionalProperties: false
+                properties:
+                  learner:
+                    $ref: "#/components/schemas/NemisLearnerRow"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/exeats:
+    get:
+      tags:
+        - learners
+      summary: List learner exeats
+      operationId: listExeats
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [requested, approved, rejected, out, returned, cancelled]
+      responses:
+        "200":
+          description: School exeat requests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LearnerExeat"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - learners
+      summary: Create a learner exeat request
+      operationId: createExeat
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExeatCreateRequest"
+      responses:
+        "201":
+          description: Created exeat request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exeat]
+                additionalProperties: false
+                properties:
+                  exeat:
+                    $ref: "#/components/schemas/LearnerExeat"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/exeats/{exeatId}:
+    patch:
+      tags:
+        - learners
+      summary: Advance or decide a learner exeat
+      operationId: updateExeatStatus
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: exeatId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExeatTransitionRequest"
+      responses:
+        "200":
+          description: Updated exeat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exeat]
+                additionalProperties: false
+                properties:
+                  exeat:
+                    $ref: "#/components/schemas/LearnerExeat"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/library/books:
+    get:
+      tags:
+        - inventory
+      summary: List library catalogue books
+      operationId: listLibraryBooks
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.inventory.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Active library books
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LibraryBook"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - inventory
+      summary: Add a library catalogue title
+      operationId: createLibraryBook
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.inventory.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibraryBookCreateRequest"
+      responses:
+        "201":
+          description: Created library book
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [book]
+                additionalProperties: false
+                properties:
+                  book:
+                    $ref: "#/components/schemas/LibraryBook"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/library/loans:
+    get:
+      tags:
+        - inventory
+      summary: List library book loans
+      operationId: listLibraryLoans
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.inventory.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Library loans
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LibraryLoan"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - inventory
+      summary: Issue a library book loan
+      operationId: issueLibraryLoan
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.inventory.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibraryLoanCreateRequest"
+      responses:
+        "201":
+          description: Issued library loan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [loan]
+                additionalProperties: false
+                properties:
+                  loan:
+                    $ref: "#/components/schemas/LibraryLoan"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/library/loans/{loanId}/return:
+    post:
+      tags:
+        - inventory
+      summary: Return or mark lost an active library loan
+      operationId: returnLibraryLoan
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.inventory.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: loanId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibraryLoanReturnRequest"
+      responses:
+        "200":
+          description: Settled library loan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [loan]
+                additionalProperties: false
+                properties:
+                  loan:
+                    $ref: "#/components/schemas/LibraryLoan"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/boarding/houses:
+    get:
+      tags:
+        - learners
+      summary: List boarding houses and occupancy
+      operationId: listBoardingHouses
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: School boarding houses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BoardingHouse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - learners
+      summary: Create a boarding house
+      operationId: createBoardingHouse
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BoardingHouseCreateRequest"
+      responses:
+        "201":
+          description: Created boarding house
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [house]
+                additionalProperties: false
+                properties:
+                  house:
+                    $ref: "#/components/schemas/BoardingHouse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/boarding/allocations:
+    get:
+      tags:
+        - learners
+      summary: List boarding bed allocations
+      operationId: listBoardingAllocations
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: house_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Boarding bed allocations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BoardingAllocation"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - learners
+      summary: Allocate a learner bed in a boarding house
+      operationId: allocateBoardingBed
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BoardingAllocationCreateRequest"
+      responses:
+        "201":
+          description: Created boarding allocation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allocation]
+                additionalProperties: false
+                properties:
+                  allocation:
+                    $ref: "#/components/schemas/BoardingAllocation"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/boarding/allocations/{allocationId}/vacate:
+    post:
+      tags:
+        - learners
+      summary: Vacate an active boarding allocation
+      operationId: vacateBoardingAllocation
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: allocationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                notes:
+                  type: [string, "null"]
+                  minLength: 1
+                  maxLength: 300
+      responses:
+        "200":
+          description: Vacated boarding allocation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allocation]
+                additionalProperties: false
+                properties:
+                  allocation:
+                    $ref: "#/components/schemas/BoardingAllocation"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/retention-policy:
+    get:
+      tags:
+        - tenancy
+      summary: Read the school's data retention policy (or defaults)
+      operationId: getRetentionPolicy
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.school_profile.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: School data retention policy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policy]
+                additionalProperties: false
+                properties:
+                  policy:
+                    $ref: "#/components/schemas/SchoolRetentionPolicy"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags:
+        - tenancy
+      summary: Update the school's data retention policy
+      operationId: putRetentionPolicy
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.school_profile.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SchoolRetentionPolicyRequest"
+      responses:
+        "200":
+          description: Saved school data retention policy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policy]
+                additionalProperties: false
+                properties:
+                  policy:
+                    $ref: "#/components/schemas/SchoolRetentionPolicy"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 components:
   securitySchemes:
     bearerAuth:
@@ -42675,3 +43594,450 @@ components:
                   type: string
                   format: date-time
             - type: "null"
+    ArrearsCarryForwardRequest:
+      type: object
+      properties:
+        source_term_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        target_term_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        due_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+        - source_term_id
+        - target_term_id
+        - due_on
+      additionalProperties: false
+    ArrearsCarryForwardResponse:
+      type: object
+      required: [created, skipped, total_minor, items]
+      additionalProperties: false
+      properties:
+        created:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+        total_minor:
+          type: integer
+          minimum: 0
+        items:
+          type: array
+          items:
+            type: object
+            required: [source_invoice_id, target_invoice_id, learner_id, amount_minor]
+            additionalProperties: false
+            properties:
+              source_invoice_id:
+                type: string
+                format: uuid
+              target_invoice_id:
+                type: string
+                format: uuid
+              learner_id:
+                type: string
+                format: uuid
+              amount_minor:
+                type: integer
+                minimum: 100
+    NemisLearnerRow:
+      type: object
+      required: [id, admission_no, full_name, upi_no, birth_cert_no, nemis_synced_at]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        admission_no:
+          type: string
+        full_name:
+          type: string
+        gender:
+          type: string
+        date_of_birth:
+          type: [string, "null"]
+        upi_no:
+          type: [string, "null"]
+        birth_cert_no:
+          type: [string, "null"]
+        nemis_synced_at:
+          type: [string, "null"]
+          format: date-time
+    NemisLearnerPatchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        upi_no:
+          type: [string, "null"]
+          maxLength: 20
+        birth_cert_no:
+          type: [string, "null"]
+          maxLength: 30
+        mark_synced:
+          type: boolean
+    LearnerExeat:
+      type: object
+      required: [id, learner_id, reason, destination, guardian_contact, departure_at, expected_return_at, returned_at, status, decision_note, created_at]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        learner_id:
+          type: string
+          format: uuid
+        learner_name:
+          type: string
+        reason:
+          type: string
+        destination:
+          type: string
+        guardian_contact:
+          type: [string, "null"]
+        departure_at:
+          type: string
+          format: date-time
+        expected_return_at:
+          type: string
+          format: date-time
+        returned_at:
+          type: [string, "null"]
+          format: date-time
+        status:
+          type: string
+          enum: [requested, approved, rejected, out, returned, cancelled]
+        decision_note:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+    ExeatCreateRequest:
+      type: object
+      required: [learner_id, reason, destination, departure_at, expected_return_at]
+      additionalProperties: false
+      properties:
+        learner_id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          minLength: 2
+          maxLength: 300
+        destination:
+          type: string
+          minLength: 2
+          maxLength: 200
+        guardian_contact:
+          type: [string, "null"]
+          maxLength: 60
+        departure_at:
+          type: string
+          format: date-time
+        expected_return_at:
+          type: string
+          format: date-time
+    ExeatTransitionRequest:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [approved, rejected, out, returned, cancelled]
+        decision_note:
+          type: [string, "null"]
+          maxLength: 300
+    LibraryBook:
+      type: object
+      required: [id, isbn, title, author, category, accession_code, copies_total, copies_available, shelf_location, created_at]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        isbn:
+          type: [string, "null"]
+        title:
+          type: string
+        author:
+          type: [string, "null"]
+        category:
+          type: [string, "null"]
+        accession_code:
+          type: string
+        copies_total:
+          type: integer
+          minimum: 1
+        copies_available:
+          type: integer
+          minimum: 0
+        shelf_location:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+    LibraryBookCreateRequest:
+      type: object
+      required: [title, accession_code]
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        accession_code:
+          type: string
+          minLength: 1
+          maxLength: 60
+        isbn:
+          type: [string, "null"]
+          maxLength: 32
+        author:
+          type: [string, "null"]
+          maxLength: 120
+        category:
+          type: [string, "null"]
+          maxLength: 80
+        shelf_location:
+          type: [string, "null"]
+          maxLength: 60
+        copies_total:
+          type: integer
+          minimum: 1
+          maximum: 10000
+    LibraryLoan:
+      type: object
+      required: [id, book_id, learner_id, staff_user_id, borrowed_at, due_at, returned_at, status, condition_note]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        book_id:
+          type: string
+          format: uuid
+        book_title:
+          type: string
+        accession_code:
+          type: string
+        learner_id:
+          type: [string, "null"]
+          format: uuid
+        staff_user_id:
+          type: [string, "null"]
+          format: uuid
+        borrowed_at:
+          type: string
+          format: date-time
+        due_at:
+          type: string
+          format: date-time
+        returned_at:
+          type: [string, "null"]
+          format: date-time
+        status:
+          type: string
+          enum: [borrowed, returned, lost]
+        condition_note:
+          type: [string, "null"]
+    LibraryLoanCreateRequest:
+      type: object
+      required: [book_id, due_at]
+      additionalProperties: false
+      properties:
+        book_id:
+          type: string
+          format: uuid
+        learner_id:
+          type: [string, "null"]
+          format: uuid
+        staff_user_id:
+          type: [string, "null"]
+          format: uuid
+        due_at:
+          type: string
+          format: date-time
+    LibraryLoanReturnRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum: [returned, lost]
+        condition_note:
+          type: [string, "null"]
+          maxLength: 300
+    BoardingHouse:
+      type: object
+      required: [id, name, gender, capacity, occupied, patron_user_id, active, created_at]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        gender:
+          type: string
+          enum: [mixed, boys, girls]
+        capacity:
+          type: integer
+          minimum: 1
+        occupied:
+          type: integer
+          minimum: 0
+        patron_user_id:
+          type: [string, "null"]
+          format: uuid
+        active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    BoardingHouseCreateRequest:
+      type: object
+      required: [name, capacity]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        gender:
+          type: string
+          enum: [mixed, boys, girls]
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 5000
+        patron_user_id:
+          type: [string, "null"]
+          format: uuid
+    BoardingAllocation:
+      type: object
+      required: [id, house_id, learner_id, academic_year_id, bed_label, allocated_at, vacated_at, status, notes]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        house_id:
+          type: string
+          format: uuid
+        house_name:
+          type: string
+        learner_id:
+          type: string
+          format: uuid
+        learner_name:
+          type: string
+        academic_year_id:
+          type: [string, "null"]
+          format: uuid
+        bed_label:
+          type: string
+        allocated_at:
+          type: string
+          format: date-time
+        vacated_at:
+          type: [string, "null"]
+          format: date-time
+        status:
+          type: string
+          enum: [active, vacated]
+        notes:
+          type: [string, "null"]
+    BoardingAllocationCreateRequest:
+      type: object
+      required: [house_id, learner_id, bed_label]
+      additionalProperties: false
+      properties:
+        house_id:
+          type: string
+          format: uuid
+        learner_id:
+          type: string
+          format: uuid
+        academic_year_id:
+          type: [string, "null"]
+          format: uuid
+        bed_label:
+          type: string
+          minLength: 1
+          maxLength: 60
+        notes:
+          type: [string, "null"]
+          maxLength: 300
+    SchoolRetentionPolicyRequest:
+      type: object
+      required:
+        - audit_retention_days
+        - attendance_retention_days
+        - finance_retention_days
+        - learner_records_retention_days
+        - visitor_log_retention_days
+        - auto_archive_enabled
+      additionalProperties: false
+      properties:
+        audit_retention_days:
+          type: integer
+          minimum: 365
+          maximum: 3650
+        attendance_retention_days:
+          type: integer
+          minimum: 365
+          maximum: 3650
+        finance_retention_days:
+          type: integer
+          minimum: 1825
+          maximum: 3650
+        learner_records_retention_days:
+          type: integer
+          minimum: 1825
+          maximum: 7300
+        visitor_log_retention_days:
+          type: integer
+          minimum: 30
+          maximum: 1825
+        auto_archive_enabled:
+          type: boolean
+    SchoolRetentionPolicy:
+      type: object
+      required:
+        - audit_retention_days
+        - attendance_retention_days
+        - finance_retention_days
+        - learner_records_retention_days
+        - visitor_log_retention_days
+        - auto_archive_enabled
+        - is_default
+        - updated_at
+      additionalProperties: false
+      properties:
+        audit_retention_days:
+          type: integer
+        attendance_retention_days:
+          type: integer
+        finance_retention_days:
+          type: integer
+        learner_records_retention_days:
+          type: integer
+        visitor_log_retention_days:
+          type: integer
+        auto_archive_enabled:
+          type: boolean
+        is_default:
+          type: boolean
+        updated_at:
+          type: [string, "null"]
+          format: date-time

@@ -3,8 +3,8 @@ import { NAV, type AdminArea } from "@figbloom/shared";
 import { webUrlFor, type ConsoleScreen, type ScreenDetails } from "./consoleScreens";
 
 /**
- * Other staff's own console on the phone (FIG-1904): the pages of the web's (NAV.staff) that the phone can offer. Chats and My items
- * are the phone's own screens; the rest open the "not on the phone yet" page that names them. "Account" is a tab, not a row.
+ * Other staff's own console on the phone (FIG-1904): the pages of the web's (NAV.staff) that the phone can offer. Visitors,
+ * Notices, Chats, My leave and My items are the phone's own screens; Loans stays on the web. "Account" is a tab, not a row.
  */
 export const STAFF_DETAILS: ScreenDetails = {
   "staff/visitors": { blurb: "The visitor log at the gate and reception", icon: Eye },
@@ -16,7 +16,13 @@ export const STAFF_DETAILS: ScreenDetails = {
 };
 
 /** The phone's own screen for a page, by its name in the staff stack. */
-const PHONE_SCREEN: Record<string, string> = { "staff/chats": "Chats", "staff/items": "Items", "staff/leave": "MyLeave" };
+const PHONE_SCREEN: Record<string, string> = {
+  "staff/visitors": "Visitors",
+  "staff/notices": "Notices",
+  "staff/chats": "Chats",
+  "staff/items": "Items",
+  "staff/leave": "MyLeave",
+};
 
 /** What decides whether a page is listed at all, as the web decides it (App.tsx StaffShell). */
 export interface StaffListing {

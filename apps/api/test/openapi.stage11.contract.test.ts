@@ -75,7 +75,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(44);
+    expect(financeOps().length).toBe(45); // 44 + FIG-1883 arrears carry-forward
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -223,6 +223,11 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     const term3 = (await plain("/academic-terms", { academic_year_id: year, index: 3, label: "C T3", starts_on: "2020-01-01", ends_on: "2035-12-31" })).term.id;
     const opening = await call("POST", `${F}/opening-balances`, v, { learner_id: learner, term_id: term3, amount_minor: 250_000, due_on: "2035-12-31", reason: "Carried forward" });
     expect(opening.invoice.charges_minor).toBe(250_000);
+
+    // FIG-1883 arrears carry-forward: the first term's unpaid balance moves to a term of its own, so the steps below are unaffected
+    const term4 = (await plain("/academic-terms", { academic_year_id: year, index: 4, label: "C T4", starts_on: "2020-01-01", ends_on: "2035-12-31" })).term.id;
+    const carried = await call("POST", `${F}/arrears/carry-forward`, v, { source_term_id: v.termId, target_term_id: term4, due_on: "2035-12-31", reason: "Contract carry-forward" });
+    expect(carried.created).toBe(1);
 
     await call("GET", `${F}/ai-helper/settings`, v);
     await call("PUT", `${F}/ai-helper/settings`, v, { access_mode: "opt_in", price_minor: 100_000, cancel_days: 7 });

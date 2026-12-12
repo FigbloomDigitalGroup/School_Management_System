@@ -24,6 +24,7 @@ import { SignTermInvoices } from "../../components/signatures/InvoiceSignatures"
 import { TermReceipts } from "../../components/signatures/ReceiptSignatures";
 import { FeeItemsEditor } from "./FeeItemsEditor";
 import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
+import { ArrearsCarryForwardModal } from "./SchoolOperations";
 
 const feesKey = (tenantId: string, ...parts: (string | number | null)[]) => [tenantId, "fees", ...parts].join(":");
 
@@ -64,6 +65,7 @@ export function Fees() {
   const [reviewedIds, setReviewedIds] = useState<Set<string>>(new Set());
   const [editingItems, setEditingItems] = useState(false);
   const [billing, setBilling] = useState(false);
+  const [carryForwardOpen, setCarryForwardOpen] = useState(false);
   const [recording, setRecording] = useState<{ invoice?: PayableInvoice; proof?: PendingProof } | null>(null);
   const [rejecting, setRejecting] = useState<PendingProof | null>(null);
 
@@ -124,6 +126,7 @@ export function Fees() {
           : "Published once at the start of term. Changing an amount after publication notifies every affected parent, so the composer says how many before you confirm."}
         actions={
           <>
+            {onApi() && <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>}
             <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
             {caps.invoiceSignatures && term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
             <Button variant="accent" onClick={() => setRecording({})} disabled={!term}>Record a payment</Button>
@@ -321,6 +324,17 @@ export function Fees() {
 
       {rejecting && (
         <RejectProofModal proof={rejecting} onClose={() => setRejecting(null)} onReject={(reason) => rejectProof(rejecting.id, reason)} />
+      )}
+
+      {onApi() && term && (
+        <ArrearsCarryForwardModal
+          open={carryForwardOpen}
+          onClose={() => setCarryForwardOpen(false)}
+          tenantId={tenant.id}
+          currentTermId={term.id}
+          country={tenant.country}
+          onDone={refresh}
+        />
       )}
     </>
   );

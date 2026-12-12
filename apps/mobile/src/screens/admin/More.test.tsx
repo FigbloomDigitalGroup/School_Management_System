@@ -18,7 +18,7 @@ const session: StaffSession = {
 };
 
 /** Every screen a full admin has before HR says anything about leave. */
-const WITHOUT_HR = ["Fees", "People", "SickBay", "Buses", "Announcements", "Chats", "SchoolChats", "CallLog", "Leave"];
+const WITHOUT_HR = ["Fees", "People", "SickBay", "Buses", "Behaviour", "Visitors", "Activities", "Inventory", "Audit", "Announcements", "Chats", "SchoolChats", "CallLog", "Leave"];
 
 describe("which admin screens a person is offered", () => {
   it("is every screen for a full admin, once HR says they approve leave and they apply through it", () => {
@@ -63,9 +63,14 @@ describe("which admin screens a person is offered", () => {
     expect(adminScreensFor(["medical"]).map((s) => s.to)).toEqual(["SickBay"]);
     expect(adminScreensFor(["transport"]).map((s) => s.to)).toEqual(["Buses"]);
     expect(adminScreensFor(["people", "medical"]).map((s) => s.to)).toEqual(["People", "SickBay"]);
+    expect(adminScreensFor(["discipline"]).map((s) => s.to)).toEqual(["Behaviour"]);
+    expect(adminScreensFor(["visitors"]).map((s) => s.to)).toEqual(["Visitors"]);
+    expect(adminScreensFor(["activities"]).map((s) => s.to)).toEqual(["Activities"]);
+    expect(adminScreensFor(["inventory"]).map((s) => s.to)).toEqual(["Inventory"]);
+    expect(adminScreensFor(["audit"]).map((s) => s.to)).toEqual(["Audit"]);
   });
-  it("gives the areas with nothing on the phone yet no More tab: attendance, transport, inventory and the rest", () => {
-    for (const area of ["attendance", "inventory", "activities", "visitors", "audit"] as const) expect(adminScreensFor([area])).toEqual([]);
+  it("gives areas with no separate More screen (registers live on Home) an empty More list: attendance", () => {
+    expect(adminScreensFor(["attendance"])).toEqual([]);
   });
   it("is leave requests for the Leave area, beside the fees for a bursar who also has it", () => {
     expect(adminScreensFor(["leave"]).map((s) => s.to)).toEqual(["Leave"]);
@@ -93,6 +98,16 @@ describe("the admin More list", () => {
     expect(onOpen).toHaveBeenCalledWith("SickBay");
     fireEvent.press(screen.getByLabelText("Buses"));
     expect(onOpen).toHaveBeenCalledWith("Buses");
+    fireEvent.press(screen.getByLabelText("Behaviour"));
+    expect(onOpen).toHaveBeenCalledWith("Behaviour");
+    fireEvent.press(screen.getByLabelText("Visitors"));
+    expect(onOpen).toHaveBeenCalledWith("Visitors");
+    fireEvent.press(screen.getByLabelText("Sports & activities"));
+    expect(onOpen).toHaveBeenCalledWith("Activities");
+    fireEvent.press(screen.getByLabelText("Inventory"));
+    expect(onOpen).toHaveBeenCalledWith("Inventory");
+    fireEvent.press(screen.getByLabelText("Audit log"));
+    expect(onOpen).toHaveBeenCalledWith("Audit");
     fireEvent.press(screen.getByLabelText("Announcements"));
     expect(onOpen).toHaveBeenCalledWith("Announcements");
     fireEvent.press(screen.getByLabelText("Chats"));

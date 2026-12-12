@@ -45,11 +45,11 @@ afterEach(() => {
 });
 
 describe("account capabilities", () => {
-  it("offers the editable profile, photo and calls on Supabase; the API has the profile and photo too but no calls, and the password, two-step and real choices only there", () => {
+  it("offers the editable profile, photo and calls on Supabase; the API has the profile and photo too but no calls, and the password, two-step, account deletion and real choices only there", () => {
     initBackend({ kind: "supabase" });
-    expect(accountCapabilities()).toEqual({ editProfile: true, photo: true, calls: true, security: false, notificationChoices: false });
+    expect(accountCapabilities()).toEqual({ editProfile: true, photo: true, calls: true, security: false, notificationChoices: false, deleteOwnAccount: false });
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(accountCapabilities()).toEqual({ editProfile: true, photo: true, calls: false, security: true, notificationChoices: true });
+    expect(accountCapabilities()).toEqual({ editProfile: true, photo: true, calls: false, security: true, notificationChoices: true, deleteOwnAccount: true });
   });
 });
 

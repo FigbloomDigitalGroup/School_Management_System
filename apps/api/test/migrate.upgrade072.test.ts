@@ -86,8 +86,9 @@ describe("seeded upgrade 072 -> latest (migrations 073+)", () => {
       users: (await q(`SELECT md5(string_agg((to_jsonb(u) - 'second_phone' - 'avatar_object_id')::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM users u`)).rows[0],
       members: (await q(`SELECT md5(string_agg(m::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM school_memberships m`)).rows[0],
       // every column that existed at 072: migration 148 legitimately adds learners.departure_reason (null until a learner is taken off the roll by a promotion);
-      // migration 158 adds the home, bio-data and avatar columns (null until a school or a parent fills them in; asserted null below)
-      learners: (await q(`SELECT md5(string_agg((to_jsonb(l) - ARRAY['departure_reason', 'home_address', 'home_landmark', 'home_lat', 'home_lng', 'birth_cert_no', 'upi_no', 'nationality', 'religion', 'previous_school', 'bio_updated_at', 'bio_updated_by', 'avatar_object_id'])::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM learners l`)).rows[0],
+      // migration 158 adds the home, bio-data and avatar columns (null until a school or a parent fills them in; asserted null below);
+      // migration 173 adds nemis_synced_at (null until a school marks a learner's NEMIS identifiers as synced; asserted null below)
+      learners: (await q(`SELECT md5(string_agg((to_jsonb(l) - ARRAY['departure_reason', 'home_address', 'home_landmark', 'home_lat', 'home_lng', 'birth_cert_no', 'upi_no', 'nationality', 'religion', 'previous_school', 'bio_updated_at', 'bio_updated_by', 'avatar_object_id', 'nemis_synced_at'])::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM learners l`)).rows[0],
       guardians: (await q(`SELECT md5(string_agg(g::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM guardians g`)).rows[0],
       links: (await q(`SELECT md5(string_agg(l::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM guardian_links l`)).rows[0],
       invoice: (await q(`SELECT total_minor, paid_minor, lines_minor FROM finance_invoices WHERE id = $1`, [invoice])).rows[0],
@@ -111,12 +112,12 @@ describe("seeded upgrade 072 -> latest (migrations 073+)", () => {
     // 4. nothing that existed was changed
     const afterSnap = await snapshot();
     expect(afterSnap).toEqual(before);
-    // the columns the snapshot leaves out (157, 158, 168) arrived empty on every existing row: nothing was invented or carried over
+    // the columns the snapshot leaves out (157, 158, 168, 173) arrived empty on every existing row: nothing was invented or carried over
     expect((await q(`SELECT count(*)::int AS n FROM tenants WHERE previous_status IS NOT NULL OR status_reason IS NOT NULL OR status_changed_at IS NOT NULL`)).rows[0].n).toBe(0);
     expect((await q(`SELECT count(*)::int AS n FROM users WHERE second_phone IS NOT NULL OR avatar_object_id IS NOT NULL`)).rows[0].n).toBe(0);
     expect((await q(`SELECT count(*)::int AS n FROM learners WHERE home_address IS NOT NULL OR home_landmark IS NOT NULL OR home_lat IS NOT NULL OR home_lng IS NOT NULL
         OR birth_cert_no IS NOT NULL OR upi_no IS NOT NULL OR nationality IS NOT NULL OR religion IS NOT NULL OR previous_school IS NOT NULL
-        OR bio_updated_at IS NOT NULL OR bio_updated_by IS NOT NULL OR avatar_object_id IS NOT NULL`)).rows[0].n).toBe(0);
+        OR bio_updated_at IS NOT NULL OR bio_updated_by IS NOT NULL OR avatar_object_id IS NOT NULL OR nemis_synced_at IS NOT NULL`)).rows[0].n).toBe(0);
 
     // 5. unmatched callbacks were back-filled into cases without touching the evidence rows
     const cases = (await q(`SELECT checkout_request_id, status, occurrences, contradictory, reopened_count, owner_user_id, first_seen_at, last_seen_at FROM finance_unmatched_cases ORDER BY checkout_request_id`)).rows;

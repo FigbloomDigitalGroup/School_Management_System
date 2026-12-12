@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   apiChangePassword, apiFigbloomConfig, apiLoginWithEmail, apiLoginWithSchool, apiLogout, apiMfaChallenge, apiMfaEnroll, apiMfaVerify, apiPasswordProblem, apiReauth,
-  continueSignIn, figbloomStartUrl, forgetApiSchools, hasSession, isApiError, safeReturnPath, SchoolNotFoundError, shouldAttemptFigbloomAutoSignIn, signedInRole, signOutReasonNotice, userMessage,
-  type FigbloomAuthConfig, type MfaEnrolment, type SignInStep,
+  apiSearchSchools, continueSignIn, figbloomStartUrl, forgetApiSchools, hasSession, isApiError, PUBLIC_SCHOOL_SEARCH_MIN_CHARS, safeReturnPath, SchoolNotFoundError,
+  shouldAttemptFigbloomAutoSignIn, signedInRole, signOutReasonNotice, userMessage,
+  type FigbloomAuthConfig, type MfaEnrolment, type PublicSchoolHit, type SignInStep,
 } from "@figbloom/shared";
 import { AuthLayout } from "../components/AuthLayout";
 import { PortalPicker } from "../components/PortalPicker";
@@ -198,6 +199,11 @@ function CredentialsStep({
   const [mode, setMode] = useState<SignInMode>(portal.id === "admin" ? "email" : "school");
   const [email, setEmail] = useState("");
   const [school, setSchool] = useState("");
+  const [schoolHits, setSchoolHits] = useState<PublicSchoolHit[]>([]);
+  const [schoolSearching, setSchoolSearching] = useState(false);
+  const [schoolSearched, setSchoolSearched] = useState(false);
+  const [schoolPicked, setSchoolPicked] = useState<string | null>(null);
+  const schoolSearchSeq = useRef(0);
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -208,10 +214,52 @@ function CredentialsStep({
   const showPasswordForm = bySchool || figbloomCfg.passwordSignIn || !showCognito;
   const ready = bySchool ? !!school.trim() && !!loginId.trim() && !!password : !!email.trim() && !!password;
 
+  useEffect(() => {
+    if (!bySchool) return;
+    const trimmed = school.trim();
+    if (trimmed.length < PUBLIC_SCHOOL_SEARCH_MIN_CHARS || schoolPicked === trimmed) {
+      schoolSearchSeq.current += 1;
+      setSchoolHits([]);
+      setSchoolSearching(false);
+      setSchoolSearched(false);
+      return;
+    }
+    const seq = ++schoolSearchSeq.current;
+    setSchoolSearching(true);
+    const timer = window.setTimeout(() => {
+      void apiSearchSchools(trimmed)
+        .then((hits) => {
+          if (schoolSearchSeq.current !== seq) return;
+          setSchoolHits(hits);
+          setSchoolSearched(true);
+        })
+        .catch(() => {
+          if (schoolSearchSeq.current !== seq) return;
+          // Rate limits or transient errors never block direct slug submission.
+          setSchoolHits([]);
+          setSchoolSearched(false);
+        })
+        .finally(() => {
+          if (schoolSearchSeq.current === seq) setSchoolSearching(false);
+        });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [bySchool, school, schoolPicked]);
+
   function pick(next: SignInMode) {
     setMode(next);
     setError("");
     setPassword("");
+  }
+
+  function pickSchoolHit(hit: PublicSchoolHit) {
+    schoolSearchSeq.current += 1;
+    setSchool(hit.slug);
+    setSchoolPicked(hit.slug);
+    setSchoolHits([]);
+    setSchoolSearching(false);
+    setSchoolSearched(false);
+    setError("");
   }
 
   async function submit(e: FormEvent) {
@@ -296,10 +344,42 @@ function CredentialsStep({
         <form onSubmit={(e) => void submit(e)} className="grid gap-3.5">
           {bySchool ? (
             <>
-              <TextField
-                id="api-school" label="School address" autoComplete="organization" autoCapitalize="none" spellCheck={false} autoFocus
-                hint="The name in your school's web address, after /s/ (for example alliance)." value={school} onChange={(e) => setSchool(e.target.value)}
-              />
+              <div className="relative">
+                <TextField
+                  id="api-school" label="School name or address" autoComplete="organization" autoCapitalize="none" spellCheck={false} autoFocus
+                  hint="Type your school's name to search, or enter its address (for example alliance)."
+                  value={school}
+                  onChange={(e) => { setSchoolPicked(null); setSchool(e.target.value); }}
+                />
+                {(schoolSearching || schoolHits.length > 0 || (schoolSearched && schoolHits.length === 0)) && (
+                  <div className="mt-1.5 rounded-lg border border-line bg-white shadow-sm">
+                    {schoolSearching && (
+                      <p className="px-3 py-2 text-[12px] text-ink-muted">Searching schools…</p>
+                    )}
+                    {!schoolSearching && schoolHits.length > 0 && (
+                      <ul role="listbox" aria-label="Matching schools" className="max-h-48 divide-y divide-line overflow-auto">
+                        {schoolHits.map((hit) => (
+                          <li key={hit.tenantId}>
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={false}
+                              onClick={() => pickSchoolHit(hit)}
+                              className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-[13px] hover:bg-page"
+                            >
+                              <span className="font-medium text-ink">{hit.name}</span>
+                              <span className="font-mono text-[11.5px] text-ink-faint">{hit.slug}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {!schoolSearching && schoolSearched && schoolHits.length === 0 && (
+                      <p className="px-3 py-2 text-[12px] text-ink-muted">No matching school found. Check the name or address.</p>
+                    )}
+                  </div>
+                )}
+              </div>
               <TextField id="api-login-id" label="Login ID" placeholder={portal.idHint} autoComplete="username" autoCapitalize="characters" spellCheck={false} mono value={loginId} onChange={(e) => setLoginId(e.target.value)} />
             </>
           ) : (

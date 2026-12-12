@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import {
-  apiLoginWithLoginId, apiLogout, apiLookupSchool, apiMe, apiRequestPasswordReset, continueSignIn, forgetApiSchools, isApiError,
-  schoolFromInput, signInWithEmail, signOutReasonNotice, userMessage, viewOfMe, type SignOutReason,
+  apiLoginWithLoginId, apiLogout, apiLookupSchool, apiMe, apiRequestPasswordReset, apiSearchSchools, continueSignIn, forgetApiSchools, isApiError,
+  PUBLIC_SCHOOL_SEARCH_MIN_CHARS, schoolFromInput, signInWithEmail, signOutReasonNotice, userMessage, viewOfMe,
+  type PublicSchoolHit, type SignOutReason,
 } from "@figbloom/shared";
+import { Tap } from "../ui/Tap";
 import { allSchoolsSuspended, isNoSignal, signInErrorMessage } from "../lib/signInErrors";
 import { commitSignIn, discardSignIn, holdSignIn } from "../lib/signInHold";
 import { readLastLogin, saveLastLogin } from "../lib/lastLogin";
@@ -75,6 +77,9 @@ export function ApiSignIn({ suspendedAtStart = false, unsupportedAtStart = false
   const [email, setEmail] = useState("");
   const [schoolText, setSchoolText] = useState("");
   const [school, setSchool] = useState<FoundSchool | null>(null);
+  const [schoolHits, setSchoolHits] = useState<PublicSchoolHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const searchSeq = useRef(0);
   const [finding, setFinding] = useState(false);
   const [schoolError, setSchoolError] = useState("");
   const [loginId, setLoginId] = useState("");
@@ -121,6 +126,49 @@ export function ApiSignIn({ suspendedAtStart = false, unsupportedAtStart = false
       passwordRef.current?.focus();
     }
   }, [school, loginId]);
+
+  useEffect(() => {
+    if (mode !== "id" || school || lock.locked) {
+      searchSeq.current += 1;
+      setSchoolHits([]);
+      setSearching(false);
+      return;
+    }
+    const trimmed = schoolText.trim();
+    if (trimmed.length < PUBLIC_SCHOOL_SEARCH_MIN_CHARS) {
+      searchSeq.current += 1;
+      setSchoolHits([]);
+      setSearching(false);
+      return;
+    }
+    const seq = ++searchSeq.current;
+    setSearching(true);
+    const timer = setTimeout(() => {
+      void apiSearchSchools(trimmed)
+        .then((hits) => {
+          if (searchSeq.current === seq) setSchoolHits(hits);
+        })
+        .catch(() => {
+          if (searchSeq.current === seq) setSchoolHits([]);
+        })
+        .finally(() => {
+          if (searchSeq.current === seq) setSearching(false);
+        });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [mode, school, schoolText, lock.locked]);
+
+  function pickFoundSchool(hit: { tenantId: string; name: string; slug: string }) {
+    searchSeq.current += 1;
+    setSchool(hit);
+    setSchoolText("");
+    setSchoolHits([]);
+    setSearching(false);
+    setSchoolError("");
+    setLoginId("");
+    setPassword("");
+    setError("");
+  }
 
   // ---------------------------------------------------------------- the school
   async function findSchool() {
@@ -376,9 +424,33 @@ export function ApiSignIn({ suspendedAtStart = false, unsupportedAtStart = false
             value={schoolText}
             onChangeText={(v) => { setSchoolText(v); if (schoolError) setSchoolError(""); }}
             onSubmitEditing={() => void findSchool()}
-            hint="The name in your school's web address, after /s/. Your school office can tell you."
+            hint="Type your school's name to search, or enter its address after /s/."
             error={schoolError || undefined}
           />
+          {searching && <Text style={[s.faint, { marginTop: 8 }]}>Searching…</Text>}
+          {!searching && schoolHits.length > 0 && (
+            <View style={{ marginTop: 8, borderWidth: 1, borderColor: t.appSurface.line, borderRadius: t.radius.md, backgroundColor: t.appSurface.card, overflow: "hidden" }}>
+              {schoolHits.map((hit, i) => (
+                <Tap
+                  key={hit.tenantId}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Select ${hit.name}`}
+                  onPress={() => pickFoundSchool(hit)}
+                  style={{
+                    minHeight: 48,
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    borderTopWidth: i ? 1 : 0,
+                    borderTopColor: t.appSurface.lineSoft,
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text style={{ fontSize: fontSize.body, fontWeight: "600", color: t.appSurface.ink }}>{hit.name}</Text>
+                  <Text style={s.faint}>{hit.slug}</Text>
+                </Tap>
+              ))}
+            </View>
+          )}
           <Button
             label={lock.locked ? `Try again in ${formatCountdown(lock.secondsLeft)}` : "Find my school"}
             loading={finding}

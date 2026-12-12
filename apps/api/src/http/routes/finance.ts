@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { calendarDateString } from "../schemas.js";
+import { CarryForwardBody } from "./schoolOperations.js";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import { withSystemTenantTransaction } from "../../db/systemTenantTransaction.js";
@@ -198,6 +199,8 @@ export const FINANCE_REQUEST_SCHEMAS = {
   [`POST ${T}/bank-reconciliation/lines/{lineId}/match`]: BankLineMatchBody,
   [`POST ${T}/bank-reconciliation/lines/{lineId}/ignore`]: BankLineIgnoreBody,
   [`POST ${T}/opening-balances`]: OpeningBalanceBody,
+  // FIG-1883: registered in routes/schoolOperations.ts, listed here because it is a finance operation of the contract
+  [`POST ${T}/arrears/carry-forward`]: CarryForwardBody,
 } as const;
 
 const P = "/v1/tenants/:tenantId/finance";

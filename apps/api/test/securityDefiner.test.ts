@@ -127,6 +127,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "auth_stamp_session_mfa(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "stamps sessions.mfa_verified_at for app_current_user_id() only after MFA verification" },
   // Migration 171: the fixed step code of a DEMO account (docs/MFA-DESIGN.md, "Demo step codes")
   "auth_demo_step_code_ok(text)": { secdef: true, grantees: ["figbloom_app"], why: "mfa_demo_codes is owner-only: answers for the CALLER only (app.user_id) whether a code is their demo step code (true), is not (false) or they have none (NULL); never takes a user id, so it cannot try codes against somebody else" },
+  // Migration 172: self-service account deletion (docs/DELETE-OWN-ACCOUNT.md)
+  "auth_delete_own_account(uuid,text,inet)": { secdef: true, grantees: ["figbloom_app"], why: "users, sessions, account_tokens and mfa_demo_codes have no direct runtime DELETE/UPDATE grants: derives the caller strictly from p_session_id + app_current_user_id(), refuses the last active platform/org/school admin, scrubs identity PII, revokes links/tokens/MFA/sessions, and audits auth.account.deleted" },
   // Migrations 089-094 (notifications, S3 storage, exports, medication, curriculum catalogue, transport incidents)
   "device_tokens_revoke(uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "revokes own device token (bound to app_current_user_id()) with audit" },
   "device_tokens_mark_invalid(uuid,text)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only auto-revocation of expired/unregistered push tokens" },
@@ -611,6 +613,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "mfa_admin_reset(uuid,text)",
   "auth_stamp_session_mfa(uuid)",
   "auth_demo_step_code_ok(text)",
+  "auth_delete_own_account(uuid,text,inet)",
   "auth_mark_reauthenticated(uuid)",
   "finance_unmatched_list(text,uuid,boolean,integer,text,integer)",
   "finance_unmatched_get(uuid)",

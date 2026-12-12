@@ -70,6 +70,7 @@ import { registerHrLeaveRoutes } from "./http/routes/hrLeave.js";
 import { registerModulesCompletionRoutes } from "./http/routes/modulesCompletion.js";
 import { registerAttachmentRoutes } from "./http/routes/attachments.js";
 import { registerHolidayRoutes } from "./http/routes/holidays.js";
+import { registerSchoolOperationsRoutes } from "./http/routes/schoolOperations.js";
 import { registerPlatformConsoleSchoolsRoutes } from "./http/routes/platformConsoleSchools.js";
 import { registerPlatformSyncRoutes } from "./http/routes/platformSync.js";
 import { mpesaProviderFromConfig, type MpesaProvider } from "./modules/finance/mpesaProvider.js";
@@ -285,6 +286,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerModulesCompletionRoutes(app, pool);
   await registerAttachmentRoutes(app, pool);
   await registerHolidayRoutes(app, pool);
+  await registerSchoolOperationsRoutes(app, pool);
   await registerPlatformConsoleSchoolsRoutes(app, pool);
   await registerPlatformSyncRoutes(app, pool);
 

@@ -16,8 +16,13 @@ describe("the organization console's list", () => {
   it("says something about each page in its own words, rather than the fallback", () => {
     for (const item of NAV.org_admin) expect(ORG_DETAILS[item.to]).toBeDefined();
   });
-  it("has no phone screen for any of them yet", () => {
-    expect(ORG_SCREENS.every((s) => s.phone === undefined)).toBe(true);
+  it("maps every page of the web's organization console to its phone screen", () => {
+    expect(ORG_SCREENS.map((s) => [s.to, s.phone])).toEqual([
+      ["dashboard", "OrgDashboard"],
+      ["schools", "OrgSchools"],
+      ["admins", "OrgAdmins"],
+      ["audit", "OrgAudit"],
+    ]);
   });
   it("sends a page to the organization's own address, the picker for several organizations, and sign-in for none", () => {
     expect(orgWebUrl(["kijani-trust"], "schools")).toBe("https://schoolmanagement.figbloom.org/org/kijani-trust/schools");
@@ -33,8 +38,19 @@ describe("the platform console's list", () => {
   it("says something about each page in its own words, rather than the fallback", () => {
     for (const item of NAV.super_admin) expect(PLATFORM_DETAILS[item.to]).toBeDefined();
   });
-  it("has no phone screen for any of them yet, and its web pages have absolute addresses", () => {
-    expect(PLATFORM_SCREENS.every((s) => s.phone === undefined)).toBe(true);
+  it("maps every active platform page to its phone screen, keeps Curriculum and Impersonation on the web, and uses absolute addresses", () => {
+    expect(PLATFORM_SCREENS.map((s) => [s.to, s.phone])).toEqual([
+      ["/platform/tenants", "PlatformTenants"],
+      ["/platform/organizations", "PlatformOrganizations"],
+      ["/platform/curriculum", undefined],
+      ["/platform/health", "PlatformHealth"],
+      ["/platform/usage", "PlatformUsage"],
+      ["/platform/incidents", "PlatformIncidents"],
+      ["/platform/subscriptions", "PlatformSubscriptions"],
+      ["/platform/invoices", "PlatformInvoices"],
+      ["/platform/impersonation", undefined],
+      ["/platform/audit", "PlatformAudit"],
+    ]);
     expect(platformWebUrl("/platform/tenants")).toBe("https://schoolmanagement.figbloom.org/platform/tenants");
   });
 });
@@ -49,9 +65,16 @@ describe("the staff console's list", () => {
     expect(labels(["visitors"], false)).toEqual(["Visitors", "Notices", "Chats", "Loans", "My items"]);
     expect(labels(["fees"], true)).toEqual(["Notices", "Chats", "Leave", "Loans", "My items"]);
   });
-  it("points Chats, My items and Leave at the phone's own screens and leaves the rest for the web", () => {
+  it("points Visitors, Notices, Chats, My items and Leave at the phone's own screens and leaves Loans for the web", () => {
     const phone = Object.fromEntries(staffScreensFor({ adminAreas: ["visitors"], staffLeave: true }).map((s) => [s.label, s.phone]));
-    expect(phone).toEqual({ Visitors: undefined, Notices: undefined, Chats: "Chats", Leave: "MyLeave", Loans: undefined, "My items": "Items" });
+    expect(phone).toEqual({
+      Visitors: "Visitors",
+      Notices: "Notices",
+      Chats: "Chats",
+      Leave: "MyLeave",
+      Loans: undefined,
+      "My items": "Items",
+    });
   });
   it("only ever lists pages the web's staff console has", () => {
     const web = new Set(NAV.staff.map((i) => i.to));

@@ -3,8 +3,8 @@ import { NAV } from "@figbloom/shared";
 import { webUrlFor, type ConsoleScreen, type ScreenDetails } from "./consoleScreens";
 
 /**
- * The platform console's areas on the phone (FIG-1904): the pages of the web's (NAV.super_admin). None has a phone screen yet, so
- * each opens the "not on the phone yet" page that names it; the real screens come in a later milestone.
+ * The platform console's areas on the phone (FIG-1904): every active platform page opens on the phone;
+ * Curriculum (unimplemented/retired on API) and Impersonation (security/web-only) stay on the web.
  */
 export const PLATFORM_DETAILS: ScreenDetails = {
   "/platform/tenants": { blurb: "Every school on Figbloom, their plan and status", icon: School },
@@ -19,12 +19,24 @@ export const PLATFORM_DETAILS: ScreenDetails = {
   "/platform/audit": { blurb: "Who did what on the platform, and when", icon: ScrollText },
 };
 
+const PHONE_SCREEN: Record<string, string> = {
+  "/platform/tenants": "PlatformTenants",
+  "/platform/organizations": "PlatformOrganizations",
+  "/platform/health": "PlatformHealth",
+  "/platform/usage": "PlatformUsage",
+  "/platform/incidents": "PlatformIncidents",
+  "/platform/subscriptions": "PlatformSubscriptions",
+  "/platform/invoices": "PlatformInvoices",
+  "/platform/audit": "PlatformAudit",
+};
+
 export const PLATFORM_SCREENS: readonly ConsoleScreen[] = NAV.super_admin.map((item) => ({
   to: item.to,
   label: item.label,
   group: item.group,
   blurb: PLATFORM_DETAILS[item.to]?.blurb ?? "Open it on the web",
   icon: PLATFORM_DETAILS[item.to]?.icon ?? Activity,
+  phone: PHONE_SCREEN[item.to],
 }));
 
 /** Where an area is on the web: the platform's pages have absolute addresses. */

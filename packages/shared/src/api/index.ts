@@ -14,7 +14,10 @@ export * from "./qrCode";
 export { apiLoadSchoolSession, adminAreasFromPermissions, accentFromApi, tenantFromApi, profileFromApi, roleOutsideSchools, viewOfMe, isRole, forgetApiSchools, type ApiSchoolSession, type MeView, type MembershipView } from "./sessionApi";
 export * from "./sessionEvents";
 export * from "./signInFlow";
-export { apiLookupSchool, apiLoginWithSchool, schoolFromInput, parseSchoolLookup, SchoolNotFoundError, type SchoolLookup } from "./schoolLookupApi";
+export {
+  apiLookupSchool, apiSearchSchools, apiLoginWithSchool, schoolFromInput, parseSchoolLookup, parseSchoolSearch,
+  PUBLIC_SCHOOL_SEARCH_MIN_CHARS, SchoolNotFoundError, type SchoolLookup, type PublicSchoolHit,
+} from "./schoolLookupApi";
 export { apiPhoneProfile, apiPhoneSchool, apiMyAdminAreas, apiMySchoolSuspended, apiSetActiveSchool } from "./phoneOpenApi";
 export { apiActiveRole, apiFetchOwnLearner, isNoLearnerError, type OwnLearner } from "./ownLearner";
 export { weekFromFamilyTimetable, workItemFromFamily } from "./studentApi";
@@ -127,4 +130,5 @@ export { auditEventFromApi, API_AUDIT_SEARCH_MAX, AUDIT_SYSTEM_ACTOR } from "./a
 export { apiCreateStudentAccount, apiFetchStudentAccountStatuses, STUDENT_ACCOUNT_STATUS_CONCURRENCY } from "./studentAccountsApi";
 
 export * from "./orgSignupApi";
+export * from "./schoolOperationsApi";
 export * from "./storageApi";

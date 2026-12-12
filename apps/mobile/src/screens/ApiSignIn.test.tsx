@@ -16,6 +16,7 @@ jest.mock("../lib/signInHold", () => ({ holdSignIn: jest.fn(), commitSignIn: jes
 jest.mock("@figbloom/shared", () => ({
   ...jest.requireActual("@figbloom/shared"),
   apiLookupSchool: jest.fn(),
+  apiSearchSchools: jest.fn(),
   apiLoginWithLoginId: jest.fn(),
   signInWithEmail: jest.fn(),
   apiMe: jest.fn(),
@@ -30,6 +31,7 @@ jest.mock("@figbloom/shared", () => ({
 
 const m = (fn: unknown) => fn as jest.Mock;
 const apiLookupSchool = m(shared.apiLookupSchool);
+const apiSearchSchools = m(shared.apiSearchSchools);
 const apiLoginWithLoginId = m(shared.apiLoginWithLoginId);
 const signInWithEmail = m(shared.signInWithEmail);
 const apiMe = m(shared.apiMe);
@@ -63,9 +65,10 @@ function meAnswer(over: { status?: string; must?: boolean; platform?: string | n
 beforeEach(async () => {
   await AsyncStorage.clear();
   shared.initBackend({ kind: "api", apiUrl: "https://api.example.test" });
-  for (const fn of [apiLookupSchool, apiLoginWithLoginId, signInWithEmail, apiMe, apiLogout, continueSignIn, apiRequestPasswordReset, apiChangePassword, apiMfaEnroll, apiMfaVerify, apiMfaChallenge, m(holdSignIn), m(commitSignIn), m(discardSignIn)]) fn.mockReset();
+  for (const fn of [apiLookupSchool, apiSearchSchools, apiLoginWithLoginId, signInWithEmail, apiMe, apiLogout, continueSignIn, apiRequestPasswordReset, apiChangePassword, apiMfaEnroll, apiMfaVerify, apiMfaChallenge, m(holdSignIn), m(commitSignIn), m(discardSignIn)]) fn.mockReset();
   m(commitSignIn).mockReturnValue(true);
   apiLookupSchool.mockResolvedValue({ tenantId: TENANT, name: "Kijani Ridge Academy" });
+  apiSearchSchools.mockResolvedValue([]);
   apiLoginWithLoginId.mockResolvedValue({});
   signInWithEmail.mockResolvedValue("user-1");
   apiMe.mockResolvedValue(meAnswer());
@@ -117,6 +120,21 @@ describe("the school", () => {
     fireEvent.press(screen.getByText("Change"));
     expect(screen.getByText("School address")).toBeTruthy();
     expect(screen.queryByText("Your ID")).toBeNull();
+  });
+
+  it("shows live school-name search suggestions and selects one on tap", async () => {
+    jest.useFakeTimers();
+    apiSearchSchools.mockResolvedValueOnce([{ tenantId: TENANT, slug: "kijani", name: "Kijani Ridge Academy" }]);
+    await open();
+    type("e.g. alliance", "Kijani");
+    await act(async () => {
+      jest.advanceTimersByTime(350);
+    });
+    expect(apiSearchSchools).toHaveBeenCalledWith("Kijani");
+    expect(await find("Kijani Ridge Academy")).toBeTruthy();
+    fireEvent.press(screen.getByLabelText("Select Kijani Ridge Academy"));
+    expect(screen.getByText("Your ID")).toBeTruthy();
+    expect(apiLookupSchool).not.toHaveBeenCalled();
   });
 
   it("says plainly when there is no school at that address, and offers no list to pick from", async () => {
