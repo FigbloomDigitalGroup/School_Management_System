@@ -1,18 +1,21 @@
 import { useEffect, useState } from "react";
 import {
   AI_COMMENT_BATCH, chunk, draftReportComments, learnerForAi,
+  apiCanWriteCompetencyRatings, apiPublishClassReportCard, apiReportCardRights, assessmentIdsOf, onApi, reportCardsCapabilities,
   defaultReportCardOptions, fetchClassReportCards, fetchReportCardSetup, fetchTermExams, fetchUnpublishedMarks, gradingSchemeFor, rubricFor,
   prepareClassReportCards, reportCardFileName, saveReportCardComments, saveReportCards, saveTeacherComment,
   setReportCardsPublished, suggestComment, type ReportCardOptions, type StoredReportCard,
   CAPACITY_LABEL, fetchDocumentSignatures, signatureDate, signatureFor, signDocuments, type StoredSignature,
 } from "@figbloom/shared";
 import { CompetencyRatings } from "../../components/CompetencyRatings";
+import { ReportCardCommentsDialog } from "./ReportCardCommentsDialog";
+import { ReportCardOptionsView } from "./ReportCardOptionsView";
 import { SignDocumentModal } from "../../components/signatures/SignDocumentModal";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Cell, DataTable, Mono } from "../../components/ui/DataTable";
-import { SelectField, TextArea, TextField } from "../../components/ui/Field";
+import { SelectField, TextArea } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useToast } from "../../components/ui/Toast";
@@ -30,6 +33,7 @@ import { confirmDialog } from "../../components/ui/Confirm";
  * can't prepare or publish.
  */
 export function ReportCards({ teacher = false }: { teacher?: boolean }) {
+  const caps = reportCardsCapabilities();
   const toast = useToast();
   const { tenant, profile } = useTenantSession();
   const [termId, setTermId] = useState("");
@@ -39,11 +43,17 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
   const [reloadKey, setReloadKey] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [commenting, setCommenting] = useState<StoredReportCard | null>(null);
+  // The API build writes a whole class's comments in one dialog (they exist before any card does), opened at a learner or at the top.
+  const [classComments, setClassComments] = useState<{ focus: string | null } | null>(null);
   const [signing, setSigning] = useState(false);
 
   const setup = useAsync(() => fetchReportCardSetup(tenant.id, teacher ? profile.id : undefined), [tenant.id, teacher, profile.id]);
   const terms = setup.data?.terms ?? [];
   const classes = setup.data?.classes ?? [];
+  const canRateCompetencies = useAsync(
+    () => (onApi() ? apiCanWriteCompetencyRatings(tenant.id) : Promise.resolve(true)),
+    [tenant.id],
+  );
 
   // Start on the current term and the first class.
   useEffect(() => {
@@ -58,21 +68,35 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
   // CBE classes are judged on a rubric, so their cards can come from CBE assessments alone, with no exams.
   const isCbe = !!cls && rubricFor(tenant.country, cls.level) !== null;
 
-  const exams = useAsync(() => (termId ? fetchTermExams(termId) : Promise.resolve([])), [termId]);
+  // On the API build the exams are the class's (an API assessment is one class and one subject), so the list follows the class too; and a
+  // class teacher is not offered the choice at all, so the exam and subject lists (refused to them) are not asked for.
+  const apiScope = onApi() ? classId : "";
+  const noExamList = teacher && onApi();
+  const exams = useAsync(() => (termId && !noExamList ? fetchTermExams(termId, classId) : Promise.resolve([])), [termId, apiScope, noExamList]);
   // Every exam with results out counts by default; options start from the class's grading scheme. The default is worked out from the exams
   // of the term that is chosen, once they have arrived: useAsync keeps the previous term's list in `data` while the next one loads, so
   // reading it before `loading` is false made the OLD term's exams the selection (FIG-1387).
-  useEffect(() => { setExamIds(null); }, [termId]);
+  useEffect(() => { setExamIds(null); }, [termId, apiScope]);
   useEffect(() => {
     if (examIds === null && !exams.loading && exams.data) setExamIds(exams.data.filter((e) => e.published).map((e) => e.id));
   }, [exams.data, exams.loading, examIds]);
-  useEffect(() => { setOptions(defaultReportCardOptions(scheme)); }, [classId, scheme]);
+  // What the person may do on the API build: the card carries attendance only for someone who may read it, and fees likewise.
+  const rights = useAsync(() => (onApi() ? apiReportCardRights(tenant.id) : Promise.resolve(null)), [tenant.id]);
+  const attendanceAllowed = rights.data ? rights.data.attendance : true;
+  const feesAllowed = rights.data ? rights.data.fees : true;
+  useEffect(() => {
+    const d = defaultReportCardOptions(scheme);
+    setOptions({ ...d, showAttendance: d.showAttendance && attendanceAllowed, showFees: d.showFees && feesAllowed });
+  }, [classId, scheme, attendanceAllowed, feesAllowed]);
 
   // A card counts only the marks published to the class for that subject (FIG-1388), like the family's Results screen. These are the marks
   // the class has entered but not published, which the cards leave off: listed here so the office can ask for them to be published first.
+  const unpublishedExamIds = caps.selectExamsAndOptions
+    ? (onApi() ? assessmentIdsOf(exams.data ?? [], examIds ?? [], "all") : (examIds ?? []))
+    : (exams.data ?? []).map((e) => e.id);
   const unpublished = useAsync(
-    () => (classId && examIds?.length ? fetchUnpublishedMarks(classId, examIds) : Promise.resolve([])),
-    [classId, (examIds ?? []).join(","), reloadKey],
+    () => (classId && unpublishedExamIds.length && !noExamList ? fetchUnpublishedMarks(classId, unpublishedExamIds) : Promise.resolve([])),
+    [classId, unpublishedExamIds.join(","), reloadKey],
   );
   const leftOff = (() => {
     const bySubject = new Map<string, string[]>();
@@ -91,7 +115,10 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
   // The office signs as principal, a class teacher as class teacher; both
   // are stamped on the PDF while the card is unchanged since signing.
   const capacity = teacher ? "class_teacher" : "principal";
-  const sigs = useAsync(() => fetchDocumentSignatures("report_card", rows.map((c) => c.id)), [cards.data, reloadKey]);
+  const sigs = useAsync(
+    () => (caps.signatures && rows.length ? fetchDocumentSignatures("report_card", rows.map((c) => c.id)) : Promise.resolve([] as StoredSignature[])),
+    [caps.signatures, cards.data, reloadKey],
+  );
   const signatures: StoredSignature[] = sigs.data ?? [];
   const unsigned = rows.filter((c) => !signatureFor(signatures, c.id, capacity, { currentOnly: true }));
 
@@ -103,6 +130,25 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
   }
 
   const prepare = () => run("prepare", async () => {
+    if (onApi()) {
+      if (!termId || !classId) return;
+      if (caps.selectExamsAndOptions && (!options || !examIds)) return;
+      // The assessments behind the chosen exams, and the options as ticked: `showActivities` is never sent (the API refuses it).
+      const choice = caps.selectExamsAndOptions && options && examIds
+        ? { assessmentIds: assessmentIdsOf(exams.data ?? [], examIds, "counted"), options }
+        : undefined;
+      const asDraft = caps.draftWorkflow;
+      const { learnerCount } = await apiPublishClassReportCard(tenant.id, termId, classId, choice, asDraft ? { draft: true } : undefined);
+      toast(learnerCount
+        ? (asDraft
+          ? `${learnerCount} draft report card${learnerCount === 1 ? "" : "s"} prepared. Review comments and press Send to families when ready.`
+          : `Report cards published for ${learnerCount} learner${learnerCount === 1 ? "" : "s"}.`)
+        : (asDraft
+          ? "Draft prepared. No learners had published marks, CBE results, or competency ratings in this class yet."
+          : "Published. No learners had published marks, CBE results, or competency ratings in this class yet."));
+      setReloadKey((k) => k + 1);
+      return;
+    }
     if (!options || !examIds) return;
     const prepared = await prepareClassReportCards({
       tenantId: tenant.id,
@@ -117,7 +163,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
     setReloadKey((k) => k + 1);
   });
 
-  const ai = useAiStatus();
+  const ai = useAiStatus(caps.aiComments);
 
   // Bloom (AI) drafts the empty comment boxes on cards not yet sent. They stay drafts
   // until someone reads them and sends the class.
@@ -198,8 +244,14 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
         eyebrow={term ? `Report cards · ${term.name.toLowerCase()}` : "Report cards"}
         title="Report cards"
         blurb={teacher
-          ? "Your class's report cards for the term. Write the class teacher's comment for each learner and download them. The office prepares and sends them to families."
-          : "Prepare a class's report cards from the term's exams, add comments, download them to print, and send them to families, who can then download their own from Results."}
+          ? (caps.comments
+            ? (onApi()
+              ? "Write the class teacher's comment for each learner, and download your class's report cards once the office has published them. The comments go onto the cards when the office publishes the class."
+              : "Your class's report cards for the term. Write the class teacher's comment for each learner and download them. The office prepares and sends them to families.")
+            : "Your class's published report cards for the term. Download individual cards or the class results sheet. The office publishes report cards.")
+          : (caps.draftWorkflow
+            ? "Prepare a class's report cards from the term's exams, add comments, download them to print, and send them to families, who can then download their own from Results."
+            : "Publish a class's report cards from the exams you choose, the term's CBE results and competency ratings, add comments, and download PDFs to print. Publishing sends them to families straight away.")}
         actions={rows.length ? (
           <div className="flex flex-wrap gap-2">
             <Button disabled={!!busy} onClick={() => download(rows, "sheet")}>{busy === "sheet" ? "Preparing…" : "Results sheet (PDF)"}</Button>
@@ -224,63 +276,105 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
               <SelectField id="rc-class" label="Class" value={classId} onChange={(e) => setClassId(e.target.value)} options={classes.map((c) => ({ value: c.id, label: c.name }))} />
             </div>
 
-            {!teacher && options && (
+            {!terms.length && (
+              <p className="rounded-lg border border-line bg-white px-4 py-4 text-[13px] text-ink-faint">
+                {teacher
+                  ? "No terms are available to your account yet, or no report cards have been published for your classes."
+                  : "Start a term in School settings first."}
+              </p>
+            )}
+
+            {!teacher && options && terms.length > 0 && (
               <section className="rounded-lg border border-line bg-white p-4">
-                <h2 className="text-[14px] font-semibold">{rows.length ? "Prepare again" : "Prepare this class"}</h2>
+                <h2 className="text-[14px] font-semibold">
+                  {caps.draftWorkflow
+                    ? (rows.length ? "Prepare again" : "Prepare this class")
+                    : (rows.length ? "Publish again" : "Publish this class")}
+                </h2>
                 <p className="mt-0.5 text-[12px] text-ink-faint">
-                  Each subject shows a column per exam and the average of the exams a learner sat. Preparing again updates the drafts and keeps comments; cards already sent to families stay as they were.
+                  {caps.selectExamsAndOptions
+                    ? (caps.draftWorkflow
+                      ? "Each subject shows a column per exam and the average of the exams a learner sat. Preparing again updates the drafts and keeps comments; cards already sent to families stay as they were."
+                      : "Each subject shows a column per exam and the average of the exams a learner sat. Publishing sends the cards to families straight away. Publishing again sends a new version, and families see the newest.")
+                    : "Publishes a report-card snapshot from every published assessment, published CBE assessment, and competency rating for this class and term."}
                 </p>
-                <div className="mt-3 text-[12px] font-medium text-ink-soft">Exams that count</div>
-                {exams.loading ? <p className="mt-1 text-[12.5px] text-ink-faint">Loading exams…</p> : !(exams.data ?? []).length ? (
-                  <p className="mt-1 text-[12.5px] text-ink-faint">
-                    {isCbe ? "No exams this term. The report cards will carry this term's published CBE assessments and the core competencies." : "No exams this term. Set them up under Exams."}
-                  </p>
-                ) : (
-                  <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-2">
-                    {(exams.data ?? []).map((e) => (
-                      <label key={e.id} className="flex items-center gap-2 text-[13px]">
-                        <input type="checkbox" style={{ accentColor: "#17402A" }} checked={examIds?.includes(e.id) ?? false}
-                          onChange={(ev) => setExamIds((ids) => ev.target.checked ? [...(ids ?? []), e.id] : (ids ?? []).filter((x) => x !== e.id))} />
-                        {e.name}{!e.published && <span className="text-[11px] text-ink-faint">(no results out)</span>}
-                      </label>
-                    ))}
-                  </div>
+                {caps.selectExamsAndOptions && (
+                  <>
+                    <div className="mt-3 text-[12px] font-medium text-ink-soft">Exams that count</div>
+                    {exams.loading ? <p className="mt-1 text-[12.5px] text-ink-faint">Loading exams…</p> : !(exams.data ?? []).length ? (
+                      <p className="mt-1 text-[12.5px] text-ink-faint">
+                        {isCbe ? "No exams this term. The report cards will carry this term's published CBE assessments and the core competencies." : "No exams this term. Set them up under Exams."}
+                      </p>
+                    ) : (
+                      <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-2">
+                        {(exams.data ?? []).map((e) => (
+                          <label key={e.id} className="flex items-center gap-2 text-[13px]">
+                            <input type="checkbox" style={{ accentColor: "#17402A" }} checked={examIds?.includes(e.id) ?? false}
+                              onChange={(ev) => setExamIds((ids) => ev.target.checked ? [...(ids ?? []), e.id] : (ids ?? []).filter((x) => x !== e.id))} />
+                            {e.name}
+                            {e.publishedAssessmentIds && e.published && <span className="text-[11px] text-ink-faint">({e.publishedAssessmentIds.length} subject{e.publishedAssessmentIds.length === 1 ? "" : "s"})</span>}
+                            {!e.published && <span className="text-[11px] text-ink-faint">(no results out)</span>}
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
                 {!exams.loading && !unpublished.loading && leftOff.length > 0 && (
                   <p role="note" className="mt-3 rounded-md border border-warn-ink/30 bg-warn-ink/5 px-3 py-2 text-[12px] leading-relaxed text-warn-ink">
-                    Left off these cards, because the marks are not published to this class yet: {leftOff.join(", ")}. Ask the teacher to publish them in the Gradebook, then prepare again.
+                    Left off these cards, because the marks are not published to this class yet: {leftOff.join(", ")}. Ask the teacher to publish them in the Gradebook, then {caps.draftWorkflow ? "prepare" : "publish"} again.
                   </p>
                 )}
-                <div className="mt-3 flex flex-wrap items-end gap-x-5 gap-y-2">
-                  {([
-                    ["showPosition", "Position in class"],
-                    ["showAttendance", "Attendance"],
-                    ["showFees", "Fee balance"],
-                    ["showActivities", "Clubs and achievements"],
-                  ] as const).map(([key, label]) => (
-                    <label key={key} className="flex items-center gap-2 text-[13px]">
-                      <input type="checkbox" style={{ accentColor: "#17402A" }} checked={options[key]}
-                        onChange={(e) => setOptions({ ...options, [key]: e.target.checked })} />
-                      {label}
-                    </label>
-                  ))}
-                  <div className="w-[190px]">
-                    <TextField id="rc-next-term" label="Next term begins (optional)" type="date" value={options.nextTermBegins ?? ""}
-                      onChange={(e) => setOptions({ ...options, nextTermBegins: e.target.value || null })} />
-                  </div>
-                </div>
-                {scheme === "cbc" && options.showPosition && (
-                  <p className="mt-2 text-[11.5px] text-warn-ink">CBC report cards usually leave out position. It's on for this class.</p>
+                {caps.selectExamsAndOptions && (
+                  <>
+                    <ReportCardOptionsView
+                      options={options}
+                      onChange={setOptions}
+                      scheme={scheme}
+                      showActivities={caps.activitiesOption}
+                      attendanceAllowed={attendanceAllowed}
+                      feesAllowed={feesAllowed}
+                    />
+                  </>
                 )}
                 <div className="mt-4">
-                  <Button variant="accent" disabled={!!busy || exams.loading || (!examIds?.length && !isCbe)} onClick={prepare}>
-                    {busy === "prepare" ? "Preparing…" : rows.length ? "Prepare again" : "Prepare report cards"}
+                  <Button
+                    variant="accent"
+                    disabled={!!busy || (caps.selectExamsAndOptions ? (exams.loading || examIds === null || (!examIds.length && !isCbe)) : (!termId || !classId))}
+                    onClick={prepare}
+                  >
+                    {busy === "prepare"
+                      ? (caps.draftWorkflow ? "Preparing…" : "Publishing…")
+                      : caps.draftWorkflow
+                        ? (rows.length ? "Prepare again" : "Prepare report cards")
+                        : (rows.length ? "Publish again" : "Publish report cards")}
                   </Button>
                 </div>
               </section>
             )}
 
-            {isCbe && termId && <CompetencyRatings tenantId={tenant.id} termId={termId} classId={classId} />}
+            {onApi() && caps.comments && termId && classId && (
+              <section className="rounded-lg border border-line bg-white p-4">
+                <h2 className="text-[14px] font-semibold">Comments</h2>
+                <p className="mt-0.5 text-[12px] text-ink-faint">
+                  {teacher
+                    ? "The class teacher's comment for each learner. It goes onto the report cards when the office publishes the class."
+                    : "The class teacher's and the principal's comment for each learner. They go onto the cards when the class is published, and can be written before. A comment changed after publishing reaches families with the next publication."}
+                </p>
+                <div className="mt-3">
+                  <Button disabled={!!busy} onClick={() => setClassComments({ focus: null })}>Write comments</Button>
+                </div>
+              </section>
+            )}
+
+            {isCbe && termId && (
+              <CompetencyRatings
+                tenantId={tenant.id}
+                termId={termId}
+                classId={classId}
+                readOnly={canRateCompetencies.data === false}
+              />
+            )}
 
             {cards.error ? (
               <p className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">Could not load report cards: {cards.error.message}</p>
@@ -289,33 +383,36 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
             ) : (
               <DataTable
                 title={`${cls?.name ?? "Class"} · ${rows.length} report card${rows.length === 1 ? "" : "s"}`}
-                filters={rows.length ? (
+                filters={rows.length && (caps.signatures || (caps.aiComments && ai?.aiEnabled) || (!teacher && ((caps.comments && !onApi()) || caps.draftWorkflow))) ? (
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button disabled={!!busy || !unsigned.length} onClick={() => setSigning(true)}
-                      title={`Sign as ${CAPACITY_LABEL[capacity].toLowerCase()}; the signature and date go on the PDF`}>
-                      {unsigned.length ? `Sign ${unsigned.length} card${unsigned.length === 1 ? "" : "s"}` : "All signed"}
-                    </Button>
-                    {ai?.aiEnabled && (
+                    {caps.signatures && (
+                      <Button disabled={!!busy || !unsigned.length} onClick={() => setSigning(true)}
+                        title={`Sign as ${CAPACITY_LABEL[capacity].toLowerCase()}; the signature and date go on the PDF`}>
+                        {unsigned.length ? `Sign ${unsigned.length} card${unsigned.length === 1 ? "" : "s"}` : "All signed"}
+                      </Button>
+                    )}
+                    {caps.aiComments && ai?.aiEnabled && (
                       <Button disabled={!!busy || !drafts.length} onClick={aiComments} title={AI_DRAFT_NOTE}>
                         {busy === "ai" ? "Drafting…" : "Draft comments with Bloom"}
                       </Button>
                     )}
-                    {!teacher && <Button disabled={!!busy || !drafts.length} onClick={fillComments}>{busy === "fill" ? "Filling…" : "Suggest missing comments"}</Button>}
-                    {!teacher && drafts.length > 0 && <Button variant="accent" disabled={!!busy} onClick={() => publish(drafts.map((c) => c.id), true)}>Send {drafts.length} to families</Button>}
-                    {!teacher && published.length > 0 && <Button disabled={!!busy} onClick={() => publish(published.map((c) => c.id), false)}>Withdraw all</Button>}
+                    {caps.comments && !teacher && !onApi() && <Button disabled={!!busy || !drafts.length} onClick={fillComments}>{busy === "fill" ? "Filling…" : "Suggest missing comments"}</Button>}
+                    {caps.draftWorkflow && !teacher && drafts.length > 0 && <Button variant="accent" disabled={!!busy} onClick={() => publish(drafts.map((c) => c.id), true)}>Send {drafts.length} to families</Button>}
+                    {caps.draftWorkflow && !teacher && !onApi() && published.length > 0 && <Button disabled={!!busy} onClick={() => publish(published.map((c) => c.id), false)}>Withdraw all</Button>}
                   </div>
                 ) : undefined}
                 columns={[
-                  { key: "name", header: "Learner", width: "1.5fr", render: (c: StoredReportCard) => <Cell sub={`ADM ${c.data.learner.admissionNo}`}>{c.data.learner.name}</Cell> },
+                  { key: "name", header: "Learner", width: "1.5fr", render: (c: StoredReportCard) => <Cell sub={c.data.learner.admissionNo ? `ADM ${c.data.learner.admissionNo}` : undefined}>{c.data.learner.name}</Cell> },
                   { key: "mean", header: "Mean", align: "right", render: (c: StoredReportCard) => <Mono>{c.data.summary.mean === null ? "–" : `${c.data.summary.mean}%`}</Mono> },
                   { key: "grade", header: "Grade", align: "right", render: (c: StoredReportCard) => <Mono>{c.data.summary.grade ?? "–"}</Mono> },
                   ...(anyPosition ? [{ key: "pos", header: "Position", align: "right" as const, render: (c: StoredReportCard) => <Mono>{c.data.summary.position === null ? "–" : `${c.data.summary.position}/${c.data.summary.ranked}`}</Mono> }] : []),
-                  { key: "comments", header: "Comments", width: "1fr", render: (c: StoredReportCard) => (
+                  ...(caps.comments ? [{ key: "comments", header: "Comments", width: "1fr", render: (c: StoredReportCard) => (
                     <span className="text-[12px] text-ink-faint">
                       {[c.teacherComment && "Class teacher", c.principalComment && "Principal"].filter(Boolean).join(" · ") || "None yet"}
+                      {c.onPublishedCard === false && <span className="block text-warn-ink">Changed since sent</span>}
                     </span>
-                  ) },
-                  { key: "signed", header: "Signed", width: "1fr", render: (c: StoredReportCard) => {
+                  ) }] : []),
+                  ...(caps.signatures ? [{ key: "signed", header: "Signed", width: "1fr", render: (c: StoredReportCard) => {
                     const mine = signatures.filter((s) => s.docId === c.id);
                     if (!mine.length) return <span className="text-[12px] text-ink-faint">Not yet</span>;
                     return (
@@ -328,11 +425,11 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
                         ))}
                       </span>
                     );
-                  } },
-                  { key: "status", header: "Status", render: (c: StoredReportCard) => (c.publishedAt ? <Badge tone="ok">Sent</Badge> : <Badge tone="muted">Draft</Badge>) },
+                  } }] : []),
+                  { key: "status", header: "Status", render: (c: StoredReportCard) => (c.publishedAt ? <Badge tone="ok">{caps.draftWorkflow ? "Sent" : "Published"}</Badge> : <Badge tone="muted">Draft</Badge>) },
                   { key: "actions", header: "", align: "right", width: "1.3fr", render: (c: StoredReportCard) => (
                     <div className="flex justify-end gap-1.5">
-                      <Button onClick={() => setCommenting(c)}>Comments</Button>
+                      {caps.comments && <Button onClick={() => (onApi() ? setClassComments({ focus: c.studentId }) : setCommenting(c))}>Comments</Button>}
                       <Button disabled={!!busy} onClick={() => download([c], "cards")}>PDF</Button>
                     </div>
                   ) },
@@ -340,8 +437,8 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
                 rows={rows}
                 rowKey={(c) => c.id}
                 empty={teacher
-                  ? { title: "Not prepared yet", body: "The office hasn't prepared report cards for this class and term yet." }
-                  : { title: "No report cards yet", body: "Choose the exams that count above, then prepare the class." }}
+                  ? { title: caps.draftWorkflow ? "Not prepared yet" : "Not published yet", body: caps.draftWorkflow ? "The office hasn't prepared report cards for this class and term yet." : "The office hasn't published report cards for this class and term yet." }
+                  : { title: "No report cards yet", body: caps.selectExamsAndOptions ? `Choose the exams that count above, then ${caps.draftWorkflow ? "prepare" : "publish"} the class.` : "Publish the class above once assessments or ratings are ready." }}
               />
             )}
           </>
@@ -361,6 +458,22 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
             toast(`Signed ${n} report card${n === 1 ? "" : "s"}. Your signature and the date are on their PDFs.`);
           }}
           onClose={() => setSigning(false)}
+        />
+      )}
+
+      {classComments && cls && termId && (
+        <ReportCardCommentsDialog
+          tenantId={tenant.id}
+          termId={termId}
+          classId={classId}
+          className={cls.name}
+          termName={term?.name ?? "Term"}
+          teacher={teacher}
+          published={published.length > 0}
+          cards={rows}
+          focusLearnerId={classComments.focus}
+          onClose={() => setClassComments(null)}
+          onSaved={(n) => { setClassComments(null); setReloadKey((k) => k + 1); toast(`Comments saved for ${n} learner${n === 1 ? "" : "s"}.`); }}
         />
       )}
 

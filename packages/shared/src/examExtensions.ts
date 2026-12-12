@@ -1,3 +1,6 @@
+import { apiFetchMarkAbsences } from "./api/gradesApi";
+import { apiFetchExamAbsences } from "./api/parentApi";
+import { onApi } from "./backend";
 import { supabase } from "./supabase";
 import { attemptDeadline, SUBMIT_GRACE_MS, type ExamPaperRow, type PaperMode } from "./examPapers";
 import type { Audience } from "./types";
@@ -295,7 +298,12 @@ export async function notifyExamGrant(input: {
 }
 
 /** Missed / excused marks for one exam and subject, keyed by learner, for the Gradebook. */
-export async function fetchMarkAbsences(examId: string, subjectId: string, studentIds: string[]): Promise<Record<string, MarkAbsence>> {
+export async function fetchMarkAbsences(
+  examId: string, subjectId: string, studentIds: string[],
+  /** Needed on the API (a paper belongs to a class); ignored on Supabase. */
+  classId?: string,
+): Promise<Record<string, MarkAbsence>> {
+  if (onApi()) return apiFetchMarkAbsences(examId, subjectId, studentIds, classId);
   if (!studentIds.length) return {};
   const { data, error } = await supabase().from("marks").select("student_id, absence")
     .eq("exam_id", examId).eq("subject_id", subjectId).in("student_id", studentIds).not("absence", "is", null);
@@ -333,6 +341,7 @@ export async function fetchLearnerExamStates(studentId: string): Promise<Map<str
 
 /** Subjects of one exam this learner has no score in because they missed the paper or were excused (published only). */
 export async function fetchExamAbsences(studentId: string, examId: string): Promise<{ name: string; absence: MarkAbsence }[]> {
+  if (onApi()) return apiFetchExamAbsences(studentId, examId);
   const { data, error } = await supabase().from("marks").select("absence, subjects(name)")
     .eq("exam_id", examId).eq("student_id", studentId).not("absence", "is", null)
     .returns<{ absence: MarkAbsence; subjects: { name: string } | null }[]>();

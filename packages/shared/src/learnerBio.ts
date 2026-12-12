@@ -1,3 +1,7 @@
+import { apiClient } from "./api/client";
+import { apiActiveRole } from "./api/ownLearner";
+import { activeTenantId, apiFetchLearnerGuardians } from "./api/peopleApi";
+import { onApi } from "./backend";
 import { supabase } from "./supabase";
 
 /**
@@ -127,6 +131,42 @@ export function bioToInput(b: LearnerBio): LearnerBioInput {
 const BIO_COLUMNS = "full_name, date_of_birth, gender, birth_cert_no, upi_no, nationality, religion, previous_school, bio_updated_at, bio_updated_by";
 
 export async function fetchLearnerBio(studentId: string): Promise<LearnerBio> {
+  if (onApi()) {
+    const tenantId = activeTenantId();
+    if (apiActiveRole() === "parent") {
+      const res = await apiClient().get("/v1/tenants/{tenantId}/me/children", { path: { tenantId }, tenantId });
+      const child = res.children.find((c) => c.learner_id === studentId);
+      if (!child) throw new Error("Child not found.");
+      return {
+        full_name: child.full_name,
+        date_of_birth: child.date_of_birth ?? null,
+        gender: (child.gender === "male" || child.gender === "female") ? child.gender : null,
+        birth_cert_no: child.birth_cert_no ?? null,
+        upi_no: child.upi_no ?? null,
+        nationality: child.nationality ?? null,
+        religion: child.religion ?? null,
+        previous_school: child.previous_school ?? null,
+        bio_updated_at: null,
+        bio_updated_by: null,
+      };
+    }
+    const { learner } = await apiClient().get("/v1/tenants/{tenantId}/learners/{learnerId}", {
+      path: { tenantId, learnerId: studentId },
+      tenantId,
+    });
+    return {
+      full_name: learner.full_name,
+      date_of_birth: learner.date_of_birth ?? null,
+      gender: learner.gender ?? null,
+      birth_cert_no: learner.birth_cert_no ?? null,
+      upi_no: learner.upi_no ?? null,
+      nationality: learner.nationality ?? null,
+      religion: learner.religion ?? null,
+      previous_school: learner.previous_school ?? null,
+      bio_updated_at: learner.bio_updated_at ?? null,
+      bio_updated_by: learner.bio_updated_by ?? null,
+    };
+  }
   const { data, error } = await supabase().from("students").select(BIO_COLUMNS).eq("id", studentId).single<LearnerBio>();
   if (error) throw new Error(error.message);
   return data;
@@ -134,6 +174,28 @@ export async function fetchLearnerBio(studentId: string): Promise<LearnerBio> {
 
 /** Save the changed fields. Returns which were applied and which went to the office. */
 export async function saveLearnerBio(studentId: string, changes: Partial<LearnerBioInput>): Promise<{ saved: string[]; pending: string[] }> {
+  if (onApi()) {
+    const tenantId = activeTenantId();
+    if (apiActiveRole() === "parent") {
+      return apiClient().put("/v1/tenants/{tenantId}/me/children/{learnerId}/bio", {
+        path: { tenantId, learnerId: studentId },
+        tenantId,
+        body: changes as Record<string, unknown>,
+      });
+    }
+    const body: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(changes)) {
+      if (v !== undefined) body[k] = v;
+    }
+    if (Object.keys(body).length > 0) {
+      await apiClient().patch("/v1/tenants/{tenantId}/learners/{learnerId}", {
+        path: { tenantId, learnerId: studentId },
+        tenantId,
+        body: body as never,
+      });
+    }
+    return { saved: Object.keys(body), pending: [] };
+  }
   const { data, error } = await supabase().rpc("set_child_bio", { p_student_id: studentId, p_bio: changes });
   if (error) throw new Error(error.message);
   return data as { saved: string[]; pending: string[] };
@@ -141,6 +203,49 @@ export async function saveLearnerBio(studentId: string, changes: Partial<Learner
 
 /** The learner's open request, if any. */
 export async function fetchPendingBioRequest(studentId: string): Promise<BioRequest | null> {
+  if (onApi()) {
+    const tenantId = activeTenantId();
+    if (apiActiveRole() === "parent") {
+      const r = await apiClient().get("/v1/tenants/{tenantId}/me/children/{learnerId}/bio-request", {
+        path: { tenantId, learnerId: studentId },
+        tenantId,
+      });
+      if (!r.request) return null;
+      const req = r.request as Record<string, unknown>;
+      return {
+        id: String(req.id),
+        tenant_id: String(req.tenant_id),
+        student_id: String(req.learner_id),
+        requested_by: (req.requested_by as string | null) ?? null,
+        changes: (req.changes as BioRequest["changes"]) ?? {},
+        previous: (req.previous as BioRequest["previous"]) ?? {},
+        status: req.status as BioRequest["status"],
+        decided_by: (req.decided_by as string | null) ?? null,
+        decided_at: (req.decided_at as string | null) ?? null,
+        note: (req.note as string | null) ?? null,
+        created_at: String(req.created_at),
+      };
+    }
+    const r = await apiClient().get("/v1/tenants/{tenantId}/learners/{learnerId}/bio-requests", {
+      path: { tenantId, learnerId: studentId },
+      tenantId,
+    });
+    const pending = (r.requests as Record<string, unknown>[]).find((x) => x.status === "pending");
+    if (!pending) return null;
+    return {
+      id: String(pending.id),
+      tenant_id: String(pending.tenant_id),
+      student_id: String(pending.learner_id),
+      requested_by: (pending.requested_by as string | null) ?? null,
+      changes: (pending.changes as BioRequest["changes"]) ?? {},
+      previous: (pending.previous as BioRequest["previous"]) ?? {},
+      status: pending.status as BioRequest["status"],
+      decided_by: (pending.decided_by as string | null) ?? null,
+      decided_at: (pending.decided_at as string | null) ?? null,
+      note: (pending.note as string | null) ?? null,
+      created_at: String(pending.created_at),
+    };
+  }
   const { data, error } = await supabase().from("student_bio_requests").select("*")
     .eq("student_id", studentId).eq("status", "pending").maybeSingle<BioRequest>();
   if (error) throw new Error(error.message);
@@ -154,6 +259,24 @@ export interface PendingBioRequest extends BioRequest {
 
 /** Every open request at a school, oldest first, with who it's for and who asked. */
 export async function fetchPendingBioRequests(tenantId: string): Promise<PendingBioRequest[]> {
+  if (onApi()) {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/bio-requests", { path: { tenantId }, tenantId });
+    return (r.requests as Record<string, unknown>[]).map((req) => ({
+      id: String(req.id),
+      tenant_id: String(req.tenant_id),
+      student_id: String(req.learner_id),
+      requested_by: (req.requested_by as string | null) ?? null,
+      changes: (req.changes as BioRequest["changes"]) ?? {},
+      previous: (req.previous as BioRequest["previous"]) ?? {},
+      status: req.status as BioRequest["status"],
+      decided_by: (req.decided_by as string | null) ?? null,
+      decided_at: (req.decided_at as string | null) ?? null,
+      note: (req.note as string | null) ?? null,
+      created_at: String(req.created_at),
+      student_name: String(req.learner_name ?? "A learner"),
+      requester_name: (req.requester_name as string | null) ?? null,
+    }));
+  }
   const sb = supabase();
   const { data, error } = await sb.from("student_bio_requests").select("*")
     .eq("tenant_id", tenantId).eq("status", "pending").order("created_at").returns<BioRequest[]>();
@@ -181,6 +304,32 @@ export async function fetchPendingBioRequests(tenantId: string): Promise<Pending
 
 /** The office approves or rejects; the guardian who asked can withdraw (approve false). */
 export async function decideBioRequest(requestId: string, approve: boolean, note?: string): Promise<void> {
+  if (onApi()) {
+    const tenantId = activeTenantId();
+    if (apiActiveRole() === "parent") {
+      const children = await apiClient().get("/v1/tenants/{tenantId}/me/children", { path: { tenantId }, tenantId });
+      for (const c of children.children) {
+        const req = await apiClient().get("/v1/tenants/{tenantId}/me/children/{learnerId}/bio-request", {
+          path: { tenantId, learnerId: c.learner_id },
+          tenantId,
+        });
+        if (req.request && (req.request as { id?: string }).id === requestId) {
+          await apiClient().post("/v1/tenants/{tenantId}/me/children/{learnerId}/bio-request/{requestId}/withdraw", {
+            path: { tenantId, learnerId: c.learner_id, requestId },
+            tenantId,
+          });
+          return;
+        }
+      }
+      return;
+    }
+    await apiClient().post("/v1/tenants/{tenantId}/bio-requests/{requestId}/decide", {
+      path: { tenantId, requestId },
+      tenantId,
+      body: { approve, note: note ?? null },
+    });
+    return;
+  }
   const { error } = await supabase().rpc("decide_bio_request", { p_request_id: requestId, p_approve: approve, p_note: note ?? null });
   if (error) throw new Error(error.message);
 }
@@ -197,6 +346,7 @@ export interface LearnerGuardianContact {
 
 /** The learner's guardians and how to reach them, for the office. */
 export async function fetchLearnerGuardians(studentId: string): Promise<LearnerGuardianContact[]> {
+  if (onApi()) return apiFetchLearnerGuardians(studentId);
   const { data, error } = await supabase().from("guardians")
     .select("profile_id, relationship, profiles(full_name, phone, alt_phone, email)").eq("student_id", studentId)
     .returns<{ profile_id: string; relationship: LearnerGuardianContact["relationship"]; profiles: { full_name: string; phone: string | null; alt_phone: string | null; email: string | null } | null }[]>();

@@ -6,7 +6,7 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { Bell, Mail, Menu, SquareCheck, Table2 } from "lucide-react-native";
 import { accentFor, fontSize } from "./theme";
-import { NAV_THEME, tabIcon } from "./navShared";
+import { NAV_THEME, tabIcon, useTabBarStyle } from "./navShared";
 
 import { TeacherAttendance } from "./screens/teacher/Attendance";
 import { TeacherGradebook } from "./screens/teacher/Gradebook";
@@ -66,6 +66,8 @@ export interface TeacherSession {
   fullName: string;
   accent: string;
   country: string;
+  /** The school's IANA time zone (FIG-1514: registers are dated and sessioned by school time). Absent means Africa/Nairobi. */
+  timezone?: string;
 }
 
 /** Timetable/Classes/Leave/Account live under the "More" tab rather than as
@@ -104,6 +106,7 @@ function MoreStack({ session }: { session: TeacherSession }) {
 /** The teacher's whole app: five tabs, with everything else under More. */
 export function TeacherNavigation({ session }: { session: TeacherSession }) {
   const { t, scheme, accentInk } = useTheme();
+  const tabBarStyle = useTabBarStyle();
   const a = accentFor(session.accent);
   // Registers and marks saved on this phone go out as soon as the app opens, not only when a screen asks.
   useQueueSync(session.profileId);
@@ -124,7 +127,7 @@ export function TeacherNavigation({ session }: { session: TeacherSession }) {
           // it also steps aside for the keyboard instead of eating a third of a form.
           tabBarAllowFontScaling: false,
           tabBarHideOnKeyboard: true,
-          tabBarStyle: { height: 62, paddingBottom: 8, paddingTop: 6 },
+          tabBarStyle,
         }}
       >
         <Tab.Screen name="Attendance" options={tabIcon(SquareCheck)}>

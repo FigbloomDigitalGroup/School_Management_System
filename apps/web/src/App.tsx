@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
-import { adminAccessFor, fetchMyOrganizations, showsLeaveToApprove, showsStaffLeave, fetchParentUnreadCount, fetchTeacherUnreadNoticeCount, homeRouteFor, logOrganizationAccess, mayOpenAdminPage, NAV, pageIsNotForInstitution, pageOfPath, roleLabel, showsAdminSwitch, showsMyHr, subscribeAnnouncements, supabase, type Role, type Tenant } from "@figbloom/shared";
+import { adminAccessFor, fetchMyOrganizations, fetchPlatformNavCounts, showsLeaveToApprove, showsStaffLeave, fetchParentUnreadCount, fetchTeacherUnreadNoticeCount, homeRouteFor, logOrganizationAccess, mayOpenAdminPage, NAV, pageIsNotForInstitution, pageOfPath, peopleCapabilities, roleLabel, showsAdminSwitch, showsMyHr, signOutHere, subscribeAnnouncements, type Role, type Tenant } from "@figbloom/shared";
 import { TenantTheme } from "./components/TenantTheme";
 import { ConfirmHost } from "./components/ui/Confirm";
 import { ToastHost } from "./components/ui/Toast";
@@ -64,8 +64,7 @@ import { MyChats } from "./screens/chat/MyChats";
 import { useChatUnread } from "./lib/useChatUnread";
 
 import { Attendance } from "./screens/teacher/Attendance";
-import { K12Gradebook } from "./screens/teacher/K12Gradebook";
-import { GpaGradebook } from "./screens/teacher/GpaGradebook";
+import { GradebookRouter } from "./screens/teacher/GradebookRouter";
 import { TeacherTimetable } from "./screens/teacher/Timetable";
 import { TeacherClasses } from "./screens/teacher/Classes";
 import { TeacherMySections } from "./screens/teacher/MySections";
@@ -179,16 +178,11 @@ const PLATFORM_PAGES: Record<string, JSX.Element> = {
 
 /** Counts, not fake round numbers — a badge is omitted rather than shown as "0". */
 async function fetchNavBadges(): Promise<Record<string, string>> {
-  const sb = supabase();
-  const [{ count: tenantCount }, { count: openIncidents }, { count: dueInvoices }] = await Promise.all([
-    sb.from("tenants").select("id", { count: "exact", head: true }),
-    sb.from("platform_incidents").select("id", { count: "exact", head: true }).neq("status", "resolved"),
-    sb.from("platform_invoices").select("id", { count: "exact", head: true }).eq("status", "due"),
-  ]);
+  const counts = await fetchPlatformNavCounts();
   const badges: Record<string, string> = {};
-  if (tenantCount) badges["/platform/tenants"] = String(tenantCount);
-  if (openIncidents) badges["/platform/incidents"] = String(openIncidents);
-  if (dueInvoices) badges["/platform/invoices"] = String(dueInvoices);
+  if (counts.tenants) badges["/platform/tenants"] = String(counts.tenants);
+  if (counts.openIncidents) badges["/platform/incidents"] = String(counts.openIncidents);
+  if (counts.dueInvoices) badges["/platform/invoices"] = String(counts.dueInvoices);
   return badges;
 }
 
@@ -233,7 +227,7 @@ function SuspendedSignOut() {
     // Also kept for this tab: signing out reloads the session, and the plain
     // "no session, go to sign-in" redirect can land after this one and drop its state.
     try { sessionStorage.setItem(SUSPENDED_NOTICE_KEY, "1"); } catch { /* private mode: the state below still carries it */ }
-    void supabase().auth.signOut({ scope: "local" }).finally(() => {
+    void signOutHere().finally(() => {
       if (alive) nav("/signin", { replace: true, state: { suspended: true } });
     });
     return () => { alive = false; };
@@ -473,7 +467,7 @@ function InstitutionGate({ children }: { children: ReactNode }) {
 /** The overview for full admins; a page of their own areas for a teacher or other staff member who holds some. */
 function AdminHome() {
   const session = useTenantSession();
-  return adminAccessFor(session.profile.role, session.adminAreas, session.actingForTenant) === "all" ? <AdminDashboard /> : <AreasHome />;
+  return adminAccessFor(session.profile.role, session.adminAreas, session.actingForTenant, session.delegatedOrgConsole) === "all" ? <AdminDashboard /> : <AreasHome />;
 }
 
 /** A teacher's own console home, relative to /s/<slug>/ (what the console switch links back to). */
@@ -488,7 +482,7 @@ const teacherHome = (tenant: Tenant) => homeRouteFor("teacher", tenant.slug, ten
 const AdminShell = ({ page, children }: { page: string; children: ReactNode }) => {
   const session = useTenantSession();
   const nav = useNavigate();
-  const access = adminAccessFor(session.profile.role, session.adminAreas, session.actingForTenant);
+  const access = adminAccessFor(session.profile.role, session.adminAreas, session.actingForTenant, session.delegatedOrgConsole);
   const full = access === "all";
   async function exitToOrganization() {
     const org = session.actingOrganization;
@@ -514,6 +508,8 @@ const AdminShell = ({ page, children }: { page: string; children: ReactNode }) =
         user={{ id: session.profile.id, name: session.profile.full_name, avatarUrl: session.profile.avatar_url, roleLabel: session.actingForTenant ? "Org admin (acting)" : session.profile.staff_title ?? (full ? "Principal" : "Admin") }}
         hiddenNav={[
           ...(full ? [] : NAV.school_admin.map((i) => i.to).filter((to) => !mayOpenAdminPage(access, to))),
+          // the bulk sign-in invitations page exists on the API build only (the Supabase build has no such page)
+          ...(peopleCapabilities().signInInvitations ? [] : ["admin/sign-in-invitations"]),
           ...(myHrShown ? [] : ["admin/my-hr"]),
           ...(approvalsShown ? [] : ["admin/leave-to-approve"]),
         ]}
@@ -630,12 +626,6 @@ function StaffLeave() {
   return <Navigate to={`/s/${session.tenant.slug}/staff`} replace />;
 }
 
-/** One "Gradebook" nav entry, two different screens underneath — K-12's letter-grade/class-mean model vs higher-ed's credit/GPA one (FIG-330). */
-function GradebookRouter() {
-  const { tenant } = useTenantSession();
-  return tenant.institution_type === "higher_ed" ? <GpaGradebook /> : <K12Gradebook />;
-}
-
 const ParentShell = ({ children }: { children: ReactNode }) => {
   const session = useTenantSession();
   // Polled the same way as the teacher's notice badge, for the same reason —
@@ -718,7 +708,7 @@ function FullPageSkeleton() {
 function PendingOrgHold({ name }: { name: string }) {
   const nav = useNavigate();
   async function signOut() {
-    await supabase().auth.signOut({ scope: "local" });
+    await signOutHere();
     nav("/signin", { replace: true });
   }
   return (

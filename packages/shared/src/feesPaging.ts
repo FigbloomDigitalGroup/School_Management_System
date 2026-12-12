@@ -1,4 +1,6 @@
 import { supabase } from "./supabase";
+import { apiFetchFeesExtras, apiTermInvoiceRows } from "./api/feesApi";
+import { onApi } from "./backend";
 import { fetchAllPages, pageError } from "./paging";
 import { targetYearLabel } from "./levels";
 import type { FeeItem, InvoiceStatus } from "./types";
@@ -52,7 +54,18 @@ export function groupFeeItems(items: FeeItem[]): FeeBand[] {
 
 // ---------------------------------------------------------------- figures
 
-export interface InvoiceAmounts { id: string; student_id: string; total_cents: number; paid_cents: number; status: InvoiceStatus }
+export interface InvoiceAmounts {
+  id: string;
+  student_id: string;
+  total_cents: number;
+  paid_cents: number;
+  status: InvoiceStatus;
+  /**
+   * Set on the API build only: the API read already holds the learner, so the largest balances need no second read
+   * (Supabase reads the names for the top ten only, in fetchLargestBalances).
+   */
+  api?: { studentName: string; cls: string; chargesCents: number };
+}
 
 export interface TermFigures {
   invoices: number;
@@ -87,6 +100,12 @@ export function termFigures(rows: Pick<InvoiceAmounts, "total_cents" | "paid_cen
 
 /** Every invoice of the term, only its amounts and status: one light read for the figures and the largest balances. */
 export async function fetchTermAmounts(tenantId: string, termId: string): Promise<InvoiceAmounts[]> {
+  if (onApi()) {
+    return (await apiTermInvoiceRows(tenantId, termId)).map((r) => ({
+      id: r.id, student_id: r.learnerId, total_cents: r.total, paid_cents: r.paid, status: r.status,
+      api: { studentName: r.studentName, cls: r.cls, chargesCents: r.charges },
+    }));
+  }
   return fetchAllPages<InvoiceAmounts>((from, to) =>
     supabase().from("fee_invoices").select("id, student_id, total_cents, paid_cents, status").eq("tenant_id", tenantId).eq("term_id", termId)
       .order("id").range(from, to).returns<InvoiceAmounts[]>());
@@ -97,6 +116,11 @@ export async function fetchLargestBalances(amounts: InvoiceAmounts[], n = 10): P
   const top = amounts.filter((r) => r.paid_cents < r.total_cents)
     .sort((a, b) => (b.total_cents - b.paid_cents) - (a.total_cents - a.paid_cents)).slice(0, n);
   if (top.length === 0) return [];
+  if (onApi()) {
+    return top.map((t) => ({
+      id: t.id, name: t.api?.studentName ?? "Unknown learner", cls: t.api?.cls ?? "—", billed: t.total_cents, charges: t.api?.chargesCents ?? 0, paid: t.paid_cents,
+    }));
+  }
   const { data, error } = await supabase().from("fee_invoices").select("id, charges_cents, students(full_name, classes(name))")
     .in("id", top.map((t) => t.id))
     .returns<{ id: string; charges_cents: number; students: { full_name: string; classes: { name: string } | null } | null }[]>();
@@ -146,6 +170,22 @@ const clean = (q: string) => q.trim().replace(/[,()"*\\%:]/g, " ").replace(/\s+/
  * matches. Search covers the learner's name, admission number and class.
  */
 export async function fetchCollectionPage(tenantId: string, termId: string, opts: { filter: CollectionFilter; query?: string; offset: number; limit: number }): Promise<{ rows: CollectionRow[]; total: number }> {
+  if (onApi()) {
+    // The API lists a term's invoices, not one page matched on the server: filter, search and page them here.
+    const needle = (opts.query ?? "").trim().toLowerCase();
+    const matches = (await apiTermInvoiceRows(tenantId, termId))
+      .filter((r) => {
+        if (opts.filter === "paid") return r.status === "paid";
+        if (opts.filter === "owing") return r.status !== "paid";
+        if (opts.filter === "overdue") return r.status === "overdue";
+        if (opts.filter === "part_paid") return r.status !== "paid" && r.paid > 0;
+        if (opts.filter === "nothing_paid") return r.status !== "paid" && r.paid === 0;
+        return true;
+      })
+      .filter((r) => !needle || [r.studentName, r.admissionNo, r.cls].some((s) => s?.toLowerCase().includes(needle)))
+      .sort((a, b) => a.studentName.localeCompare(b.studentName) || a.id.localeCompare(b.id));
+    return { rows: matches.slice(opts.offset, opts.offset + opts.limit).map(({ learnerId: _l, ...row }) => row), total: matches.length };
+  }
   const sb = supabase();
   const term = clean(opts.query ?? "");
   let classIds: string[] = [];
@@ -180,6 +220,7 @@ export async function fetchCollectionPage(tenantId: string, termId: string, opts
 
 /** What fetchFeesCollection reads besides the invoices: proofs to review, overpayments and the school's payee numbers. */
 export async function fetchFeesExtras(tenantId: string, termId: string | null): Promise<Pick<FeesCollection, "overpaid" | "pendingProofs" | "school">> {
+  if (onApi()) return apiFetchFeesExtras(tenantId, termId);
   const sb = supabase();
   const [proofs, overpaid, tenant] = await Promise.all([
     termId

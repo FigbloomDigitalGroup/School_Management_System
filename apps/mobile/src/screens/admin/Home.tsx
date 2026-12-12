@@ -1,5 +1,6 @@
 import { Linking, RefreshControl, ScrollView, Text, View } from "react-native";
-import { ADMIN_AREA_INFO, SITE_ORIGIN, fetchCoverageThisWeek, fetchLatestRegisters, fetchSchoolOverview, homeRouteFor, phoneConsolesFor } from "@figbloom/shared";
+import { ADMIN_AREA_INFO, CONSOLE_INFO, SITE_ORIGIN, fetchCoverageThisWeek, fetchLatestRegisters, fetchSchoolOverview, homeRouteFor, isNotOnApiError, phoneConsolesFor } from "@figbloom/shared";
+import { ConsoleSwitcher } from "../../components/ConsoleSwitcher";
 import { Skeleton } from "../../components/Skeleton";
 import { useConsoleSwitch } from "../../lib/consoleSwitch";
 import type { StaffSession } from "../../lib/staffSession";
@@ -13,6 +14,12 @@ import { LatestRegistersSection, OverviewSections, type OpenRegisterHandler } fr
 
 /** Where the school's admin console lives on the web: everything the phone does not do yet is there. */
 export const webConsoleUrl = (slug: string): string => `${SITE_ORIGIN}${homeRouteFor("school_admin", slug)}`;
+
+/** Period cover is read from Supabase only so far: where the build runs on the API the card is left out, not shown as a failure. */
+function leaveOutWhenNotOnApi(err: unknown): null {
+  if (isNotOnApiError(err)) return null;
+  throw err;
+}
 
 /** Placeholders shaped like the sections on their way, so a slow network reads as "coming" and not "empty". */
 function LoadingSections() {
@@ -42,7 +49,10 @@ function LoadingSections() {
 export function AdminHome({ session, onOpenRegister }: { session: StaffSession; onOpenRegister: OpenRegisterHandler }) {
   const { t, s } = useTheme();
   const a = accentFor(session.accent);
-  const { canSwitch, switchTo } = useConsoleSwitch();
+  const { consoles, canSwitch, switchTo } = useConsoleSwitch();
+  // Where the person came from: one other console is a button back to it (a teacher's "Back to teacher screens"); more are a choice.
+  const others = consoles.filter((c) => c !== "admin");
+  const [only] = others;
   const access = phoneConsolesFor(session.role, session.adminAreas).admin;
   const full = access === "all";
   const areas = access === "all" || !access ? [] : access;
@@ -51,7 +61,7 @@ export function AdminHome({ session, onOpenRegister }: { session: StaffSession; 
   const overview = useLoad(full ? () => fetchSchoolOverview(session.tenantId) : null, session.tenantId);
   const registers = useLoad(!full && areas.includes("attendance") ? () => fetchLatestRegisters(session.tenantId) : null, session.tenantId);
   // Periods this week whose teacher is on approved leave (a full admin's, as on the web Dashboard). It never holds the overview back.
-  const coverage = useLoad(full ? () => fetchCoverageThisWeek(session.tenantId) : null, session.tenantId);
+  const coverage = useLoad(full ? () => fetchCoverageThisWeek(session.tenantId).catch(leaveOutWhenNotOnApi) : null, session.tenantId);
 
   return (
     <View style={s.screen}>
@@ -126,9 +136,9 @@ export function AdminHome({ session, onOpenRegister }: { session: StaffSession; 
           />
         </View>
 
-        {canSwitch && (
-          <Button variant="secondary" label="Back to teacher screens" onPress={() => switchTo("own")} style={{ marginTop: 16 }} />
-        )}
+        {canSwitch && (others.length === 1 && only
+          ? <Button variant="secondary" label={CONSOLE_INFO[only].backLabel} onPress={() => switchTo(only)} style={{ marginTop: 16 }} />
+          : <ConsoleSwitcher style={{ marginTop: 16 }} />)}
       </ScrollView>
     </View>
   );

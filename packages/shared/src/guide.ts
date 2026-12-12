@@ -1,3 +1,6 @@
+import { apiAskGuide, apiFetchSetupCounts } from "./api/aiApi";
+import { onApi } from "./backend";
+import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
 import { invokeEdge } from "./edge";
 import { EXAM_OUT_OF, validateExamName } from "./exams";
@@ -45,6 +48,7 @@ export const PAGE_ABOUT: Record<string, string> = {
   "admin/performance": "Published results over time: how means, subjects and grades move from exam to exam.",
   "admin/settings": "School settings: the current term (start a new one with its dates), school details, the crest, the accent colour, how parents pay (paybill, till, bank details), publishing the fee structure, and the AI and Bloom switches.",
   "admin/access": "Access & roles: make roles from admin areas (or use presets such as Bursar or Deputy) and give them to teachers or staff on their card in Students & staff.",
+  "admin/sign-in-invitations": "Sign-in invitations: who has not been invited or has not signed in yet (staff, guardians, learners), then invite everyone who has not been invited, or send again to those whose invitation ran out; learners get logins on a printable slip.",
   "admin/behaviour": "The behaviour log: every merit, demerit and serious incident in the school, filtered by class, kind, category, date or teacher; what was done about each incident; and the points settings (mode, starting balance, reset, categories, thresholds, what parents see).",
   "admin/audit": "The audit log: every change in the school, who made it and when. Read only.",
   "admin/assistant": "The School assistant: a checklist of what is set up and what is left, and a chat that sets up classes, subjects, a term, exams and fee items, or explains how to do the rest.",
@@ -125,6 +129,7 @@ export async function askGuide(
   turns: GuideTurn[],
   opts: { pages: GuidePageInfo[]; here: string; adminAreas?: boolean; tenantId?: string; organizationId?: string; signal?: AbortSignal },
 ): Promise<GuideAnswer> {
+  if (onApi()) return apiAskGuide(turns, opts);
   const { result } = await invokeEdge<{ result: GuideAnswer }>("ai-assist", {
     task: "guide",
     payload: { messages: turns, pages: opts.pages, here: opts.here, adminAreas: !!opts.adminAreas },
@@ -147,6 +152,7 @@ export interface SetupExisting {
 }
 
 export async function fetchSetupExisting(tenantId: string): Promise<SetupExisting> {
+  if (onApi()) throw new NotOnApiError("Assistant setup plans");
   const db = supabase();
   const [classes, subjects, terms] = await Promise.all([
     db.from("classes").select("name").eq("tenant_id", tenantId),
@@ -288,6 +294,7 @@ export interface PlanResult { label: string; ok: boolean; message: string }
  * reported and the rest still run; exams and fee items wait for the term.
  */
 export async function applySetupPlan(tenantId: string, items: PlanItem[], existingTermId: string | null): Promise<PlanResult[]> {
+  if (onApi()) throw new NotOnApiError("Assistant setup plans");
   const db = supabase();
   const results: PlanResult[] = [];
   const of = <K extends SetupAction["kind"]>(kind: K) =>
@@ -362,6 +369,8 @@ export interface SetupStep {
 export interface SetupCounts {
   hasPaymentDetails: boolean;
   hasCrest: boolean;
+  /** Steps this build cannot check or do, left off the list (the API stores no payment details or crest yet). */
+  leaveOut?: ("details" | "payments")[];
   currentTerm: string | null;
   classes: number;
   subjects: number;
@@ -379,7 +388,7 @@ const count = (value: number, one: string, many = `${one}s`) => `${value.toLocal
 /** The checklist, in the order a school is best set up. Pure, so it can be tested. */
 export function setupSteps(c: SetupCounts): SetupStep[] {
   const term = c.currentTerm;
-  return [
+  const steps: SetupStep[] = [
     {
       key: "term", title: "Start the term", to: "admin/settings", done: !!term,
       detail: term ? `${term} is the current term.` : "Give the current term its dates. Exams, fees and registers belong to a term.",
@@ -441,10 +450,13 @@ export function setupSteps(c: SetupCounts): SetupStep[] {
       ask: "How do I give the bursar access to Fees only?",
     },
   ];
+  const out = c.leaveOut ?? [];
+  return out.length ? steps.filter((s) => !out.includes(s.key as "details" | "payments")) : steps;
 }
 
 /** Counts for the checklist, read as the admin (row-level security applies). */
 export async function fetchSetupCounts(tenantId: string): Promise<SetupCounts> {
+  if (onApi()) return apiFetchSetupCounts(tenantId);
   const db = supabase();
   const head = { count: "exact" as const, head: true };
   const total = async (q: PromiseLike<{ count: number | null; error: { message: string } | null }>) => {

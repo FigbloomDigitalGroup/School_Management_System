@@ -1,3 +1,8 @@
+import { apiClient } from "./api/client";
+import { apiActiveRole } from "./api/ownLearner";
+import { activeTenantId } from "./api/peopleApi";
+import { onApi } from "./backend";
+import { NotOnApiError } from "./capabilities";
 import { replaceRouteStops } from "./fleet";
 import { supabase } from "./supabase";
 import type { RouteStop } from "./types";
@@ -283,6 +288,33 @@ export interface LearnerHome { lat: number | null; lng: number | null; landmark:
 
 /** Set a learner's home (admins: any learner; guardians: their own child). Address null leaves it as it is; "" clears it. */
 export async function setLearnerHome(studentId: string, home: LearnerHome): Promise<void> {
+  if (onApi()) {
+    const tenantId = activeTenantId();
+    if (apiActiveRole() === "parent") {
+      await apiClient().put("/v1/tenants/{tenantId}/me/children/{learnerId}/home", {
+        path: { tenantId, learnerId: studentId },
+        tenantId,
+        body: {
+          home_address: home.address,
+          home_landmark: home.landmark,
+          home_lat: home.lat,
+          home_lng: home.lng,
+        },
+      });
+      return;
+    }
+    await apiClient().patch("/v1/tenants/{tenantId}/learners/{learnerId}", {
+      path: { tenantId, learnerId: studentId },
+      tenantId,
+      body: {
+        ...(home.address !== null ? { home_address: home.address || null } : {}),
+        home_landmark: home.landmark,
+        home_lat: home.lat,
+        home_lng: home.lng,
+      },
+    });
+    return;
+  }
   const { error } = await supabase().rpc("set_child_home", {
     p_student_id: studentId, p_lat: home.lat, p_lng: home.lng, p_landmark: home.landmark, p_address: home.address,
   });
@@ -291,6 +323,31 @@ export async function setLearnerHome(studentId: string, home: LearnerHome): Prom
 
 /** Every route with its stops in order: what suggestRouteForHome plans against. */
 export async function listRoutesWithStops(tenantId: string): Promise<(PlanRoute & { stops: (PlanStop & { id: string; sequence: number })[] })[]> {
+  if (onApi()) {
+    const routesRes = await apiClient().get("/v1/tenants/{tenantId}/transport-routes", {
+      path: { tenantId },
+      query: { limit: 200 },
+      tenantId,
+    });
+    const active = routesRes.routes.filter((r) => r.active);
+    const out: (PlanRoute & { stops: (PlanStop & { id: string; sequence: number })[] })[] = [];
+    for (const r of active) {
+      const stopsRes = await apiClient().get("/v1/tenants/{tenantId}/transport-routes/{routeId}/stops", {
+        path: { tenantId, routeId: r.id },
+        query: { limit: 200 },
+        tenantId,
+      }).catch(() => ({ stops: [] as { id: string; name: string; lat: number | null; lng: number | null; sequence: number }[] }));
+      out.push({
+        id: r.id,
+        name: r.name,
+        stops: stopsRes.stops
+          .filter((s) => s.lat != null && s.lng != null)
+          .sort((a, b) => a.sequence - b.sequence)
+          .map((s) => ({ id: s.id, name: s.name, lat: Number(s.lat), lng: Number(s.lng), sequence: s.sequence })),
+      });
+    }
+    return out;
+  }
   const { data, error } = await supabase().from("routes")
     .select("id, name, active, route_stops(id, name, lat, lng, sequence)")
     .eq("tenant_id", tenantId).order("name")
@@ -317,6 +374,34 @@ export async function assignStudentToRoute(input: {
   stopId?: string | null;
   newStop?: { name: string; lat: number; lng: number; position: number } | null;
 }): Promise<string | null> {
+  if (onApi()) {
+    const tenantId = activeTenantId();
+    if (!input.routeId) return null;
+    let stopId = input.stopId ?? null;
+    if (input.newStop) {
+      const created = await apiClient().post("/v1/tenants/{tenantId}/transport-routes/{routeId}/stops", {
+        path: { tenantId, routeId: input.routeId },
+        tenantId,
+        body: {
+          name: input.newStop.name,
+          lat: input.newStop.lat,
+          lng: input.newStop.lng,
+          sequence: input.newStop.position,
+        },
+      });
+      stopId = (created as { stop?: { id: string } }).stop?.id ?? null;
+    }
+    await apiClient().put("/v1/tenants/{tenantId}/learner-transport", {
+      path: { tenantId },
+      tenantId,
+      body: {
+        learner_id: input.studentId,
+        route_id: input.routeId,
+        ...(stopId ? { pickup_stop_id: stopId, dropoff_stop_id: stopId } : {}),
+      } as never,
+    });
+    return stopId;
+  }
   const { data, error } = await supabase().rpc("assign_learner_bus", {
     p_student_id: input.studentId, p_route_id: input.routeId,
     p_stop_id: input.stopId ?? null, p_new_stop: input.newStop ?? null,
@@ -353,6 +438,8 @@ export interface RouteRider {
 
 /** Who rides a route, with their homes. Active learners only. */
 export async function listRouteRiders(routeId: string): Promise<RouteRider[]> {
+  // No list of a route's riders on the API (fleetCapabilities().routeRiders).
+  if (onApi()) throw new NotOnApiError("Who rides a route");
   const { data, error } = await supabase().from("student_transport")
     .select("student_id, stop_id, student:students(full_name, avatar_url, active, home_lat, home_lng, home_landmark, home_address)")
     .eq("route_id", routeId)
@@ -375,6 +462,7 @@ export async function listRouteRiders(routeId: string): Promise<RouteRider[]> {
  * stop if it's still on the route.
  */
 export async function saveRebuiltStops(routeId: string, planned: PlannedStop[]): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Saving a route's stops");
   await replaceRouteStops("", routeId, planned);
   const saved = await supabase().from("route_stops").select("id, sequence").eq("route_id", routeId).order("sequence")
     .returns<{ id: string; sequence: number }[]>();

@@ -10,8 +10,12 @@ import { noteRecordedPayment } from "./lib/recordedPayment";
 import type { StaffSession } from "./lib/staffSession";
 import { useHrLeaveAccess } from "./lib/useHrLeaveAccess";
 import { accentFor, fontSize } from "./theme";
-import { NAV_THEME, tabIcon } from "./navShared";
+import { NAV_THEME, tabIcon, useTabBarStyle } from "./navShared";
+import { AdminActivities } from "./screens/admin/AdminActivities";
 import { AdminAnnouncements } from "./screens/admin/Announcements";
+import { AdminAudit } from "./screens/admin/AdminAudit";
+import { AdminBehaviour } from "./screens/admin/AdminBehaviour";
+import { AdminInventory } from "./screens/admin/AdminInventory";
 import { Buses } from "./screens/admin/Buses";
 import { CallLog } from "./screens/admin/CallLog";
 import { ClassRegister } from "./screens/admin/ClassRegister";
@@ -29,6 +33,7 @@ import { SchoolChats } from "./screens/admin/SchoolChats";
 import { SickBay } from "./screens/admin/SickBay";
 import { ChatList } from "./screens/chat/ChatList";
 import { ChatThread } from "./screens/chat/ChatThread";
+import { StaffVisitors } from "./screens/staff/StaffVisitors";
 import { TeacherAccount } from "./screens/teacher/Account";
 import { useTheme } from "./ui/ThemeContext";
 
@@ -87,6 +92,11 @@ function MoreStack({ session, screens }: { session: StaffSession; screens: reado
         )}
       </Stack.Screen>
       <Stack.Screen name="Buses">{() => <Buses session={session} />}</Stack.Screen>
+      <Stack.Screen name="Behaviour">{() => <AdminBehaviour session={session} />}</Stack.Screen>
+      <Stack.Screen name="Visitors">{() => <StaffVisitors session={session} />}</Stack.Screen>
+      <Stack.Screen name="Activities">{() => <AdminActivities session={session} />}</Stack.Screen>
+      <Stack.Screen name="Inventory">{() => <AdminInventory session={session} />}</Stack.Screen>
+      <Stack.Screen name="Audit">{() => <AdminAudit session={session} />}</Stack.Screen>
       <Stack.Screen name="Announcements">{() => <AdminAnnouncements session={session} />}</Stack.Screen>
       {/* The office's own chats, as the teacher has them; a chat opens in ChatThread, with the call buttons. */}
       <Stack.Screen name="Chats">
@@ -116,6 +126,7 @@ function MoreStack({ session, screens }: { session: StaffSession; screens: reado
  */
 export function AdminNavigation({ session }: { session: StaffSession }) {
   const { t, scheme, accentInk } = useTheme();
+  const tabBarStyle = useTabBarStyle();
   const a = accentFor(session.accent);
   // Asked of HR once, so the More list never waits on it: "Leave to approve" and "My leave" appear when the answer says so.
   const hr = useHrLeaveAccess(session.profileId);
@@ -136,7 +147,7 @@ export function AdminNavigation({ session }: { session: StaffSession }) {
           // it also steps aside for the keyboard instead of eating a third of a form.
           tabBarAllowFontScaling: false,
           tabBarHideOnKeyboard: true,
-          tabBarStyle: { height: 62, paddingBottom: 8, paddingTop: 6 },
+          tabBarStyle,
         }}
       >
         <Tab.Screen name="Home" options={tabIcon(Home)}>

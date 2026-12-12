@@ -1,7 +1,7 @@
 import { Upload, type DetailedError } from "tus-js-client";
 import {
   LEARNING_MEDIA_BUCKET, RESUMABLE_THRESHOLD_BYTES, addAttachment, attachmentFilePath, draftTitle, filesOnS3, kindForLink, kindForMime,
-  mimeForFile, removeMediaFiles, storeFile, supabase, type AttachmentOwner, type MediaDraft,
+  currentAccessToken, mimeForFile, onApi, removeMediaFiles, storeFile, type AttachmentOwner, type MediaDraft,
 } from "@figbloom/shared";
 
 /**
@@ -32,8 +32,7 @@ export interface UploadHandle {
 const CHUNK_BYTES = 6 * 1024 * 1024;
 
 async function accessToken(): Promise<string> {
-  const { data } = await supabase().auth.getSession();
-  const token = data.session?.access_token;
+  const token = await currentAccessToken();
   if (!token) throw new Error("You've been signed out. Sign in again and retry.");
   return token;
 }
@@ -57,7 +56,7 @@ function tusMessage(err: Error): string {
  * 0 to 1. Nothing is overwritten: paths carry a timestamp.
  */
 export function uploadLearningMedia(path: string, file: File, contentType: string, onProgress: (fraction: number) => void): UploadHandle {
-  if (filesOnS3()) {
+  if (onApi() || filesOnS3()) {
     // S3, through the files API: big files go in parts (each retried), with progress, and cancelling stops the upload
     // and throws away the parts already sent.
     const abort = new AbortController();
@@ -87,7 +86,7 @@ export function uploadLearningMedia(path: string, file: File, contentType: strin
   const done = new Promise<void>((resolve, reject) => {
     rejectDone = reject;
     upload = new Upload(file, {
-      endpoint: `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/upload/resumable`,
+      endpoint: `${import.meta.env.VITE_SUPABASE_URL ?? ""}/storage/v1/upload/resumable`,
       retryDelays: [0, 3000, 5000, 10000, 20000],
       chunkSize: CHUNK_BYTES,
       uploadDataDuringCreation: true,
@@ -96,7 +95,7 @@ export function uploadLearningMedia(path: string, file: File, contentType: strin
       // upload goes to a new path, and tus would otherwise match a past
       // upload of the same file and finish it at the old path.
       storeFingerprintForResuming: false,
-      headers: { apikey: import.meta.env.VITE_SUPABASE_ANON_KEY, "x-upsert": "false" },
+      headers: { apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? "", "x-upsert": "false" },
       metadata: { bucketName: LEARNING_MEDIA_BUCKET, objectName: path, contentType, cacheControl: "3600" },
       // A big video can outlast the hour a sign-in token lasts: fetch the current one for every chunk.
       onBeforeRequest: async (req) => {

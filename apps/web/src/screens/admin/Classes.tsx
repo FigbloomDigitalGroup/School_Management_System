@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { LEVELS, PATHWAY_LABEL, defaultLevelForTenant, fetchClassTimetableSlots, levelsForTenant, saveClassTimetable, supabase, yearLabel, yearRangeLabel, yearSortKey, yearsFor } from "@figbloom/shared";
+import { LEVELS, PATHWAY_LABEL, apiFetchNextYearSetup, createClass, createClasses, defaultLevelForTenant, deleteClass, fetchClassTimetableSlots, fetchClassesOverview, levelsForTenant, onApi, saveClassTimetable, setClassRoom, setClassTeacher, setupCapabilities, timetableCapabilities, yearLabel, yearRangeLabel, yearsFor } from "@figbloom/shared";
 import type { ClassGroup, ClassLevel, Pathway } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Button } from "../../components/ui/Button";
@@ -9,43 +9,14 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useToast, type ToastFn } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
+import { ClassPeriods } from "./ClassPeriods";
 import { TimetableEditor } from "./TimetableEditor";
 import { SubjectsEditor } from "./SubjectsEditor";
 import { PromoteClass } from "./PromoteClass";
+import { SetUpNextYear } from "./SetUpNextYear";
 import { confirmDialog } from "../../components/ui/Confirm";
 
 interface TeacherOption { id: string; full_name: string }
-interface SubjectOption { id: string; name: string }
-
-interface ClassesData {
-  classes: ClassGroup[];
-  teachers: TeacherOption[];
-  subjects: SubjectOption[];
-  studentCountByClass: Map<string, number>;
-}
-
-async function fetchClasses(tenantId: string): Promise<ClassesData> {
-  const sb = supabase();
-  const [{ data: classRows, error: e1 }, { data: teacherRows, error: e2 }, { data: studentRows, error: e3 }, { data: subjectRows, error: e4 }] = await Promise.all([
-    sb.from("classes").select("*").eq("tenant_id", tenantId).order("form_level").order("name").returns<ClassGroup[]>(),
-    sb.from("profiles").select("id,full_name").eq("tenant_id", tenantId).eq("role", "teacher").order("full_name").returns<TeacherOption[]>(),
-    sb.from("students").select("id,class_id").eq("tenant_id", tenantId).eq("active", true).returns<{ id: string; class_id: string }[]>(),
-    sb.from("subjects").select("id,name").eq("tenant_id", tenantId).order("name").returns<SubjectOption[]>(),
-  ]);
-  if (e1) throw e1;
-  if (e2) throw e2;
-  if (e3) throw e3;
-  if (e4) throw e4;
-
-  const studentCountByClass = new Map<string, number>();
-  for (const s of studentRows ?? []) studentCountByClass.set(s.class_id, (studentCountByClass.get(s.class_id) ?? 0) + 1);
-
-  // Youngest first: PP1 … Grade 12, then Form 1 … 4 — form_level alone can't
-  // order a school that runs more than one level (Grade 1 and Form 1 are both 1).
-  const classes = [...(classRows ?? [])].sort((a, b) =>
-    yearSortKey(a.level, a.form_level) - yearSortKey(b.level, b.form_level) || a.name.localeCompare(b.name));
-  return { classes, teachers: teacherRows ?? [], subjects: subjectRows ?? [], studentCountByClass };
-}
 
 // A class's level (FIG-356, CBE) decides its valid years and what a year is
 // called — PP1, Grade 7, Form 3 — all from packages/shared/src/levels.ts.
@@ -96,8 +67,13 @@ function PathwaySelect({ value, onChange }: { value: Pathway | ""; onChange: (p:
 export function AdminClasses() {
   const toast = useToast();
   const { profile, tenant } = useTenantSession();
+  // What the backend can do (capabilities.ts). On the new API a class's teacher and room can be changed, and "Delete" is an archive: the
+  // class leaves the list, nothing is lost, and it cannot be brought back. Promotion is one call that moves learners into a class of a later academic year (W2.15); the week-grid timetable editor is not there.
+  const caps = setupCapabilities();
+  const archives = onApi();
+  const timetableCaps = timetableCapabilities();
   const [reloadKey, setReloadKey] = useState(0);
-  const { data, loading, error } = useAsync(() => fetchClasses(tenant.id), [tenant.id, reloadKey]);
+  const { data, loading, error } = useAsync(() => fetchClassesOverview(tenant.id), [tenant.id, reloadKey]);
   // A reloadKey refetch keeps what's already on screen; switching to a different school's
   // data must not show the previous one's meanwhile — skeleton for those only.
   const [loadedFor, setLoadedFor] = useState(tenant.id);
@@ -108,24 +84,53 @@ export function AdminClasses() {
   const [editingTimetableFor, setEditingTimetableFor] = useState<ClassGroup | null>(null);
   const [editingSubjectsFor, setEditingSubjectsFor] = useState<ClassGroup | null>(null);
   const [promotingFrom, setPromotingFrom] = useState<ClassGroup | null>(null);
+  const [settingUpNextYear, setSettingUpNextYear] = useState(false);
+  // The note beside "Set up next year" ("2027: 4 classes ready"). It reads the school's academic years and the classes of this year and of next year
+  // (three requests) when the page opens and after next year is set up, not on every reload of the list; a failed read just leaves the note out.
+  const [nextYearKey, setNextYearKey] = useState(0);
+  const nextYear = useAsync(
+    () => (caps.nextYearClasses ? apiFetchNextYearSetup(tenant.id, levelsForTenant(tenant.level)) : Promise.resolve(null)),
+    [tenant.id, tenant.level, nextYearKey, caps.nextYearClasses],
+    { cache: false },
+  );
+  const nextYearReady = nextYear.data?.target && nextYear.data.madeCount > 0 ? { label: nextYear.data.target.label, count: nextYear.data.madeCount } : null;
   const reload = () => setReloadKey((k) => k + 1);
   // Only worth a Level column once classes actually differ — a secondary
   // school's list stays "Form 1 East … Form 4 West" until it adds CBE years.
   const multiLevel = tenant.level === "combined" || new Set((data?.classes ?? []).map((c) => c.level)).size > 1;
 
-  async function setClassTeacher(classId: string, teacherId: string) {
-    const { error: err } = await supabase().from("classes").update({ class_teacher_id: teacherId || null }).eq("id", classId);
-    if (err) { toast(`Could not update the class teacher: ${err.message}`, "error"); return; }
+  async function changeClassTeacher(classId: string, teacherId: string) {
+    try {
+      await setClassTeacher(classId, teacherId || null);
+    } catch (err) {
+      toast(`Could not update the class teacher: ${err instanceof Error ? err.message : String(err)}`, "error");
+      return;
+    }
     reload();
   }
 
-  async function deleteClass(c: ClassGroup) {
+  async function removeClass(c: ClassGroup) {
     const count = data?.studentCountByClass.get(c.id) ?? 0;
-    if (count > 0) { toast(`${c.name} has ${count} learner${count === 1 ? "" : "s"} on it — move them first.`, "error"); return; }
-    if (!(await confirmDialog({ title: `Delete ${c.name}?`, body: "This cannot be undone.", confirmLabel: "Delete", danger: true }))) return;
-    const { error: err } = await supabase().from("classes").delete().eq("id", c.id);
-    if (err) { toast(`Could not delete ${c.name}: ${err.message}`, "error"); return; }
-    toast(`${c.name} deleted.`);
+    const learners = `${count} learner${count === 1 ? "" : "s"}`;
+    if (count > 0) {
+      toast(archives ? `${c.name} still has ${learners}. Move them to another class first, then archive it.` : `${c.name} has ${learners} on it — move them first.`, "error");
+      return;
+    }
+    const confirmed = archives
+      ? await confirmDialog({
+        title: `Archive ${c.name}?`,
+        body: "The class leaves this list and its teachers are taken off it. Its timetable and history are kept, but it cannot be brought back yet. A class that still has learners cannot be archived: move them to another class first.",
+        confirmLabel: "Archive", danger: true,
+      })
+      : await confirmDialog({ title: `Delete ${c.name}?`, body: "This cannot be undone.", confirmLabel: "Delete", danger: true });
+    if (!confirmed) return;
+    try {
+      await deleteClass(c.id);
+    } catch (err) {
+      toast(`Could not ${archives ? "archive" : "delete"} ${c.name}: ${err instanceof Error ? err.message : String(err)}`, "error");
+      return;
+    }
+    toast(`${c.name} ${archives ? "archived" : "deleted"}.`);
     reload();
   }
 
@@ -137,6 +142,10 @@ export function AdminClasses() {
         blurb={data ? `${data.classes.length} classes.` : "Loading classes…"}
         actions={
           <>
+            {nextYearReady && (
+              <span className="self-center text-[12px] text-ink-muted">{nextYearReady.label}: {nextYearReady.count} class{nextYearReady.count === 1 ? "" : "es"} ready</span>
+            )}
+            {caps.nextYearClasses && <Button onClick={() => setSettingUpNextYear(true)}>Set up next year</Button>}
             <Button onClick={() => setBulkCreating(true)}>Bulk add</Button>
             <Button variant="accent" onClick={() => setCreating(true)}>Add class</Button>
           </>
@@ -158,13 +167,20 @@ export function AdminClasses() {
                 ? [{ key: "level", header: "Level", render: (c: ClassGroup) => <Cell sub={c.pathway ? PATHWAY_LABEL[c.pathway] : undefined}>{levelOptionLabel(c.level)}</Cell> }]
                 : []),
               { key: "form", header: "Year", render: (c: ClassGroup) => <Mono>{yearLabel(c.level, c.form_level)}</Mono> },
-              { key: "room", header: "Room", render: (c: ClassGroup) => <span className="text-[13px]">{c.room ?? "—"}</span> },
+              ...(caps.classRoom ? [{
+                key: "room", header: "Room",
+                render: (c: ClassGroup) => caps.editClassRoom
+                  ? <RoomField key={`${c.id}:${c.room ?? ""}`} cls={c} onSaved={reload} toast={toast} />
+                  : <span className="text-[13px]">{c.room ?? "—"}</span>,
+              }] : []),
               {
                 key: "teacher", header: "Class teacher", width: "1.4fr",
-                render: (c: ClassGroup) => (
+                render: (c: ClassGroup) => !caps.changeClassTeacher ? (
+                  <span className="text-[13px]">{(data.teachers ?? []).find((t) => t.id === c.class_teacher_id)?.full_name ?? "—"}</span>
+                ) : (
                   <select
                     value={c.class_teacher_id ?? ""}
-                    onChange={(e) => void setClassTeacher(c.id, e.target.value)}
+                    onChange={(e) => void changeClassTeacher(c.id, e.target.value)}
                     aria-label={`Class teacher for ${c.name}`}
                     className="rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
                   >
@@ -181,6 +197,7 @@ export function AdminClasses() {
                 key: "actions", header: "", align: "right", width: "2fr",
                 render: (c: ClassGroup) => (
                   <div className="flex justify-end gap-3">
+                    {caps.promoteClass && (
                     <button
                       type="button"
                       onClick={() => setPromotingFrom(c)}
@@ -188,6 +205,7 @@ export function AdminClasses() {
                     >
                       Promote
                     </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setEditingSubjectsFor(c)}
@@ -195,6 +213,7 @@ export function AdminClasses() {
                     >
                       Subjects
                     </button>
+                    {(caps.classTimetable || timetableCaps.classPeriods) && (
                     <button
                       type="button"
                       onClick={() => setEditingTimetableFor(c)}
@@ -202,13 +221,16 @@ export function AdminClasses() {
                     >
                       Timetable
                     </button>
+                    )}
+                    {caps.deleteClass && (
                     <button
                       type="button"
-                      onClick={() => void deleteClass(c)}
+                      onClick={() => void removeClass(c)}
                       className="text-[12px] font-semibold text-warn-ink hover:underline"
                     >
-                      Delete
+                      {archives ? "Archive" : "Delete"}
                     </button>
+                    )}
                   </div>
                 ),
               },
@@ -243,7 +265,16 @@ export function AdminClasses() {
         />
       )}
 
-      {editingTimetableFor && (
+      {editingTimetableFor && timetableCaps.classPeriods && (
+        <ClassPeriods
+          classId={editingTimetableFor.id}
+          className={editingTimetableFor.name}
+          subjects={data?.subjects ?? []}
+          onClose={() => setEditingTimetableFor(null)}
+        />
+      )}
+
+      {editingTimetableFor && !timetableCaps.classPeriods && caps.classTimetable && (
         <TimetableEditor
           entityId={editingTimetableFor.id}
           title={editingTimetableFor.name}
@@ -266,6 +297,15 @@ export function AdminClasses() {
         />
       )}
 
+      {settingUpNextYear && caps.nextYearClasses && (
+        <SetUpNextYear
+          tenantId={tenant.id}
+          tenantLevel={tenant.level}
+          onClose={() => setSettingUpNextYear(false)}
+          onDone={() => setNextYearKey((k) => k + 1)}
+        />
+      )}
+
       {promotingFrom && data && (
         <PromoteClass
           sourceClass={promotingFrom}
@@ -277,6 +317,41 @@ export function AdminClasses() {
         />
       )}
     </>
+  );
+}
+
+/** A class's room, edited where it is shown: saved when the field loses focus or Enter is pressed, and only if it changed (a blank clears it). */
+function RoomField({ cls, onSaved, toast }: { cls: ClassGroup; onSaved: () => void; toast: ToastFn }) {
+  const [value, setValue] = useState(cls.room ?? "");
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    const next = value.trim();
+    if (next === (cls.room ?? "")) { setValue(cls.room ?? ""); return; }
+    setSaving(true);
+    try {
+      await setClassRoom(cls.id, next || null);
+      onSaved();
+    } catch (err) {
+      setValue(cls.room ?? "");
+      toast(`Could not change the room for ${cls.name}: ${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <input
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={() => void save()}
+      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+      disabled={saving}
+      maxLength={64}
+      placeholder="—"
+      aria-label={`Room for ${cls.name}`}
+      className="w-28 rounded-md border border-transparent px-1.5 py-1 text-[13px] outline-none hover:border-[#D3DAD5] focus:border-[#D3DAD5]"
+    />
   );
 }
 
@@ -338,19 +413,18 @@ function BulkCreateClassesModal({ existingNames, onClose, onCreated, toast }: {
     if (toCreate.length === 0) { toast("Pick at least one class to create.", "error"); return; }
     setSaving(true);
     try {
-      const { error } = await supabase().from("classes").insert(
+      await createClasses(
+        tenant.id,
         toCreate.map((r) => ({
-          tenant_id: tenant.id,
           name: r.name,
           level,
-          form_level: r.formLevel,
+          formLevel: r.formLevel,
           pathway: pathway || null,
           stream: r.stream,
           room: null,
-          class_teacher_id: null,
+          classTeacherId: null,
         })),
       );
-      if (error) throw error;
       onCreated(toCreate.length);
     } catch (err) {
       toast(err instanceof Error ? `Could not create those classes: ${err.message}` : "Could not create those classes.", "error");
@@ -463,21 +537,19 @@ function CreateClassModal({ teachers, onClose, onCreated, toast }: {
     if (next !== "senior_school") setPathway("");
   }
 
-  async function createClass() {
+  async function addClass() {
     if (!name.trim()) { toast("Give the class a name.", "error"); return; }
     setSaving(true);
     try {
-      const { error } = await supabase().from("classes").insert({
-        tenant_id: tenant.id,
+      await createClass(tenant.id, {
         name: name.trim(),
         level,
-        form_level: formLevel,
+        formLevel,
         pathway: pathway || null,
         stream: stream.trim() || null,
         room: room.trim() || null,
-        class_teacher_id: classTeacherId || null,
+        classTeacherId: classTeacherId || null,
       });
-      if (error) throw error;
       toast(`${name.trim()} created.`);
       onCreated();
     } catch (err) {
@@ -489,7 +561,7 @@ function CreateClassModal({ teachers, onClose, onCreated, toast }: {
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    void createClass();
+    void addClass();
   }
 
   return (
@@ -501,7 +573,7 @@ function CreateClassModal({ teachers, onClose, onCreated, toast }: {
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="accent" onClick={() => void createClass()} disabled={saving}>
+          <Button variant="accent" onClick={() => void addClass()} disabled={saving}>
             {saving ? "Creating…" : "Create class"}
           </Button>
         </>
@@ -542,6 +614,7 @@ function CreateClassModal({ teachers, onClose, onCreated, toast }: {
           </label>
         </div>
         <div className="grid gap-3" style={{ gridTemplateColumns: "1fr 1fr" }}>
+          {setupCapabilities().classRoom && (
           <label className="block">
             <span className="mb-1.5 block text-[12.5px] font-semibold">Room (optional)</span>
             <input
@@ -551,6 +624,7 @@ function CreateClassModal({ teachers, onClose, onCreated, toast }: {
               className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 text-[13px] outline-none"
             />
           </label>
+          )}
           <label className="block">
             <span className="mb-1.5 block text-[12.5px] font-semibold">Class teacher (optional)</span>
             <select

@@ -1,5 +1,24 @@
+import { apiFetchOwnTimetable } from "./api/studentApi";
+import {
+  apiAddClassPeriod,
+  apiArchiveClassPeriod,
+  apiFetchClassPeriods,
+  apiFetchPublishedTimetable,
+  apiPublishClassTimetable,
+  apiUpdateClassPeriod,
+  timetableIsPublished,
+  type ClassPeriod,
+  type NewClassPeriod,
+  type PublishedTimetable,
+  type UpdateClassPeriod,
+} from "./api/timetableApi";
+import { onApi } from "./backend";
+import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
 import type { TimetableSlot, Weekday } from "./types";
+
+export type { ClassPeriod, NewClassPeriod, PublishedTimetable, UpdateClassPeriod };
+export { timetableIsPublished };
 
 export const WEEKDAYS: Weekday[] = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 
@@ -24,6 +43,8 @@ export async function fetchClassTimetableSlots(classId: string): Promise<Timetab
  * only, teachers only, same tenant only) that a non-staff caller can use.
  */
 export async function fetchClassTimetable(classId: string): Promise<Record<Weekday, TimetableRow[]>> {
+  // On the API this is the signed-in learner's own class: the newest published timetable of it, whatever `classId` says (api/studentApi.ts).
+  if (onApi()) return apiFetchOwnTimetable();
   const [slots, { data: assignmentRows, error }] = await Promise.all([
     fetchClassTimetableSlots(classId),
     supabase().from("teaching_assignments").select("subject_id, teacher_id").eq("class_id", classId)
@@ -45,6 +66,42 @@ export async function fetchClassTimetable(classId: string): Promise<Record<Weekd
     byDay[s.day].push([s.start_time, s.label, s.room ?? "", s.subject_id ? teacherBySubject.get(s.subject_id) ?? null : null]);
   }
   return byDay;
+}
+
+/** API build only: a class's periods (Monday to Friday, with start and end times) for the Timetable window. */
+export async function fetchClassPeriods(classId: string): Promise<ClassPeriod[]> {
+  if (!onApi()) throw new Error("A class's periods are listed on the new system only; the Supabase screens use the week grid.");
+  return apiFetchClassPeriods(classId);
+}
+
+/** API build only: adds one period to a class's timetable. */
+export async function addClassPeriod(period: NewClassPeriod): Promise<void> {
+  if (!onApi()) throw new Error("Adding a single period is on the new system only; the Supabase screens save the whole week.");
+  return apiAddClassPeriod(period);
+}
+
+/** API build only: edits one active period on a class's timetable. */
+export async function updateClassPeriod(slotId: string, period: UpdateClassPeriod): Promise<void> {
+  if (!onApi()) throw new Error("Editing a single period is on the new system only; the Supabase screens save the whole week.");
+  return apiUpdateClassPeriod(slotId, period);
+}
+
+/** API build only: archives one active period on a class's timetable. */
+export async function archiveClassPeriod(slotId: string): Promise<void> {
+  if (!onApi()) throw new Error("Archiving a single period is on the new system only; the Supabase screens save the whole week.");
+  return apiArchiveClassPeriod(slotId);
+}
+
+/** API build only: the timetable a class's learners and parents see (its newest published one), or null when none was published. */
+export async function fetchPublishedTimetable(classId: string): Promise<PublishedTimetable | null> {
+  if (!onApi()) throw new Error("Publishing a class timetable is on the new system only; on the Supabase screens a saved timetable is seen at once.");
+  return apiFetchPublishedTimetable(classId);
+}
+
+/** API build only: publishes a class's periods as they are now, so its learners and parents see them. */
+export async function publishClassTimetable(classId: string): Promise<PublishedTimetable> {
+  if (!onApi()) throw new Error("Publishing a class timetable is on the new system only; on the Supabase screens a saved timetable is seen at once.");
+  return apiPublishClassTimetable(classId);
 }
 
 /** Today's timetable key, or null on a weekend when there's no school day to show. */
@@ -73,6 +130,8 @@ export async function saveClassTimetable(
   classId: string,
   slots: { day: Weekday; start_time: string; label: string; room: string | null; subject_id?: string | null }[],
 ): Promise<void> {
+  // The API can make a period and list them; it cannot replace the week or remove a period (see addClassPeriod).
+  if (onApi()) throw new NotOnApiError("Editing a class timetable");
   const rows = slots
     .filter((s) => s.label.trim().length > 0)
     .map((s) => ({ day: s.day, start_time: s.start_time, label: s.label.trim(), room: s.room?.trim() || null, subject_id: s.subject_id ?? null }));

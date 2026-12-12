@@ -1,8 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
-import { NAV, groupNav, normalizeSlug, pageIsNotForInstitution, suggestSlug, supabase, type Organization, type Role } from "@figbloom/shared";
+import { NAV, API_PASSWORD_MIN_LENGTH, orgCapabilities, apiChangePassword, apiLogout, apiPasswordProblem, changeMyPassword, createMyOrganization, forgetApiSchools, groupNav, isApiError, normalizeSlug, onApi, pageIsNotForInstitution, parentCapabilities, showsMyHr, signOutHere, suggestSlug, userMessage, type Organization, type Role } from "@figbloom/shared";
+import { FigbloomBarHost } from "../api/FigbloomBarHost";
 import { uiZoom } from "../lib/a11y";
-import { createMyOrganization } from "../lib/platformAdmin";
+import { isMyHrNav, showsMyHrEntry } from "../lib/myHrNav";
+import { SessionCtx } from "../lib/sessionContext";
+import { useMyHrStatus } from "../lib/useMyHr";
 import { useSlugAvailability } from "../lib/slugAvailability";
 import { AccessibilityModal } from "./AccessibilityModal";
 import { GuideHostContext, GuidePanel, guideWasOpen, rememberGuideOpen, type GuideBack, type GuideHost, type GuideOptions } from "./GuidePanel";
@@ -40,6 +43,9 @@ function writeCollapsed(key: string, labels: string[]) {
     // Private window or blocked storage: the folds just don't outlast the page.
   }
 }
+
+/** The roles whose "My account" page runs on the new API build (admin/account, teacher/account, staff/account and parent/settings). */
+const API_ACCOUNT_ROLES: readonly Role[] = ["school_admin", "teacher", "staff", "parent"];
 
 /** A sidebar entry that does something rather than going to a page: "HR & Payroll" opens another Figbloom product. */
 export interface ShellAction {
@@ -142,12 +148,24 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
   // here, and the underlying routes are gated the same way in App.tsx, since
   // hiding a nav item alone never blocks the route itself.
   const online = tenant?.delivery_mode === "online";
+  // My HR on the API build: the shells there list their pages statically, so the entry shows only while the API's status says "available"
+  // (the Supabase shells, App.tsx, hide it themselves and are not asked here). With no person to ask, the hook asks nothing.
+  const session = useContext(SessionCtx);
+  const myHrApplies = onApi() && NAV[role].some((i) => isMyHrNav(i.to));
+  const myHrStatus = useMyHrStatus({ profile: myHrApplies ? session?.profile ?? null : null, actingForTenant: session?.actingForTenant ?? false });
   const items = NAV[role].filter((item) => {
     if (hiddenNav?.includes(item.to)) return false;
+    if (myHrApplies && isMyHrNav(item.to)) {
+      return showsMyHrEntry({ to: item.to, available: showsMyHr(myHrStatus), role: session?.profile?.role, acting: session?.actingForTenant ?? false });
+    }
     if (pageIsNotForInstitution(item.to, institutionType)) return false;
     if (item.to === "admin/fleet" || item.to === "parent/bus" || item.to === "teacher/buses") return !online;
-    // Only where the school has turned the study helper on (School settings -> AI).
-    if (item.to === "student/study-helper" || item.to === "parent/study-helper" || item.to === "admin/study-helper") return !!tenant?.ai_enabled && !!tenant?.ai_tutor_enabled;
+    // The parent's Timetable page exists on the API build only: the Supabase router has no such route, so its menu must not link to one.
+    if (item.to === "parent/timetable") return parentCapabilities().timetablePage;
+    // Only where the school has turned the study helper on (School settings -> AI). On the API build, admin/study-helper, parent/study-helper and student/study-helper are gated by their page registries and read settings from the API.
+    if (item.to === "student/study-helper" || item.to === "parent/study-helper" || item.to === "admin/study-helper") {
+      return onApi() ? true : !!tenant?.ai_enabled && !!tenant?.ai_tutor_enabled;
+    }
     return true;
   });
   // Three link-prefix regimes, not two: /platform/* (super_admin, absolute
@@ -171,6 +189,7 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
   // Going to a page (a link in the page, the guide, the address bar) opens the heading it sits under, so the menu never hides where you are.
   // Folding that heading yourself, while you stay on the page, is left alone: this runs only when the page's heading changes.
   const hereHeading = sections.find((s) => s.items.some((i) => i.to === herePage))?.label ?? null;
+  const pageTitleForBar = items.find((i) => i.to === herePage)?.label ?? "Workspace";
   useEffect(() => {
     if (hereHeading) setCollapsed((c) => (c.includes(hereHeading) ? c.filter((l) => l !== hereHeading) : c));
   }, [hereHeading]);
@@ -185,19 +204,37 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
   // 403) get a clickable avatar — org_admin/super_admin/student have none to
   // send them to yet.
   const ACCOUNT_ROUTE: Partial<Record<Role, string>> = { school_admin: "admin/account", teacher: "teacher/account", parent: "parent/settings", staff: "staff/account" };
-  const accountTo = ACCOUNT_ROUTE[role];
+  // On the new API only the roles whose account page is ported get "My account" (API_ACCOUNT_ROLES); the rest have only Accessibility,
+  // Change password and Sign out.
+  const accountTo = onApi() && !API_ACCOUNT_ROLES.includes(role) ? undefined : ACCOUNT_ROUTE[role];
   const accountHref = accountTo
     ? (tenantScoped ? `/s/${slug}/${accountTo}` : orgScoped ? `/org/${orgSlug}/${accountTo}` : accountTo)
     : null;
 
   async function signOut() {
-    await supabase().auth.signOut({ scope: "local" });
+    if (onApi()) {
+      const res = await apiLogout();
+      forgetApiSchools();
+      if (res.figbloomSignOutUrl) {
+        window.location.assign(res.figbloomSignOutUrl);
+        return;
+      }
+      if (document.documentElement.dataset.figbloomBar === "on") {
+        window.location.assign(`https://erp.figbloom.org/auth/figbloom/sign-out?return=${encodeURIComponent(`${window.location.origin}/auth/figbloom/signed-out`)}`);
+        return;
+      }
+      nav("/signin", { replace: true });
+      return;
+    }
+    await signOutHere();
     nav("/signin", { replace: true });
   }
 
   return (
     <OpenAccessibility.Provider value={() => setA11yOpen(true)}>
-    <div className="relative flex h-screen overflow-hidden bg-white">
+    <div className="flex h-screen flex-col overflow-hidden bg-white">
+      {onApi() && <FigbloomBarHost role={role} pageName={pageTitleForBar} />}
+    <div className="relative flex min-h-0 flex-1 overflow-hidden bg-white">
       {/* Header and account footer stay put; only the page list between them
           scrolls. Previously the whole column was overflow-hidden, so on a
           short or zoomed-in window the footer (Sign out included) was simply
@@ -466,6 +503,7 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
       {changingPw && <ChangePasswordModal onClose={() => setChangingPw(false)} />}
       {a11yOpen && <AccessibilityModal onClose={() => setA11yOpen(false)} />}
     </div>
+    </div>
     </OpenAccessibility.Provider>
   );
 }
@@ -603,13 +641,16 @@ function WorkspaceSwitcher({ current, options }: { current: string; options: { s
                 All organizations
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => { setOpen(false); setCreating(true); }}
-              className="block w-full px-3 py-2 text-left text-[12.5px] font-medium text-forest hover:bg-page"
-            >
-              + Create new organization
-            </button>
+            {/* Not on the new API: no self-service organisations there (orgCapabilities). */}
+            {orgCapabilities().createOrganization && (
+              <button
+                type="button"
+                onClick={() => { setOpen(false); if (onApi()) nav("/signup"); else setCreating(true); }}
+                className="block w-full px-3 py-2 text-left text-[12.5px] font-medium text-forest hover:bg-page"
+              >
+                + Create new organization
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -708,6 +749,9 @@ function CreateOrganizationModal({ onClose }: { onClose: () => void }) {
 
 function ChangePasswordModal({ onClose }: { onClose: () => void }) {
   const toast = useToast();
+  // On the new API the server asks for the current password too, and ends the person's other sessions.
+  const askCurrent = onApi();
+  const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
@@ -715,16 +759,19 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
 
   async function submit() {
     setError("");
-    if (password.length < 8) { setError("At least 8 characters."); return; }
+    if (askCurrent && !current) { setError("Enter your current password."); return; }
+    const tooShort = askCurrent ? apiPasswordProblem(password) : password.length < 8 ? "At least 8 characters." : null;
+    if (tooShort) { setError(tooShort); return; }
     if (password !== confirm) { setError("The passwords don't match."); return; }
     setBusy(true);
     try {
-      const { error: err } = await supabase().auth.updateUser({ password });
-      if (err) throw err;
+      if (askCurrent) await apiChangePassword(current, password);
+      else await changeMyPassword(password);
       toast("Password changed.");
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not change the password.");
+      if (askCurrent) setError(isApiError(err) && err.code === "unauthorized" ? "The current password is not right." : userMessage(err));
+      else setError(err instanceof Error ? err.message : "Could not change the password.");
     } finally {
       setBusy(false);
     }
@@ -750,7 +797,8 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
       }
     >
       <form onSubmit={handleSubmit} className="grid gap-3.5">
-        <TextField id="new-pw" label="New password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} hint="At least 8 characters." />
+        {askCurrent && <TextField id="current-pw" label="Current password" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />}
+        <TextField id="new-pw" label="New password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} hint={askCurrent ? `At least ${API_PASSWORD_MIN_LENGTH} characters, with letters and numbers.` : "At least 8 characters."} />
         <TextField id="new-pw2" label="Confirm password" type="password" value={confirm} error={error} onChange={(e) => setConfirm(e.target.value)} />
       </form>
     </Modal>

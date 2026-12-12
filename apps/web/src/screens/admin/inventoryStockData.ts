@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import {
-  fetchConsumptionFlags, fetchCostPerMeal, fetchCurrentTermDates, fetchHeadcount, fetchIssueCharges, fetchItemIndex, fetchSpendByMonth, fetchStockLevels,
-  fetchUniformIssues, fetchUsage, flagWindow, monthsBack, periodRange, STORES, todayIso,
+  canChargeToFees, capRange, fetchConsumptionFlags, fetchCostPerMeal, fetchCurrentTermDates, fetchHeadcount, fetchIssueCharges, fetchItemIndex, fetchSpendByMonth,
+  fetchStockLevels, fetchUniformIssues, fetchUsage, flagWindow, inventoryCapabilities, monthsBack, onApi, periodRange, STORES, todayIso,
   type CostPerMealRow, type ItemIndexRow, type ReportPeriod, type StoreKey, type UsageRow,
 } from "@figbloom/shared";
 import { invalidate, useQuery } from "../../lib/queryCache";
@@ -65,11 +65,17 @@ export function useStockRange(tenantId: string, period: ReportPeriod) {
   const term = useQuery(invKey(tenantId, "term"), () => fetchCurrentTermDates(tenantId), { staleTime: 10 * 60_000 });
   // "This term" waits for the term's dates rather than fetching the year and then the term
   const ready = period !== "term" || !term.loading;
-  const range = periodRange(period, new Date(), term.data);
+  // the API answers a report for a limited period (reportMaxDays), so a term that runs longer is cut to its last days
+  const { reportMaxDays, termDatesNeedAcademics } = inventoryCapabilities();
+  const asked = periodRange(period, new Date(), term.data);
+  const range = reportMaxDays ? capRange(asked, reportMaxDays) : asked;
   // the flags always look at the last eight weeks up to the period's end, whatever the period:
   // long enough for a baseline and a 4-week trend, short enough to stay quick (a whole year timed out)
   const flags = flagWindow(range.to);
-  return { ready, range, flagFrom: flags.from, flagTo: flags.to };
+  // On the API a person who holds only the Inventory area may not read the term's dates, so "This term" is offered only when they are known
+  // (the Supabase build always offers it, as before).
+  const termAvailable = !termDatesNeedAcademics || term.loading || !!term.data;
+  return { ready, range, flagFrom: flags.from, flagTo: flags.to, termAvailable };
 }
 
 /** A read that failed and how to try it again. */
@@ -113,9 +119,21 @@ export function useMealTrend(tenantId: string) {
   return useQuery<CostPerMealRow[]>(invKey(tenantId, "meals", from), () => fetchCostPerMeal(tenantId, from, todayIso(), "month"), { staleTime: STALE });
 }
 
+/**
+ * Whether charging families for lost or damaged items is offered, and what has been charged shown: the capability, and on the API
+ * build the Fees area's permissions (a person with only Inventory would be refused by every charge, so is not offered one). On Supabase
+ * it is the capability alone, known at once, as before.
+ */
+export function useCanChargeToFees(tenantId: string): boolean {
+  const on = inventoryCapabilities().chargeToFees;
+  const access = useQuery(on && onApi() ? invKey(tenantId, "charge-access") : null, () => canChargeToFees(tenantId), { staleTime: 5 * 60_000 });
+  return on && (!onApi() || access.data === true);
+}
+
 export function useUniforms(tenantId: string, ready: boolean, range: { from: string; to: string }) {
+  const canCharge = useCanChargeToFees(tenantId);
   const issues = useQuery(ready ? invKey(tenantId, "uniforms", range.from, range.to) : null, () => fetchUniformIssues(tenantId, range.from, range.to), { staleTime: STALE });
-  const charges = useQuery(invKey(tenantId, "charges"), () => fetchIssueCharges(tenantId), { staleTime: STALE });
+  const charges = useQuery(canCharge ? invKey(tenantId, "charges") : null, () => fetchIssueCharges(tenantId), { staleTime: STALE });
   return { issues, charges };
 }
 

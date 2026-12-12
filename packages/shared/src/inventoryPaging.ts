@@ -1,7 +1,11 @@
 import { supabase } from "./supabase";
 import { fetchAllPages, pageError } from "./paging";
+import { apiClient } from "./api/client";
+import { apiFetchInventoryIssues, apiFetchInventoryItem, inventoryIssueFromApi, listApiIssues } from "./api/inventoryApi";
+import { apiFetchHeadcount, apiFetchItemIndex, apiFetchUniformIssues } from "./api/stockApi";
+import { onApi } from "./backend";
 import {
-  availableCount, INVENTORY_CATEGORY_LABEL, isOverdue, todayIso,
+  availableCount, fetchInventory, fetchInventoryIssues, INVENTORY_CATEGORY_LABEL, isOverdue, issueMatches, sortIssues, summariseInventory, todayIso,
   type InventoryCategory, type InventoryIssue, type InventoryIssueRow, type InventoryItem, type InventoryItemRow, type InventorySummary,
 } from "./inventory";
 import { storeOf, type ConsumptionFlag, type FlagSeverity, type StoreKey } from "./inventoryStock";
@@ -11,9 +15,23 @@ import { storeOf, type ConsumptionFlag, type FlagSeverity, type StoreKey } from 
  * lists used to load every row (thousands of issues with four joins each,
  * a page of 1000 at a time) before showing anything; these read one page with
  * its total, and the summary cards read only the columns they add up.
+ *
+ * On the API build (`onApi()`) the same functions read the whole list through the API's own readers (inventory.ts) and page it here.
+ * Open issues, and the whole history (`?status=all`, W1.7) for the History tab, an item's history and the Lost card.
  */
 
 export interface Page<T> { rows: T[]; total: number }
+
+/** The school an API read is for: the Supabase reads below name their own school in the row, the API's do not. */
+function apiTenantId(): string {
+  const id = apiClient().activeTenant();
+  if (!id) throw new Error("No active school selected.");
+  return id;
+}
+
+function slicePage<T>(all: T[], offset: number, limit: number): Page<T> {
+  return { rows: all.slice(offset, offset + limit), total: all.length };
+}
 
 /** A search typed by a person, made safe for a PostgREST or=() filter: no commas, brackets, quotes or wildcards. */
 export function searchTerm(query: string): string {
@@ -48,6 +66,13 @@ async function outCounts(tenantId: string, itemIds: string[]): Promise<Map<strin
 
 /** One page of the register (by name), with the total that matches, and each item's out / available counts. */
 export async function fetchRegisterPage(tenantId: string, opts: { query?: string; offset: number; limit: number }): Promise<Page<InventoryItemRow>> {
+  if (onApi()) {
+    const t = (opts.query ?? "").trim().toLowerCase();
+    const matches = (await fetchInventory(tenantId))
+      .filter((i) => !t || [i.name, i.asset_tag, i.location, INVENTORY_CATEGORY_LABEL[i.category]].some((s) => s?.toLowerCase().includes(t)))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    return slicePage(matches, opts.offset, opts.limit);
+  }
   let q = supabase().from("inventory_items").select("*", { count: "exact" }).eq("tenant_id", tenantId);
   const filter = registerFilter(opts.query ?? "");
   if (filter) q = q.or(filter);
@@ -61,8 +86,12 @@ export async function fetchRegisterPage(tenantId: string, opts: { query?: string
   };
 }
 
-/** One item with its counts (opening an item from the stock pages). */
+/**
+ * One item with its counts (opening an item from the stock pages). On the API it is read by its id, so a written-off item can be
+ * opened too (the register list leaves written-off items out); it answers "not on the register" for an id the school does not have.
+ */
 export async function fetchInventoryItem(itemId: string): Promise<InventoryItemRow> {
+  if (onApi()) return apiFetchInventoryItem(itemId);
   const { data, error } = await supabase().from("inventory_items").select("*").eq("id", itemId).single<InventoryItem>();
   if (error) throw new Error(error.message);
   const out = await outCounts(data.tenant_id, [data.id]);
@@ -73,6 +102,7 @@ export async function fetchInventoryItem(itemId: string): Promise<InventoryItemR
 /** Every item's name, store and unit: what the stock pages label their rows with. Light: no counts, no notes. */
 export type ItemIndexRow = Pick<InventoryItem, "id" | "name" | "category" | "unit" | "consumable" | "tracking" | "retired_at">;
 export async function fetchItemIndex(tenantId: string): Promise<ItemIndexRow[]> {
+  if (onApi()) return apiFetchItemIndex(tenantId);
   return fetchAllPages<ItemIndexRow>((from, to) =>
     supabase().from("inventory_items").select("id, name, category, unit, consumable, tracking, retired_at").eq("tenant_id", tenantId)
       .order("name").order("id").range(from, to).returns<ItemIndexRow[]>());
@@ -80,6 +110,11 @@ export async function fetchItemIndex(tenantId: string): Promise<ItemIndexRow[]> 
 
 /** The four cards on top of the register, from the columns they need and nothing else. */
 export async function fetchInventorySummary(tenantId: string, now = new Date()): Promise<InventorySummary> {
+  if (onApi()) {
+    // only what the cards add up: the open issues and the lost ones, not the whole history, and no names
+    const [items, out, lost] = await Promise.all([fetchInventory(tenantId), listApiIssues(tenantId, "out"), listApiIssues(tenantId, "lost")]);
+    return summariseInventory(items, [...out, ...lost].map(inventoryIssueFromApi), now);
+  }
   const sb = supabase();
   const [items, out, lost] = await Promise.all([
     fetchAllPages<Pick<InventoryItem, "quantity" | "consumable" | "retired_at">>((from, to) =>
@@ -153,6 +188,17 @@ async function searchIds(tenantId: string, query: string): Promise<{ items: stri
 
 /** One page of issues: what's out, what's overdue, or the whole history; optionally narrowed by a search. */
 export async function fetchIssuesPage(tenantId: string, opts: { filter: IssueFilter; query?: string; offset: number; limit: number; now?: Date }): Promise<Page<InventoryIssueRow>> {
+  if (onApi()) {
+    const now = opts.now ?? new Date();
+    // what is out and what is overdue need the open issues only; the history needs them all
+    const issues = opts.filter === "all" ? await fetchInventoryIssues(tenantId) : await apiFetchInventoryIssues(tenantId, "out");
+    const found = issues.filter((i) => (opts.filter === "overdue" ? isOverdue(i, now) : opts.filter === "out" ? i.status === "out" : true) && issueMatches(i, opts.query ?? ""));
+    // the history is newest first, as Supabase's is; what is out comes with the overdue ones at the top
+    const matches = opts.filter === "all"
+      ? [...found].sort((a, b) => (a.issued_at < b.issued_at ? 1 : a.issued_at > b.issued_at ? -1 : a.id.localeCompare(b.id)))
+      : sortIssues(found, now);
+    return slicePage(matches, opts.offset, opts.limit);
+  }
   const ids = await searchIds(tenantId, opts.query ?? "");
   if (ids && !ids.items.length && !ids.students.length && !ids.staff.length) return { rows: [], total: 0 };
   let q = supabase().from("inventory_issues").select(ISSUE_SELECT, { count: "exact" }).eq("tenant_id", tenantId);
@@ -176,6 +222,7 @@ export async function fetchIssuesPage(tenantId: string, opts: { filter: IssueFil
 
 /** Every issue of one item (its history), newest first. Loaded when the item is opened. */
 export async function fetchItemIssues(itemId: string): Promise<InventoryIssueRow[]> {
+  if (onApi()) return sortIssues((await fetchInventoryIssues(apiTenantId())).filter((i) => i.item_id === itemId));
   const rows = await fetchAllPages<IssueJoin>((from, to) =>
     supabase().from("inventory_issues").select(ISSUE_SELECT).eq("item_id", itemId)
       .order("issued_at", { ascending: false }).order("id").range(from, to).returns<IssueJoin[]>());
@@ -186,8 +233,12 @@ export async function fetchItemIssues(itemId: string): Promise<InventoryIssueRow
 
 export interface UniformIssueRow { id: string; item_id: string; quantity: number; issued_at: string; student_id: string | null; name: string }
 
-/** Uniforms handed out in the period (to learners and staff), for the Uniforms page. */
+/**
+ * Uniforms handed out in the period (to learners and staff), for the Uniforms page. On the API, only the uniforms still out: it lists
+ * open issues, not the ones that came back.
+ */
 export async function fetchUniformIssues(tenantId: string, from: string, to: string): Promise<UniformIssueRow[]> {
+  if (onApi()) return apiFetchUniformIssues(tenantId, from, to);
   type Row = { id: string; item_id: string; quantity: number; issued_at: string; student_id: string | null; inventory_items: { name: string } | null };
   const rows = await fetchAllPages<Row>((a, b) =>
     supabase().from("inventory_issues").select("id, item_id, quantity, issued_at, student_id, inventory_items!inner(name, category)")
@@ -283,6 +334,7 @@ export interface HeadcountDay { day: string; learners: number; staff: number; vi
 
 /** Who was in school each day (learners present, staff, visitors): what kitchen use is measured per head against. */
 export async function fetchHeadcount(tenantId: string, from: string, to: string): Promise<HeadcountDay[]> {
+  if (onApi()) return apiFetchHeadcount(tenantId, from, to);
   const { data, error } = await supabase().rpc("inventory_headcount", { p_tenant_id: tenantId, p_from: from, p_to: to });
   if (error) throw new Error(error.message);
   return ((data ?? []) as Record<string, unknown>[]).map((r) => {

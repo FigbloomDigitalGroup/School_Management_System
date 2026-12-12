@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { markMessageRead, type MessageInfo } from "@figbloom/shared";
+import { useEffect, useRef, useState } from "react";
+import { announcementsCapabilities, markMessageRead, onApi, parentCapabilities, type MessageInfo } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { OwnerAttachments } from "../../components/Media";
 import { MessageToSign } from "../../components/signatures/PendingSignatures";
@@ -7,6 +7,7 @@ import { Skeleton, TableSkeleton } from "../../components/ui/Skeleton";
 import { EmptyState } from "../../components/ui/DataTable";
 import { useParentData } from "../../lib/parentContext";
 import { useTenantSession } from "../../lib/sessionContext";
+import { useNoticeRead } from "../../lib/teacherNoticesContext";
 import { ChildSwitcher } from "./ChildSwitcher";
 
 /**
@@ -20,11 +21,27 @@ export function ParentInbox() {
   const { data, loading, error } = useParentData();
   const [messages, setMessages] = useState<MessageInfo[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const toldOnApi = useRef(new Set<string>());
+  const notifyRead = useNoticeRead();
+  const canAttach = announcementsCapabilities().attachments;
+  const canSign = parentCapabilities().signatures;
 
   useEffect(() => { setMessages(data?.messages ?? null); }, [data]);
 
   function open(id: string) {
     setSelectedId(id);
+    if (onApi()) {
+      // Tell the server the first time a message is opened (the read is idempotent) and drop the console's Inbox badge when this
+      // opening is what cleared an unread one.
+      if (toldOnApi.current.has(id)) return;
+      toldOnApi.current.add(id);
+      void markMessageRead(profile.id, id).catch(() => {});
+      if (messages?.find((m) => m.id === id)?.unread) {
+        notifyRead();
+        setMessages((ms) => ms && ms.map((m) => (m.id === id ? { ...m, unread: false } : m)));
+      }
+      return;
+    }
     setMessages((ms) => {
       if (!ms) return ms;
       const target = ms.find((m) => m.id === id);
@@ -111,8 +128,8 @@ export function ParentInbox() {
                 <h2 className="mt-1.5 text-h2 font-semibold leading-snug tracking-tight">{selected.subject}</h2>
                 <div className="mt-1.5 text-[12.5px] text-ink-muted">{selected.from} · {selected.when}</div>
                 <p className="mt-4 whitespace-pre-line text-[14px] leading-relaxed">{selected.body}</p>
-                <div className="mt-5"><OwnerAttachments owner="announcement" id={selected.id} /></div>
-                <div className="mt-4"><MessageToSign announcementId={selected.id} /></div>
+                {canAttach && <div className="mt-5"><OwnerAttachments owner="announcement" id={selected.id} /></div>}
+                {canSign && <div className="mt-4"><MessageToSign announcementId={selected.id} /></div>}
               </div>
             ) : (
               <EmptyState title="Nothing here yet." body="Announcements from the school and your child's class teacher will appear here." />

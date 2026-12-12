@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, balanceStanding, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances, fetchSchoolYearGroups,
-  fetchTenantCurrentTerm, fetchTermAmounts, fetchTermFeeItems, formatMoney, formatShortDate, groupFeeItems, itemsForStudent, proofFlags, proofToConfirm,
-  rejectPaymentProof, rejectionReason, targetYearLabel, termFigures, totalCents, yearLabel,
+  COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, balanceStanding, feesCapabilities, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances,
+  fetchSchoolYearGroups, fetchTenantCurrentTerm, fetchTermAmounts, fetchTermFeeItems, formatMoney, formatShortDate, groupFeeItems, itemsForStudent, onApi,
+  proofFlags, proofToConfirm, rejectPaymentProof, rejectionReason, targetYearLabel, termFigures, totalCents, yearLabel,
 } from "@figbloom/shared";
 import type { CollectionFilter, CollectionRow, FeeItem, OutstandingRow, OverpaidRow, PayableInvoice, PendingProof } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
@@ -24,6 +24,7 @@ import { SignTermInvoices } from "../../components/signatures/InvoiceSignatures"
 import { TermReceipts } from "../../components/signatures/ReceiptSignatures";
 import { FeeItemsEditor } from "./FeeItemsEditor";
 import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
+import { ArrearsCarryForwardModal } from "./SchoolOperations";
 
 const feesKey = (tenantId: string, ...parts: (string | number | null)[]) => [tenantId, "fees", ...parts].join(":");
 
@@ -34,6 +35,7 @@ const feesKey = (tenantId: string, ...parts: (string | number | null)[]) => [ten
  * loads on its own through the query cache, so coming back is instant.
  */
 export function Fees() {
+  const caps = feesCapabilities();
   const toast = useToast();
   const { profile, tenant } = useTenantSession();
   const [reloadKey, setReloadKey] = useState(0);
@@ -63,6 +65,7 @@ export function Fees() {
   const [reviewedIds, setReviewedIds] = useState<Set<string>>(new Set());
   const [editingItems, setEditingItems] = useState(false);
   const [billing, setBilling] = useState(false);
+  const [carryForwardOpen, setCarryForwardOpen] = useState(false);
   const [recording, setRecording] = useState<{ invoice?: PayableInvoice; proof?: PendingProof } | null>(null);
   const [rejecting, setRejecting] = useState<PendingProof | null>(null);
 
@@ -118,11 +121,14 @@ export function Fees() {
       <PageHead
         eyebrow={term ? `Fees · ${term.name.toLowerCase()}` : "Fees"}
         title="Fee structure and collection"
-        blurb="Published once at the start of term. Changing an amount after publication notifies every affected parent, so the composer says how many before you confirm."
+        blurb={onApi()
+          ? "Published once at the start of term. Changing an amount later only affects invoices created after the change."
+          : "Published once at the start of term. Changing an amount after publication notifies every affected parent, so the composer says how many before you confirm."}
         actions={
           <>
+            {onApi() && <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>}
             <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
-            {term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
+            {caps.invoiceSignatures && term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
             <Button variant="accent" onClick={() => setRecording({})} disabled={!term}>Record a payment</Button>
           </>
         }
@@ -239,7 +245,7 @@ export function Fees() {
                           {r.txn_amount_cents !== null && <span className="text-ink-faint"> · {formatMoney(r.txn_amount_cents, tenant.country)}</span>}
                         </div>
                       )}
-                      {path && (
+                      {path && caps.proofFiles ? (
                         <button
                           type="button"
                           onClick={() => openProof(path)}
@@ -247,7 +253,9 @@ export function Fees() {
                         >
                           {r.file_name}
                         </button>
-                      )}
+                      ) : r.file_name ? (
+                        <div className="truncate text-[12px] text-ink-muted">{r.file_name}</div>
+                      ) : null}
                       {flags.length > 0 && (
                         <div className="mt-1 flex flex-wrap gap-1">
                           {flags.map((f) => <Badge key={f} tone="warn">{PAYMENT_SMS_FLAG_LABEL[f]}</Badge>)}
@@ -275,7 +283,7 @@ export function Fees() {
           )}
         </div>
 
-        {term && (
+        {caps.invoiceSignatures && term && (
           <div className="">
             <TermReceipts termId={term.id} reloadKey={reloadKey} />
           </div>
@@ -316,6 +324,17 @@ export function Fees() {
 
       {rejecting && (
         <RejectProofModal proof={rejecting} onClose={() => setRejecting(null)} onReject={(reason) => rejectProof(rejecting.id, reason)} />
+      )}
+
+      {onApi() && term && (
+        <ArrearsCarryForwardModal
+          open={carryForwardOpen}
+          onClose={() => setCarryForwardOpen(false)}
+          tenantId={tenant.id}
+          currentTermId={term.id}
+          country={tenant.country}
+          onDone={refresh}
+        />
       )}
     </>
   );

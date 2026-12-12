@@ -1,3 +1,17 @@
+import { onApi } from "./backend";
+import {
+  apiCloseInventoryIssue,
+  apiFetchInventory,
+  apiFetchInventoryIssues,
+  apiFetchInventoryPeople,
+  apiFetchMyInventory,
+  apiIssueInventoryItem,
+  apiIssueInventoryToClass,
+  apiSaveInventoryItem,
+  apiSetItemRetired,
+} from "./api/inventoryApi";
+import { apiFetchLearnerInventory } from "./api/parentApi";
+import { apiFetchOwnLearnerInventory } from "./api/studentApi";
 import { supabase } from "./supabase";
 import { toCsv } from "./csv";
 
@@ -186,6 +200,40 @@ export function registerCsv(items: InventoryItemRow[]): string {
   );
 }
 
+/**
+ * An item's price is stored in cents (a bigint on both backends; the API takes a whole number up to the largest safe integer) and
+ * typed in major units with at most two decimals ("150", "149.50"), as the Receive form and the fee screens' money all are. These
+ * two turn one into the other without floating-point arithmetic, so an unchanged box saves back the same cents.
+ */
+export function costInputFromCents(cents: number | null): string {
+  if (cents == null || !Number.isSafeInteger(cents) || cents < 0) return "";
+  const rest = cents % 100;
+  const whole = (cents - rest) / 100;
+  return rest === 0 ? String(whole) : `${whole}.${String(rest).padStart(2, "0")}`;
+}
+
+/** The most characters an item's notes may hold (the API's limit; the Supabase column checks the same). */
+export const INVENTORY_NOTES_MAX = 2000;
+
+/** The most characters the note on a hand-out may hold on the API (the column's own limit; apps/api/docs/INVENTORY-ISSUES-FEES.md). */
+export const INVENTORY_ISSUE_NOTE_MAX = 1000;
+
+export type CostParse = { ok: true; cents: number | null } | { ok: false; message: string };
+
+/** What was typed in a cost box, as cents: blank is no price; more than two decimals, a minus sign, text or a huge amount is refused with a sentence. */
+export function parseCostInput(text: string): CostParse {
+  const t = text.trim();
+  if (t === "") return { ok: true, cents: null };
+  if (t.startsWith("-")) return { ok: false, message: "A price can't be negative." };
+  const m = /^(\d*)(?:\.(\d*))?$/.exec(t);
+  if (!m || (m[1] === "" && !m[2])) return { ok: false, message: "Enter an amount like 150 or 149.50, or leave it blank." };
+  const frac = m[2] ?? "";
+  if (frac.length > 2) return { ok: false, message: "Use at most two decimal places." };
+  const cents = Number(m[1] || "0") * 100 + Number(frac.padEnd(2, "0"));
+  if (!Number.isSafeInteger(cents)) return { ok: false, message: "That amount is too large." };
+  return { ok: true, cents };
+}
+
 export function issuesCsv(issues: InventoryIssueRow[], now = new Date()): string {
   return toCsv(
     ["item", "asset_tag", "holder", "holder_type", "adm_or_title", "quantity", "issued_on", "due_on", "status", "days_overdue", "returned_on", "returned_condition", "note"],
@@ -240,6 +288,7 @@ function toIssueRow(r: IssueJoin): InventoryIssueRow {
 
 /** The whole register, each item with its out and available counts. */
 export async function fetchInventory(tenantId: string): Promise<InventoryItemRow[]> {
+  if (onApi()) return apiFetchInventory(tenantId);
   const sb = supabase();
   const [items, out] = await Promise.all([
     allRows<InventoryItem>((from, to) =>
@@ -258,6 +307,7 @@ export async function fetchInventory(tenantId: string): Promise<InventoryItemRow
 
 /** Every issue in the school (out and closed), with names. */
 export async function fetchInventoryIssues(tenantId: string): Promise<InventoryIssueRow[]> {
+  if (onApi()) return apiFetchInventoryIssues(tenantId);
   const rows = await allRows<IssueJoin>((from, to) =>
     supabase().from("inventory_issues").select(ISSUE_SELECT).eq("tenant_id", tenantId)
       .order("issued_at", { ascending: false }).order("id").range(from, to).returns<IssueJoin[]>());
@@ -266,6 +316,7 @@ export async function fetchInventoryIssues(tenantId: string): Promise<InventoryI
 
 /** What a member of staff has been issued, out and returned. */
 export async function fetchMyInventory(profileId: string): Promise<InventoryIssueRow[]> {
+  if (onApi()) return apiFetchMyInventory(profileId);
   const { data, error } = await supabase()
     .from("inventory_issues").select(ISSUE_SELECT).eq("profile_id", profileId)
     .order("issued_at", { ascending: false }).returns<IssueJoin[]>();
@@ -276,6 +327,7 @@ export async function fetchMyInventory(profileId: string): Promise<InventoryIssu
 /** What these learners have been issued: a parent's children, or a learner themself. */
 export async function fetchLearnerInventory(studentIds: string[]): Promise<InventoryIssueRow[]> {
   if (studentIds.length === 0) return [];
+  if (onApi()) return apiFetchLearnerInventory(studentIds);
   const { data, error } = await supabase()
     .from("inventory_issues").select(ISSUE_SELECT).in("student_id", studentIds)
     .order("issued_at", { ascending: false }).returns<IssueJoin[]>();
@@ -285,6 +337,8 @@ export async function fetchLearnerInventory(studentIds: string[]): Promise<Inven
 
 /** A learner's own issues; RLS narrows the query to the signed-in learner's record. */
 export async function fetchOwnLearnerInventory(profileId: string): Promise<InventoryIssueRow[]> {
+  // The API knows who is asking: the learner's own issues, read with the learner id of `GET /me/learner` (api/studentApi.ts).
+  if (onApi()) return apiFetchOwnLearnerInventory();
   const { data, error } = await supabase().from("students").select("id").eq("profile_id", profileId).returns<{ id: string }[]>();
   if (error) throw new Error(error.message);
   return fetchLearnerInventory((data ?? []).map((s) => s.id));
@@ -296,6 +350,7 @@ export type InventoryItemInput = Pick<
 > & Partial<Pick<InventoryItem, "unit" | "consumable" | "reorder_level">>;
 
 export async function saveInventoryItem(tenantId: string, input: InventoryItemInput, id?: string): Promise<void> {
+  if (onApi()) return apiSaveInventoryItem(tenantId, input, id);
   const row = { ...input, quantity: input.tracking === "asset" ? 1 : input.quantity };
   // An asset is one thing: it has no unit, is never used up and has no reorder level.
   if (input.tracking === "asset") Object.assign(row, { unit: null, consumable: false, reorder_level: null });
@@ -311,6 +366,7 @@ export async function saveInventoryItem(tenantId: string, input: InventoryItemIn
 
 /** Writes an item off (disposed of, beyond repair), or brings it back. */
 export async function setItemRetired(id: string, retired: boolean): Promise<void> {
+  if (onApi()) return apiSetItemRetired(id, retired);
   const { error } = await supabase().from("inventory_items").update({ retired_at: retired ? new Date().toISOString() : null }).eq("id", id);
   if (error) throw new Error(error.message);
 }
@@ -318,6 +374,7 @@ export async function setItemRetired(id: string, retired: boolean): Promise<void
 export async function issueInventoryItem(input: {
   tenantId: string; itemId: string; holder: IssueHolder; quantity: number; dueOn: string | null; note: string;
 }): Promise<void> {
+  if (onApi()) return apiIssueInventoryItem(input);
   const { error } = await supabase().from("inventory_issues").insert({
     tenant_id: input.tenantId,
     item_id: input.itemId,
@@ -332,12 +389,14 @@ export async function issueInventoryItem(input: {
 
 /** One copy to every learner in the class who hasn't got one. Returns how many were issued. */
 export async function issueInventoryToClass(itemId: string, classId: string, dueOn: string | null): Promise<number> {
+  if (onApi()) return apiIssueInventoryToClass(itemId, classId, dueOn);
   const { data, error } = await supabase().rpc("issue_item_to_class", { p_item_id: itemId, p_class_id: classId, p_due_on: dueOn });
   if (error) throw new Error(error.message);
   return (data as number | null) ?? 0;
 }
 
 export async function closeInventoryIssue(id: string, status: Exclude<IssueStatus, "out">, returnedCondition: ItemCondition | null, note: string): Promise<void> {
+  if (onApi()) return apiCloseInventoryIssue(id, status, returnedCondition, note);
   const patch: Record<string, unknown> = { status, returned_condition: status === "lost" ? null : returnedCondition };
   if (note.trim()) patch.note = note.trim();
   const { error } = await supabase().from("inventory_issues").update(patch).eq("id", id);
@@ -352,6 +411,7 @@ export interface InventoryPeople {
 
 /** Who something can be issued to: the school's active learners and staff, and its classes. */
 export async function fetchInventoryPeople(tenantId: string): Promise<InventoryPeople> {
+  if (onApi()) return apiFetchInventoryPeople(tenantId);
   const sb = supabase();
   const [learners, staff, classes] = await Promise.all([
     allRows<InventoryPeople["learners"][number]>((from, to) =>

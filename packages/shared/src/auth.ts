@@ -125,6 +125,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: "admin", label: "Dashboard", icon: "home" },
     { to: "admin/assistant", label: "School assistant", icon: "help" },
     { to: "admin/people", label: "Students & staff", icon: "people", group: "People" },
+    { to: "admin/sign-in-invitations", label: "Sign-in invitations", icon: "people", group: "People" },
     { to: "admin/leave", label: "Leave requests", icon: "flag", group: "People" },
     { to: "admin/leave-to-approve", label: "Leave to approve", icon: "flag", group: "People" },
     { to: "admin/behaviour", label: "Behaviour", icon: "flag", group: "People" },
@@ -179,6 +180,7 @@ export const NAV: Record<Role, NavItem[]> = {
   parent: [
     { to: "parent", label: "Home", icon: "home" },
     { to: "parent/fees", label: "Fees", icon: "receipt", group: "Finance" },
+    { to: "parent/timetable", label: "Timetable", icon: "clock", group: "Learning" },
     { to: "parent/results", label: "Results", icon: "chart", group: "Learning" },
     { to: "parent/homework", label: "Homework", icon: "pencil", group: "Learning" },
     { to: "parent/materials", label: "Learning materials", icon: "book", group: "Learning" },

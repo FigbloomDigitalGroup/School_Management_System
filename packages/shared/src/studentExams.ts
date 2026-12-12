@@ -1,3 +1,7 @@
+import { apiActiveRole } from "./api/ownLearner";
+import { apiLoadStudentPapers } from "./api/studentExamsApi";
+import { onApi } from "./backend";
+import { NotOnApiError } from "./capabilities";
 import { canStartSitting, fetchLearnerExamStates, type LearnerExamState } from "./examExtensions";
 import { fetchClassPapers, fetchPaperTotals, fetchReleasedAttempts, paperWindow, type AttemptRow, type ExamPaperRow } from "./examPapers";
 
@@ -17,7 +21,17 @@ export interface StudentPaper {
   result: AttemptRow | undefined;
   /** Total marks, known once results are out. */
   total: number | undefined;
+  /**
+   * API build only: how that server judges the paper. `skewMs` is its clock minus this device's (so a slow or fast device still shows the
+   * window the server will enforce); `graceMs` is how long after an attempt's deadline it still takes answers. Present means "this server
+   * refuses late answers and has no recorded 'missed'": a closed paper nobody started is just Closed, and an attempt left under way past
+   * its deadline and grace is Time's up. Absent on Supabase, where nothing here changes.
+   */
+  apiRules?: { skewMs: number; graceMs: number };
 }
+
+/** This device's time as the server sees it, for papers judged by the server's clock (API build); the plain device time otherwise. */
+export const studentNow = (v: Pick<StudentPaper, "apiRules">, nowMs: number): number => nowMs + (v.apiRules?.skewMs ?? 0);
 
 export type StandingTone = "ok" | "info" | "warn" | "muted";
 
@@ -34,7 +48,7 @@ export function studentWindow(v: Pick<StudentPaper, "paper" | "state">): { opens
 }
 
 /** Whether this learner can start a sitting now: their first, or a resit. Never for a paper that is only read. */
-export function canStartPaper(v: Pick<StudentPaper, "paper" | "state">, nowMs: number): boolean {
+export function canStartPaper(v: Pick<StudentPaper, "paper" | "state" | "apiRules">, nowMs: number): boolean {
   const s = v.state;
   if (!s) return false;
   return canStartSitting({
@@ -42,8 +56,14 @@ export function canStartPaper(v: Pick<StudentPaper, "paper" | "state">, nowMs: n
     attemptsUsed: s.attemptsUsed,
     lastSubmitted: !!s.submittedAt,
     excused: s.status === "excused",
-    nowMs,
+    nowMs: studentNow(v, nowMs),
   });
+}
+
+/** API build: an attempt left under way past its deadline and the server's grace. It can take no more answers; what was saved in time is kept. */
+export function attemptTimeUp(v: Pick<StudentPaper, "state" | "apiRules">, nowMs: number): boolean {
+  const d = v.state?.deadline;
+  return !!v.apiRules && v.state?.status === "in_progress" && !!d && studentNow(v, nowMs) > Date.parse(d) + v.apiRules.graceMs;
 }
 
 /** A resit granted and not started yet. */
@@ -52,7 +72,7 @@ export const paperResitWaiting = (v: Pick<StudentPaper, "state">): boolean =>
 
 /** Where a paper stands for this learner. Missed and excused are never shown as a score. */
 export function paperStanding(v: StudentPaper, nowMs: number): PaperStanding {
-  const w = paperWindow(studentWindow(v), nowMs);
+  const w = paperWindow(studentWindow(v), studentNow(v, nowMs));
   if (v.paper.mode === "read") {
     if (v.result) return { label: "Results out", tone: "ok", done: true };
     return w === "upcoming"
@@ -62,6 +82,7 @@ export function paperStanding(v: StudentPaper, nowMs: number): PaperStanding {
         : { label: "Closed", tone: "muted", done: true };
   }
   const status = v.state?.status;
+  if (attemptTimeUp(v, nowMs)) return { label: "Time's up", tone: "muted", done: true };
   if (status === "in_progress") return { label: "In progress", tone: "warn", done: false };
   if (paperResitWaiting(v) && w !== "closed") {
     return canStartPaper(v, nowMs) ? { label: "Resit open", tone: "warn", done: false } : { label: "Resit coming up", tone: "info", done: false };
@@ -69,6 +90,8 @@ export function paperStanding(v: StudentPaper, nowMs: number): PaperStanding {
   if (v.result) return { label: "Results out", tone: "ok", done: true };
   if (status === "excused") return { label: "Excused", tone: "muted", done: true };
   if (status === "submitted" || status === "marked") return { label: "Handed in", tone: "muted", done: true };
+  // The API records no "missed": a paper that closed before this learner started it is just closed.
+  if (v.apiRules && w === "closed") return { label: "Closed", tone: "muted", done: true };
   if (status === "missed" || w === "closed") return { label: "Missed", tone: "muted", done: true };
   if (w === "upcoming") return { label: "Coming up", tone: "info", done: false };
   return { label: "Open now", tone: "warn", done: false };
@@ -103,6 +126,11 @@ export function familyPaperGroups(papers: StudentPaper[], nowMs: number): Family
 
 /** Every published paper for the learner's class, with their standing on each. */
 export async function loadStudentPapers(classId: string, studentId: string): Promise<StudentPaper[]> {
+  // On the API this is the signed-in learner's own online papers (api/studentExamsApi.ts); a parent has no read of a child's papers there.
+  if (onApi()) {
+    if (apiActiveRole() !== "student") throw new NotOnApiError("A child's exam papers");
+    return apiLoadStudentPapers();
+  }
   const [papers, states, results] = await Promise.all([fetchClassPapers(classId), fetchLearnerExamStates(studentId), fetchReleasedAttempts(studentId)]);
   const totals = await fetchPaperTotals(papers.filter((p) => results.has(p.id)).map((p) => p.id));
   return papers.map((paper): StudentPaper => ({ paper, state: states.get(paper.id), result: results.get(paper.id), total: totals.get(paper.id) }));

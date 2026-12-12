@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ADMIN_AREA_INFO, ADMIN_AREA_PAGES, fetchLatestRegisters, pageIsNotForInstitution, type AdminArea } from "@figbloom/shared";
+import {
+  ADMIN_AREA_INFO, ADMIN_AREA_PAGES, maySeeSignOutList, medicalCapabilities, pageIsNotForInstitution, fetchRegisterDays, fetchSessionEntries, fetchSignOutDays,
+  type AdminArea, type ClassGroup,
+} from "@figbloom/shared";
+import { EarlySignOutList } from "../../components/attendance/EarlySignOutList";
+import { AttendanceSettingsPanel } from "../../components/attendance/AttendanceSettingsPanel";
+import { PmMissingReport } from "../../components/attendance/PmMissingReport";
+import { classRegisterFigures, figureText, latestDate, type ClassRegisterFigures } from "../../lib/classRegisters";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge } from "../../components/ui/Badge";
 import { Skeleton } from "../../components/ui/Skeleton";
@@ -17,11 +24,15 @@ import { OverdueMedication } from "../../components/medical/common";
  * attendance area has no page of its own, so its work is here: every
  * class's latest register, each one open to correct.
  */
-export function AreasHome() {
+export function AreasHome({ allowedPages }: { allowedPages?: readonly string[] } = {}) {
   const { profile, tenant, adminAreas } = useTenantSession();
   const online = tenant.delivery_mode === "online";
   const pagesFor = (area: AdminArea) => ADMIN_AREA_PAGES[area].filter((p) =>
-    !pageIsNotForInstitution(p.to, tenant.institution_type) && !(online && p.to === "admin/fleet"));
+    !pageIsNotForInstitution(p.to, tenant.institution_type)
+    && !(online && p.to === "admin/fleet")
+    && (!allowedPages || allowedPages.includes(p.to)));
+  // Bumped when the attendance settings are saved, so the registers below follow the new setting at once.
+  const [settingsVersion, setSettingsVersion] = useState(0);
 
   return (
     <>
@@ -32,31 +43,73 @@ export function AreasHome() {
       />
       <div className="px-7 py-6">
         <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}>
-          {adminAreas.map((area) => (
-            <section key={area} className="rounded-lg border border-line bg-white p-4">
-              <h2 className="text-body font-semibold">{ADMIN_AREA_INFO[area].label}</h2>
-              <p className="mt-1 text-[12.5px] leading-relaxed text-ink-muted">{ADMIN_AREA_INFO[area].allows}</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {pagesFor(area).map((p) => (
-                  <Link key={p.to} to={`/s/${tenant.slug}/${p.to}`} className="rounded-md border border-line px-2.5 py-1 text-[12.5px] font-semibold text-forest hover:bg-sunken">
-                    {p.label}
-                  </Link>
-                ))}
-                {area === "attendance" && <span className="text-[12px] text-ink-faint">Registers are below.</span>}
-              </div>
-            </section>
-          ))}
+          {adminAreas.map((area) => {
+            const areaPages = pagesFor(area);
+            return (
+              <section key={area} className="rounded-lg border border-line bg-white p-4">
+                <h2 className="text-body font-semibold">{ADMIN_AREA_INFO[area].label}</h2>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-ink-muted">{ADMIN_AREA_INFO[area].allows}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {areaPages.map((p) => (
+                    <Link key={p.to} to={`/s/${tenant.slug}/${p.to}`} className="rounded-md border border-line px-2.5 py-1 text-[12.5px] font-semibold text-forest hover:bg-sunken">
+                      {p.label}
+                    </Link>
+                  ))}
+                  {area === "attendance" && <span className="text-[12px] text-ink-faint">Registers are below.</span>}
+                  {allowedPages && areaPages.length === 0 && area !== "attendance" && (
+                    <span className="text-[12px] text-ink-faint">Not on the new system yet.</span>
+                  )}
+                </div>
+              </section>
+            );
+          })}
         </div>
-        {adminAreas.includes("medical") && <div className="mt-5"><OverdueMedication tenantId={tenant.id} slug={tenant.slug} compact /></div>}
-        {adminAreas.includes("attendance") && <LatestRegisters tenantId={tenant.id} />}
+        {adminAreas.includes("medical") && medicalCapabilities().medicationRound && <div className="mt-5"><OverdueMedication tenantId={tenant.id} slug={tenant.slug} compact /></div>}
+        {maySeeSignOutList(adminAreas) && <EarlySignOutList tenantId={tenant.id} />}
+        {adminAreas.includes("attendance") && <LatestRegisters tenantId={tenant.id} settingsVersion={settingsVersion} />}
+        {adminAreas.includes("attendance") && <PmMissingReport tenantId={tenant.id} />}
+        {adminAreas.includes("attendance") && <AttendanceSettingsPanel tenantId={tenant.id} onSaved={() => setSettingsVersion((v) => v + 1)} />}
       </div>
     </>
   );
 }
 
+interface Registers {
+  date: string | null;
+  classes: Pick<ClassGroup, "id" | "name">[];
+  figures: Map<string, ClassRegisterFigures>;
+  /** Classes with a morning register on the date (the one this list has always shown). */
+  taken: Set<string>;
+  /** Classes with an afternoon register on the date. */
+  takenPm: Set<string>;
+  afternoonOn: boolean;
+}
+
+async function fetchLatestRegisters(tenantId: string): Promise<Registers> {
+  const { classes, latestMorning, latestAfternoon, settings } = await fetchRegisterDays(tenantId);
+
+  const date = latestDate(latestMorning, latestAfternoon);
+  let figures = new Map<string, ClassRegisterFigures>();
+  const taken = new Set<string>();
+  const takenPm = new Set<string>();
+  if (date) {
+    // Both registers count, in the school's mode; a late arrival still attended.
+    const [entries, signOuts] = await Promise.all([
+      fetchSessionEntries({ tenantId, from: date, to: date }),
+      fetchSignOutDays({ tenantId, from: date, to: date }),
+    ]);
+    figures = classRegisterFigures(entries, settings.percentage_mode, signOuts);
+    for (const [id, f] of figures) {
+      if (f.amIn) taken.add(id);
+      if (f.pmIn) takenPm.add(id);
+    }
+  }
+  return { date, classes, figures, taken, takenPm, afternoonOn: settings.afternoon_enabled };
+}
+
 /** Every class's most recent register, each one open to see who was missing and correct it. */
-function LatestRegisters({ tenantId }: { tenantId: string }) {
-  const { data, loading, error } = useAsync(() => fetchLatestRegisters(tenantId), [tenantId]);
+function LatestRegisters({ tenantId, settingsVersion }: { tenantId: string; settingsVersion: number }) {
+  const { data, loading, error } = useAsync(() => fetchLatestRegisters(tenantId), [tenantId, settingsVersion]);
   const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
 
   return (
@@ -76,6 +129,9 @@ function LatestRegisters({ tenantId }: { tenantId: string }) {
         data.classes.map((c) => (
           <div key={c.id} className="flex items-center gap-3 border-b border-line-soft px-4 py-2.5 last:border-0">
             <span className="min-w-0 flex-1 truncate text-[13px]">{c.name}</span>
+            {data.afternoonOn && (
+              data.takenPm.has(c.id) ? <Badge tone="ok">Afternoon in</Badge> : <Badge tone="warn">Afternoon not taken</Badge>
+            )}
             {data.taken.has(c.id) ? (
               <button
                 type="button"
@@ -83,7 +139,7 @@ function LatestRegisters({ tenantId }: { tenantId: string }) {
                 className="font-mono text-[12.5px] text-ink-muted underline decoration-dotted underline-offset-2"
                 title="See who was late, absent or excused, and correct it"
               >
-                {data.present.get(c.id) ?? 0} / {data.learners.get(c.id) ?? 0}
+                {figureText(data.figures.get(c.id) ?? { here: 0, total: 0 })}
               </button>
             ) : (
               <Badge tone="warn">Not taken</Badge>

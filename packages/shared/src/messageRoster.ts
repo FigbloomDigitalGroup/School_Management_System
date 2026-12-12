@@ -1,3 +1,5 @@
+import { apiClient } from "./api/client";
+import { onApi } from "./backend";
 import { supabase } from "./supabase";
 import { audienceIncludes, STAFF_ROLES, type AudienceViewer } from "./audience";
 import type { Audience, ClassGroup, ClassLevel, Role } from "./types";
@@ -47,6 +49,31 @@ const ROLE_WORD: Partial<Record<Role, string>> = {
 };
 
 export async function fetchMessageRoster(tenantId: string): Promise<MessageRoster> {
+  if (onApi()) {
+    const [staffRes, classesRes] = await Promise.all([
+      apiClient().get("/v1/tenants/{tenantId}/staff", { path: { tenantId }, query: { active: true, limit: 200 }, tenantId }).catch(() => ({ staff: [] })),
+      apiClient().get("/v1/tenants/{tenantId}/classes", { path: { tenantId }, query: { limit: 200 }, tenantId }).catch(() => ({ classes: [] })),
+    ]);
+    const classes: MessageRoster["classes"] = (classesRes.classes ?? []).map((c) => ({
+      id: c.id,
+      name: c.name,
+      level: ((c.education_level as ClassLevel | null | undefined) ?? "secondary"),
+      form_level: c.form_level ?? 1,
+    }));
+    const people: RosterPerson[] = (staffRes.staff ?? [])
+      .filter((s) => !!s.userId)
+      .map((s) => {
+        const role = ((s.classification as Role | null | undefined) ?? "staff");
+        return {
+          profileId: s.userId!,
+          name: s.full_name,
+          role,
+          detail: s.staff_title || ROLE_WORD[role] || role,
+          viewer: { profileId: s.userId!, role, classIds: [], years: [] },
+        };
+      });
+    return { people, classes };
+  }
   const sb = supabase();
   const [profiles, students, guardians, classes] = await Promise.all([
     allRows<{ id: string; full_name: string; role: Role; staff_title: string | null }>((from, to) =>

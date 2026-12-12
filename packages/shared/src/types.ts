@@ -54,6 +54,8 @@ export interface Tenant {
   trial_ends_at: string | null;
   renews_on: string | null;
   organization_id: string | null;
+  /** The school's time zone (20261105100000); Africa/Nairobi when missing. Decides the register date and the morning/afternoon default. */
+  timezone?: string;
   created_at: string;
 }
 
@@ -97,9 +99,13 @@ export interface OrganizationTenantSummary {
   status: TenantStatus;
   active_students: number;
   present_today: number;
+  /** Learners present in today's afternoon register (FIG-1514, 20261106000200); 0 when the school takes none. */
+  present_today_pm?: number;
   fees_billed_cents: number;
   fees_collected_cents: number;
   updated_at: string;
+  /** The school's web address. Only the new API gives it here (S11); on the API the figures above are 0 and hidden. */
+  slug?: string;
 }
 
 export interface OrganizationAccessLog {
@@ -109,6 +115,8 @@ export interface OrganizationAccessLog {
   tenant_id: string | null; // null = an org-wide view, not one school
   action: string;
   accessed_at: string;
+  /** The school's name, when the new API gives it (S11: there `action` is an audit event type). */
+  school_name?: string | null;
 }
 
 export type IncidentSeverity = "SEV-1" | "SEV-2" | "SEV-3";
@@ -415,7 +423,8 @@ export interface Vehicle {
   last_lat: number | null;
   last_lng: number | null;
   last_ping_at: string | null;
-  speed_limit_kmh: number;
+  /** Supabase only: the API's vehicle has no speed limit. Nothing reads it. */
+  speed_limit_kmh?: number;
   created_at: string;
 }
 

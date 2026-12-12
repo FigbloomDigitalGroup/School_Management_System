@@ -31,7 +31,7 @@ vi.mock("./supabase", () => ({
   }),
 }));
 
-import { loadParentData } from "./parentData";
+import { formatShortDate, loadParentData } from "./parentData";
 
 describe("loadParentData's invoices (FIG-1327)", () => {
   it("asks for the current term's invoice only, so an older term can never stand in for this one", async () => {
@@ -42,5 +42,23 @@ describe("loadParentData's invoices (FIG-1327)", () => {
     // billed, whichever invoice the database returns last becomes "this term" and the Pay button's target
     expect(invoiceQuery.some((c) => c.method === "select" && String(c.args[0]).includes("terms!inner"))).toBe(true);
     expect(invoiceQuery).toContainEqual({ table: "fee_invoices", method: "eq", args: ["terms.is_current", true] });
+  });
+});
+
+describe("formatShortDate (signup-web-1)", () => {
+  it("formats YYYY-MM-DD date-only strings", () => {
+    expect(formatShortDate("2026-12-11")).toBe("11 Dec");
+  });
+
+  it("formats full ISO timestamps without returning Invalid Date", () => {
+    const out = formatShortDate("2026-12-11T09:00:00.000Z");
+    expect(out).not.toBe("Invalid Date");
+    expect(out).toMatch(/^\d{1,2} [A-Za-z]{3}$/);
+  });
+
+  it("returns empty string for empty or invalid date values", () => {
+    expect(formatShortDate("")).toBe("");
+    expect(formatShortDate("   ")).toBe("");
+    expect(formatShortDate("not-a-date")).toBe("");
   });
 });

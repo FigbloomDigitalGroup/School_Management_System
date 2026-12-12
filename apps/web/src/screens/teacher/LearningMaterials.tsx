@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  MATERIAL_KIND_LABEL, createMaterial, deleteMaterial, fetchMaterials, fetchMyTeachingPairs, fetchTeacherClasses,
-  fetchTeacherSubjectsForClass, fileProblem, formatFileSize, formatShortDate, kindForLink, localIsoDate, kindForMime, materialFilePath, mediaSummary,
-  mimeForFile, setMaterialPublished, supabase, updateMaterial, validateLink, validateMaterial,
+  MATERIAL_KIND_LABEL, canManageMaterials, createLearningMaterial, createMaterial, deleteMaterial, fetchHomeworkSubjectsForClass, fetchMaterials, fetchMyTeachingPairs, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses,
+  fileProblem, formatFileSize, formatShortDate, kindForLink, localIsoDate, kindForMime, materialFilePath, materialsCapabilities, mediaSummary,
+  mimeForFile, onApi, setMaterialPublished, updateMaterial, validateLink, validateMaterial,
   type MaterialRow,
 } from "@figbloom/shared";
 import { UPLOAD_LIMIT_BYTES } from "../../lib/uploadLimit";
@@ -35,10 +35,16 @@ interface Scope {
  * published; then the class's learners and their parents find it under
  * Learning materials. Videos can be uploaded (up to VITE_MAX_UPLOAD_MB) or linked from
  * YouTube, Vimeo or Google Drive.
+ *
+ * On the API build a material is a title and notes (no file or link yet). It is still a draft until published (Save draft or
+ * Save and publish, Publish and Unpublish in the list), and "Delete" is "Archive": the record is kept, leaves every list, and
+ * cannot be restored.
  */
 export function LearningMaterials({ admin = false }: { admin?: boolean }) {
   const toast = useToast();
-  const { profile, tenant } = useTenantSession();
+  const { profile, tenant, adminAreas } = useTenantSession();
+  const caps = materialsCapabilities();
+  const mayManage = admin || canManageMaterials(adminAreas, profile.role);
   const [reloadKey, setReloadKey] = useState(0);
   const [editing, setEditing] = useState<{ material?: MaterialRow } | null>(null);
   const [viewing, setViewing] = useState<MaterialRow | null>(null);
@@ -46,27 +52,20 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
 
   const scope: Scope = useMemo(() => admin
     ? {
-        classes: async () => {
-          const { data, error } = await supabase().from("classes").select("id, name").eq("tenant_id", tenant.id).order("name");
-          if (error) throw new Error(error.message);
-          return (data ?? []) as Option[];
-        },
-        subjectsFor: async () => {
-          const { data, error } = await supabase().from("subjects").select("id, name").eq("tenant_id", tenant.id).order("name");
-          if (error) throw new Error(error.message);
-          return (data ?? []) as Option[];
-        },
+        classes: () => fetchSchoolClassOptions(tenant.id),
+        subjectsFor: () => fetchSchoolSubjectOptions(tenant.id),
       }
     : {
         classes: () => fetchTeacherClasses(profile.id),
-        subjectsFor: (classId: string) => fetchTeacherSubjectsForClass(profile.id, classId),
+        subjectsFor: (classId: string) => fetchHomeworkSubjectsForClass(profile.id, classId),
       }, [admin, tenant.id, profile.id]);
 
-  const { data: classes } = useAsync(() => scope.classes(), [scope]);
+  const { data: classes } = useAsync(() => (mayManage ? scope.classes() : Promise.resolve([])), [scope, mayManage]);
   const { data, loading, error } = useAsync(async () => {
+    if (!mayManage) return [] as MaterialRow[];
     const [all, pairs] = await Promise.all([fetchMaterials(tenant.id), admin ? Promise.resolve(null) : fetchMyTeachingPairs(profile.id)]);
     return pairs ? all.filter((m) => pairs.has(`${m.classId}:${m.subjectId}`)) : all;
-  }, [tenant.id, profile.id, admin, reloadKey]);
+  }, [tenant.id, profile.id, admin, mayManage, reloadKey]);
 
   const materials = data ?? [];
 
@@ -82,13 +81,18 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
   }
 
   async function remove(m: MaterialRow) {
-    if (!(await confirmDialog({ title: `Delete "${m.title}" for ${m.className}?`, body: m.filePath ? "The file is deleted too." : undefined, confirmLabel: "Delete", danger: true }))) return;
+    const archive = onApi();
+    const title = `${archive ? "Archive" : "Delete"} "${m.title}" for ${m.className}?`;
+    const body = archive
+      ? "It will leave the list for staff, learners and parents. The record is kept, but it cannot be restored."
+      : m.filePath ? "The file is deleted too." : undefined;
+    if (!(await confirmDialog({ title, body, confirmLabel: archive ? "Archive" : "Delete", danger: true }))) return;
     try {
       await deleteMaterial(m);
-      toast("Material deleted");
+      toast(archive ? "Material archived" : "Material deleted");
       reload();
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not delete it.", "error");
+      toast(err instanceof Error ? err.message : archive ? "Could not archive it." : "Could not delete it.", "error");
     }
   }
 
@@ -98,13 +102,24 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
         eyebrow="Learning materials"
         title="Learning materials"
         blurb={admin
-          ? "Notes, worksheets, videos and links shared with every class in the school. Learners and parents see what's published."
-          : "Share notes, worksheets, videos and links with a class you teach. Learners and their parents see them once you publish."}
-        actions={<Button variant="accent" disabled={!classes?.length} onClick={() => setEditing({})}>Add material</Button>}
+          ? (caps.filesAndLinks
+              ? "Notes, worksheets, videos and links shared with every class in the school. Learners and parents see what's published."
+              : "Notes shared with classes in the school. Learners and parents see what's published. File uploads and external links are not on the new system yet.")
+          : (caps.filesAndLinks
+              ? "Share notes, worksheets, videos and links with a class you teach. Learners and their parents see them once you publish."
+              : "Share notes with a class you teach. Learners and their parents see them once you publish. File uploads and external links are not on the new system yet.")}
+        actions={mayManage ? <Button variant="accent" disabled={!classes?.length} onClick={() => setEditing({})}>Add material</Button> : undefined}
       />
 
       <div className="px-7 py-6">
-        {error ? (
+        {!mayManage ? (
+          <div className="rounded-lg border border-line bg-white">
+            <EmptyState
+              title="Teachers can't post learning materials here yet."
+              body="On the new system only the school office and the teachers of a class and subject can read or post learning materials. Ask the school office."
+            />
+          </div>
+        ) : error ? (
           <p className="flex items-center gap-1.5 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">
             <span aria-hidden>✕</span>Could not load the materials: {error.message}
           </p>
@@ -118,7 +133,9 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
           <div className="rounded-lg border border-line bg-white">
             <EmptyState
               title="Nothing shared yet"
-              body="Upload notes, a worksheet or a lesson video, or paste a YouTube link. It stays a draft until you publish it."
+              body={caps.filesAndLinks
+                ? "Upload notes, a worksheet or a lesson video, or paste a YouTube link. It stays a draft until you publish it."
+                : "Add notes for a class and subject. It stays a draft, seen only by staff, until you publish it."}
               action={<Button variant="accent" onClick={() => setEditing({})}>Add material</Button>}
             />
           </div>
@@ -129,26 +146,28 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
               { key: "title", header: "Material", width: "2fr", render: (m: MaterialRow) => (
                 <div className="flex items-center gap-2.5">
                   <MediaGlyph kind={m.kind} />
-                  <Cell sub={mediaSummary(m)}>{m.title}</Cell>
+                  <Cell sub={caps.filesAndLinks ? mediaSummary(m) : (m.description ? m.description.slice(0, 90) : "Notes (metadata only)")}>{m.title}</Cell>
                 </div>
               ) },
               { key: "class", header: "Class · subject", width: "1.2fr", render: (m: MaterialRow) => <Cell sub={m.subjectName}>{m.className}</Cell> },
               { key: "added", header: "Added", width: "0.8fr", render: (m: MaterialRow) => <Mono>{formatShortDate(localIsoDate(new Date(m.createdAt)))}</Mono> },
-              { key: "state", header: "Status", width: "0.8fr", render: (m: MaterialRow) => (
-                m.publishedAt ? <Badge tone="ok">Published</Badge> : <Badge tone="muted">Draft</Badge>
-              ) },
-              { key: "actions", header: "", align: "right", width: "2.2fr", render: (m: MaterialRow) => (
+              ...(caps.draftWorkflow
+                ? [{ key: "state", header: "Status", width: "0.8fr", render: (m: MaterialRow) => (
+                    m.publishedAt ? <Badge tone="ok">Published</Badge> : <Badge tone="muted">Draft</Badge>
+                  ) }]
+                : []),
+              { key: "actions", header: "", align: "right", width: caps.editMaterial || caps.draftWorkflow || caps.deleteMaterial ? "2.2fr" : "0.8fr", render: (m: MaterialRow) => (
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button onClick={() => setViewing(m)}>View</Button>
-                  <Button onClick={() => setEditing({ material: m })}>Edit</Button>
-                  <Button onClick={() => void togglePublish(m)}>{m.publishedAt ? "Unpublish" : "Publish"}</Button>
-                  <Button onClick={() => void remove(m)}>Delete</Button>
+                  {caps.editMaterial && <Button onClick={() => setEditing({ material: m })}>Edit</Button>}
+                  {caps.draftWorkflow && <Button onClick={() => void togglePublish(m)}>{m.publishedAt ? "Unpublish" : "Publish"}</Button>}
+                  {caps.deleteMaterial && <Button onClick={() => void remove(m)}>{onApi() ? "Archive" : "Delete"}</Button>}
                 </div>
               ) },
             ]}
             rows={materials}
             rowKey={(m) => m.id}
-            minWidth="900px"
+            minWidth={caps.draftWorkflow ? "900px" : "680px"}
             empty={{ title: "Nothing shared yet", body: "Add the first one." }}
           />
         )}
@@ -160,14 +179,22 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
           classes={classes ?? []}
           scope={scope}
           onClose={() => { setEditing(null); reload(); }}
-          onSaved={(msg) => { toast(msg); setEditing(null); reload(); }}
+          onSaved={(msg, tone) => { toast(msg, tone); setEditing(null); reload(); }}
         />
       )}
       {viewing && (
         <Modal open onClose={() => setViewing(null)} eyebrow={`${MATERIAL_KIND_LABEL[viewing.kind]} · ${viewing.className} · ${viewing.subjectName}`} title={viewing.title} width={820}>
           <div className="grid gap-3">
             {viewing.description && <p className="whitespace-pre-line text-[13.5px] leading-relaxed">{viewing.description}</p>}
-            <MediaPlayer item={viewing} />
+            {viewing.filePath || viewing.url ? (
+              <MediaPlayer item={viewing} />
+            ) : (
+              <p className="text-[12.5px] text-ink-muted">
+                {viewing.description
+                  ? "File attachments and links are not on the new system yet."
+                  : "No description on file. File attachments and links are not on the new system yet."}
+              </p>
+            )}
           </div>
         </Modal>
       )}
@@ -180,9 +207,10 @@ function MaterialEditor({ material, classes, scope, onClose, onSaved }: {
   classes: Option[];
   scope: Scope;
   onClose: () => void;
-  onSaved: (message: string) => void;
+  onSaved: (message: string, tone?: "default" | "error") => void;
 }) {
   const { tenant } = useTenantSession();
+  const caps = materialsCapabilities();
   const [source, setSource] = useState<"file" | "link">("file");
   const [classId, setClassId] = useState(material?.classId ?? classes[0]?.id ?? "");
   const [subjectId, setSubjectId] = useState(material?.subjectId ?? "");
@@ -227,6 +255,25 @@ function MaterialEditor({ material, classes, scope, onClose, onSaved }: {
         setError(err instanceof Error ? err.message : "Could not save.");
         setSaving(false);
       }
+      return;
+    }
+
+    if (!caps.filesAndLinks) {
+      if (caps.links && link.trim()) {
+        const url = validateLink(link);
+        if (!url.ok) { setError(url.message); return; }
+        setSaving(true);
+        try {
+          const id = await createMaterial(tenant.id, checked.value, { kind: kindForLink(url.value), url: url.value });
+          if (publish) await setMaterialPublished(id, true);
+          onSaved(publish ? "Published. Learners in the class can see it now." : "Saved as a draft");
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not save.");
+          setSaving(false);
+        }
+        return;
+      }
+      await saveApi(publish);
       return;
     }
 
@@ -275,6 +322,36 @@ function MaterialEditor({ material, classes, scope, onClose, onSaved }: {
     }
   }
 
+  /**
+   * The API build saves a title and notes (no file or link yet): one call makes the draft, a second publishes it if asked. A failed
+   * publish closes the form, because saving again would add a second material, and points to the Publish button in the list.
+   */
+  async function saveApi(publish: boolean) {
+    const checked = validateMaterial({ classId, subjectId, title, description });
+    if (!checked.ok) { setError(checked.message); return; }
+    setError("");
+    setSaving(true);
+    let id: string;
+    try {
+      id = await createLearningMaterial(tenant.id, checked.value);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save.");
+      setSaving(false);
+      return;
+    }
+    if (!publish) {
+      onSaved("Draft saved. Learners and parents can't see it until you publish it.");
+      return;
+    }
+    try {
+      await setMaterialPublished(id, true);
+      onSaved("Published. Learners in the class and their parents can see it now.");
+    } catch (err) {
+      const why = (err instanceof Error ? err.message : "something went wrong").replace(/[.\s]+$/, "");
+      onSaved(`The material was saved as a draft but not published: ${why}. Press Publish in the list to try again.`, "error");
+    }
+  }
+
   async function close() {
     if (upload.current && !(await confirmDialog({ title: "Stop uploading and close?", body: "The file is still uploading.", confirmLabel: "Stop and close" }))) return;
     upload.current?.cancel();
@@ -292,31 +369,47 @@ function MaterialEditor({ material, classes, scope, onClose, onSaved }: {
       title={material ? "Edit material" : "Add material"}
       width={640}
       actions={
-        <>
-          <Button onClick={close}>Cancel</Button>
-          <Button disabled={saving || noSubjects} onClick={() => void save(false)}>{saving ? "Saving…" : published ? "Save changes" : "Save draft"}</Button>
-          {!published && <Button variant="accent" disabled={saving || noSubjects} onClick={() => void save(true)}>Save and publish</Button>}
-        </>
+        caps.draftWorkflow ? (
+          <>
+            <Button onClick={close}>Cancel</Button>
+            <Button disabled={saving || noSubjects} onClick={() => void save(false)}>{saving ? "Saving…" : published ? "Save changes" : "Save draft"}</Button>
+            {!published && <Button variant="accent" disabled={saving || noSubjects} onClick={() => void save(true)}>Save and publish</Button>}
+          </>
+        ) : (
+          <>
+            <Button onClick={close}>Cancel</Button>
+            <Button variant="accent" disabled={saving || noSubjects} onClick={() => void saveApi(false)}>{saving ? "Saving…" : "Add material"}</Button>
+          </>
+        )
       }
     >
       <div className="grid gap-3.5">
         <div className="grid gap-3.5" style={{ gridTemplateColumns: "1fr 1fr" }}>
           <SelectField id="lm-class" label="Class" value={classId} disabled={saving} onChange={(e) => setClassId(e.target.value)}
-            options={classes.map((c) => ({ value: c.id, label: c.name }))} />
+            options={[...(classId ? [] : [{ value: "", label: "All classes (pick one)" }]), ...classes.map((c) => ({ value: c.id, label: c.name }))]} />
           <SelectField id="lm-subject" label="Subject" value={subjectId} disabled={saving} onChange={(e) => setSubjectId(e.target.value)}
             options={(subjects ?? []).map((s) => ({ value: s.id, label: s.name }))}
-            hint={noSubjects ? "You aren't assigned a subject in this class. Ask the school admin." : undefined} />
+            hint={noSubjects && classId ? (caps.draftWorkflow ? "You aren't assigned a subject in this class. Ask the school admin." : "No subjects are set up yet.") : undefined} />
         </div>
 
         {material ? (
-          <div className="flex items-center gap-2.5 rounded-lg border border-line-soft bg-page px-3.5 py-2.5">
-            <MediaGlyph kind={material.kind} />
-            <div className="min-w-0">
-              <div className="truncate text-[13px] font-semibold">{material.fileName ?? material.url}</div>
-              <div className="text-[11.5px] text-ink-faint">{mediaSummary(material)}. To use a different file or link, add a new material and delete this one.</div>
+          caps.filesAndLinks || material.url ? (
+            <div className="flex items-center gap-2.5 rounded-lg border border-line-soft bg-page px-3.5 py-2.5">
+              <MediaGlyph kind={material.kind} />
+              <div className="min-w-0">
+                <div className="truncate text-[13px] font-semibold">{material.fileName ?? material.url}</div>
+                <div className="text-[11.5px] text-ink-faint">
+                  {mediaSummary(material)}.{" "}
+                  {caps.filesAndLinks ? "To use a different file or link, add a new material and delete this one." : "Links can't be changed on the new system yet."}
+                </div>
+              </div>
             </div>
-          </div>
-        ) : (
+          ) : (
+            <p className="rounded-lg border border-line-soft bg-page px-3.5 py-2.5 text-[12px] text-ink-muted">
+              File uploads and external links are not on the new system yet. You can change the title, notes, class and subject.
+            </p>
+          )
+        ) : caps.filesAndLinks ? (
           <>
             <div className="flex gap-2">
               {(["file", "link"] as const).map((s) => (
@@ -358,6 +451,20 @@ function MaterialEditor({ material, classes, scope, onClose, onSaved }: {
               <TextField id="lm-link" label="Link" placeholder="e.g. https://www.youtube.com/watch?v=…" value={link} disabled={saving} onChange={(e) => setLink(e.target.value)} />
             )}
           </>
+        ) : caps.links ? (
+          <TextField
+            id="lm-link"
+            label="Link (optional)"
+            placeholder="e.g. https://www.youtube.com/watch?v=…"
+            hint="Paste a YouTube, Vimeo, Google Drive or web link, or leave blank for notes only."
+            value={link}
+            disabled={saving}
+            onChange={(e) => setLink(e.target.value)}
+          />
+        ) : (
+          <p className="rounded-lg border border-line-soft bg-page px-3.5 py-2.5 text-[12px] text-ink-muted">
+            File uploads and external links are not on the new system yet; entries save a title and notes for the class.
+          </p>
         )}
 
         <TextField id="lm-title" label="Title" placeholder="e.g. Photosynthesis: notes and diagrams" value={title} disabled={saving} onChange={(e) => setTitle(e.target.value)} />

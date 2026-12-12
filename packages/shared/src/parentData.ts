@@ -1,10 +1,16 @@
+import { apiPollAnnouncements } from "./api/inboxApi";
+import { apiMarkNoticeRead } from "./api/noticesApi";
+import { apiLoadParentData } from "./api/parentApi";
+import { onApi } from "./backend";
 import { supabase } from "./supabase";
 import type { Audience, ClassLevel, Payment } from "./types";
-import { receiptRef } from "./fees";
+import type { PaymentProof } from "./paymentProofs";
+import { overpaidCents, receiptRef } from "./fees";
 import { fetchInvoiceCharges, standingCharges, type FeeCharge } from "./feeCharges";
 import { fetchExamSubjects, fetchPublishedExams, type PublishedExam } from "./examResults";
 import { audienceIncludes, type AudienceViewer } from "./audience";
 import { fetchPaidPayments } from "./paidPayments";
+import { countAttendance, fetchMyAttendanceSettings, fetchSessionEntries, fetchSignOutDays, type AttendanceUnit } from "./attendanceSession";
 
 /**
  * One real query for everything a signed-in parent's screens need — mobile
@@ -16,6 +22,11 @@ export interface ChildSubject {
   name: string;
   score: number;
   classMean: number | null;
+  /** API only: the grade the school's own scheme gave this mark (the screens would otherwise work it out from the percentage). */
+  grade?: string | null;
+  /** API only: the mark as the teacher wrote it ("40 out of 50"); `score` is then the percentage. */
+  rawScore?: number;
+  maxScore?: number;
 }
 
 export interface Receipt {
@@ -41,6 +52,8 @@ export interface ChildInfo {
   balance: number;
   /** The invoice total: fees billed plus any charges. */
   billed: number;
+  /** What was paid above the invoice total (two payments that crossed, or a charge cancelled after paying); 0 when nothing was. `balance` never goes below 0, so this is where an overpayment is. */
+  credit: number;
   /** Charges on this invoice (a lost textbook), already inside `billed`, for the statement to list. */
   charges: FeeCharge[];
   dueOn: string | null;
@@ -54,6 +67,10 @@ export interface ChildInfo {
   /** Every exam this child has results out for, newest first, so the screen can switch between them. */
   exams: PublishedExam[];
   receipts: Receipt[];
+  /** API only: what the invoice is made of (a parent cannot read the term's fee structure there). */
+  feeLines?: { id: string; name: string; amountCents: number }[];
+  /** API only: the payment proofs on this invoice (read with the fees, not listed apart). */
+  proofs?: PaymentProof[];
 }
 
 export interface MessageInfo {
@@ -86,7 +103,11 @@ export function formatWhen(iso: string): string {
 }
 
 export function formatShortDate(dateOnly: string): string {
-  return new Date(`${dateOnly}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const trimmed = dateOnly.trim();
+  if (!trimmed) return "";
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? new Date(`${trimmed}T00:00:00`) : new Date(trimmed);
+  if (!Number.isFinite(parsed.getTime())) return "";
+  return parsed.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
 /**
@@ -108,6 +129,8 @@ export function formatShortDate(dateOnly: string): string {
  * the notice and its attachments together.
  */
 export function subscribeAnnouncements(tenantId: string, onInsert: () => void): () => void {
+  // No realtime on the API: ask the inbox every half minute and call back when its newest notices change (api/poll.ts).
+  if (onApi()) return apiPollAnnouncements(tenantId, onInsert);
   const filter = { schema: "public", table: "announcements", filter: `tenant_id=eq.${tenantId}` };
   const channel = supabase()
     .channel(`announcements-${tenantId}-${Date.now()}-${Math.random().toString(36).slice(2)}`)
@@ -119,6 +142,7 @@ export function subscribeAnnouncements(tenantId: string, onInsert: () => void): 
 
 /** Records that this guardian has opened a message, so it drops off their unread badge for good. */
 export async function markMessageRead(profileId: string, announcementId: string): Promise<void> {
+  if (onApi()) return apiMarkNoticeRead(announcementId);
   const { error } = await supabase()
     .from("announcement_reads")
     .upsert({ announcement_id: announcementId, profile_id: profileId }, { onConflict: "announcement_id,profile_id" });
@@ -129,6 +153,7 @@ export async function markMessageRead(profileId: string, announcementId: string)
  *  Deliberately lighter than loadParentData(): just enough to know audience match and read state,
  *  not fees/attendance/marks, since ParentShell needs this on every navigation. */
 export async function fetchParentUnreadCount(profileId: string): Promise<number> {
+  if (onApi()) return 0;
   const { data: guardianRows, error: gErr } = await supabase()
     .from("guardians")
     .select("students(class_id, classes(form_level, level))")
@@ -169,6 +194,8 @@ export function formatPhone(raw: string | null): string {
 }
 
 export async function loadParentData(profileId: string): Promise<ParentData> {
+  // The API knows who is asking from the session; its children, fees, attendance and results are one read each per child (api/parentApi.ts).
+  if (onApi()) return apiLoadParentData();
   const { data: guardianRows, error: gErr } = await supabase()
     .from("guardians")
     .select("students(id, full_name, admission_no, class_id, boarding, classes(name, form_level, level))")
@@ -182,18 +209,21 @@ export async function loadParentData(profileId: string): Promise<ParentData> {
 
   const studentIds = kids.map((k) => k.id);
 
-  const [{ data: term }, { data: invoiceRows }, { data: attendanceRows }, examsByStudent] = await Promise.all([
-    supabase().from("terms").select("id, name").eq("is_current", true).maybeSingle(),
+  const { data: term } = await supabase().from("terms").select("id, name").eq("is_current", true).maybeSingle();
+
+  const [{ data: invoiceRows }, [attendanceRows, signOutDays, attendanceSettings], examsByStudent] = await Promise.all([
     studentIds.length
       // The current term's invoice only: invoices are keyed by child below, so
       // once a second term is billed any term's balance could otherwise win.
       ? supabase().from("fee_invoices").select("id, student_id, total_cents, paid_cents, due_on, terms!inner(is_current)").in("student_id", studentIds).eq("terms.is_current", true)
       : Promise.resolve({ data: [] as { id: string; student_id: string; total_cents: number; paid_cents: number; due_on: string }[] }),
-    studentIds.length
-      // The current term's rows only: the screens call the figure "this term", and from the second term on every earlier term's rows would
-      // count in the percentage, the days missed and the below-90% alert (FIG-1404). The same filter as the invoice above.
-      ? supabase().from("attendance").select("student_id, mark, taken_on, terms!inner(is_current)").in("student_id", studentIds).eq("terms.is_current", true)
-      : Promise.resolve({ data: [] as { student_id: string; mark: string; taken_on: string }[] }),
+    // Both registers (FIG-1514); the counting below follows the school's mode and leaves out an afternoon absence of a child signed out early.
+    // The current term's rows only (FIG-1404): prior terms must not pollute "this term" percentage, days missed and below-90% alert.
+    Promise.all([
+      studentIds.length ? fetchSessionEntries({ studentIds, termId: term?.id }) : Promise.resolve([]),
+      fetchSignOutDays({ studentIds }),
+      fetchMyAttendanceSettings(),
+    ]),
     // Each child's own list: an exam only one class's teachers have published must not stand in for this child's results.
     fetchPublishedExams(studentIds),
   ]);
@@ -216,11 +246,20 @@ export async function loadParentData(profileId: string): Promise<ParentData> {
   const invoices = new Map((invoiceRows ?? []).map((i) => [i.student_id, i]));
   // Only the lines; the balance comes from the invoice, so a failed read here costs the statement its detail, not its total.
   const charges = standingCharges(await fetchInvoiceCharges([...invoices.values()].map((i) => i.id)).catch(() => []));
-  const attendanceByStudent = new Map<string, { student_id: string; mark: string; taken_on: string }[]>();
-  for (const a of (attendanceRows ?? []) as { student_id: string; mark: string; taken_on: string }[]) {
-    const arr = attendanceByStudent.get(a.student_id) ?? [];
-    arr.push(a);
-    attendanceByStudent.set(a.student_id, arr);
+  const attendanceByStudent = new Map<string, AttendanceUnit[]>();
+  for (const u of countAttendance(attendanceRows, attendanceSettings.percentage_mode, signOutDays)) {
+    const arr = attendanceByStudent.get(u.student_id) ?? [];
+    arr.push(u);
+    attendanceByStudent.set(u.student_id, arr);
+  }
+  // A date a child was marked absent in either register (an afternoon absence after an early sign-out is not one).
+  const signedOut = new Set(signOutDays.filter((s) => !s.voided_at).map((s) => `${s.student_id}|${s.taken_on}`));
+  const absentDatesByStudent = new Map<string, Set<string>>();
+  for (const e of attendanceRows) {
+    if (e.mark !== "absent" || (e.session === "afternoon" && signedOut.has(`${e.student_id}|${e.taken_on}`))) continue;
+    const set = absentDatesByStudent.get(e.student_id) ?? new Set<string>();
+    set.add(e.taken_on);
+    absentDatesByStudent.set(e.student_id, set);
   }
   const paymentsByStudent = new Map<string, Receipt[]>();
   for (const p of (paymentRows ?? []) as { id: string; amount_cents: number; method: Payment["method"]; mpesa_receipt: string | null; reference: string | null; msisdn: string | null; completed_at: string | null; created_at: string; fee_invoices: { student_id: string } | null }[]) {
@@ -238,8 +277,8 @@ export async function loadParentData(profileId: string): Promise<ParentData> {
   const children: ChildInfo[] = kids.map((k) => {
     const inv = invoices.get(k.id);
     const rows = attendanceByStudent.get(k.id) ?? [];
-    const present = rows.filter((r) => r.mark === "present" || r.mark === "late").length;
-    const absentDates = rows.filter((r) => r.mark === "absent").sort((a, b) => a.taken_on.localeCompare(b.taken_on)).map((r) => r.taken_on);
+    const present = rows.filter((r) => r.here).length;
+    const absentDates = [...(absentDatesByStudent.get(k.id) ?? [])].sort();
     const exams = examsByStudent.get(k.id) ?? [];
     const subjects = subjectsByStudent.get(k.id) ?? [];
 
@@ -256,6 +295,7 @@ export async function loadParentData(profileId: string): Promise<ParentData> {
       invoiceId: inv?.id ?? null,
       balance: inv ? Math.max(inv.total_cents - inv.paid_cents, 0) : 0,
       billed: inv ? inv.total_cents : 0,
+      credit: inv ? overpaidCents(inv) : 0,
       charges: inv ? charges.filter((c) => c.invoiceId === inv.id) : [],
       dueOn: inv?.due_on ?? null,
       attendancePct: rows.length ? Math.round((present / rows.length) * 100) : null,

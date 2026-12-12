@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  chargeLearner, fetchIssueCharges, suggestedCharge, voidFeeCharge, type FeeCharge,
+  chargeLearner, costInputFromCents, countryProfile, fetchIssueCharges, INVENTORY_ISSUE_NOTE_MAX, INVENTORY_NOTES_MAX, inventoryCapabilities, onApi, parseCostInput, suggestedCharge, voidFeeCharge, type FeeCharge,
   closeInventoryIssue, daysOverdue, endOfSchoolYear, fetchInventory, fetchInventoryIssues, fetchInventoryItem, fetchInventoryPeople,
   fetchInventorySummary, fetchIssuesPage, fetchItemIssues, fetchRegisterPage, formatMoney,
   formatQty, formatShortDate, INVENTORY_CATEGORY_LABEL, isOverdue, ISSUE_STATUS_LABEL, issueInventoryItem, issueInventoryToClass,
@@ -24,7 +24,7 @@ import { useToast } from "../../components/ui/Toast";
 import { invalidate, useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import { MovementList, MovementModal, StockLevelCell, StockView, type MoveAction } from "./InventoryStock";
-import { invalidateInventory, invKey } from "./inventoryStockData";
+import { invalidateInventory, invKey, useCanChargeToFees } from "./inventoryStockData";
 
 type Tab = "register" | "stock" | "out" | "overdue" | "history";
 const TABS: { key: Tab; label: string }[] = [
@@ -69,8 +69,13 @@ const issuedOn = (iso: string) => formatShortDate(iso.slice(0, 10));
 export function AdminInventory() {
   const toast = useToast();
   const { tenant } = useTenantSession();
+  const caps = inventoryCapabilities();
+  // charging families, and showing what was charged: where the person may (on the API build, the Fees area)
+  const canCharge = useCanChargeToFees(tenant.id);
+  // The stock tab needs stock movements (on the API: apps/api/docs/INVENTORY-STOCK.md); History needs closed issues.
+  const visibleTabs = TABS.filter((t) => (t.key !== "stock" || caps.stockMovements) && (t.key !== "history" || caps.issueHistory));
   const [params, setParams] = useSearchParams();
-  const tab = (TABS.find((t) => t.key === params.get("tab"))?.key ?? "register") as Tab;
+  const tab = (visibleTabs.find((t) => t.key === params.get("tab"))?.key ?? "register") as Tab;
   const openItemId = params.get("item");
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
@@ -117,7 +122,7 @@ export function AdminInventory() {
   if (pageTotal != null && pageTotal !== total) setTotal(pageTotal);
   if (pageQ.error !== pageError) setPageError(pageQ.error);
   // fee charges matter only where lost / damaged issues are listed
-  const chargesQ = useQuery(tab === "history" ? invKey(tenant.id, "charges") : null, () => fetchIssueCharges(tenant.id), { staleTime: 60_000 });
+  const chargesQ = useQuery(tab === "history" && canCharge ? invKey(tenant.id, "charges") : null, () => fetchIssueCharges(tenant.id), { staleTime: 60_000 });
 
   function search(value: string) {
     setTyped(value);
@@ -172,12 +177,12 @@ export function AdminInventory() {
           { label: "Items", value: summary ? summary.items.toLocaleString() : "", sub: summary ? `${summary.copiesOwned.toLocaleString()} copies in all` : undefined, loading: !summary },
           { label: "Out now", value: summary ? summary.out.toLocaleString() : "", sub: "copies with people", loading: !summary },
           { label: "Overdue", value: summary ? summary.overdue.toLocaleString() : "", sub: "past their return date", alarming: (summary?.overdue ?? 0) > 0, loading: !summary },
-          { label: "Lost", value: summary ? summary.lost.toLocaleString() : "", sub: "copies, all time", loading: !summary },
+          ...(caps.issueHistory ? [{ label: "Lost", value: summary ? summary.lost.toLocaleString() : "", sub: "copies, all time", loading: !summary }] : []),
         ]} />
 
         <div className="flex flex-wrap items-center gap-3">
           <div role="group" aria-label="Show" className="flex flex-wrap rounded-md border border-[#D3DAD5] bg-white p-0.5">
-            {TABS.map((t) => (
+            {visibleTabs.map((t) => (
               <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setTab(t.key)} className="rounded px-3 py-1.5 text-small"
                 style={tab === t.key ? { background: "#17402A", color: "#fff", fontWeight: 600 } : {}}>
                 {t.label}{t.key === "overdue" && summary?.overdue ? ` · ${summary.overdue}` : ""}
@@ -223,12 +228,12 @@ export function AdminInventory() {
                   : <span className="text-[13px]"><Mono>{i.available}</Mono> of {i.quantity}</span>,
               },
               { key: "condition", header: "Condition", render: (i: InventoryItemRow) => <Badge tone={CONDITION_TONE[i.condition]}>{ITEM_CONDITION_LABEL[i.condition]}</Badge> },
-              { key: "cost", header: "Unit cost", align: "right", render: (i: InventoryItemRow) => <span className="text-[13px]">{money(i.unit_cost_cents)}</span> },
+              ...(caps.itemCostAndNotes ? [{ key: "cost", header: "Unit cost", align: "right" as const, render: (i: InventoryItemRow) => <span className="text-[13px]">{money(i.unit_cost_cents)}</span> }] : []),
               {
                 key: "actions", header: "", align: "right", width: "1.3fr",
                 render: (i: InventoryItemRow) => (
                   <div className="flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
-                    <Button onClick={() => setEditing(i)}>Edit</Button>
+                    {caps.editItem && <Button onClick={() => setEditing(i)}>Edit</Button>}
                     {i.consumable ? (
                       <Button variant="accent" disabled={!!i.retired_at || i.quantity === 0} onClick={() => setMoving({ item: i, action: "used" })}>Use</Button>
                     ) : (
@@ -250,9 +255,9 @@ export function AdminInventory() {
           <IssueTable
             rows={issuesQ.data?.rows ?? []}
             onReturn={setReturning}
-            onHolder={showHolder}
-            charges={chargesQ.data ?? null}
-            onCharge={tab === "history" ? setCharging : undefined}
+            onHolder={caps.issueHistory ? showHolder : undefined}
+            charges={canCharge ? (chargesQ.data ?? null) : null}
+            onCharge={canCharge && tab === "history" ? setCharging : undefined}
             country={tenant.country}
             pageSize={0}
             empty={
@@ -317,8 +322,10 @@ export function AdminInventory() {
           onRetire={async (item, retired) => {
             try {
               await setItemRetired(item.id, retired);
-              toast(retired ? `${item.name} written off.` : `${item.name} is back on the register.`);
-              setParam("item", null);
+              // The API's register list leaves a written-off item out, so its window stays open: it can be put back at once.
+              const stay = retired && onApi();
+              toast(retired ? `${item.name} written off.${stay ? " It is off the register list; put it back from this window if that was a mistake." : ""}` : `${item.name} is back on the register.`);
+              if (!stay) setParam("item", null);
               reload();
             } catch (err) {
               toast(err instanceof Error ? `Could not save that: ${err.message}` : "Could not save that.", "error");
@@ -413,6 +420,7 @@ function IssueTable({ rows, onReturn, onHolder, charges, onCharge, country, empt
 
 function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; onClose: () => void; onSaved: (msg: string) => void }) {
   const { tenant } = useTenantSession();
+  const caps = inventoryCapabilities();
   const [form, setForm] = useState({
     name: item?.name ?? "",
     category: item?.category ?? ("textbooks" as InventoryCategory),
@@ -422,7 +430,7 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
     condition: item?.condition ?? ("new" as ItemCondition),
     location: item?.location ?? "",
     purchased_on: item?.purchased_on ?? "",
-    unit_cost: item?.unit_cost_cents != null ? String(item.unit_cost_cents / 100) : "",
+    unit_cost: costInputFromCents(item?.unit_cost_cents ?? null),
     notes: item?.notes ?? "",
     unit: item?.unit ?? "",
     consumable: item?.consumable ?? false,
@@ -433,19 +441,25 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   const qty = Number(form.quantity);
-  const cost = form.unit_cost.trim() === "" ? null : Number(form.unit_cost);
-  const qtyBad = form.tracking === "stock" && (!Number.isInteger(qty) || qty < 0);
-  const costBad = cost != null && (!Number.isFinite(cost) || cost < 0);
+  // The price is kept as whole cents (a bigint column on Supabase, a safe integer on the API), read from the text without floating-point sums.
+  const costParsed = parseCostInput(form.unit_cost);
+  const costBad = !costParsed.ok;
+  const notesBad = form.notes.trim().length > INVENTORY_NOTES_MAX;
+  // On the API an edit cannot change the count or the tracking type (only a delivery, use or stock-take moves a count): both are shown as they are.
+  const countFixed = !!item && onApi();
+  // A new stock line may start empty where deliveries exist to fill it; an edit that can change the count still never goes below 0.
+  const minNewQty = caps.editItem || caps.stockMovements ? 0 : 1;
+  const qtyBad = form.tracking === "stock" && !countFixed && (!Number.isInteger(qty) || qty < minNewQty);
   const reorder = form.reorder_level.trim() === "" ? null : Number(form.reorder_level);
   const reorderBad = reorder != null && (!Number.isInteger(reorder) || reorder < 0);
   const unitBad = form.unit.trim().length > 20;
   // a consumable already on the register moves only with deliveries, use and stock-takes
-  const countLocked = !!item && item.consumable && form.consumable;
-  const minQty = item?.out ?? 0;
+  const countLocked = (!!item && item.consumable && form.consumable) || countFixed;
+  const minQty = Math.max(item?.out ?? 0, minNewQty);
 
   async function save() {
-    if (!form.name.trim() || qtyBad || costBad || reorderBad || unitBad) return;
-    if (form.tracking === "stock" && qty < minQty) {
+    if (!form.name.trim() || qtyBad || costBad || notesBad || reorderBad || unitBad) return;
+    if (form.tracking === "stock" && !countFixed && qty < minQty) {
       setError(`${minQty} copies are out with people, so the school owns at least ${minQty}.`);
       return;
     }
@@ -460,7 +474,7 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
       condition: form.condition,
       location: form.location.trim() || null,
       purchased_on: form.purchased_on || null,
-      unit_cost_cents: cost == null ? null : Math.round(cost * 100),
+      unit_cost_cents: costParsed.ok ? costParsed.cents : null,
       notes: form.notes.trim() || null,
       unit: form.tracking === "stock" ? form.unit.trim() || null : null,
       consumable: form.tracking === "stock" && form.consumable,
@@ -485,7 +499,7 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="accent" onClick={() => void save()} disabled={saving || !form.name.trim() || qtyBad || costBad || reorderBad || unitBad}>
+          <Button variant="accent" onClick={() => void save()} disabled={saving || !form.name.trim() || qtyBad || costBad || notesBad || reorderBad || unitBad}>
             {saving ? "Saving…" : item ? "Save" : "Add item"}
           </Button>
         </>
@@ -497,8 +511,9 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
           <SelectField id="inv-category" label="Category" value={form.category} onChange={(e) => set("category", e.target.value as InventoryCategory)} options={CATEGORY_OPTIONS} />
           <SelectField
             id="inv-tracking" label="Tracked as" value={form.tracking}
-            // an asset with copies out can't become stock and back mid-loan; keep it simple
-            disabled={!!item?.out}
+            // an asset with copies out can't become stock and back mid-loan; keep it simple. On the API it is fixed when the item is added.
+            disabled={!!item?.out || countFixed}
+            hint={countFixed ? "Fixed when the item is added." : undefined}
             onChange={(e) => set("tracking", e.target.value as InventoryItemRow["tracking"])}
             options={[{ value: "stock", label: "Stock (many identical copies)" }, { value: "asset", label: "One item with its own tag" }]}
           />
@@ -508,13 +523,13 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
             <TextField id="inv-qty" label={form.consumable ? `In stock${form.unit.trim() ? ` (${form.unit.trim()})` : ""}` : "Copies owned"} type="number" min={minQty}
               value={form.quantity} onChange={(e) => set("quantity", e.target.value)} disabled={countLocked}
               error={qtyBad ? "A whole number, 0 or more." : undefined}
-              hint={countLocked ? "Changes with deliveries, use and stock-takes (open the item)." : minQty ? `${minQty} out with people now.` : form.consumable && !item ? "Opening stock." : undefined} />
+              hint={countFixed ? "Changes with Stock-take and Receive: open the item from the register." : countLocked ? "Changes with deliveries, use and stock-takes (open the item)." : minQty ? `${minQty} out with people now.` : form.consumable && !item ? "Opening stock." : undefined} />
           ) : (
             <TextField id="inv-tag" label="Asset tag or serial" mono placeholder="e.g. PRJ-007" value={form.asset_tag} onChange={(e) => set("asset_tag", e.target.value)} />
           )}
           <SelectField id="inv-condition" label="Condition" value={form.condition} onChange={(e) => set("condition", e.target.value as ItemCondition)} options={CONDITION_OPTIONS} />
         </div>
-        {form.tracking === "stock" && (
+        {form.tracking === "stock" && caps.stockMovements && (
           <>
             <label className="flex items-start gap-2 text-[13px]">
               <input type="checkbox" className="mt-0.5" checked={form.consumable} onChange={(e) => set("consumable", e.target.checked)} />
@@ -537,11 +552,20 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
         )}
         <div className="grid gap-3.5 sm:grid-cols-2">
           <TextField id="inv-location" label="Kept in (optional)" placeholder="e.g. Library store" value={form.location} onChange={(e) => set("location", e.target.value)} />
-          <TextField id="inv-purchased" label="Bought on (optional)" type="date" value={form.purchased_on} onChange={(e) => set("purchased_on", e.target.value)} />
+          {caps.itemCostAndNotes && (
+            <TextField id="inv-purchased" label="Bought on (optional)" type="date" value={form.purchased_on} onChange={(e) => set("purchased_on", e.target.value)} />
+          )}
         </div>
-        <TextField id="inv-cost" label={form.tracking === "stock" ? `Cost per ${form.consumable ? form.unit.trim() || "unit" : "copy"} (optional)` : "Cost (optional)"} type="number" min={0} step="0.01"
-          value={form.unit_cost} onChange={(e) => set("unit_cost", e.target.value)} error={costBad ? "Enter an amount, or leave it blank." : undefined} />
-        <TextArea id="inv-notes" label="Notes (optional)" value={form.notes} onChange={(e) => set("notes", e.target.value)} />
+        {caps.itemCostAndNotes && (
+          <>
+            <TextField id="inv-cost" label={form.tracking === "stock" ? `Cost per ${form.consumable ? form.unit.trim() || "unit" : "copy"} (optional)` : "Cost (optional)"} type="number" min={0} step="0.01"
+              value={form.unit_cost} onChange={(e) => set("unit_cost", e.target.value)}
+              hint={`In ${countryProfile(tenant.country).currencySymbol}, like 150 or 149.50.`}
+              error={costParsed.ok ? undefined : costParsed.message} />
+            <TextArea id="inv-notes" label="Notes (optional)" value={form.notes} onChange={(e) => set("notes", e.target.value)}
+              error={notesBad ? `At most ${INVENTORY_NOTES_MAX.toLocaleString("en-KE")} characters.` : undefined} />
+          </>
+        )}
         {error && <p role="alert" className="text-[12.5px] text-warn-ink">{error}</p>}
       </div>
     </Modal>
@@ -556,6 +580,7 @@ function IssueModal({ item, onClose, onIssued }: {
   item: InventoryItemRow; onClose: () => void; onIssued: (msg: string) => void;
 }) {
   const { tenant } = useTenantSession();
+  const caps = inventoryCapabilities();
   // who something can go to: read when Issue opens, not with the register
   const { data: people } = useQuery(invKey(tenant.id, "people"), () => fetchInventoryPeople(tenant.id), { staleTime: 5 * 60_000 });
   const [kind, setKind] = useState<HolderKind>("learner");
@@ -663,7 +688,7 @@ function IssueModal({ item, onClose, onIssued }: {
           <Button onClick={() => setDueOn(endOfSchoolYear())}>End of year</Button>
           {dueOn && <Button onClick={() => setDueOn("")}>No date</Button>}
         </div>
-        {kind !== "class" && <TextField id="issue-note" label="Note (optional)" placeholder="e.g. Cover torn on arrival" value={note} onChange={(e) => setNote(e.target.value)} />}
+        {kind !== "class" && caps.issueNote && <TextField id="issue-note" label="Note (optional)" placeholder="e.g. Cover torn on arrival" maxLength={onApi() ? INVENTORY_ISSUE_NOTE_MAX : undefined} value={note} onChange={(e) => setNote(e.target.value)} />}
         {error && <p role="alert" className="text-[12.5px] text-warn-ink">{error}</p>}
       </div>
     </Modal>
@@ -673,6 +698,8 @@ function IssueModal({ item, onClose, onIssued }: {
 // ---------------------------------------------------------------- return
 
 function ReturnModal({ issue, onClose, onDone }: { issue: InventoryIssueRow; onClose: () => void; onDone: (msg: string) => void }) {
+  const { tenant } = useTenantSession();
+  const canCharge = useCanChargeToFees(tenant.id);
   const [outcome, setOutcome] = useState<Exclude<IssueStatus, "out">>("returned");
   const [condition, setCondition] = useState<ItemCondition>(issue.condition_out ?? "good");
   const [note, setNote] = useState("");
@@ -687,7 +714,7 @@ function ReturnModal({ issue, onClose, onDone }: { issue: InventoryIssueRow; onC
       const fullNote = note.trim() && issue.note ? `${issue.note} · ${note.trim()}` : note;
       await closeInventoryIssue(issue.id, outcome, outcome === "lost" ? null : condition, fullNote);
       // Never charged automatically: the office can do it from History if the family is to pay.
-      const chargeHint = issue.holderKind === "learner" && outcome !== "returned" ? " To charge the family, use Charge to fees under History." : "";
+      const chargeHint = canCharge && issue.holderKind === "learner" && outcome !== "returned" ? " To charge the family, use Charge to fees under History." : "";
       onDone((outcome === "lost"
         ? `${issue.itemName} marked lost by ${issue.holderName}.`
         : `${issue.itemName} returned by ${issue.holderName}.`) + chargeHint);
@@ -780,7 +807,7 @@ function ChargeForm({ issue, unitCostCents, existing, country, onClose, onDone }
 
   const cancel = () => run(async () => {
     if (!voidReason.trim()) throw new Error("Say why the charge is being cancelled.");
-    await voidFeeCharge(existing!.id, voidReason);
+    await voidFeeCharge(existing!.id, voidReason, existing!.invoiceId);
     return `Charge cancelled. ${issue.holderName}'s balance is ${formatMoney(existing!.amountCents, country)} lower.`;
   });
 
@@ -868,6 +895,7 @@ function ItemHistoryBody({ item, issues: loadedIssues, issuesLoading, reloadKey,
   onReturn: (r: InventoryIssueRow) => void;
   onRetire: (retired: boolean) => Promise<void>;
 }) {
+  const caps = inventoryCapabilities();
   const [busy, setBusy] = useState(false);
   const issues = loadedIssues ?? [];
   const facts = [
@@ -877,6 +905,8 @@ function ItemHistoryBody({ item, issues: loadedIssues, issuesLoading, reloadKey,
     ITEM_CONDITION_LABEL[item.condition],
     item.location,
     item.purchased_on ? `Bought ${formatShortDate(item.purchased_on)} ${item.purchased_on.slice(0, 4)}` : null,
+    // the register list shows a written-off item struck through; where it leaves it out the window is the only place that says so
+    item.retired_at && onApi() ? `Written off ${formatShortDate(item.retired_at.slice(0, 10))} ${item.retired_at.slice(0, 4)}` : null,
   ].filter(Boolean).join(" · ");
 
   return (
@@ -890,12 +920,14 @@ function ItemHistoryBody({ item, issues: loadedIssues, issuesLoading, reloadKey,
       footNote={item.notes ?? undefined}
       actions={
         <>
-          <Button variant={item.retired_at ? "secondary" : "danger"} disabled={busy || (!item.retired_at && item.out > 0)}
-            title={!item.retired_at && item.out > 0 ? "Get back what's out before writing it off" : undefined}
-            onClick={async () => { setBusy(true); await onRetire(!item.retired_at); setBusy(false); }}>
-            {item.retired_at ? "Put back on the register" : "Write off"}
-          </Button>
-          {item.tracking === "stock" && !item.retired_at && (
+          {(!item.retired_at || caps.unretireItem) && (
+            <Button variant={item.retired_at ? "secondary" : "danger"} disabled={busy || (!item.retired_at && item.out > 0)}
+              title={!item.retired_at && item.out > 0 ? "Get back what's out before writing it off" : undefined}
+              onClick={async () => { setBusy(true); await onRetire(!item.retired_at); setBusy(false); }}>
+              {item.retired_at ? "Put back on the register" : "Write off"}
+            </Button>
+          )}
+          {caps.stockMovements && item.tracking === "stock" && !item.retired_at && (
             <>
               <Button onClick={() => onMove("adjusted")}>Stock-take</Button>
               <Button onClick={() => onMove("received")}>Receive</Button>
@@ -908,7 +940,7 @@ function ItemHistoryBody({ item, issues: loadedIssues, issuesLoading, reloadKey,
       }
     >
       <div className="grid gap-4">
-        {item.tracking === "stock" && (
+        {caps.stockMovements && item.tracking === "stock" && (
           <section className="grid gap-2">
             <h3 className="text-[12.5px] font-semibold uppercase tracking-wide text-ink-muted">Deliveries, use and stock-takes</h3>
             <MovementList itemId={item.id} unit={item.unit} reloadKey={reloadKey} country={country} />

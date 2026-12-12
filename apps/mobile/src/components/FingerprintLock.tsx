@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, AppState, Keyboard, Modal, Text, View } from "react-native";
 import { Fingerprint } from "lucide-react-native";
-import { supabase } from "@figbloom/shared";
+import { onSessionChange } from "@figbloom/shared";
 import {
   confirmFingerprint, fingerprintSupport, forgetFingerprintUnlock, openFingerprintSettings, readFingerprintUnlock, saveFingerprintUnlock,
 } from "../lib/fingerprintUnlock";
@@ -89,10 +89,9 @@ export function FingerprintLock({ profileId, accent, beforeSignOut, required = f
 
   useEffect(() => {
     // An expired session ends up here too: whoever signs in next sets their own choice.
-    const { data: sub } = supabase().auth.onAuthStateChange((event) => {
-      if (event === "SIGNED_OUT") void forgetFingerprintUnlock(profileId);
+    return onSessionChange(({ event }) => {
+      if (event === "signed-out") void forgetFingerprintUnlock(profileId);
     });
-    return () => sub.subscription.unsubscribe();
   }, [profileId]);
 
   const setEnabled = useCallback(async (on: boolean) => {

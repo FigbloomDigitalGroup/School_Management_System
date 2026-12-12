@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Appearance, StyleSheet, useColorScheme } from "react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { readableAccent } from "@figbloom/shared";
-import { themes, type Scheme, type Theme } from "../theme";
+import { HEADER_PADDING_TOP, themes, type Scheme, type Theme } from "../theme";
 import { isThemePref, pickScheme, type ThemePref } from "./scheme";
 
 export type { ThemePref } from "./scheme";
@@ -101,9 +102,22 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
-/** The colours, shared styles and scheme to draw with. Every component that colours itself reads this. */
+/**
+ * The colours, shared styles and scheme to draw with. Every component that colours itself reads this.
+ *
+ * `s.header` (the coloured band at the top of a screen) already has room for the status bar. Android 15 and later
+ * draw the app behind the status bar and the navigation bar whatever the app asks, so the band has to be tall enough
+ * to start below the clock, and a screen needs no inset code of its own. On a phone where the system keeps the app
+ * out from behind the bar the inset is 0 and the band is the same as ever. Something that sits above the screens at
+ * the very top of the window (the saved-copy notice) takes that room itself and hands the screens an inset of 0.
+ */
 export function useTheme(): ThemeValue {
-  return useContext(ThemeContext);
+  const theme = useContext(ThemeContext);
+  const top = useContext(SafeAreaInsetsContext)?.top ?? 0;
+  return useMemo<ThemeValue>(() => {
+    if (top <= 0) return theme;
+    return { ...theme, s: { ...theme.s, header: { ...StyleSheet.flatten(theme.s.header), paddingTop: HEADER_PADDING_TOP + top } } };
+  }, [theme, top]);
 }
 
 /**

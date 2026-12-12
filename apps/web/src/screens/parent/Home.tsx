@@ -1,12 +1,13 @@
 import { useNavigate, useParams } from "react-router-dom";
-import { formatMoney, gradeFor, gradingSchemeFor, loadPublishedCbeResults, newestExamNote, rubricFor, type CbeLearningAreaResult } from "@figbloom/shared";
+import { feeCardWording, fetchChildrenEarlySignOuts, gradeFor, gradingSchemeFor, leftEarlyText, liveSignOutsByStudent, loadPublishedCbeResults, newestExamNote, parentCapabilities, rubricFor, type CbeLearningAreaResult } from "@figbloom/shared";
+import { collectorLine } from "../../lib/earlySignOutView";
 import { cbeOverall } from "../../components/CbeResults";
 import { PageHead } from "../../components/ConsoleShell";
 import { StatRow } from "../../components/ui/StatCard";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { EmptyState } from "../../components/ui/DataTable";
 import { Button } from "../../components/ui/Button";
-import { fetchBehaviourPoints, fetchBehaviourSettings, formatShortDate } from "@figbloom/shared";
+import { fetchChildBehaviourSummary, formatShortDate } from "@figbloom/shared";
 import { useAsync } from "../../lib/useAsync";
 import { useParentData } from "../../lib/parentContext";
 import { useTenantSession } from "../../lib/sessionContext";
@@ -31,6 +32,7 @@ export function ParentHome() {
   const { tenant } = useTenantSession();
   const { data, loading, error, child } = useParentData();
   const toast = useToast();
+  const can = parentCapabilities();
   // A CBE learner with no exam marks is summarised from their published strand
   // assessments instead; exam marks still win for anyone who has them.
   const rubric = child ? rubricFor(tenant.country, child.classLevel) : null;
@@ -39,14 +41,20 @@ export function ParentHome() {
     () => (child && cbeLearner ? loadPublishedCbeResults([child.id], tenant.country) : Promise.resolve(new Map<string, CbeLearningAreaResult[]>())),
     [child?.id, tenant.country, cbeLearner],
   );
+  // Today's early sign-out for this child, if any (RLS lets a parent read their own child's). Never shows the collector's ID or phone.
+  const { data: signOutToday } = useAsync(
+    () => (child ? fetchChildrenEarlySignOuts([child.id]).then((rows) => liveSignOutsByStudent(rows).get(child.id) ?? null).catch(() => null) : Promise.resolve(null)),
+    [child?.id],
+  );
   const cbe = cbeLearner && rubric ? cbeOverall((child && cbeByStudent?.get(child.id)) || [], rubric) : null;
   // behaviour: the points total (or the merits, when the school keeps no points), linking to the Behaviour page
   const { data: behaviour, loading: behaviourLoading } = useAsync(async () => {
     if (!child) return null;
-    const [settings, points] = await Promise.all([fetchBehaviourSettings(tenant.id), fetchBehaviourPoints([child.id])]);
-    return { settings, points: points.get(child.id) ?? null };
+    const { settings, points } = await fetchChildBehaviourSummary(child.id, tenant.id);
+    return { settings, points: points ?? null };
   }, [child?.id, tenant.id]);
 
+  const fee = child ? feeCardWording(child, tenant.country) : null;
   const statCards = child
     ? [
         {
@@ -87,9 +95,9 @@ export function ParentHome() {
       />
 
       <div className="px-7 py-6">
-        {data && <LiveClassBanner classIds={[...new Set(data.children.map((c) => c.classId))]} />}
-        <PendingSignatures />
-        <HealthConsentRequests />
+        {can.liveClasses && data && <LiveClassBanner classIds={[...new Set(data.children.map((c) => c.classId))]} />}
+        {can.signatures && <PendingSignatures />}
+        {can.childProfile && <HealthConsentRequests />}
         {error ? (
           <p className="flex items-center gap-1.5 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">
             <span aria-hidden>✕</span>Could not load the dashboard: {error.message}
@@ -125,21 +133,27 @@ export function ParentHome() {
               </div>
               <div
                 className="mt-1.5 text-[32px] font-bold tracking-tight"
-                style={{ color: child.balance > 0 ? "var(--accent-deep)" : "#1B4D2E" }}
+                style={{ color: fee?.tone === "owing" ? "var(--accent-deep)" : fee?.tone === "pending" ? "#5F6B62" : "#1B4D2E" }}
               >
-                {child.balance > 0 ? formatMoney(child.balance, tenant.country) : "Cleared"}
+                {fee?.headline}
               </div>
-              <p className="mt-1.5 max-w-[560px] text-[13px] leading-relaxed text-ink-muted">
-                {child.balance > 0
-                  ? `Of ${formatMoney(child.billed, tenant.country)} billed. Part payment is fine — many families pay across the term.`
-                  : `All ${formatMoney(child.billed, tenant.country)} paid. Nothing due until the next term.`}
-              </p>
+              <p className="mt-1.5 max-w-[560px] text-[13px] leading-relaxed text-ink-muted">{fee?.detail}</p>
               {child.balance > 0 && (
-                <Button variant="accent" className="mt-3.5" onClick={() => navigate(`/s/${slug}/parent/fees?pay=1`)}>
-                  Pay with M-Pesa
+                <Button variant={can.mpesaPrompt ? "accent" : "secondary"} className="mt-3.5" onClick={() => navigate(`/s/${slug}/parent/fees?pay=1`)}>
+                  {can.mpesaPrompt ? "Pay with M-Pesa" : "How to pay"}
                 </Button>
               )}
             </section>
+
+            {signOutToday && (
+              <div className="mt-4 rounded-lg border border-line bg-white p-4" role="status">
+                <div className="text-[13.5px] font-semibold">{child.first} {leftEarlyText(signOutToday)} today</div>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-ink-muted">
+                  Collected by {collectorLine(signOutToday)}. If this was not expected, please call the school office.
+                </p>
+                {!!signOutToday.reason && <p className="mt-1 text-[12.5px] text-ink-muted">Reason: {signOutToday.reason}</p>}
+              </div>
+            )}
 
             <div className="mt-4">
               <StatRow stats={statCards} />
@@ -163,7 +177,7 @@ export function ParentHome() {
               </div>
             )}
 
-            <section className="mt-5 overflow-hidden rounded-lg border border-line bg-white">
+            {can.inbox && <section className="mt-5 overflow-hidden rounded-lg border border-line bg-white">
               <header className="flex items-center justify-between border-b border-line px-4 py-3">
                 <h2 className="text-body font-semibold">From the school</h2>
                 <button
@@ -201,12 +215,14 @@ export function ParentHome() {
                   ))
                 )}
               </div>
-            </section>
-            <ParentChildProfile tenantId={tenant.id} childId={child.id} childFirst={child.first} toast={toast} />
-            <CallContacts
-              title="Call the school"
-              blurb="Voice or video, in the app: your children's teachers, the office, and your children."
-            />
+            </section>}
+            {can.childProfile && <ParentChildProfile tenantId={tenant.id} childId={child.id} childFirst={child.first} toast={toast} />}
+            {can.calls && (
+              <CallContacts
+                title="Call the school"
+                blurb="Voice or video, in the app: your children's teachers, the office, and your children."
+              />
+            )}
           </>
         )}
       </div>

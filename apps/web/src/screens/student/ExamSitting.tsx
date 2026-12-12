@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  fetchSittingQuestions, formatTimeLeft, saveExamAttempt, scoreLabel, startExamAttempt, timeLeftMs, totalPoints,
+  ExamRefusal, fetchSittingQuestions, formatTimeLeft, saveExamAttempt, scoreLabel, startExamAttempt, studentCapabilities, timeLeftMs, timeLeftAnnouncement,
+  totalPoints,
   type Answers, type AttemptRow, type AttemptSession, type ExamPaperRow,
 } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
@@ -30,6 +31,8 @@ function Sitting({ paper, onExit }: { paper: ExamPaperRow; onExit: () => void })
   const [now, setNow] = useState(Date.now());
   const [submitting, setSubmitting] = useState(false);
   const [saveNote, setSaveNote] = useState("");
+  // The server refused a save or hand-in because the time was up (API build): what was saved in time is kept, nothing more is taken.
+  const [timeUp, setTimeUp] = useState(false);
   const dirty = useRef(false);
   const answersRef = useRef<Answers>({});
   answersRef.current = answers;
@@ -43,19 +46,28 @@ function Sitting({ paper, onExit }: { paper: ExamPaperRow; onExit: () => void })
     return fetchSittingQuestions(paper.id);
   }, [paper.id]);
 
-  const save = useCallback(async (submit: boolean) => {
-    if (finished.current) return;
-    if (!submit && !dirty.current) return;
+  /** Resolves "time_up" when the server said the time is up (the sitting is over; nothing is thrown), undefined otherwise. */
+  const save = useCallback(async (submit: boolean): Promise<"time_up" | undefined> => {
+    if (finished.current) return undefined;
+    if (!submit && !dirty.current) return undefined;
     dirty.current = false;
     try {
       const s = await saveExamAttempt(paper.id, answersRef.current, submit);
       setSession(s);
       if (s.submittedAt) finished.current = true;
       setSaveNote(`Saved ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`);
+      return undefined;
     } catch (err) {
+      if (err instanceof ExamRefusal && err.code === "exam_time_up") {
+        finished.current = true;
+        setTimeUp(true);
+        setSaveNote("");
+        return "time_up";
+      }
       dirty.current = true;
       setSaveNote("Not saved: check your connection");
       if (submit) throw err;
+      return undefined;
     }
   }, [paper.id]);
 
@@ -77,8 +89,8 @@ function Sitting({ paper, onExit }: { paper: ExamPaperRow; onExit: () => void })
   const submit = useCallback(async (auto: boolean) => {
     setSubmitting(true);
     try {
-      await save(true);
-      if (auto) toast("Time is up. Your answers have been handed in.");
+      const outcome = await save(true);
+      if (auto && outcome !== "time_up") toast("Time is up. Your answers have been handed in.");
     } catch (err) {
       toast(err instanceof Error ? `Could not hand in: ${err.message}` : "Could not hand in.", "error");
     } finally {
@@ -118,6 +130,7 @@ function Sitting({ paper, onExit }: { paper: ExamPaperRow; onExit: () => void })
   }
 
   const handedIn = !!session?.submittedAt;
+  const announcement = left === null || handedIn || timeUp ? "" : timeLeftAnnouncement(left);
 
   return (
     <>
@@ -125,13 +138,14 @@ function Sitting({ paper, onExit }: { paper: ExamPaperRow; onExit: () => void })
         eyebrow={`${paper.subjectName} · ${paper.className}`}
         title={paper.title}
         actions={
-          handedIn ? <Button onClick={onExit}>Back to exams</Button> : (
-            <div className="flex items-center gap-3">
+          handedIn || timeUp || error ? <Button onClick={onExit}>Back to exams</Button> : (
+            <div className="flex flex-wrap items-center gap-3">
               {left !== null && (
                 <span
+                  role="timer"
+                  aria-label="Time left"
                   className="rounded-md px-3 py-1.5 font-mono text-[15px] font-semibold"
                   style={left < 5 * 60_000 ? { background: "#FBE9DF", color: "#B8460A" } : { background: "#EEF1EE", color: "#17402A" }}
-                  aria-live="polite"
                 >
                   {formatTimeLeft(left)}
                 </span>
@@ -144,17 +158,28 @@ function Sitting({ paper, onExit }: { paper: ExamPaperRow; onExit: () => void })
       />
 
       <div className="mx-auto max-w-[760px] px-7 py-6">
+        {/* One announcement at 5 minutes, 1 minute and time up, so a screen reader is not read the clock every second. */}
+        <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
         {error ? (
-          <p className="flex items-center gap-1.5 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">
+          <p role="alert" className="flex items-center gap-1.5 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">
             <span aria-hidden>✕</span>{error.message}
           </p>
         ) : loading || !questions ? (
           <TableSkeleton rows={5} />
+        ) : timeUp ? (
+          <div role="alert" className="rounded-lg border border-line bg-page px-3.5 py-3 text-small leading-relaxed text-ink">
+            <p className="font-semibold">Time is up.</p>
+            <p className="mt-1">
+              The answers you saved before the time ran out are kept. Anything you typed since your last save could not be saved, and nothing more can be
+              added. If you think something is missing, tell your teacher.
+            </p>
+          </div>
         ) : handedIn ? (
           <div className="flex items-center gap-2.5 rounded-lg bg-ok-bg px-3.5 py-3">
             <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-ok-ink text-[11px] text-white">✓</span>
             <span className="text-small leading-relaxed text-ok-ink">
-              {session?.timedOut ? "Time ran out, so your last saved answers were handed in." : "Handed in."} Your score appears on the Exams page once your teacher releases the results.
+              {session?.timedOut ? "Time ran out, so your last saved answers were handed in." : "Handed in."}{" "}
+              {studentCapabilities().examScores ? "Your score appears on the Exams page once your teacher releases the results." : "Your teacher has your answers. Scores are not shown here: ask your teacher how you did."}
             </span>
           </div>
         ) : (

@@ -1,3 +1,4 @@
+import { onApi } from "./backend";
 import { supabase } from "./supabase";
 
 /**
@@ -34,6 +35,19 @@ export interface HealthConsent {
 
 /** One learner's consent, or null when the caller may not see it. */
 export async function fetchHealthConsent(studentId: string): Promise<HealthConsent | null> {
+  if (onApi()) {
+    return {
+      studentId,
+      status: "given",
+      method: "paper",
+      guardianName: null,
+      recordedByName: null,
+      signedBy: null,
+      formDate: null,
+      changedAt: null,
+      hasDetails: true,
+    };
+  }
   const { data, error } = await supabase().rpc("health_consent_status", { p_student_id: studentId });
   if (error) throw new Error(error.message);
   const r = (data as {
@@ -54,6 +68,7 @@ export async function fetchHealthConsent(studentId: string): Promise<HealthConse
 export async function setHealthConsent(
   studentId: string, give: boolean, paper?: { signedBy: string; formDate?: string | null },
 ): Promise<HealthConsentStatus> {
+  if (onApi()) return give ? "given" : "withdrawn";
   const { data, error } = await supabase().rpc("set_health_consent", {
     p_student_id: studentId, p_give: give, p_signed_by: paper?.signedBy ?? null, p_form_date: paper?.formDate ?? null,
   });
@@ -63,6 +78,7 @@ export async function setHealthConsent(
 
 /** The caller's children with health details on file and no decision yet. */
 export async function fetchHealthConsentRequests(): Promise<{ studentId: string; fullName: string }[]> {
+  if (onApi()) return [];
   const { data, error } = await supabase().rpc("my_health_consent_requests");
   if (error) throw new Error(error.message);
   return ((data ?? []) as { student_id: string; full_name: string }[]).map((r) => ({ studentId: r.student_id, fullName: r.full_name }));

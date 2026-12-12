@@ -1,15 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import {
-  isBannedAuthError, isSchoolSuspendedError, passwordResetRequestedMessage, requestPasswordReset, resolveLoginId,
-  roleFromLoginId, searchSchools, SITE_ORIGIN, supabase, type ResolvedLogin, type SchoolSearchResult,
+  isBannedAuthError, isSchoolSuspendedError, onApi, passwordResetRequestedMessage, requestPasswordReset, resolveLoginId,
+  roleFromLoginId, searchSchools, sendPasswordResetEmail, signInWithEmail, signOutReasonNotice, SITE_ORIGIN, type ResolvedLogin,
+  type SchoolSearchResult, type SignOutReason,
 } from "@figbloom/shared";
+import { readLastLogin, saveLastLogin } from "../lib/lastLogin";
 import { fontSize } from "../theme";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { SuspendedNotice } from "../ui/SuspendedNotice";
 import { Tap } from "../ui/Tap";
 import { useTheme } from "../ui/ThemeContext";
+import { ApiSignIn } from "./ApiSignIn";
+
+/**
+ * The sign-in screen. The build chooses which one (FIG-1907): an API build gets ApiSignIn (a school's address, a login ID or an
+ * e-mail, then the steps the API asks for); every other build gets the Supabase screen below, unchanged.
+ */
+export function SignIn(props: ComponentProps<typeof SupabaseSignIn> = {}) {
+  return onApi() ? <ApiSignIn {...props} /> : <SupabaseSignIn {...props} />;
+}
 
 /**
  * Unified sign-in (FIG-396/403) — no parent/student/driver tabs. The path
@@ -27,17 +38,20 @@ import { useTheme } from "../ui/ThemeContext";
  * office (or a learner's parent) sets a new temporary password. For an email
  * it sends the usual reset link, which opens the web's reset page.
  */
-export function SignIn({ suspendedAtStart = false, unsupportedAtStart = false }: {
+function SupabaseSignIn({ suspendedAtStart = false, unsupportedAtStart = false, endedAtStart = null }: {
   /** Set by App when an open session found its school suspended and signed this phone out. */
   suspendedAtStart?: boolean;
   /** Set by App when the account that was signed in has no screens in this app (yet) and was signed out. */
   unsupportedAtStart?: boolean;
+  /** API build: set by App when the server (or the token's own expiry) ended the session. Says so, and fills in who last signed in. */
+  endedAtStart?: SignOutReason | null;
 } = {}) {
   const { t, s } = useTheme();
   // The school is suspended: said by Auth (user_banned), by resolve-login-id
   // (school_suspended), or by App for a session that was already open.
   const [suspended, setSuspended] = useState(suspendedAtStart);
   const [unsupported, setUnsupported] = useState(unsupportedAtStart);
+  const [ended, setEnded] = useState(endedAtStart);
   // "id": school + ID. "email": a school admin's real email.
   const [mode, setMode] = useState<"id" | "email">("id");
   const [email, setEmail] = useState("");
@@ -81,6 +95,28 @@ export function SignIn({ suspendedAtStart = false, unsupportedAtStart = false }:
     return () => { current = false; clearTimeout(timer); };
   }, [schoolQuery, retry]);
 
+  // The session ended on its own: fill in the school and ID (or e-mail) of the last sign-in, so only the password is left to type.
+  // Never the password or the token (lib/lastLogin.ts). Skipped if the person has already started typing.
+  useEffect(() => {
+    if (!endedAtStart) return;
+    let current = true;
+    void readLastLogin().then((last) => {
+      if (!current || !last) return;
+      if (last.kind === "email") {
+        setMode("email");
+        setEmail((typed) => typed || last.email);
+        return;
+      }
+      setSchool((picked) => picked ?? last.school);
+      setLoginId((typed) => typed || last.loginId);
+      wantPassword.current = true;
+      void lookUpId(last.school.id, last.loginId);
+    });
+    return () => { current = false; };
+    // Once, when the screen opens: the later renders must not look the ID up again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (resolved && wantPassword.current) {
       wantPassword.current = false;
@@ -109,9 +145,13 @@ export function SignIn({ suspendedAtStart = false, unsupportedAtStart = false }:
   async function resolveId() {
     // Already looked up (moving on to the password blurs this field a second time) or still looking: don't ask again.
     if (!school || !loginId.trim() || resolving || resolved) return;
+    await lookUpId(school.id, loginId.trim());
+  }
+
+  async function lookUpId(schoolId: string, id: string) {
     setResolving(true);
     try {
-      const r = await resolveLoginId(school.id, loginId.trim());
+      const r = await resolveLoginId(schoolId, id);
       setResolved(r);
       setIdHint("");
     } catch (err) {
@@ -147,8 +187,7 @@ export function SignIn({ suspendedAtStart = false, unsupportedAtStart = false }:
       if (mode === "email") {
         if (!email.trim()) return;
         setBusy(true);
-        const { error: err } = await supabase().auth.resetPasswordForEmail(email.trim(), { redirectTo: `${SITE_ORIGIN}/reset-password` });
-        if (err) throw err;
+        await sendPasswordResetEmail(email.trim(), `${SITE_ORIGIN}/reset-password`);
       } else {
         if (!school || !loginId.trim()) return;
         setBusy(true);
@@ -168,17 +207,21 @@ export function SignIn({ suspendedAtStart = false, unsupportedAtStart = false }:
     setError("");
     setSuspended(false);
     setUnsupported(false);
+    setEnded(null);
     setBusy(true);
     try {
-      const { error: err } = await supabase().auth.signInWithPassword({ email: signInEmail, password });
-      if (err) {
-        // Auth's own answer for a banned account: it already says the account exists, so this adds nothing to that
-        if (isBannedAuthError(err)) setSuspended(true);
-        else setError(mode === "email" ? "Check the email and password." : "Check your ID and password.");
-        return;
+      await signInWithEmail(signInEmail, password);
+      // API build: keep the school and ID (never the password) to fill in the sign-in screen if the session later ends by itself.
+      if (onApi()) {
+        const last = mode === "email" ? { kind: "email" as const, email: signInEmail } : school ? { kind: "id" as const, school, loginId: loginId.trim() } : null;
+        if (last) void saveLastLogin(last).catch(() => {});
       }
       // No navigation call here — App.tsx listens for the auth state change
       // and swaps in the signed-in screens itself.
+    } catch (err) {
+      // Auth's own answer for a banned account: it already says the account exists, so this adds nothing to that
+      if (isBannedAuthError(err)) setSuspended(true);
+      else setError(mode === "email" ? "Check the email and password." : "Check your ID and password.");
     } finally {
       setBusy(false);
     }
@@ -197,6 +240,17 @@ export function SignIn({ suspendedAtStart = false, unsupportedAtStart = false }:
       </Text>
 
       {suspended && <SuspendedNotice style={{ marginBottom: 16 }} />}
+      {ended && (
+        <View
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          testID="session-ended-notice"
+          style={{ borderWidth: 1, borderColor: t.status.warnInk, borderRadius: t.radius.lg, backgroundColor: t.status.warnBg, padding: 14, marginBottom: 16 }}
+        >
+          <Text style={{ fontSize: fontSize.lead, fontWeight: "700", color: t.status.warnInk }}>Signed out</Text>
+          <Text style={{ fontSize: 14, lineHeight: 20, marginTop: 4, color: t.status.warnInk }}>{signOutReasonNotice(ended)}</Text>
+        </View>
+      )}
       {unsupported && (
         <View
           accessibilityRole="alert"

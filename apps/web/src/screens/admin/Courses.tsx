@@ -1,14 +1,16 @@
 import { useMemo, useState, type FormEvent } from "react";
 import {
   assignSectionInstructor, createCourse, createCourseSection, createSemester, enrollStudents,
-  fetchCourseSections, fetchCourses, fetchEnrollmentsForSection, fetchSectionTimetableSlots, fetchSemesters,
-  saveSectionTimetable, setCurrentSemester, setEnrollmentStatus, supabase,
+  coursesCapabilities, fetchActiveLearnerOptions, fetchCourseSections, fetchCourses, fetchEnrollmentsForSection, fetchSchoolTeacherOptions,
+  fetchSectionTimetableSlots, fetchSemesters, saveSectionTimetable, setCurrentSemester, setEnrollmentStatus,
   type Course, type CourseSectionRow, type EnrolledStudentRow, type Semester,
 } from "@figbloom/shared";
+import { SectionMeetings } from "./SectionMeetings";
 import { TimetableEditor } from "./TimetableEditor";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { confirmDialog } from "../../components/ui/Confirm";
 import { Cell, DataTable, Mono } from "../../components/ui/DataTable";
 import { Modal } from "../../components/ui/Modal";
 import { Skeleton, TableSkeleton } from "../../components/ui/Skeleton";
@@ -16,20 +18,10 @@ import { useToast, type ToastFn } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
 
-interface TeacherOption { id: string; full_name: string }
 interface StudentOption { id: string; full_name: string; admission_no: string }
 
-async function fetchTeachers(tenantId: string): Promise<TeacherOption[]> {
-  const { data, error } = await supabase().from("profiles").select("id,full_name").eq("tenant_id", tenantId).eq("role", "teacher").order("full_name").returns<TeacherOption[]>();
-  if (error) throw error;
-  return data ?? [];
-}
-
-async function fetchActiveStudents(tenantId: string): Promise<StudentOption[]> {
-  const { data, error } = await supabase().from("students").select("id,full_name,admission_no").eq("tenant_id", tenantId).eq("active", true).order("full_name").returns<StudentOption[]>();
-  if (error) throw error;
-  return data ?? [];
-}
+const fetchTeachers = fetchSchoolTeacherOptions;
+const fetchActiveStudents = fetchActiveLearnerOptions;
 
 type Tab = "semesters" | "courses" | "sections";
 
@@ -43,13 +35,18 @@ type Tab = "semesters" | "courses" | "sections";
 export function AdminCourses() {
   const toast = useToast();
   const { tenant } = useTenantSession();
+  const caps = coursesCapabilities();
   const [tab, setTab] = useState<Tab>("semesters");
   const [reloadKey, setReloadKey] = useState(0);
   const reload = () => setReloadKey((k) => k + 1);
 
   const { data: semesters, loading: semestersLoading } = useAsync(() => fetchSemesters(tenant.id), [reloadKey]);
   const { data: courses, loading: coursesLoading } = useAsync(() => fetchCourses(tenant.id), [reloadKey]);
-  const { data: teachers, loading: teachersLoading } = useAsync(() => fetchTeachers(tenant.id), []);
+  // Teachers are only needed to name a section's instructor, which the API build does not offer.
+  const { data: teachers, loading: teachersLoading } = useAsync(
+    () => (caps.sectionInstructor ? fetchTeachers(tenant.id) : Promise.resolve([] as { id: string; full_name: string }[])),
+    [],
+  );
   const { data: students, loading: studentsLoading } = useAsync(() => fetchActiveStudents(tenant.id), []);
 
   const [semesterId, setSemesterId] = useState<string>("");
@@ -167,25 +164,35 @@ export function AdminCourses() {
               columns={[
                 { key: "course", header: "Course", width: "1.4fr", render: (s: CourseSectionRow) => <Cell sub={s.course_code}>{s.course_name}</Cell> },
                 { key: "section", header: "Section", render: (s: CourseSectionRow) => <Mono>{s.section_label}</Mono> },
-                { key: "room", header: "Room", render: (s: CourseSectionRow) => <span className="text-[13px]">{s.room ?? "—"}</span> },
-                { key: "instructor", header: "Instructor", width: "1.4fr", render: (s: CourseSectionRow) => (
-                  // Without the teacher list the select would read "Unassigned" for every section.
-                  teachersLoading && !teachers ? <Skeleton className="h-8 w-full" /> : <select
-                    value={s.instructor_id ?? ""}
-                    onChange={(e) => void setInstructor(s.id, e.target.value)}
-                    aria-label={`Instructor for ${s.course_name} ${s.section_label}`}
-                    className="rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
-                  >
-                    <option value="">Unassigned</option>
-                    {(teachers ?? []).map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-                  </select>
-                ) },
+                ...(caps.sectionRoomAndCapacity ? [
+                  { key: "room", header: "Room", render: (s: CourseSectionRow) => <span className="text-[13px]">{s.room ?? "—"}</span> },
+                ] : []),
+                ...(caps.sectionInstructor ? [
+                  { key: "instructor", header: "Instructor", width: "1.4fr", render: (s: CourseSectionRow) => (
+                    // Without the teacher list the select would read "Unassigned" for every section.
+                    teachersLoading && !teachers ? <Skeleton className="h-8 w-full" /> : <select
+                      value={s.instructor_id ?? ""}
+                      onChange={(e) => void setInstructor(s.id, e.target.value)}
+                      aria-label={`Instructor for ${s.course_name} ${s.section_label}`}
+                      className="rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
+                    >
+                      <option value="">Unassigned</option>
+                      {/* An instructor who is not in the teacher list (an archived person, or one this reader may not list) still shows. */}
+                      {s.instructor_id && !(teachers ?? []).some((t) => t.id === s.instructor_id) && (
+                        <option value={s.instructor_id}>{s.instructor_name ?? "Instructor (not in the list)"}</option>
+                      )}
+                      {(teachers ?? []).map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+                    </select>
+                  ) },
+                ] : []),
                 { key: "enrolled", header: "Enrolled", align: "right", render: (s: CourseSectionRow) => <Mono>{s.enrolled_count}{s.capacity ? ` / ${s.capacity}` : ""}</Mono> },
                 { key: "actions", header: "", align: "right", width: "1.3fr", render: (s: CourseSectionRow) => (
                   <div className="flex justify-end gap-3">
-                    <button type="button" onClick={() => setScheduleFor(s)} className="text-[12px] font-semibold text-leaf hover:underline">
-                      Schedule
-                    </button>
+                    {caps.sectionSchedule && (
+                      <button type="button" onClick={() => setScheduleFor(s)} className="text-[12px] font-semibold text-leaf hover:underline">
+                        Schedule
+                      </button>
+                    )}
                     <button type="button" onClick={() => setRosterFor(s)} className="text-[12px] font-semibold text-leaf hover:underline">
                       Roster
                     </button>
@@ -194,7 +201,7 @@ export function AdminCourses() {
               ]}
               rows={sections}
               rowKey={(s) => s.id}
-              minWidth="920px"
+              minWidth={caps.sectionInstructor ? "920px" : "560px"}
               empty={{ title: "No sections yet", body: "Add a section for this semester.", action: <Button variant="primary" onClick={() => setAddingSection(true)}>Add section</Button> }}
             />
           )
@@ -211,6 +218,7 @@ export function AdminCourses() {
         <AddSectionModal
           semesters={semesters}
           courses={courses ?? []}
+          teachers={teachers ?? []}
           defaultSemesterId={activeSemesterId}
           onClose={() => setAddingSection(false)}
           onCreated={() => { setAddingSection(false); reload(); }}
@@ -226,14 +234,23 @@ export function AdminCourses() {
           toast={toast}
         />
       )}
-      {scheduleFor && (
-        <TimetableEditor
-          entityId={scheduleFor.id}
-          title={`${scheduleFor.course_code} ${scheduleFor.section_label}`}
-          fetchSlots={fetchSectionTimetableSlots}
-          saveSlots={(id, slots) => saveSectionTimetable(tenant.id, id, slots)}
-          onClose={() => setScheduleFor(null)}
-        />
+      {caps.sectionSchedule && scheduleFor && (
+        // The API build edits one meeting at a time (each has an end time and the API refuses an overlap); Supabase saves the whole week.
+        caps.sectionMeetings ? (
+          <SectionMeetings
+            sectionId={scheduleFor.id}
+            title={`${scheduleFor.course_code} ${scheduleFor.section_label}`}
+            onClose={() => setScheduleFor(null)}
+          />
+        ) : (
+          <TimetableEditor
+            entityId={scheduleFor.id}
+            title={`${scheduleFor.course_code} ${scheduleFor.section_label}`}
+            fetchSlots={fetchSectionTimetableSlots}
+            saveSlots={(id, slots) => saveSectionTimetable(tenant.id, id, slots)}
+            onClose={() => setScheduleFor(null)}
+          />
+        )
       )}
     </>
   );
@@ -306,6 +323,7 @@ function AddSemesterModal({ onClose, onCreated, toast }: { onClose: () => void; 
 
 function AddCourseModal({ onClose, onCreated, toast }: { onClose: () => void; onCreated: () => void; toast: ToastFn }) {
   const { tenant } = useTenantSession();
+  const caps = coursesCapabilities();
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [credits, setCredits] = useState(3);
@@ -344,31 +362,35 @@ function AddCourseModal({ onClose, onCreated, toast }: { onClose: () => void; on
               className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 text-[13px] outline-none" />
           </label>
         </div>
-        <div className="grid gap-3" style={{ gridTemplateColumns: "1fr 1fr" }}>
+        <div className="grid gap-3" style={{ gridTemplateColumns: caps.courseDepartment ? "1fr 1fr" : "1fr" }}>
           <label className="block">
             <span className="mb-1.5 block text-[12.5px] font-semibold">Credits</span>
             <input value={credits} inputMode="decimal" onChange={(e) => setCredits(Number(e.target.value.replace(/[^0-9.]/g, "")) || credits)}
               className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 font-mono text-[13px] outline-none" />
           </label>
-          <label className="block">
-            <span className="mb-1.5 block text-[12.5px] font-semibold">Department (optional)</span>
-            <input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="e.g. Computer Science"
-              className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 text-[13px] outline-none" />
-          </label>
+          {caps.courseDepartment && (
+            <label className="block">
+              <span className="mb-1.5 block text-[12.5px] font-semibold">Department (optional)</span>
+              <input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="e.g. Computer Science"
+                className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 text-[13px] outline-none" />
+            </label>
+          )}
         </div>
       </form>
     </Modal>
   );
 }
 
-function AddSectionModal({ semesters, courses, defaultSemesterId, onClose, onCreated, toast }: {
-  semesters: Semester[]; courses: Course[]; defaultSemesterId: string;
+function AddSectionModal({ semesters, courses, teachers, defaultSemesterId, onClose, onCreated, toast }: {
+  semesters: Semester[]; courses: Course[]; teachers: { id: string; full_name: string }[]; defaultSemesterId: string;
   onClose: () => void; onCreated: () => void; toast: ToastFn;
 }) {
   const { tenant } = useTenantSession();
+  const caps = coursesCapabilities();
   const [semesterId, setSemesterId] = useState(defaultSemesterId);
   const [courseId, setCourseId] = useState(courses[0]?.id ?? "");
   const [label, setLabel] = useState("A");
+  const [instructorId, setInstructorId] = useState("");
   const [room, setRoom] = useState("");
   const [capacity, setCapacity] = useState("");
   const [saving, setSaving] = useState(false);
@@ -379,7 +401,7 @@ function AddSectionModal({ semesters, courses, defaultSemesterId, onClose, onCre
     try {
       await createCourseSection({
         tenant_id: tenant.id, semester_id: semesterId, course_id: courseId, section_label: label.trim(),
-        instructor_id: null, room: room.trim() || null, capacity: capacity ? Number(capacity) : null,
+        instructor_id: instructorId || null, room: room.trim() || null, capacity: capacity ? Number(capacity) : null,
       });
       toast(`Section ${label.trim()} created.`);
       onCreated();
@@ -413,20 +435,34 @@ function AddSectionModal({ semesters, courses, defaultSemesterId, onClose, onCre
               </select>
             </label>
           </div>
-          <div className="grid gap-3" style={{ gridTemplateColumns: "0.6fr 1fr 0.7fr" }}>
+          <div className="grid gap-3" style={{ gridTemplateColumns: caps.sectionRoomAndCapacity ? "0.6fr 1fr 0.7fr" : "1fr" }}>
             <label className="block">
               <span className="mb-1.5 block text-[12.5px] font-semibold">Label</span>
               <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="A" className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 text-[13px] outline-none" />
             </label>
-            <label className="block">
-              <span className="mb-1.5 block text-[12.5px] font-semibold">Room (optional)</span>
-              <input value={room} onChange={(e) => setRoom(e.target.value)} placeholder="e.g. LH 3" className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 text-[13px] outline-none" />
-            </label>
-            <label className="block">
-              <span className="mb-1.5 block text-[12.5px] font-semibold">Capacity (optional)</span>
-              <input value={capacity} inputMode="numeric" onChange={(e) => setCapacity(e.target.value.replace(/[^0-9]/g, ""))} className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 font-mono text-[13px] outline-none" />
-            </label>
+            {caps.sectionRoomAndCapacity && (
+              <>
+                <label className="block">
+                  <span className="mb-1.5 block text-[12.5px] font-semibold">Room (optional)</span>
+                  <input value={room} onChange={(e) => setRoom(e.target.value)} placeholder="e.g. LH 3" className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 text-[13px] outline-none" />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-[12.5px] font-semibold">Capacity (optional)</span>
+                  <input value={capacity} inputMode="numeric" onChange={(e) => setCapacity(e.target.value.replace(/[^0-9]/g, ""))} className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 font-mono text-[13px] outline-none" />
+                </label>
+              </>
+            )}
           </div>
+          {caps.sectionInstructor && (
+            <label className="block">
+              <span className="mb-1.5 block text-[12.5px] font-semibold">Instructor (optional)</span>
+              <select value={instructorId} onChange={(e) => setInstructorId(e.target.value)} aria-label="Instructor"
+                className="w-full rounded-md border border-[#D3DAD5] bg-white px-3 py-2 text-[13px]">
+                <option value="">Unassigned</option>
+                {teachers.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+              </select>
+            </label>
+          )}
         </form>
       )}
     </Modal>
@@ -438,13 +474,17 @@ function RosterModal({ section, students, onClose, onChanged, toast }: {
   onClose: () => void; onChanged: () => void; toast: ToastFn;
 }) {
   const { tenant } = useTenantSession();
+  const caps = coursesCapabilities();
   const [reloadKey, setReloadKey] = useState(0);
   const { data: roster } = useAsync(() => fetchEnrollmentsForSection(section.id), [section.id, reloadKey]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [enrolling, setEnrolling] = useState(false);
 
   const enrolledIds = new Set((roster ?? []).filter((r) => r.status === "enrolled").map((r) => r.student_id));
-  const available = (students ?? []).filter((s) => !enrolledIds.has(s.id));
+  // On the API a drop is final: a learner who was dropped from this section cannot be enrolled in it again, so they are not offered.
+  const withdrawn = caps.dropIsFinal ? (roster ?? []).filter((r) => r.status === "dropped") : [];
+  const withdrawnIds = new Set(withdrawn.map((r) => r.student_id));
+  const available = (students ?? []).filter((s) => !enrolledIds.has(s.id) && !withdrawnIds.has(s.id));
 
   async function enroll() {
     if (!picked.size) return;
@@ -461,9 +501,18 @@ function RosterModal({ section, students, onClose, onChanged, toast }: {
     }
   }
 
-  async function drop(enrollmentId: string) {
+  async function drop(r: EnrolledStudentRow) {
+    if (caps.dropIsFinal) {
+      const ok = await confirmDialog({
+        title: `Drop ${r.full_name}?`,
+        body: "They leave this section's roster and the enrolled count. This cannot be undone here, and they cannot be enrolled in this section again.",
+        confirmLabel: "Drop",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     try {
-      await setEnrollmentStatus(enrollmentId, "dropped");
+      await setEnrollmentStatus(r.enrollment_id, "dropped");
       setReloadKey((k) => k + 1);
       onChanged();
     } catch (err) {
@@ -489,10 +538,17 @@ function RosterModal({ section, students, onClose, onChanged, toast }: {
               {roster.filter((r) => r.status === "enrolled").map((r: EnrolledStudentRow) => (
                 <div key={r.enrollment_id} className="flex items-center justify-between gap-3 border-b border-line-soft px-3.5 py-2 last:border-0">
                   <Cell sub={`ADM ${r.admission_no}`}>{r.full_name}</Cell>
-                  <button type="button" onClick={() => void drop(r.enrollment_id)} className="text-[12px] font-semibold text-warn-ink hover:underline">Drop</button>
+                  {caps.dropEnrolment && (
+                    <button type="button" onClick={() => void drop(r)} className="text-[12px] font-semibold text-warn-ink hover:underline">Drop</button>
+                  )}
                 </div>
               ))}
             </div>
+          )}
+          {withdrawn.length > 0 && (
+            <p className="mt-2 text-[12px] text-ink-faint">
+              Dropped, and not able to join this section again: {withdrawn.map((r) => r.full_name).join(", ")}.
+            </p>
           )}
         </section>
 

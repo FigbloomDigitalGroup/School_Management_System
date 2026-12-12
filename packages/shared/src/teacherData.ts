@@ -1,8 +1,23 @@
+import {
+  apiFetchClassRoster, apiFetchCurrentTerm, apiFetchTeacherClasses, apiFetchTeacherClassProgress,
+  apiFetchTodayAttendanceMarks, apiWriteAttendance,
+} from "./api/attendanceApi";
+import { apiFetchTeacherClassTimetable } from "./api/timetableApi";
+import { apiFetchMyClasses, apiFetchMyTeachingAssignments } from "./api/teachingApi";
+import { apiFetchSchoolClassOptions, apiFetchSchoolSubjectOptions } from "./api/examPapersApi";
+import { apiFetchNotices, apiFetchSentByMe, apiMarkNoticeRead, apiSendClassMessage } from "./api/noticesApi";
+import { onApi } from "./backend";
+import {
+  apiCorrectPublishedMark, apiFetchExamsForTerm, apiFetchGradesAccess, apiFetchMarksForExamSubject, apiFetchPublishedSubjects, apiFetchTeacherSubjectsForClass,
+  apiPublishMarks, apiSaveExamMarks, apiUnpublishMarks,
+} from "./api/gradesApi";
+import { FULL_GRADES_ACCESS, NotOnApiError, type GradesAccess } from "./capabilities";
 import { fetchClassTimetableSlots } from "./timetable";
 import { formatWhen } from "./parentData";
 import type { NoticeInfo } from "./studentData";
 import { supabase } from "./supabase";
 import { today, toRecords, type Register } from "./attendance";
+import { REGISTER_TABLE, type AttendanceSession } from "./attendanceSession";
 import { writeErrorFrom } from "./queue";
 import type { Announcement, Audience, AttendanceMark, ClassGroup, Exam, Student, Subject, Term, Weekday } from "./types";
 
@@ -15,6 +30,7 @@ import type { Announcement, Audience, AttendanceMark, ClassGroup, Exam, Student,
 
 /** Classes this teacher may act on: assigned via teaching_assignments, or class-teacher of. */
 export async function fetchTeacherClasses(teacherId: string): Promise<ClassGroup[]> {
+  if (onApi()) return apiFetchTeacherClasses(teacherId);
   const [{ data: assigned, error: e1 }, { data: owned, error: e2 }] = await Promise.all([
     supabase().from("teaching_assignments").select("class_id").eq("teacher_id", teacherId),
     supabase().from("classes").select("*").eq("class_teacher_id", teacherId),
@@ -36,6 +52,7 @@ export async function fetchTeacherClasses(teacherId: string): Promise<ClassGroup
 }
 
 export async function fetchCurrentTerm(): Promise<Term | null> {
+  if (onApi()) return apiFetchCurrentTerm();
   const { data, error } = await supabase().from("terms").select("*").eq("is_current", true).maybeSingle();
   if (error) throw new Error(error.message);
   return (data as Term | null) ?? null;
@@ -43,6 +60,7 @@ export async function fetchCurrentTerm(): Promise<Term | null> {
 
 /** Subjects this teacher is assigned to teach for one specific class. */
 export async function fetchTeacherSubjectsForClass(teacherId: string, classId: string): Promise<Subject[]> {
+  if (onApi()) return apiFetchTeacherSubjectsForClass(teacherId, classId);
   const { data, error } = await supabase()
     .from("teaching_assignments")
     .select("subject_id, subjects(*)")
@@ -60,6 +78,8 @@ export async function fetchTeacherSubjectsForClass(teacherId: string, classId: s
 
 /** Whole-school announcements, plus anything addressed to this teacher personally (e.g. a principal's reminder). */
 export async function fetchTeacherNotices(teacherId: string): Promise<NoticeInfo[]> {
+  // On the API the inbox is the signed-in person's own: it holds what reaches them and what they wrote.
+  if (onApi()) return apiFetchNotices();
   const [{ data, error }, { data: reads, error: readsError }] = await Promise.all([
     supabase()
       .from("announcements")
@@ -100,6 +120,7 @@ export async function fetchTeacherUnreadNoticeCount(teacherId: string): Promise<
 
 /** Records that this teacher has opened a notice, so it drops off the unread badge for good. */
 export async function markNoticeRead(teacherId: string, announcementId: string): Promise<void> {
+  if (onApi()) return apiMarkNoticeRead(announcementId);
   const { error } = await supabase()
     .from("announcement_reads")
     .upsert({ announcement_id: announcementId, profile_id: teacherId }, { onConflict: "announcement_id,profile_id" });
@@ -129,6 +150,7 @@ export async function fetchTeacherClassTimetable(classId: string, teacherId: str
   byDay: Record<Weekday, TeacherTimetableRow[]>;
   isClassTeacher: boolean;
 }> {
+  if (onApi()) return apiFetchTeacherClassTimetable(classId, teacherId);
   const sb = supabase();
   const [slots, { data: classRow, error: e1 }, { data: assignmentRows, error: e2 }] = await Promise.all([
     fetchClassTimetableSlots(classId),
@@ -159,6 +181,7 @@ export async function fetchTeacherClassTimetable(classId: string, teacherId: str
 
 /** Everyone active in a class, for the attendance roster — same query web and mobile both need. */
 export async function fetchClassRoster(classId: string): Promise<Student[]> {
+  if (onApi()) return apiFetchClassRoster(classId);
   const { data, error } = await supabase()
     .from("students").select("*").eq("class_id", classId).eq("active", true).order("full_name");
   if (error) throw new Error(error.message);
@@ -167,9 +190,12 @@ export async function fetchClassRoster(classId: string): Promise<Student[]> {
 
 /** Marks already taken today for a class, so re-opening the register (or opening it on a
  *  second device) shows what was submitted rather than a blank "everyone present" state. */
-export async function fetchTodayAttendanceMarks(classId: string): Promise<{ student_id: string; mark: AttendanceMark }[]> {
+export async function fetchTodayAttendanceMarks(
+  classId: string, session: AttendanceSession = "morning", timeZone?: string,
+): Promise<{ student_id: string; mark: AttendanceMark }[]> {
+  if (onApi()) return apiFetchTodayAttendanceMarks(classId, session, timeZone);
   const { data, error } = await supabase()
-    .from("attendance").select("student_id, mark").eq("class_id", classId).eq("taken_on", today());
+    .from(REGISTER_TABLE[session]).select("student_id, mark").eq("class_id", classId).eq("taken_on", today(timeZone));
   if (error) throw new Error(error.message);
   return (data ?? []) as { student_id: string; mark: AttendanceMark }[];
 }
@@ -182,6 +208,7 @@ export interface MyClassRow extends ClassGroup {
 /** "My classes" — every class a teacher is assigned to, whether as class
  *  teacher or a subject teacher, with what they teach there and roll size. */
 export async function fetchMyClasses(teacherId: string): Promise<MyClassRow[]> {
+  if (onApi()) return apiFetchMyClasses(teacherId);
   const classes = await fetchTeacherClasses(teacherId);
   if (!classes.length) return [];
 
@@ -203,6 +230,7 @@ export async function fetchMyClasses(teacherId: string): Promise<MyClassRow[]> {
 
 /** This term's exams, for the gradebook's exam picker — web and mobile both need it. */
 export async function fetchExamsForTerm(termId: string): Promise<Exam[]> {
+  if (onApi()) return apiFetchExamsForTerm(termId);
   const { data, error } = await supabase().from("exams").select("*").eq("term_id", termId).order("name");
   if (error) throw new Error(error.message);
   return (data ?? []) as Exam[];
@@ -211,7 +239,10 @@ export async function fetchExamsForTerm(termId: string): Promise<Exam[]> {
 /** Existing scores for one exam+subject, keyed by student — only students with a saved row appear. */
 export async function fetchMarksForExamSubject(
   examId: string, subjectId: string, studentIds: string[],
+  /** Needed on the API (a paper belongs to a class); ignored on Supabase. */
+  classId?: string,
 ): Promise<Record<string, number | null>> {
+  if (onApi()) return apiFetchMarksForExamSubject(examId, subjectId, studentIds, classId);
   if (!studentIds.length) return {};
   const { data, error } = await supabase()
     .from("marks").select("student_id, score")
@@ -234,10 +265,19 @@ export interface MarkRow {
 /** A draft save — visible to school staff only, never to families, until publishMarks() releases
  *  that class and subject. Named saveExamMarks, not saveMarks, to avoid colliding with
  *  courseGrades.ts's higher-ed equivalent (assessment-based, different signature). */
-export async function saveExamMarks(rows: MarkRow[]): Promise<void> {
+export async function saveExamMarks(rows: MarkRow[], classId?: string): Promise<void> {
+  if (onApi()) return apiSaveExamMarks(rows, classId);
   if (!rows.length) return;
   const { error, status } = await supabase().from("marks").upsert(rows, { onConflict: "exam_id,student_id,subject_id" });
   if (error) throw writeErrorFrom(error, status);
+}
+
+/** Records a reasoned, append-only correction to one published API mark. Supabase continues to use its existing inline edit path. */
+export async function correctPublishedMark(input: {
+  examId: string; classId: string; subjectId: string; learnerId: string; score: number; reason: string;
+}): Promise<void> {
+  if (onApi()) return apiCorrectPublishedMark(input);
+  throw new NotOnApiError("Recording a published mark correction");
 }
 
 /**
@@ -249,27 +289,36 @@ export async function saveExamMarks(rows: MarkRow[]): Promise<void> {
  * administers the school) and records who published.
  */
 export async function publishMarks(examId: string, classId: string, subjectId: string): Promise<void> {
+  if (onApi()) return apiPublishMarks(examId, classId, subjectId);
   const { error } = await supabase().rpc("publish_marks", { p_exam_id: examId, p_class_id: classId, p_subject_id: subjectId });
   if (error) throw new Error(error.message);
 }
 
 /** Takes a published class and subject back to draft, e.g. after a mistyped column was noticed. */
 export async function unpublishMarks(examId: string, classId: string, subjectId: string): Promise<void> {
+  if (onApi()) return apiUnpublishMarks();
   const { error } = await supabase().rpc("unpublish_marks", { p_exam_id: examId, p_class_id: classId, p_subject_id: subjectId });
   if (error) throw new Error(error.message);
 }
 
 /** Which subjects of this exam are already out for this class (ids). */
 export async function fetchPublishedSubjects(examId: string, classId: string): Promise<Set<string>> {
+  if (onApi()) return apiFetchPublishedSubjects(examId, classId);
   const { data, error } = await supabase()
     .from("mark_publications").select("subject_id").eq("exam_id", examId).eq("class_id", classId);
   if (error) throw new Error(error.message);
   return new Set(((data ?? []) as { subject_id: string }[]).map((r) => r.subject_id));
 }
 
+/** What the person may do with grades on this backend (on the API a plain teacher cannot open the Gradebook, and only the office publishes). */
+export async function fetchGradesAccess(): Promise<GradesAccess> {
+  return onApi() ? apiFetchGradesAccess() : FULL_GRADES_ACCESS;
+}
+
 /** A teacher's own sent messages — always in-app only, always one class at a time,
  *  a lighter form over the same announcements table admin's whole-school composer uses. */
 export async function fetchSentByMe(teacherId: string): Promise<Announcement[]> {
+  if (onApi()) return apiFetchSentByMe(teacherId);
   const { data, error } = await supabase()
     .from("announcements").select("*").eq("author_id", teacherId)
     .order("created_at", { ascending: false }).limit(20);
@@ -286,6 +335,7 @@ export async function sendClassMessage(
   /** draft: saved unpublished, so files can be attached before publishAnnouncement() sends it. */
   { draft = false }: { draft?: boolean } = {},
 ): Promise<string> {
+  if (onApi()) return apiSendClassMessage(tenantId, classId, recipients, subject, body, draft);
   const { data, error, status } = await supabase().from("announcements").insert({
     tenant_id: tenantId,
     author_id: teacherId,
@@ -303,7 +353,102 @@ export async function sendClassMessage(
  *  correcting a mark after submit is just another call, not a separate edit path.
  *  Throws a WriteError: `retryable` says whether holding the register and sending
  *  it later can help (no signal, server trouble) or the server refused it. */
-export async function writeAttendance(reg: Register, tenantId: string, takenBy: string): Promise<void> {
-  const { error, status } = await supabase().from("attendance").upsert(toRecords(reg, tenantId, takenBy), { onConflict: "student_id,taken_on" });
+export async function writeAttendance(reg: Register, tenantId: string, takenBy: string, session: AttendanceSession = "morning"): Promise<void> {
+  if (onApi()) return apiWriteAttendance(reg, tenantId, session);
+  // FIG-1514: the morning register is `attendance` (what every installed build writes); the afternoon one is `attendance_afternoon`.
+  const { error, status } = await supabase().from(REGISTER_TABLE[session]).upsert(toRecords(reg, tenantId, takenBy), { onConflict: "student_id,taken_on" });
   if (error) throw writeErrorFrom(error, status);
+}
+
+export interface TeacherSubjectAssignment {
+  class_id: string;
+  subject_id: string;
+  subjects: { name: string } | null;
+}
+
+/** Every (class, subject) pair a teacher is assigned to, with the subject's name. */
+export async function fetchTeacherSubjectAssignments(teacherId: string): Promise<TeacherSubjectAssignment[]> {
+  // The API lists teaching assignments by staff member and names subjects separately: the signed-in teacher's own are joined here.
+  if (onApi()) return apiFetchMyTeachingAssignments(teacherId);
+  const { data, error } = await supabase()
+    .from("teaching_assignments")
+    .select("class_id, subject_id, subjects(name)")
+    .eq("teacher_id", teacherId)
+    .returns<TeacherSubjectAssignment[]>();
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}
+
+/** All classes of a school as `{ id, name }` options, ordered by name (for admin scope in papers & materials). */
+export async function fetchSchoolClassOptions(tenantId: string): Promise<{ id: string; name: string }[]> {
+  if (onApi()) return apiFetchSchoolClassOptions(tenantId);
+  const { data, error } = await supabase().from("classes").select("id, name").eq("tenant_id", tenantId).order("name");
+  if (error) throw new Error(error.message);
+  return (data ?? []) as { id: string; name: string }[];
+}
+
+/** All subjects of a school as `{ id, name }` options, ordered by name (for admin scope in papers & materials). */
+export async function fetchSchoolSubjectOptions(tenantId: string): Promise<{ id: string; name: string }[]> {
+  if (onApi()) return apiFetchSchoolSubjectOptions(tenantId);
+  const { data, error } = await supabase().from("subjects").select("id, name").eq("tenant_id", tenantId).order("name");
+  if (error) throw new Error(error.message);
+  return (data ?? []) as { id: string; name: string }[];
+}
+
+export interface AwayStudent {
+  name: string;
+  mark: AttendanceMark;
+  note: string | null;
+}
+
+export interface ClassProgress {
+  present: number;
+  absent: number;
+  late: number;
+  total: number;
+  submitted: boolean;
+  submittedAt: string | null;
+  away: AwayStudent[];
+}
+
+/** Today's attendance progress across a teacher's classes (counts, submitted timestamp, and non-present learners). */
+export async function fetchTeacherClassProgress(
+  classes: Pick<ClassGroup, "id" | "name">[],
+  session: AttendanceSession,
+  timeZone?: string,
+): Promise<Map<string, ClassProgress>> {
+  if (onApi()) return apiFetchTeacherClassProgress(classes, session, timeZone);
+  const classIds = classes.map((c) => c.id);
+  const out = new Map<string, ClassProgress>();
+  if (classIds.length === 0) return out;
+
+  const [{ data: studentRows, error: e1 }, { data: attRows, error: e2 }] = await Promise.all([
+    supabase().from("students").select("id, class_id").eq("active", true).in("class_id", classIds)
+      .returns<{ id: string; class_id: string }[]>(),
+    supabase().from(REGISTER_TABLE[session]).select("class_id, mark, note, created_at, students(full_name)")
+      .in("class_id", classIds).eq("taken_on", today(timeZone))
+      .returns<{ class_id: string; mark: AttendanceMark; note: string | null; created_at: string; students: { full_name: string } | null }[]>(),
+  ]);
+  if (e1) throw new Error(e1.message);
+  if (e2) throw new Error(e2.message);
+
+  const totalByClass = new Map<string, number>();
+  for (const s of studentRows ?? []) totalByClass.set(s.class_id, (totalByClass.get(s.class_id) ?? 0) + 1);
+  for (const c of classes) {
+    out.set(c.id, { present: 0, absent: 0, late: 0, total: totalByClass.get(c.id) ?? 0, submitted: false, submittedAt: null, away: [] });
+  }
+
+  for (const r of attRows ?? []) {
+    const row = out.get(r.class_id);
+    if (!row) continue;
+    row.submitted = true;
+    if (!row.submittedAt || r.created_at < row.submittedAt) row.submittedAt = r.created_at;
+    if (r.mark === "present") row.present += 1;
+    else if (r.mark === "absent" || r.mark === "late") {
+      if (r.mark === "absent") row.absent += 1; else row.late += 1;
+      row.away.push({ name: r.students?.full_name ?? "Unknown", mark: r.mark, note: r.note });
+    }
+  }
+  for (const row of out.values()) row.away.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
 }

@@ -15,11 +15,23 @@
       ],
       "react-native-maps": [
         "apps/mobile/src/types/react-native-maps.d.ts"
+      ],
+      "react": [
+        "apps/mobile/node_modules/@types/react"
+      ],
+      "react/*": [
+        "apps/mobile/node_modules/@types/react/*"
       ]
     }
   },
   "include": [
     "App.tsx",
     "src"
+  ],
+  "exclude": [
+    "src/lib/useHrLeaveAccess.test.tsx",
+    "src/lib/useSearch.test.tsx",
+    "src/screens/admin/People.test.tsx",
+    "src/screens/admin/RecordPayment.test.tsx"
   ]
 }

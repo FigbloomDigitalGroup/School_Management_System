@@ -1,4 +1,13 @@
 import { deleteFiles, fileLink } from "./files";
+import { apiPublishAnnouncement } from "./api/announcementsApi";
+import { apiClient } from "./api/client";
+import {
+  apiArchiveLearningMaterial, apiCreateLearningMaterial, apiFetchClassMaterials, apiFetchMaterials, apiSetLearningMaterialPublished, apiUpdateLearningMaterial,
+} from "./api/materialsApi";
+import { apiCreateAttachment, apiDeleteAttachment, apiListAttachments } from "./api/storageApi";
+import { activeTenantId } from "./api/peopleApi";
+import { onApi } from "./backend";
+import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
 
 /**
@@ -405,6 +414,7 @@ const toMaterial = (r: MaterialDbRow): MaterialRow => ({
 
 /** Every material in the school, newest first. Staff read them all; a teacher's screen narrows this to what they teach. */
 export async function fetchMaterials(tenantId: string): Promise<MaterialRow[]> {
+  if (onApi()) return apiFetchMaterials(tenantId);
   const { data, error } = await supabase()
     .from("learning_materials")
     .select(MATERIAL_COLS)
@@ -415,8 +425,9 @@ export async function fetchMaterials(tenantId: string): Promise<MaterialRow[]> {
   return (data ?? []).map(toMaterial);
 }
 
-/** A class's published materials, for a learner or their parent. RLS hides drafts. */
+/** A class's published materials, for a learner or their parent. RLS hides drafts. On the API build: the family read of the child in that class (apiFetchClassMaterials). */
 export async function fetchClassMaterials(classId: string): Promise<MaterialRow[]> {
+  if (onApi()) return apiFetchClassMaterials(classId);
   const { data, error } = await supabase()
     .from("learning_materials")
     .select(MATERIAL_COLS)
@@ -439,16 +450,26 @@ export function groupBySubject<T extends { subjectName: string }>(items: T[]): {
 const NOT_YOURS = "You can only change materials for a class and subject you teach.";
 
 /**
- * Saves a new material as a draft and returns its id. A file's row goes in
+ * Saves a new material as a draft and returns its id. On the API build this is the whole create (no file or link yet; the
+ * screen publishes it with setMaterialPublished if asked). On Supabase use createMaterial: a file's row goes in
  * before the file itself (the storage policy only lets a file up under a
  * material that exists), so the caller uploads to `filePath` next and calls
  * deleteMaterial if that fails.
  */
+export async function createLearningMaterial(tenantId: string, input: MaterialInput): Promise<string> {
+  if (onApi()) return apiCreateLearningMaterial(tenantId, input);
+  throw new Error("createLearningMaterial is for the API build only.");
+}
+
 export async function createMaterial(
   tenantId: string,
   input: MaterialInput,
   media: { kind: MaterialKind; url: string } | { kind: MaterialKind; id: string; filePath: string; fileName: string; mimeType: string; sizeBytes: number },
 ): Promise<string> {
+  if (onApi()) {
+    if ("url" in media) return apiCreateLearningMaterial(tenantId, { ...input, url: media.url });
+    throw new NotOnApiError("Material file uploads");
+  }
   const row = "url" in media
     ? { kind: media.kind, url: media.url }
     : { id: media.id, kind: media.kind, file_path: media.filePath, file_name: media.fileName, mime_type: media.mimeType, size_bytes: media.sizeBytes };
@@ -461,7 +482,9 @@ export async function createMaterial(
   return data.id;
 }
 
+/** Changes a material's title, description, class and subject. Its file or link is not touched. */
 export async function updateMaterial(id: string, input: MaterialInput): Promise<void> {
+  if (onApi()) return apiUpdateLearningMaterial(activeTenantId(), id, input);
   const { data, error } = await supabase()
     .from("learning_materials")
     .update({ class_id: input.classId, subject_id: input.subjectId, title: input.title, description: input.description })
@@ -471,7 +494,9 @@ export async function updateMaterial(id: string, input: MaterialInput): Promise<
   if (!data?.length) throw new Error(NOT_YOURS);
 }
 
+/** Publishes a material to its class, or takes it back to a draft. On the API build both are explicit, idempotent actions. */
 export async function setMaterialPublished(id: string, published: boolean): Promise<void> {
+  if (onApi()) return apiSetLearningMaterialPublished(activeTenantId(), id, published);
   const { data, error } = await supabase()
     .from("learning_materials")
     .update({ published_at: published ? new Date().toISOString() : null })
@@ -481,8 +506,12 @@ export async function setMaterialPublished(id: string, published: boolean): Prom
   if (!data?.length) throw new Error(NOT_YOURS);
 }
 
-/** Removes the file first (the storage policy reads the row), then the row. */
+/**
+ * Removes the file first (the storage policy reads the row), then the row. On the API build nothing is deleted: the material is
+ * archived (kept, hidden from every list, no restore).
+ */
 export async function deleteMaterial(m: Pick<MaterialRow, "id" | "filePath">): Promise<void> {
+  if (onApi()) return apiArchiveLearningMaterial(activeTenantId(), m.id);
   await removeMediaFiles([m.filePath]);
   const { data, error } = await supabase().from("learning_materials").delete().eq("id", m.id).select("id");
   if (error) throw new Error(error.message);
@@ -500,6 +529,24 @@ export async function fetchAttachments(owner: AttachmentOwner, ownerIds: string[
   const out = new Map<string, MediaItem[]>();
   const ids = [...new Set(ownerIds)];
   if (!ids.length) return out;
+  if (onApi()) {
+    const res = await apiListAttachments(owner, ids).catch(() => ({ attachments: [] as Record<string, unknown>[] }));
+    for (const r of res.attachments as Record<string, unknown>[]) {
+      const key = String(r.owner_id);
+      const item: MediaItem = {
+        id: String(r.id),
+        kind: (r.kind as MaterialKind) ?? "document",
+        title: String(r.title ?? ""),
+        filePath: r.storage_object_id ? `storage:${String(r.storage_object_id)}` : null,
+        fileName: (r.original_filename as string | null) ?? null,
+        mimeType: (r.content_type as string | null) ?? null,
+        sizeBytes: r.byte_size != null ? Number(r.byte_size) : null,
+        url: (r.url as string | null) ?? null,
+      };
+      out.set(key, [...(out.get(key) ?? []), item]);
+    }
+    return out;
+  }
   const col = OWNER_COLUMN[owner];
   const { data, error } = await supabase()
     .from("attachments")
@@ -521,6 +568,26 @@ export async function addAttachment(
   ownerId: string,
   item: { kind: MaterialKind; title: string; url: string } | { kind: MaterialKind; title: string; filePath: string; fileName: string; mimeType: string; sizeBytes: number },
 ): Promise<void> {
+  if (onApi()) {
+    const storageObjectId = "url" in item
+      ? null
+      : (item.filePath.startsWith("storage:") ? item.filePath.slice("storage:".length) : null);
+    await apiCreateAttachment({
+      owner_type: owner,
+      owner_id: ownerId,
+      kind: item.kind,
+      title: item.title,
+      ...("url" in item
+        ? { url: item.url }
+        : {
+            storage_object_id: storageObjectId,
+            original_filename: item.fileName,
+            content_type: item.mimeType,
+            byte_size: item.sizeBytes,
+          }),
+    });
+    return;
+  }
   const media = "url" in item
     ? { url: item.url }
     : { file_path: item.filePath, file_name: item.fileName, mime_type: item.mimeType, size_bytes: item.sizeBytes };
@@ -536,6 +603,10 @@ export async function addAttachment(
 
 /** Removes one attachment and its file. */
 export async function removeAttachment(a: Pick<MediaItem, "id" | "filePath">): Promise<void> {
+  if (onApi()) {
+    await apiDeleteAttachment(a.id);
+    return;
+  }
   await removeMediaFiles([a.filePath]);
   const { data, error } = await supabase().from("attachments").delete().eq("id", a.id).select("id");
   if (error) throw new Error(error.message);
@@ -555,7 +626,13 @@ export async function removeAttachmentFilesFor(owner: AttachmentOwner, ownerId: 
  * Publishes an announcement that was saved as a draft so its files could go
  * up first: families get the notice and its attachments at the same moment.
  */
-export async function publishAnnouncement(id: string): Promise<void> {
+export async function publishAnnouncement(id: string, tenantId?: string): Promise<void> {
+  if (onApi()) {
+    const tid = tenantId ?? apiClient().activeTenant();
+    if (!tid) throw new Error("No active school selected.");
+    await apiPublishAnnouncement(tid, id);
+    return;
+  }
   const { data, error } = await supabase().from("announcements").update({ published_at: new Date().toISOString() }).eq("id", id).select("id");
   if (error) throw new Error(error.message);
   if (!data?.length) throw new Error("That announcement could not be published.");

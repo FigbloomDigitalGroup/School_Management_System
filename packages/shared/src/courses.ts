@@ -1,6 +1,16 @@
+import {
+  apiAddSectionMeeting, apiArchiveSectionMeeting, apiAssignSectionInstructor, apiCreateCourse, apiCreateCourseSection, apiCreateSemester,
+  apiEnrollStudents, apiFetchCourseSections, apiFetchCourses, apiFetchEnrollmentsForSection, apiFetchInstructorSections, apiFetchSectionMeetings,
+  apiFetchSemesters, apiSetCurrentSemester, apiUpdateSectionMeeting, apiWithdrawEnrolment,
+  type NewSectionMeeting, type SectionMeeting,
+} from "./api/coursesApi";
+import { onApi } from "./backend";
+import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
 import { WEEKDAYS, type TimetableRow } from "./timetable";
 import type { Course, CourseSection, EnrollmentStatus, Semester, Weekday } from "./types";
+
+export type { NewSectionMeeting, SectionMeeting };
 
 /**
  * Data access for the higher-ed course/enrollment model (FIG-327) — the
@@ -10,6 +20,7 @@ import type { Course, CourseSection, EnrollmentStatus, Semester, Weekday } from 
  */
 
 export async function fetchSemesters(tenantId: string): Promise<Semester[]> {
+  if (onApi()) return apiFetchSemesters(tenantId);
   const { data, error } = await supabase()
     .from("semesters").select("*").eq("tenant_id", tenantId)
     .order("year", { ascending: false }).order("index", { ascending: false })
@@ -19,6 +30,7 @@ export async function fetchSemesters(tenantId: string): Promise<Semester[]> {
 }
 
 export async function createSemester(input: Omit<Semester, "id">): Promise<Semester> {
+  if (onApi()) return apiCreateSemester(input);
   const { data, error } = await supabase().from("semesters").insert(input).select("*").single<Semester>();
   if (error) throw error;
   return data;
@@ -26,6 +38,7 @@ export async function createSemester(input: Omit<Semester, "id">): Promise<Semes
 
 /** Only one semester may be current at a time — same pattern as terms. */
 export async function setCurrentSemester(tenantId: string, semesterId: string): Promise<void> {
+  if (onApi()) return apiSetCurrentSemester(tenantId, semesterId);
   const { error: clearErr } = await supabase().from("semesters").update({ is_current: false }).eq("tenant_id", tenantId);
   if (clearErr) throw clearErr;
   const { error } = await supabase().from("semesters").update({ is_current: true }).eq("id", semesterId);
@@ -33,6 +46,7 @@ export async function setCurrentSemester(tenantId: string, semesterId: string): 
 }
 
 export async function fetchCourses(tenantId: string): Promise<Course[]> {
+  if (onApi()) return apiFetchCourses(tenantId);
   const { data, error } = await supabase()
     .from("courses").select("*").eq("tenant_id", tenantId).order("code").returns<Course[]>();
   if (error) throw error;
@@ -40,6 +54,7 @@ export async function fetchCourses(tenantId: string): Promise<Course[]> {
 }
 
 export async function createCourse(input: Omit<Course, "id">): Promise<Course> {
+  if (onApi()) return apiCreateCourse(input);
   const { data, error } = await supabase().from("courses").insert(input).select("*").single<Course>();
   if (error) throw error;
   return data;
@@ -53,6 +68,7 @@ export interface CourseSectionRow extends CourseSection {
 }
 
 export async function fetchCourseSections(tenantId: string, semesterId: string): Promise<CourseSectionRow[]> {
+  if (onApi()) return apiFetchCourseSections(tenantId, semesterId);
   const { data, error } = await supabase()
     .from("course_sections")
     .select("*, courses(code, name), profiles(full_name), enrollments(count)")
@@ -84,6 +100,8 @@ export interface InstructorSectionRow extends CourseSection {
  * class_teacher_id-style homeroom-owner concept, since higher-ed has none.
  */
 export async function fetchInstructorSections(tenantId: string, instructorId: string): Promise<InstructorSectionRow[]> {
+  // On the API "mine" is decided by the server from the signed-in person's own staff record (GET /me/teaching/he-sections).
+  if (onApi()) return apiFetchInstructorSections(tenantId, instructorId);
   const { data, error } = await supabase()
     .from("course_sections")
     .select("*, courses(code, name), semesters(name), enrollments(count)")
@@ -102,12 +120,14 @@ export async function fetchInstructorSections(tenantId: string, instructorId: st
 }
 
 export async function createCourseSection(input: Omit<CourseSection, "id">): Promise<CourseSection> {
+  if (onApi()) return apiCreateCourseSection(input);
   const { data, error } = await supabase().from("course_sections").insert(input).select("*").single<CourseSection>();
   if (error) throw error;
   return data;
 }
 
 export async function assignSectionInstructor(sectionId: string, instructorId: string | null): Promise<void> {
+  if (onApi()) return apiAssignSectionInstructor(sectionId, instructorId);
   const { error } = await supabase().from("course_sections").update({ instructor_id: instructorId }).eq("id", sectionId);
   if (error) throw error;
 }
@@ -121,6 +141,7 @@ export interface EnrolledStudentRow {
 }
 
 export async function fetchEnrollmentsForSection(sectionId: string): Promise<EnrolledStudentRow[]> {
+  if (onApi()) return apiFetchEnrollmentsForSection(sectionId);
   const { data, error } = await supabase()
     .from("enrollments")
     .select("id, student_id, status, students(full_name, admission_no)")
@@ -140,6 +161,7 @@ export async function fetchEnrollmentsForSection(sectionId: string): Promise<Enr
 /** Enroll several students into one section in one call — the admin bulk-enroll flow. */
 export async function enrollStudents(tenantId: string, courseSectionId: string, studentIds: string[]): Promise<void> {
   if (!studentIds.length) return;
+  if (onApi()) return apiEnrollStudents(tenantId, courseSectionId, studentIds);
   const { error } = await supabase().from("enrollments").upsert(
     studentIds.map((student_id) => ({ tenant_id: tenantId, course_section_id: courseSectionId, student_id, status: "enrolled" as const })),
     { onConflict: "student_id,course_section_id", ignoreDuplicates: true },
@@ -148,13 +170,43 @@ export async function enrollStudents(tenantId: string, courseSectionId: string, 
 }
 
 export async function setEnrollmentStatus(enrollmentId: string, status: EnrollmentStatus): Promise<void> {
+  if (onApi()) {
+    // The API can end an enrolment (a withdrawal) and cannot put it back: finding he-3 in apps/api/docs/HIGHER-ED-COURSES.md.
+    if (status === "dropped") return apiWithdrawEnrolment(enrollmentId);
+    throw new NotOnApiError("Putting a dropped student back in a section");
+  }
   const { error } = await supabase().from("enrollments").update({ status }).eq("id", enrollmentId);
   if (error) throw error;
 }
 
 // ---------------------------------------------------------------- schedule
 
+/** API build only: a section's weekly meetings (weekday, start and end time, an optional kind and room) for the Schedule window. */
+export async function fetchSectionMeetings(sectionId: string): Promise<SectionMeeting[]> {
+  if (!onApi()) throw new Error("A section's meetings are listed on the new system only; the Supabase screens use the week grid.");
+  return apiFetchSectionMeetings(sectionId);
+}
+
+/** API build only: adds one weekly meeting to a section. */
+export async function addSectionMeeting(sectionId: string, meeting: NewSectionMeeting): Promise<SectionMeeting> {
+  if (!onApi()) throw new Error("Adding a single meeting is on the new system only; the Supabase screens save the whole week.");
+  return apiAddSectionMeeting(sectionId, meeting);
+}
+
+/** API build only: changes one active weekly meeting of a section. */
+export async function updateSectionMeeting(meetingId: string, meeting: NewSectionMeeting): Promise<SectionMeeting> {
+  if (!onApi()) throw new Error("Editing a single meeting is on the new system only; the Supabase screens save the whole week.");
+  return apiUpdateSectionMeeting(meetingId, meeting);
+}
+
+/** API build only: archives one weekly meeting of a section. */
+export async function archiveSectionMeeting(meetingId: string): Promise<void> {
+  if (!onApi()) throw new Error("Archiving a single meeting is on the new system only; the Supabase screens save the whole week.");
+  return apiArchiveSectionMeeting(meetingId);
+}
+
 export async function fetchSectionTimetableSlots(sectionId: string): Promise<{ day: Weekday; start_time: string; label: string; room: string | null }[]> {
+  if (onApi()) throw new NotOnApiError("A section's schedule");
   const { data, error } = await supabase()
     .from("course_section_timetable_slots").select("day, start_time, label, room").eq("course_section_id", sectionId)
     .order("day").order("start_time")
@@ -168,6 +220,7 @@ export async function saveSectionTimetable(
   sectionId: string,
   slots: { day: Weekday; start_time: string; label: string; room: string | null }[],
 ): Promise<void> {
+  if (onApi()) throw new NotOnApiError("A section's schedule");
   const { error: delErr } = await supabase().from("course_section_timetable_slots").delete().eq("course_section_id", sectionId);
   if (delErr) throw delErr;
   const rows = slots.filter((s) => s.label.trim().length > 0);
@@ -187,6 +240,8 @@ export async function saveSectionTimetable(
  * sections feed one grid instead of one class.
  */
 export async function fetchStudentSchedule(studentId: string): Promise<Record<Weekday, TimetableRow[]>> {
+  // No read of a learner's own sections on the API (finding student-10): the page says so instead of asking (studentCapabilities().sectionTimetable).
+  if (onApi()) throw new NotOnApiError("A higher-education learner's timetable");
   const { data: enrolled, error } = await supabase()
     .from("enrollments")
     .select("course_section_id")

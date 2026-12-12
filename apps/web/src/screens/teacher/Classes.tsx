@@ -1,22 +1,28 @@
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { fetchMyClasses, type MyClassRow } from "@figbloom/shared";
+import { fetchMyClasses, onApi, setupCapabilities, type MyClassRow } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
 import { Cell, DataTable, Mono } from "../../components/ui/DataTable";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useAsync } from "../../lib/useAsync";
 import { useTenantSession } from "../../lib/sessionContext";
+import { PromoteClass } from "../admin/PromoteClass";
+import { TeacherClassActions, mayPromoteMyClass } from "./ClassActions";
 
 /**
  * "My classes" — the roster a teacher is actually assigned to, whether as
  * class teacher or a subject teacher, with one tap through to the two things
- * they'd come here to do next: take attendance or open the gradebook.
+ * they'd come here to do next: take attendance or open the gradebook. The CLASS TEACHER of a class also gets Promote (API build only): it
+ * opens the same window as the admin Classes page, which reads the class by itself (the class teacher may promote their own class and no other).
  */
 export function TeacherClasses() {
-  const { profile } = useTenantSession();
+  const { profile, tenant } = useTenantSession();
   const navigate = useNavigate();
-  const { data, loading, error } = useAsync(() => fetchMyClasses(profile.id), [profile.id]);
+  const [reloadKey, setReloadKey] = useState(0);
+  const { data, loading, error } = useAsync(() => fetchMyClasses(profile.id), [profile.id, reloadKey]);
+  const [promotingFrom, setPromotingFrom] = useState<MyClassRow | null>(null);
+  const canPromote = onApi() && setupCapabilities().promoteClass;
 
   return (
     <>
@@ -53,10 +59,12 @@ export function TeacherClasses() {
               {
                 key: "actions", header: "", align: "right", width: "1.2fr",
                 render: (c: MyClassRow) => (
-                  <div className="flex justify-end gap-2">
-                    <Button onClick={() => navigate(`../teacher/attendance?class=${c.id}`)}>Attendance</Button>
-                    <Button onClick={() => navigate(`../teacher/gradebook?class=${c.id}`)}>Gradebook</Button>
-                  </div>
+                  <TeacherClassActions
+                    canPromote={mayPromoteMyClass(c, profile.id, canPromote)}
+                    onAttendance={() => navigate(`../teacher/attendance?class=${c.id}`)}
+                    onGradebook={() => navigate(`../teacher/gradebook?class=${c.id}`)}
+                    onPromote={() => setPromotingFrom(c)}
+                  />
                 ),
               },
             ]}
@@ -67,6 +75,17 @@ export function TeacherClasses() {
           />
         )}
       </div>
+
+      {promotingFrom && (
+        <PromoteClass
+          sourceClass={promotingFrom}
+          allClasses={[]}
+          tenantId={tenant.id}
+          authorId={profile.id}
+          onClose={() => setPromotingFrom(null)}
+          onDone={() => { setPromotingFrom(null); setReloadKey((k) => k + 1); }}
+        />
+      )}
     </>
   );
 }

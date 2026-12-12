@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { EdgeError, hrLaunchProblem, isHttpsLink, readHrLaunchParams, requestHrLink, supabase, type HrLaunchProblem } from "@figbloom/shared";
+import { EdgeError, hasSession, hrLaunchProblem, isHttpsLink, readHrLaunchParams, requestHrLink, type HrLaunchProblem } from "@figbloom/shared";
 import { HrLaunchView } from "./HrLaunchView";
 import "./hrLaunch.css";
 
@@ -38,8 +38,7 @@ export function HrLaunch() {
     started.current = attempt;
     const slow = window.setTimeout(() => setSlowAttempt(attempt), STILL_WORKING_MS);
     (async () => {
-      const { data } = await supabase().auth.getSession();
-      if (!data.session) throw new EdgeError("Sign in first.", 401, false, "unauthorized");
+      if (!(await hasSession())) throw new EdgeError("Sign in first.", 401, false, "unauthorized");
       const { url } = await requestHrLink(params.tenantId);
       if (!isHttpsLink(url)) throw new Error("The sign-in link isn't an https address.");
       window.location.replace(url);

@@ -1,3 +1,7 @@
+import { apiMarkNoticeRead } from "./api/noticesApi";
+import { apiSetHomeworkDone } from "./api/parentApi";
+import { apiLoadStudentData, apiLoadStudentFeeData } from "./api/studentApi";
+import { onApi } from "./backend";
 import { supabase } from "./supabase";
 import { formatShortDate, formatWhen, type Receipt } from "./parentData";
 import { fetchExamSubjects, fetchPublishedExams, type PublishedExam } from "./examResults";
@@ -7,6 +11,7 @@ import { fetchInvoiceCharges, standingCharges, type FeeCharge } from "./feeCharg
 import { audienceIncludes, type AudienceViewer } from "./audience";
 import { normaliseGuide } from "./homework";
 import { fetchPaidPayments } from "./paidPayments";
+import type { PaymentProof } from "./paymentProofs";
 
 /**
  * One real query for everything a signed-in student's screens need — mobile
@@ -41,6 +46,11 @@ export interface ResultSubject {
   name: string;
   score: number;
   classMean: number | null;
+  /** API only: the grade the school's own scheme gave this mark (the screen would otherwise work it out from the percentage). */
+  grade?: string | null;
+  /** API only: the mark as the teacher wrote it ("40 out of 50"); `score` is then the percentage. */
+  rawScore?: number;
+  maxScore?: number;
 }
 
 export interface NoticeInfo {
@@ -108,9 +118,13 @@ export interface StudentFeeData {
   termLabel: string | null;
   feeItems: { id: string; name: string; amount_cents: number; applies_to: "all" | "boarders" | "day" | "form_level"; form_level: number | null; level: ClassLevel | null }[];
   receipts: Receipt[];
+  /** API only: the payment proofs on this invoice (read with the fees, not listed apart). */
+  proofs?: PaymentProof[];
 }
 
 export async function loadStudentFeeData(profileId: string): Promise<StudentFeeData | null> {
+  // The API knows who is asking: the learner's own invoices, with their lines, charges, payments and proofs, are one read (api/studentApi.ts).
+  if (onApi()) return apiLoadStudentFeeData();
   const { data: studentRow } = await supabase()
     .from("students")
     .select("id, full_name, admission_no, boarding, classes(name, form_level, level)")
@@ -160,6 +174,8 @@ export async function loadStudentFeeData(profileId: string): Promise<StudentFeeD
 }
 
 export async function loadStudentData(profileId: string): Promise<StudentData | null> {
+  // The API knows who is asking from the session: the learner's own record, class, work, notices and marks are one read each (api/studentApi.ts).
+  if (onApi()) return apiLoadStudentData();
   const { data: studentRow } = await supabase()
     .from("students")
     .select("id, class_id, classes(name, level, form_level)")
@@ -251,6 +267,7 @@ export async function loadStudentData(profileId: string): Promise<StudentData | 
 
 /** Records that this student has opened a notice, so it drops off the unread badge for good. */
 export async function markStudentNoticeRead(profileId: string, announcementId: string): Promise<void> {
+  if (onApi()) return apiMarkNoticeRead(announcementId);
   const { error } = await supabase()
     .from("announcement_reads")
     .upsert({ announcement_id: announcementId, profile_id: profileId }, { onConflict: "announcement_id,profile_id" });
@@ -264,6 +281,9 @@ export async function markStudentNoticeRead(profileId: string, announcementId: s
  * just without file_path/file_name.
  */
 export async function markAssignmentHandedIn(assignmentId: string, studentId: string): Promise<void> {
+  // On the API the learner marks their own learner's homework done (`PUT .../me/children/{learnerId}/homework/{homeworkId}/done`); a
+  // mark that already holds stays as it is. The studentId on the API IS the learner id (`GET /me/learner`).
+  if (onApi()) return apiSetHomeworkDone(assignmentId, studentId, true);
   const { error } = await supabase()
     .from("assignment_submissions")
     // Already ticked (e.g. by a parent) stays as it is, so marked_by keeps saying who ticked it.

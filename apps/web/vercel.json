@@ -6,12 +6,31 @@
     { "source": "/signup", "destination": "/index.html" },
     { "source": "/org-picker", "destination": "/index.html" },
     { "source": "/reset-password", "destination": "/index.html" },
+    { "source": "/forgot-password", "destination": "/index.html" },
+    { "source": "/accept-invite", "destination": "/index.html" },
+    { "source": "/invite", "destination": "/index.html" },
+    { "source": "/signup/verify", "destination": "/index.html" },
     { "source": "/hr/launch", "destination": "/index.html" },
+    { "source": "/auth/figbloom/callback", "destination": "/index.html" },
+    { "source": "/auth/figbloom/signed-out", "destination": "/index.html" },
     { "source": "/platform/:path*", "destination": "/index.html" },
     { "source": "/s/:path+", "destination": "/index.html" },
     { "source": "/org/:path+", "destination": "/index.html" }
   ],
   "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self' https://*.googleapis.com https://*.gstatic.com https://*.google.com blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.supabase.co https://figbloom-schools-api-files-304550796505-eu-west-1.s3.eu-west-1.amazonaws.com https://figbloom-schools-api-files-374254524440-eu-west-1.s3.eu-west-1.amazonaws.com https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://*.googleusercontent.com; media-src 'self' blob: https://*.supabase.co https://figbloom-schools-api-files-304550796505-eu-west-1.s3.eu-west-1.amazonaws.com https://figbloom-schools-api-files-374254524440-eu-west-1.s3.eu-west-1.amazonaws.com; connect-src 'self' https://sms-api.figbloom.org https://sms-api-staging.figbloom.org https://figbloom-schools-api-files-304550796505-eu-west-1.s3.eu-west-1.amazonaws.com https://figbloom-schools-api-files-374254524440-eu-west-1.s3.eu-west-1.amazonaws.com https://*.supabase.co wss://*.supabase.co https://*.livekit.cloud wss://*.livekit.cloud https://*.googleapis.com https://*.gstatic.com https://*.google.com data: blob:; frame-src 'self' blob: https://*.supabase.co https://www.youtube-nocookie.com https://player.vimeo.com https://docs.google.com https://drive.google.com https://accounts.google.com; worker-src 'self' blob:"
+        }
+      ]
+    },
     {
       "source": "/(signin|signup|org-picker|reset-password|hr/launch)",
       "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }]

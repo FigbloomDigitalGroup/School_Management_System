@@ -66,7 +66,11 @@ describe("secrets in the client code", () => {
   ];
 
   it("no server-side secret name or private key appears in the web or phone source", () => {
-    const hits = clientFiles().flatMap((f) => FORBIDDEN.filter((s) => read(f).includes(s)).map((s) => `${f}: ${s}`));
+    // Each file is read once (not once per forbidden string): same assertion, 12x fewer reads.
+    const hits = clientFiles().flatMap((f) => {
+      const text = read(f);
+      return FORBIDDEN.filter((s) => text.includes(s)).map((s) => `${f}: ${s}`);
+    });
     expect(hits).toEqual([]);
   });
 
@@ -149,25 +153,103 @@ describe("edge functions that need no sign-in", () => {
   });
 });
 
+describe("the web host sends every page the web app routes to the app (apps/web/vercel.json rewrites)", () => {
+  // Vercel only serves a path that is a file or has a rewrite: a path the app routes on the client but that has no rewrite is a
+  // Vercel 404 when it is loaded directly, which is exactly how an e-mailed link is opened (found on staging, 4 Dec: the invitation,
+  // sign-up and "forgot password" links all answered 404).
+  const vercel = JSON.parse(read("apps/web/vercel.json")) as { rewrites?: { source: string; destination: string }[] };
+  const toApp = (vercel.rewrites ?? []).filter((r) => r.destination === "/index.html").map((r) => r.source);
+  /** Does a rewrite source serve this page address? `:name+` and `:name*` take everything under a prefix (`*` takes the prefix too). */
+  const served = (route: string) => toApp.some((source) => {
+    const m = /^(.*)\/:[A-Za-z]+([+*])$/.exec(source);
+    if (m) return route.startsWith(`${m[1]}/`) || (m[2] === "*" && route === m[1]);
+    return source === route;
+  });
+
+  it("serves each top-level page of the API build's router", () => {
+    const routes = new Set<string>();
+    for (const name of readdirSync(join(ROOT, "apps/web/src/api"))) {
+      if (!name.endsWith(".tsx") || name.endsWith(".test.tsx")) continue;
+      for (const m of read(`apps/web/src/api/${name}`).matchAll(/<Route[^>]*path="(\/[^"]*)"/g)) routes.add(m[1]!);
+    }
+    // The router is read, not assumed: these must all be among what it found.
+    for (const known of ["/signin", "/accept-invite", "/invite", "/forgot-password", "/reset-password", "/signup/verify"]) expect(routes.has(known), `router has ${known}`).toBe(true);
+    for (const route of routes) {
+      const parts = route.split("/").filter((seg) => seg !== "");
+      const dynamic = parts.some((seg) => seg.startsWith(":") || seg === "*");
+      const address = dynamic ? `/${parts[0]}/x` : route;
+      expect(served(address), `${route} has no rewrite to /index.html in apps/web/vercel.json (a direct load is a 404)`).toBe(true);
+    }
+  });
+
+  it("serves each page an e-mail from the API links to", () => {
+    // The link templates are in accountEmail.ts, which both the Resend and the SES notifier use.
+    const notifier = read("apps/api/src/modules/account/accountEmail.ts");
+    const links = [...notifier.matchAll(/\$\{linkBaseUrl\}(\/[a-z/-]+)\?/g)].map((m) => m[1]!);
+    expect(links).toEqual(expect.arrayContaining(["/accept-invite", "/reset-password", "/signup/verify"]));
+    for (const link of new Set(links)) expect(served(link), `${link} (linked from an e-mail) has no rewrite`).toBe(true);
+  });
+});
+
 describe("the web host's security headers (apps/web/vercel.json)", () => {
   const vercel = JSON.parse(read("apps/web/vercel.json")) as { headers?: { source: string; headers: { key: string; value: string }[] }[] };
   const everyPage = (vercel.headers ?? []).filter((h) => ["/(.*)", "/:path*", "/(.*)/", "/:path(.*)"].includes(h.source));
   const keys = new Set(everyPage.flatMap((h) => h.headers.map((x) => x.key.toLowerCase())));
   const csp = everyPage.flatMap((h) => h.headers).find((x) => x.key.toLowerCase() === "content-security-policy")?.value ?? "";
 
-  // The page and the sign-in form are served from here, so these decide whether another site can frame the Pay button
-  // or whether a script that gets in can load more from anywhere.
-  it.fails("QA14-HEADERS FIG-1459: every page is sent with a Content-Security-Policy, HSTS, nosniff, a referrer policy and frame protection", () => {
-    expect(keys.has("content-security-policy")).toBe(true);
+  it("every page is sent with HSTS, nosniff, a referrer policy and frame protection (FIG-1901)", () => {
     expect(keys.has("strict-transport-security")).toBe(true);
     expect(keys.has("x-content-type-options")).toBe(true);
     expect(keys.has("referrer-policy")).toBe(true);
     expect(keys.has("x-frame-options") || /frame-ancestors/.test(csp)).toBe(true);
   });
 
-  it("the header rules that do exist are valid (caching and noindex only, nothing that weakens a page)", () => {
+  it("QA14-HEADERS FIG-1459: every page is sent with a Content-Security-Policy", () => {
+    expect(keys.has("content-security-policy")).toBe(true);
+    const directives = new Map(
+      csp.split(";").map((d) => d.trim()).filter(Boolean).map((d) => {
+        const [name, ...rest] = d.split(/\s+/);
+        return [name!.toLowerCase(), rest.join(" ")];
+      }),
+    );
+    const connectSrc = directives.get("connect-src") ?? "";
+    expect(connectSrc).toContain("https://sms-api.figbloom.org");
+    // The staging web app (a Vercel project built from this same file) calls the staging API.
+    expect(connectSrc).toContain("https://sms-api-staging.figbloom.org");
+    // The private files bucket of each stage, by its exact regional address (the browser PUTs and GETs signed links there).
+    for (const account of ["304550796505", "374254524440"]) {
+      const bucket = `https://figbloom-schools-api-files-${account}-eu-west-1.s3.eu-west-1.amazonaws.com`;
+      for (const name of ["connect-src", "img-src", "media-src"]) expect(directives.get(name) ?? "").toContain(bucket);
+    }
+    // ...and never a wildcard over every bucket in the region.
+    expect(csp).not.toMatch(/\*\.s3[.\w-]*amazonaws\.com/);
+    expect(connectSrc).toContain("https://*.supabase.co");
+    expect(connectSrc).toContain("wss://*.supabase.co");
+    expect(connectSrc).toContain("https://*.livekit.cloud");
+    expect(connectSrc).toContain("wss://*.livekit.cloud");
+    const scriptSrc = directives.get("script-src") ?? "";
+    // Google Maps loads its main script from maps.gstatic.com and its tiles from *.googleapis.com.
+    expect(scriptSrc).toContain("https://*.gstatic.com");
+    expect(scriptSrc).toContain("https://*.googleapis.com");
+    expect(directives.get("img-src") ?? "").toContain("https://*.googleapis.com");
+    expect(scriptSrc).not.toContain("'unsafe-inline'");
+    expect(scriptSrc).not.toContain("'unsafe-eval'");
+    expect(directives.get("object-src")).toBe("'none'");
+    expect(directives.get("frame-ancestors")).toBe("'none'");
+  });
+
+  it("the header rules that do exist are valid (security, caching and noindex only, nothing that weakens a page)", () => {
+    const allowed = [
+      "x-robots-tag",
+      "cache-control",
+      "strict-transport-security",
+      "x-frame-options",
+      "x-content-type-options",
+      "referrer-policy",
+      "content-security-policy",
+    ];
     for (const h of vercel.headers ?? []) for (const x of h.headers) {
-      expect(["x-robots-tag", "cache-control"], `${h.source}: ${x.key}`).toContain(x.key.toLowerCase());
+      expect(allowed, `${h.source}: ${x.key}`).toContain(x.key.toLowerCase());
     }
   });
 });
@@ -216,8 +298,9 @@ describe("the GitHub workflows", () => {
 describe("the phone apps' dependencies", () => {
   const major = (v: string) => Number(/(\d+)/.exec(v)?.[1]);
   for (const app of ["apps/mobile"]) {
-    // native-stack 5 is a React Navigation 5 package; navigation itself is on 7 (npm ls shows 5.0.5 beside native 7.3.18).
-    it.fails(`QA14-NAV-PIN FIG-1463: ${app} uses the same major version of @react-navigation/native-stack as of @react-navigation/native`, () => {
+    // native-stack was on 5.0.5, a React Navigation 5 package, beside navigation 7: this was marked as a known failure until the React Native
+    // upgrade (FIG-1903) moved it to 7. It is an ordinary test now, so the two cannot drift apart again.
+    it(`QA14-NAV-PIN FIG-1463: ${app} uses the same major version of @react-navigation/native-stack as of @react-navigation/native`, () => {
       const deps = (JSON.parse(read(`${app}/package.json`)) as { dependencies: Record<string, string> }).dependencies;
       expect(major(deps["@react-navigation/native-stack"]!)).toBe(major(deps["@react-navigation/native"]!));
     });

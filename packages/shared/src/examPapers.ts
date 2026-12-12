@@ -1,3 +1,14 @@
+import {
+  apiArchiveOnlineExamPaper, apiCreateOnlineExamPaper, apiFetchExamPapers, apiFetchLinkableExams, apiFetchMyTeachingPairs, apiFetchPaperBody,
+  apiPublishOnlineExamPaper, apiUpdateOnlineExamPaper,
+  type ApiPaperFields, type OnlinePaperChanges,
+} from "./api/examPapersApi";
+import { activeTenantId } from "./api/peopleApi";
+export { ExamPaperChangeRefused, apiPaperFieldChanges, apiPaperFieldsProblem, type ApiPaperFields, type OnlinePaperChanges } from "./api/examPapersApi";
+import { apiFetchPaperText, apiFetchSittingQuestions, apiSaveExamAttempt, apiStartExamAttempt } from "./api/studentExamsApi";
+export { ExamRefusal, EXAM_REFUSAL_MESSAGE, examRefusalOf, type ExamRefusalCode } from "./api/studentExamsApi";
+import { onApi } from "./backend";
+import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
 
 /**
@@ -259,6 +270,17 @@ export function formatTimeLeft(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 }
 
+/**
+ * What a screen reader is told as the clock runs down: nothing until 5 minutes are left, then one sentence at 5 minutes, at 1 minute and at
+ * zero (the text only changes at those three points, so a live region does not read the clock every second).
+ */
+export function timeLeftAnnouncement(ms: number): string {
+  if (ms <= 0) return "Time is up.";
+  if (ms <= 60_000) return "One minute left.";
+  if (ms <= 5 * 60_000) return "Five minutes left.";
+  return "";
+}
+
 export type PaperWindow = "upcoming" | "open" | "closed";
 
 export function paperWindow(p: { opensAt: string; closesAt: string | null }, nowMs: number): PaperWindow {
@@ -288,6 +310,16 @@ export function windowLabel(p: { opensAt: string; closesAt: string | null }, now
   const opens = nowMs < Date.parse(p.opensAt) ? `Opens ${fmtWhen(p.opensAt)}` : `Opened ${fmtWhen(p.opensAt)}`;
   if (!p.closesAt) return opens;
   return `${opens} · ${nowMs < Date.parse(p.closesAt) ? "closes" : "closed"} ${fmtWhen(p.closesAt)}`;
+}
+
+/**
+ * The "When" a staff list shows. Like `windowLabel`, except that a paper never given an opening time (API build) reads "Opens when it is
+ * published" until it is published, not a made-up date.
+ */
+export function paperWhenLabel(p: Pick<ExamPaperRow, "opensAt" | "closesAt" | "publishedAt" | "opensWhenPublished">, nowMs: number): string {
+  if (!p.opensWhenPublished || p.publishedAt) return windowLabel(p, nowMs);
+  if (!p.closesAt) return "Opens when it is published";
+  return `Opens when it is published · ${nowMs < Date.parse(p.closesAt) ? "closes" : "closed"} ${fmtWhen(p.closesAt)}`;
 }
 
 /** `<input type="datetime-local">` value for an ISO time, in this device's timezone. */
@@ -333,6 +365,12 @@ export interface ExamPaperRow {
   questionCount: number;
   /** Staff only: learners who have started or submitted. */
   attemptCount: number;
+  /** Total marks on API online papers (where questions may be omitted). */
+  maxScore?: number | null;
+  /** API build only: the paper was never given an opening time, so it opens when it is published (`opens_at` null, migration 156). `opensAt` is then the publication time, or the creation time of a draft. */
+  opensWhenPublished?: boolean;
+  /** API build only: a read-only paper has its typed text (the text is read with `fetchPaperContent`). */
+  hasBody?: boolean;
 }
 
 interface PaperDbRow {
@@ -367,6 +405,7 @@ function toPaper(p: PaperDbRow): ExamPaperRow {
  * (fetchMyTeachingPairs).
  */
 export async function fetchExamPapers(tenantId: string): Promise<ExamPaperRow[]> {
+  if (onApi()) return apiFetchExamPapers(tenantId);
   const { data, error } = await supabase()
     .from("exam_papers")
     .select(`${PAPER_COLS}, exam_questions(count), exam_attempts(count)`)
@@ -379,6 +418,7 @@ export async function fetchExamPapers(tenantId: string): Promise<ExamPaperRow[]>
 
 /** "classId:subjectId" for every class and subject this teacher is assigned. */
 export async function fetchMyTeachingPairs(teacherId: string): Promise<Set<string>> {
+  if (onApi()) return apiFetchMyTeachingPairs();
   const { data, error } = await supabase().from("teaching_assignments").select("class_id, subject_id").eq("teacher_id", teacherId);
   if (error) throw new Error(error.message);
   return new Set(((data ?? []) as { class_id: string; subject_id: string }[]).map((r) => `${r.class_id}:${r.subject_id}`));
@@ -386,6 +426,7 @@ export async function fetchMyTeachingPairs(teacherId: string): Promise<Set<strin
 
 /** This term's exams in the school, for "Counts towards". */
 export async function fetchCurrentTermExams(tenantId: string): Promise<{ id: string; name: string; outOf: number }[]> {
+  if (onApi()) return [];
   const { data: term, error: e1 } = await supabase().from("terms").select("id").eq("tenant_id", tenantId).eq("is_current", true).maybeSingle<{ id: string }>();
   if (e1) throw new Error(e1.message);
   if (!term) return [];
@@ -394,12 +435,24 @@ export async function fetchCurrentTermExams(tenantId: string): Promise<{ id: str
   return ((data ?? []) as { id: string; name: string; out_of: number }[]).map((e) => ({ id: e.id, name: e.name, outOf: e.out_of }));
 }
 
+/**
+ * The exams "Counts towards" offers for a paper of this class and subject. Supabase: this term's exams (whatever the class). API build:
+ * only the DRAFT exams of this class and subject in the current term, because that is what the API lets a paper link to
+ * (`apiFetchLinkableExams`).
+ */
+export async function fetchLinkableExams(tenantId: string, classId: string, subjectId: string): Promise<{ id: string; name: string; outOf: number }[]> {
+  if (onApi()) return apiFetchLinkableExams(tenantId, classId, subjectId);
+  return fetchCurrentTermExams(tenantId);
+}
+
 export interface StaffQuestion extends QuestionDraft {
   id: string;
 }
 
 /** Everything the editor needs: the typed text, and the questions with their keys. */
 export async function fetchPaperContent(paperId: string): Promise<{ body: string; questions: StaffQuestion[] }> {
+  // API build: the typed text only. The API sends staff no questions and no answer keys (finding exam-papers-9), so there are none to return.
+  if (onApi()) return { body: await apiFetchPaperBody(paperId), questions: [] };
   const [{ data: text, error: e1 }, { data: qs, error: e2 }] = await Promise.all([
     supabase().from("exam_paper_texts").select("body").eq("paper_id", paperId).maybeSingle<{ body: string }>(),
     supabase()
@@ -429,8 +482,11 @@ export async function fetchPaperContent(paperId: string): Promise<{ body: string
 /**
  * Why a paper already saved can't be published yet, or null. The typed text isn't in the list row,
  * so it is only looked up for a read-only paper that has no file.
+ * On the API build the list does not carry a paper's questions (`questionCount` is always 0), so nothing can be said before
+ * publishing. (A learner's Exams page leaves out a paper with no questions, so an empty one is never offered to them.)
  */
 export async function savedPaperPublishProblem(p: Pick<ExamPaperRow, "id" | "mode" | "filePath" | "questionCount">): Promise<string | null> {
+  if (onApi()) return null;
   const hasContent = !!p.filePath || (p.mode === "read" && !!(await fetchPaperContent(p.id)).body);
   return publishProblem({ mode: p.mode, hasContent, questionCount: p.questionCount });
 }
@@ -447,13 +503,35 @@ function paperColumns(input: PaperInput) {
 /** A change row-level security filters out is "0 rows", not an error; say so rather than report success. */
 const NOT_YOURS = "You can only change papers for a class and subject you teach.";
 
+export async function createOnlineExamPaper(
+  tenantId: string,
+  input: { classId: string; subjectId: string; title: string; maxScore: number; questions: QuestionDraft[] } & ApiPaperFields,
+): Promise<string> {
+  if (onApi()) return apiCreateOnlineExamPaper(tenantId, input);
+  throw new Error("createOnlineExamPaper is for the API build only.");
+}
+
+/**
+ * API build only: changes a saved online paper's title, total marks, questions, kind, instructions, mode, typed text, window, time allowed
+ * or the exam it counts towards (`PATCH`). Giving `questions` replaces the whole set and sets the total marks from them. Once a learner has
+ * started the paper the API refuses the marks, the questions and a change of mode (the rest still goes through): that is an
+ * `ExamPaperChangeRefused` with `reason: "started"`. Supabase edits a paper through `updateExamPaper`,
+ * `savePaperBody` and `saveExamQuestions` instead.
+ */
+export async function updateOnlineExamPaper(paperId: string, changes: OnlinePaperChanges): Promise<void> {
+  if (onApi()) return apiUpdateOnlineExamPaper(activeTenantId(), paperId, changes);
+  throw new Error("updateOnlineExamPaper is for the API build only.");
+}
+
 export async function createExamPaper(tenantId: string, input: PaperInput): Promise<string> {
+  if (onApi()) throw new NotOnApiError("Scheduled exam papers");
   const { data, error } = await supabase().from("exam_papers").insert({ tenant_id: tenantId, ...paperColumns(input) }).select("id").single<{ id: string }>();
   if (error) throw new Error(error.message);
   return data.id;
 }
 
 export async function updateExamPaper(id: string, input: PaperInput): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Editing an exam paper");
   const { data, error } = await supabase().from("exam_papers").update(paperColumns(input)).eq("id", id).select("id");
   if (error) throw new Error(error.message);
   if (!data?.length) throw new Error(NOT_YOURS);
@@ -461,6 +539,7 @@ export async function updateExamPaper(id: string, input: PaperInput): Promise<vo
 
 /** The typed read-mode paper; an empty body removes it. */
 export async function savePaperBody(paperId: string, body: string): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Typed exam papers");
   const { error } = body
     ? await supabase().from("exam_paper_texts").upsert({ paper_id: paperId, body })
     : await supabase().from("exam_paper_texts").delete().eq("paper_id", paperId);
@@ -468,12 +547,14 @@ export async function savePaperBody(paperId: string, body: string): Promise<void
 }
 
 export async function setPaperFile(paperId: string, file: { path: string; name: string } | null): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Exam paper files");
   const { error } = await supabase().from("exam_papers").update({ file_path: file?.path ?? null, file_name: file?.name ?? null }).eq("id", paperId);
   if (error) throw new Error(error.message);
 }
 
 /** Replaces all of an online paper's questions and keys at once. Refused once anyone has started. */
 export async function saveExamQuestions(paperId: string, questions: QuestionDraft[]): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Editing paper questions");
   const { error } = await supabase().rpc("replace_exam_questions", {
     p_paper_id: paperId,
     p_questions: questions.map((q) => ({
@@ -484,13 +565,27 @@ export async function saveExamQuestions(paperId: string, questions: QuestionDraf
   if (error) throw new Error(error.message);
 }
 
+/**
+ * Publishes a paper to its class, or takes it back to a draft. On the API build only publishing exists (`POST .../publish`,
+ * which keeps the first time if repeated): the API has no unpublish, because a learner may already have started the paper.
+ */
 export async function setPaperPublished(paperId: string, published: boolean): Promise<void> {
+  if (onApi()) {
+    if (!published) throw new NotOnApiError("Unpublishing an exam paper");
+    return apiPublishOnlineExamPaper(paperId);
+  }
   const { data, error } = await supabase().from("exam_papers").update({ published_at: published ? new Date().toISOString() : null }).eq("id", paperId).select("id");
   if (error) throw new Error(error.message);
   if (!data?.length) throw new Error(NOT_YOURS);
 }
 
+/**
+ * Removes a paper. On the API build nothing is deleted: this archives the paper (owner decision N10). The row is kept, it leaves the
+ * school, teacher and learner lists, and it can no longer be published or started; a learner already part-way through can finish.
+ * There is no restore.
+ */
 export async function deleteExamPaper(paperId: string): Promise<void> {
+  if (onApi()) return apiArchiveOnlineExamPaper(paperId);
   const { data, error } = await supabase().from("exam_papers").delete().eq("id", paperId).select("id");
   if (error) throw new Error(error.message);
   if (!data?.length) throw new Error(NOT_YOURS);
@@ -533,6 +628,7 @@ export async function fetchPaperScripts(paper: Pick<ExamPaperRow, "id" | "classI
   learners: { id: string; name: string; adm: string }[];
   attempts: AttemptRow[];
 }> {
+  if (onApi()) throw new NotOnApiError("Exam scripts");
   if (paper.mode === "online") {
     const { error } = await supabase().rpc("close_overdue_exam_attempts", { p_paper_id: paper.id });
     if (error) throw new Error(error.message);
@@ -550,17 +646,20 @@ export async function fetchPaperScripts(paper: Pick<ExamPaperRow, "id" | "classI
 }
 
 export async function markExamAttempt(attemptId: string, marks: Record<string, number | null>, notes: Record<string, string>, feedback: string): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Marking exam scripts");
   const { error } = await supabase().rpc("mark_exam_attempt", { p_attempt_id: attemptId, p_marks: marks, p_notes: notes, p_feedback: feedback });
   if (error) throw new Error(error.message);
 }
 
 export async function releaseExamResults(paperId: string, release: boolean): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Releasing exam results");
   const { error } = await supabase().rpc("release_exam_results", { p_paper_id: paperId, p_release: release });
   if (error) throw new Error(error.message);
 }
 
 /** Writes the marked scores into the linked term exam's marks; returns how many learners. */
 export async function sendExamScoresToGradebook(paperId: string): Promise<number> {
+  if (onApi()) throw new NotOnApiError("Sending paper scores to the Gradebook");
   const { data, error } = await supabase().rpc("send_exam_scores_to_gradebook", { p_paper_id: paperId });
   if (error) throw new Error(error.message);
   return (data as number | null) ?? 0;
@@ -612,6 +711,7 @@ export async function fetchReleasedAttempts(studentId: string): Promise<Map<stri
 
 /** A read-mode paper's typed text, once it has opened. */
 export async function fetchPaperText(paperId: string): Promise<string> {
+  if (onApi()) return apiFetchPaperText(paperId);
   const { data, error } = await supabase().from("exam_paper_texts").select("body").eq("paper_id", paperId).maybeSingle<{ body: string }>();
   if (error) throw new Error(error.message);
   return data?.body ?? "";
@@ -637,6 +737,7 @@ export interface SittingQuestion {
 
 /** The questions, without keys: readable by a learner only once they've started. */
 export async function fetchSittingQuestions(paperId: string): Promise<SittingQuestion[]> {
+  if (onApi()) return apiFetchSittingQuestions(paperId);
   const { data, error } = await supabase().from("exam_questions").select("id, kind, prompt, options, points").eq("paper_id", paperId).order("position");
   if (error) throw new Error(error.message);
   return ((data ?? []) as { id: string; kind: QuestionKind; prompt: string; options: string[] | null; points: number }[])
@@ -667,6 +768,7 @@ function toSession(raw: unknown): AttemptSession {
 
 /** Starts the clock, or picks up an attempt already under way. */
 export async function startExamAttempt(paperId: string): Promise<AttemptSession> {
+  if (onApi()) return apiStartExamAttempt(paperId);
   const { data, error } = await supabase().rpc("start_exam_attempt", { p_paper_id: paperId });
   if (error) throw new Error(error.message);
   return toSession(data);
@@ -674,6 +776,7 @@ export async function startExamAttempt(paperId: string): Promise<AttemptSession>
 
 /** Autosave (submit = false) or hand in (submit = true). */
 export async function saveExamAttempt(paperId: string, answers: Answers, submit: boolean): Promise<AttemptSession> {
+  if (onApi()) return apiSaveExamAttempt(paperId, answers, submit);
   const { data, error } = await supabase().rpc("save_exam_attempt", { p_paper_id: paperId, p_answers: answers, p_submit: submit });
   if (error) throw new Error(error.message);
   return toSession(data);

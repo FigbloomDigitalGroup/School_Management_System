@@ -111,6 +111,21 @@ export function nextYear(level: ClassLevel, year: number): { level: ClassLevel; 
   return fromCbeIndex(cbeIndex(level, year) + 1);
 }
 
+/** The year a class's learners come from: the year-group one below, or null at the bottom of its track (PP1, Form 1). Crosses levels the other
+ *  way round: Grade 1 follows PP2, Grade 7 follows Grade 6, Grade 10 follows Grade 9. The 8-4-4 track and the CBE track do not join: Form 1 has
+ *  nothing below it, and neither does PP1. Whether the SCHOOL teaches that year-group is `hasYearBelow`. */
+export function previousYear(level: ClassLevel, year: number): { level: ClassLevel; year: number } | null {
+  if (LEVELS[level].track === "844") return year > LEVELS.secondary.min ? { level, year: year - 1 } : null;
+  return fromCbeIndex(cbeIndex(level, year) - 1);
+}
+
+/** Whether a school that teaches `schoolLevels` has a year-group below this one. False for the entry year-group of a school: PP1 (or Grade 1 for
+ *  a school with no pre-primary), Grade 7 for a school that stops below Grade 6, Form 1 always. A school's new learners join there. */
+export function hasYearBelow(level: ClassLevel, year: number, schoolLevels: ClassLevel[] = LEVEL_ORDER): boolean {
+  const below = previousYear(level, year);
+  return below !== null && schoolLevels.includes(below.level);
+}
+
 /** Orders classes youngest first: PP1 … Grade 12, then Form 1 … Form 4. */
 export function yearSortKey(level: ClassLevel, year: number): number {
   return LEVELS[level].track === "844" ? 100 + year : cbeIndex(level, year);
