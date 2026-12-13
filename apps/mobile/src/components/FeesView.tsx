@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Text, View } from "react-native";
-import { formatMoney, formatShortDate, type FeeCharge, type FeeItem, type Receipt } from "@figbloom/shared";
+import { formatMoney, formatShortDate, parentCapabilities, type FeeCharge, type FeeItem, type Receipt } from "@figbloom/shared";
 import { useReceiptSignatures } from "../lib/useReceiptSignatures";
 import { Button } from "../ui/Button";
 import { PaymentMethodsCard, usePaymentMethods } from "./PaymentMethods";
@@ -127,7 +127,15 @@ export function FeesView({ tint, country, tenantId, uploadedBy, balance, billed,
         />
       )}
 
-      {balance > 0 && <Button label={`Pay ${formatMoney(balance, country)}`} tint={tint} onPress={onPay} style={{ marginTop: 20 }} />}
+      {balance > 0 && (
+        <Button
+          variant={parentCapabilities().mpesaPrompt ? "primary" : "secondary"}
+          label={parentCapabilities().mpesaPrompt ? `Pay ${formatMoney(balance, country)}` : "How to pay"}
+          tint={tint}
+          onPress={onPay}
+          style={{ marginTop: 20 }}
+        />
+      )}
     </>
   );
 }

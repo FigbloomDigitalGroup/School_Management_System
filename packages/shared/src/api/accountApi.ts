@@ -3,6 +3,7 @@ import type { NotificationPreferences } from "../notificationPreferences";
 import { apiMe } from "./authApi";
 import { apiClient } from "./client";
 import { viewOfMe } from "./sessionApi";
+import { apiDownloadUrl } from "./storageApi";
 
 /**
  * The signed-in person's own account on apps/api: the API side of profile.ts and notificationPreferences.ts.
@@ -19,11 +20,16 @@ export async function apiFetchMyProfile(): Promise<MyProfile> {
   const tenantId = apiClient().activeTenant();
   const membership = (tenantId ? me.memberships.find((m) => m.tenantId === tenantId) : null) ?? me.memberships[0] ?? null;
   const u = raw.user;
+  const avatarObjectId = u.avatar_object_id ?? null;
+  let avatarUrl: string | null = null;
+  if (avatarObjectId && tenantId) {
+    avatarUrl = await apiDownloadUrl(avatarObjectId, tenantId).then((l) => l.url).catch(() => null);
+  }
   return {
     full_name: me.user.full_name,
     phone: u.phone ?? null,
     alt_phone: u.second_phone ?? null,
-    avatar_url: null,
+    avatar_url: avatarUrl,
     login_id: membership?.loginId ?? null,
     email: me.user.email,
   };

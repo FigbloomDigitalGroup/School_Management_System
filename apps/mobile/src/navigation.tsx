@@ -29,10 +29,13 @@ import { DriverTrip } from "./screens/driver/Trip";
 import { ChatList } from "./screens/chat/ChatList";
 import { ChatThread } from "./screens/chat/ChatThread";
 import { ParentActivities } from "./screens/parent/Activities";
+import { ParentBehaviour } from "./screens/parent/Behaviour";
 import { ParentHealth } from "./screens/parent/Health";
 import { ParentItems } from "./screens/parent/Items";
 import { ParentStudyHelper } from "./screens/parent/StudyHelper";
+import { ParentTimetable } from "./screens/parent/Timetable";
 import { StudentActivities } from "./screens/student/Activities";
+import { StudentBehaviour } from "./screens/student/Behaviour";
 import { StudentItems } from "./screens/student/Items";
 import { StudentFees } from "./screens/student/Fees";
 import { StudentPay } from "./screens/student/Pay";
@@ -124,6 +127,8 @@ export function Navigation({ role, accent, profileId, driver }: NavigationProps)
           <Stack.Screen name="Chats" component={ParentChats} />
           <Stack.Screen name="ChatThread" component={ParentChatThread} />
           {/* Sports and issued items open from Home cards too. */}
+          <Stack.Screen name="Timetable" component={ParentTimetable} />
+          <Stack.Screen name="Behaviour" component={ParentBehaviour} />
           <Stack.Screen name="Activities" component={ParentActivities} />
           <Stack.Screen name="Items" component={ParentItems} />
           <Stack.Screen name="Health" component={ParentHealth} />
@@ -139,6 +144,7 @@ export function Navigation({ role, accent, profileId, driver }: NavigationProps)
           {/* Chats open from a Today card, with the thread one level down. */}
           <Stack.Screen name="Chats" component={StudentChats} />
           <Stack.Screen name="ChatThread" component={StudentChatThread} />
+          <Stack.Screen name="Behaviour" component={StudentBehaviour} />
           <Stack.Screen name="Activities" component={StudentActivities} />
           <Stack.Screen name="Items" component={StudentItems} />
           {/* Fees opens from the Work tab; paying is a modal for the same reason the parent's is. */}

@@ -1,4 +1,5 @@
-import { deleteFiles, examPaperFilePath, mimeForFile, paperImportPath, publicFileUrl, uploadFile, type UploadableFile } from "@figbloom/shared";
+import { deleteFiles, examPaperFilePath, mimeForFile, onApi, paperImportPath, publicFileUrl, uploadFile, type UploadableFile } from "@figbloom/shared";
+import { uploadPickedFileToApi } from "./apiUploads";
 import { readPickedFile, type PickedFile } from "./pickFile";
 
 /**
@@ -16,8 +17,16 @@ function extOf(uri: string): string {
 
 export async function uploadAvatar(tenantId: string, teacherId: string, uri: string, mimeType?: string): Promise<string> {
   const name = `staff-${teacherId}.${extOf(uri)}`;
+  const resolvedMime = mimeType ?? mimeForFile({ name }) ?? "image/jpeg";
+  if (onApi()) {
+    const obj = await uploadPickedFileToApi(
+      { uri, name, mimeType: resolvedMime, sizeBytes: null },
+      { tenantId, ownerType: "avatar", ownerId: teacherId },
+    );
+    return obj.id;
+  }
   const path = `${tenantId}/avatars/${name}`;
-  const file = await readPickedFile({ uri, name, mimeType: mimeType ?? mimeForFile({ name }) ?? "image/jpeg", sizeBytes: null });
+  const file = await readPickedFile({ uri, name, mimeType: resolvedMime, sizeBytes: null });
   await uploadFile("public-assets", path, file, { upsert: true });
   return publicFileUrl(path);
 }

@@ -89,14 +89,17 @@ describe("the profile on the API", () => {
     await expect(updateMyProfile(U, { phone: "x" })).rejects.toMatchObject({ code: "validation_error" });
   });
 
-  it("refuses the changes the API has no endpoint for, loudly, and makes no call", async () => {
+  it("updates the profile's avatar_object_id via PATCH /v1/auth/me", async () => {
+    boot({ "PATCH /v1/auth/me": { body: { user: { ...me.user, avatar_object_id: "obj-1" } } } });
+    await updateMyAvatarUrl(U, "obj-1");
+    const calls = api.callsTo("PATCH /v1/auth/me");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toEqual({ avatar_object_id: "obj-1" });
+  });
+
+  it("refuses password change with NotOnApiError and makes no call", async () => {
     boot({});
-    for (const run of [
-      () => setMyPassword(U, "a-new-password-1"),
-      () => updateMyAvatarUrl(U, "https://x.test/a.png"),
-    ]) {
-      await expect(run()).rejects.toSatisfy(isNotOnApiError);
-    }
+    await expect(setMyPassword(U, "a-new-password-1")).rejects.toSatisfy(isNotOnApiError);
     expect(api.calls).toHaveLength(0);
   });
 });

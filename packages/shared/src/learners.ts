@@ -1,5 +1,7 @@
 import { apiClient } from "./api/client";
 import { apiFetchActiveLearnerOptions } from "./api/coursesApi";
+import { apiActiveRole } from "./api/ownLearner";
+import { apiFetchChildren } from "./api/parentApi";
 import { activeTenantId, apiArchiveLearners, apiFetchArchivedLearners, apiRestoreLearners } from "./api/peopleApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
@@ -87,8 +89,17 @@ export interface LearnerHomeDetails {
 
 /** A learner's saved home address, landmark, and map coordinates. */
 export async function fetchLearnerHome(studentId: string): Promise<LearnerHomeDetails | null> {
-  // The API's learner has no home pin, landmark or address (the same reason setLearnerHome refuses).
-  if (onApi()) throw new NotOnApiError("A learner's home");
+  if (onApi()) {
+    if (apiActiveRole() === "student") return null;
+    const child = (await apiFetchChildren()).find((c) => c.learner_id === studentId);
+    if (!child) return null;
+    return {
+      home_address: child.home_address ?? null,
+      home_landmark: child.home_landmark ?? null,
+      home_lat: child.home_lat ?? null,
+      home_lng: child.home_lng ?? null,
+    };
+  }
   const { data, error } = await supabase()
     .from("students")
     .select("home_address, home_landmark, home_lat, home_lng")

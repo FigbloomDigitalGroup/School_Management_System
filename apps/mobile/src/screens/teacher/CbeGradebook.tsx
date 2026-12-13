@@ -8,6 +8,7 @@ import {
 import { accentFor, HIT } from "../../theme";
 import { PillPicker } from "../../components/PillPicker";
 import { Skeleton } from "../../components/Skeleton";
+import { holdCbeGrid } from "../../lib/heldWrites";
 import { queue } from "../../storage";
 import type { TeacherSession } from "../../teacherNavigation";
 import { Tap } from "../../ui/Tap";
@@ -163,16 +164,9 @@ export function TeacherCbeGradebookBody({ session, cls, termId, subject, roster 
       // is simply dropped rather than queued — the same limitation every
       // table in packages/shared/src/queue.ts has (it only knows how to
       // upsert, never delete). Judged levels and comments still queue fine.
-      await queue.enqueue("cbe_results", results.map((r) => ({
-        tenant_id: session.tenantId, assessment_id: assessment.id, student_id: r.studentId, strand_id: r.strandId,
-        level_code: r.code, entered_by: session.profileId,
-      })));
-      const keptComments = commentRows.filter((c) => c.comment.trim());
-      if (keptComments.length) {
-        await queue.enqueue("cbe_assessment_comments", keptComments.map((c) => ({
-          tenant_id: session.tenantId, assessment_id: assessment.id, student_id: c.studentId, comment: c.comment.trim(),
-        })));
-      }
+      await holdCbeGrid({
+        tenantId: session.tenantId, assessmentId: assessment.id, enteredBy: session.profileId, results, comments: commentRows,
+      });
       setLevels({});
       setComments({});
       setStatus("Saved on this phone. Will send when you have signal.");

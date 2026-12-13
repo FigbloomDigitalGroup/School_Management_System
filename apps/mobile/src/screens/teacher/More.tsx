@@ -1,12 +1,12 @@
 import { ScrollView, Text, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import {
-  Bus, CalendarOff, ChevronRight, ClipboardList, Clock, DoorOpen, FileText, FolderOpen, MessageSquare, Package, PencilLine, ShieldCheck, Sparkles, TrendingUp, UserRound, Users, Video,
+  Bus, CalendarOff, ChevronRight, ClipboardList, Clock, DoorOpen, FileText, FolderOpen, MessageSquare, Package, PencilLine, ShieldAlert, ShieldCheck, Sparkles, TrendingUp, Trophy, UserRound, Users, Video,
   type LucideIcon,
 } from "lucide-react-native";
 import { useChatSession } from "../../lib/chatSession";
 import { useConsoleSwitch } from "../../lib/consoleSwitch";
-import { visitQueue } from "@figbloom/shared";
+import { timetableCapabilities, visitQueue } from "@figbloom/shared";
 import { useChatUnread } from "../../lib/chatUnread";
 import { useDayVisits } from "../../lib/useDayVisits";
 import { accentFor } from "../../theme";
@@ -14,9 +14,11 @@ import { Tap } from "../../ui/Tap";
 import type { TeacherSession } from "../../teacherNavigation";
 import { useTheme } from "../../ui/ThemeContext";
 
-const ITEMS: { to: "Timetable" | "Homework" | "ExamPapers" | "Materials" | "Chats" | "Visitors" | "Performance" | "ReportCards" | "Bloom" | "LiveClass" | "Classes" | "Leave" | "Items" | "Buses" | "Account"; label: string; icon: LucideIcon }[] = [
+const ITEMS: { to: "Timetable" | "Homework" | "ExamPapers" | "Materials" | "Behaviour" | "Activities" | "Chats" | "Visitors" | "Performance" | "ReportCards" | "Bloom" | "LiveClass" | "Classes" | "Leave" | "Items" | "Buses" | "Account"; label: string; icon: LucideIcon }[] = [
   { to: "Chats", label: "Chats", icon: MessageSquare },
   { to: "Visitors", label: "Your visitors", icon: DoorOpen },
+  { to: "Behaviour", label: "Behaviour", icon: ShieldAlert },
+  { to: "Activities", label: "Sports & activities", icon: Trophy },
   { to: "Performance", label: "Performance", icon: TrendingUp },
   { to: "LiveClass", label: "Live class", icon: Video },
   { to: "Bloom", label: "Bloom (AI assistant)", icon: Sparkles },
@@ -47,6 +49,8 @@ export function TeacherMore({ session }: { session: TeacherSession }) {
   /** Unread chats, and visitors still on the premises who asked for this teacher. */
   const badgeFor = (to: string) => (to === "Chats" ? unreadChats : to === "Visitors" ? visitorsHere : 0);
 
+  const visibleItems = timetableCapabilities().liveClasses ? ITEMS : ITEMS.filter((i) => i.to !== "LiveClass");
+
   return (
     <View style={s.screen}>
       <View style={[s.header, { backgroundColor: a.deep }]}>
@@ -68,9 +72,10 @@ export function TeacherMore({ session }: { session: TeacherSession }) {
             <ChevronRight size={18} color={t.appSurface.inkFaint} />
           </Tap>
         )}
-        {ITEMS.map((item) => {
+        {visibleItems.map((item) => {
           const Icon = item.icon;
           const badge = badgeFor(item.to);
+
           return (
             <Tap
               key={item.to}

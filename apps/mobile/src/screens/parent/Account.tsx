@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, Switch, Text, View } from "react-native";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
+  announcementsCapabilities,
   fetchChildLogins,
   fetchMyAccountSummary,
   fetchMyNotificationPreferences,
   formatPhone,
+  parentCapabilities,
   requireMyUserId,
   resetUserPassword,
   setMyNotificationPreference,
@@ -29,9 +31,9 @@ interface Profile {
   tenantName: string | null;
 }
 
-const CHANNELS: { key: keyof NotificationPreferences; label: string; note: string }[] = [
-  { key: "feeReminders", label: "Fee reminders", note: "SMS and in the app" },
-  { key: "absenceToday", label: "Absence on the day", note: "SMS at 09:00" },
+const CHANNELS: { key: keyof NotificationPreferences; label: string; note: string; smsNote?: string }[] = [
+  { key: "feeReminders", label: "Fee reminders", note: "In the app", smsNote: "SMS and in the app" },
+  { key: "absenceToday", label: "Absence on the day", note: "In the app", smsNote: "SMS at 09:00" },
   { key: "resultsPublished", label: "Results published", note: "In the app only" },
   { key: "generalNotices", label: "General school notices", note: "In the app only" },
 ];
@@ -48,6 +50,8 @@ export function ParentAccount() {
   const [error, setError] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<NotificationPreferences>(DEFAULT_NOTIFICATION_PREFERENCES);
   const [savingKey, setSavingKey] = useState<keyof NotificationPreferences | null>(null);
+  const pCaps = parentCapabilities();
+  const smsEnabled = announcementsCapabilities().smsAndEmail;
 
   useEffect(() => {
     let alive = true;
@@ -115,7 +119,7 @@ export function ParentAccount() {
           </Text>
         </View>
 
-        <ChildLogins kids={kids} schoolName={profile?.tenantName ?? null} tint={a.deep} />
+        {pCaps.childLogins && <ChildLogins kids={kids} schoolName={profile?.tenantName ?? null} tint={a.deep} />}
 
         <Text style={[s.h2, { marginTop: 20, marginBottom: 8 }]}>How we reach you</Text>
         <View style={s.card}>
@@ -129,7 +133,7 @@ export function ParentAccount() {
             >
               <View style={{ flex: 1 }}>
                 <Text style={{ color: t.appSurface.ink, fontSize: 13.5, fontWeight: "500" }}>{c.label}</Text>
-                <Text style={s.faint}>{c.note}</Text>
+                <Text style={s.faint}>{smsEnabled && c.smsNote ? c.smsNote : c.note}</Text>
               </View>
               <Switch
                 value={prefs[c.key]}
@@ -142,10 +146,12 @@ export function ParentAccount() {
           ))}
         </View>
 
-        <Text style={[s.faint, { marginTop: 12, lineHeight: 18 }]}>
-          Fee reminders and same-day absences always go by SMS as well, because they are the two things a parent
-          cannot afford to miss.
-        </Text>
+        {smsEnabled && (
+          <Text style={[s.faint, { marginTop: 12, lineHeight: 18 }]}>
+            Fee reminders and same-day absences always go by SMS as well, because they are the two things a parent
+            cannot afford to miss.
+          </Text>
+        )}
 
         <AppearanceSetting tint={a.deep} />
         <FingerprintSetting tint={a.deep} />

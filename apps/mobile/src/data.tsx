@@ -35,6 +35,7 @@ interface Child {
   boarding: boolean;
   formLevel: number;
   classLevel: ClassLevel;
+  feeLines: { id: string; name: string; amountCents: number }[];
   receipts: Receipt[];
   /** null = no register taken yet — nothing to report, not 100% and not absent. */
   attendance: number | null;
@@ -56,7 +57,7 @@ function toChild(c: ChildInfo): Child {
     invoiceId: c.invoiceId ?? null, // a cache written by an older build may not carry it
     balance: c.balance, billed: c.billed, dueOn: c.dueOn,
     charges: c.charges ?? [], // a cache written by an older build may not carry them
-    boarding: c.boarding, formLevel: c.formLevel, classLevel: c.classLevel, receipts: c.receipts,
+    boarding: c.boarding, formLevel: c.formLevel, classLevel: c.classLevel, feeLines: c.feeLines ?? [], receipts: c.receipts,
     attendance: c.attendancePct,
     absentDates: c.absentDates ?? [], // a cache written by an older build may not carry it
     mean: c.mean,
