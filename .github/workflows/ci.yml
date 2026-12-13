@@ -184,6 +184,9 @@ jobs:
   # the production stacks, the alert thresholds or the web security headers merged without a single check.
   # The tests build the stacks in memory and read their templates; they need no AWS account, no Docker and no secret.
   # Node 24 because infra/package.json asks for >=24.7.
+  # infra/api/ops/restoreCheck.mjs imports `pg`, which infra/ does not install: it comes from the API workspace, as it does
+  # in the API image (infra/api/Dockerfile installs the same way) and on a developer's machine. So the API workspace is
+  # installed first, from the root lockfile; without it test/restore-check.test.ts cannot load.
   infra:
     name: Infra tests (CDK)
     needs: security-scan
@@ -203,8 +206,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: infra/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            infra/package-lock.json
       # --ignore-scripts: no dependency gets to run code at install time.
+      # The API workspace only (the image's own install line), run from the repo root.
+      - run: npm ci --workspace @figbloom/api --include-workspace-root=false --ignore-scripts --no-audit --no-fund
+        working-directory: .
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
