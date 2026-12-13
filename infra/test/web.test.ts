@@ -220,6 +220,20 @@ test("the scripts name the same web addresses as the settings", () => {
   assert.ok(cdkSh.includes(`SchoolsWeb-$STAGE`) && webStackName(settings) === "SchoolsWeb-prod");
 });
 
+test("plain diff and deploy target only the API stacks so web upload helpers are preserved", () => {
+  const cdkSh = readFileSync(join(infraRoot, "scripts/cdk.sh"), "utf8");
+  const deployBlock = cdkSh.match(/\n {2}deploy\)([\s\S]*?)\n {2}diff\)/)?.[1] ?? "";
+  const diffBlock = cdkSh.match(/\n {2}diff\)([\s\S]*?)\n {2}\*\)/)?.[1] ?? "";
+  assert.ok(deployBlock && diffBlock, "deploy and diff branches exist");
+  assert.match(deployBlock, /exec npx cdk deploy "SchoolsApiData-\$STAGE" "SchoolsApi-\$STAGE"/);
+  assert.match(diffBlock, /exec npx cdk diff "SchoolsApiData-\$STAGE" "SchoolsApi-\$STAGE"/);
+  assert.doesNotMatch(deployBlock, /--all/);
+  assert.doesNotMatch(diffBlock, /--all/);
+  assert.match(cdkSh, /web-diff\)/);
+  assert.match(cdkSh, /web-deploy\)/);
+  assert.match(cdkSh, /web-release\)/);
+});
+
 // The entry point: the web stack is added only when its certificate is given, and an upload needs a build.
 function runEntry(extra: Record<string, string>) {
   const outdir = mkdtempSync(join(tmpdir(), "figbloom-entry-"));
