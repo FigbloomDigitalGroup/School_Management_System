@@ -11,11 +11,15 @@ import type { Tenant } from "./types";
  * outside its term (FIG-1400), so once today is past `ends_on` the seeded schools can take no attendance, and the register e2e flows
  * and the attendance RLS checks fail on the date alone (this is what broke every PR on 28 November 2026, when the term ended on the 27th).
  *
- * It runs to 4 January 2028 so it keeps covering today across 2027 while staying disjoint from the synthetic Term 1, 2028
- * that e2e/setup.spec.ts starts on 5 January 2028 (terms may not overlap). Keeping starts_on in 2026 also keeps
- * supabase/seed-kijani-behaviour.ts working when querying 2026 terms started by today.
+ * It runs to 4 January 2029 so it keeps covering today across 2027 and 2028 while staying disjoint from the synthetic Term 1, 2029
+ * that e2e/setup.spec.ts starts on 5 January 2029 (terms may not overlap, so this cannot go any later). Keeping starts_on in 2026
+ * also keeps supabase/seed-kijani-behaviour.ts working when querying 2026 terms started by today.
+ *
+ * When today gets close to this date (rolled on 14 Dec 2026, next due before 5 January 2029), move the whole demo calendar on
+ * a year: this date and the synthetic terms in e2e/setup.spec.ts and supabase/rls-checks/{ai_helper,fees,same_school_refs}.sql
+ * together, then the section "Demo Calendar Rollover" in docs/handoffs/PHASE0-DECISIONS-AND-HIDDEN-CONTROLS.md.
  */
-export const DEMO_TERM_3 = { starts_on: "2026-08-31", ends_on: "2028-01-04" } as const;
+export const DEMO_TERM_3 = { starts_on: "2026-08-31", ends_on: "2029-01-04" } as const;
 
 export const DEMO_TENANTS: Omit<Tenant, "id" | "created_at">[] = [
   { name: "Alliance High School", slug: "alliance", county: "Kiambu", country: "KE", level: "secondary", institution_type: "k12", delivery_mode: "in_person", role_labels: {}, higher_ed_subtype: null, organization_id: null, moe_registration: "32/1/0084", plan: "institution", status: "active", accent: "#7A1F2B", logo_url: null, licensed_seats: 2000, payment_paybill: null, payment_till: null, payment_bank_details: null, payment_notes: null, price_cents_override: null, trial_ends_at: null, renews_on: null },

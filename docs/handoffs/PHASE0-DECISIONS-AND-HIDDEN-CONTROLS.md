@@ -84,7 +84,11 @@ These controls remain `false` solely until their external provider, contract, or
 
 ---
 
-## 3. Demo Calendar Rollover (Extended Through 4 Jan 2028)
+## 3. Demo Calendar Rollover (Extended Through 4 Jan 2029)
+
+### Second rollover (14 Dec 2026)
+
+`DEMO_TERM_3` now runs `2026-08-31` to `2029-01-04`, and the synthetic future test terms (`e2e/setup.spec.ts`, `supabase/rls-checks/{ai_helper,fees,same_school_refs}.sql`) moved in lockstep from 2028 to 2029 (`Term 1, 2029` starts `2029-01-05`; `Term 2, 2029` starts `2029-05-03`). Done a year early so nothing is due on 4 January 2028. The next rollover is due before **5 Jan 2029**: the same four-file move plus `demo.ts`.
 
 ### Resolution (13 Dec 2026)
 

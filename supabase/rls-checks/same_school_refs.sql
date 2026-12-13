@@ -22,7 +22,7 @@ insert into profiles (id, role, full_name, tenant_id) values
   ('00000000-0000-0000-0000-00000000b001', 'teacher', 'B Teacher', current_setting('t.b')::uuid),
   ('00000000-0000-0000-0000-00000000b002', 'student', 'B Learner', current_setting('t.b')::uuid);
 insert into terms (tenant_id, name, year, index, starts_on, ends_on, is_current)
-  values (current_setting('t.b')::uuid, 'B term', 2028, 1, '2028-01-05', '2028-04-02', false);
+  values (current_setting('t.b')::uuid, 'B term', 2029, 1, '2029-01-05', '2029-04-02', false);
 insert into classes (tenant_id, name, form_level) values (current_setting('t.b')::uuid, 'B class', 1);
 insert into subjects (tenant_id, name, code) values (current_setting('t.b')::uuid, 'B subject', 'BSUB');
 insert into routes (tenant_id, name) values (current_setting('t.b')::uuid, 'B route');

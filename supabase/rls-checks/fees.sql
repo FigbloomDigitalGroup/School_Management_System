@@ -126,16 +126,16 @@ select pg_temp.check('callback (service role) still credits the invoice',
 select set_config('t.s1', (select id::text from students where tenant_id = current_setting('t.a')::uuid order by id limit 1), true);
 select set_config('t.s2', (select id::text from students where tenant_id = current_setting('t.a')::uuid order by id offset 1 limit 1), true);
 insert into terms (tenant_id, name, year, index, starts_on, ends_on, is_current)
-  values (current_setting('t.a')::uuid, 'Term 1, 2028', 2028, 1, '2028-01-05', '2028-04-02', false);
-select set_config('t.term', (select id::text from terms where name = 'Term 1, 2028'), true);
+  values (current_setting('t.a')::uuid, 'Term 1, 2029', 2029, 1, '2029-01-05', '2029-04-02', false);
+select set_config('t.term', (select id::text from terms where name = 'Term 1, 2029'), true);
 select set_config('request.jwt.claims', json_build_object('sub', current_setting('t.admin'), 'role', 'authenticated')::text, true);
 set local role authenticated;
 do $$ begin
   insert into fee_invoices (tenant_id, student_id, term_id, total_cents, due_on)
-    values (current_setting('t.a')::uuid, current_setting('t.s1')::uuid, current_setting('t.term')::uuid, 4500000, '2028-01-05')
+    values (current_setting('t.a')::uuid, current_setting('t.s1')::uuid, current_setting('t.term')::uuid, 4500000, '2029-01-05')
     on conflict (student_id, term_id) do nothing;
   insert into fee_invoices (tenant_id, student_id, term_id, total_cents, due_on)
-    values (current_setting('t.a')::uuid, current_setting('t.s1')::uuid, current_setting('t.term')::uuid, 999, '2028-01-05')
+    values (current_setting('t.a')::uuid, current_setting('t.s1')::uuid, current_setting('t.term')::uuid, 999, '2029-01-05')
     on conflict (student_id, term_id) do nothing;
   raise notice '% admin billing insert (and re-run is a no-op): total=%', case when (select total_cents from fee_invoices where student_id = current_setting('t.s1')::uuid and term_id = current_setting('t.term')::uuid) = 4500000 then 'PASS' else 'FAIL' end,
     (select total_cents from fee_invoices where student_id = current_setting('t.s1')::uuid and term_id = current_setting('t.term')::uuid);
@@ -143,11 +143,11 @@ end $$;
 do $$ begin
   begin
     insert into fee_invoices (tenant_id, student_id, term_id, total_cents, paid_cents, due_on)
-      values (current_setting('t.a')::uuid, current_setting('t.s2')::uuid, current_setting('t.term')::uuid, 4500000, 4500000, '2028-01-05');
+      values (current_setting('t.a')::uuid, current_setting('t.s2')::uuid, current_setting('t.term')::uuid, 4500000, 4500000, '2029-01-05');
     raise notice 'FAIL invoice created already paid';
   exception when others then raise notice 'PASS invoice created already paid is refused (%)', sqlerrm; end;
 end $$;
-select log_admin_event(current_setting('t.a')::uuid, 'Term 1, 2028 billed: 1 invoices', 'financial', '{}');
+select log_admin_event(current_setting('t.a')::uuid, 'Term 1, 2029 billed: 1 invoices', 'financial', '{}');
 reset role;
 
 -- ---------------------------------------------------------------- QA 05 (FIG-1238): the money maths, worked by hand
@@ -288,31 +288,31 @@ reset role;
 
 -- ---------------------------------------------------------------- bill_term: one call, logged as saved (20261104320000, FIG-1331)
 insert into terms (tenant_id, name, year, index, starts_on, ends_on, is_current)
-  values (current_setting('t.a')::uuid, 'Term 2, 2028', 2028, 2, '2028-05-03', '2028-08-06', false);
-select set_config('t.term2', (select id::text from terms where name = 'Term 2, 2028' and tenant_id = current_setting('t.a')::uuid), true);
+  values (current_setting('t.a')::uuid, 'Term 2, 2029', 2029, 2, '2029-05-03', '2029-08-06', false);
+select set_config('t.term2', (select id::text from terms where name = 'Term 2, 2029' and tenant_id = current_setting('t.a')::uuid), true);
 select set_config('t.bill', json_build_array(
     json_build_object('student_id', current_setting('t.s1'), 'total_cents', 4000000),
     json_build_object('student_id', current_setting('t.s2'), 'total_cents', 3500000))::text, true);
 select set_config('request.jwt.claims', json_build_object('sub', current_setting('t.parent'), 'role', 'authenticated')::text, true);
 set local role authenticated;
 select pg_temp.expect_error('a parent runs a billing run',
-  format('select bill_term(%L, ''2028-05-10'', %L)', current_setting('t.term2'), current_setting('t.bill')), '42501');
+  format('select bill_term(%L, ''2029-05-10'', %L)', current_setting('t.term2'), current_setting('t.bill')), '42501');
 reset role;
 select set_config('request.jwt.claims', json_build_object('sub', current_setting('t.admin'), 'role', 'authenticated')::text, true);
 set local role authenticated;
-select set_config('t.run1', bill_term(current_setting('t.term2')::uuid, '2028-05-10', current_setting('t.bill')::jsonb)::text, true);
+select set_config('t.run1', bill_term(current_setting('t.term2')::uuid, '2029-05-10', current_setting('t.bill')::jsonb)::text, true);
 -- the same run again, as a second admin or a stale tab would
-select set_config('t.run2', bill_term(current_setting('t.term2')::uuid, '2028-05-10', current_setting('t.bill')::jsonb)::text, true);
+select set_config('t.run2', bill_term(current_setting('t.term2')::uuid, '2029-05-10', current_setting('t.bill')::jsonb)::text, true);
 reset role;
 select pg_temp.check('a billing run creates the invoices and says so',
   (current_setting('t.run1')::jsonb ->> 'created')::int = 2 and (current_setting('t.run1')::jsonb ->> 'total_cents')::bigint = 7500000);
 select pg_temp.check('the same run again creates nothing, and says they were already billed',
   (current_setting('t.run2')::jsonb ->> 'created')::int = 0 and (current_setting('t.run2')::jsonb ->> 'already_billed')::int = 2);
 select pg_temp.check('the two runs log one event, with what was saved, under the admin',
-  (select count(*) from audit_events where event = '2 fee invoices created for Term 2, 2028') = 1
-  and (select (metadata->>'total_cents')::bigint from audit_events where event = '2 fee invoices created for Term 2, 2028') = 7500000
-  and (select actor_id from audit_events where event = '2 fee invoices created for Term 2, 2028') = current_setting('t.admin')::uuid
-  and (select count(*) from audit_events where event like '% fee invoice% created for Term 2, 2028') = 1);
+  (select count(*) from audit_events where event = '2 fee invoices created for Term 2, 2029') = 1
+  and (select (metadata->>'total_cents')::bigint from audit_events where event = '2 fee invoices created for Term 2, 2029') = 7500000
+  and (select actor_id from audit_events where event = '2 fee invoices created for Term 2, 2029') = current_setting('t.admin')::uuid
+  and (select count(*) from audit_events where event like '% fee invoice% created for Term 2, 2029') = 1);
 
 -- ---------------------------------------------------------------- status kept true (20261104330000, FIG-1333)
 select pg_temp.check('the status rule: paid, overdue, part paid, unpaid',
@@ -320,7 +320,7 @@ select pg_temp.check('the status rule: paid, overdue, part paid, unpaid',
   and invoice_status_for(100, 40, current_date + 1) = 'part_paid' and invoice_status_for(100, 0, current_date + 1) = 'unpaid');
 select set_config('t.stale', (select id::text from fee_invoices where tenant_id = current_setting('t.a')::uuid
    and paid_cents < total_cents and id::text not in (current_setting('t.inv'), current_setting('t.inv2'))
-   and term_id <> current_setting('t.term')::uuid  -- not the Term 1, 2028 invoices this script makes up (the first learner's is deleted below)
+   and term_id <> current_setting('t.term')::uuid  -- not the Term 1, 2029 invoices this script makes up (the first learner's is deleted below)
    order by id offset 9 limit 1), true);
 select set_config('request.jwt.claims', '', true);
 update fee_invoices set due_on = current_date - 3, status = 'unpaid' where id = current_setting('t.stale')::uuid and paid_cents = 0;
@@ -342,7 +342,7 @@ select pg_temp.check('the refresh runs every night',
 -- ---------------------------------------------------------------- whole shillings (20261104340000, FIG-1334)
 select set_config('t.cents', (select id::text from fee_invoices where tenant_id = current_setting('t.a')::uuid
    and paid_cents = 0 and total_cents > 100000 and id::text not in (current_setting('t.inv'), current_setting('t.inv2'))
-   and term_id <> current_setting('t.term')::uuid  -- as above: a payment on the first learner's Term 1, 2028 invoice stops the delete at the end of that section (1 run in about 340)
+   and term_id <> current_setting('t.term')::uuid  -- as above: a payment on the first learner's Term 1, 2029 invoice stops the delete at the end of that section (1 run in about 340)
    order by id offset 11 limit 1), true);
 select set_config('request.jwt.claims', '', true);
 update fee_invoices set total_cents = total_cents + 50 where id = current_setting('t.cents')::uuid;  -- a balance left with cents
@@ -368,7 +368,7 @@ select set_config('t.inv3', (select id::text from fee_invoices
      and not exists (select 1 from payment_proofs pp where pp.invoice_id = fee_invoices.id)
      and not exists (select 1 from fee_charges c where c.invoice_id = fee_invoices.id)
      and id::text not in (current_setting('t.inv'), current_setting('t.inv2'))
-     and term_id <> current_setting('t.term')::uuid  -- not the Term 1, 2028 invoices made and deleted above
+     and term_id <> current_setting('t.term')::uuid  -- not the Term 1, 2029 invoices made and deleted above
    order by id limit 1), true);
 insert into payment_proofs (tenant_id, invoice_id, uploaded_by, file_path, file_name)
   values (current_setting('t.a')::uuid, current_setting('t.inv3')::uuid, current_setting('t.parent')::uuid, 'x', 'slip3.jpg');
@@ -389,7 +389,7 @@ select pg_temp.check('an invoice with nothing recorded can still be deleted',
   not exists (select 1 from fee_invoices where student_id = current_setting('t.s1')::uuid and term_id = current_setting('t.term')::uuid));
 select pg_temp.check('deleting an invoice writes an audit event with the admin as actor',
   (select count(*) from audit_events where actor_id = current_setting('t.admin')::uuid
-     and event like 'Fee invoice deleted for %, Term 1, 2028') = 1);
+     and event like 'Fee invoice deleted for %, Term 1, 2029') = 1);
 
 select set_config('request.jwt.claims', '', true);
 select pg_temp.expect_error('service role deletes an invoice with a recorded payment',
@@ -397,7 +397,7 @@ select pg_temp.expect_error('service role deletes an invoice with a recorded pay
 
 -- ---------------------------------------------------------------- fee records kept and audited (20261103300001)
 select pg_temp.check('a billing insert is audited, once per statement',
-  (select count(*) from audit_events where event = '1 fee invoice created for Term 1, 2028') = 1);
+  (select count(*) from audit_events where event = '1 fee invoice created for Term 1, 2029') = 1);
 select pg_temp.check('a proof sent is audited',
   (select count(*) from audit_events where event like 'Proof of payment sent for %'
      and metadata->>'invoice_id' = current_setting('t.inv3')) = 1);
@@ -407,15 +407,15 @@ insert into staff_permissions (tenant_id, profile_id, area) values (current_sett
 select set_config('request.jwt.claims', json_build_object('sub', current_setting('t.teacher'), 'role', 'authenticated')::text, true);
 set local role authenticated;
 insert into fee_invoices (tenant_id, student_id, term_id, total_cents, due_on)
-  values (current_setting('t.a')::uuid, current_setting('t.s2')::uuid, current_setting('t.term')::uuid, 100, '2028-01-05');
-update fee_invoices set due_on = '2028-01-12' where student_id = current_setting('t.s2')::uuid and term_id = current_setting('t.term')::uuid;
+  values (current_setting('t.a')::uuid, current_setting('t.s2')::uuid, current_setting('t.term')::uuid, 100, '2029-01-05');
+update fee_invoices set due_on = '2029-01-12' where student_id = current_setting('t.s2')::uuid and term_id = current_setting('t.term')::uuid;
 delete from fee_invoices where student_id = current_setting('t.s2')::uuid and term_id = current_setting('t.term')::uuid;
 reset role;
 select pg_temp.check('a fees-area teacher can''t delete an invoice, even an empty one',
   exists (select 1 from fee_invoices where student_id = current_setting('t.s2')::uuid and term_id = current_setting('t.term')::uuid));
 select pg_temp.check('an invoice edited by hand is audited with what changed',
   (select metadata->'changes'->'due_on'->>'to' from audit_events
-    where actor_id = current_setting('t.teacher')::uuid and event like 'Fee invoice for % changed: due on') = '2028-01-12');
+    where actor_id = current_setting('t.teacher')::uuid and event like 'Fee invoice for % changed: due on') = '2029-01-12');
 
 select set_config('request.jwt.claims', json_build_object('sub', current_setting('t.admin'), 'role', 'authenticated')::text, true);
 set local role authenticated;
@@ -509,7 +509,7 @@ select pg_temp.check('and not a second, generic line about the school row',
      and metadata->'changes'->0->'changes' ? 'payment_paybill') = 0);
 
 -- ---------------------------------------------------------------- overpayments (20261103400000, FIG-1316)
--- s2's Term 1, 2028 invoice (100, unpaid) from the fees-area checks above
+-- s2's Term 1, 2029 invoice (100, unpaid) from the fees-area checks above
 select set_config('t.inv4', (select id::text from fee_invoices
    where student_id = current_setting('t.s2')::uuid and term_id = current_setting('t.term')::uuid), true);
 select set_config('request.jwt.claims', '', true);
