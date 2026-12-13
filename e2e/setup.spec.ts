@@ -132,10 +132,10 @@ const rowOf = (page: Page, name: string) => page.getByText(name, { exact: true }
 test.describe("Term dates", () => {
   test("starting the next term ends the current one and makes the new one current", async ({ page }) => {
     await openTermForm(page);
-    await fillTerm(page, { term: 1, year: 2028, starts: "2028-01-05", ends: "2028-04-02" });
-    await expect(page.getByText("Term 1, 2028 started.")).toBeVisible({ timeout: 15000 });
+    await fillTerm(page, { term: 1, year: 2029, starts: "2029-01-05", ends: "2029-04-02" });
+    await expect(page.getByText("Term 1, 2029 started.")).toBeVisible({ timeout: 15000 });
     const cur = await currentTerms();
-    expect(cur.map((t) => `${t.year}/${t.index}`)).toEqual(["2028/1"]);
+    expect(cur.map((t) => `${t.year}/${t.index}`)).toEqual(["2029/1"]);
     expect((await db.from("terms").select("is_current").eq("id", term3).single()).data!.is_current).toBe(false);
   });
 
@@ -151,7 +151,7 @@ test.describe("Term dates", () => {
 
   test("QA12-ROLLOVER FIG-1427: a term that ends the day it starts is refused before the current term is switched off", async ({ page }) => {
     await openTermForm(page);
-    await fillTerm(page, { term: 1, year: 2028, starts: "2028-01-05", ends: "2028-01-05" });
+    await fillTerm(page, { term: 1, year: 2029, starts: "2029-01-05", ends: "2029-01-05" });
     await expect(page.getByText(/Could not create the term|must be after the start date/)).toBeVisible({ timeout: 15000 });
     const shown = (await page.getByText(/Could not create the term|must be after the start date/).first().innerText()).trim();
     const cur = await currentTerms();
@@ -161,10 +161,10 @@ test.describe("Term dates", () => {
 
   test("QA12-TERMS FIG-1432: a new term that starts while the current term is still running is refused, in words, and the current term stays", async ({ page }) => {
     await openTermForm(page);
-    await fillTerm(page, { term: 1, year: 2028, starts: "2026-10-01", ends: "2028-02-01" }); // Term 3, 2026 runs to 4 January 2028 (DEMO_TERM_3)
+    await fillTerm(page, { term: 1, year: 2029, starts: "2026-10-01", ends: "2029-02-01" }); // Term 3, 2026 runs to 4 January 2029 (DEMO_TERM_3)
     await page.waitForTimeout(2500);
-    const made = (await db.from("terms").select("id").eq("tenant_id", tenantId).eq("year", 2028).eq("index", 1)).data ?? [];
-    table.push(["Term dates", "start Term 1, 2028 on 1 October (Term 3 runs to 4 January 2028)", "refused; Term 3 stays current", made.length ? "saved; Term 3 ended early" : "not saved"]);
+    const made = (await db.from("terms").select("id").eq("tenant_id", tenantId).eq("year", 2029).eq("index", 1)).data ?? [];
+    table.push(["Term dates", "start Term 1, 2029 on 1 October (Term 3 runs to 4 January 2029)", "refused; Term 3 stays current", made.length ? "saved; Term 3 ended early" : "not saved"]);
     expect(made, "the overlapping term was not saved").toHaveLength(0);
     await expect(page.getByText(/overlaps or runs out of order with Term 3, 2026/)).toBeVisible();
     expect((await currentTerms()).map((t) => t.id), "Term 3 is still the current term").toEqual([term3]);
@@ -312,7 +312,7 @@ test.describe("Reports and Fees follow the school's current term", () => {
     await expect(page.locator("body")).toContainText(billed, { timeout: 30000 });
     // the school starts an empty term (what Settings > Term dates leaves behind)
     await db.from("terms").update({ is_current: false }).eq("id", term3);
-    const made = await db.from("terms").insert({ tenant_id: tenantId, name: "Term 1, 2028", year: 2028, index: 1, starts_on: "2028-01-05", ends_on: "2028-04-02", is_current: true });
+    const made = await db.from("terms").insert({ tenant_id: tenantId, name: "Term 1, 2029", year: 2029, index: 1, starts_on: "2029-01-05", ends_on: "2029-04-02", is_current: true });
     expect(made.error).toBeNull();
     const seen: string[] = [];
     for (const [screen, path] of [["Reports", "/s/alliance/admin/reports"], ["Fees", "/s/alliance/admin/fees"]] as const) {
