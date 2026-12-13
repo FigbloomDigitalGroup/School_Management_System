@@ -34,6 +34,11 @@ if (!account) throw new Error(`No AWS account. Run through infra/scripts/cdk.sh 
 if (account !== settings.account && app.node.tryGetContext("account") === undefined) {
   throw new Error(`Stage ${settings.stage} belongs to AWS account ${settings.account}, but the credentials are for ${account}. Sign in with the right profile.`);
 }
+// Addresses CloudFormation subscribes to the alert topic (lib/monitoring.ts). Production leaves it empty and subscribes once by hand.
+const alertEmails = String(app.node.tryGetContext("alertEmails") ?? "")
+  .split(",")
+  .map((e) => e.trim())
+  .filter(Boolean);
 const certificateArn: string | undefined = app.node.tryGetContext("certificateArn");
 if (!certificateArn) {
   throw new Error(`No certificate. infra/scripts/cdk.sh finds the ISSUED certificate for ${settings.apiDomain}; or pass -c certificateArn=<arn>.`);
@@ -55,7 +60,8 @@ const service = new ServiceStack(app, settings.stacks.service, {
   repoRoot: fileURLToPath(new URL("../../", import.meta.url)),
   // -c opsRun=<command>: run one operator command during this deploy (lib/ops-run.ts).
   opsRun: opsRunFromContext(app.node.tryGetContext("opsRun"), process.env),
-  description: `Figbloom Schools API (${settings.stage}): image, ECS Fargate API and worker, operator task, host rule on the shared load balancer`,
+  alertEmails,
+  description: `Figbloom Schools API (${settings.stage}): image, ECS Fargate API and worker, operator task, host rule on the shared load balancer, alerts`,
 });
 
 // The web app (S3 + CloudFront, in place of Vercel). Its certificate must be in us-east-1, so it is a separate context value that
