@@ -311,10 +311,36 @@ Each needs its provider account first. Then its variables go into Secrets Manage
 
 Also not set up:
 
-- Alarms. The other apps have an SNS topic and CloudWatch alarms; copy their pattern.
 - A deploy pipeline from GitHub. Deploys run from a signed-in machine.
 - ECS Exec.
 - A standby database (`multiAz`).
+
+## Alerts
+
+`lib/monitoring.ts` gives this app what the other FigBloom apps have (a topic and alarms) and adds an outside check. It only watches:
+nothing in it can change the system. Thresholds were read from 14 days of production metrics (30 Nov to 13 Dec 2026) and are written, with
+that evidence, beside each alarm.
+
+- **Topic** `figbloom-schools-api-prod-alerts`. Every alarm publishes when it fires and again when it recovers.
+- **First deploy: subscribe the team's address, once.** Nobody receives anything until you do. The `SubscribeCommand` stack output is the exact
+  command (`aws sns subscribe ... --protocol email --notification-endpoint <address>`); then open the confirmation e-mail AWS sends.
+  Check with `aws sns list-subscriptions-by-topic --topic-arn <AlertTopicArn>`: the endpoint must say `Confirmed`, not `PendingConfirmation`.
+  It is done by hand on purpose: a subscription that CloudFormation owns (`ALERT_EMAILS=a@x.org sh infra/scripts/cdk.sh deploy`, for staging)
+  is deleted by the next deploy that does not pass the variable.
+- **The probe** (`figbloom-schools-api-prod-uptime-probe`, a Lambda outside the VPC, every minute) asks for `https://sms-api.figbloom.org/readyz`
+  and the web front page the way a browser would, reads each certificate's days left, and reads the database's newest restorable time and
+  newest automated snapshot. It writes CloudWatch metrics (`Figbloom/Uptime`) as log lines; its log group is `/figbloom/schools-api/uptime-probe`
+  (7 days). It holds no secret; its only permissions are `rds:DescribeDBInstances` and `rds:DescribeDBSnapshots`.
+- **Alarms** (names `figbloom-schools-api-prod-...`): `api-down` and `web-down` (3 failed minutes of 5, or the probe stopped), `*-certificate-expiring`
+  (under 14 days), `database-restorable-time-stale` and `database-snapshot-stale` (backups not happening), `api-no-healthy-target`, `api-task-unhealthy`,
+  `api-server-errors` (10 5xx in 5 minutes, the other apps' number), `api-connect-errors`, `api-slow` (p95 over 2 s for 15 minutes),
+  `api-cpu-high`, `api-memory-high`, `worker-memory-high`, and the database's `cpu-high`, `cpu-credits-low`, `connections-high`, `storage-low`,
+  `memory-low`. An alarm for something that is quiet when nobody uses it (errors, latency) ignores silence; an alarm for something that must always
+  report (the probe, healthy targets, backups) treats silence as a failure.
+- **Events**: a task that stopped because its container exited or never started, a deployment that failed or rolled back, and the database's own
+  availability, failure, failover, low-storage, recovery and deletion events (this instance only) all go to the same topic.
+- **Not covered**: this runs in `eu-west-1`, so it cannot report that region being down. Add a check from outside AWS (any free uptime service
+  pointed at `/readyz`) for that. CloudFront's own error rate is not alarmed (its metrics exist only in `us-east-1`; the probe covers the front page).
 
 ## Recovery
 

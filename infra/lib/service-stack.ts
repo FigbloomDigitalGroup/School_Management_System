@@ -7,6 +7,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as logs from "aws-cdk-lib/aws-logs";
 import type { Construct } from "constructs";
 import type { DataStack } from "./data-stack.js";
+import { addMonitoring } from "./monitoring.js";
 import { addOpsRun, type OpsRun } from "./ops-run.js";
 import { edgeHttpsListener, edgeSecurityGroup, sharedVpc } from "./platform.js";
 import { settings as prodSettings, type Settings } from "./settings.js";
@@ -21,6 +22,10 @@ export interface ServiceStackProps extends StackProps {
   repoRoot: string;
   /** One operator command to run during this deploy (`-c opsRun=...`, lib/ops-run.ts). */
   opsRun?: OpsRun;
+  /** Alarms, the alert topic and the one-minute probe (lib/monitoring.ts). On unless `false`. */
+  monitoring?: boolean;
+  /** Addresses CloudFormation subscribes to the alert topic. Production leaves this empty and subscribes by hand (lib/monitoring.ts). */
+  alertEmails?: readonly string[];
 }
 
 /**
@@ -261,7 +266,7 @@ export class ServiceStack extends Stack {
     // The worker's `export.generate` job (apps/api src/modules/reporting/exportService.ts) writes the finished export
     // file with putObject and nothing else: it never reads, deletes or lists. Download links are made by the API.
     workerTd.addToTaskRolePolicy(new iam.PolicyStatement({ sid: "WriteExportFiles", actions: ["s3:PutObject"], resources: [fileObjects] }));
-    new ecs.FargateService(this, "WorkerService", {
+    const workerService = new ecs.FargateService(this, "WorkerService", {
       cluster,
       serviceName: "worker",
       taskDefinition: workerTd,
@@ -273,6 +278,19 @@ export class ServiceStack extends Stack {
       securityGroups: [immutable("WorkerSgRef", data.workerSg)],
       circuitBreaker: { enable: true, rollback: true },
     });
+
+    // ---- alerts ----------------------------------------------------------------------------------------------
+    if (props.monitoring !== false) {
+      addMonitoring(this, {
+        settings,
+        cluster,
+        apiService,
+        workerService,
+        targetGroup: targets,
+        loadBalancerFullName: targets.firstLoadBalancerFullName,
+        alertEmails: props.alertEmails,
+      });
+    }
 
     // ---- operator task (no service; run with infra/scripts/ops.sh) ---------------------------------------
     const opsTd = taskDefinition("OpsTask", `figbloom-${settings.component}-ops`, 256, 512);
