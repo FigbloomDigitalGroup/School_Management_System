@@ -1,4 +1,6 @@
 import { apiLoadLearnerActivities } from "./api/parentApi";
+import { apiListActivityEvents } from "./api/modulesApi";
+import { settlePool } from "./api/pool";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import * as activitiesApi from "./api/activitiesApi";
@@ -385,9 +387,63 @@ export async function fetchMemberCounts(tenantId: string): Promise<Map<string, n
   return out;
 }
 
+type ApiEventRow = {
+  id: string;
+  activity_id: string;
+  title: string;
+  kind?: string;
+  event_date: string;
+  location?: string | null;
+  description?: string | null;
+  results_summary?: string | null;
+};
+
+function activityEventFromApi(e: ApiEventRow): ActivityEventRow {
+  const kind = e.kind && e.kind in EVENT_KIND_LABEL ? (e.kind as EventKind) : "other";
+  const startsAt = e.event_date.includes("T") ? e.event_date : `${e.event_date}T09:00:00Z`;
+  return {
+    id: e.id,
+    activityId: e.activity_id,
+    title: e.title,
+    kind,
+    level: null,
+    startsAt,
+    endsAt: null,
+    venue: e.location ?? "",
+    opponent: "",
+    status: e.results_summary ? "completed" : "scheduled",
+    score: e.results_summary ?? "",
+    outcome: null,
+    position: null,
+    notes: e.description ?? "",
+    notifiedAt: null,
+  };
+}
+
 /** Events in the school, optionally for one activity. */
 export async function fetchActivityEvents(tenantId: string, activityId?: string): Promise<ActivityEventRow[]> {
-  if (onApi()) throw new NotOnApiError("Activity events");
+  if (onApi()) {
+    if (activityId) {
+      const { events } = await apiListActivityEvents(activityId, tenantId);
+      return (events as ApiEventRow[])
+        .map(activityEventFromApi)
+        .sort((a, b) => b.startsAt.localeCompare(a.startsAt));
+    }
+    const activities = await activitiesApi.apiFetchActivities(tenantId, { patrons: false });
+    if (!activities.length) return [];
+    const settled = await settlePool(activities, activitiesApi.ACTIVITY_WRITE_CONCURRENCY, (a) =>
+      apiListActivityEvents(a.id, tenantId),
+    );
+    const all: ActivityEventRow[] = [];
+    for (const s of settled) {
+      if (s.ok) {
+        for (const ev of s.value.events as ApiEventRow[]) all.push(activityEventFromApi(ev));
+      } else {
+        throw s.error;
+      }
+    }
+    return all.sort((a, b) => b.startsAt.localeCompare(a.startsAt));
+  }
   let q = supabase().from("activity_events").select(EVENT_COLUMNS).eq("tenant_id", tenantId);
   if (activityId) q = q.eq("activity_id", activityId);
   const { data, error } = await q.order("starts_at", { ascending: false }).returns<EventDb[]>();

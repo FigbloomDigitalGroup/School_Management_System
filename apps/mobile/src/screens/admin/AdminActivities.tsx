@@ -8,7 +8,6 @@ import {
   fetchActivityEvents,
   fetchActivityMembers,
   fetchMemberCounts,
-  onApi,
   type ActivityEventRow,
   type ActivityRow,
   type MemberRow,
@@ -33,7 +32,6 @@ type ActivityTab = "clubs" | "events";
 export function AdminActivities({ session }: { session: Pick<StaffSession, "accent" | "tenantId"> }) {
   const { s, t, accentInk } = useTheme();
   const a = accentFor(session.accent);
-  const apiMode = onApi();
   const [tab, setTab] = useState<ActivityTab>("clubs");
   const [activities, setActivities] = useState<ActivityRow[]>([]);
   const [counts, setCounts] = useState<Map<string, number>>(new Map());
@@ -52,7 +50,7 @@ export function AdminActivities({ session }: { session: Pick<StaffSession, "acce
       const [list, memberCounts, eventList] = await Promise.all([
         fetchActivities(session.tenantId),
         fetchMemberCounts(session.tenantId),
-        apiMode ? Promise.resolve([]) : fetchActivityEvents(session.tenantId),
+        fetchActivityEvents(session.tenantId),
       ]);
       setActivities(list);
       setCounts(memberCounts);
@@ -62,7 +60,7 @@ export function AdminActivities({ session }: { session: Pick<StaffSession, "acce
     } finally {
       setLoading(false);
     }
-  }, [session.tenantId, apiMode]);
+  }, [session.tenantId]);
 
   useEffect(() => {
     void load();
@@ -114,22 +112,20 @@ export function AdminActivities({ session }: { session: Pick<StaffSession, "acce
         back
       />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-        {!apiMode && (
-          <SegmentedControl
-            label="View"
-            tint={a.deep}
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: "clubs", label: `Clubs & sports (${activities.length})` },
-              { value: "events", label: `Events (${events.length})` },
-            ]}
-          />
-        )}
+        <SegmentedControl
+          label="View"
+          tint={a.deep}
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "clubs", label: `Clubs & sports (${activities.length})` },
+            { value: "events", label: `Events (${events.length})` },
+          ]}
+        />
 
         {error ? (
           <ErrorState title="Couldn't load activities" body={error} onRetry={() => void load()} />
-        ) : tab === "events" && !apiMode ? (
+        ) : tab === "events" ? (
           <CardList
             rows={eventRows}
             loading={loading}

@@ -8,10 +8,11 @@ import {
   DEFAULT_ATTENDANCE_SETTINGS, SESSION_LABEL, fetchAttendanceSettings,
   type AttendanceMark, type AttendanceSession, type AttendanceSettings, type ClassGroup, type Register, type Student,
 } from "@figbloom/shared";
-import { defaultSession, queuedRegister, registerInTitle, sessionChoices, validSession } from "../../lib/registerSession";
+import { defaultSession, registerInTitle, sessionChoices, validSession } from "../../lib/registerSession";
 import { accentFor, HIT } from "../../theme";
 import { MARK_TONE } from "../../components/markTone";
 import { queue } from "../../storage";
+import { holdRegister } from "../../lib/heldWrites";
 import { useRosterSignOuts } from "../../lib/useRosterSignOuts";
 import { leftEarlyLines } from "../../lib/leftEarlyList";
 import { PillPicker } from "../../components/PillPicker";
@@ -160,8 +161,7 @@ export function TeacherAttendance({ session }: { session: TeacherSession }) {
       }
       // No signal, or the server isn't answering: hold it on this phone.
       try {
-        const q = queuedRegister(reg, session.tenantId, session.profileId, regSession);
-        await queue.enqueue(q.table, q.rows);
+        await holdRegister(reg, session.tenantId, session.profileId, regSession);
         setHeld((await queue.pending()).length);
         setSubmitted(true);
       } catch {

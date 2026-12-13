@@ -76,7 +76,7 @@ export async function setMyPassword(id: string, password: string): Promise<void>
 }
 
 export async function updateMyAvatarUrl(id: string, avatarUrl: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Your photo");
+  if (onApi()) return apiUpdateMyProfile({ avatar_object_id: avatarUrl || null });
   const { error } = await supabase().from("profiles").update({ avatar_url: avatarUrl }).eq("id", id);
   if (error) throw new Error(error.message);
 }
