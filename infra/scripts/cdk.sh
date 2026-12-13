@@ -7,6 +7,9 @@
 #   sh infra/scripts/cdk.sh synth
 #   sh infra/scripts/cdk.sh web-release     # builds apps/web for the API and uploads it to the web stack (infra/README.md, "The web app")
 #
+# ALERT_EMAILS=a@x.org,b@x.org has CloudFormation subscribe those addresses to the alert topic (infra/README.md, "Alerts"). Production
+# leaves it unset and subscribes once by hand: a deploy that forgets the variable would otherwise remove the subscription.
+#
 # STAGE=staging needs WEB_ORIGIN, the staging web app's address (https://..., comma-separated for more than one: the first is where
 # e-mails link), and defaults the profile to figbloom-staging:
 #   STAGE=staging WEB_ORIGIN=https://schools-staging.example.org sh infra/scripts/cdk.sh diff
@@ -52,6 +55,9 @@ else
   WEB_ARGS="-c webCertificateArn=$WEB_CERT"
 fi
 
+ALERT_ARGS=""
+[ -z "${ALERT_EMAILS:-}" ] || ALERT_ARGS="-c alertEmails=$ALERT_EMAILS"
+
 case "$cmd" in
   web-release)
     # Builds the web app for the API (the only backend the AWS site has) and uploads it: hashed files first, then the pages, then
@@ -64,7 +70,7 @@ case "$cmd" in
     exec npx cdk deploy "SchoolsWeb-$STAGE" --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS $WEB_ARGS -c webDist="$ROOT/apps/web/dist" --require-approval "${CDK_REQUIRE_APPROVAL:-broadening}" "$@" ;;
   # STAGE_ARGS is two "-c key=value" pairs and is meant to split into words.
   # shellcheck disable=SC2086
-  deploy) exec npx cdk deploy --all --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS $WEB_ARGS --require-approval "${CDK_REQUIRE_APPROVAL:-broadening}" "$@" ;;
+  deploy) exec npx cdk deploy --all --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS $WEB_ARGS $ALERT_ARGS --require-approval "${CDK_REQUIRE_APPROVAL:-broadening}" "$@" ;;
   # shellcheck disable=SC2086
-  *) exec npx cdk "$cmd" --all --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS $WEB_ARGS "$@" ;;
+  *) exec npx cdk "$cmd" --all --profile "$PROFILE" -c certificateArn="$CERT" $STAGE_ARGS $WEB_ARGS $ALERT_ARGS "$@" ;;
 esac

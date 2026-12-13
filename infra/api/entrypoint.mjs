@@ -19,6 +19,10 @@
 //   demo-logins         as the owner: give named people in ONE demo school a sign-in (needs DEMO_SCHOOL_SLUG, DEMO_LOGINS and
 //                       FIGBLOOM_DEMO_LOGINS_CONFIRM=yes; apps/api/scripts/demo-logins.mjs). Prints single-use 30-minute
 //                       password-reset tokens, chooses no password and sends no e-mail.
+//   restore-check       as the owner, READ ONLY: compare a database restored from a backup with the live one, table by table (needs
+//                       RESTORE_CHECK_HOST, the restored instance's RDS endpoint; infra/api/ops/restoreCheck.mjs). Prints counts and
+//                       table names only; exits 3 when the copy differs in structure or migrations. Sends the owner's password only to
+//                       an RDS endpoint, over verified TLS.
 //   legacy-school       as the owner: re-create ONE school from the old system with its first administrator's existing bcrypt
 //                       password hash (needs LEGACY_SCHOOL_NAME, LEGACY_SCHOOL_SLUG, LEGACY_ORGANIZATION_NAME, LEGACY_ADMIN_EMAIL,
 //                       LEGACY_ADMIN_NAME, LEGACY_ADMIN_PASSWORD_HASH, LEGACY_SCHOOL_REASON and FIGBLOOM_LEGACY_SCHOOL_CONFIRM=yes;
@@ -28,6 +32,7 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
+import { assertRestoreHost, restoreCheck } from "./ops/restoreCheck.mjs";
 import { setRolePasswords } from "./ops/rolePasswords.mjs";
 
 const API_DIR = fileURLToPath(new URL("../../apps/api/", import.meta.url));
@@ -59,8 +64,7 @@ function required(name) {
 }
 
 /** postgresql://user:pass@host:port/db with verified TLS against the RDS certificate bundle. */
-function dbUrl(user, password) {
-  const host = required("DB_HOST");
+function dbUrl(user, password, host = required("DB_HOST")) {
   const port = process.env.DB_PORT || "5432";
   const name = required("DB_NAME");
   const ca = process.env.DB_SSL_ROOT_CERT || DEFAULT_CA;
@@ -176,6 +180,18 @@ async function main() {
       mustSucceed(runNode("scripts/legacy-school.mjs", [], childEnv({ MIGRATION_DATABASE_URL: ownerUrl })), "legacy-school");
       return;
     }
+    case "restore-check": {
+      const user = required("OWNER_DB_USERNAME");
+      const password = required("OWNER_DB_PASSWORD");
+      const restoreHost = assertRestoreHost(process.env.RESTORE_CHECK_HOST, required("DB_HOST"));
+      const pass = await restoreCheck({
+        sourceUrl: dbUrl(user, password),
+        restoreUrl: dbUrl(user, password, restoreHost),
+        log: (line) => process.stdout.write(`${line}\n`),
+      });
+      process.exitCode = pass ? 0 : 3;
+      return;
+    }
     case "session-hmac": {
       const ownerUrl = dbUrl(required("OWNER_DB_USERNAME"), required("OWNER_DB_PASSWORD"));
       const extra = { MIGRATION_DATABASE_URL: ownerUrl };
@@ -186,7 +202,7 @@ async function main() {
       return;
     }
     default:
-      die(`unknown mode "${mode ?? ""}" (api | worker | release | bootstrap-admin | mfa-reset | platform-admin | demo-logins | legacy-school | session-hmac)`, 64);
+      die(`unknown mode "${mode ?? ""}" (api | worker | release | bootstrap-admin | mfa-reset | platform-admin | demo-logins | legacy-school | restore-check | session-hmac)`, 64);
   }
 }
 

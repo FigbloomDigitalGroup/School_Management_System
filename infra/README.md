@@ -139,6 +139,14 @@ Migrations are forward-only, so old tasks briefly run against the new schema: ke
 
 An operator command runs once in the **ops task**, as the database owner:
 
+- `restore-check`: **read only.** Compares a database restored from a backup with the live one, table by table (row counts, table names, newest migration,
+  size), so a restore test says what it found. It sends the owner's password only to an RDS endpoint in `eu-west-1` that is not the live one, over verified TLS,
+  and prints counts and table names, never a row. Exit 3 (and `FAIL`) when the copy has other tables, another newest migration, or a table that is empty in the
+  copy but not live; row counts that differ by a few rows are listed and still pass (the copy is a few minutes old). See "Restore test" under Recovery:
+  ```sh
+  RESTORE_CHECK_HOST=<restored instance endpoint> CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=restore-check
+  ```
+
 - `bootstrap-admin`: the first platform administrator (above).
 - `mfa-reset`: reset ONE person's two-step sign-in, for someone who has lost their authenticator and every recovery code (and, for the only platform
   administrator, there is nobody else who could use the product's own reset). It disables their two-step factor, invalidates their recovery codes, signs
@@ -311,10 +319,36 @@ Each needs its provider account first. Then its variables go into Secrets Manage
 
 Also not set up:
 
-- Alarms. The other apps have an SNS topic and CloudWatch alarms; copy their pattern.
 - A deploy pipeline from GitHub. Deploys run from a signed-in machine.
 - ECS Exec.
 - A standby database (`multiAz`).
+
+## Alerts
+
+`lib/monitoring.ts` gives this app what the other FigBloom apps have (a topic and alarms) and adds an outside check. It only watches:
+nothing in it can change the system. Thresholds were read from 14 days of production metrics (30 Nov to 13 Dec 2026) and are written, with
+that evidence, beside each alarm.
+
+- **Topic** `figbloom-schools-api-prod-alerts`. Every alarm publishes when it fires and again when it recovers.
+- **First deploy: subscribe the team's address, once.** Nobody receives anything until you do. The `SubscribeCommand` stack output is the exact
+  command (`aws sns subscribe ... --protocol email --notification-endpoint <address>`); then open the confirmation e-mail AWS sends.
+  Check with `aws sns list-subscriptions-by-topic --topic-arn <AlertTopicArn>`: the endpoint must say `Confirmed`, not `PendingConfirmation`.
+  It is done by hand on purpose: a subscription that CloudFormation owns (`ALERT_EMAILS=a@x.org sh infra/scripts/cdk.sh deploy`, for staging)
+  is deleted by the next deploy that does not pass the variable.
+- **The probe** (`figbloom-schools-api-prod-uptime-probe`, a Lambda outside the VPC, every minute) asks for `https://sms-api.figbloom.org/readyz`
+  and the web front page the way a browser would, reads each certificate's days left, and reads the database's newest restorable time and
+  newest automated snapshot. It writes CloudWatch metrics (`Figbloom/Uptime`) as log lines; its log group is `/figbloom/schools-api/uptime-probe`
+  (7 days). It holds no secret; its only permissions are `rds:DescribeDBInstances` and `rds:DescribeDBSnapshots`.
+- **Alarms** (names `figbloom-schools-api-prod-...`): `api-down` and `web-down` (3 failed minutes of 5, or the probe stopped), `*-certificate-expiring`
+  (under 14 days), `database-restorable-time-stale` and `database-snapshot-stale` (backups not happening), `api-no-healthy-target`, `api-task-unhealthy`,
+  `api-server-errors` (10 5xx in 5 minutes, the other apps' number), `api-connect-errors`, `api-slow` (p95 over 2 s for 15 minutes),
+  `api-cpu-high`, `api-memory-high`, `worker-memory-high`, and the database's `cpu-high`, `cpu-credits-low`, `connections-high`, `storage-low`,
+  `memory-low`. An alarm for something that is quiet when nobody uses it (errors, latency) ignores silence; an alarm for something that must always
+  report (the probe, healthy targets, backups) treats silence as a failure.
+- **Events**: a task that stopped because its container exited or never started, a deployment that failed or rolled back, and the database's own
+  availability, failure, failover, low-storage, recovery and deletion events (this instance only) all go to the same topic.
+- **Not covered**: this runs in `eu-west-1`, so it cannot report that region being down. Add a check from outside AWS (any free uptime service
+  pointed at `/readyz`) for that. CloudFront's own error rate is not alarmed (its metrics exist only in `us-east-1`; the probe covers the front page).
 
 ## Recovery
 
@@ -322,6 +356,12 @@ Also not set up:
   `CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy --import-existing-resources`.
 - **The shared load balancer answers 504** for our host: its security group allows no outbound traffic except each app's own rule (ours: `EdgeEgressToApi`, port 4100).
 - **Database:** point-in-time restore for the last 14 days (automated backups). There is a final snapshot if the instance is ever deleted.
+- **Restore test** (run it again after any change to the database's setup, and at least each term). Nothing here touches the live database.
+  1. `aws rds restore-db-instance-to-point-in-time --source-db-instance-identifier figbloom-schools-api-prod --target-db-instance-identifier figbloom-schools-api-restore-test-<yyyymmdd> --use-latest-restorable-time --db-instance-class db.t4g.small --db-subnet-group-name <the live one's> --vpc-security-group-ids <the live one's> --db-parameter-group-name <the live one's> --no-publicly-accessible --no-multi-az --no-deletion-protection --tags Key=Project,Value=figbloom Key=Purpose,Value=restore-test`
+     (read the three names with `aws rds describe-db-instances`). Note the time, then `aws rds wait db-instance-available`: that interval is how long a real recovery takes before anything can connect.
+  2. `RESTORE_CHECK_HOST=<its endpoint> ... cdk.sh deploy -c opsRun=restore-check`, read the newest `ops/ops/...` stream of `/figbloom/schools-api/ops`, then a plain deploy to remove the one-off resource. It must end `PASS`.
+  3. Delete only the instance you made: `aws rds delete-db-instance --db-instance-identifier figbloom-schools-api-restore-test-<yyyymmdd> --skip-final-snapshot --delete-automated-backups`. The alert topic is not told: its database events are limited to the live instance.
+  A real recovery would point the API at the restored instance (`DB_HOST`) with the same `db-owner` secret, session-mint key and MFA encryption key (below).
 - **Secrets:** kept on stack deletion. A restored database needs the same `db-owner` password, the same session-mint key and the same MFA encryption key.
 - **Logs:**
   - API and worker: `/figbloom/schools-api/api` and `/figbloom/schools-api/worker`, kept 90 days.
