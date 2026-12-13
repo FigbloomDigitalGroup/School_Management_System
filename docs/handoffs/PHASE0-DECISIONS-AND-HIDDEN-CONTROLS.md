@@ -84,29 +84,12 @@ These controls remain `false` solely until their external provider, contract, or
 
 ---
 
-## 3. Demo Calendar Rollover (Before 5 Jan 2027) & Paste-Ready Linear Issue
+## 3. Demo Calendar Rollover (Extended Through 4 Jan 2028)
 
-### Why this executes on 4 Jan 2027 (not on 11 Dec 2026)
+### Resolution (13 Dec 2026)
 
-`packages/shared/src/demo.ts` defines `DEMO_TERM_3 = { starts_on: "2026-08-31", ends_on: "2027-01-04" }` so that it covers every day through **4 Jan 2027** (`FIG-1400` requires attendance registers to fall inside the current term). Shifting `DEMO_TERM_3` forward to `2027-08-31..2028-01-04` *before* January 2027 would put `starts_on` in the future relative to today (`2026-12-11`), breaking:
-- `e2e/setup.spec.ts` (which deletes terms with `year >= 2027` and creates `Term 1, 2027` starting `2027-01-05`),
-- `supabase/seed-kijani-behaviour.ts` (which requires at least one 2026 term to have started by `TODAY`), and
-- attendance e2e / RLS checks that mark registers for `today()`.
+`packages/shared/src/demo.ts` previously ended `DEMO_TERM_3` on `2027-01-04`, which would have broken the two Supabase CI jobs starting 5 Jan 2027 (`FIG-1400` rejects attendance registers outside the current term).
 
-Execute the coordinated rollover right before **5 Jan 2027** (e.g. **4 Jan 2027**), updating all of the following together:
-
-1. `packages/shared/src/demo.ts`: shift `DEMO_TERM_3` forward by 1 year (`2027-08-31` to `2028-01-04`).
-2. `supabase/seed.ts`: shift Term 2/Term 3 2026, `Date.UTC(2026, 7, 31)`, and assignment `due_on` dates forward by 1 year.
-3. `supabase/seed-cbe.ts`: shift Term 2/Term 3 2026, leave dates, invoice `due_on`, and opening assessment dates forward by 1 year.
-4. `supabase/seed-kijani-full.ts`: shift `HOLIDAYS` (aligned with Kenya 2027 statutory holidays in `apps/api/migrations/167_school_holidays.sql`), `HALF_TERMS`, `TERM_DEFAULTS`, `FEE_DUE`, `EXAM_WEEKS`, announcements, activity events, and stock/visitor dates forward by 1 year.
-5. `supabase/seed-kijani-behaviour.ts`: shift the `year = 2026` query/copy forward to `2027`.
-6. `e2e/setup.spec.ts`: shift `year >= 2027` cleanup and `Term 1, 2027` test dates (`2027-01-05`) forward to `2028`, and update `Term 3, 2026` references (`2026-09-02`, `2026-10-01`, `2026-12-01`).
-7. `supabase/rls-checks/{ai_helper,behaviour_log,fees,same_school_refs}.sql`: shift any hardcoded `2026`/`2027-01-05` term dates in lockstep if needed.
+`DEMO_TERM_3` now runs `2026-08-31` to `2028-01-04` (keeping `starts_on` in 2026 so `supabase/seed-kijani-behaviour.ts` and December 2026 tests remain valid today while covering all of 2027), and the synthetic future test terms in `e2e/setup.spec.ts` and `supabase/rls-checks/{ai_helper,fees,same_school_refs}.sql` were shifted in lockstep to `2028-01-05` (`Term 1, 2028`) / `2028-05-03` (`Term 2, 2028`). Next rollover is due before **5 Jan 2028**.
 
 *(Note: `scripts/api-seed/kijani-demo/` already reads dates dynamically from `ctx.term` and `nairobiToday()` — no hardcoded 2026 dates exist there.)*
-
-### Paste-Ready Linear Issue
-
-- **Title:** `Roll demo academic calendar forward +1 year before 5 Jan 2027`
-- **Description:**
-  > `DEMO_TERM_3` in `packages/shared/src/demo.ts` runs through `2027-01-04` so it overlaps `today()` without colliding with `e2e/setup.spec.ts` (`Term 1, 2027` starting `2027-01-05`). Before 5 Jan 2027, shift the demo calendar forward by 1 year across `packages/shared/src/demo.ts`, `supabase/seed.ts`, `supabase/seed-cbe.ts`, `supabase/seed-kijani-full.ts`, `supabase/seed-kijani-behaviour.ts`, `e2e/setup.spec.ts`, and `supabase/rls-checks/` together, then run `db:reset && db:fresh` and Playwright `setup.spec.ts` / `flows.spec.ts` to verify.

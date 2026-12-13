@@ -101,8 +101,8 @@ None of this changes what visitors see: they keep reaching Vercel until the DNS 
    aws acm request-certificate --profile figbloom-prod --region us-east-1 --domain-name schoolmanagement.figbloom.org --validation-method DNS
    aws acm describe-certificate --profile figbloom-prod --region us-east-1 --certificate-arn <arn>      --query 'Certificate.[Status, DomainValidationOptions[0].ResourceRecord]'
    ```
-2. **Deploy the stack.** `sh infra/scripts/cdk.sh diff`, read it, then `sh infra/scripts/cdk.sh deploy`. `cdk.sh` finds the ISSUED certificate and adds `SchoolsWeb-prod`
-   (without one it says so and leaves the stack out). This makes the bucket and the distribution, with no site in it yet. The output `DistributionDomainName`
+2. **Deploy the stack.** `sh infra/scripts/cdk.sh web-diff`, read it, then `sh infra/scripts/cdk.sh web-deploy`. `cdk.sh` finds the ISSUED certificate and targets `SchoolsWeb-prod`
+   (plain `cdk.sh diff` and `cdk.sh deploy` target only `SchoolsApiData-*` and `SchoolsApi-*` so API deploys or `-c opsRun=...` runs never remove the web upload helpers created by `web-release`). This makes the bucket and the distribution, with no site in it yet. The output `DistributionDomainName`
    (`dxxxx.cloudfront.net`) is the name to point DNS at. CloudFront takes several minutes to create a distribution.
 3. **Release the site.** `sh infra/scripts/cdk.sh web-release` builds `apps/web` with `VITE_BACKEND=api VITE_API_URL=https://sms-api.figbloom.org` and uploads it.
    The Google keys the build reads (`VITE_GOOGLE_MAPS_API_KEY`, `VITE_GOOGLE_OAUTH_CLIENT_ID`, `VITE_GOOGLE_PICKER_API_KEY`, `VITE_GOOGLE_CLOUD_PROJECT_NUMBER`,

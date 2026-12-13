@@ -99,6 +99,8 @@ only the new image allows.
 
 ## 4. What the school's office does on day one, in this order
 
+> **Printable one-page version (updated for current `dev-joe` capabilities, including file uploads and phone-only guardian links):** see [`docs/SCHOOL-DAY-ONE-GUIDE.md`](../SCHOOL-DAY-ONE-GUIDE.md).
+
 The gate run did exactly this. Each step is a page on the web; nothing needs a developer.
 
 1. **Create the school** in the platform console (the default "Single-school organization"); the school admin is invited by e-mail.
