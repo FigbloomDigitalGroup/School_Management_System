@@ -121,3 +121,4 @@ export * from "./backend";
 export * from "./api";
 export * from "./capabilities";
 export * from "./behaviour";
+export * from "./errorReporting";
