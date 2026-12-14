@@ -1,7 +1,8 @@
 # Google keys for the AWS web address, and error reporting
 
-Written 2026-12-14 from `dev-joe` (bbcbbb89). **The Google Cloud console was not looked at**: nothing here has been
-checked against the real project, so every "check" below is a setting to open and confirm. No code changed.
+Written 2026-12-14 from `dev-joe` (bbcbbb89); section 1a and the code described in section 2 were added the same day
+(41d7c848). **The Google Cloud console was not looked at**: every "check" in section 1 is a setting to open and confirm.
+Section 1a is what could be seen from outside, on the live site.
 
 The web app now runs at **https://schoolmanagement.figbloom.org** (S3 + CloudFront, `infra/lib/web-stack.ts`). Anything in
 Google Cloud that was set up for the Vercel address is wrong for it until it lists this one.
@@ -45,14 +46,38 @@ the real keys (DevTools console, look for "Refused to ..." lines):
 Admin Fleet map loads tiles; a learner's home pin search suggests places; Bloom chat "Save to Drive" opens Google's popup
 and then the Picker; the console shows no `Refused to ...` and no `...MapError` line.
 
+### 1a. What the live site showed (2026-12-14, read-only, from outside)
+
+Method: the four values are public, so they were read from the live bundle (none is printed here). Google was then made to
+see the AWS address, and a made-up address, as the page's origin, and the answers were compared. No setting was changed and
+nothing was typed into a Google sign-in page.
+
+| Setting | What happened | Verdict |
+|---|---|---|
+| The four values | All present in the live bundle: the Maps key, a second key (the Picker's), the OAuth client id and the project number. The client id starts with the project number. | Present and consistent. |
+| OAuth client, authorized origin | From `https://schoolmanagement.figbloom.org` Google's popup reaches its normal "Sign in to continue to figbloom.org" page. From the made-up origin it says "Access blocked: Authorization Error". | **The AWS address is authorised**, and other origins are refused. The consent screen's publishing status cannot be seen from outside. |
+| Maps key | Every request from the AWS address fails with `BillingNotEnabledMapError`. The Directions web service says "You must enable Billing on the Google Cloud Project". The Geocoding web service says "This API is not activated on your API project". Places (New) says permission denied. | **Blocked: billing is off on the key's project** (the Fleet map and the home pin show this today). Geocoding may also be switched off (or that is the same billing cause). Whether the key has a Websites restriction cannot be told while billing is off: the AWS address and the made-up one got the same error. |
+| Picker key | Google says "API keys with referer restrictions cannot be used with this API". | The key **is** restricted to websites. Whether the AWS address is on its list, and whether Picker and Drive are enabled for it, cannot be seen without a Google sign-in. |
+
+Not checked: the Picker itself (needs a signed-in Google account), the consent screen, the Android Maps key.
+
+To do in the console, in this order: (1) enable billing on the Maps project; (2) open the Maps key and confirm "Websites" lists
+the AWS address and is not "None"; (3) confirm the Geocoding API and Places API (New) are enabled; (4) add the AWS address to the
+Picker key's websites; (5) ask for the check to be run again, which takes one minute and will show the real referrer answer once
+billing is on.
+
 ## 2. Error reporting
 
-**Today.** The web app has an error boundary (`apps/web/src/components/ErrorBoundary.tsx`) that shows a reload screen and
-writes the error and the API request ID to the browser console. Nothing leaves the browser: the comment there says it waits for
-FIG-1886 to provision a crash-reporting account. There is no global handler for errors outside React rendering (a failed
-promise in a click handler is invisible), and the phone app has neither. The API side is covered: its errors carry a
-request ID, logs go to CloudWatch, and the 5xx and task-stopped alarms exist. (`RUNBOOK.md` still says "none"; that is
-stale for the web boundary and for the API.)
+**Today.** The web app has an error boundary (`apps/web/src/components/ErrorBoundary.tsx`) that shows a reload screen, writes
+the error and the API request ID to the browser console, and calls the shared reporter. The reporter
+(`packages/shared/src/errorReporting.ts`) is the part that does not depend on the vendor: it builds the payload under the
+rules below and sends it to a transport. It is also called from a web `error` and `unhandledrejection` handler (a failed promise in
+a click handler is no longer invisible) and from the phone's React Native global handler. **It sends nothing today, in any
+build**: it needs a DSN in the build (`VITE_ERROR_REPORTING_DSN`; the phone's `ERROR_REPORTING_DSN`) and a transport, and no
+transport exists until the vendor decision below is made. A web build without the DSN does not contain the startup chunk. Not
+covered yet: phone native crashes and unhandled promise rejections, the phone screen name, and the role kind (the web route
+carries the portal). The API side is covered: its errors carry a request ID, logs go to CloudWatch, and the 5xx and task-stopped
+alarms exist.
 
 **Decision needed (FIG-1886): where do client errors go?**
 
@@ -68,7 +93,8 @@ home-built endpoint would not give us, and it ships with the M4 store release ra
 owner's decision on the vendor account and a privacy-policy line (children's school data: see below) first. Current free-plan
 limits were not checked; read them on the vendor's page before choosing.
 
-**Rules for whichever is chosen** (so no one has to guess later):
+**Rules for whichever is chosen** (so no one has to guess later; `packages/shared/src/errorReporting.ts` now enforces them and
+its test proves them, so an adapter only has to send what it is handed):
 
 - Off unless a DSN is present at build time (`VITE_ERROR_REPORTING_DSN`; the phone equivalent), the same pattern as the
   Google keys. A build without it sends nothing and behaves as today.

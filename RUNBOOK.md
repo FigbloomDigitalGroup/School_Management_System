@@ -59,6 +59,8 @@ Never run `supabase db reset` against a hosted project. It drops everything.
 - **Restore drill**: BLOCKED until a production project separate from the demo one exists. Until a restore
   has been done once and timed, the backup step above is untested.
 - **Staging**: no separate staging project, so every deploy rehearses on production.
-- **Error reporting**: none. The web app has no error boundary and no error service, so a broken release is
-  found by users, not by us (QA 18 found that a build without the Supabase settings shows a blank page).
+- **Error reporting**: the API side is covered (every error carries a request ID, logs go to CloudWatch, the 5xx and
+  task-stopped alarms exist). The web app has an error boundary, and web and phone now have a reporter that sends nothing
+  yet: it is off until the owner picks where reports go (FIG-1886) and a build sets the DSN. Until then a broken web or
+  phone release is found by users, not by us. See `docs/GOOGLE-KEYS-AND-ERROR-REPORTING.md` section 2.
 - **Scripted deploy**: steps 1 to 3 are typed by hand.
