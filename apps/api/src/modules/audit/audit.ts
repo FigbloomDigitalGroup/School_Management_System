@@ -318,6 +318,7 @@ export type SecurityEventType =
   // Organisation sign-up (docs/ORG-SIGNUP.md): a super administrator read the request list (names, addresses, phones). Count only.
   | "platform.org_signup.listed"
   | "finance.arrears.carried_forward"
+  | "finance.arrears.imported"
   | "learner.nemis.updated"
   | "learner.exeat.requested"
   | "learner.exeat.decided"

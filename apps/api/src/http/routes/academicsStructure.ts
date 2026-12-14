@@ -179,6 +179,7 @@ const SlotPatch = z
 export const STRUCTURE_REQUEST_SCHEMAS = {
   "POST /v1/tenants/{tenantId}/academic-years": YearBody,
   "POST /v1/tenants/{tenantId}/academic-terms": TermBody,
+  "PATCH /v1/tenants/{tenantId}/academic-terms/{termId}": TermPatch,
   "POST /v1/tenants/{tenantId}/subjects": SubjectBody,
   "PATCH /v1/tenants/{tenantId}/subjects/{subjectId}": SubjectPatch,
   "POST /v1/tenants/{tenantId}/classes": ClassBody,

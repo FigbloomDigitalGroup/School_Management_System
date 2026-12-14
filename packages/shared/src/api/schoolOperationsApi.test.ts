@@ -5,6 +5,7 @@ import { resetApiClient, setApiTokenStore } from "./client";
 import {
   apiAllocateBoarding,
   apiCarryForwardArrears,
+  apiImportArrears,
   apiCreateBoardingHouse,
   apiCreateExeat,
   apiCreateLibraryBook,
@@ -59,6 +60,26 @@ describe("schoolOperationsApi (FIG-1883)", () => {
       source_term_id: "term-src",
       target_term_id: "term-tgt",
       due_on: "2027-02-01",
+    });
+  });
+
+  it("bulk imports opening arrears balances for a term", async () => {
+    const api = boot({
+      [`POST /v1/tenants/${T}/finance/arrears/import`]: {
+        status: 201,
+        body: { imported: 1, skipped: 0, total_minor: 250000, items: [], skipped_items: [] },
+      },
+    });
+    const res = await apiImportArrears(T, {
+      term_id: "term-1",
+      due_on: "2027-02-01",
+      items: [{ admission_no: "ADM-001", amount_minor: 250000 }],
+    });
+    expect(res.imported).toBe(1);
+    expect(api.calls[0]?.body).toEqual({
+      term_id: "term-1",
+      due_on: "2027-02-01",
+      items: [{ admission_no: "ADM-001", amount_minor: 250000 }],
     });
   });
 

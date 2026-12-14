@@ -5282,20 +5282,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              minProperties: 1
-              properties:
-                label:
-                  type: string
-                  minLength: 1
-                  maxLength: 64
-                starts_on:
-                  type: string
-                  format: date
-                ends_on:
-                  type: string
-                  format: date
+              $ref: "#/components/schemas/AcademicTermPatchBody"
       responses:
         "200":
           description: OK
@@ -7016,6 +7003,56 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/assessments/{assessmentId}/marks/bulk:
+    post:
+      tags:
+        - academics
+      summary: Bulk create or update draft marks
+      description: "Atomically upsert up to 200 draft marks for one assessment using the same validation, class membership, and optimistic-lock checks as the single-row endpoint."
+      operationId: upsertAssessmentMarksBulk
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: assessmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkAssessmentMarksRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkAssessmentMarksResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/homework-items:
     post:
       tags:
@@ -10887,6 +10924,50 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/attendance-registers/bulk:
+    post:
+      tags:
+        - attendance
+      summary: Bulk upsert register marks for one class session
+      description: "Atomically upsert up to 200 learner marks for one class, term, date, and session using the same permissions and newest-wins rules as the single-row endpoint."
+      operationId: upsertAttendanceRegistersBulk
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.attendance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkAttendanceRegistersRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkAttendanceRegistersResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/attendance-counted:
     get:
       tags:
@@ -19183,6 +19264,8 @@ paths:
               - attendance
               - finance
               - academics
+              - learners
+              - full_school
         - name: format
           in: query
           required: false
@@ -21038,6 +21121,7 @@ paths:
                     - finance
                     - academics
                     - learners
+                    - full_school
                 format:
                   type: string
                   enum:
@@ -28690,6 +28774,47 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/finance/arrears/import:
+    post:
+      tags:
+        - finance
+      summary: Bulk import opening arrears balances for learners in a term
+      operationId: importFinanceArrears
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.administer
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceArrearsImportRequest"
+      responses:
+        "201":
+          description: Opening arrears charges created for matched active learners
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FinanceArrearsImportResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/learners/nemis-export:
     get:
       tags:
@@ -34881,6 +35006,20 @@ components:
         - starts_on
         - ends_on
       additionalProperties: false
+    AcademicTermPatchBody:
+      type: object
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 64
+        starts_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        ends_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+      additionalProperties: false
     PostSubjectsRequest:
       type: object
       properties:
@@ -35528,6 +35667,58 @@ components:
       required:
         - learner_id
       additionalProperties: false
+    BulkAssessmentMarksRequest:
+      type: object
+      properties:
+        marks:
+          minItems: 1
+          maxItems: 200
+          type: array
+          items:
+            type: object
+            properties:
+              learner_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              score:
+                type:
+                  - number
+                  - "null"
+              absence:
+                anyOf:
+                  - type: string
+                    enum:
+                      - missed
+                      - excused
+                  - type: "null"
+              grade:
+                anyOf:
+                  - type: string
+                    maxLength: 16
+                  - type: "null"
+              row_version:
+                anyOf:
+                  - type: integer
+                    minimum: 0
+                    maximum: 9007199254740991
+                  - type: "null"
+            required:
+              - learner_id
+            additionalProperties: false
+      required:
+        - marks
+      additionalProperties: false
+    BulkAssessmentMarksResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - marks
+      properties:
+        marks:
+          type: array
+          items:
+            $ref: "#/components/schemas/Mark"
     PostAssessmentsMarkCorrectionsRequest:
       type: object
       properties:
@@ -36850,6 +37041,97 @@ components:
         - taken_on
         - mark
       additionalProperties: false
+    BulkAttendanceRegistersRequest:
+      type: object
+      properties:
+        class_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        term_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        taken_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        marked_at:
+          anyOf:
+            - type: string
+              pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$
+            - type: "null"
+        session:
+          anyOf:
+            - type: string
+              enum:
+                - morning
+                - afternoon
+            - type: "null"
+        entries:
+          minItems: 1
+          maxItems: 200
+          type: array
+          items:
+            type: object
+            properties:
+              learner_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              mark:
+                type: string
+                enum:
+                  - present
+                  - absent
+                  - late
+                  - excused
+              note:
+                anyOf:
+                  - type: string
+                    maxLength: 500
+                  - type: "null"
+            required:
+              - learner_id
+              - mark
+            additionalProperties: false
+      required:
+        - class_id
+        - term_id
+        - taken_on
+        - entries
+      additionalProperties: false
+    BulkAttendanceRegistersResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - results
+        - applied
+        - unchanged
+        - stale_ignored
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - register
+              - outcome
+            properties:
+              register:
+                $ref: "#/components/schemas/AttendanceRegister"
+              outcome:
+                type: string
+                enum:
+                  - applied
+                  - unchanged
+                  - stale_ignored
+        applied:
+          type: integer
+        unchanged:
+          type: integer
+        stale_ignored:
+          type: integer
     PostEarlySignOutsRequest:
       type: object
       properties:
@@ -44031,6 +44313,98 @@ components:
               amount_minor:
                 type: integer
                 minimum: 100
+    FinanceArrearsImportRequest:
+      type: object
+      properties:
+        term_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        due_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        items:
+          minItems: 1
+          maxItems: 200
+          type: array
+          items:
+            type: object
+            properties:
+              learner_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              admission_no:
+                type: string
+                minLength: 1
+                maxLength: 64
+              amount_minor:
+                type: integer
+                exclusiveMinimum: 0
+                maximum: 100000000000
+              reason:
+                type: string
+                minLength: 1
+                maxLength: 200
+            required:
+              - amount_minor
+            additionalProperties: false
+      required:
+        - term_id
+        - due_on
+        - items
+      additionalProperties: false
+    FinanceArrearsImportResponse:
+      type: object
+      required: [imported, skipped, total_minor, items, skipped_items]
+      additionalProperties: false
+      properties:
+        imported:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+        total_minor:
+          type: integer
+          minimum: 0
+        items:
+          type: array
+          items:
+            type: object
+            required: [learner_id, invoice_id, charge_id, amount_minor]
+            additionalProperties: false
+            properties:
+              learner_id:
+                type: string
+                format: uuid
+              invoice_id:
+                type: string
+                format: uuid
+              charge_id:
+                type: string
+                format: uuid
+              amount_minor:
+                type: integer
+                minimum: 1
+        skipped_items:
+          type: array
+          items:
+            type: object
+            required: [index, reference, reason]
+            additionalProperties: false
+            properties:
+              index:
+                type: integer
+                minimum: 0
+              reference:
+                type: string
+              reason:
+                type: string
     NemisLearnerRow:
       type: object
       required: [id, admission_no, full_name, upi_no, birth_cert_no, nemis_synced_at]

@@ -3,6 +3,8 @@ import type { components } from "./schema";
 
 export type ArrearsCarryForwardRequest = components["schemas"]["ArrearsCarryForwardRequest"];
 export type ArrearsCarryForwardResponse = components["schemas"]["ArrearsCarryForwardResponse"];
+export type ArrearsImportRequest = components["schemas"]["FinanceArrearsImportRequest"];
+export type ArrearsImportResponse = components["schemas"]["FinanceArrearsImportResponse"];
 export type NemisLearnerRow = components["schemas"]["NemisLearnerRow"];
 export type NemisLearnerPatchRequest = components["schemas"]["NemisLearnerPatchRequest"];
 export type LearnerExeat = components["schemas"]["LearnerExeat"];
@@ -28,6 +30,17 @@ export async function apiCarryForwardArrears(
   body: ArrearsCarryForwardRequest,
 ): Promise<ArrearsCarryForwardResponse> {
   return apiClient().post("/v1/tenants/{tenantId}/finance/arrears/carry-forward", {
+    path: { tenantId },
+    body,
+    tenantId,
+  });
+}
+
+export async function apiImportArrears(
+  tenantId: string,
+  body: ArrearsImportRequest,
+): Promise<ArrearsImportResponse> {
+  return apiClient().post("/v1/tenants/{tenantId}/finance/arrears/import", {
     path: { tenantId },
     body,
     tenantId,

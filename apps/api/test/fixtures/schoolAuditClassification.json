@@ -167,6 +167,7 @@
   "family.child.denied": "hidden",
   "finance.ai_helper.settings_updated": "financial",
   "finance.arrears.carried_forward": "financial",
+  "finance.arrears.imported": "financial",
   "finance.bank_line.ignored": "financial",
   "finance.bank_line.matched": "financial",
   "finance.bank_statement.imported": "financial",

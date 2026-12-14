@@ -82,6 +82,9 @@ const MarkBody = z.strictObject({
   grade: z.string().max(16).nullable().optional(),
   row_version: z.number().int().nonnegative().nullable().optional(),
 });
+const BulkMarksBody = z.strictObject({
+  marks: z.array(MarkBody).min(1).max(200),
+});
 const CorrectionBody = z.strictObject({
   learner_id: z.guid(),
   score: z.number().nullable().optional(),
@@ -178,6 +181,7 @@ export const ASSESSMENT_REQUEST_SCHEMAS = {
   "POST /v1/tenants/{tenantId}/assessments": AssessmentBody,
   "PATCH /v1/tenants/{tenantId}/assessments/{assessmentId}": ExamPatch,
   "POST /v1/tenants/{tenantId}/assessments/{assessmentId}/marks": MarkBody,
+  "POST /v1/tenants/{tenantId}/assessments/{assessmentId}/marks/bulk": BulkMarksBody,
   "POST /v1/tenants/{tenantId}/assessments/{assessmentId}/mark-corrections": CorrectionBody,
   "POST /v1/tenants/{tenantId}/homework-items": HomeworkBody,
   "PATCH /v1/tenants/{tenantId}/homework-items/{homeworkId}": HomeworkPatch,
@@ -277,6 +281,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     return reply.status(out.status).send(out.value);
   });
 
+
   app.get("/v1/tenants/:tenantId/assessments", async (request) => {
     const params = request.params as { tenantId: string };
     const query = request.query as Record<string, unknown>;
@@ -327,6 +332,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     return reply.status(out.status).send(out.value);
   });
 
+
   app.post("/v1/tenants/:tenantId/assessments/:assessmentId/publish", async (request, reply) => {
     const params = request.params as { tenantId: string; assessmentId: string };
     assertUuid(params.assessmentId, "assessmentId");
@@ -354,6 +360,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     return reply.status(out.status).send(out.value);
   });
 
+
   app.post("/v1/tenants/:tenantId/assessments/:assessmentId/close", async (request, reply) => {
     const params = request.params as { tenantId: string; assessmentId: string };
     assertUuid(params.assessmentId, "assessmentId");
@@ -380,6 +387,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
   });
+
 
   app.post("/v1/tenants/:tenantId/assessments/:assessmentId/marks", async (request, reply) => {
     const params = request.params as { tenantId: string; assessmentId: string };
@@ -417,6 +425,38 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     });
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
+  });
+
+  app.post("/v1/tenants/:tenantId/assessments/:assessmentId/marks/bulk", async (request, reply) => {
+    const params = request.params as { tenantId: string; assessmentId: string };
+    assertUuid(params.assessmentId, "assessmentId");
+    const parsed = parseOrThrow(BulkMarksBody, request.body, "marks (1 to 200 items) is required");
+    const seen = new Set<string>();
+    for (const item of parsed.marks) {
+      if (seen.has(item.learner_id)) throw validationError("Duplicate learner_id in marks");
+      seen.add(item.learner_id);
+    }
+    const marks = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await assessmentForMarkWrite(tx, auth, ip, params.tenantId, params.assessmentId);
+      const saved: Array<Awaited<ReturnType<typeof upsertMark>>> = [];
+      for (const item of parsed.marks) {
+        saved.push(
+          await upsertMark(tx, {
+            tenantId: params.tenantId,
+            actorUserId: auth.user.id,
+            assessmentId: params.assessmentId,
+            learner_id: item.learner_id,
+            score: item.score,
+            absence: item.absence,
+            grade: item.grade,
+            rowVersion: item.row_version ?? null,
+            ip,
+          }),
+        );
+      }
+      return saved;
+    });
+    return reply.status(200).send({ marks });
   });
 
   app.get("/v1/tenants/:tenantId/assessments/:assessmentId/marks", async (request) => {
@@ -465,6 +505,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     return reply.status(out.status).send(out.value);
   });
 
+
   app.get("/v1/tenants/:tenantId/assessments/:assessmentId/mark-corrections", async (request) => {
     const params = request.params as { tenantId: string; assessmentId: string };
     assertUuid(params.assessmentId, "assessmentId");
@@ -500,6 +541,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
   });
+
 
   // Same permission as the create above (docs/HOMEWORK.md): a person who may set homework may change or archive it.
   app.patch("/v1/tenants/:tenantId/homework-items/:homeworkId", async (request) => {
@@ -562,6 +604,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     return reply.status(out.status).send(out.value);
   });
 
+
   app.get("/v1/tenants/:tenantId/homework-items", async (request) => {
     const params = request.params as { tenantId: string };
     const classId = optionalUuid((request.query as { classId?: unknown }).classId, "classId");
@@ -597,6 +640,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
   });
+
 
   app.patch("/v1/tenants/:tenantId/learning-materials/:materialId", async (request) => {
     const params = request.params as { tenantId: string; materialId: string };
@@ -652,6 +696,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
   });
+
 
   for (const [action, published] of [["publish", true], ["unpublish", false]] as const) {
     app.post(`/v1/tenants/:tenantId/learning-materials/:materialId/${action}`, async (request, reply) => {
@@ -725,6 +770,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     return reply.status(out.status).send(out.value);
   });
 
+
   app.get("/v1/tenants/:tenantId/grading-schemes", async (request) => {
     const params = request.params as { tenantId: string };
     const page = pageFrom(request);
@@ -783,6 +829,7 @@ export async function registerAcademicsAssessmentRoutes(app: FastifyInstance, po
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
   });
+
 
   app.get("/v1/tenants/:tenantId/report-cards", async (request) => {
     const params = request.params as { tenantId: string };

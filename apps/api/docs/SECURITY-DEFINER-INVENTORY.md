@@ -295,3 +295,9 @@ operator command `demo-logins` (run as the database owner) writes it. One new fu
 | Function | Owner / mode | Execute | Notes |
 |---|---|---|---|
 | `auth_touch_session_v2(text,double precision,boolean)` | DEFINER (177), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | validates session (non-revoked, unexpired, within `auth_session_idle_seconds`), advances `last_seen_at` only when `NOT p_is_poll` and past the throttle interval (a poll never extends idle lifetime), and returns `last_seen_at`; leaves `auth_touch_session(text,double precision)` untouched |
+
+## Addendum 2026-12-14 — migration 178 (worker retention purge for `school_retention_policies`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `worker_enforce_retention_policies(integer)` | DEFINER (178), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_worker` | worker-only bounded retention cleanup (advisory-locked, at most 1,000 rows per run); prunes departed `gate_visits` (`status = 'left'`) past `visitor_log_retention_days` only for tenants where `school_retention_policies.auto_archive_enabled = true` |

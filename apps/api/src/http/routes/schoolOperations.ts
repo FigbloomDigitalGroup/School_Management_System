@@ -43,6 +43,24 @@ export const CarryForwardBody = z.strictObject({
   reason: z.string().min(1).max(200).optional(),
 });
 
+/** Exported: the route is under /finance, so it is part of the Stage 11 finance contract (FINANCE_REQUEST_SCHEMAS). */
+export const ArrearsImportBody = z.strictObject({
+  term_id: z.guid(),
+  due_on: calendarDateString,
+  reason: z.string().trim().min(1).max(200).optional(),
+  items: z
+    .array(
+      z.strictObject({
+        learner_id: z.guid().optional(),
+        admission_no: z.string().trim().min(1).max(64).optional(),
+        amount_minor: z.number().int().positive().max(MinorMax),
+        reason: z.string().trim().min(1).max(200).optional(),
+      }),
+    )
+    .min(1)
+    .max(200),
+});
+
 const NemisPatchBody = z
   .strictObject({
     upi_no: z.string().trim().min(1).max(20).nullable().optional(),
@@ -247,6 +265,105 @@ export async function registerSchoolOperationsRoutes(app: FastifyInstance, pool:
       });
 
       return { created, skipped, total_minor: totalCarriedMinor, items };
+    });
+
+    return reply.status(201).send(result);
+  });
+
+  // ---------------------------------------------------------------- finance: arrears bulk import
+  app.post("/v1/tenants/:tenantId/finance/arrears/import", async (request, reply) => {
+    const { tenantId } = request.params as { tenantId: string };
+    const body = parseOrThrow(ArrearsImportBody, request.body, "term_id, due_on and items (1 to 200) are required");
+    for (const item of body.items) {
+      if (!item.learner_id && !item.admission_no) {
+        throw validationError("Each item must specify learner_id or admission_no");
+      }
+    }
+    const defaultReason = (body.reason ?? "Opening arrears balance").trim();
+
+    const result = await inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.finance.administer", { ip, deferAudit: true });
+      await assertRecentAuth(tx, app.appConfig, auth.session.id);
+
+      const term = await tx.query<{ id: string }>(
+        `SELECT id FROM academic_terms WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, body.term_id],
+      );
+      if (!term.rows[0]) throw notFound("Term not found");
+
+      let imported = 0;
+      let totalMinor = 0;
+      const items: Array<{ learner_id: string; invoice_id: string; charge_id: string; amount_minor: number }> = [];
+      const skipped_items: Array<{ index: number; reference: string; reason: string }> = [];
+
+      for (const [index, item] of body.items.entries()) {
+        const learnerRow = item.learner_id
+          ? await tx.query<{ id: string }>(
+              `SELECT id FROM learners WHERE tenant_id = $1 AND id = $2 AND active = true AND archived_at IS NULL`,
+              [tenantId, item.learner_id],
+            )
+          : await tx.query<{ id: string }>(
+              `SELECT id FROM learners WHERE tenant_id = $1 AND lower(admission_no) = lower($2) AND active = true AND archived_at IS NULL`,
+              [tenantId, item.admission_no],
+            );
+        const learnerId = learnerRow.rows[0]?.id;
+        if (!learnerId) {
+          skipped_items.push({
+            index,
+            reference: item.learner_id ?? item.admission_no ?? "",
+            reason: "Active learner not found",
+          });
+          continue;
+        }
+
+        const existingTarget = await tx.query<{ id: string }>(
+          `SELECT id FROM finance_invoices
+            WHERE tenant_id = $1 AND learner_id = $2 AND term_id = $3 AND voided_at IS NULL
+            LIMIT 1 FOR UPDATE`,
+          [tenantId, learnerId, body.term_id],
+        );
+        let invoiceId = existingTarget.rows[0]?.id;
+        if (!invoiceId) {
+          const inserted = await tx.query<{ id: string }>(
+            `INSERT INTO finance_invoices (tenant_id, learner_id, term_id, currency, due_on, created_by)
+             VALUES ($1, $2, $3, $4, $5::date, $6)
+             RETURNING id`,
+            [tenantId, learnerId, body.term_id, CURRENCY, body.due_on, auth.user.id],
+          );
+          invoiceId = inserted.rows[0]!.id;
+        }
+
+        const charge = await tx.query<{ id: string }>(
+          `INSERT INTO finance_charges (tenant_id, invoice_id, amount_minor, reason, created_by)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING id`,
+          [tenantId, invoiceId, item.amount_minor, (item.reason ?? defaultReason).trim(), auth.user.id],
+        );
+
+        imported++;
+        totalMinor += item.amount_minor;
+        items.push({
+          learner_id: learnerId,
+          invoice_id: invoiceId,
+          charge_id: charge.rows[0]!.id,
+          amount_minor: item.amount_minor,
+        });
+      }
+
+      await recordSecurityEvent(tx, {
+        eventType: "finance.arrears.imported",
+        actorUserId: auth.user.id,
+        tenantId,
+        detail: {
+          termId: body.term_id,
+          imported,
+          skipped: skipped_items.length,
+          totalMinor,
+        },
+        ip,
+      });
+
+      return { imported, skipped: skipped_items.length, total_minor: totalMinor, items, skipped_items };
     });
 
     return reply.status(201).send(result);

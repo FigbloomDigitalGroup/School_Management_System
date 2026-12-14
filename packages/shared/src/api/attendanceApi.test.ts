@@ -167,9 +167,9 @@ describe("registers on API", () => {
     expect(api.calls.at(-1)?.query.get("takenOn")).toBe(d);
   });
 
-  it("writes a class register one learner per request and surfaces partial/retryable failures as WriteError", async () => {
+  it("writes a class register in bulk when supported and falls back to per-learner requests on 404", async () => {
     boot({
-      [`POST ${P}/attendance-registers`]: { status: 200, body: { register: regRow(), outcome: "applied" } },
+      [`POST ${P}/attendance-registers/bulk`]: { status: 200, body: { results: [], applied: 2, unchanged: 0, stale_ignored: 0 } },
     });
 
     const reg: Register = {
@@ -178,8 +178,17 @@ describe("registers on API", () => {
       notes: { [L2]: "Bus delay" },
     };
     await writeAttendance(reg, T, "u1", "morning");
-    expect(api.calls).toHaveLength(2);
-    expect(api.calls.map((c) => (c.body as { learner_id: string }).learner_id).sort()).toEqual([L1, L2]);
+    expect(api.calls).toHaveLength(1);
+    expect(api.calls[0]!.path).toBe(`${P}/attendance-registers/bulk`);
+    expect((api.calls[0]!.body as { entries: Array<{ learner_id: string }> }).entries.map((e) => e.learner_id).sort()).toEqual([L1, L2]);
+
+    // Older servers without /bulk answer 404 and fall back cleanly to single-row POSTs
+    boot({
+      [`POST ${P}/attendance-registers`]: { status: 200, body: { register: regRow(), outcome: "applied" } },
+    });
+    await writeAttendance(reg, T, "u1", "morning");
+    expect(api.callsTo(`POST ${P}/attendance-registers`)).toHaveLength(2);
+    expect(api.callsTo(`POST ${P}/attendance-registers`).map((c) => (c.body as { learner_id: string }).learner_id).sort()).toEqual([L1, L2]);
 
     // 503 failure marks the WriteError as retryable so offline queues hold it
     boot({

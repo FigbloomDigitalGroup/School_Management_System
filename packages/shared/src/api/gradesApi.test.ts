@@ -480,6 +480,17 @@ describe("the Gradebook", () => {
     await expect(saveExamMarks([row(L1, 5)], C1)).rejects.toThrow(/no "Mock 1" paper/);
   });
 
+  it("saves changed marks in a single bulk request when supported", async () => {
+    boot(saveRoutes({
+      [`POST ${P}/assessments/${PAPER}/marks/bulk`]: { status: 200, body: { marks: [mark(L1, "40"), mark(L2, "12.5", 4)] } },
+    }, [mark(L2, "10", 3)]));
+    await saveExamMarks([row(L1, 40), row(L2, 12.5)], C1);
+    expect(api.callsTo(`POST ${P}/assessments/${PAPER}/marks/bulk`).map((c) => c.body)).toEqual([
+      { marks: [{ learner_id: L1, score: 40 }, { learner_id: L2, score: 12.5, row_version: 3 }] },
+    ]);
+    expect(posted()).toEqual([]);
+  });
+
   it("says how many marks were saved when some fail, and the plain error when all do", async () => {
     boot(saveRoutes({ [`POST ${P}/assessments/${PAPER}/marks`]: (call: FakeCall) => ((call.body as { learner_id: string }).learner_id === L2 ? refused("conflict", 409, "The mark was updated by someone else") : { status: 201, body: { mark: mark(L1, "1") } }) }));
     await expect(saveExamMarks([row(L1, 5), row(L2, 6), row(L3, 7)], C1)).rejects.toThrow("Saved 2 of 3 marks (1 failed: The mark was updated by someone else)");

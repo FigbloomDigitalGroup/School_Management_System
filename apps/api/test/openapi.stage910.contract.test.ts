@@ -89,7 +89,8 @@ describe("OA-1 static contract", () => {
     // + migrations 159 (W2.10/W2.13, academicsHigher.ts and the report-card routes): list a paper's attempts, mark an attempt, override an attempt,
     //   release results, send results to the gradebook, send a report card (+6);
     // + the school calendar (migration 167): list the shared holidays and the school's days off, add a day off, archive a day off (+3).
-    expect(stage910Ops().length).toBe(133);
+    // + FIG-1872 (Wave 1+2): PATCH academic-terms/{termId}, POST attendance-registers/bulk, POST assessments/{assessmentId}/marks/bulk (+3).
+    expect(stage910Ops().length).toBe(136);
   });
 });
 
@@ -161,6 +162,7 @@ describe("OA-1 runtime conformance tour", () => {
     v.termId = (await call("POST", `${T}/academic-terms`, v, { academic_year_id: v.academicYearId, index: 1, label: "Tour T1", starts_on: "2020-01-01", ends_on: "2035-12-31" })).term.id;
     await call("GET", `${T}/academic-terms`, v);
     await call("GET", `${T}/academic-terms/{termId}`, v);
+    await call("PATCH", `${T}/academic-terms/{termId}`, v, { label: "Tour T1 edited" });
     await call("POST", `${T}/academic-terms/{termId}/set-current`, v, {});
     v.subjectId = (await call("POST", `${T}/subjects`, v, { code: "TOUR", name: "Tour subject" })).subject.id;
     await call("GET", `${T}/subjects`, v);
@@ -206,6 +208,7 @@ describe("OA-1 runtime conformance tour", () => {
     v.assessmentId = (await call("POST", `${T}/assessments`, v, { class_id: v.classId, subject_id: v.subjectId, term_id: v.termId, title: "Tour exam", kind: "exam", max_score: 50, components: [{ name: "Paper 1", max_score: 50 }] })).assessment.id;
     await call("GET", `${T}/assessments`, v);
     await call("POST", `${T}/assessments/{assessmentId}/marks`, v, { learner_id: v.learnerId, score: 20, grade: "C" });
+    await call("POST", `${T}/assessments/{assessmentId}/marks/bulk`, v, { marks: [{ learner_id: v.learnerId, score: 20, grade: "C", row_version: 1 }] });
     await call("GET", `${T}/assessments/{assessmentId}/marks`, v);
     await call("POST", `${T}/assessments/{assessmentId}/publish`, v, {});
     await call("POST", `${T}/assessments/{assessmentId}/mark-corrections`, v, { learner_id: v.learnerId, score: 22, grade: "C", reason: "Tour correction", row_version: 1 });
@@ -333,6 +336,7 @@ describe("OA-1 runtime conformance tour", () => {
     await call("GET", `${T}/attendance-settings`, v);
     await call("PUT", `${T}/attendance-settings`, v, { afternoon_enabled: true, percentage_mode: "session" });
     await call("POST", `${T}/attendance-registers`, v, { learner_id: v.learnerId, class_id: v.classId, term_id: v.termId, taken_on: today, mark: "present", note: "On time" });
+    await call("POST", `${T}/attendance-registers/bulk`, v, { class_id: v.classId, term_id: v.termId, taken_on: today, entries: [{ learner_id: v.learnerId, mark: "present", note: "On time" }] });
     await call("GET", `${T}/attendance-registers`, v);
     await call("GET", `${T}/attendance-counted`, v, undefined, `?termId=${v.termId}`);
     v.signOutId = (await call("POST", `${T}/early-sign-outs`, v, { learner_id: v.learnerId, reason: "Clinic", collected_by_name: "Tour Parent", collected_by_relationship: "Mother", id_number: "TOUR123", phone: "+254700000111", authorised_by: "Office", note: "Tour" })).sign_out.id;

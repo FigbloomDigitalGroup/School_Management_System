@@ -2254,6 +2254,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/assessments/{assessmentId}/marks/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk create or update draft marks
+         * @description Atomically upsert up to 200 draft marks for one assessment using the same validation, class membership, and optimistic-lock checks as the single-row endpoint.
+         */
+        post: operations["upsertAssessmentMarksBulk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/homework-items": {
         parameters: {
             query?: never;
@@ -3233,6 +3253,26 @@ export interface paths {
          * @description Upsert one learner's mark. Omitted, null or `morning` session writes ONLY the morning register (legacy morning-only clients); `afternoon` writes only the afternoon register and is refused (400) while the school's afternoon register is off. Newest marked_at wins: an older submission does not change the stored mark and returns outcome stale_ignored (audited as attendance.register.stale_ignored, not as a change); an identical resend returns unchanged. Who: resource.attendance.write, or a teacher of the class (active teaching assignment or class teacher). The learner must be a member of class_id and term_id must belong to the class's academic year (400).
          */
         post: operations["upsertAttendanceRegister"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/attendance-registers/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk upsert register marks for one class session
+         * @description Atomically upsert up to 200 learner marks for one class, term, date, and session using the same permissions and newest-wins rules as the single-row endpoint.
+         */
+        post: operations["upsertAttendanceRegistersBulk"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8836,6 +8876,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/arrears/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bulk import opening arrears balances for learners in a term */
+        post: operations["importFinanceArrears"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/learners/nemis-export": {
         parameters: {
             query?: never;
@@ -10956,6 +11013,11 @@ export interface components {
             ends_on: string;
             is_current?: boolean;
         };
+        AcademicTermPatchBody: {
+            label?: string;
+            starts_on?: string;
+            ends_on?: string;
+        };
         PostSubjectsRequest: {
             code: string;
             name: string;
@@ -11148,6 +11210,19 @@ export interface components {
             absence?: ("missed" | "excused") | null;
             grade?: string | null;
             row_version?: number | null;
+        };
+        BulkAssessmentMarksRequest: {
+            marks: {
+                /** Format: uuid */
+                learner_id: string;
+                score?: number | null;
+                absence?: ("missed" | "excused") | null;
+                grade?: string | null;
+                row_version?: number | null;
+            }[];
+        };
+        BulkAssessmentMarksResponse: {
+            marks: components["schemas"]["Mark"][];
         };
         PostAssessmentsMarkCorrectionsRequest: {
             /** Format: uuid */
@@ -11510,6 +11585,32 @@ export interface components {
             note?: string | null;
             marked_at?: string | null;
             session?: ("morning" | "afternoon") | null;
+        };
+        BulkAttendanceRegistersRequest: {
+            /** Format: uuid */
+            class_id: string;
+            /** Format: uuid */
+            term_id: string;
+            taken_on: string;
+            marked_at?: string | null;
+            session?: ("morning" | "afternoon") | null;
+            entries: {
+                /** Format: uuid */
+                learner_id: string;
+                /** @enum {string} */
+                mark: "present" | "absent" | "late" | "excused";
+                note?: string | null;
+            }[];
+        };
+        BulkAttendanceRegistersResponse: {
+            results: {
+                register: components["schemas"]["AttendanceRegister"];
+                /** @enum {string} */
+                outcome: "applied" | "unchanged" | "stale_ignored";
+            }[];
+            applied: number;
+            unchanged: number;
+            stale_ignored: number;
         };
         PostEarlySignOutsRequest: {
             /** Format: uuid */
@@ -14308,6 +14409,38 @@ export interface components {
                 /** Format: uuid */
                 learner_id: string;
                 amount_minor: number;
+            }[];
+        };
+        FinanceArrearsImportRequest: {
+            /** Format: uuid */
+            term_id: string;
+            due_on: string;
+            reason?: string;
+            items: {
+                /** Format: uuid */
+                learner_id?: string;
+                admission_no?: string;
+                amount_minor: number;
+                reason?: string;
+            }[];
+        };
+        FinanceArrearsImportResponse: {
+            imported: number;
+            skipped: number;
+            total_minor: number;
+            items: {
+                /** Format: uuid */
+                learner_id: string;
+                /** Format: uuid */
+                invoice_id: string;
+                /** Format: uuid */
+                charge_id: string;
+                amount_minor: number;
+            }[];
+            skipped_items: {
+                index: number;
+                reference: string;
+                reason: string;
             }[];
         };
         NemisLearnerRow: {
@@ -18257,13 +18390,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    label?: string;
-                    /** Format: date */
-                    starts_on?: string;
-                    /** Format: date */
-                    ends_on?: string;
-                };
+                "application/json": components["schemas"]["AcademicTermPatchBody"];
             };
         };
         responses: {
@@ -19429,6 +19556,41 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    upsertAssessmentMarksBulk: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                assessmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkAssessmentMarksRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAssessmentMarksResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listHomeworkItems: {
@@ -22173,6 +22335,40 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    upsertAttendanceRegistersBulk: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkAttendanceRegistersRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAttendanceRegistersResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listAttendanceCounted: {
@@ -27879,7 +28075,7 @@ export interface operations {
     exportAnalyticsReport: {
         parameters: {
             query?: {
-                kind?: "overview" | "attendance" | "finance" | "academics";
+                kind?: "overview" | "attendance" | "finance" | "academics" | "learners" | "full_school";
                 format?: "json" | "csv";
             };
             header?: {
@@ -29889,7 +30085,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    dataset: "overview" | "attendance" | "finance" | "academics" | "learners";
+                    dataset: "overview" | "attendance" | "finance" | "academics" | "learners" | "full_school";
                     /** @enum {string} */
                     format: "xlsx" | "docx" | "csv" | "json";
                     filters?: {
@@ -36515,6 +36711,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArrearsCarryForwardResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    importFinanceArrears: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceArrearsImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Opening arrears charges created for matched active learners */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinanceArrearsImportResponse"];
                 };
             };
             400: components["responses"]["ValidationError"];
