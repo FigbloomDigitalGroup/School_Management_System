@@ -33,6 +33,11 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   "PATCH /v1/tenants/{tenantId}/inventory/items/{itemId}": { name: "Fixture item revised" },
   // FIG-1883: both bodies carry a cross-field rule the schema generator cannot satisfy (at least one NEMIS field; exactly one borrower)
   "PATCH /v1/tenants/{tenantId}/learners/{learnerId}/nemis": { upi_no: "FIXTURE-UPI" },
+  "POST /v1/tenants/{tenantId}/finance/arrears/import": {
+    term_id: "00000000-0000-4000-8000-000000000001",
+    due_on: "2035-12-31",
+    items: [{ learner_id: "00000000-0000-4000-8000-000000000002", amount_minor: 100000 }],
+  },
   "POST /v1/tenants/{tenantId}/library/loans": { book_id: "00000000-0000-4000-8000-000000000001", learner_id: "00000000-0000-4000-8000-000000000002", due_at: "2035-12-31T00:00:00.000Z" },
   "PATCH /v1/tenants/{tenantId}/school-profile": { county: "Nairobi" },
   "POST /v1/tenants/{tenantId}/staff": { full_name: "Fixture Staff" },
@@ -63,6 +68,7 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   // Migration 101: both patch bodies need at least one field, so the empty sample would answer 400 first.
   "PATCH /v1/tenants/{tenantId}/subjects/{subjectId}": { name: "Fixture subject" },
   "PATCH /v1/tenants/{tenantId}/classes/{classId}": { room: "Fixture room" },
+  "PATCH /v1/tenants/{tenantId}/academic-terms/{termId}": { label: "Fixture term" },
   // Homework patch requires at least one field; the generic schema sampler produces an empty object.
   "PATCH /v1/tenants/{tenantId}/homework-items/{homeworkId}": { title: "Fixture homework" },
   // Activity patch (W1.4) also needs at least one field.
@@ -102,6 +108,12 @@ export const BODY_FIXTURES: Record<string, unknown> = {
     taken_on: "2020-01-01",
     mark: "present",
   },
+  "POST /v1/tenants/{tenantId}/attendance-registers/bulk": {
+    class_id: randomUUID(),
+    term_id: randomUUID(),
+    taken_on: "2020-01-01",
+    entries: [{ learner_id: randomUUID(), mark: "present" }],
+  },
   "PUT /v1/tenants/{tenantId}/attendance-settings": {
     afternoon_enabled: false,
     percentage_mode: "session",
@@ -128,6 +140,9 @@ export const BODY_FIXTURES: Record<string, unknown> = {
     learner_id: randomUUID(),
     score: 10,
     row_version: 0,
+  },
+  "POST /v1/tenants/{tenantId}/assessments/{assessmentId}/marks/bulk": {
+    marks: [{ learner_id: randomUUID(), score: 10, row_version: 0 }],
   },
   "POST /v1/tenants/{tenantId}/homework-items": {
     class_id: randomUUID(),

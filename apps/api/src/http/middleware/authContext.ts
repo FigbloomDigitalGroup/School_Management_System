@@ -45,9 +45,25 @@ export function routeKey(request: FastifyRequest): string {
   return `${method} ${path}`;
 }
 
+/**
+ * Timer-driven background polls may send `X-Figbloom-Poll: 1` on GET/HEAD so the server
+ * checks session validity without advancing `last_seen_at`. Ignored on writes.
+ */
+export function isPollRequest(request: FastifyRequest): boolean {
+  const method = request.method.toUpperCase();
+  if (method !== "GET" && method !== "HEAD") return false;
+  const raw = request.headers["x-figbloom-poll"];
+  return typeof raw === "string" && raw.trim() === "1";
+}
+
 export async function requireSessionAuth(db: IdentityDb, request: FastifyRequest): Promise<SessionAuth> {
   const token = bearerToken(request.headers.authorization);
-  const session = await requireSession(db, token, request.server.appConfig.sessionLastSeenIntervalSeconds);
+  const session = await requireSession(
+    db,
+    token,
+    request.server.appConfig.sessionLastSeenIntervalSeconds,
+    isPollRequest(request),
+  );
   const user = await loadUser(db, session.user_id);
   // FIG-1604: the forced-password-change gate lives in the one function every authenticated
   // route must call, so a new route cannot forget it. Only the three allowlisted routes pass.

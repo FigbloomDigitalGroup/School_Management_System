@@ -93,4 +93,52 @@ describe("session policy: idle 15 min staff/admin, 30 min guardians, absolute 8 
     expect(await q(ctx.ids.parentA)).toBe(1800);
     expect(await q("00000000-0000-4000-8000-0000000000ff")).toBe(900);
   });
+
+  it("/v1/auth/me reports idleTimeoutSeconds and lastSeenAt for staff and guardians", async () => {
+    const teacher = await loginId("TC-0001");
+    const tr = await me(teacher.token);
+    expect(tr.statusCode).toBe(200);
+    expect(tr.json().session.idleTimeoutSeconds).toBe(900);
+    expect(typeof tr.json().session.lastSeenAt).toBe("string");
+
+    const guardian = await loginId("PT-0001");
+    const gr = await me(guardian.token);
+    expect(gr.statusCode).toBe(200);
+    expect(gr.json().session.idleTimeoutSeconds).toBe(1800);
+  });
+
+  it("X-Figbloom-Poll: 1 on GET checks validity without advancing last_seen_at, and is ignored on POST", async () => {
+    const s = await loginId("TC-0001");
+    await idleFor(s.id, 10);
+    const pollRes = await ctx.app.inject({
+      method: "GET",
+      url: "/v1/auth/me",
+      headers: { authorization: `Bearer ${s.token}`, "x-figbloom-poll": "1" },
+    });
+    expect(pollRes.statusCode).toBe(200);
+    const afterPoll = await ctx.pool.query<{ idle: number }>(`SELECT extract(epoch FROM now() - last_seen_at)::int AS idle FROM sessions WHERE id = $1`, [s.id]);
+    expect(afterPoll.rows[0]!.idle).toBeGreaterThanOrEqual(9 * 60);
+
+    // Once idle-expired, a poll is still refused with 401.
+    await idleFor(s.id, 16);
+    const expiredPoll = await ctx.app.inject({
+      method: "GET",
+      url: "/v1/auth/me",
+      headers: { authorization: `Bearer ${s.token}`, "x-figbloom-poll": "1" },
+    });
+    expect(expiredPoll.statusCode).toBe(401);
+
+    // A POST carrying X-Figbloom-Poll: 1 still advances last_seen_at.
+    const s2 = await loginId("TC-0001");
+    await idleFor(s2.id, 10);
+    const postRes = await ctx.app.inject({
+      method: "POST",
+      url: "/v1/auth/select-tenant",
+      headers: { authorization: `Bearer ${s2.token}`, "x-figbloom-poll": "1" },
+      payload: { tenantId: tenant() },
+    });
+    expect(postRes.statusCode).toBe(200);
+    const afterPost = await ctx.pool.query<{ idle: number }>(`SELECT extract(epoch FROM now() - last_seen_at)::int AS idle FROM sessions WHERE id = $1`, [s2.id]);
+    expect(afterPost.rows[0]!.idle).toBeLessThan(30);
+  });
 });

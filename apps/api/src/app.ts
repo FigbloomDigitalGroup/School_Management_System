@@ -154,7 +154,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
       cb(null, config.corsAllowedOrigins.includes(origin));
     },
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id", "X-Tenant-Id"],
+    allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id", "X-Tenant-Id", "X-Figbloom-Poll"],
     exposedHeaders: ["X-Request-Id", "Retry-After", "Idempotent-Replayed"],
     credentials: false,
     maxAge: config.corsMaxAgeSeconds,

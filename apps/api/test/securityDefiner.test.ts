@@ -121,6 +121,7 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "school_audit_events(text,timestamp with time zone,text,timestamp with time zone,uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "security_audit_events has no SELECT grant: the business events of the school of the request (tenant from app.tenant_id, no tenant argument; refused without a school and an account); sign-in, session, two-step, refusal, read and unlisted events are never returned, nor the detail and ip columns; at most 201 rows" },
   "transport_fanout_notifications(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "tenant-bound fan-out of a trip event to linked guardian accounts (deduplicated); guardian_accounts is owner-only" },
   "worker_prune_vehicle_locations(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded privacy retention cleanup for expired GPS locations" },
+  "worker_enforce_retention_policies(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded cleanup of departed visitor logs past configured school_retention_policies when auto_archive_enabled is true" },
   "auth_mfa_state(uuid,uuid,text[])": { secdef: true, grantees: ["figbloom_app"], why: "identity-level MFA decision (required / assured / enrolled) for one session; the one enforcement query" },
   "mfa_clear_own_assurance()": { secdef: true, grantees: ["figbloom_app"], why: "drops MFA assurance on the caller's own sessions when the factor is disabled" },
   "mfa_admin_reset(uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "audited lost-device reset by an authorised administrator; never self, never a peer administrator" },
@@ -257,6 +258,11 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
     secdef: true,
     grantees: ["figbloom_app"],
     why: "session validate + throttled last_seen write",
+  },
+  "auth_touch_session_v2(text,double precision,boolean)": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "session validate + throttled last_seen write with non-activity poll flag (177)",
   },
   "auth_revoke_session(uuid,uuid,timestamp with time zone,text,text)": {
     secdef: true,
@@ -710,6 +716,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "auth_update_own_profile(uuid,boolean,text,boolean,text,boolean,text,boolean,uuid,inet)",
   "auth_mint_session(uuid,text,timestamp with time zone,uuid,uuid,text,inet,text,uuid,timestamp with time zone,text,text)",
   "auth_touch_session(text,double precision)",
+  "auth_touch_session_v2(text,double precision,boolean)",
   "auth_revoke_session(uuid,uuid,timestamp with time zone,text,text)",
   "auth_revoke_all_user_sessions(uuid,uuid,uuid,timestamp with time zone,text,text)",
   "auth_set_session_tenant(uuid,uuid,uuid,uuid,timestamp with time zone,text,text)",

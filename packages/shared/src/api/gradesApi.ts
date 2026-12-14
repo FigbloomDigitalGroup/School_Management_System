@@ -457,6 +457,34 @@ export async function apiSaveExamMarks(rows: readonly ApiMarkRow[], classId: str
   }
   if (!writes.length) return;
 
+  const BULK_BATCH_SIZE = 200;
+  let savedCount = 0;
+  try {
+    for (let i = 0; i < writes.length; i += BULK_BATCH_SIZE) {
+      const batch = writes.slice(i, i + BULK_BATCH_SIZE);
+      await apiClient().post("/v1/tenants/{tenantId}/assessments/{assessmentId}/marks/bulk", {
+        path: { tenantId: tid, assessmentId: paper.id },
+        body: {
+          marks: batch.map((w) => ({
+            learner_id: w.learnerId,
+            ...(w.score === null ? { score: null, absence: "missed" as const } : { score: w.score }),
+            ...(w.rowVersion === null ? {} : { row_version: w.rowVersion }),
+          })),
+        },
+        tenantId: tid,
+      });
+      savedCount += batch.length;
+    }
+    return;
+  } catch (err) {
+    if (!(savedCount === 0 && isApiError(err) && err.status === 404)) {
+      const detail = userMessage(err);
+      if (savedCount === 0) throw new Error(detail);
+      throw new Error(`Saved ${savedCount} of ${writes.length} marks (${writes.length - savedCount} failed: ${detail})`);
+    }
+  }
+
+  // Older API deployments without /bulk fall back transparently to single-row POSTs.
   const settled = await settlePool(writes, MARK_WRITE_CONCURRENCY, async (w) => {
     await apiClient().post("/v1/tenants/{tenantId}/assessments/{assessmentId}/marks", {
       path: { tenantId: tid, assessmentId: paper.id },

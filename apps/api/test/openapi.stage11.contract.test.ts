@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(49); // 44 + FIG-1883 arrears carry-forward + the school's own M-Pesa connection (get, put, delete, test)
+    expect(financeOps().length).toBe(50); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -229,6 +229,13 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     const term4 = (await plain("/academic-terms", { academic_year_id: year, index: 4, label: "C T4", starts_on: "2020-01-01", ends_on: "2035-12-31" })).term.id;
     const carried = await call("POST", `${F}/arrears/carry-forward`, v, { source_term_id: v.termId, target_term_id: term4, due_on: "2035-12-31", reason: "Contract carry-forward" });
     expect(carried.created).toBe(1);
+
+    const arrearsImported = await call("POST", `${F}/arrears/import`, v, {
+      term_id: term4,
+      due_on: "2035-12-31",
+      items: [{ learner_id: learner, amount_minor: 150_000 }],
+    });
+    expect(arrearsImported.imported).toBe(1);
 
     await call("GET", `${F}/ai-helper/settings`, v);
     await call("PUT", `${F}/ai-helper/settings`, v, { access_mode: "opt_in", price_minor: 100_000, cancel_days: 7 });

@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
-import { fetchAllTenants, fetchSchoolAdmins, type SchoolAdmin, type Tenant } from "@figbloom/shared";
+import {
+  apiProvisionSchool,
+  fetchAllTenants,
+  fetchSchoolAdmins,
+  onApi,
+  type ProvisionSchoolResult,
+  type SchoolAdmin,
+  type Tenant,
+} from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { PlatformSession } from "../../lib/outsideSession";
 import { accentFor } from "../../theme";
@@ -12,7 +20,11 @@ import { ErrorState } from "../../ui/StateView";
 import { useTheme } from "../../ui/ThemeContext";
 import { StatusPill } from "../console/consoleBadges";
 
-/** Platform schools directory (FIG-1904 M4): searchable school list with admin detail sheet. */
+function suggestSlug(name: string): string {
+  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+/** Platform schools directory (FIG-1904 M4, FIG-1930): searchable school list, admin detail sheet, and onboarding. */
 export function PlatformTenants({ session }: { session: PlatformSession }) {
   const { s, t, accentInk } = useTheme();
   const a = accentFor(session.accent);
@@ -25,6 +37,17 @@ export function PlatformTenants({ session }: { session: PlatformSession }) {
   const [admins, setAdmins] = useState<SchoolAdmin[] | null>(null);
   const [adminsLoading, setAdminsLoading] = useState(false);
   const [adminsError, setAdminsError] = useState<string | null>(null);
+
+  const [onboardOpen, setOnboardOpen] = useState(false);
+  const [schoolName, setSchoolName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminName, setAdminName] = useState("");
+  const [orgName, setOrgName] = useState("");
+  const [provisioning, setProvisioning] = useState(false);
+  const [provisionError, setProvisionError] = useState<string | null>(null);
+  const [provisioned, setProvisioned] = useState<ProvisionSchoolResult | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -56,6 +79,45 @@ export function PlatformTenants({ session }: { session: PlatformSession }) {
     }
   }
 
+  function openOnboard() {
+    setSchoolName("");
+    setSlug("");
+    setSlugTouched(false);
+    setAdminEmail("");
+    setAdminName("");
+    setOrgName("");
+    setProvisionError(null);
+    setProvisioned(null);
+    setOnboardOpen(true);
+  }
+
+  async function submitOnboard() {
+    const cleanSchool = schoolName.trim();
+    const cleanSlug = (slugTouched ? slug : suggestSlug(schoolName)).trim().toLowerCase();
+    const cleanEmail = adminEmail.trim();
+    if (!cleanSchool || !cleanSlug || !cleanEmail) {
+      setProvisionError("Enter the school name, URL slug, and first administrator e-mail.");
+      return;
+    }
+    setProvisioning(true);
+    setProvisionError(null);
+    try {
+      const res = await apiProvisionSchool({
+        schoolName: cleanSchool,
+        slug: cleanSlug,
+        adminEmail: cleanEmail,
+        adminName: adminName.trim() || undefined,
+        organizationName: orgName.trim() || undefined,
+      });
+      setProvisioned(res);
+      await load();
+    } catch (err: unknown) {
+      setProvisionError(err instanceof Error ? err.message : "Could not onboard school.");
+    } finally {
+      setProvisioning(false);
+    }
+  }
+
   const needle = query.trim().toLowerCase();
   const filtered = needle
     ? tenants.filter((sc) => sc.name.toLowerCase().includes(needle) || sc.slug.toLowerCase().includes(needle))
@@ -74,6 +136,7 @@ export function PlatformTenants({ session }: { session: PlatformSession }) {
     <View style={s.screen}>
       <ScreenHeader title="Schools" sub={`${tenants.length} school${tenants.length === 1 ? "" : "s"}`} color={a.deep} back />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+        {onApi() && <Button label="+ Onboard school" tint={a.deep} onPress={openOnboard} />}
         <Field label="Find a school" value={query} onChangeText={setQuery} placeholder="Search by name or slug" />
         {error ? (
           <ErrorState title="Couldn't load schools" body={error} onRetry={() => void load()} />
@@ -120,6 +183,85 @@ export function PlatformTenants({ session }: { session: PlatformSession }) {
                 </View>
               ))
             )}
+          </View>
+        )}
+      </Sheet>
+
+      <Sheet
+        visible={onboardOpen}
+        title="Onboard a school"
+        dismissable={!provisioning}
+        onClose={() => setOnboardOpen(false)}
+        footer={
+          <View style={{ gap: 8 }}>
+            {!!provisionError && <Text accessibilityRole="alert" style={[s.small, { color: t.status.warnInk }]}>{provisionError}</Text>}
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <Button variant="secondary" label="Close" disabled={provisioning} onPress={() => setOnboardOpen(false)} />
+              </View>
+              {!provisioned && (
+                <View style={{ flex: 1 }}>
+                  <Button label="Provision school" tint={a.deep} loading={provisioning} onPress={() => void submitOnboard()} />
+                </View>
+              )}
+            </View>
+          </View>
+        }
+      >
+        {provisioned ? (
+          <View style={{ gap: 8 }}>
+            <Text style={[s.body, { fontWeight: "600", color: t.status.okInk }]}>
+              School provisioned cleanly.
+            </Text>
+            <Text style={s.small}>
+              Invitation delivery: {provisioned.invitation.delivery === "sent" ? "E-mail sent to first administrator." : "E-mail delivery is not configured yet."}
+            </Text>
+            {!!provisioned.invitation.token && (
+              <Text selectable style={[s.mono, { padding: 10, borderRadius: 8, backgroundColor: t.appSurface.shell }]}>
+                Setup token: {provisioned.invitation.token}
+              </Text>
+            )}
+          </View>
+        ) : (
+          <View style={{ gap: 12 }}>
+            <Field
+              label="School name"
+              value={schoolName}
+              onChangeText={(v) => {
+                setSchoolName(v);
+                if (!slugTouched) setSlug(suggestSlug(v));
+              }}
+              placeholder="e.g. Karibu Girls High School"
+            />
+            <Field
+              label="Slug"
+              value={slug}
+              onChangeText={(v) => { setSlug(v); setSlugTouched(true); }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="karibu-girls-high-school"
+            />
+            <Field
+              label="First administrator e-mail"
+              value={adminEmail}
+              onChangeText={setAdminEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="principal@school.ac.ke"
+            />
+            <Field
+              label="First administrator name (optional)"
+              value={adminName}
+              onChangeText={setAdminName}
+              placeholder="e.g. Jane Wanjiku"
+            />
+            <Field
+              label="Organization name (optional)"
+              value={orgName}
+              onChangeText={setOrgName}
+              placeholder="Defaults to school name"
+            />
           </View>
         )}
       </Sheet>

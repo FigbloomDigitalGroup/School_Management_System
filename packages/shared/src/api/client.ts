@@ -57,6 +57,8 @@ export interface CommonOptions {
    * MFA codes): the error is thrown and the session is kept.
    */
   keepSessionOn401?: boolean;
+  /** Timer-driven background poll: sends X-Figbloom-Poll: 1 on GET so the server validates without extending idle time. */
+  poll?: boolean;
 }
 
 // ---------------------------------------------------------------- the handlers the app registers
@@ -194,6 +196,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     const tenantId = opts.tenantId === undefined ? tenant : opts.tenantId;
     if (authed && tenantId) headers["X-Tenant-Id"] = tenantId;
     if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey;
+    if (method === "get" && opts.poll === true) headers["X-Figbloom-Poll"] = "1";
     let body: string | undefined;
     if (opts.body !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.body); }
 

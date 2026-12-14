@@ -164,6 +164,43 @@ export async function apiWriteAttendance(
   const entries = Object.entries(reg.marks);
   if (entries.length === 0) return;
 
+  const BULK_BATCH_SIZE = 200;
+  let savedCount = 0;
+  try {
+    for (let i = 0; i < entries.length; i += BULK_BATCH_SIZE) {
+      const batch = entries.slice(i, i + BULK_BATCH_SIZE);
+      await apiClient().post("/v1/tenants/{tenantId}/attendance-registers/bulk", {
+        path: { tenantId },
+        body: {
+          class_id: reg.classId,
+          term_id: reg.termId,
+          taken_on: reg.date,
+          marked_at: markedAt,
+          session,
+          entries: batch.map(([learner_id, mark]) => ({
+            learner_id,
+            mark,
+            note: reg.notes[learner_id] ?? null,
+          })),
+        },
+        tenantId,
+      });
+      savedCount += batch.length;
+    }
+    return;
+  } catch (err) {
+    if (!(savedCount === 0 && isApiError(err) && err.status === 404)) {
+      const retryable = isApiError(err) && (err.status === 0 || err.status >= 500 || err.status === 429);
+      const detail = err instanceof Error ? err.message : "Could not save register.";
+      const message =
+        savedCount === 0
+          ? detail
+          : `Saved ${savedCount} of ${entries.length} marks (${entries.length - savedCount} failed: ${detail})`;
+      throw new WriteError(message, retryable);
+    }
+  }
+
+  // Older API deployments without /bulk fall back transparently to single-row POSTs.
   const settled = await settlePool(entries, ATTENDANCE_WRITE_CONCURRENCY, async ([learnerId, mark]) => {
     await apiClient().post("/v1/tenants/{tenantId}/attendance-registers", {
       path: { tenantId },

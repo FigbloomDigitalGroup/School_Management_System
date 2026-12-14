@@ -1,7 +1,7 @@
 import {
   apiFetchPromotionRoster, apiArchiveClass, apiCreateClass, apiCreateClasses, apiCreateSubject, apiCreateSubjects, apiFetchClassSubjects, apiFetchClassesOverview, apiFetchSubjects,
   apiFetchTermSetup, apiSaveSchoolAccent, apiSaveSchoolDetails, apiSaveSchoolPaymentMethods, apiSetClassRoom, apiSetClassSubjectTeacher, apiSetClassTeacher, apiStartTerm,
-  apiUpdateSubject,
+  apiUpdateSubject, apiUpdateTerm,
 } from "./api/setupApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
@@ -182,6 +182,23 @@ export async function startTerm(input: { tenantId: string; year: number; index: 
   const { error } = await supabase().rpc("start_term", {
     p_tenant_id: input.tenantId, p_year: input.year, p_index: input.index, p_starts_on: input.startsOn, p_ends_on: input.endsOn,
   });
+  if (error) throw error;
+}
+
+/** Updates an existing term's label and/or dates. */
+export async function updateTerm(input: {
+  tenantId: string;
+  termId: string;
+  label?: string;
+  startsOn?: string;
+  endsOn?: string;
+}): Promise<Term | void> {
+  if (onApi()) return apiUpdateTerm(input);
+  const patch: Record<string, unknown> = {};
+  if (input.label !== undefined) patch.name = input.label.trim();
+  if (input.startsOn !== undefined) patch.starts_on = input.startsOn;
+  if (input.endsOn !== undefined) patch.ends_on = input.endsOn;
+  const { error } = await supabase().from("terms").update(patch).eq("tenant_id", input.tenantId).eq("id", input.termId);
   if (error) throw error;
 }
 

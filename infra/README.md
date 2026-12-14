@@ -245,6 +245,8 @@ active key. `release` never changes the database's key: on a mismatch it stops w
 | `session-mint-hmac-key` | API, `release` | see rotation above |
 | `idempotency-fingerprint-key` | API | |
 | `mfa-encryption-key` | API | **Encrypts every user's two-step secret. Never change or delete it.** |
+| `mpesa-credentials-key` | API, worker | **Encrypts each school's own Daraja keys. Losing or changing it makes saved connections unreadable.** |
+| `mpesa-callback-secret` | API | Authenticates Daraja STK callbacks on `/v1/mpesa/callback` (`MPESA_CALLBACK_URL`). |
 | `resend-api-key` | API | Created as a random placeholder (e-mail off). Store the real key as below. |
 
 ### Turning on e-mail (Resend)
@@ -304,13 +306,12 @@ Still to do before anything is stored:
 3. **The web and the records.** Nothing is stored yet, because no record links a file (`homework_items`,
    `learning_materials`, `online_exam_papers`, payment proofs and so on have no `storage_object_id`), and no web screen
    starts an upload. See "Not done here" in `apps/api/docs/STORAGE-OWNER-TYPES.md`.
-4. **`POST /documents/{id}/storage-presign`** makes its keys `<school id>/<document id>`, outside `tenants/`, so S3 would
-   refuse them under these permissions. No web screen calls it yet; change its key to start with `tenants/` before using it.
+4. **`POST /documents/{id}/storage-presign`** now prefixes keys under `tenants/<school id>/documents/<document id>`, matching the `tenants/*` S3 task-role policy.
 
 ## Not set up yet (the API answers "not configured" for these)
 
 - SMS and WhatsApp. E-mail is Resend, above.
-- M-Pesa or PayHero.
+- Per-school M-Pesa Daraja secrets are provisioned in `infra/` (above), pending a deploy and real Safaricom sandbox run (`apps/api/docs/MPESA-SCHOOL-CONNECTION.md`); PayHero stays off unless `PAYMENT_PROVIDER=payhero` is set.
 - Push notifications (FCM).
 - Bloom AI.
 

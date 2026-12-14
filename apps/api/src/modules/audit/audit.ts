@@ -49,6 +49,7 @@ export type SecurityEventType =
   | "academics.year.created"
   | "academics.year.current_set"
   | "academics.term.created"
+  | "academics.term.updated"
   | "academics.term.current_set"
   | "academics.subject.created"
   | "academics.subject.updated"
@@ -317,6 +318,7 @@ export type SecurityEventType =
   // Organisation sign-up (docs/ORG-SIGNUP.md): a super administrator read the request list (names, addresses, phones). Count only.
   | "platform.org_signup.listed"
   | "finance.arrears.carried_forward"
+  | "finance.arrears.imported"
   | "learner.nemis.updated"
   | "learner.exeat.requested"
   | "learner.exeat.decided"

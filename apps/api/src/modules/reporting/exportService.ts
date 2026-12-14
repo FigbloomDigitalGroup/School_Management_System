@@ -9,7 +9,7 @@ import { toCsv } from "./exportFormat.js";
 import { buildDocx, buildXlsx, type XlsxCellValue } from "./ooxml.js";
 import { academicsSummary, attendanceDaily, financeSummary, schoolOverview } from "./overview.js";
 
-export type ExportDataset = "overview" | "attendance" | "finance" | "academics" | "learners";
+export type ExportDataset = "overview" | "attendance" | "finance" | "academics" | "learners" | "full_school";
 export type ExportFormat = "xlsx" | "docx" | "csv" | "json";
 
 export interface ExportJobRow {
@@ -37,6 +37,7 @@ export const EXPORT_DATASET_PERMISSION: Record<ExportDataset, string> = {
   finance: "resource.finance.read",
   academics: "resource.academics.read",
   learners: "resource.learner.read",
+  full_school: "resource.school_profile.write",
 };
 
 export const EXPORT_CONTENT_TYPES: Record<ExportFormat, string> = {
@@ -94,6 +95,55 @@ export async function extractDatasetTable(
       typeof v === "number" || typeof v === "boolean" || typeof v === "string" ? v : JSON.stringify(v),
     ]);
     return { title: "Academics Summary Report", headers: ["Metric", "Value"], rows };
+  }
+  if (dataset === "full_school") {
+    const termId = typeof filters.termId === "string" && UUID_RE.test(filters.termId) ? filters.termId : undefined;
+    const [overview, finance, academics, countsRes, retentionRes] = await Promise.all([
+      schoolOverview(tx, tenantId),
+      financeSummary(tx, tenantId, termId),
+      academicsSummary(tx, tenantId, termId),
+      tx.query<{ active_terms: string; active_classes: string }>(
+        `SELECT
+           (SELECT COUNT(*)::text FROM academic_terms WHERE tenant_id = $1) AS active_terms,
+           (SELECT COUNT(*)::text FROM classes WHERE tenant_id = $1 AND active = true AND archived_at IS NULL) AS active_classes`,
+        [tenantId],
+      ),
+      tx.query<{
+        audit_retention_days: number;
+        attendance_retention_days: number;
+        finance_retention_days: number;
+        learner_records_retention_days: number;
+        visitor_log_retention_days: number;
+        auto_archive_enabled: boolean;
+      }>(
+        `SELECT audit_retention_days, attendance_retention_days, finance_retention_days,
+                learner_records_retention_days, visitor_log_retention_days, auto_archive_enabled
+           FROM school_retention_policies
+          WHERE tenant_id = $1`,
+        [tenantId],
+      ),
+    ]);
+    const rows: XlsxCellValue[][] = [];
+    const appendSection = (section: string, record: Record<string, unknown>) => {
+      for (const [k, v] of Object.entries(record)) {
+        rows.push([
+          section,
+          k,
+          typeof v === "number" || typeof v === "boolean" || typeof v === "string" ? v : JSON.stringify(v),
+        ]);
+      }
+    };
+    appendSection("overview", overview as unknown as Record<string, unknown>);
+    appendSection("finance", finance as unknown as Record<string, unknown>);
+    appendSection("academics", academics as unknown as Record<string, unknown>);
+    appendSection("structure", {
+      academic_terms_count: Number(countsRes.rows[0]?.active_terms ?? 0),
+      active_classes_count: Number(countsRes.rows[0]?.active_classes ?? 0),
+    });
+    if (retentionRes.rows[0]) {
+      appendSection("retention_policy", retentionRes.rows[0]);
+    }
+    return { title: "Full School Data Export", headers: ["Section", "Metric", "Value"], rows };
   }
   // learners: explicit safe columns only (capped at 10,000 rows for bounded memory)
   const res = await tx.query<{

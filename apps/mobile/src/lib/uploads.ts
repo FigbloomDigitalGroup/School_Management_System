@@ -1,4 +1,7 @@
-import { deleteFiles, examPaperFilePath, mimeForFile, onApi, paperImportPath, publicFileUrl, uploadFile, type UploadableFile } from "@figbloom/shared";
+import {
+  apiCreateAttachment, deleteFiles, examPaperFilePath, kindForMime, mimeForFile, onApi, paperImportPath,
+  publicFileUrl, uploadFile, type MaterialKind, type UploadableFile,
+} from "@figbloom/shared";
 import { uploadPickedFileToApi } from "./apiUploads";
 import { readPickedFile, type PickedFile } from "./pickFile";
 
@@ -36,9 +39,50 @@ export async function uploadAvatar(tenantId: string, teacherId: string, uri: str
  * families can read it once the paper opens. Same bucket and path as the website's upload.
  */
 export async function uploadExamPaperFile(tenantId: string, paperId: string, picked: PickedFile): Promise<{ path: string; name: string }> {
+  if (onApi()) {
+    const obj = await uploadPickedFileToApi(picked, { tenantId, ownerType: "exam_paper", ownerId: paperId });
+    await apiCreateAttachment(
+      {
+        owner_type: "exam_paper",
+        owner_id: paperId,
+        storage_object_id: obj.id,
+        kind: kindForMime(obj.contentType),
+        title: picked.name,
+        original_filename: picked.name,
+        content_type: obj.contentType,
+        byte_size: obj.byteSize,
+      },
+      tenantId,
+    );
+    return { path: `storage:${obj.id}`, name: picked.name };
+  }
   const path = examPaperFilePath(tenantId, paperId, picked.name);
   await uploadFile("private-documents", path, await readPickedFile(picked));
   return { path, name: picked.name };
+}
+
+/** Uploads a learning material file to apps/api storage and attaches it to the material record. */
+export async function uploadLearningMaterialFile(
+  tenantId: string,
+  materialId: string,
+  picked: PickedFile,
+): Promise<{ objectId: string; kind: MaterialKind }> {
+  const obj = await uploadPickedFileToApi(picked, { tenantId, ownerType: "learning_material", ownerId: materialId });
+  const kind = kindForMime(obj.contentType);
+  await apiCreateAttachment(
+    {
+      owner_type: "learning_material",
+      owner_id: materialId,
+      storage_object_id: obj.id,
+      kind,
+      title: picked.name,
+      original_filename: picked.name,
+      content_type: obj.contentType,
+      byte_size: obj.byteSize,
+    },
+    tenantId,
+  );
+  return { objectId: obj.id, kind };
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { calendarDateString } from "../schemas.js";
-import { CarryForwardBody } from "./schoolOperations.js";
+import { ArrearsImportBody, CarryForwardBody } from "./schoolOperations.js";
 import { MpesaConnectionBody } from "./mpesaConnection.js";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
@@ -204,6 +204,7 @@ export const FINANCE_REQUEST_SCHEMAS = {
   [`POST ${T}/opening-balances`]: OpeningBalanceBody,
   // FIG-1883: registered in routes/schoolOperations.ts, listed here because it is a finance operation of the contract
   [`POST ${T}/arrears/carry-forward`]: CarryForwardBody,
+  [`POST ${T}/arrears/import`]: ArrearsImportBody,
 } as const;
 
 const P = "/v1/tenants/:tenantId/finance";

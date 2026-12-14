@@ -5,7 +5,7 @@ import { PROMOTION_GRADUATE, PROMOTION_WITHDRAWN, describePromotionError, planPr
 import {
   createClass, createClasses, createSubject, createSubjects, deleteClass, fetchClassSubjects, fetchClassesOverview, fetchLatestExamMeans, fetchSubjects, fetchTermSetup,
   fetchGuardianProfileIds, sendInAppNotices, markLearnersLeft, moveLearnersToClass, fetchPromotionRoster, saveSchoolAccent, saveSchoolDetails, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
-  updateSubject,
+  updateSubject, updateTerm,
 } from "../schoolSetup";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
@@ -409,6 +409,21 @@ describe("the term and the school's details", () => {
       [`POST ${P}/academic-terms`]: refused("validation_error", 400, "The term must fall inside its year"),
     });
     await expect(startTerm({ tenantId: T, year: 2026, index: 3, startsOn: "2026-12-20", endsOn: "2027-01-20" })).rejects.toMatchObject({ message: "The term must fall inside its year" });
+  });
+
+  it("updates a term's label and dates via PATCH", async () => {
+    boot({
+      [`PATCH ${P}/academic-terms/${CURRENT_TERM}`]: {
+        body: { term: term({ label: "Term 2 (Revised)", starts_on: "2026-05-04", ends_on: "2026-08-07" }) },
+      },
+    });
+    const updated = await updateTerm({ tenantId: T, termId: CURRENT_TERM, label: "  Term 2 (Revised) ", startsOn: "2026-05-04", endsOn: "2026-08-07" });
+    expect(api.callsTo(`PATCH ${P}/academic-terms/${CURRENT_TERM}`)[0]!.body).toEqual({
+      label: "Term 2 (Revised)",
+      starts_on: "2026-05-04",
+      ends_on: "2026-08-07",
+    });
+    expect(updated).toMatchObject({ id: CURRENT_TERM, name: "Term 2 (Revised)", starts_on: "2026-05-04", ends_on: "2026-08-07" });
   });
 
   it("saves the school's details, sending a blank county or registration as none", async () => {

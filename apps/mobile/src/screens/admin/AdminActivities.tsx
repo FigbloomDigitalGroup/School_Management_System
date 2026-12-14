@@ -4,12 +4,20 @@ import {
   ACTIVITY_CATEGORY_LABEL,
   EVENT_KIND_LABEL,
   EVENT_STATUS_LABEL,
+  addActivityMembers,
+  createActivity,
+  fetchActiveLearners,
   fetchActivities,
   fetchActivityEvents,
   fetchActivityMembers,
   fetchMemberCounts,
+  removeActivityMember,
+  updateActivity,
+  validateActivity,
+  type ActivityCategory,
   type ActivityEventRow,
   type ActivityRow,
+  type LearnerOption,
   type MemberRow,
 } from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
@@ -17,6 +25,8 @@ import type { StaffSession } from "../../lib/staffSession";
 import { accentFor } from "../../theme";
 import { Button } from "../../ui/Button";
 import { CardList, type CardRow } from "../../ui/CardList";
+import { Field } from "../../ui/Field";
+import { SearchableSelect } from "../../ui/SearchableSelect";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Sheet } from "../../ui/Sheet";
 import { ErrorState } from "../../ui/StateView";
@@ -26,8 +36,8 @@ import { StatusPill, shortDateTime } from "../console/consoleBadges";
 type ActivityTab = "clubs" | "events";
 
 /**
- * School admin sports & activities overview (FIG-1904 M4): lists clubs, societies and sports teams
- * with member counts, patrons, and member roster sheet (plus events on Supabase builds).
+ * School admin sports & activities overview (FIG-1904 M4, FIG-1911): lists clubs, societies and
+ * sports teams with member counts, patrons, create/edit club details, and member add/remove.
  */
 export function AdminActivities({ session }: { session: Pick<StaffSession, "accent" | "tenantId"> }) {
   const { s, t, accentInk } = useTheme();
@@ -42,6 +52,20 @@ export function AdminActivities({ session }: { session: Pick<StaffSession, "acce
   const [selected, setSelected] = useState<ActivityRow | null>(null);
   const [members, setMembers] = useState<MemberRow[] | null>(null);
   const [membersLoading, setMembersLoading] = useState(false);
+  const [memberBusyId, setMemberBusyId] = useState<string | null>(null);
+  const [memberError, setMemberError] = useState<string | null>(null);
+
+  const [learners, setLearners] = useState<LearnerOption[]>([]);
+  const [pickedLearnerId, setPickedLearnerId] = useState<string | null>(null);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<ActivityRow | null>(null);
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState<ActivityCategory>("club");
+  const [meetingSchedule, setMeetingSchedule] = useState("");
+  const [description, setDescription] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -69,13 +93,94 @@ export function AdminActivities({ session }: { session: Pick<StaffSession, "acce
   async function openActivity(row: ActivityRow) {
     setSelected(row);
     setMembers(null);
+    setMemberError(null);
+    setPickedLearnerId(null);
     setMembersLoading(true);
     try {
-      setMembers(await fetchActivityMembers(row.id));
+      const [memberList, learnerList] = await Promise.all([
+        fetchActivityMembers(row.id),
+        learners.length ? Promise.resolve(learners) : fetchActiveLearners(session.tenantId).catch(() => []),
+      ]);
+      setMembers(memberList);
+      if (learnerList.length) setLearners(learnerList);
     } catch {
       setMembers([]);
     } finally {
       setMembersLoading(false);
+    }
+  }
+
+  function openCreate() {
+    setEditing(null);
+    setName("");
+    setCategory("club");
+    setMeetingSchedule("");
+    setDescription("");
+    setFormError(null);
+    setFormOpen(true);
+  }
+
+  function openEdit(act: ActivityRow) {
+    setSelected(null);
+    setEditing(act);
+    setName(act.name);
+    setCategory(act.category);
+    setMeetingSchedule(act.meetingSchedule ?? "");
+    setDescription(act.description ?? "");
+    setFormError(null);
+    setFormOpen(true);
+  }
+
+  async function submitForm() {
+    const checked = validateActivity({ name, category, description, meetingSchedule });
+    if (!checked.ok) {
+      setFormError(checked.message);
+      return;
+    }
+    setSaving(true);
+    setFormError(null);
+    try {
+      if (editing) await updateActivity(editing.id, checked.value);
+      else await createActivity(session.tenantId, checked.value);
+      setFormOpen(false);
+      await load();
+    } catch (err: unknown) {
+      setFormError(err instanceof Error ? err.message : "Could not save activity.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function addSelectedMember() {
+    if (!selected || !pickedLearnerId) return;
+    setMemberBusyId("add-member");
+    setMemberError(null);
+    try {
+      await addActivityMembers(session.tenantId, selected.id, [pickedLearnerId]);
+      setPickedLearnerId(null);
+      const updated = await fetchActivityMembers(selected.id);
+      setMembers(updated);
+      await load();
+    } catch (err: unknown) {
+      setMemberError(err instanceof Error ? err.message : "Could not add member.");
+    } finally {
+      setMemberBusyId(null);
+    }
+  }
+
+  async function removeMember(studentId: string) {
+    if (!selected) return;
+    setMemberBusyId(studentId);
+    setMemberError(null);
+    try {
+      await removeActivityMember(selected.id, studentId);
+      const updated = await fetchActivityMembers(selected.id);
+      setMembers(updated);
+      await load();
+    } catch (err: unknown) {
+      setMemberError(err instanceof Error ? err.message : "Could not remove member.");
+    } finally {
+      setMemberBusyId(null);
     }
   }
 
@@ -103,6 +208,11 @@ export function AdminActivities({ session }: { session: Pick<StaffSession, "acce
     trailing: <StatusPill label={EVENT_STATUS_LABEL[ev.status]} />,
   }));
 
+  const currentMemberIds = new Set((members ?? []).map((m) => m.studentId));
+  const learnerOptions = learners
+    .filter((l) => !currentMemberIds.has(l.id))
+    .map((l) => ({ value: l.id, label: l.name, hint: l.className || undefined }));
+
   return (
     <View style={s.screen}>
       <ScreenHeader
@@ -122,6 +232,8 @@ export function AdminActivities({ session }: { session: Pick<StaffSession, "acce
             { value: "events", label: `Events (${events.length})` },
           ]}
         />
+
+        {tab === "clubs" && <Button label="+ Add club" tint={a.deep} onPress={openCreate} />}
 
         {error ? (
           <ErrorState title="Couldn't load activities" body={error} onRetry={() => void load()} />
@@ -145,30 +257,111 @@ export function AdminActivities({ session }: { session: Pick<StaffSession, "acce
       <Sheet
         visible={!!selected}
         title={selected?.name ?? "Activity"}
+        dismissable={!memberBusyId}
         onClose={() => setSelected(null)}
-        footer={<Button variant="secondary" label="Close" onPress={() => setSelected(null)} />}
+        footer={
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {selected && (
+              <View style={{ flex: 1 }}>
+                <Button variant="secondary" label="Edit details" disabled={!!memberBusyId} onPress={() => openEdit(selected)} />
+              </View>
+            )}
+            <View style={{ flex: 1 }}>
+              <Button variant="secondary" label="Close" disabled={!!memberBusyId} onPress={() => setSelected(null)} />
+            </View>
+          </View>
+        }
       >
         {selected && (
           <View style={{ gap: 10 }}>
             <Text style={s.small}>{ACTIVITY_CATEGORY_LABEL[selected.category]}</Text>
             {!!selected.description && <Text style={s.body}>{selected.description}</Text>}
             {!!selected.meetingSchedule && <Text style={s.small}>Meets: {selected.meetingSchedule}</Text>}
+            {!!memberError && <Text accessibilityRole="alert" style={[s.small, { color: t.status.warnInk }]}>{memberError}</Text>}
 
             <Text accessibilityRole="header" style={[s.h2, { marginTop: 4 }]}>Members</Text>
+            {learnerOptions.length > 0 && (
+              <View style={{ gap: 8 }}>
+                <SearchableSelect
+                  label="Add learner"
+                  options={learnerOptions}
+                  value={pickedLearnerId}
+                  onChange={setPickedLearnerId}
+                  tint={a.deep}
+                  placeholder="Pick a learner"
+                />
+                {pickedLearnerId && (
+                  <Button
+                    label="Add member"
+                    tint={a.deep}
+                    loading={memberBusyId === "add-member"}
+                    onPress={() => void addSelectedMember()}
+                  />
+                )}
+              </View>
+            )}
+
             {membersLoading ? (
               <ActivityIndicator color={accentInk(a.deep)} />
             ) : members && members.length === 0 ? (
               <Text style={s.small}>No members yet.</Text>
             ) : (
               members?.map((m) => (
-                <View key={m.studentId} style={[s.card, { padding: 12, gap: 2 }]}>
-                  <Text style={{ fontSize: 14, fontWeight: "600", color: t.appSurface.ink }}>{m.name}</Text>
-                  <Text style={s.faint}>{[m.className, m.role].filter(Boolean).join(" · ") || "Member"}</Text>
+                <View key={m.studentId} style={[s.card, { padding: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }]}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={{ fontSize: 14, fontWeight: "600", color: t.appSurface.ink }}>{m.name}</Text>
+                    <Text style={s.faint}>{[m.className, m.role].filter(Boolean).join(" · ") || "Member"}</Text>
+                  </View>
+                  <Button
+                    variant="quiet"
+                    label="Remove"
+                    disabled={!!memberBusyId}
+                    loading={memberBusyId === m.studentId}
+                    onPress={() => void removeMember(m.studentId)}
+                  />
                 </View>
               ))
             )}
           </View>
         )}
+      </Sheet>
+
+      <Sheet
+        visible={formOpen}
+        title={editing ? `Edit ${editing.name}` : "Add club or sport"}
+        dismissable={!saving}
+        onClose={() => setFormOpen(false)}
+        footer={
+          <View style={{ gap: 8 }}>
+            {!!formError && <Text accessibilityRole="alert" style={[s.small, { color: t.status.warnInk }]}>{formError}</Text>}
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <Button variant="secondary" label="Cancel" disabled={saving} onPress={() => setFormOpen(false)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button label="Save club" tint={a.deep} loading={saving} onPress={() => void submitForm()} />
+              </View>
+            </View>
+          </View>
+        }
+      >
+        <View style={{ gap: 12 }}>
+          <Field label="Activity name" value={name} onChangeText={setName} placeholder="e.g. Science Club" />
+          <SegmentedControl
+            label="Category"
+            tint={a.deep}
+            value={category}
+            onChange={(v) => setCategory(v)}
+            options={[
+              { value: "club" as const, label: "Club" },
+              { value: "sport" as const, label: "Sport" },
+              { value: "arts" as const, label: "Arts" },
+              { value: "other" as const, label: "Other" },
+            ]}
+          />
+          <Field label="Meeting schedule (optional)" value={meetingSchedule} onChangeText={setMeetingSchedule} placeholder="e.g. Wed 4:00 PM" />
+          <Field label="Description (optional)" value={description} onChangeText={setDescription} placeholder="What the group does" multiline />
+        </View>
       </Sheet>
     </View>
   );

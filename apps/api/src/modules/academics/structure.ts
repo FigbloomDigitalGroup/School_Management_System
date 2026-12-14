@@ -444,6 +444,48 @@ export async function setCurrentTerm(
   return mapTerm(row);
 }
 
+export async function updateTerm(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    termId: string;
+    actorUserId: string;
+    label?: string;
+    starts_on?: string;
+    ends_on?: string;
+    ip?: string | null;
+  },
+): Promise<PublicTerm> {
+  const existing = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });
+  const label = input.label !== undefined ? trimRequired(input.label, "label", 64) : existing.label;
+  const startsOn = input.starts_on ?? existing.starts_on;
+  const endsOn = input.ends_on ?? existing.ends_on;
+  if (endsOn < startsOn) {
+    throw validationError("ends_on must be on or after starts_on");
+  }
+  const res = await tx.query(
+    `UPDATE academic_terms
+        SET label = $3,
+            starts_on = $4::date,
+            ends_on = $5::date,
+            updated_at = now()
+      WHERE tenant_id = $1 AND id = $2
+      RETURNING id, tenant_id, academic_year_id, index, label, starts_on, ends_on, is_current,
+                created_at, updated_at`,
+    [input.tenantId, input.termId, label, startsOn, endsOn],
+  );
+  const row = res.rows[0] as Parameters<typeof mapTerm>[0] | undefined;
+  if (!row) throw notFound("Term not found");
+  await recordSecurityEvent(tx, {
+    eventType: "academics.term.updated",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { termId: row.id, academicYearId: row.academic_year_id },
+    ip: input.ip,
+  });
+  return mapTerm(row);
+}
+
 // ── Subjects ────────────────────────────────────────────────────────────────
 
 export interface PublicSubject {
