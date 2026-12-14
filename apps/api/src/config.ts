@@ -245,6 +245,12 @@ const ConfigSchema = z.object({
   /** Dedicated key for TOTP secrets at rest; must differ from the session HMAC key. Required in staging/production. */
   mfaEncryptionKey: z.string().min(32).max(256).optional(),
   /**
+   * Key for each school's own M-Pesa credentials at rest (migration 176, docs/MPESA-SCHOOL-CONNECTION.md). OPTIONAL everywhere: without
+   * it a school cannot connect M-Pesa (the API says so) and nothing else changes; the API and the worker need the SAME value. The
+   * encryption key is derived from it with a label of its own, so reusing another key's value would still give a different key.
+   */
+  mpesaCredentialsKey: z.string().min(32).max(256).optional(),
+  /**
    * "My HR" (docs/MY-HR.md): a staff member's own payslips, leave, attendance and KPIs from Figbloom HR. Everything below is
    * optional and the feature is OFF unless MY_HR_ENABLED=true AND PLATFORM_CLIENT_ID, PLATFORM_CLIENT_SECRET,
    * PLATFORM_TOKEN_URL and HR_MY_HR_URL are all set. The names are the ones the Supabase `my-hr` function uses. Never logged.
@@ -441,6 +447,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     mfaEnforcement: env.MFA_ENFORCEMENT || undefined,
     mfaRequiredRoles: (env.MFA_REQUIRED_ROLES ?? "").split(",").map((x) => x.trim()).filter(Boolean),
     mfaEncryptionKey: env.MFA_ENCRYPTION_KEY || undefined,
+    mpesaCredentialsKey: env.MPESA_CREDENTIALS_KEY || undefined,
     myHrEnabled: (env.MY_HR_ENABLED ?? "").trim().toLowerCase() === "true",
     platformClientId: env.PLATFORM_CLIENT_ID?.trim() || undefined,
     platformClientSecret: env.PLATFORM_CLIENT_SECRET?.trim() || undefined,

@@ -475,7 +475,9 @@ export function TermSetup() {
                         ) : s.id === "payment" ? (
                           <form onSubmit={handleSavePayment} className="grid gap-3">
                             <p className="text-[12px] leading-relaxed text-ink-muted">
-                              {tenant.country === "KE"
+                              {onApi() && tenant.country === "KE"
+                                ? "These are what parents see under How to pay: they pay to whichever the school uses and send proof for the bursar to confirm. To let parents pay with an M-Pesa prompt on their phone instead, connect your own paybill under Fees, in Connect M-Pesa."
+                                : tenant.country === "KE"
                                 ? "Real-time M-Pesa auto-pay isn't wired up yet — for now, parents pay to whichever of these the school uses and upload proof for the bursar to confirm."
                                 : "Automated payment isn't wired up yet — for now, parents pay to whichever of these the school uses and upload proof for the bursar to confirm."}
                             </p>

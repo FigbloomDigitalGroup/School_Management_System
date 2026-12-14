@@ -132,7 +132,9 @@ export async function registerMpesaRoutes(app: FastifyInstance, pool: AppPool): 
       );
       let queried;
       try {
-        queried = await app.mpesaProvider.stkQuery(checkoutRequestId);
+        // confirmed with the credentials of the school that sent the prompt (migration 176); a school with none left gets a throw, so 503
+        const provider = await withSystemTenantTransaction(pool, { tenantId }, (tx) => app.mpesaProviders.forQuery(tx, tenantId));
+        queried = await provider.stkQuery(checkoutRequestId);
       } catch {
         return reply.status(503).header("Retry-After", "5").send({ error: { code: "service_unavailable", message: "Try again", request_id: request.id } });
       }
@@ -223,7 +225,9 @@ export async function registerMpesaRoutes(app: FastifyInstance, pool: AppPool): 
       );
       let queried;
       try {
-        queried = await app.mpesaProvider.stkQuery(checkoutRequestId);
+        // confirmed with the credentials of the school that sent the prompt (migration 176); a school with none left gets a throw, so 503
+        const provider = await withSystemTenantTransaction(pool, { tenantId }, (tx) => app.mpesaProviders.forQuery(tx, tenantId));
+        queried = await provider.stkQuery(checkoutRequestId);
       } catch {
         return reply.status(503).header("Retry-After", "5").send({ error: { code: "service_unavailable", message: "Try again", request_id: request.id } });
       }

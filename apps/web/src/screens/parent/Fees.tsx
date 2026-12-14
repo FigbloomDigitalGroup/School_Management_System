@@ -11,6 +11,7 @@ import { PayWithMpesaModal } from "../../components/PayWithMpesaModal";
 import { useToast } from "../../components/ui/Toast";
 import { formatPhone, formatShortDate, type Receipt } from "@figbloom/shared";
 import { useParentData } from "../../lib/parentContext";
+import { useMpesaPrompt } from "../../lib/useMpesaPrompt";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
 import { listPaymentProofs, privateDocUrl, type PaymentProof } from "../../lib/uploads";
@@ -39,6 +40,8 @@ export function ParentFees() {
 
   const [proofReload, setProofReload] = useState(0);
   const can = parentCapabilities();
+  // Whether this school can send a prompt: the capability, and on the API build the school's own connection (its answer arrives a moment after the page).
+  const prompt = useMpesaPrompt(tenant.id, can.mpesaPrompt);
   // On the API the invoice and its proofs come with the child's fees (they are already in `child`); only Supabase asks again.
   const api = onApi();
 
@@ -71,6 +74,8 @@ export function ParentFees() {
   // Home links here with ?pay=1 so "Pay with M-Pesa" opens straight into the modal.
   useEffect(() => {
     if (!data || !child) return;
+    // wait for the school's answer: the dialog opens on a prompt form or on the school's own ways to pay, and must not open on the wrong one
+    if (!prompt.known) return;
     if (params.get("pay") === "1") {
       if (child.balance > 0) setOpen(true);
       const next = new URLSearchParams(params);
@@ -78,7 +83,7 @@ export function ParentFees() {
       setParams(next, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, child?.id]);
+  }, [data, child?.id, prompt.known]);
 
   function openPay() {
     setOpen(true);
@@ -103,7 +108,7 @@ export function ParentFees() {
           <>
             <ChildSwitcher />
             {child && child.balance > 0 && (
-              <Button variant={can.mpesaPrompt ? "accent" : "secondary"} onClick={openPay}>{can.mpesaPrompt ? "Pay with M-Pesa" : "How to pay"}</Button>
+              <Button variant={prompt.offered ? "accent" : "secondary"} onClick={openPay}>{prompt.offered ? "Pay with M-Pesa" : "How to pay"}</Button>
             )}
           </>
         }
@@ -281,6 +286,7 @@ export function ParentFees() {
           invoiceId={invoiceId}
           country={tenant.country}
           learnerId={child.id}
+          promptOffered={prompt.offered}
           initialPhone={formatPhone(profile.phone).replace("+254 ", "0")}
           onClose={() => setOpen(false)}
           onSettled={reload}

@@ -163,6 +163,25 @@ export async function apiFetchPaymentMethods(tenantId: string): Promise<PaymentM
 }
 
 /**
+ * Whether the school can send this family an M-Pesa payment prompt: `mpesaPromptAvailable` on the school record (`GET /v1/tenants/{tenantId}`), which is
+ * true only once the school has connected its OWN paybill and tested the connection (apps/api/docs/MPESA-SCHOOL-CONNECTION.md). It is a plain yes or no,
+ * readable by every member who may read the school. Read fresh each time, like the school's ways to pay, so a school that has just connected or
+ * disconnected is not shown a stale button.
+ *
+ * False when the API does not say (an older API has no such field), and false when this person cannot read the school (403 or 404). Any other failure
+ * (offline, a server error) is thrown; the screens treat that as "not offered", which is the safe answer: the family is shown how to pay by paybill.
+ */
+export async function apiFetchMpesaPromptAvailable(tenantId: string): Promise<boolean> {
+  try {
+    const record = await apiClient().get("/v1/tenants/{tenantId}", { path: { tenantId }, tenantId });
+    return record.mpesaPromptAvailable === true;
+  } catch (err) {
+    if (isApiError(err) && (err.code === "forbidden" || err.code === "not_found")) return false;
+    throw err;
+  }
+}
+
+/**
  * The payment proofs already sent for one invoice, newest first: the API side of `listPaymentProofs`, which the phone's Payment proof
  * card reads when it opens and again after each send.
  *

@@ -1,9 +1,9 @@
 import { hostname } from "node:os";
 import { z } from "zod";
-import { loadDotEnvForLocal } from "../config.js";
+import { loadDotEnvForLocal, resolveAppEnvironment } from "../config.js";
 import { createPool, workerPoolOptions } from "../db/pool.js";
 import { assertRuntimeRole } from "../db/roleAssert.js";
-import { mpesaProviderFromConfig } from "../modules/finance/mpesaProvider.js";
+import { mpesaProviderSourceFromConfig } from "../modules/finance/mpesaCredentials.js";
 import { PlatformTokenClient } from "../platform/platformClient.js";
 import { processPlatformSyncQueue, reconcilePlatformDecisions } from "../platform/platformSync.js";
 import { logError, logInfo } from "../log.js";
@@ -46,6 +46,9 @@ const WorkerConfig = z
     mpesaCallbackUrl: z.string().url().optional(),
     mpesaCallbackSecret: z.string().min(32).max(256).optional(),
     mpesaHttpTimeoutMs: z.coerce.number().int().positive().max(60_000).default(10_000),
+    /** Each school's own M-Pesa credentials are encrypted with this (migration 176); the SAME value as the API's. Optional. */
+    mpesaCredentialsKey: z.string().min(32).max(256).optional(),
+    appEnv: z.enum(["local", "test", "staging", "production"]).default("local"),
     payheroBaseUrl: z.string().url().default("https://backend.payhero.co.ke/api/v2"),
     payheroBasicAuthToken: z.string().min(1).optional(),
     payheroApiUsername: z.string().min(1).optional(),
@@ -100,6 +103,8 @@ async function main(): Promise<void> {
     mpesaCallbackUrl: env.MPESA_CALLBACK_URL || undefined,
     mpesaCallbackSecret: env.MPESA_CALLBACK_SECRET || undefined,
     mpesaHttpTimeoutMs: env.MPESA_HTTP_TIMEOUT_MS,
+    mpesaCredentialsKey: env.MPESA_CREDENTIALS_KEY || undefined,
+    appEnv: resolveAppEnvironment(env, "API"),
     payheroBaseUrl: env.PAYHERO_BASE_URL || undefined,
     payheroBasicAuthToken: env.PAYHERO_BASIC_AUTH_TOKEN || undefined,
     payheroApiUsername: env.PAYHERO_API_USERNAME || undefined,
@@ -139,7 +144,7 @@ async function main(): Promise<void> {
   } finally {
     probe.release();
   }
-  const handlers = workerHandlers(mpesaProviderFromConfig(config));
+  const handlers = workerHandlers(mpesaProviderSourceFromConfig(config));
   const platformClient =
     config.platformSyncEnabled && config.platformClientId && config.platformClientSecret && config.platformTokenUrl && config.platformApiUrl
       ? new PlatformTokenClient({

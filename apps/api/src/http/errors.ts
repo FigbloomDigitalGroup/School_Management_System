@@ -11,6 +11,8 @@ export type ErrorCode =
   | "conflict"
   | "idempotency_key_reused"
   | "service_unavailable"
+  // A feature this deployment is not set up for (no key or gateway configured): a 503 the hostile-input sweep treats as an honest state, not a fault.
+  | "not_configured"
   | "internal_error"
   // My HR (docs/MY-HR.md): the same codes the Supabase `my-hr` function answers with.
   | "my_hr_off"

@@ -4,6 +4,7 @@ import { AdminClasses } from "../../screens/admin/Classes";
 import { Fees } from "../../screens/admin/Fees";
 import { AdminSubjects } from "../../screens/admin/Subjects";
 import { BankReconciliation } from "../../screens/admin/BankReconciliation";
+import { MpesaConnection } from "../../screens/admin/MpesaConnection";
 import { TermSetup } from "../../screens/admin/TermSetup";
 import { Attendance as TeacherAttendance } from "../../screens/teacher/Attendance";
 import { TeacherReports } from "../../screens/teacher/TeacherReports";
@@ -24,6 +25,8 @@ export const pages: AreaPages = {
     { path: "admin/announcements", element: <Announcements /> },
     // Bank reconciliation is opened from Fees: it has a route and no menu entry of its own.
     { path: "admin/bank-reconciliation", menu: "admin/fees", inMenu: false, element: <BankReconciliation /> },
+    // Connect M-Pesa (the school's own paybill and Daraja keys) is also opened from Fees. The API enforces who may use it (the finance administrator).
+    { path: "admin/mpesa", menu: "admin/fees", inMenu: false, element: <MpesaConnection /> },
   ],
   teacher: [
     { path: "teacher/attendance", element: <TeacherAttendance /> },

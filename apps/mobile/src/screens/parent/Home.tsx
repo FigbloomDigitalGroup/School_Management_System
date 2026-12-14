@@ -16,6 +16,7 @@ import { leftEarlyLine } from "../../lib/leftEarlyLine";
 import { useChildSignOuts } from "../../lib/useChildSignOuts";
 import { useMedicalUnread } from "../../lib/medicalUnread";
 import { useCbeResults } from "../../lib/useCbeResults";
+import { useMpesaPrompt } from "../../lib/useMpesaPrompt";
 import { useParentHomework } from "../../lib/useParentHomework";
 import { Tap } from "../../ui/Tap";
 import { OpenLabel } from "../../ui/OpenLabel";
@@ -38,6 +39,8 @@ export function ParentHome() {
   const cbe = useCbeResults(child.mean === null ? child.id : null, country);
   const signOut = useChildSignOuts().get(child.id);
   const caps = parentCapabilities();
+  // The capability, and on the API build the school's own connection: until the school's answer is in the family sees "How to pay".
+  const prompt = useMpesaPrompt(tenantId, caps.mpesaPrompt);
   const a = accentFor(accent);
   /** First child takes the deep shade, second the accent itself. */
   const tint = index === 0 ? a.deep : a.hex;
@@ -71,10 +74,10 @@ export function ParentHome() {
             <Tap
               accessibilityRole="button"
               onPress={() => nav.navigate("Pay", { childId: child.id })}
-              style={[s.primary, { backgroundColor: caps.mpesaPrompt ? tint : t.appSurface.card, borderWidth: caps.mpesaPrompt ? 0 : 1, borderColor: t.appSurface.line, marginTop: 12 }]}
+              style={[s.primary, { backgroundColor: prompt.offered ? tint : t.appSurface.card, borderWidth: prompt.offered ? 0 : 1, borderColor: t.appSurface.line, marginTop: 12 }]}
             >
-              <Text style={caps.mpesaPrompt ? s.primaryLabel : { fontSize: 15, fontWeight: "600", color: accentInk(tint) }}>
-                {caps.mpesaPrompt ? "Pay with M-Pesa" : "How to pay"}
+              <Text style={prompt.offered ? s.primaryLabel : { fontSize: 15, fontWeight: "600", color: accentInk(tint) }}>
+                {prompt.offered ? "Pay with M-Pesa" : "How to pay"}
               </Text>
             </Tap>
           )}

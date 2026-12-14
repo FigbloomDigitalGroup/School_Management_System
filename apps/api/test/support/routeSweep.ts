@@ -40,6 +40,8 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   "PATCH /v1/tenants/{tenantId}/finance/fee-items/{feeItemId}": { name: "Fixture fee" },
   // the phone number is pattern-constrained, so the generic "x" sample would answer 400 before the gate
   "POST /v1/tenants/{tenantId}/finance/mpesa/prompts": { invoice_id: "00000000-0000-4000-8000-000000000001", amount_minor: 100000, msisdn: "254712345678" },
+  // migration 176: the paybill, the environment and the three secrets are pattern- and length-constrained, so the generic "x" sample would answer 400 first
+  "PUT /v1/tenants/{tenantId}/finance/mpesa/connection": { shortcode: "174379", environment: "sandbox", consumer_key: "fixtureConsumerKey1", consumer_secret: "fixtureConsumerSecret1", passkey: "fixturePasskey0123456789" },
   // Remediation batch 1: the cancel reason has a 10-character minimum, so the generic "x" sample would answer 400 first
   "POST /v1/tenants/{tenantId}/finance/payments/{paymentId}/settlement-job/cancel": { reason: "Fixture cancellation reason" },
   "POST /v1/tenants/{tenantId}/finance/payments/{paymentId}/mpesa-reconciliation": { action: "refresh", note: "Fixture reconciliation note" },

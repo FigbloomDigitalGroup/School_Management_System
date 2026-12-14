@@ -83,7 +83,7 @@
    - Provisioning DNS and TLS certificates for `sms-api.figbloom.org` and confirming `CORS_ALLOWED_ORIGINS` for the production web origin.
 3. **Email Provider (Resend)**: Domain verification, production `RESEND_API_KEY`, `EMAIL_FROM`, and Resend plan/quota confirmation (until configured, invitations and resets fall back safely to one-time on-screen links/slips).
 4. **SMS Provider Credentials**: No SMS gateway credentials are configured; phone-only guardian invitations currently produce one-time manual handoff links/codes, and `Announcements.smsAndEmail` stays gated.
-5. **M-Pesa Daraja Production Credentials (FIG-1874)**: `Parent.mpesaPrompt` / `Student.mpesaPrompt` and live STK Push callbacks require Safaricom Daraja production keys and verified callback rate limits.
+5. **M-Pesa Daraja (FIG-1874)**: each school brings its OWN paybill and Daraja keys (`apps/api/docs/MPESA-SCHOOL-CONNECTION.md`); `Parent.mpesaPrompt` / `Student.mpesaPrompt` are on and decided per school. Still needed: `MPESA_CREDENTIALS_KEY` and the callback settings on the API and worker (infra), a run against Safaricom's sandbox with real keys, and verified callback rate limits.
 6. **LiveKit Credentials (Calls & Live Classes)**: `*.calls` and `*.liveClasses` remain gated until a LiveKit provider/account and server credentials are provisioned.
 7. **Bloom v2 AI Provider Contract**: `Ai.webSearch`, `Ai.chatAttachments`, `Ai.guideSetupPlans`, `Ai.aiDrafting`, `ReportCards.aiComments`, `Inventory.stockInsights`, and `Announcements.aiHelper` remain gated on the Bloom v2 contract and credentials.
 8. **Security Review Gates**:

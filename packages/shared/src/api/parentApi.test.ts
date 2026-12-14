@@ -9,7 +9,7 @@ import { fetchExamSubjects } from "../examResults";
 import { loadParentHomework, setHomeworkDone } from "../homework";
 import { fetchLearnerInventory } from "../inventory";
 import { fetchChildMedical } from "../medical";
-import { fetchPaymentMethods, payWithMpesa } from "../mpesaPay";
+import { fetchMpesaPromptAvailable, fetchPaymentMethods, mpesaPromptState, payWithMpesa } from "../mpesaPay";
 import { fetchParentUnreadCount, loadParentData, markMessageRead } from "../parentData";
 import { fetchChildLogins, fetchOpenPasswordResetRequests } from "../passwordReset";
 import { PAYMENT_PROOF_FILE_NOT_ON_API, listPaymentProofs, sendPaymentProof } from "../paymentProofs";
@@ -674,16 +674,16 @@ describe("what a parent can do on each backend", () => {
     expect(sb).toMatchObject({ homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true, signatures: true, calls: true, childLogins: true, familyReportCards: false, medicationConsent: false, timetablePage: false });
     initBackend({ kind: "api", apiUrl: BASE });
     const on = parentCapabilities();
-    // File storage, the child's profile (bio, home, health), exam papers and the report card PDF are on the API now. M-Pesa prompts, signatures, calls, live classes, medicine requests and learner logins are not.
+    // File storage, the child's profile (bio, home, health), exam papers and the report card PDF are on the API now. Signatures, calls, live classes, medicine requests and learner logins are not. M-Pesa prompts are offered by the API, but per school (fetchMpesaPromptAvailable).
     // The school's payment details are read from the school record, which every member may read (W2.20).
     expect(on).toMatchObject({
-      inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: false, schoolPaymentDetails: true, signatures: false, calls: false,
+      inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true, signatures: false, calls: false,
       liveClasses: false, medicationRequests: false, childProfile: true, childLogins: false, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: true, medicationConsent: true, timetablePage: true,
     });
     // Every flag the API turns on is supported on the API build.
     expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual([
       "activityEvents", "busUpdates", "childProfile", "examAbsences", "examPapers", "familyReportCards", "homeworkDone", "homeworkFiles", "inbox", "materialFiles", "medicationConsent",
-      "paymentProofFiles", "paymentProofSubmit", "progressOverTime", "reportCardPdf", "schoolPaymentDetails", "sickBayNotices", "timetablePage",
+      "mpesaPrompt", "paymentProofFiles", "paymentProofSubmit", "progressOverTime", "reportCardPdf", "schoolPaymentDetails", "sickBayNotices", "timetablePage",
     ]);
   });
 
@@ -750,6 +750,72 @@ describe("the school's own ways to pay, on the API", () => {
     expect(await fetchPaymentMethods(T)).toBeNull();
     boot({ [`GET ${P}`]: refused(500, "internal_error") });
     await expect(fetchPaymentMethods(T)).rejects.toMatchObject({ status: 500 });
+  });
+});
+
+describe("whether the school can send this family an M-Pesa prompt", () => {
+  const school = (o: Record<string, unknown> = {}) => ({ id: T, name: "Alliance", slug: "alliance", status: "active", timezone: "Africa/Nairobi", organizationId: "o-1", ...o });
+
+  it("on the API is the school's own flag, read from the school record a parent may read (no profile, no connection details)", async () => {
+    boot({ [`GET ${P}`]: ok(school({ mpesaPromptAvailable: true })) });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(true);
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`GET ${P}`]);
+    expect(api.calls[0]!.headers["x-tenant-id"]).toBe(T);
+  });
+
+  it("is false when the school has not connected and tested its own paybill, and when an older API says nothing", async () => {
+    boot({ [`GET ${P}`]: ok(school({ mpesaPromptAvailable: false })) });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+    boot({ [`GET ${P}`]: ok(school()) });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+    // only a real true counts: a truthy string from a confused server does not turn the button on
+    boot({ [`GET ${P}`]: ok(school({ mpesaPromptAvailable: "true" })) });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+  });
+
+  it("reads the record again each time, so a school that has just connected or disconnected is not shown a stale button", async () => {
+    let on = false;
+    boot({ [`GET ${P}`]: () => ok(school({ mpesaPromptAvailable: on })) });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+    on = true;
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(true);
+    on = false;
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+  });
+
+  it("is false when this person cannot read the school, and throws on any other failure (the screens then show How to pay)", async () => {
+    boot({ [`GET ${P}`]: refused(403, "forbidden") });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+    boot({ [`GET ${P}`]: refused(404, "not_found") });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+    boot({ [`GET ${P}`]: refused(500, "internal_error") });
+    await expect(fetchMpesaPromptAvailable(T, true)).rejects.toMatchObject({ status: 500 });
+  });
+
+  it("is false without asking when the backend does not offer prompts at all", async () => {
+    boot({ [`GET ${P}`]: ok(school({ mpesaPromptAvailable: true })) });
+    expect(await fetchMpesaPromptAvailable(T, false)).toBe(false);
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("on Supabase is the capability alone, with no call: its one platform-wide setup answers 503 to the attempt where a school is not set up", async () => {
+    initBackend({ kind: "supabase" });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(true);
+    expect(await fetchMpesaPromptAvailable(T, false)).toBe(false);
+  });
+
+  it("what the button shows: the capability alone on Supabase (right the first time), and on the API How to pay until the school's own answer is in", () => {
+    initBackend({ kind: "supabase" });
+    expect(mpesaPromptState(true, undefined)).toEqual({ offered: true, known: true });
+    expect(mpesaPromptState(true, false)).toEqual({ offered: true, known: true }); // the answer is not asked for on Supabase
+    expect(mpesaPromptState(false, true)).toEqual({ offered: false, known: true });
+    initBackend({ kind: "api", apiUrl: BASE });
+    expect(mpesaPromptState(true, undefined)).toEqual({ offered: false, known: false });
+    expect(mpesaPromptState(true, null)).toEqual({ offered: false, known: false });
+    expect(mpesaPromptState(true, true)).toEqual({ offered: true, known: true });
+    expect(mpesaPromptState(true, false)).toEqual({ offered: false, known: true });
+    // a backend that offers no prompts is never turned on by an answer
+    expect(mpesaPromptState(false, true)).toEqual({ offered: false, known: true });
   });
 });
 

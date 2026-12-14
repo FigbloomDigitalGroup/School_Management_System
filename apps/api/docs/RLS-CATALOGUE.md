@@ -82,6 +82,7 @@ no mode GUC and no application-settable bypass.
 | `finance_invoice_adjustments` | tenant, append-only | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_payments` | tenant; settled payments immutable | same (+ worker settles pending prompts) | 037 | `stage11.finance` |
 | `finance_mpesa_events` | tenant, append-only provider log (masked phone) | same (+ worker insert) | 038 | `stage11.finance` |
+| `finance_mpesa_connections` | tenant, a school's own M-Pesa paybill and its encrypted Daraja secrets (`SELECT, INSERT` + column-level `UPDATE`; no `DELETE`: disconnecting wipes the secrets and keeps the row; `figbloom_worker` has a SELECT-only tenant policy so the settle job can ask Safaricom with the school's own credentials) | same | 176 | `mpesaConnection` |
 | `finance_mpesa_unmatched_callbacks` | none: operator-only quarantine, no runtime privilege; written through a SECURITY DEFINER function | owner policy only | 038 | `stage910.rlsCatalogue` |
 | `finance_payment_proofs` | tenant; reviewed proofs final, never deleted; file metadata only | same (+ worker read) | 038 | `stage11.finance` |
 | `finance_reconciliation_runs` | tenant, append-only | same | 038 | `stage11.finance` |
