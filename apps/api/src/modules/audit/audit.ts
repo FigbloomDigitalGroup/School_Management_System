@@ -49,6 +49,7 @@ export type SecurityEventType =
   | "academics.year.created"
   | "academics.year.current_set"
   | "academics.term.created"
+  | "academics.term.updated"
   | "academics.term.current_set"
   | "academics.subject.created"
   | "academics.subject.updated"

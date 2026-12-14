@@ -73,6 +73,7 @@
   "academics.teaching_assignment.updated": "provisioning",
   "academics.term.created": "provisioning",
   "academics.term.current_set": "provisioning",
+  "academics.term.updated": "provisioning",
   "academics.timetable.publication_drafted": "academic",
   "academics.timetable.published": "academic",
   "academics.timetable.slot_archived": "academic",

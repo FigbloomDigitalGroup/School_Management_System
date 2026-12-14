@@ -58,6 +58,19 @@ describe("what every call sends", () => {
     expect(call.body).toEqual({ password: "pw" });
   });
 
+  it("sends X-Figbloom-Poll: 1 on GET when poll is true, and never on mutations or ordinary calls", async () => {
+    const { client, api } = createTestClient({
+      "GET /v1/auth/me": { body: {} },
+      "POST /v1/auth/reauth": { body: { ok: true, valid_for_seconds: 300 } },
+    });
+    await client.get("/v1/auth/me", {});
+    await client.get("/v1/auth/me", { poll: true });
+    await client.post("/v1/auth/reauth", { body: { password: "pw" }, poll: true });
+    expect(api.calls[0]?.headers["x-figbloom-poll"]).toBeUndefined();
+    expect(api.calls[1]?.headers["x-figbloom-poll"]).toBe("1");
+    expect(api.calls[2]?.headers["x-figbloom-poll"]).toBeUndefined();
+  });
+
   it("puts path parameters and the query in the address", async () => {
     const { client, api } = createTestClient({ [`GET /v1/tenants/${TENANT}/school-profile`]: { body: {} } });
     await client.get("/v1/tenants/{tenantId}/school-profile", { path: { tenantId: TENANT } });

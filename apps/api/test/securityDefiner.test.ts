@@ -258,6 +258,11 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
     grantees: ["figbloom_app"],
     why: "session validate + throttled last_seen write",
   },
+  "auth_touch_session_v2(text,double precision,boolean)": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "session validate + throttled last_seen write with non-activity poll flag (177)",
+  },
   "auth_revoke_session(uuid,uuid,timestamp with time zone,text,text)": {
     secdef: true,
     grantees: ["figbloom_app"],
@@ -710,6 +715,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "auth_update_own_profile(uuid,boolean,text,boolean,text,boolean,text,boolean,uuid,inet)",
   "auth_mint_session(uuid,text,timestamp with time zone,uuid,uuid,text,inet,text,uuid,timestamp with time zone,text,text)",
   "auth_touch_session(text,double precision)",
+  "auth_touch_session_v2(text,double precision,boolean)",
   "auth_revoke_session(uuid,uuid,timestamp with time zone,text,text)",
   "auth_revoke_all_user_sessions(uuid,uuid,uuid,timestamp with time zone,text,text)",
   "auth_set_session_tenant(uuid,uuid,uuid,uuid,timestamp with time zone,text,text)",

@@ -150,9 +150,16 @@ export async function registerAuthRoutes(
   });
 
   app.get("/v1/auth/me", async (request) => {
-    const auth = await withIdentityAccess(
+    const { auth, idleTimeoutSeconds } = await withIdentityAccess(
       pool,
-      (db) => requireSessionAuth(db, request),
+      async (db) => {
+        const a = await requireSessionAuth(db, request);
+        const idleRes = await db.query<{ idle_seconds: number }>(
+          `SELECT public.auth_session_idle_seconds($1::uuid) AS idle_seconds`,
+          [a.user.id],
+        );
+        return { auth: a, idleTimeoutSeconds: Number(idleRes.rows[0]?.idle_seconds ?? 900) };
+      },
       { acquireTimeoutMs: config.poolAcquireTimeoutMs },
     );
     const memberships = await withIdentityUserScope(
@@ -213,6 +220,8 @@ export async function registerAuthRoutes(
         id: auth.session.id,
         activeTenantId: authz?.tenantId ?? null,
         expiresAt: auth.session.expires_at,
+        idleTimeoutSeconds,
+        lastSeenAt: auth.session.last_seen_at ?? null,
       },
       memberships: memberships.map((m) => ({
         tenantId: m.tenant_id,

@@ -5251,6 +5251,72 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+    patch:
+      tags:
+        - academics
+      summary: Update an academic term
+      description: Partial update; at least one field (`label`, `starts_on`, `ends_on`) is required. `ends_on` must be on or after `starts_on`.
+      operationId: updateAcademicTerm
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: termId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                label:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                starts_on:
+                  type: string
+                  format: date
+                ends_on:
+                  type: string
+                  format: date
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - term
+                properties:
+                  term:
+                    $ref: "#/components/schemas/AcademicTerm"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/academic-terms/{termId}/set-current:
     post:
       tags:
@@ -29735,6 +29801,13 @@ components:
               format: uuid
             expiresAt:
               type: string
+              format: date-time
+            idleTimeoutSeconds:
+              type: integer
+            lastSeenAt:
+              type:
+                - string
+                - "null"
               format: date-time
         memberships:
           type: array

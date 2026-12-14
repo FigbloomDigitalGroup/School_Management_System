@@ -337,6 +337,27 @@ export async function apiStartTerm(input: { tenantId: string; year: number; inde
   if (!term.is_current) await c.post("/v1/tenants/{tenantId}/academic-terms/{termId}/set-current", { path: { tenantId, termId: term.id }, tenantId });
 }
 
+/** Updates an existing academic term's label and/or dates (`PATCH /v1/tenants/{tenantId}/academic-terms/{termId}`). */
+export async function apiUpdateTerm(input: {
+  tenantId: string;
+  termId: string;
+  label?: string;
+  startsOn?: string;
+  endsOn?: string;
+}): Promise<Term> {
+  const { tenantId, termId } = input;
+  const body: { label?: string; starts_on?: string; ends_on?: string } = {};
+  if (input.label !== undefined) body.label = input.label.trim();
+  if (input.startsOn !== undefined) body.starts_on = input.startsOn;
+  if (input.endsOn !== undefined) body.ends_on = input.endsOn;
+  const { term } = await apiClient().patch("/v1/tenants/{tenantId}/academic-terms/{termId}", {
+    path: { tenantId, termId },
+    body,
+    tenantId,
+  });
+  return termFromApi(term, undefined, tenantId);
+}
+
 // ---------------------------------------------------------------- setting up next year (classes in a later academic year)
 
 /** The body for a calendar year's academic year: labelled with the number, 1 January to 31 December. Not current (`is_current` is left out: the API's default is false). */

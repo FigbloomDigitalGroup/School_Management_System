@@ -85,9 +85,9 @@ function conversationFrom(c: ApiConversation, person: DirectoryPerson | undefine
   };
 }
 
-async function conversationPage(tenantId: string, cursor: string | undefined, signal?: AbortSignal) {
+async function conversationPage(tenantId: string, cursor: string | undefined, signal?: AbortSignal, poll = false) {
   return apiClient().get("/v1/tenants/{tenantId}/chat/conversations", {
-    path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId, signal,
+    path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId, signal, poll,
   });
 }
 
@@ -104,9 +104,9 @@ async function listConversations(tenantId: string): Promise<ApiConversation[]> {
   return all;
 }
 
-async function newestMessages(tenantId: string, conversationId: string, limit: number, signal?: AbortSignal): Promise<ApiMessage[]> {
+async function newestMessages(tenantId: string, conversationId: string, limit: number, signal?: AbortSignal, poll = false): Promise<ApiMessage[]> {
   const r = await apiClient().get("/v1/tenants/{tenantId}/chat/conversations/{conversationId}/messages", {
-    path: { tenantId, conversationId }, query: { limit }, tenantId, signal,
+    path: { tenantId, conversationId }, query: { limit }, tenantId, signal, poll,
   });
   return r.messages;
 }
@@ -255,7 +255,7 @@ export async function apiMarkConversationRead(conversationId: string): Promise<v
 export function apiPollThread(conversationId: string, onInsert: (m: ChatMessage) => void): () => void {
   const tenantId = activeTenantId();
   return pollNewItems(
-    async (signal) => (await newestMessages(tenantId, conversationId, POLL_MESSAGES, signal)).reverse().map(messageFromApi),
+    async (signal) => (await newestMessages(tenantId, conversationId, POLL_MESSAGES, signal, true)).reverse().map(messageFromApi),
     (m) => m.id,
     onInsert,
     { intervalMs: POLL_MS.thread, emitFirst: true },
@@ -269,12 +269,12 @@ export function apiPollThread(conversationId: string, onInsert: (m: ChatMessage)
 export function apiPollActivity(tenantId: string, onInsert: (m: ChatMessage) => void): () => void {
   let known: Map<string, string | null> | null = null;
   return startPolling(async (signal) => {
-    const page = await conversationPage(tenantId, undefined, signal);
+    const page = await conversationPage(tenantId, undefined, signal, true);
     const next = new Map(page.conversations.map((c) => [c.id, c.last_message_at ?? null] as const));
     if (known) {
       for (const c of page.conversations) {
         if (!c.last_message_at || known.get(c.id) === c.last_message_at) continue;
-        const [latest] = await newestMessages(tenantId, c.id, 1, signal);
+        const [latest] = await newestMessages(tenantId, c.id, 1, signal, true);
         if (signal.aborted) return;
         if (latest) onInsert(messageFromApi(latest));
       }

@@ -39,13 +39,40 @@ const imports = (t: Template) => [...new Set(JSON.stringify(t.toJSON()).match(/"
 
 test("the API process never receives the owner's or the worker's credentials", () => {
   const api = containers(API).find((c) => c.Name === "api")!;
-  assert.deepEqual(secretNames(api), ["APP_DB_PASSWORD", "IDEMPOTENCY_FINGERPRINT_KEY", "MFA_ENCRYPTION_KEY", "RESEND_API_KEY", "SESSION_MINT_HMAC_KEY"]);
+  assert.deepEqual(secretNames(api), [
+    "APP_DB_PASSWORD",
+    "IDEMPOTENCY_FINGERPRINT_KEY",
+    "MFA_ENCRYPTION_KEY",
+    "MPESA_CALLBACK_SECRET",
+    "MPESA_CREDENTIALS_KEY",
+    "RESEND_API_KEY",
+    "SESSION_MINT_HMAC_KEY",
+  ]);
   assert.equal(envValue(api, "MIGRATION_DATABASE_URL"), undefined);
 });
 
-test("the worker process holds only its own password", () => {
+test("the worker process holds only its own password and the M-Pesa credentials encryption key", () => {
   const worker = containers(WORKER).find((c) => c.Name === "worker")!;
-  assert.deepEqual(secretNames(worker), ["WORKER_DB_PASSWORD"]);
+  assert.deepEqual(secretNames(worker), ["MPESA_CREDENTIALS_KEY", "WORKER_DB_PASSWORD"]);
+});
+
+test("M-Pesa per-school secrets and callback URL are scoped to the API and worker only", () => {
+  const api = containers(API).find((c) => c.Name === "api")!;
+  const worker = containers(WORKER).find((c) => c.Name === "worker")!;
+  assert.equal(envValue(api, "MPESA_CALLBACK_URL"), `https://${settings.apiDomain}/v1/mpesa/callback`);
+  assert.equal(envValue(worker, "MPESA_CALLBACK_URL"), undefined);
+  assert.ok(secretNames(api).includes("MPESA_CREDENTIALS_KEY"));
+  assert.ok(secretNames(worker).includes("MPESA_CREDENTIALS_KEY"));
+  assert.ok(secretNames(api).includes("MPESA_CALLBACK_SECRET"));
+  assert.ok(!secretNames(worker).includes("MPESA_CALLBACK_SECRET"));
+  const others = [...containers(API), ...containers(WORKER), ...containers(`figbloom-${settings.component}-ops`)].filter(
+    (c) => c !== api && c !== worker,
+  );
+  for (const c of others) {
+    assert.ok(!secretNames(c).includes("MPESA_CREDENTIALS_KEY"), c.Name);
+    assert.ok(!secretNames(c).includes("MPESA_CALLBACK_SECRET"), c.Name);
+    assert.equal(envValue(c, "MPESA_CALLBACK_URL"), undefined, c.Name);
+  }
 });
 
 test("API and worker start only after the release step succeeded", () => {
@@ -179,7 +206,7 @@ test("the database admits only the API, worker and operator tasks", () => {
 
 test("every generated secret and the owner's credentials survive a stack deletion, under figbloom/schools-api/", () => {
   const secrets = dataT.findResources("AWS::SecretsManager::Secret");
-  assert.equal(Object.keys(secrets).length, 7);
+  assert.equal(Object.keys(secrets).length, 9);
   for (const [id, s] of Object.entries(secrets)) {
     assert.equal(s.DeletionPolicy, "Retain", id);
     assert.match(s.Properties.Name, /^figbloom\/schools-api\//, id);

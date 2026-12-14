@@ -289,3 +289,9 @@ operator command `demo-logins` (run as the database owner) writes it. One new fu
 | Function | Owner / mode | Execute | Notes |
 |---|---|---|---|
 | `auth_delete_own_account(uuid, text, inet)` | DEFINER (172), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | caller is derived from `(p_session_id, app_current_user_id())` under `FOR UPDATE OF u`; refuses the last active `super_admin`, `org_admin`, or `school_admin`; disables and scrubs `users` PII, revokes `guardian_accounts`/`learner_accounts`/`account_tokens`/`sessions`, archives `school_memberships`, clears `organization_memberships`/`platform_roles`/`mfa_demo_codes`/`external_identities`/`device_tokens`, disables MFA, preserves school legal records, and writes `auth.account.deleted` |
+
+## Addendum 2026-12-14 — migration 177 (non-activity polling and `/v1/auth/me` session idle details, `docs/PHONE-SESSIONS.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `auth_touch_session_v2(text,double precision,boolean)` | DEFINER (177), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | validates session (non-revoked, unexpired, within `auth_session_idle_seconds`), advances `last_seen_at` only when `NOT p_is_poll` and past the throttle interval (a poll never extends idle lifetime), and returns `last_seen_at`; leaves `auth_touch_session(text,double precision)` untouched |

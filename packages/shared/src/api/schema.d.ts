@@ -1793,7 +1793,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update an academic term
+         * @description Partial update; at least one field (`label`, `starts_on`, `ends_on`) is required. `ends_on` must be on or after `starts_on`.
+         */
+        patch: operations["updateAcademicTerm"];
         trace?: never;
     };
     "/v1/tenants/{tenantId}/academic-terms/{termId}/set-current": {
@@ -9072,6 +9076,9 @@ export interface components {
                 activeTenantId?: string | null;
                 /** Format: date-time */
                 expiresAt?: string;
+                idleTimeoutSeconds?: number;
+                /** Format: date-time */
+                lastSeenAt?: string | null;
             };
             memberships: {
                 /** Format: uuid */
@@ -18217,6 +18224,48 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        term: components["schemas"]["AcademicTerm"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAcademicTerm: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                termId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    label?: string;
+                    /** Format: date */
+                    starts_on?: string;
+                    /** Format: date */
+                    ends_on?: string;
+                };
+            };
+        };
         responses: {
             /** @description OK */
             200: {

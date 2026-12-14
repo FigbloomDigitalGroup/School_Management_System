@@ -64,9 +64,7 @@ Audit kinds (all shown in the school's own audit log under *financial*, with no 
 | `MPESA_CALLBACK_URL`, `MPESA_CALLBACK_SECRET` | API | Needed for any prompt. `MPESA_CALLBACK_URL` must be https outside local and test. |
 | `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`, `MPESA_ENV` | | **No longer read** by the Daraja gateway. A school that has not connected can never send a prompt through someone else's paybill. (`PAYMENT_PROVIDER=payhero` is unchanged: one PayHero account for every school.) |
 
-**Not yet in `infra/`:** the production stacks pass the API and the worker no `MPESA_*` variable at all today, so adding
-`MPESA_CREDENTIALS_KEY` (a Secrets Manager secret on both task definitions, like `MFA_ENCRYPTION_KEY`) and the two callback variables to the API
-is a separate infrastructure change and a deploy step. Until it is done, production reports `available: false`.
+**In `infra/`:** `SchoolsApiData-<stage>` provisions `figbloom/schools-api/mpesa-credentials-key` and `figbloom/schools-api/mpesa-callback-secret` (both retained on stack deletion), and `SchoolsApi-<stage>` passes `MPESA_CREDENTIALS_KEY` to both the API and worker tasks alongside `MPESA_CALLBACK_SECRET` and `MPESA_CALLBACK_URL` (`https://<apiDomain>/v1/mpesa/callback`) to the API task. Deploy the stacks so production receives these values.
 
 ## Not verified
 

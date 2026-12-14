@@ -40,6 +40,7 @@ import {
   updateClass,
   updateSubject,
   updateTeachingAssignment,
+  updateTerm,
   updateTimetableSlot,
 } from "../../modules/academics/structure.js";
 import {
@@ -76,6 +77,14 @@ const TermBody = z.strictObject({
   ends_on: DateString,
   is_current: z.boolean().optional(),
 });
+const atLeastOneField = (v: object) => Object.keys(v).length > 0;
+const TermPatch = z
+  .strictObject({
+    label: z.string().min(1).max(64).optional(),
+    starts_on: DateString.optional(),
+    ends_on: DateString.optional(),
+  })
+  .refine(atLeastOneField, { message: "at least one field" });
 const EducationLevel = z.enum([
   "pre_primary",
   "primary",
@@ -85,7 +94,6 @@ const EducationLevel = z.enum([
 ]);
 const Pathway = z.enum(["stem", "social_sciences", "arts_sports"]);
 const FormLevel = z.number().int().min(1).max(12);
-const atLeastOneField = (v: object) => Object.keys(v).length > 0;
 const SubjectBody = z.strictObject({
   code: z.string().min(1).max(32),
   name: z.string().min(1).max(120),
@@ -312,6 +320,23 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
       const term = await getTermById(tx, { tenantId: params.tenantId, termId: params.termId });
       // Outside the teacher's years: the same 404 as a term that does not exist.
       if (scope !== null && !scope.includes(term.academic_year_id)) throw notFound("Term not found");
+      return { term };
+    });
+  });
+
+  app.patch("/v1/tenants/:tenantId/academic-terms/:termId", async (request) => {
+    const params = request.params as { tenantId: string; termId: string };
+    assertUuid(params.termId, "termId");
+    const parsed = parseOrThrow(TermPatch, request.body, "at least one term field is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const term = await updateTerm(tx, {
+        tenantId: params.tenantId,
+        termId: params.termId,
+        actorUserId: auth.user.id,
+        ...parsed,
+        ip,
+      });
       return { term };
     });
   });
