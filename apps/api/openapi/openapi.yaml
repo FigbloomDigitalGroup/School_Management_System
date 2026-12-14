@@ -12312,6 +12312,213 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /v1/tenants/{tenantId}/finance/mpesa/connection:
+    get:
+      tags:
+        - finance
+      summary: Read the school's own M-Pesa connection
+      description: "Whether this school has connected its own M-Pesa paybill (migration 176) and whether it has been tested. The
+        school's finance administrator only (`resource.finance.administer`). The connection's secrets are never returned
+        by any operation: there is no field that could hold one. `available` is false when this deployment keeps no
+        school connections (the Daraja gateway is not selected or its key is not set), in which case connecting answers
+        503."
+      operationId: financeGetMpesaConnection
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.administer
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - connection
+                properties:
+                  connection:
+                    $ref: "#/components/schemas/FinanceMpesaConnection"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags:
+        - finance
+      summary: Connect (or replace) the school's own M-Pesa paybill
+      description: "The school's finance administrator enters its own paybill and the secrets of its own Daraja app. They are
+        stored encrypted and are never returned, logged or put in an audit event. Needs a recent sign-in (403
+        `reauth_required` otherwise). ANY save clears the proof: the connection must be tested again (POST .../test) before a
+        parent or learner can be sent a payment prompt. The `production` environment is accepted only when the API itself
+        runs in production (400 otherwise). The paybill or the environment cannot change while a payment prompt is still in
+        progress (409). 503 when this deployment keeps no school connections. Money from the school's parents goes straight
+        to this paybill; the platform never holds it."
+      operationId: financePutMpesaConnection
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.administer
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceMpesaConnectionRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - connection
+                properties:
+                  connection:
+                    $ref: "#/components/schemas/FinanceMpesaConnection"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          description: This deployment keeps no school M-Pesa connections.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags:
+        - finance
+      summary: Disconnect the school's own M-Pesa paybill
+      description: "Wipes the three stored secrets. The row is kept (finance data is never deleted) with the paybill and the
+        time and person of the disconnect, for the audit trail. Needs a recent sign-in (403 `reauth_required` otherwise).
+        Refused while a payment prompt is still in progress (409), because its status could no longer be asked of
+        Safaricom. Disconnecting a school that is not connected is a no-op."
+      operationId: financeDeleteMpesaConnection
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.administer
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - connection
+                properties:
+                  connection:
+                    $ref: "#/components/schemas/FinanceMpesaConnection"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/mpesa/connection/test:
+    post:
+      tags:
+        - finance
+      summary: Test the school's own M-Pesa connection
+      description: "Asks Safaricom for an access token with the stored key and secret, and nothing else: no money moves. `ok`
+        marks the connection tested (a payment prompt can then be sent); `auth_failed` means Safaricom refused the key or
+        secret and withdraws the mark; `unreachable` means Safaricom could not be reached and proves nothing either way.
+        The paybill and the last of the secrets are only proved by a real payment prompt. 409 when the school has not
+        connected, or when the connection was changed while it was being tested. 503 when this deployment keeps no school
+        connections."
+      operationId: financeTestMpesaConnection
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.administer
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - outcome
+                  - connection
+                properties:
+                  outcome:
+                    type: string
+                    enum:
+                      - ok
+                      - auth_failed
+                      - unreachable
+                  connection:
+                    $ref: "#/components/schemas/FinanceMpesaConnection"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          description: This deployment keeps no school M-Pesa connections.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/tenants/{tenantId}/finance/proofs:
     post:
       tags:
@@ -29741,6 +29948,9 @@ components:
             - "null"
           minLength: 1
           maxLength: 500
+        mpesaPromptAvailable:
+          description: "Can a parent or a learner be sent an M-Pesa payment prompt for this school? True only once the school has connected its own paybill and tested it (GET .../finance/mpesa/connection). A plain yes or no: nothing about the connection itself is shown to every member."
+          type: boolean
     PlatformSchoolStatus:
       type: string
       enum:
@@ -37649,6 +37859,104 @@ components:
         - amount_minor
         - msisdn
       additionalProperties: false
+    FinanceMpesaConnectionRequest:
+      type: object
+      properties:
+        shortcode:
+          type: string
+          pattern: ^[0-9]{5,7}$
+        environment:
+          type: string
+          enum:
+            - sandbox
+            - production
+        consumer_key:
+          type: string
+          minLength: 8
+          maxLength: 256
+          pattern: '^[\x21-\x7E]+$'
+        consumer_secret:
+          type: string
+          minLength: 8
+          maxLength: 256
+          pattern: '^[\x21-\x7E]+$'
+        passkey:
+          type: string
+          minLength: 8
+          maxLength: 512
+          pattern: '^[\x21-\x7E]+$'
+      required:
+        - shortcode
+        - environment
+        - consumer_key
+        - consumer_secret
+        - passkey
+      additionalProperties: false
+    FinanceMpesaConnection:
+      description: "A school's own M-Pesa connection (migration 176). It holds no secret and has no field that could."
+      type: object
+      additionalProperties: false
+      required:
+        - available
+        - connected
+        - shortcode_kind
+        - shortcode
+        - environment
+        - verified
+        - verified_at
+        - last_test_outcome
+        - last_tested_at
+        - updated_at
+      properties:
+        available:
+          description: This deployment can keep schools' M-Pesa connections (the Daraja gateway is selected and its key is set).
+          type: boolean
+        connected:
+          type: boolean
+        shortcode_kind:
+          anyOf:
+            - type: string
+              enum:
+                - paybill
+            - type: "null"
+        shortcode:
+          type:
+            - string
+            - "null"
+          pattern: ^[0-9]{5,7}$
+        environment:
+          anyOf:
+            - type: string
+              enum:
+                - sandbox
+                - production
+            - type: "null"
+        verified:
+          description: The key and secret have been proved with Safaricom since the connection was last changed. A payment prompt needs this.
+          type: boolean
+        verified_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        last_test_outcome:
+          anyOf:
+            - type: string
+              enum:
+                - ok
+                - auth_failed
+                - unreachable
+            - type: "null"
+        last_tested_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        updated_at:
+          type:
+            - string
+            - "null"
+          format: date-time
     FinanceSubmitProofRequest:
       type: object
       properties:

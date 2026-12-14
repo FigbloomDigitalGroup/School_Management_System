@@ -98,6 +98,8 @@ const EXPECTED: Record<string, string[]> = {
   finance_invoice_adjustments: ["INSERT", "SELECT"],
   finance_payments: ["INSERT", "SELECT"],
   finance_mpesa_events: ["INSERT", "SELECT"],
+  // Migration 176: a school's own M-Pesa connection: connected (INSERT), changed, tested and disconnected (column-level UPDATE); never deleted.
+  finance_mpesa_connections: ["INSERT", "SELECT"],
   finance_payment_proofs: ["INSERT", "SELECT"],
   finance_reconciliation_runs: ["INSERT", "SELECT"],
   finance_reconciliation_findings: ["INSERT", "SELECT"],
@@ -259,6 +261,21 @@ const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker"
     // Migration 160 (W2.19): ai_enabled, the school's switch for the study helper (PUT /ai/settings).
     finance_ai_helper_settings: ["access_mode", "ai_enabled", "cancel_days", "price_minor", "updated_at", "updated_by"],
     finance_ai_helper_optins: ["changed_at", "changed_by", "opted_in"],
+    // Migration 176: no identity, provenance (created_*) or kind column; the three secrets are replaced or wiped, never read back by a UPDATE.
+    finance_mpesa_connections: [
+      "consumer_key_enc",
+      "consumer_secret_enc",
+      "disconnected_at",
+      "disconnected_by",
+      "environment",
+      "last_test_outcome",
+      "last_tested_at",
+      "passkey_enc",
+      "shortcode",
+      "updated_at",
+      "updated_by",
+      "verified_at",
+    ],
     finance_bank_statements: ["matched_count", "status", "unmatched_count"],
     finance_bank_statement_lines: ["match_note", "match_status", "matched_at", "matched_by", "matched_invoice_id", "matched_payment_id"],
   },

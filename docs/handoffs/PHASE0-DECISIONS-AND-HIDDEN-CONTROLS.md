@@ -62,13 +62,13 @@ These legacy Supabase flags are `false` because the API replaced them with safer
 | `Platform.tenantIllustrativeCharts` | Risk R6 | Hard-coded / illustrative "Daily active users" and "Role adoption" charts are banned on the API build. |
 | `Platform.liveProviderChecks` | N9 | Platform health page reports API/DB/worker ops status without pinging external third-party credentials on load. |
 
-### C. Externally Gated — Credentials, Contracts, or Security Sign-Off (27 flags)
+### C. Externally Gated — Credentials, Contracts, or Security Sign-Off (25 flags)
 
 These controls remain `false` solely until their external provider, contract, or security review gate clears in Phases 3–5:
 
 | Gate | Flags (`false` on API) | Linear / Blocker |
 |---|---|---|
-| **M-Pesa Daraja** (2) | `Parent.mpesaPrompt`, `Student.mpesaPrompt` | `FIG-1874`: requires production Daraja keys, `DARAJA_CALLBACK_SECRET`, and `DARAJA_TENANTS` allowlist / 429 retry. |
+| ~~**M-Pesa Daraja** (2)~~ | ~~`Parent.mpesaPrompt`, `Student.mpesaPrompt`~~ | Now `true` on the API build and decided per school: a school's button turns on once it has connected and tested its own paybill (`apps/api/docs/MPESA-SCHOOL-CONNECTION.md`, `FIG-1874`). A deployment still needs `MPESA_CREDENTIALS_KEY` and the callback settings; the Daraja 429 retry is not ported. |
 | **SMS Provider** (1) | `Announcements.smsAndEmail` | `FIG-1876`: requires Africa's Talking credentials & per-school quota policy. |
 | **LiveKit Calls & Live Classes** (9) | `People.staffCalls`, `Account.calls`, `Chat.calls`, `Timetable.liveClasses`, `Parent.liveClasses`, `Parent.calls`, `Student.liveClasses` | N2 / C13: requires LiveKit Cloud account and credentials (`7` UI flags; all share the LiveKit integration). |
 | **Bloom v2 AI Contract** (7) | `Announcements.aiHelper`, `ReportCards.aiComments`, `Inventory.stockInsights`, `Ai.webSearch`, `Ai.chatAttachments`, `Ai.guideSetupPlans`, `Ai.aiDrafting` | N3 / G3: requires Bloom v2 structured-output/metering contract (`bloom-school/1` is text-only 4,000 chars). |

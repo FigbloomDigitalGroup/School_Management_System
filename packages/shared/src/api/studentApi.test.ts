@@ -229,8 +229,8 @@ describe("what a learner cannot do on the API", () => {
       homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: false, higherEdPages: true, progressOverTime: true, examAbsences: true, reportCardPdf: true,
       familyReportCards: true, signatures: false, examScores: true, studyHelperChecks: true,
     });
-    // A pasted payment proof can be sent on the API, and so can a file with it (storage); there is no M-Pesa prompt.
-    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: false });
+    // A pasted payment proof can be sent on the API, and so can a file with it (storage); an M-Pesa prompt is offered per school (fetchMpesaPromptAvailable).
+    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true });
     initBackend({ kind: "supabase" });
     expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true });
     expect(Object.values(studentCapabilities()).filter((v) => v === false)).toEqual([false]);

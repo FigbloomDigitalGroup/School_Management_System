@@ -7,6 +7,9 @@ trigger (141 is reserved for another branch).
 
 ## What it answers
 
+> This is how a school *tells* parents where to pay by hand. A school's own M-Pesa (Daraja) connection, which sends the payment prompt to a
+> parent's phone, is separate and has its own paybill and secrets: see `MPESA-SCHOOL-CONNECTION.md`.
+
 A parent, a learner and the bursar cannot see how to pay the school: the M-Pesa paybill, the till, the bank details and a note ("quote the
 admission number"). A school administrator now sets them once on the school profile, and every member who may read the school reads them.
 

@@ -25,6 +25,7 @@ import { TermReceipts } from "../../components/signatures/ReceiptSignatures";
 import { FeeItemsEditor } from "./FeeItemsEditor";
 import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
 import { ArrearsCarryForwardModal } from "./SchoolOperations";
+import { MpesaConnectionStrip } from "./MpesaConnectionStrip";
 
 const feesKey = (tenantId: string, ...parts: (string | number | null)[]) => [tenantId, "fees", ...parts].join(":");
 
@@ -149,6 +150,8 @@ export function Fees() {
             {feeItems.length > 0 && <Button variant="accent" onClick={() => setBilling(true)}>Bill learners</Button>}
           </div>
         )}
+
+        <MpesaConnectionStrip />
 
         <FeeWidgets figures={figures} loading={termPending || (!!termId && amounts.loading)} money={money} active={filter} onFilter={setFilter} />
 

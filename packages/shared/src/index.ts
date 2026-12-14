@@ -53,6 +53,7 @@ export * from "./files";
 export * from "./functionsService";
 export * from "./edge";
 export * from "./mpesaPay";
+export * from "./mpesaConnection";
 export * from "./paymentSms";
 export * from "./paymentProofs";
 export * from "./uploads";

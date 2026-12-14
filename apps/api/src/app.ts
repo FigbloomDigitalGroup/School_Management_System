@@ -29,6 +29,7 @@ import { registerAcademicsHigherRoutes } from "./http/routes/academicsHigher.js"
 import { registerAttendanceRoutes } from "./http/routes/attendance.js";
 import { registerFinanceRoutes } from "./http/routes/finance.js";
 import { registerMpesaRoutes } from "./http/routes/mpesa.js";
+import { registerMpesaConnectionRoutes } from "./http/routes/mpesaConnection.js";
 import { registerCommunicationsRoutes } from "./http/routes/communications.js";
 import { registerMeNotificationRoutes } from "./http/routes/meNotifications.js";
 import { registerNotificationRoutes } from "./http/routes/notifications.js";
@@ -73,7 +74,8 @@ import { registerHolidayRoutes } from "./http/routes/holidays.js";
 import { registerSchoolOperationsRoutes } from "./http/routes/schoolOperations.js";
 import { registerPlatformConsoleSchoolsRoutes } from "./http/routes/platformConsoleSchools.js";
 import { registerPlatformSyncRoutes } from "./http/routes/platformSync.js";
-import { mpesaProviderFromConfig, type MpesaProvider } from "./modules/finance/mpesaProvider.js";
+import type { MpesaProvider } from "./modules/finance/mpesaProvider.js";
+import { FixedProviderSource, mpesaProviderSourceFromConfig, type MpesaProviderSource } from "./modules/finance/mpesaCredentials.js";
 
 export interface RouteEntry {
   method: string;
@@ -87,8 +89,11 @@ declare module "fastify" {
     appConfig: AppConfig;
     /** Readiness state: flipped by the shutdown sequence (FIG-1617). */
     lifecycle: Lifecycle;
-    /** Stage 11 M-Pesa provider (Daraja when configured; a fake in tests). */
-    mpesaProvider: MpesaProvider;
+    /**
+     * Where a school's M-Pesa provider comes from: its own Daraja connection (migration 176), PayHero, or a fixed fake in tests.
+     * Ask it inside the school's own transaction; never read credentials anywhere else.
+     */
+    mpesaProviders: MpesaProviderSource;
   }
   interface FastifyRequest {
     /** Aborts when the client goes away before the response is finished (F-C3). */
@@ -97,8 +102,10 @@ declare module "fastify" {
 }
 
 export interface AppDependencies {
-  /** Overrides the provider built from config (tests use a deterministic fake). */
+  /** One fixed provider for every school (tests use a deterministic fake). */
   mpesaProvider?: MpesaProvider;
+  /** Overrides how a school's provider is found (tests of the per-school connection use a source with a stubbed Safaricom). */
+  mpesaProviderSource?: MpesaProviderSource;
 }
 
 export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDependencies = {}) {
@@ -172,7 +179,10 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   });
 
   app.decorate("appConfig", config);
-  app.decorate("mpesaProvider", deps.mpesaProvider ?? mpesaProviderFromConfig(config));
+  app.decorate(
+    "mpesaProviders",
+    deps.mpesaProviderSource ?? (deps.mpesaProvider ? new FixedProviderSource(deps.mpesaProvider) : mpesaProviderSourceFromConfig(config)),
+  );
   const lifecycle: Lifecycle = { draining: false };
   app.decorate("lifecycle", lifecycle);
 
@@ -245,6 +255,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerAttendanceRoutes(app, pool);
   await registerFinanceRoutes(app, pool);
   await registerMpesaRoutes(app, pool);
+  await registerMpesaConnectionRoutes(app, pool);
   await registerCommunicationsRoutes(app, pool);
   await registerMeNotificationRoutes(app, pool);
   await registerNotificationRoutes(app, pool);

@@ -5,6 +5,7 @@ import { buildApp } from "../src/app.js";
 import { withSystemTenantTransaction } from "../src/db/systemTenantTransaction.js";
 import { FINANCE_REQUEST_SCHEMAS } from "../src/http/routes/finance.js";
 import { createPrompt, recordPushOutcome } from "../src/modules/finance/mpesa.js";
+import { SchoolDarajaSource } from "../src/modules/finance/mpesaCredentials.js";
 import type { MpesaProvider } from "../src/modules/finance/mpesaProvider.js";
 import { createTestApp, type FixtureIds } from "./support.js";
 import { loadSpec, responseSchema, validate } from "./support/openapiConformance.js";
@@ -75,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(45); // 44 + FIG-1883 arrears carry-forward
+    expect(financeOps().length).toBe(49); // 44 + FIG-1883 arrears carry-forward + the school's own M-Pesa connection (get, put, delete, test)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -291,6 +292,37 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     expect(typeof ackSchema).not.toBe("string");
     expect(validate(spec, ackSchema as Json, ok.json())).toEqual([]);
     covered.add("POST /v1/mpesa/callback");
+
+    // the school's own M-Pesa connection (migration 176): needs an app whose provider source keeps school connections (the app above uses one fixed
+    // fake for every school) and a stubbed Safaricom, so a second app is built over the same database; the session token works across both
+    const connConfig = { ...ctx.config, mpesaCredentialsKey: "contract-connection-key-0123456789abcdef", mpesaCallbackSecret: SECRET, mpesaCallbackUrl: "http://localhost/v1/mpesa/callback" };
+    const stubSafaricom = (async () => new Response(JSON.stringify({ access_token: "contract-token", expires_in: "3599" }), { status: 200 })) as typeof fetch;
+    const connApp = await buildApp(connConfig, ctx.runtimePool, { mpesaProviderSource: new SchoolDarajaSource(connConfig, stubSafaricom) });
+    await connApp.ready();
+    const connection = `${F}/mpesa/connection`;
+    for (const [method, template, payload] of [
+      ["GET", connection, undefined],
+      ["PUT", connection, { shortcode: "174379", environment: "sandbox", consumer_key: "contractConsumerKey1", consumer_secret: "contractConsumerSecret1", passkey: "contractPasskey0123456789" }],
+      ["POST", `${connection}/test`, undefined],
+      ["DELETE", connection, undefined],
+    ] as const) {
+      const res = await connApp.inject({
+        method,
+        url: template.replace("{tenantId}", ids.tenantA),
+        headers: { authorization: `Bearer ${token}`, "x-tenant-id": ids.tenantA },
+        ...(payload === undefined ? {} : { payload: payload as Json }),
+      });
+      const schema = responseSchema(spec, method, template, res.statusCode);
+      if (res.statusCode !== 200 || typeof schema === "string") problems.push(`${method} ${template}: unexpected ${res.statusCode} ${res.body.slice(0, 200)}`);
+      else {
+        const errs = validate(spec, schema, res.json());
+        if (errs.length) problems.push(`${method} ${template}: ${errs.slice(0, 5).join("; ")}`);
+        else covered.add(`${method} ${template}`);
+        // whatever the school typed is never in an answer
+        expect(res.body).not.toMatch(/contractConsumer|contractPasskey/);
+      }
+    }
+    await connApp.close();
 
     expect(problems).toEqual([]);
     const missing = financeOps().filter((k) => !covered.has(k));

@@ -163,6 +163,9 @@ export type SecurityEventType =
   | "finance.unmatched.resolved"
   | "finance.unmatched.reopened"
   | "finance.mpesa.prompt_withdrawn"
+  | "finance.mpesa.connection_saved" // a school connected or replaced its own M-Pesa paybill and Daraja keys (migration 176); never carries a secret
+  | "finance.mpesa.connection_tested" // "Test connection": the outcome only
+  | "finance.mpesa.connection_removed" // a school disconnected; the secrets were wiped
   | "finance.reconciliation.resolved"
   | "finance.ai_helper.settings_updated"
   | "job.succeeded"

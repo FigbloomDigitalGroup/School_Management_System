@@ -212,10 +212,15 @@ export interface FeesCapabilities {
   invoiceSignatures: boolean;
   /** Opening uploaded proof files from object storage (API proofs carry file metadata only until A5 / FIG-1873). */
   proofFiles: boolean;
+  /**
+   * API only: the "Connect M-Pesa" screen (admin/mpesa), where the school's finance administrator enters the school's OWN paybill and Daraja keys
+   * (apps/api migration 176). Supabase has one platform-wide Daraja setup and no such screen.
+   */
+  mpesaConnection: boolean;
 }
 
-const FEES_ON_SUPABASE: FeesCapabilities = { invoiceSignatures: true, proofFiles: true };
-const FEES_ON_API: FeesCapabilities = { invoiceSignatures: false, proofFiles: true };
+const FEES_ON_SUPABASE: FeesCapabilities = { invoiceSignatures: true, proofFiles: true, mpesaConnection: false };
+const FEES_ON_API: FeesCapabilities = { invoiceSignatures: false, proofFiles: true, mpesaConnection: true };
 
 export function feesCapabilities(): FeesCapabilities {
   return onApi() ? FEES_ON_API : FEES_ON_SUPABASE;
@@ -605,7 +610,11 @@ export interface ParentCapabilities {
   paymentProofSubmit: boolean;
   /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
   paymentProofFiles: boolean;
-  /** Online M-Pesa: a prompt sent to the family's phone. Off on the API build until Daraja is connected (FIG-1874): the "Pay with M-Pesa" button then reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details. */
+  /**
+   * Online M-Pesa: a prompt sent to the family's phone. True where the backend can send one. On the API build it is decided PER SCHOOL as well: the school must have
+   * connected its own paybill and tested it (apps/api migration 176), which a screen reads with `fetchMpesaPromptAvailable`; until that says yes the "Pay with M-Pesa"
+   * button reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details (`mpesaPromptStart` is the starting answer).
+   */
   mpesaPrompt: boolean;
   /** The school's own paybill, till and bank details under "How to pay" (W2.20: read from the school record, GET /v1/tenants/{tenantId}, which every member of the school may read). */
   schoolPaymentDetails: boolean;
@@ -625,7 +634,7 @@ const PARENT_ON_SUPABASE: ParentCapabilities = {
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: false, signatures: false, calls: false, childProfile: true,
   progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: true, activityEvents: true,
-  medicationRequests: false, sickBayNotices: true, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: false, schoolPaymentDetails: true,
+  medicationRequests: false, sickBayNotices: true, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true,
   childLogins: false, timetablePage: true,
 };
 
@@ -1252,7 +1261,11 @@ export interface StudentCapabilities {
   paymentProofSubmit: boolean;
   /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
   paymentProofFiles: boolean;
-  /** Online M-Pesa: a prompt sent to the family's phone. Off on the API build until Daraja is connected (FIG-1874): the "Pay with M-Pesa" button then reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details. */
+  /**
+   * Online M-Pesa: a prompt sent to the family's phone. True where the backend can send one. On the API build it is decided PER SCHOOL as well: the school must have
+   * connected its own paybill and tested it (apps/api migration 176), which a screen reads with `fetchMpesaPromptAvailable`; until that says yes the "Pay with M-Pesa"
+   * button reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details (`mpesaPromptStart` is the starting answer).
+   */
   mpesaPrompt: boolean;
   /** "Your score", released results and a review of a marked paper under Exams & tests (the API marks a learner's attempt but tells them no score). */
   examScores: boolean;
@@ -1269,7 +1282,7 @@ const STUDENT_ON_SUPABASE: StudentCapabilities = {
 const STUDENT_ON_API: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: false, higherEdPages: true,
   progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: true,
-  signatures: false, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: false, examScores: true, studyHelperChecks: true,
+  signatures: false, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, examScores: true, studyHelperChecks: true,
 };
 
 export function studentCapabilities(): StudentCapabilities {

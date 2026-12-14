@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { calendarDateString } from "../schemas.js";
 import { CarryForwardBody } from "./schoolOperations.js";
+import { MpesaConnectionBody } from "./mpesaConnection.js";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import { withSystemTenantTransaction } from "../../db/systemTenantTransaction.js";
@@ -183,6 +184,8 @@ export const FINANCE_REQUEST_SCHEMAS = {
   [`POST ${T}/invoices/{invoiceId}/adjustments`]: AdjustBody,
   [`POST ${T}/payments`]: PaymentBody,
   [`POST ${T}/mpesa/prompts`]: PromptBody,
+  // registered in routes/mpesaConnection.ts (migration 176), listed here because it is a finance operation of the contract
+  [`PUT ${T}/mpesa/connection`]: MpesaConnectionBody,
   [`POST ${T}/proofs`]: ProofBody,
   [`POST ${T}/proofs/{proofId}/reject`]: ReasonBody,
   [`POST ${T}/reconciliation-runs`]: ReconBody,
@@ -629,10 +632,11 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
   app.post(`${P}/mpesa/prompts`, async (request, reply) => {
     const params = request.params as { tenantId: string };
     const body = parseOrThrow(PromptBody, request.body, "invoice_id, amount_minor and msisdn are required");
-    const provider = app.mpesaProvider;
     const started = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await invoiceForPayer(tx, auth.authz, params.tenantId, body.invoice_id);
-      if (!provider.configured) throw serviceUnavailable("M-Pesa payments are not available right now");
+      // the school's OWN connection (migration 176): read here, in its own transaction; the call to Safaricom is made after it commits
+      const provider = await app.mpesaProviders.forPrompt(tx, params.tenantId);
+      if (!provider.configured) throw serviceUnavailable("M-Pesa payments are not set up for this school yet");
       const prompt = await createPrompt(tx, {
         tenantId: params.tenantId,
         actorUserId: auth.user.id,
@@ -640,12 +644,12 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
         settleDelaySeconds: app.appConfig.mpesaSettleDelaySeconds,
         ip,
       });
-      return { ...prompt, userId: auth.user.id };
+      return { ...prompt, userId: auth.user.id, provider };
     });
     if (started.reused) return reply.status(200).send({ payment: started.payment, reused: true });
-    let pushResult: Awaited<ReturnType<typeof provider.stkPush>> | { error: true };
+    let pushResult: Awaited<ReturnType<typeof started.provider.stkPush>> | { error: true };
     try {
-      pushResult = await provider.stkPush({
+      pushResult = await started.provider.stkPush({
         amountMinor: started.payment.amount_minor,
         msisdn: body.msisdn,
         accountReference: `FIG-${started.payment.invoice_id.slice(0, 8)}`,
@@ -820,12 +824,14 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
         [params.tenantId, params.paymentId],
       );
       if (!found.rows[0]) throw notFound("Payment not found");
-      return { userId: auth.user.id, ip, checkout: found.rows[0].checkout_request_id, status: found.rows[0].status };
+      // the school's own connection, read here (inside its transaction); Safaricom is asked after it
+      const mpesa = await app.mpesaProviders.forQuery(tx, params.tenantId);
+      return { userId: auth.user.id, ip, checkout: found.rows[0].checkout_request_id, status: found.rows[0].status, mpesa };
     });
     let provider: ProviderView = { kind: "unavailable" };
-    if (started.status === "pending" && started.checkout && app.mpesaProvider.configured) {
+    if (started.status === "pending" && started.checkout && started.mpesa.configured) {
       try {
-        provider = { kind: "query", result: await app.mpesaProvider.stkQuery(started.checkout) };
+        provider = { kind: "query", result: await started.mpesa.stkQuery(started.checkout) };
       } catch {
         provider = { kind: "unavailable" }; // an unreachable provider is not evidence of anything
       }

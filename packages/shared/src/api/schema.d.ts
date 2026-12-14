@@ -3666,6 +3666,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/mpesa/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the school's own M-Pesa connection
+         * @description Whether this school has connected its own M-Pesa paybill (migration 176) and whether it has been tested. The school's finance administrator only (`resource.finance.administer`). The connection's secrets are never returned by any operation: there is no field that could hold one. `available` is false when this deployment keeps no school connections (the Daraja gateway is not selected or its key is not set), in which case connecting answers 503.
+         */
+        get: operations["financeGetMpesaConnection"];
+        /**
+         * Connect (or replace) the school's own M-Pesa paybill
+         * @description The school's finance administrator enters its own paybill and the secrets of its own Daraja app. They are stored encrypted and are never returned, logged or put in an audit event. Needs a recent sign-in (403 `reauth_required` otherwise). ANY save clears the proof: the connection must be tested again (POST .../test) before a parent or learner can be sent a payment prompt. The `production` environment is accepted only when the API itself runs in production (400 otherwise). The paybill or the environment cannot change while a payment prompt is still in progress (409). 503 when this deployment keeps no school connections. Money from the school's parents goes straight to this paybill; the platform never holds it.
+         */
+        put: operations["financePutMpesaConnection"];
+        post?: never;
+        /**
+         * Disconnect the school's own M-Pesa paybill
+         * @description Wipes the three stored secrets. The row is kept (finance data is never deleted) with the paybill and the time and person of the disconnect, for the audit trail. Needs a recent sign-in (403 `reauth_required` otherwise). Refused while a payment prompt is still in progress (409), because its status could no longer be asked of Safaricom. Disconnecting a school that is not connected is a no-op.
+         */
+        delete: operations["financeDeleteMpesaConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/mpesa/connection/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test the school's own M-Pesa connection
+         * @description Asks Safaricom for an access token with the stored key and secret, and nothing else: no money moves. `ok` marks the connection tested (a payment prompt can then be sent); `auth_failed` means Safaricom refused the key or secret and withdraws the mark; `unreachable` means Safaricom could not be reached and proves nothing either way. The paybill and the last of the secrets are only proved by a real payment prompt. 409 when the school has not connected, or when the connection was changed while it was being tested. 503 when this deployment keeps no school connections.
+         */
+        post: operations["financeTestMpesaConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/proofs": {
         parameters: {
             query?: never;
@@ -9104,6 +9152,8 @@ export interface components {
             paymentBankDetails?: string | null;
             /** @description A note for payers, such as the account to quote (1 to 500 characters), or null. */
             paymentNotes?: string | null;
+            /** @description Can a parent or a learner be sent an M-Pesa payment prompt for this school? True only once the school has connected its own paybill and tested it (GET .../finance/mpesa/connection). A plain yes or no: nothing about the connection itself is shown to every member. */
+            mpesaPromptAvailable?: boolean;
         };
         /** @enum {string} */
         PlatformSchoolStatus: "active" | "trial" | "onboarding" | "overdue" | "suspended" | "setup_stalled";
@@ -11848,6 +11898,32 @@ export interface components {
             invoice_id: string;
             amount_minor: number;
             msisdn: string;
+        };
+        FinanceMpesaConnectionRequest: {
+            shortcode: string;
+            /** @enum {string} */
+            environment: "sandbox" | "production";
+            consumer_key: string;
+            consumer_secret: string;
+            passkey: string;
+        };
+        /** @description A school's own M-Pesa connection (migration 176). It holds no secret and has no field that could. */
+        FinanceMpesaConnection: {
+            /** @description This deployment can keep schools' M-Pesa connections (the Daraja gateway is selected and its key is set). */
+            available: boolean;
+            connected: boolean;
+            shortcode_kind: "paybill" | null;
+            shortcode: string | null;
+            environment: ("sandbox" | "production") | null;
+            /** @description The key and secret have been proved with Safaricom since the connection was last changed. A payment prompt needs this. */
+            verified: boolean;
+            /** Format: date-time */
+            verified_at: string | null;
+            last_test_outcome: ("ok" | "auth_failed" | "unreachable") | null;
+            /** Format: date-time */
+            last_tested_at: string | null;
+            /** Format: date-time */
+            updated_at: string | null;
         };
         FinanceSubmitProofRequest: {
             /** Format: uuid */
@@ -23041,6 +23117,153 @@ export interface operations {
                 };
             };
             /** @description M-Pesa is not configured or temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    financeGetMpesaConnection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["FinanceMpesaConnection"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financePutMpesaConnection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceMpesaConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["FinanceMpesaConnection"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            /** @description This deployment keeps no school M-Pesa connections. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    financeDeleteMpesaConnection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["FinanceMpesaConnection"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeTestMpesaConnection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        outcome: "ok" | "auth_failed" | "unreachable";
+                        connection: components["schemas"]["FinanceMpesaConnection"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            /** @description This deployment keeps no school M-Pesa connections. */
             503: {
                 headers: {
                     [name: string]: unknown;
