@@ -20,6 +20,7 @@ jest.mock("@figbloom/shared", () => ({
   onApi: jest.fn(() => true),
   fetchAllTenants: jest.fn(),
   fetchSchoolAdmins: jest.fn(),
+  apiProvisionSchool: jest.fn(),
   apiFetchPlatformOrganizations: jest.fn(),
   apiFetchPlatformOrgSignups: jest.fn(),
   apiApprovePlatformOrgSignup: jest.fn(),
@@ -56,6 +57,10 @@ describe("Platform console screens", () => {
     m(shared.fetchSchoolAdmins).mockResolvedValue([
       { id: "ad-1", full_name: "Principal One", email: "principal@alliance.ac.ke", staff_title: "Principal" },
     ]);
+    m(shared.apiProvisionSchool).mockResolvedValue({
+      school: { tenantId: "t-new", organizationId: "org-new" },
+      invitation: { id: "inv-1", role: "school_admin", expiresAt: "2027-01-01", delivery: "sent", token: null },
+    });
     m(shared.apiFetchPlatformOrganizations).mockResolvedValue([
       { id: "org-1", name: "Kenya Schools Group", slug: "ksg", kind: "group_owner", status: "active", createdAt: "2026-01-01", schoolCount: 3 },
     ]);
@@ -133,6 +138,22 @@ describe("Platform console screens", () => {
     });
     expect(shared.fetchSchoolAdmins).toHaveBeenCalledWith("t-1");
     expect(screen.getByText("Principal One")).toBeTruthy();
+
+    fireEvent.press(screen.getByText("Close"));
+    fireEvent.press(screen.getByText("+ Onboard school"));
+    fireEvent.changeText(screen.getByPlaceholderText("e.g. Karibu Girls High School"), "Karibu High");
+    fireEvent.changeText(screen.getByPlaceholderText("principal@school.ac.ke"), "head@karibu.ac.ke");
+    await act(async () => {
+      fireEvent.press(screen.getByText("Provision school"));
+    });
+    expect(shared.apiProvisionSchool).toHaveBeenCalledWith({
+      schoolName: "Karibu High",
+      slug: "karibu-high",
+      adminEmail: "head@karibu.ac.ke",
+      adminName: undefined,
+      organizationName: undefined,
+    });
+    expect(screen.getByText("School provisioned cleanly.")).toBeTruthy();
   });
 
   it("renders PlatformOrganizations and approves a pending sign-up", async () => {

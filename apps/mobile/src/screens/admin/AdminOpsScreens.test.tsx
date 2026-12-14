@@ -18,11 +18,20 @@ jest.mock("@figbloom/shared", () => ({
   setBehaviourIncident: jest.fn(),
   voidBehaviourEntry: jest.fn(),
   fetchActivities: jest.fn(),
+  createActivity: jest.fn(),
+  updateActivity: jest.fn(),
+  addActivityMembers: jest.fn(),
+  removeActivityMember: jest.fn(),
+  fetchActiveLearners: jest.fn(),
   fetchMemberCounts: jest.fn(),
   fetchActivityMembers: jest.fn(),
   fetchActivityEvents: jest.fn(),
   fetchInventory: jest.fn(),
   fetchInventoryIssues: jest.fn(),
+  fetchInventoryPeople: jest.fn(),
+  saveInventoryItem: jest.fn(),
+  issueInventoryItem: jest.fn(),
+  setItemRetired: jest.fn(),
   closeInventoryIssue: jest.fn(),
   fetchAuditEvents: jest.fn(),
 }));
@@ -84,6 +93,11 @@ describe("Admin M4 operational screens", () => {
     m(shared.fetchActivityMembers).mockResolvedValue([
       { studentId: "l-1", name: "Kevin Mwangi", className: "Form 3", role: "Captain", joinedOn: "2026-01-15" },
     ]);
+    m(shared.fetchActiveLearners).mockResolvedValue([{ id: "l-2", name: "Grace Achieng", className: "Form 2" }]);
+    m(shared.createActivity).mockResolvedValue("act-new");
+    m(shared.updateActivity).mockResolvedValue(undefined);
+    m(shared.addActivityMembers).mockResolvedValue(undefined);
+    m(shared.removeActivityMember).mockResolvedValue(undefined);
     m(shared.fetchActivityEvents).mockResolvedValue([]);
 
     m(shared.fetchInventory).mockResolvedValue([
@@ -135,6 +149,14 @@ describe("Admin M4 operational screens", () => {
       },
     ]);
     m(shared.closeInventoryIssue).mockResolvedValue(undefined);
+    m(shared.saveInventoryItem).mockResolvedValue(undefined);
+    m(shared.issueInventoryItem).mockResolvedValue(undefined);
+    m(shared.setItemRetired).mockResolvedValue(undefined);
+    m(shared.fetchInventoryPeople).mockResolvedValue({
+      learners: [{ id: "l-1", full_name: "Amina Said", admission_no: "ADM-12", class_id: "c-1" }],
+      staff: [{ id: "s-1", full_name: "Grace Njeri", role: "teacher", staff_title: "Teacher" }],
+      classes: [],
+    });
 
     m(shared.fetchAuditEvents).mockResolvedValue([
       {
@@ -180,6 +202,19 @@ describe("Admin M4 operational screens", () => {
     });
     expect(shared.fetchActivityMembers).toHaveBeenCalledWith("act-1");
     expect(screen.getByText("Kevin Mwangi")).toBeTruthy();
+
+    fireEvent.press(screen.getByText("Close"));
+    fireEvent.press(screen.getByText("+ Add club"));
+    fireEvent.changeText(screen.getByPlaceholderText("e.g. Science Club"), "Debate Club");
+    await act(async () => {
+      fireEvent.press(screen.getByText("Save club"));
+    });
+    expect(shared.createActivity).toHaveBeenCalledWith("tenant-1", {
+      name: "Debate Club",
+      category: "club",
+      description: "",
+      meetingSchedule: "",
+    });
   });
 
   it("renders AdminInventory and closes an issued item", async () => {
@@ -195,6 +230,40 @@ describe("Admin M4 operational screens", () => {
       fireEvent.press(screen.getByText("Save"));
     });
     expect(shared.closeInventoryIssue).toHaveBeenCalledWith("iss-1", "returned", "good", "");
+  });
+
+  it("adds and issues inventory items from AdminInventory", async () => {
+    await renderIn("light", <AdminInventory session={session} />);
+    await act(async () => {});
+
+    fireEvent.press(screen.getByText("+ Add item"));
+    fireEvent.changeText(screen.getByPlaceholderText("e.g. Microscope"), "Oscilloscope");
+    await act(async () => {
+      fireEvent.press(screen.getByText("Save item"));
+    });
+    expect(shared.saveInventoryItem).toHaveBeenCalledWith(
+      "tenant-1",
+      expect.objectContaining({ name: "Oscilloscope", category: "other", tracking: "stock", quantity: 1 }),
+      undefined,
+    );
+
+    fireEvent.press(screen.getByText("Chemistry Beakers"));
+    await act(async () => {
+      fireEvent.press(screen.getByText("Issue item"));
+    });
+    fireEvent.press(screen.getByText("Choose learner"));
+    fireEvent.press(screen.getByText("Amina Said"));
+    await act(async () => {
+      fireEvent.press(screen.getByText("Confirm issue"));
+    });
+    expect(shared.issueInventoryItem).toHaveBeenCalledWith({
+      tenantId: "tenant-1",
+      itemId: "inv-1",
+      holder: { kind: "learner", studentId: "l-1" },
+      quantity: 1,
+      dueOn: null,
+      note: "",
+    });
   });
 
   it("renders AdminAudit and searches events", async () => {
