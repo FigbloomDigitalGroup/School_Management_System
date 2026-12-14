@@ -211,7 +211,8 @@ describe("OA-1 runtime conformance tour", () => {
     await call("POST", `${T}/assessments/{assessmentId}/marks/bulk`, v, { marks: [{ learner_id: v.learnerId, score: 20, grade: "C", row_version: 1 }] });
     await call("GET", `${T}/assessments/{assessmentId}/marks`, v);
     await call("POST", `${T}/assessments/{assessmentId}/publish`, v, {});
-    await call("POST", `${T}/assessments/{assessmentId}/mark-corrections`, v, { learner_id: v.learnerId, score: 22, grade: "C", reason: "Tour correction", row_version: 1 });
+    // the bulk write above updated the mark (version 1 -> 2), so the correction must name version 2
+    await call("POST", `${T}/assessments/{assessmentId}/mark-corrections`, v, { learner_id: v.learnerId, score: 22, grade: "C", reason: "Tour correction", row_version: 2 });
     await call("POST", `${T}/assessments/{assessmentId}/close`, v);
     await call("GET", `${T}/assessments/{assessmentId}/mark-corrections`, v);
     await call("PATCH", `${T}/assessments/{assessmentId}`, v, { title: "Tour exam, renamed" }); // migration 129
