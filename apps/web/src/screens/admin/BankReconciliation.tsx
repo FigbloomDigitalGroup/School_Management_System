@@ -7,47 +7,10 @@ import { Modal } from "../../components/ui/Modal";
 import { TextField } from "../../components/ui/Field";
 import { useToast } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
-
-type MatchStatus = "unmatched" | "auto_matched" | "manual_matched" | "ignored";
-
-interface BankStatement {
-  id: string;
-  bank_name: string;
-  account_number: string;
-  statement_from: string | null;
-  statement_to: string | null;
-  currency: string;
-  row_count: number;
-  matched_count: number;
-  unmatched_count: number;
-  status: "open" | "reconciled";
-  created_at: string;
-}
-
-interface BankStatementLine {
-  id: string;
-  line_no: number;
-  txn_date: string;
-  reference: string | null;
-  description: string;
-  amount_minor: number;
-  direction: "credit" | "debit";
-  match_status: MatchStatus;
-  matched_payment_id: string | null;
-  matched_invoice_id: string | null;
-  match_note: string | null;
-}
-
-interface StatementDetail {
-  statement: BankStatement;
-  summary: {
-    total_credits_minor: number;
-    matched_credits_minor: number;
-    unmatched_credits_minor: number;
-    total_debits_minor: number;
-  };
-  lines: BankStatementLine[];
-}
+import {
+  apiGetBankStatement, apiIgnoreBankLine, apiImportBankStatement, apiListBankStatements, apiMatchBankLine, userMessage,
+  type BankMatchStatus as MatchStatus, type BankStatement, type BankStatementDetail as StatementDetail, type BankStatementLine,
+} from "@figbloom/shared";
 
 const STATUS_TONE: Record<MatchStatus, Tone> = {
   auto_matched: "ok",
@@ -55,18 +18,6 @@ const STATUS_TONE: Record<MatchStatus, Tone> = {
   unmatched: "warn",
   ignored: "muted",
 };
-
-function apiBaseUrl(): string {
-  return (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
-}
-
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem("figbloom_api_token") ?? localStorage.getItem("api_token");
-  return {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
 
 function fmtKes(minor: number): string {
   return `KES ${(minor / 100).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -81,6 +32,7 @@ export function BankReconciliation() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<StatementDetail | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Upload form
   const [showUpload, setShowUpload] = useState(false);
@@ -99,31 +51,26 @@ export function BankReconciliation() {
   const [busy, setBusy] = useState(false);
 
   async function loadStatements() {
-    const base = apiBaseUrl();
-    if (!base) return;
     setLoading(true);
     try {
-      const res = await fetch(`${base}/v1/tenants/${tenant.id}/finance/bank-reconciliation/statements?limit=30`, {
-        headers: authHeaders(),
-      });
-      if (!res.ok) return;
-      const json = (await res.json()) as { statements?: BankStatement[] };
-      const list = json.statements ?? [];
+      const list = await apiListBankStatements(tenant.id);
       setStatements(list);
+      setLoadError(null);
       if (!selectedId && list[0]) setSelectedId(list[0].id);
+    } catch (err) {
+      // A refused or failed read must not look like "no statements yet".
+      setLoadError(userMessage(err));
     } finally {
       setLoading(false);
     }
   }
 
   async function loadDetail(statementId: string) {
-    const base = apiBaseUrl();
-    if (!base) return;
-    const res = await fetch(`${base}/v1/tenants/${tenant.id}/finance/bank-reconciliation/statements/${statementId}`, {
-      headers: authHeaders(),
-    });
-    if (!res.ok) return;
-    setDetail((await res.json()) as StatementDetail);
+    try {
+      setDetail(await apiGetBankStatement(tenant.id, statementId));
+    } catch (err) {
+      toast(userMessage(err), "error");
+    }
   }
 
   useEffect(() => {
@@ -148,27 +95,16 @@ export function BankReconciliation() {
     }
     setUploading(true);
     try {
-      const res = await fetch(`${apiBaseUrl()}/v1/tenants/${tenant.id}/finance/bank-reconciliation/statements`, {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({
-          bank_name: bankName.trim(),
-          account_number: accountNumber.trim(),
-          csv_text: csvText,
-        }),
-      });
-      const json = (await res.json().catch(() => ({}))) as { statement?: BankStatement; error?: { message?: string } };
-      if (!res.ok || !json.statement) {
-        toast(json.error?.message ?? "Failed to import bank statement.", "error");
-        return;
-      }
-      toast(`Imported ${json.statement.row_count} lines (${json.statement.matched_count} auto-matched).`);
+      const statement = await apiImportBankStatement(tenant.id, { bankName, accountNumber, csvText });
+      toast(`Imported ${statement.row_count} lines (${statement.matched_count} auto-matched).`);
       setShowUpload(false);
       setBankName("");
       setAccountNumber("");
       setCsvText("");
       await loadStatements();
-      setSelectedId(json.statement.id);
+      setSelectedId(statement.id);
+    } catch (err) {
+      toast(userMessage(err), "error");
     } finally {
       setUploading(false);
     }
@@ -182,23 +118,7 @@ export function BankReconciliation() {
     }
     setBusy(true);
     try {
-      const res = await fetch(
-        `${apiBaseUrl()}/v1/tenants/${tenant.id}/finance/bank-reconciliation/lines/${matchingLine.id}/match`,
-        {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({
-            ...(matchPaymentId.trim() ? { payment_id: matchPaymentId.trim() } : {}),
-            ...(matchInvoiceId.trim() ? { invoice_id: matchInvoiceId.trim() } : {}),
-            ...(matchNote.trim() ? { note: matchNote.trim() } : {}),
-          }),
-        },
-      );
-      const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      if (!res.ok) {
-        toast(json.error?.message ?? "Could not match bank line.", "error");
-        return;
-      }
+      await apiMatchBankLine(tenant.id, matchingLine.id, { paymentId: matchPaymentId, invoiceId: matchInvoiceId, note: matchNote });
       toast("Bank transaction matched.");
       setMatchingLine(null);
       setMatchInvoiceId("");
@@ -206,6 +126,8 @@ export function BankReconciliation() {
       setMatchNote("");
       if (selectedId) await loadDetail(selectedId);
       await loadStatements();
+    } catch (err) {
+      toast(userMessage(err), "error");
     } finally {
       setBusy(false);
     }
@@ -218,24 +140,14 @@ export function BankReconciliation() {
     }
     setBusy(true);
     try {
-      const res = await fetch(
-        `${apiBaseUrl()}/v1/tenants/${tenant.id}/finance/bank-reconciliation/lines/${ignoringLine.id}/ignore`,
-        {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({ note: ignoreNote.trim() }),
-        },
-      );
-      const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      if (!res.ok) {
-        toast(json.error?.message ?? "Could not ignore line.", "error");
-        return;
-      }
+      await apiIgnoreBankLine(tenant.id, ignoringLine.id, ignoreNote);
       toast("Bank line marked as ignored.");
       setIgnoringLine(null);
       setIgnoreNote("");
       if (selectedId) await loadDetail(selectedId);
       await loadStatements();
+    } catch (err) {
+      toast(userMessage(err), "error");
     } finally {
       setBusy(false);
     }
@@ -270,9 +182,12 @@ export function BankReconciliation() {
         <div className="grid gap-6 lg:grid-cols-[0.35fr_0.65fr]">
           <section className="rounded-xl border border-line bg-white p-4">
             <h2 className="mb-3 text-[14px] font-semibold text-ink">Imported statements</h2>
+            {loadError && (
+              <p role="alert" className="mb-2 text-[12.5px] text-warn-ink">Could not load bank statements: {loadError}</p>
+            )}
             {loading && statements.length === 0 ? (
               <p className="text-[13px] text-ink-mute">Loading statements…</p>
-            ) : statements.length === 0 ? (
+            ) : loadError ? null : statements.length === 0 ? (
               <p className="text-[13px] text-ink-mute">No bank statements uploaded yet.</p>
             ) : (
               <ul className="space-y-2">
