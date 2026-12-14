@@ -4,7 +4,7 @@ import { useNavigation } from "@react-navigation/native";
 import { CircleAlert, FileText } from "lucide-react-native";
 import {
   MATERIAL_KIND_LABEL, PHONE_UPLOAD_LIMIT_BYTES, createFileMaterial, createMaterial, fetchTeacherClasses, fetchTeacherSubjectsForClass, fileProblem,
-  formatFileSize, kindForLink, kindForMime, mediaSummary, mimeForFile, setMaterialPublished, updateMaterial, validateLink, validateMaterial,
+  formatFileSize, kindForLink, kindForMime, mediaSummary, mimeForFile, onApi, setMaterialPublished, updateMaterial, validateLink, validateMaterial,
   type ClassGroup, type MaterialRow, type Subject,
 } from "@figbloom/shared";
 import { accentFor, HIT } from "../../theme";
@@ -36,7 +36,8 @@ export function TeacherMaterialEditor({ session, route }: { session: TeacherSess
   const [classId, setClassId] = useState<string | null>(material?.classId ?? null);
   const [subjects, setSubjects] = useState<Subject[] | null>(null);
   const [subjectId, setSubjectId] = useState<string | null>(material?.subjectId ?? null);
-  const [source, setSource] = useState<Source>("file");
+  const apiMode = onApi();
+  const [source, setSource] = useState<Source>(apiMode ? "link" : "file");
   const [picked, setPicked] = useState<PickedFile | null>(null);
   const [link, setLink] = useState("");
   const [title, setTitle] = useState(material?.title ?? "");
@@ -166,29 +167,31 @@ export function TeacherMaterialEditor({ session, route }: { session: TeacherSess
                 </View>
               ) : (
                 <>
-                  <View style={{ gap: 8 }} accessibilityRole="radiogroup">
-                    {([
-                      ["file", "Upload a file", `Notes, a worksheet, slides, a picture, a recording, or a video up to ${formatFileSize(PHONE_UPLOAD_LIMIT_BYTES)}.`],
-                      ["link", "Paste a link", "A YouTube, Vimeo or Google Drive video, or any web page. It opens in the phone's own app for it."],
-                    ] as const).map(([key, label, hint]) => {
-                      const on = source === key;
-                      return (
-                        <Tap
-                          key={key}
-                          accessibilityRole="radio"
-                          accessibilityState={{ selected: on, disabled: saving }}
-                          disabled={saving}
-                          onPress={() => { setSource(key); setError(""); }}
-                          style={{ ...HIT, borderRadius: t.radius.lg, padding: 12, borderWidth: on ? 2 : 1, borderColor: on ? accentInk(a.deep) : fieldLine, backgroundColor: on ? `${a.deep}14` : t.appSurface.card }}
-                        >
-                          <Text style={{ fontSize: 14, fontWeight: "600", color: t.appSurface.ink }}>{label}</Text>
-                          <Text style={[s.faint, { marginTop: 2 }]}>{hint}</Text>
-                        </Tap>
-                      );
-                    })}
-                  </View>
+                  {!apiMode && (
+                    <View style={{ gap: 8 }} accessibilityRole="radiogroup">
+                      {([
+                        ["file", "Upload a file", `Notes, a worksheet, slides, a picture, a recording, or a video up to ${formatFileSize(PHONE_UPLOAD_LIMIT_BYTES)}.`],
+                        ["link", "Paste a link", "A YouTube, Vimeo or Google Drive video, or any web page. It opens in the phone's own app for it."],
+                      ] as const).map(([key, label, hint]) => {
+                        const on = source === key;
+                        return (
+                          <Tap
+                            key={key}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected: on, disabled: saving }}
+                            disabled={saving}
+                            onPress={() => { setSource(key); setError(""); }}
+                            style={{ ...HIT, borderRadius: t.radius.lg, padding: 12, borderWidth: on ? 2 : 1, borderColor: on ? accentInk(a.deep) : fieldLine, backgroundColor: on ? `${a.deep}14` : t.appSurface.card }}
+                          >
+                            <Text style={{ fontSize: 14, fontWeight: "600", color: t.appSurface.ink }}>{label}</Text>
+                            <Text style={[s.faint, { marginTop: 2 }]}>{hint}</Text>
+                          </Tap>
+                        );
+                      })}
+                    </View>
+                  )}
 
-                  {source === "file" ? (
+                  {!apiMode && source === "file" ? (
                     <View style={{ gap: 8 }}>
                       <Button variant="secondary" label={picked ? "Choose a different file" : "Choose a file"} disabled={saving} onPress={() => void choose()} />
                       {picked && (

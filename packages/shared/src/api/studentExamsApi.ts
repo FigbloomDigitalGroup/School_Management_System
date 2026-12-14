@@ -3,6 +3,7 @@ import type { Answers, AttemptSession, ExamPaperRow, SittingQuestion } from "../
 import type { StudentPaper } from "../studentExams";
 import { apiClient } from "./client";
 import { isApiError } from "./errors";
+import { apiFetchChildOnlineExams } from "./examPapersApi";
 import { apiFetchOwnLearner } from "./ownLearner";
 import { familyTenantId } from "./parentApi";
 import type { components } from "./schema";
@@ -131,6 +132,40 @@ export async function apiLoadStudentPapers(): Promise<StudentPaper[]> {
         state: p.mode === "read" ? undefined : stateFromStudentExam(p),
         result: undefined,
         total: undefined,
+        apiRules: { skewMs: skewFromWindowState(p.window_state, paper.opensAt, paper.closesAt, now), graceMs: API_ATTEMPT_GRACE_MS },
+      };
+    });
+}
+
+/** A parent's view of one child's published online exams (and any released scores). */
+export async function apiLoadChildPapers(learnerId: string): Promise<StudentPaper[]> {
+  const { exams } = await apiFetchChildOnlineExams(learnerId);
+  const now = Date.now();
+  return exams
+    .filter((p) => p.mode === "read" || p.question_count > 0)
+    .map((p) => {
+      const paper = paperFromStudentExam(p);
+      const latest = p.attempts[p.attempts.length - 1];
+      const hasScore = p.results_released && latest && typeof latest.score === "number";
+      return {
+        paper,
+        state: p.mode === "read" ? undefined : stateFromStudentExam(p),
+        result: hasScore
+          ? {
+            id: latest.id,
+            studentId: learnerId,
+            attemptNo: p.attempts.length,
+            startedAt: latest.started_at,
+            submittedAt: latest.submitted_at,
+            answers: {},
+            questionMarks: {},
+            questionNotes: {},
+            autoScore: null,
+            finalScore: latest.score ?? null,
+            feedback: null,
+          }
+          : undefined,
+        total: hasScore ? (paper.maxScore ?? undefined) : undefined,
         apiRules: { skewMs: skewFromWindowState(p.window_state, paper.opensAt, paper.closesAt, now), graceMs: API_ATTEMPT_GRACE_MS },
       };
     });

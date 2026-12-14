@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "./backend";
-import { NotOnApiError } from "./capabilities";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./api/client";
+import { setApiActiveRole } from "./api/ownLearner";
 import { forgetApiSchools } from "./api/sessionApi";
 import { createMemoryTokenStore, type TokenStore } from "./api/tokenStore";
 import { BASE, createFakeApi, type FakeRoute } from "./testing/fakeApi";
@@ -206,10 +206,26 @@ describe("fetchLearnerHome", () => {
     await expect(fetchLearnerHome("s1")).rejects.toThrow("boom");
   });
 
-  it("on the API says the learner's home is not there (the API's learner has none), and asks nothing", async () => {
-    const api = bootApi({});
-    await expect(fetchLearnerHome("s1")).rejects.toBeInstanceOf(NotOnApiError);
-    expect(api.calls).toHaveLength(0);
+  it("on the API reads the child's home fields from GET /me/children (and returns null when missing or student)", async () => {
+    const api = bootApi({
+      [`GET /v1/tenants/${SCHOOL}/me/children`]: {
+        body: {
+          children: [{
+            learner_id: "s1", full_name: "Amina", admission_no: "A1", boarding: false,
+            relationship: "mother", is_primary_payer: true, class: null,
+            ...HOME,
+          }],
+        },
+      },
+    });
+    setApiActiveTenant(SCHOOL);
+    setApiActiveRole("parent");
+    expect(await fetchLearnerHome("s1")).toEqual(HOME);
+    expect(await fetchLearnerHome("missing")).toBeNull();
+    setApiActiveRole("student");
+    expect(await fetchLearnerHome("s1")).toBeNull();
+    setApiActiveRole(null);
+    expect(api.callsTo(`GET /v1/tenants/${SCHOOL}/me/children`)).toHaveLength(2);
   });
 });
 

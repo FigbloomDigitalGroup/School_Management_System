@@ -1,4 +1,6 @@
 import { apiAskBloomChat } from "./api/aiApi";
+import { apiClient } from "./api/client";
+import { apiArchiveAiChat, apiCreateAiChat, apiListAiChats, apiUpdateAiChat } from "./api/modulesApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
@@ -100,8 +102,44 @@ export function chatTitleFrom(question: string): string {
 
 // ------------------------------------------------------------------ saved chats
 
+interface ApiAiChat {
+  id: string;
+  title: string;
+  updated_at: string;
+  messages: AiChatTurn[];
+}
+
+function asApiChat(raw: Record<string, unknown>): ApiAiChat {
+  const msgs = Array.isArray(raw.messages)
+    ? raw.messages
+      .filter((m): m is { role?: unknown; content?: unknown } => !!m && typeof m === "object")
+      .map((m): AiChatTurn => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: typeof m.content === "string" ? m.content : "",
+      }))
+    : [];
+  return {
+    id: typeof raw.id === "string" ? raw.id : "",
+    title: typeof raw.title === "string" ? raw.title : "New chat",
+    updated_at: typeof raw.updated_at === "string" ? raw.updated_at : new Date().toISOString(),
+    messages: msgs,
+  };
+}
+
+function aiTenantId(tenantId?: string): string {
+  const id = tenantId ?? apiClient().activeTenant();
+  if (!id) throw new Error("No active school selected.");
+  return id;
+}
+
 export async function fetchAiChats(): Promise<AiChat[]> {
-  if (onApi()) throw new NotOnApiError("Saved Bloom chats");
+  if (onApi()) {
+    const { chats } = await apiListAiChats(aiTenantId());
+    return chats
+      .map(asApiChat)
+      .map((c) => ({ id: c.id, title: c.title, updated_at: c.updated_at, web_search: false }))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  }
   const { data, error } = await supabase().from("ai_chats").select("id, title, updated_at, web_search").order("updated_at", { ascending: false }).limit(200);
   if (error) throw new Error(error.message);
   return (data ?? []) as AiChat[];
@@ -119,7 +157,19 @@ const asMessage = (r: MessageRow): AiChatMessage => ({ ...r, sources: parseChatS
 const MESSAGE_COLUMNS = "id, role, content, created_at, sources, attachments";
 
 export async function fetchAiChatMessages(chatId: string): Promise<AiChatMessage[]> {
-  if (onApi()) throw new NotOnApiError("Saved Bloom chats");
+  if (onApi()) {
+    const { chats } = await apiListAiChats(aiTenantId());
+    const raw = chats.map(asApiChat).find((c) => c.id === chatId);
+    if (!raw) return [];
+    return raw.messages.map((m, i) => ({
+      id: `${chatId}:${i}`,
+      role: m.role,
+      content: m.content,
+      created_at: raw.updated_at,
+      sources: [],
+      attachments: [],
+    }));
+  }
   const { data, error } = await supabase().from("ai_chat_messages")
     .select(MESSAGE_COLUMNS).eq("chat_id", chatId).order("created_at").order("id");
   if (error) throw new Error(error.message);
@@ -127,7 +177,11 @@ export async function fetchAiChatMessages(chatId: string): Promise<AiChatMessage
 }
 
 export async function createAiChat(tenantId: string, title: string, webSearch = true): Promise<AiChat> {
-  if (onApi()) throw new NotOnApiError("Saved Bloom chats");
+  if (onApi()) {
+    const { chat } = await apiCreateAiChat(title.slice(0, 120) || "New chat", [], tenantId);
+    const parsed = asApiChat(chat);
+    return { id: parsed.id, title: parsed.title, updated_at: parsed.updated_at, web_search: false };
+  }
   const { data, error } = await supabase().from("ai_chats")
     .insert({ tenant_id: tenantId, title: title.slice(0, 120) || "New chat", web_search: webSearch })
     .select("id, title, updated_at, web_search").single();
@@ -137,29 +191,52 @@ export async function createAiChat(tenantId: string, title: string, webSearch = 
 
 /** Remembers the chat's "Search the web" toggle. */
 export async function setAiChatWebSearch(chatId: string, on: boolean): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Saved Bloom chats");
+  if (onApi()) return;
   const { error } = await supabase().from("ai_chats").update({ web_search: on }).eq("id", chatId);
   if (error) throw new Error(error.message);
 }
 
 export async function renameAiChat(chatId: string, title: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Saved Bloom chats");
   const t = title.trim().slice(0, 120);
   if (!t) throw new Error("Give the chat a name.");
+  if (onApi()) {
+    await apiUpdateAiChat(chatId, { title: t }, aiTenantId());
+    return;
+  }
   const { error } = await supabase().from("ai_chats").update({ title: t }).eq("id", chatId);
   if (error) throw new Error(error.message);
 }
 
 export async function deleteAiChat(chatId: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Saved Bloom chats");
+  if (onApi()) {
+    await apiArchiveAiChat(chatId, aiTenantId());
+    return;
+  }
   const { error } = await supabase().from("ai_chats").delete().eq("id", chatId);
   if (error) throw new Error(error.message);
 }
 
 /** Saves turns in order; created_at is stamped one millisecond apart so a question always sorts before its answer. */
 export async function saveAiChatTurns(chatId: string, turns: (AiChatTurn & { sources?: AiChatSource[]; attachments?: string[] })[]): Promise<AiChatMessage[]> {
-  if (onApi()) throw new NotOnApiError("Saved Bloom chats");
   if (!turns.length) return [];
+  if (onApi()) {
+    const tid = aiTenantId();
+    const { chats } = await apiListAiChats(tid);
+    const existing = chats.map(asApiChat).find((c) => c.id === chatId)?.messages ?? [];
+    const next = [...existing, ...turns.map((t) => ({ role: t.role, content: t.content }))];
+    const { chat } = await apiUpdateAiChat(chatId, { messages: next }, tid);
+    const parsed = asApiChat(chat);
+    const startIdx = existing.length;
+    const base = Date.now();
+    return turns.map((t, i) => ({
+      id: `${parsed.id}:${startIdx + i}`,
+      role: t.role,
+      content: t.content,
+      created_at: new Date(base + i).toISOString(),
+      sources: t.sources ? parseChatSources(t.sources) : [],
+      attachments: t.role === "user" && t.attachments?.length ? t.attachments.slice(0, CHAT_MAX_ATTACHMENTS).map(attachmentName) : [],
+    }));
+  }
   const base = Date.now();
   const { data, error } = await supabase().from("ai_chat_messages").insert(
     turns.map((t, i) => ({
@@ -176,7 +253,19 @@ export async function saveAiChatTurns(chatId: string, turns: (AiChatTurn & { sou
 
 /** Drops the last answer (Regenerate), so the question can be asked again. */
 export async function deleteAiChatMessage(messageId: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Saved Bloom chats");
+  if (onApi()) {
+    const sep = messageId.lastIndexOf(":");
+    const rawIdx = sep > 0 ? messageId.slice(sep + 1) : "";
+    if (sep <= 0 || !/^\d+$/.test(rawIdx)) throw new NotOnApiError("Deleting one Bloom message");
+    const chatId = messageId.slice(0, sep);
+    const idx = Number(rawIdx);
+    const tid = aiTenantId();
+    const { chats } = await apiListAiChats(tid);
+    const chat = chats.map(asApiChat).find((c) => c.id === chatId);
+    if (!chat || idx >= chat.messages.length) return;
+    await apiUpdateAiChat(chatId, { messages: chat.messages.filter((_, i) => i !== idx) }, tid);
+    return;
+  }
   const { error } = await supabase().from("ai_chat_messages").delete().eq("id", messageId);
   if (error) throw new Error(error.message);
 }

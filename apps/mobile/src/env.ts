@@ -8,6 +8,9 @@
 export const BACKEND: string | undefined = process.env.BACKEND;
 export const API_URL: string | undefined = process.env.API_URL;
 
+/** Client error reporting (src/lib/errorReporting.ts): the collector's address. Blank or missing = off. Needs a transport too (FIG-1886). */
+export const ERROR_REPORTING_DSN: string | undefined = process.env.ERROR_REPORTING_DSN;
+
 /** Legacy Supabase archive only (not required when BACKEND=api). */
 export const SUPABASE_URL: string = process.env.SUPABASE_URL ?? "";
 /** Legacy Supabase archive only (not required when BACKEND=api). */

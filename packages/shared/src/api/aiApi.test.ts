@@ -649,17 +649,35 @@ describe("NotOnApiError guards for unsupported AI/edge functions", () => {
     await expect(invokeEdge("ai-assist", {}, { timeoutMs: 1000 })).rejects.toBeInstanceOf(NotOnApiError);
   });
 
-  // The API now has the chat routes (GET/POST /ai/chats, PATCH /ai/chats/{chatId}, POST .../archive; apiListAiChats and friends in
-  // modulesApi.ts), but the shared chat-history helpers in aiChat.ts are not wired to them yet, so they still refuse before any call.
-  it("still throws NotOnApiError for the saved Bloom chat helpers, which do not call the API chat routes yet", async () => {
-    boot();
-    await expect(fetchAiChats()).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(fetchAiChatMessages("c1")).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(createAiChat(T, "Chat")).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(setAiChatWebSearch("c1", false)).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(renameAiChat("c1", "New")).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(deleteAiChat("c1")).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(saveAiChatTurns("c1", [])).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(deleteAiChatMessage("m1")).rejects.toBeInstanceOf(NotOnApiError);
+  it("wires the saved Bloom chat helpers to /v1/tenants/{t}/ai/chats", async () => {
+    const chat = {
+      id: "c1",
+      title: "Fractions plan",
+      messages: [
+        { role: "user" as const, content: "Make a starter" },
+        { role: "assistant" as const, content: "Start with halves." },
+      ],
+      created_at: "2026-11-24T12:00:00Z",
+      updated_at: "2026-11-24T12:05:00Z",
+    };
+    boot({
+      [`GET /v1/tenants/${T}/ai/chats`]: { body: { chats: [chat] } },
+      [`POST /v1/tenants/${T}/ai/chats`]: { status: 201, body: { chat: { ...chat, messages: [] } } },
+      [`PATCH /v1/tenants/${T}/ai/chats/c1`]: { body: { chat } },
+      [`POST /v1/tenants/${T}/ai/chats/c1/archive`]: { body: { ok: true } },
+    });
+
+    expect(await fetchAiChats()).toEqual([{ id: "c1", title: "Fractions plan", updated_at: "2026-11-24T12:05:00Z", web_search: false }]);
+    expect(await fetchAiChatMessages("c1")).toMatchObject([
+      { id: "c1:0", role: "user", content: "Make a starter" },
+      { id: "c1:1", role: "assistant", content: "Start with halves." },
+    ]);
+    await createAiChat(T, "Fractions plan", true);
+    await setAiChatWebSearch("c1", false);
+    await renameAiChat("c1", "Updated title");
+    await saveAiChatTurns("c1", [{ role: "user", content: "Next step" }]);
+    await deleteAiChatMessage("c1:1");
+    await deleteAiChat("c1");
+    await expect(deleteAiChatMessage("opaque-id")).rejects.toBeInstanceOf(NotOnApiError);
   });
 });

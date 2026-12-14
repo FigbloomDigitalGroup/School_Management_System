@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { isApiError } from "@figbloom/shared";
+import { isApiError, reportError } from "@figbloom/shared";
 
 interface Props {
   children: ReactNode;
@@ -31,12 +31,13 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     const requestId = requestIdOf(error);
-    // Structured console report ready to forward to the crash-reporting SDK once FIG-1886 provisions the account.
     console.error("[Figbloom ErrorBoundary]", {
       message: error.message,
       requestId,
       componentStack: info.componentStack,
     });
+    // Does nothing unless the build has a DSN and a transport (FIG-1886 has not chosen the vendor); the console line above stays.
+    reportError(error, { source: "react", requestId: requestId ?? undefined, componentStack: info.componentStack ?? undefined });
   }
 
   render() {

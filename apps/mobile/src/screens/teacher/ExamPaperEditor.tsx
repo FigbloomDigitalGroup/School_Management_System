@@ -3,9 +3,10 @@ import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import { CircleAlert, FileText } from "lucide-react-native";
 import {
-  PAPER_KIND_LABEL, PHONE_UPLOAD_LIMIT_BYTES, applyPaperImport, createExamPaper, fetchAiStatus, fetchCurrentTermExams, fetchPaperContent, fetchTeacherClasses,
-  fetchTeacherSubjectsForClass, flaggedQuestionsBanner, flaggedQuestionsProblem, formatFileSize, fromLocalInput, publishProblem, questionsToCheck,
-  saveExamQuestions, savePaperBody, setPaperFile, setPaperPublished, updateExamPaper, validatePaper, validateQuestions,
+  PAPER_KIND_LABEL, PHONE_UPLOAD_LIMIT_BYTES, aiCapabilities, applyPaperImport, createExamPaper, createOnlineExamPaper, examPapersCapabilities,
+  fetchAiStatus, fetchCurrentTermExams, fetchPaperContent, fetchTeacherClasses, fetchTeacherSubjectsForClass, flaggedQuestionsBanner,
+  flaggedQuestionsProblem, formatFileSize, fromLocalInput, onApi, publishProblem, questionsToCheck, saveExamQuestions, savePaperBody,
+  setPaperFile, setPaperPublished, updateExamPaper, updateOnlineExamPaper, validatePaper, validateQuestions,
   type ClassGroup, type ExamPaperRow, type PaperImportDraft, type PaperKind, type PaperMode, type QuestionDraft, type ReviewQuestion, type Subject,
 } from "@figbloom/shared";
 import { accentFor, HIT } from "../../theme";
@@ -65,6 +66,9 @@ export function TeacherExamPaperEditor({ session, route }: { session: TeacherSes
   const [picked, setPicked] = useState<PickedFile | null>(null);
   const [removeFile, setRemoveFile] = useState(false);
   const [questions, setQuestions] = useState<ReviewQuestion[]>([]);
+  const apiMode = onApi();
+  const paperCaps = examPapersCapabilities();
+  const aiCaps = aiCapabilities();
   // Bloom's import is offered only where the school has switched AI on; unknown counts as off.
   const [aiOn, setAiOn] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -170,14 +174,15 @@ export function TeacherExamPaperEditor({ session, route }: { session: TeacherSes
     }, { hasFile });
     if (!checked.ok) { setError(checked.message); return; }
 
+    const replaceQuestionsOnApi = !apiMode || !paper || questions.length > 0;
     let qs: QuestionDraft[] = questions;
-    if (mode === "online" && !locked) {
+    if (mode === "online" && !locked && replaceQuestionsOnApi) {
       const q = validateQuestions(questions);
       if (!q.ok) { setError(q.message); return; }
       qs = q.value;
     }
     if (publish && mode === "online" && toCheck) { setError(flaggedQuestionsProblem(toCheck)); return; }
-    if (publish) {
+    if (publish && replaceQuestionsOnApi) {
       const problem = publishProblem({ mode, hasContent: hasFile || !!checked.value.body, questionCount: qs.length });
       if (problem) { setError(problem); return; }
     }
@@ -186,12 +191,49 @@ export function TeacherExamPaperEditor({ session, route }: { session: TeacherSes
     setError("");
     try {
       let id = paper?.id ?? createdId.current;
-      if (id) await updateExamPaper(id, checked.value);
-      else id = createdId.current = await createExamPaper(session.tenantId, checked.value);
-      await savePaperBody(id, checked.value.body);
-      if (picked) await setPaperFile(id, await uploadExamPaperFile(session.tenantId, id, picked));
-      else if (removeFile) await setPaperFile(id, null);
-      if (mode === "online" && !locked) await saveExamQuestions(id, qs);
+      if (apiMode || paperCaps.oneStepCreate) {
+        if (id) {
+          await updateOnlineExamPaper(id, {
+            title: checked.value.title,
+            kind: checked.value.kind,
+            mode: checked.value.mode,
+            instructions: checked.value.instructions,
+            body: mode === "read" ? checked.value.body : undefined,
+            opensAt: checked.value.opensAt,
+            closesAt: checked.value.closesAt,
+            durationMinutes: mode === "online" ? checked.value.durationMinutes : null,
+            examId: checked.value.examId,
+            ...(mode === "online" && !locked && qs.length > 0
+              ? { questions: qs }
+              : mode === "read" && !locked
+                ? { clearQuestions: true, maxScore: paper?.maxScore ?? 100 }
+                : {}),
+          });
+        } else {
+          id = createdId.current = await createOnlineExamPaper(session.tenantId, {
+            classId: checked.value.classId,
+            subjectId: checked.value.subjectId,
+            title: checked.value.title,
+            maxScore: mode === "online" ? qs.reduce((sum, q) => sum + q.points, 0) : (paper?.maxScore ?? 100),
+            questions: mode === "online" ? qs : [],
+            kind: checked.value.kind,
+            mode: checked.value.mode,
+            instructions: checked.value.instructions,
+            body: checked.value.body,
+            opensAt: checked.value.opensAt,
+            closesAt: checked.value.closesAt,
+            durationMinutes: checked.value.durationMinutes,
+            examId: checked.value.examId,
+          });
+        }
+      } else {
+        if (id) await updateExamPaper(id, checked.value);
+        else id = createdId.current = await createExamPaper(session.tenantId, checked.value);
+        await savePaperBody(id, checked.value.body);
+        if (picked) await setPaperFile(id, await uploadExamPaperFile(session.tenantId, id, picked));
+        else if (removeFile) await setPaperFile(id, null);
+        if (mode === "online" && !locked) await saveExamQuestions(id, qs);
+      }
       if (publish && !paper?.publishedAt) await setPaperPublished(id, true);
       busyRef.current = null;
       nav.goBack();
@@ -327,27 +369,35 @@ export function TeacherExamPaperEditor({ session, route }: { session: TeacherSes
                 </Text>
               </View>
 
-              <View style={{ gap: 8, padding: 12, borderRadius: t.radius.lg, backgroundColor: t.appSurface.page }}>
-                <Text style={[s.small, { fontWeight: "600", color: t.appSurface.ink }]}>{mode === "read" ? "The paper" : "Reference sheet (optional)"}</Text>
-                <Text style={s.faint}>
-                  {mode === "read" ? "Upload it as a PDF or a picture, type it in below, or both. Learners can open it from when the paper opens." : "A formula sheet, map or passage learners can open while they sit the paper."}
-                </Text>
-                {paper?.fileName && !picked && !removeFile && (
-                  <View style={[s.row, { gap: 10 }]}>
-                    <FileText size={20} color={accentInk(a.deep)} />
-                    <Text numberOfLines={1} style={{ flex: 1, color: t.appSurface.ink, fontSize: 13.5, fontWeight: "600" }}>{paper.fileName}</Text>
-                    <Button variant="quiet" tint={a.deep} label="Open" onPress={() => void openCurrentFile()} style={{ paddingHorizontal: 8 }} />
-                    <Button variant="quiet" tint={t.status.warnInk} label="Remove file" disabled={locking} onPress={() => setRemoveFile(true)} style={{ paddingHorizontal: 8 }} />
-                  </View>
-                )}
-                {picked && <Text style={s.small}>{picked.name}{picked.sizeBytes ? ` · ${formatFileSize(picked.sizeBytes)}` : ""}</Text>}
-                <Button variant="secondary" label={picked || (paper?.fileName && !removeFile) ? "Choose a different file" : "Choose a PDF or picture"} disabled={locking} onPress={() => void choose()} />
-                {mode === "read" && (
-                  <Field label="Or type the paper" value={body} onChangeText={(v) => { setBody(v); setError(""); }} placeholder="Type the paper here." multiline editable={!locking && contentReady} />
-                )}
-              </View>
+              {(mode === "read" || !apiMode) && (
+                <View style={{ gap: 8, padding: 12, borderRadius: t.radius.lg, backgroundColor: t.appSurface.page }}>
+                  <Text style={[s.small, { fontWeight: "600", color: t.appSurface.ink }]}>{mode === "read" ? "The paper" : "Reference sheet (optional)"}</Text>
+                  <Text style={s.faint}>
+                    {mode === "read"
+                      ? apiMode
+                        ? "Type the paper in below. Learners can open it from when the paper opens."
+                        : "Upload it as a PDF or a picture, type it in below, or both. Learners can open it from when the paper opens."
+                      : "A formula sheet, map or passage learners can open while they sit the paper."}
+                  </Text>
+                  {!apiMode && paper?.fileName && !picked && !removeFile && (
+                    <View style={[s.row, { gap: 10 }]}>
+                      <FileText size={20} color={accentInk(a.deep)} />
+                      <Text numberOfLines={1} style={{ flex: 1, color: t.appSurface.ink, fontSize: 13.5, fontWeight: "600" }}>{paper.fileName}</Text>
+                      <Button variant="quiet" tint={a.deep} label="Open" onPress={() => void openCurrentFile()} style={{ paddingHorizontal: 8 }} />
+                      <Button variant="quiet" tint={t.status.warnInk} label="Remove file" disabled={locking} onPress={() => setRemoveFile(true)} style={{ paddingHorizontal: 8 }} />
+                    </View>
+                  )}
+                  {!apiMode && picked && <Text style={s.small}>{picked.name}{picked.sizeBytes ? ` · ${formatFileSize(picked.sizeBytes)}` : ""}</Text>}
+                  {!apiMode && (
+                    <Button variant="secondary" label={picked || (paper?.fileName && !removeFile) ? "Choose a different file" : "Choose a PDF or picture"} disabled={locking} onPress={() => void choose()} />
+                  )}
+                  {mode === "read" && (
+                    <Field label={apiMode ? "Paper text" : "Or type the paper"} value={body} onChangeText={(v) => { setBody(v); setError(""); }} placeholder="Type the paper here." multiline editable={!locking && contentReady} />
+                  )}
+                </View>
+              )}
 
-              {mode === "online" && !locked && contentReady && aiOn && (
+              {mode === "online" && !locked && contentReady && aiOn && aiCaps.aiDrafting && (
                 importing ? (
                   <PaperImport
                     session={session}

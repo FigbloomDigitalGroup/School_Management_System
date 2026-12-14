@@ -9,6 +9,7 @@ import {
 import { accentFor, HIT } from "../../theme";
 import { PillPicker } from "../../components/PillPicker";
 import { Skeleton } from "../../components/Skeleton";
+import { holdMarks } from "../../lib/heldWrites";
 import { queue } from "../../storage";
 import type { TeacherSession } from "../../teacherNavigation";
 import { TeacherCbeGradebookBody } from "./CbeGradebook";
@@ -239,7 +240,7 @@ export function TeacherGradebook({ session }: { session: TeacherSession }) {
       }
       // No signal, or the server isn't answering: hold the marks on this phone rather
       // than losing what was typed; they send by themselves once there is signal.
-      await queue.enqueue("marks", rows);
+      await holdMarks(rows, session.tenantId, classId ?? "");
       setStatus("Saved on this phone. Will send when you have signal.");
     } finally {
       setBusy(false);

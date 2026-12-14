@@ -15,6 +15,10 @@ interface ImportMetaEnv {
   readonly VITE_GOOGLE_OAUTH_CLIENT_ID?: string;
   readonly VITE_GOOGLE_PICKER_API_KEY?: string;
   readonly VITE_GOOGLE_CLOUD_PROJECT_NUMBER?: string;
+  /** Client error reporting (lib/errorReporting.ts): the collector's address. Blank or missing = off. Needs a transport too (FIG-1886). */
+  readonly VITE_ERROR_REPORTING_DSN?: string;
+  /** The build's identity (a git SHA or a version), sent with an error report so it can be matched to a release. Optional. */
+  readonly VITE_RELEASE?: string;
   /** Set by Vite: true under `vite` dev, false in `vite build`. */
   readonly DEV: boolean;
 }

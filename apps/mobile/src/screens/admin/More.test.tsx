@@ -17,21 +17,26 @@ const session: StaffSession = {
   adminAreas: [], school: { name: "Kijani Ridge", slug: "kijani" }, title: null,
 };
 
-/** Every screen a full admin has before HR says anything about leave. */
+/** Every screen a full admin has on Supabase before HR says anything about leave. */
 const WITHOUT_HR = ["Fees", "People", "SickBay", "Buses", "Behaviour", "Visitors", "Activities", "Inventory", "Audit", "Announcements", "Chats", "SchoolChats", "CallLog", "Leave"];
 
 describe("which admin screens a person is offered", () => {
-  it("is every screen for a full admin, once HR says they approve leave and they apply through it", () => {
-    expect(adminScreensFor("all", { approver: true, staffLeave: true })).toEqual([...ADMIN_SCREENS]);
+  it("is every Supabase screen for a full admin, once HR says they approve leave and they apply through it", () => {
+    expect(adminScreensFor("all", { approver: true, staffLeave: true })).toEqual(ADMIN_SCREENS.filter((s) => !s.onlyOnApi));
   });
-  it("leaves the call log out on the API build, where there are no calls yet, and keeps every other screen", () => {
+  it("shows Operations and leaves out CallLog and SchoolChats on the API build", () => {
     initBackend({ kind: "api", apiUrl: "https://api.test" });
     try {
-      expect(adminScreensFor("all").map((s) => s.to)).toEqual(WITHOUT_HR.filter((to) => to !== "CallLog"));
+      const apiList = adminScreensFor("all").map((s) => s.to);
+      expect(apiList).toContain("Operations");
+      expect(apiList).not.toContain("CallLog");
+      expect(apiList).not.toContain("SchoolChats");
     } finally {
       initBackend({ kind: "supabase" });
     }
     expect(adminScreensFor("all").map((s) => s.to)).toContain("CallLog");
+    expect(adminScreensFor("all").map((s) => s.to)).toContain("SchoolChats");
+    expect(adminScreensFor("all").map((s) => s.to)).not.toContain("Operations");
   });
   it("leaves out the two HR screens until HR says so, whatever the areas", () => {
     expect(adminScreensFor("all").map((s) => s.to)).toEqual(WITHOUT_HR);

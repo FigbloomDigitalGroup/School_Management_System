@@ -1,3 +1,4 @@
+import { chatCapabilities } from "@figbloom/shared";
 import { Text, View } from "react-native";
 import { useCalls } from "./CallProvider";
 import { RIPPLE_ON_DARK } from "../ui/color";
@@ -10,6 +11,7 @@ import { Tap } from "../ui/Tap";
  */
 export function CallButtons({ otherId, name }: { otherId: string; name: string }) {
   const { call, busy } = useCalls();
+  if (!chatCapabilities().calls) return null;
   return (
     <View style={{ flexDirection: "row", gap: 8 }}>
       {([["Call", false], ["Video", true]] as const).map(([label, video]) => (
