@@ -318,3 +318,20 @@ describe("the git history", () => {
     expect(unexpected.map((n) => relative("", n))).toEqual([]);
   });
 });
+
+describe("the API session token (FIG-2015 to FIG-2018: three screens sent every call signed out)", () => {
+  // The web keeps the session as JSON under ONE key (apps/web/src/lib/apiTokenStore.ts) and the shared client reads it from there.
+  // Three screens once read "figbloom_api_token" / "api_token" from localStorage instead; nothing writes those, so no Authorization
+  // header went out and the API answered 401 to the bank page, the invoice sender and the teacher reports.
+  it("is never read from a localStorage key of a screen's own", () => {
+    const offenders = clientFiles().flatMap((rel) =>
+      codeLines(rel).filter(({ text }) => /["'`](figbloom_api_token|api_token)["'`]/.test(text)).map(({ n }) => `${rel}:${n}`));
+    expect(offenders).toEqual([]);
+  });
+
+  it("is put in an Authorization header only by the shared client, not by a web screen or component", () => {
+    const offenders = [...sourceFiles("apps/web/src/screens"), ...sourceFiles("apps/web/src/components")].flatMap((rel) =>
+      codeLines(rel).filter(({ text }) => /\bBearer\b/.test(text)).map(({ n }) => `${rel}:${n}`));
+    expect(offenders).toEqual([]);
+  });
+});

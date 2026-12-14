@@ -5,26 +5,10 @@ import { Button } from "../../components/ui/Button";
 import { SelectField, TextArea, TextField } from "../../components/ui/Field";
 import { useToast } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
-
-type ReportType = "daily" | "weekly" | "incident" | "progress" | "observation";
-type ReportStatus = "draft" | "submitted" | "reviewed";
-type InputMode = "typed" | "handwritten_ocr" | "hybrid";
-
-export interface TeacherReportRecord {
-  id: string;
-  report_type: ReportType;
-  report_date: string;
-  title: string;
-  input_mode: InputMode;
-  raw_ocr_text: string | null;
-  body: string;
-  ocr_confidence: number | null;
-  ocr_provider: string | null;
-  status: ReportStatus;
-  review_note: string | null;
-  created_at: string;
-  updated_at: string;
-}
+import {
+  apiCreateTeacherReport, apiInterpretHandwriting, apiListTeacherReports, apiUpdateTeacherReport, reportInputMode, userMessage,
+  type TeacherReportRecord, type TeacherReportStatus as ReportStatus, type TeacherReportType as ReportType,
+} from "@figbloom/shared";
 
 const REPORT_TYPE_OPTIONS: Array<{ value: ReportType; label: string }> = [
   { value: "daily", label: "Daily class report" },
@@ -39,18 +23,6 @@ const STATUS_TONE: Record<ReportStatus, Tone> = {
   submitted: "info",
   reviewed: "ok",
 };
-
-function apiBaseUrl(): string {
-  return (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
-}
-
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem("figbloom_api_token") ?? localStorage.getItem("api_token");
-  return {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -73,6 +45,7 @@ export function TeacherReports() {
 
   const [reports, setReports] = useState<TeacherReportRecord[]>([]);
   const [loadingList, setLoadingList] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [mode, setMode] = useState<"type" | "scan">("type");
@@ -91,16 +64,13 @@ export function TeacherReports() {
   const [saving, setSaving] = useState(false);
 
   async function loadReports() {
-    const base = apiBaseUrl();
-    if (!base) return;
     setLoadingList(true);
     try {
-      const res = await fetch(`${base}/v1/tenants/${tenant.id}/teacher-reports?limit=30`, {
-        headers: authHeaders(),
-      });
-      if (!res.ok) return;
-      const json = (await res.json()) as { reports?: TeacherReportRecord[] };
-      setReports(json.reports ?? []);
+      setReports(await apiListTeacherReports(tenant.id));
+      setLoadError(null);
+    } catch (err) {
+      // A refused or failed read must not look like "no reports yet".
+      setLoadError(userMessage(err));
     } finally {
       setLoadingList(false);
     }
@@ -160,44 +130,21 @@ export function TeacherReports() {
       toast("Capture or choose a handwritten photo first.", "error");
       return;
     }
-    const base = apiBaseUrl();
-    if (!base) {
-      toast("API URL is not configured.", "error");
-      return;
-    }
     setInterpreting(true);
     try {
-      const res = await fetch(`${base}/v1/tenants/${tenant.id}/teacher-reports/interpret-handwriting`, {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({
-          image_base64: previewUrl,
-          mime_type: imageMime,
-          report_type: reportType,
-        }),
+      const { transcribed_text, suggested_title, confidence, provider } = await apiInterpretHandwriting(tenant.id, {
+        imageDataUrl: previewUrl,
+        mimeType: imageMime,
+        reportType,
       });
-      const json = (await res.json().catch(() => ({}))) as {
-        interpretation?: {
-          transcribed_text: string;
-          suggested_title: string | null;
-          confidence: number | null;
-          provider: string;
-        };
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.interpretation) {
-        toast(json.error?.message ?? "Could not interpret handwriting. You can still type the report below.", "error");
-        return;
-      }
-      const { transcribed_text, suggested_title, confidence, provider } = json.interpretation;
       setRawOcrText(transcribed_text);
       setOcrConfidence(confidence);
       setOcrProvider(provider);
       setBody(transcribed_text);
       if (!title.trim() && suggested_title) setTitle(suggested_title);
       toast("Handwriting interpreted! Review and edit the text below before saving.");
-    } catch {
-      toast("Network error while interpreting handwriting.", "error");
+    } catch (err) {
+      toast(`${userMessage(err)} You can still type the report below.`, "error");
     } finally {
       setInterpreting(false);
     }
@@ -208,53 +155,25 @@ export function TeacherReports() {
       toast("Please enter both a report title and report text.", "error");
       return;
     }
-    const base = apiBaseUrl();
-    if (!base) {
-      toast("API URL is not configured.", "error");
-      return;
-    }
     setSaving(true);
     try {
-      const url = editingId
-        ? `${base}/v1/tenants/${tenant.id}/teacher-reports/${editingId}`
-        : `${base}/v1/tenants/${tenant.id}/teacher-reports`;
-      const method = editingId ? "PATCH" : "POST";
-      const payload = editingId
-        ? {
-            report_type: reportType,
-            report_date: reportDate,
-            title: title.trim(),
-            body: body.trim(),
-            submit,
-          }
-        : {
-            report_type: reportType,
-            report_date: reportDate,
-            title: title.trim(),
-            body: body.trim(),
-            input_mode: rawOcrText ? (body.trim() === rawOcrText.trim() ? "handwritten_ocr" : "hybrid") : "typed",
-            raw_ocr_text: rawOcrText,
-            ocr_confidence: ocrConfidence,
-            ocr_provider: ocrProvider,
-            source_image_mime: imageMime,
-            submit,
-          };
-
-      const res = await fetch(url, {
-        method,
-        headers: authHeaders(),
-        body: JSON.stringify(payload),
-      });
-      const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      if (!res.ok) {
-        toast(json.error?.message ?? "Could not save report.", "error");
-        return;
+      const draft = { reportType, reportDate, title, body, submit };
+      if (editingId) {
+        await apiUpdateTeacherReport(tenant.id, editingId, draft);
+      } else {
+        await apiCreateTeacherReport(tenant.id, draft, {
+          inputMode: reportInputMode(body, rawOcrText),
+          rawOcrText,
+          ocrConfidence,
+          ocrProvider,
+          sourceImageMime: imageMime,
+        });
       }
       toast(submit ? "Teacher report submitted." : "Draft saved.");
       resetForm();
       await loadReports();
-    } catch {
-      toast("Network error while saving report.", "error");
+    } catch (err) {
+      toast(userMessage(err), "error");
     } finally {
       setSaving(false);
     }
@@ -415,9 +334,12 @@ export function TeacherReports() {
             </Button>
           </div>
 
+          {loadError && (
+            <p role="alert" className="mb-2 text-[12.5px] text-warn-ink">Could not load your reports: {loadError}</p>
+          )}
           {loadingList && reports.length === 0 ? (
             <p className="text-[13px] text-ink-mute">Loading reports…</p>
-          ) : reports.length === 0 ? (
+          ) : loadError ? null : reports.length === 0 ? (
             <p className="text-[13px] text-ink-mute">No teacher reports saved yet.</p>
           ) : (
             <ul className="space-y-2.5">
