@@ -18,6 +18,7 @@ import { financeHarness } from "./support/financeHarness.js";
  * | modules/directory/staffMembers.ts | 1 | same                                               | invariant   | no |
  * | modules/finance/money.ts          | 1 | database money value is not a safe integer         | invariant   | no: finance_payments CHECK caps amounts at 1e11 |
  * | modules/finance/mpesa.ts          | 2 | operator context mismatch; settle without checkout | invariant   | no: the operator path answers 'inconclusive' first; callbacks and the job locate the payment BY checkout id |
+ * | modules/finance/mpesaCredentials.ts | 3 | encryption key not configured; a stored M-Pesa secret is unreadable (twice: wrong key, moved to another school or column, or damaged) | invariant / operational | no: the key is checked first (503 not_configured) so nothing is encrypted without it, and an unreadable secret is caught in SchoolDarajaSource.settingsOf, logged without any value, and that school's M-Pesa stays off until it connects again |
  * | modules/finance/mpesaProvider.ts  | 6 | provider unconfigured / auth / push / query failed | operational | no: every caller catches it (503 / inconclusive / retry) |
  * | modules/account/resendNotifier.ts | 4 | RESEND_API_KEY set but ACCOUNT_EMAIL_FROM / ACCOUNT_LINK_BASE_URL unusable | startup config | no: only index.ts main() calls resendNotifierFromEnv, before the server listens |
  * | modules/account/sesNotifier.ts    | 8 | EMAIL_PROVIDER=ses but the region, sender, link origin or credentials are unusable | startup config | no: only index.ts main() calls sesNotifierFromEnv, before the server listens |
@@ -44,6 +45,7 @@ const EXPECTED: Record<string, number> = {
   "modules/directory/staffMembers.ts": 1,
   "modules/finance/money.ts": 1,
   "modules/finance/mpesa.ts": 2,
+  "modules/finance/mpesaCredentials.ts": 3, // key unset (callers check connectionsAvailable first: 503 not_configured); an unreadable stored secret x2 (caught in SchoolDarajaSource.settingsOf: logged without a value, the school's M-Pesa is off until it reconnects)
   "modules/finance/mpesaProvider.ts": 6,
   "modules/finance/payheroProvider.ts": 4,
   "modules/inventory/inventory.ts": 1, // database bigint outside JS safe range; the write path cannot create this condition
