@@ -92,6 +92,11 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface ApiClient {
   get<P extends PathsFor<"get">>(path: P, opts: CallOptions<"get", P>): Promise<ApiResponse<"get", P>>;
+  /**
+   * A GET whose answer is a file (an invoice PDF), not JSON. Same token, school, timeout, sign-out on 401 and re-prompts as every other
+   * call; the file comes back as a Blob, and a refusal still throws the ApiError the server's JSON error describes.
+   */
+  getBlob<P extends PathsFor<"get">>(path: P, opts: CallOptions<"get", P>): Promise<Blob>;
   post<P extends PathsFor<"post">>(path: P, opts: CallOptions<"post", P>): Promise<ApiResponse<"post", P>>;
   put<P extends PathsFor<"put">>(path: P, opts: CallOptions<"put", P>): Promise<ApiResponse<"put", P>>;
   patch<P extends PathsFor<"patch">>(path: P, opts: CallOptions<"patch", P>): Promise<ApiResponse<"patch", P>>;
@@ -141,6 +146,8 @@ interface SendOptions extends CommonOptions {
   path?: Record<string, unknown>;
   query?: Record<string, unknown>;
   body?: unknown;
+  /** Read a good answer as a file (`getBlob`); a refusal is still read as the JSON error it is. */
+  asBlob?: boolean;
 }
 
 export function createApiClient(config: ApiClientConfig): ApiClient {
@@ -212,6 +219,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       opts.signal?.removeEventListener("abort", onCallerAbort);
     }
 
+    if (res.ok && opts.asBlob) return res.blob();
+
     let parsed: unknown;
     const text = await res.text().catch(() => "");
     if (text) { try { parsed = JSON.parse(text); } catch { parsed = undefined; } }
@@ -241,6 +250,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
   return {
     get: call("get") as ApiClient["get"],
+    getBlob: ((path: string, opts: object) => send("get", path, { ...(opts as SendOptions), asBlob: true }, false)) as ApiClient["getBlob"],
     post: call("post") as ApiClient["post"],
     put: call("put") as ApiClient["put"],
     patch: call("patch") as ApiClient["patch"],
