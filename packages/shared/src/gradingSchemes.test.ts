@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { CBC_RUBRIC_4, CBC_RUBRIC_8, gradingSchemeFor, rubricFor, summariseStrands } from "./gradingSchemes";
+import { LEVELS, LEVEL_ORDER } from "./levels";
+
+describe("every level is registered (a level left out falls back silently: KCSE letters, and no rubric)", () => {
+  it("gives every CBE level of Kenya a cbc scheme and a rubric, and the 8-4-4 level kcse and none", () => {
+    for (const level of LEVEL_ORDER) {
+      if (LEVELS[level].track === "cbe") {
+        expect(gradingSchemeFor("KE", level), `${level} scheme`).toBe("cbc");
+        expect(rubricFor("KE", level), `${level} rubric`).not.toBeNull();
+      } else {
+        expect(gradingSchemeFor("KE", level), `${level} scheme`).toBe("kcse");
+        expect(rubricFor("KE", level), `${level} rubric`).toBeNull();
+      }
+    }
+  });
+
+  it("judges Playgroup on the four-level rubric, like the rest of the early years", () => {
+    expect(gradingSchemeFor("KE", "playgroup")).toBe("cbc");
+    expect(rubricFor("KE", "playgroup")).toBe(CBC_RUBRIC_4);
+  });
+});
 
 describe("gradingSchemeFor", () => {
   it("Kenya: every CBE level gets cbc, 8-4-4 secondary gets kcse", () => {

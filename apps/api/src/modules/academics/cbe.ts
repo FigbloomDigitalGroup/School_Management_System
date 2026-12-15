@@ -126,6 +126,7 @@ export async function getProvenanceById(tx: Tx, input: { tenantId: string; id: s
 }
 
 export type LearningAreaLevel =
+  | "playgroup"
   | "pre_primary"
   | "primary"
   | "junior_secondary"

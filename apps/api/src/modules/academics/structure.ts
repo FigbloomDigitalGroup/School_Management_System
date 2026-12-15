@@ -567,7 +567,7 @@ export function assertSubjectYearRange(
   const band = LEVEL_YEAR[education_level];
   for (const [field, value] of [["min_form_level", min_form_level], ["max_form_level", max_form_level]] as const) {
     if (value != null && (value < band.min || value > band.max)) {
-      throw validationError(`${field} must be between ${band.min} and ${band.max} for ${education_level}`);
+      throw validationError(`${field} must be ${yearsPhrase(band)} for ${education_level}`);
     }
   }
 }
@@ -751,6 +751,7 @@ export async function updateSubject(
 // ── Classes ─────────────────────────────────────────────────────────────────
 
 export type EducationLevel =
+  | "playgroup"
   | "pre_primary"
   | "primary"
   | "junior_secondary"
@@ -759,12 +760,18 @@ export type EducationLevel =
 export type Pathway = "stem" | "social_sciences" | "arts_sports";
 
 const LEVEL_YEAR: Record<EducationLevel, { min: number; max: number }> = {
+  playgroup: { min: 1, max: 1 },
   pre_primary: { min: 1, max: 2 },
   primary: { min: 1, max: 6 },
   junior_secondary: { min: 7, max: 9 },
   senior_school: { min: 10, max: 12 },
   secondary: { min: 1, max: 4 },
 };
+
+/** The years a level takes, worded for an error: "between 1 and 2", or just "1" for a single-year level (Playgroup). */
+function yearsPhrase(band: { min: number; max: number }): string {
+  return band.min === band.max ? String(band.min) : `between ${band.min} and ${band.max}`;
+}
 
 export function assertEducationLevelYear(
   education_level: EducationLevel | null | undefined,
@@ -777,7 +784,7 @@ export function assertEducationLevelYear(
   if (education_level == null || form_level == null) return;
   const band = LEVEL_YEAR[education_level];
   if (form_level < band.min || form_level > band.max) {
-    throw validationError(`form_level must be between ${band.min} and ${band.max} for ${education_level}`);
+    throw validationError(`form_level must be ${yearsPhrase(band)} for ${education_level}`);
   }
 }
 

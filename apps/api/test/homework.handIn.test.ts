@@ -58,6 +58,7 @@ describe("homework hand-in (W2.1)", () => {
   let maths: string;
   let gradeTwo: string; // young: primary, year 2
   let pp1: string; // young: pre-primary
+  let pgClass: string; // young: playgroup, the year before PP1 (migration 180)
   let gradeSix: string; // not young
   let noLevel: string; // no education level
   let noYear: string; // primary with no year
@@ -65,6 +66,7 @@ describe("homework hand-in (W2.1)", () => {
   let mate: string; // in Grade 2; parent P2, and a student login
   let big: string; // in Grade 6; parent P1, and a student login
   let ppKid: string; // in PP1; parent P4
+  let pgKid: string; // in Playgroup; parent P4
   let lvlKid: string; // no level; parent P4
   let yearKid: string; // primary, no year; parent P4
   let kidB: string; // school B
@@ -174,6 +176,7 @@ describe("homework hand-in (W2.1)", () => {
     maths = (await owner(`INSERT INTO subjects (tenant_id, code, name) VALUES ($1, 'HMAT', 'Mathematics') RETURNING id`, [A()]))[0].id as string;
     gradeTwo = await klass("Grade 2", 2, "primary");
     pp1 = await klass("PP1", 1, "pre_primary");
+    pgClass = await klass("Playgroup", 1, "playgroup");
     gradeSix = await klass("Grade 6", 6, "primary");
     noLevel = await klass("Class X", 1, null);
     noYear = await klass("Class Y", null, "primary");
@@ -182,6 +185,7 @@ describe("homework hand-in (W2.1)", () => {
     mate = await learner(A(), "Mate Mary", gradeTwo);
     big = await learner(A(), "Big Bella", gradeSix);
     ppKid = await learner(A(), "Pre Pia", pp1);
+    pgKid = await learner(A(), "Play Pip", pgClass);
     lvlKid = await learner(A(), "Level Lola", noLevel);
     yearKid = await learner(A(), "Year Yuri", noYear);
 
@@ -208,7 +212,7 @@ describe("homework hand-in (W2.1)", () => {
     p3 = p3acc.token;
     p3User = p3acc.userId;
     const g4 = await guardian(A());
-    for (const l of [ppKid, lvlKid, yearKid]) await relate(A(), g4, l);
+    for (const l of [ppKid, pgKid, lvlKid, yearKid]) await relate(A(), g4, l);
     p4 = (await parentAccount(A(), g4, "PT-0804")).token;
     const gB = await guardian(B());
     await relate(B(), gB, kidB);
@@ -479,6 +483,16 @@ describe("homework hand-in (W2.1)", () => {
       expect(r.statusCode, r.body).toBe(200);
       expect(r.json()).toMatchObject({ done: true, done_by: "you" });
       expect(await row(hw, ppKid)).toMatchObject({ marked_by_role: "family" });
+    });
+
+    it("a playgroup class is young too (the year before PP1)", async () => {
+      const hw = await homework(pgClass, "Finger painting");
+      const r = await mark(p4, pgKid, hw);
+      expect(r.statusCode, r.body).toBe(200);
+      conforms("PUT", DONE_PATH, 200, r.json());
+      expect(r.json()).toMatchObject({ done: true, done_by: "you" });
+      expect(await row(hw, pgKid)).toMatchObject({ marked_by_role: "family" });
+      expect((await readHomework(p4, pgKid)).parent_may_mark_done).toBe(true);
     });
 
     it("an older learner's own mark is shown to the parent as the learner's, and the parent cannot take it back", async () => {
