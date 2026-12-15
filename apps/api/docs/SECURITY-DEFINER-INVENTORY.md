@@ -301,3 +301,14 @@ operator command `demo-logins` (run as the database owner) writes it. One new fu
 | Function | Owner / mode | Execute | Notes |
 |---|---|---|---|
 | `worker_enforce_retention_policies(integer)` | DEFINER (178), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_worker` | worker-only bounded retention cleanup (advisory-locked, at most 1,000 rows per run); prunes departed `gate_visits` (`status = 'left'`) past `visitor_log_retention_days` only for tenants where `school_retention_policies.auto_archive_enabled = true` |
+
+## Addendum 2026-12-14 — migration 179 (phone device sessions & `/v1/me/sessions`, `docs/PHONE-SESSIONS.md` Option A)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `auth_device_session_policy(uuid)` | DEFINER (179), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | returns `(eligible, max_ttl_seconds, idle_seconds)`: `true` only for accounts holding active `parent` (30d/14d) or `driver` (14d/3d) memberships and zero staff/admin/org/platform/area/role grants |
+| `auth_session_idle_seconds_for_kind(uuid, text)` | DEFINER (179), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | applies device idle windows only when `kind = 'device'` AND `auth_device_session_policy` still returns `eligible`, otherwise falls back to web limits |
+| `auth_touch_session_v2(text, double precision, boolean)` | DEFINER (177, updated 179), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | same signature/return columns; uses `auth_session_idle_seconds_for_kind(s.user_id, s.kind)` |
+| `auth_mint_session_v2(uuid, text, timestamptz, uuid, uuid, text, inet, text, uuid, timestamptz, text, text, text, text)` | DEFINER (179), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | HMAC-v2 proof minting `kind` (`'web'` \| `'device'`) + bounded `device_label`; enforces device eligibility & TTL bounds inside Postgres and writes `auth.session.minted` |
+| `auth_list_user_sessions(uuid)` | DEFINER (179), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | returns up to 50 active, non-expired, non-idle-expired sessions for the caller (`id`, `kind`, `device_label`, timestamps; never tokens or IPs) |
+| `auth_revoke_own_session(uuid, uuid, timestamptz, text, text)` | DEFINER (179), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | HMAC-verified revocation of a session belonging to `p_actor_user_id`; writes `auth.session.revoked` |

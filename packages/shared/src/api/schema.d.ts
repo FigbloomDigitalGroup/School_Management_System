@@ -696,6 +696,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the caller's active sessions */
+        get: operations["listMySessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/sessions/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Sign out one of the caller's sessions */
+        delete: operations["revokeMySession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/invitations/accept": {
         parameters: {
             query?: never;
@@ -9113,6 +9147,27 @@ export interface components {
             user: components["schemas"]["PublicUser"];
             /** Format: uuid */
             activeTenantId: string | null;
+            /** @enum {string} */
+            sessionKind?: "web" | "device";
+        };
+        SessionClientDescriptor: {
+            /** @enum {string} */
+            kind: "web" | "device";
+            label?: string;
+        };
+        UserSessionSummary: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "web" | "device";
+            deviceLabel: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            current: boolean;
         };
         SelectTenantResponse: {
             /** Format: uuid */
@@ -9136,6 +9191,9 @@ export interface components {
                 idleTimeoutSeconds?: number;
                 /** Format: date-time */
                 lastSeenAt?: string | null;
+                /** @enum {string} */
+                kind?: "web" | "device";
+                deviceLabel?: string | null;
             };
             memberships: {
                 /** Format: uuid */
@@ -16022,6 +16080,56 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
+    listMySessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active non-revoked sessions belonging to the signed-in account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sessions: components["schemas"]["UserSessionSummary"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    revokeMySession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     accountsAcceptInvitation: {
         parameters: {
             query?: never;
@@ -16204,6 +16312,7 @@ export interface operations {
                     /** Format: email */
                     email: string;
                     password: string;
+                    client?: components["schemas"]["SessionClientDescriptor"];
                 };
             };
         };
@@ -16236,6 +16345,7 @@ export interface operations {
                     tenantId: string;
                     loginId: string;
                     password: string;
+                    client?: components["schemas"]["SessionClientDescriptor"];
                 };
             };
         };

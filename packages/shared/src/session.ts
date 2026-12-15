@@ -1,4 +1,4 @@
-import { apiLoginWithEmail, apiLogout, apiMe } from "./api/authApi";
+import { apiLoginWithEmail, apiLogout, apiMe, type ApiLoginClient } from "./api/authApi";
 import { apiClient } from "./api/client";
 import { apiLoadMyWorkspaces, apiLoadOrgSession } from "./api/orgApi";
 import { apiOnSessionChange } from "./api/sessionEvents";
@@ -120,8 +120,8 @@ export function onSessionChange(listener: (change: SessionChange) => void): () =
  * login service refuses, its answer is thrown as it is, so the caller can tell a suspended account (isBannedAuthError)
  * from a wrong password.
  */
-export async function signInWithEmail(email: string, password: string): Promise<string | null> {
-  if (onApi()) return (await apiLoginWithEmail(email, password)).user.id;
+export async function signInWithEmail(email: string, password: string, client?: ApiLoginClient): Promise<string | null> {
+  if (onApi()) return (await apiLoginWithEmail(email, password, client)).user.id;
   const { data, error } = await supabase().auth.signInWithPassword({ email, password });
   if (error) throw error;
   return data.user?.id ?? null;

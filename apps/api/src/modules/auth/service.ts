@@ -15,6 +15,7 @@ import {
   createSession,
   revokeSession,
   setSessionTenant,
+  type SessionClientDescriptor,
   type SessionRow,
 } from "./session.js";
 import { listMembershipsForUser } from "../tenancy/context.js";
@@ -168,7 +169,13 @@ export async function updateOwnProfile(
 export async function loginWithEmail(
   pool: AppPool,
   config: AppConfig,
-  input: { email: string; password: string; ip?: string | null; userAgent?: string | null },
+  input: {
+    email: string;
+    password: string;
+    ip?: string | null;
+    userAgent?: string | null;
+    client?: SessionClientDescriptor;
+  },
 ): Promise<{ token: string; user: PublicUser; session: SessionRow }> {
   const email = input.email.trim().toLowerCase();
   if (!email || !input.password) throw validationError("Email and password are required");
@@ -213,6 +220,7 @@ export async function loginWithEmail(
       activeOrganizationId: org.rows[0]?.organization_id ?? null,
       userAgent: input.userAgent,
       ip: input.ip,
+      client: input.client,
     });
     const user = await loadUser(db, userId);
     await recordSecurityEvent(db, {
@@ -284,6 +292,7 @@ export async function loginWithLoginId(
     password: string;
     ip?: string | null;
     userAgent?: string | null;
+    client?: SessionClientDescriptor;
   },
 ): Promise<{ token: string; user: PublicUser; session: SessionRow }> {
   const loginId = input.loginId.trim().toUpperCase();
@@ -333,6 +342,7 @@ export async function loginWithLoginId(
       activeTenantId: input.tenantId,
       userAgent: input.userAgent,
       ip: input.ip,
+      client: input.client,
     });
     const user = await loadUser(db, row.user_id);
     await recordSecurityEvent(db, {

@@ -1949,6 +1949,69 @@ paths:
                           format: uuid
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /v1/me/sessions:
+    get:
+      tags:
+        - auth
+      summary: List the caller's active sessions
+      operationId: listMySessions
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: authenticated
+      x-figbloom-tenantScope: none
+      responses:
+        "200":
+          description: Active non-revoked sessions belonging to the signed-in account
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - sessions
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserSessionSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/me/sessions/{sessionId}:
+    delete:
+      tags:
+        - auth
+      summary: Sign out one of the caller's sessions
+      operationId: revokeMySession
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: authenticated
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Session revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - ok
+                properties:
+                  ok:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/invitations/accept:
     post:
       tags:
@@ -2238,6 +2301,8 @@ paths:
                   format: email
                 password:
                   type: string
+                client:
+                  $ref: "#/components/schemas/SessionClientDescriptor"
       responses:
         "200":
           description: Session created
@@ -2277,6 +2342,8 @@ paths:
                   type: string
                 password:
                   type: string
+                client:
+                  $ref: "#/components/schemas/SessionClientDescriptor"
       responses:
         "200":
           description: Session created
@@ -29876,6 +29943,61 @@ components:
             - string
             - "null"
           format: uuid
+        sessionKind:
+          type: string
+          enum:
+            - web
+            - device
+    SessionClientDescriptor:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+      properties:
+        kind:
+          type: string
+          enum:
+            - web
+            - device
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+    UserSessionSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - kind
+        - deviceLabel
+        - createdAt
+        - lastSeenAt
+        - expiresAt
+        - current
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+            - web
+            - device
+        deviceLabel:
+          type:
+            - string
+            - "null"
+        createdAt:
+          type: string
+          format: date-time
+        lastSeenAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        current:
+          type: boolean
     SelectTenantResponse:
       type: object
       required:
@@ -29934,6 +30056,15 @@ components:
                 - string
                 - "null"
               format: date-time
+            kind:
+              type: string
+              enum:
+                - web
+                - device
+            deviceLabel:
+              type:
+                - string
+                - "null"
         memberships:
           type: array
           maxItems: 2000

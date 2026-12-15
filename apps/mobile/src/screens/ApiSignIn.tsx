@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { Platform, ScrollView, Text, TextInput, View } from "react-native";
 import {
   apiLoginWithLoginId, apiLogout, apiLookupSchool, apiMe, apiRequestPasswordReset, apiSearchSchools, continueSignIn, forgetApiSchools, isApiError,
   PUBLIC_SCHOOL_SEARCH_MIN_CHARS, schoolFromInput, signInWithEmail, signOutReasonNotice, userMessage, viewOfMe,
@@ -226,9 +226,10 @@ export function ApiSignIn({ suspendedAtStart = false, unsupportedAtStart = false
     setBusy(true);
     // The token comes back at once but the session may have steps left: keep it in memory until the server says it is complete.
     holdSignIn();
+    const deviceClient = { kind: "device" as const, label: Platform.OS === "ios" ? "iPhone" : "Android phone" };
     try {
-      if (mode === "email") await signInWithEmail(email.trim(), password);
-      else await apiLoginWithLoginId(school!.tenantId, loginId.trim(), password);
+      if (mode === "email") await signInWithEmail(email.trim(), password, deviceClient);
+      else await apiLoginWithLoginId(school!.tenantId, loginId.trim(), password, deviceClient);
     } catch (err) {
       discardSignIn();
       const wait = lockoutSecondsFrom(err);

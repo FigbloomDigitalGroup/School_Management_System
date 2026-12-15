@@ -7,6 +7,7 @@ import {
 import { accentFor } from "../../theme";
 import { FingerprintSetting } from "../../components/FingerprintSetting";
 import { PrivacyLinks } from "../../components/PrivacyLinks";
+import { SignedInDevicesCard } from "../../components/SignedInDevicesCard";
 import { queue } from "../../storage";
 import { signOutOfThisPhone } from "../../lib/signOut";
 import { checkLocationSwitch, ensureLocationPermissions, startLocationTracking, stopLocationTracking, type LocationTick } from "./locationTask";
@@ -392,6 +393,7 @@ export function DriverTrip({ driverId, tenantId, accent, fullName }: DriverProps
 
         <AppearanceSetting tint={a.deep} />
         <FingerprintSetting tint={a.deep} />
+        <SignedInDevicesCard tint={a.deep} />
 
         <PrivacyLinks tint={a.deep} />
       </ScrollView>
