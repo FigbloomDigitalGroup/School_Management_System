@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import {
-  endTrip, listRouteStops, myActiveTrip, myAssignment, startTrip, stopsInTravelOrder,
+  endTrip, fetchMyAccountSummary, formatPhone, listRouteStops, myActiveTrip, myAssignment, startTrip, stopsInTravelOrder,
   type AssignmentRow, type RouteStop, type Trip, type TripDirection,
 } from "@figbloom/shared";
 import { accentFor } from "../../theme";
@@ -92,6 +92,7 @@ export function DriverTrip({ driverId, tenantId, accent, fullName }: DriverProps
   const [resuming, setResuming] = useState(false);
   /** API build: the server ended the session mid-trip (a 401). Tracking is stopped and the screen says so, with no Resume button. */
   const [signedOut, setSignedOut] = useState(false);
+  const [profile, setProfile] = useState<{ phone: string | null; tenantName: string | null } | null>(null);
   const signedOutRef = useRef(false);
   const tripRef = useRef<Trip | null>(null);
 
@@ -122,6 +123,16 @@ export function DriverTrip({ driverId, tenantId, accent, fullName }: DriverProps
       }
       setLoading(false);
     })();
+    return () => { alive = false; };
+  }, [driverId]);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve(fetchMyAccountSummary(driverId))
+      .then((account) => {
+        if (alive && account) setProfile({ phone: account.phone, tenantName: account.tenantName });
+      })
+      .catch(() => {});
     return () => { alive = false; };
   }, [driverId]);
 
@@ -390,6 +401,23 @@ export function DriverTrip({ driverId, tenantId, accent, fullName }: DriverProps
           A notification stays visible while a trip is active — that is what keeps location sharing running with the
           screen locked.
         </Text>
+
+        <Text style={[s.h2, { marginTop: 20, marginBottom: 8 }]}>Your profile</Text>
+        <View style={s.card}>
+          <Text style={s.h2}>{fullName}</Text>
+          <Text style={[s.small, { marginTop: 2 }]}>
+            Driver{profile?.tenantName ? ` · ${profile.tenantName}` : ""}
+          </Text>
+          {profile?.phone && (
+            <Text style={[s.mono, { color: t.appSurface.inkMuted, marginTop: 4 }]}>{formatPhone(profile.phone)}</Text>
+          )}
+          <Text style={[s.small, { marginTop: 8 }]}>
+            Assigned vehicle: {assignment.vehicle?.plate_number ?? "Unassigned"} · {assignment.route?.name ?? "No route assigned"}
+          </Text>
+          <Text style={[s.faint, { marginTop: 6 }]}>
+            Your display name and vehicle assignment are managed by the school office.
+          </Text>
+        </View>
 
         <AppearanceSetting tint={a.deep} />
         <FingerprintSetting tint={a.deep} />

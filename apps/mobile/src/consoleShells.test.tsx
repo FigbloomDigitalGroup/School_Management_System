@@ -29,7 +29,18 @@ jest.mock("./screens/admin/MyLeave", () => ({ MyLeave: () => <MockText>MY LEAVE<
 jest.mock("./screens/staff/StaffVisitors", () => ({ StaffVisitors: () => <MockText>STAFF VISITORS</MockText> }));
 jest.mock("./screens/teacher/Notices", () => ({ TeacherNotices: () => <MockText>TEACHER NOTICES</MockText> }));
 jest.mock("./screens/org/OrgDashboard", () => ({ OrgDashboard: () => <MockText>ORG DASHBOARD</MockText> }));
-jest.mock("./screens/org/OrgSchools", () => ({ OrgSchools: () => <MockText>ORG SCHOOLS</MockText> }));
+jest.mock("./screens/org/OrgSchools", () => ({
+  OrgSchools: ({ onActInsideSchool }: { onActInsideSchool?: (target: { orgId: string; orgName: string; schoolId: string; schoolName: string }) => void }) => (
+    <>
+      <MockText>ORG SCHOOLS</MockText>
+      {onActInsideSchool && (
+        <MockText onPress={() => onActInsideSchool({ orgId: "org-1", orgName: "Kijani Schools Trust", schoolId: "t-1", schoolName: "Kijani Ridge High" })}>
+          ACT INSIDE TEST SCHOOL
+        </MockText>
+      )}
+    </>
+  ),
+}));
 jest.mock("./screens/org/OrgAdmins", () => ({ OrgAdmins: () => <MockText>ORG ADMINS</MockText> }));
 jest.mock("./screens/org/OrgAudit", () => ({ OrgAudit: () => <MockText>ORG AUDIT</MockText> }));
 jest.mock("./screens/platform/PlatformTenants", () => ({ PlatformTenants: () => <MockText>PLATFORM TENANTS</MockText> }));
@@ -108,6 +119,18 @@ describe("the organization console", () => {
   it("says when the organization is still waiting for Figbloom to approve it", async () => {
     await open(<OrgNavigation session={orgSession([{ ...ORG, status: "pending" }])} />, "Organization console", { current: "org", consoles: ["org"] });
     expect(screen.getByText(/Kijani Schools Trust is waiting for Figbloom to approve it/)).toBeTruthy();
+  });
+
+  it("shows and clears the ActingForBanner when an org admin acts inside a member school", async () => {
+    await open(<OrgNavigation session={orgSession()} />, "Organization console", { current: "org", consoles: ["org"] });
+    await press("Schools");
+    await press("ACT INSIDE TEST SCHOOL");
+
+    expect(await screen.findByText(/Acting for/)).toBeTruthy();
+    expect(screen.getByText(/Kijani Ridge High/)).toBeTruthy();
+
+    await press("Exit to organization");
+    expect(screen.queryByText(/Exit to organization/)).toBeNull();
   });
 
   it("signs out from the Account tab", async () => {

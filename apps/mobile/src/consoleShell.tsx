@@ -22,6 +22,8 @@ export interface ConsoleShellProps {
   webUrl: (screen: ConsoleScreen) => string;
   /** The phone's own screens for the rows that have one: `Stack.Screen`s named as the row's `phone`. */
   phoneScreens?: ReactNode;
+  /** Optional sticky banner shown above the console navigator (e.g. org ActingForBanner). */
+  banner?: ReactNode;
   /** What the Account tab shows. */
   account: ReactNode;
 }
@@ -32,13 +34,14 @@ export interface ConsoleShellProps {
  * own navigation file (staffNavigation, orgNavigation, platformNavigation) says what its areas are and what its Account shows.
  * Adding a console is described in PHONE_UI.md, "Adding a console".
  */
-export function ConsoleShell({ accent, home, webUrl, phoneScreens, account }: ConsoleShellProps) {
+export function ConsoleShell({ accent, home, webUrl, phoneScreens, banner, account }: ConsoleShellProps) {
   const { t, scheme, accentInk } = useTheme();
   const tabBarStyle = useTabBarStyle();
   const a = accentFor(accent);
 
   return (
     <View style={{ flex: 1 }}>
+      {banner}
       <NavigationContainer theme={NAV_THEME[scheme]}>
         <Tab.Navigator
           screenOptions={{
