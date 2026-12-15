@@ -138,8 +138,14 @@ describe("class names written by another system", () => {
     expect(c("Grade 3 Blue").errors).toEqual(['"Grade 3 Blue" is not one of this school\'s classes.']);
     expect(c("Grade3").errors).toEqual(['"Grade3" is not one of this school\'s classes.']);
   });
-  it("a punctuation-only class cell is not found, rather than matching a class with a blank name", () => {
-    expect(c(".").errors).toEqual(['"." is not one of this school\'s classes.']);
+  it("a class whose name is only punctuation is compared as written: '-' finds it, '.' does not, and nothing is stored under a blank key", () => {
+    const odd = buildClassIndex([{ id: "c-dash", name: "-" }, { id: "c-g3", name: "Grade 3" }]);
+    const row = (v: string) => parse([HEADER, `1,A,male,${v},no,`], { classIdByName: odd, existingAdmissionNos: new Set() })[0]!;
+    expect(odd.has("")).toBe(false);
+    expect(odd.get(classKey("-"))).toBe("c-dash");
+    expect(row("-").errors).toEqual([]);
+    expect(row(".").errors).toEqual(['"." is not one of this school\'s classes.']);
+    expect(row("Grade 3 .").errors).toEqual([]);
   });
   it("a school class that is itself written 'Grade 3 .' is found by 'Grade 3' as well", () => {
     expect(buildClassIndex([{ id: "x", name: "Grade 3 ." }]).get(classKey("Grade 3"))).toBe("x");

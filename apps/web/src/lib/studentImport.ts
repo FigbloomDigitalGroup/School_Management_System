@@ -66,7 +66,9 @@ function parseDate(raw: string): string | null {
  * as one, and no stray punctuation at either end ("Grade 3 ." and "grade  3" are both "grade 3"). Anything else has to match.
  */
 export function classKey(name: string): string {
-  return name.toLowerCase().replace(/\s+/g, " ").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  const spaced = name.toLowerCase().replace(/\s+/g, " ").trim();
+  // A name with no letter or digit at all ("-", ".") is compared as written, so it is never a blank key and never the same as another such name.
+  return spaced.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || spaced;
 }
 
 /**
