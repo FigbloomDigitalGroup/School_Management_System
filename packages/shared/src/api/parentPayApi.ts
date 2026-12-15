@@ -142,8 +142,8 @@ export async function apiSubmitPaymentProof(input: {
 /**
  * The school's paybill, till, bank details and note for payers: the API side of `fetchPaymentMethods`.
  *
- * They are four fields of the school record itself (`GET /v1/tenants/{tenantId}`: `paymentPaybill`, `paymentTill`, `paymentBankDetails`,
- * `paymentNotes`), which the API gives to every member who may read the school (a parent, a learner, the bursar); only a full school
+ * They are five fields of the school record itself (`GET /v1/tenants/{tenantId}`: `paymentPaybill`, `paymentPaybillAccount`, `paymentTill`,
+ * `paymentBankDetails`, `paymentNotes`), which the API gives to every member who may read the school (a parent, a learner, the bursar); only a full school
  * administrator may change them. Nothing here asks for the school profile, which a parent may not read. The record is read fresh each
  * time, not from the session's kept copy: a payer must never be shown a paybill the school has since changed.
  *
@@ -158,7 +158,14 @@ export async function apiFetchPaymentMethods(tenantId: string): Promise<PaymentM
     if (isApiError(err) && (err.code === "forbidden" || err.code === "not_found")) return null;
     throw err;
   }
-  const methods = { paybill: record.paymentPaybill ?? null, till: record.paymentTill ?? null, bank: record.paymentBankDetails ?? null, notes: record.paymentNotes ?? null };
+  const methods = {
+    paybill: record.paymentPaybill ?? null,
+    // An API from before migration 181 sends no such key: read as no account number.
+    paybillAccount: record.paymentPaybillAccount ?? null,
+    till: record.paymentTill ?? null,
+    bank: record.paymentBankDetails ?? null,
+    notes: record.paymentNotes ?? null,
+  };
   return methods.paybill || methods.till || methods.bank ? methods : null;
 }
 

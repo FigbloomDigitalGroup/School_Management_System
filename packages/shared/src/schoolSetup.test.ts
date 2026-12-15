@@ -209,6 +209,14 @@ describe("the term and the school's details", () => {
     ]);
   });
 
+  it("saveSchoolPaymentMethods sends no account number to the Supabase function, which has no such parameter (the account number is API only)", async () => {
+    const sb = fake();
+    await saveSchoolPaymentMethods("t1", { paybill: "522522", paybillAccount: "SCHOOL-FEES", till: "", bankDetails: "", notes: "" });
+    expect(sb.calls.map((c) => [c.rpc, c.rpcArgs])).toEqual([
+      ["set_school_payment_methods", { p_tenant_id: "t1", p_paybill: "522522", p_till: "", p_bank_details: "", p_notes: "" }],
+    ]);
+  });
+
   it("each throws the database's own error when it refuses", async () => {
     fake(() => ({ error: REFUSED }));
     await expect(startTerm({ tenantId: "t1", year: 2026, index: 1, startsOn: "a", endsOn: "b" })).rejects.toBe(REFUSED);

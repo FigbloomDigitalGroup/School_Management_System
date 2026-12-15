@@ -76,6 +76,15 @@ describe("mapping", () => {
     expect(tenantFromApi(tenant(), { ...profile().schoolProfile, payment_paybill: "400200", payment_bank_details: "KCB 1" } as never)).toMatchObject({ payment_paybill: "400200", payment_bank_details: "KCB 1" });
   });
 
+  it("carries the account number that goes with the paybill, from the record or the profile, and null when there is none (migration 181)", () => {
+    expect(tenantFromApi(tenant({ paymentPaybill: "522522", paymentPaybillAccount: "SCHOOL-FEES" }), null)).toMatchObject({ payment_paybill: "522522", payment_paybill_account: "SCHOOL-FEES" });
+    expect(tenantFromApi(tenant(), null)).toMatchObject({ payment_paybill_account: null });
+    expect(tenantFromApi(tenant({ paymentPaybillAccount: null }), null)).toMatchObject({ payment_paybill_account: null });
+    expect(tenantFromApi(tenant(), { ...profile().schoolProfile, payment_paybill: "400200", payment_paybill_account: "FEES-1" } as never)).toMatchObject({ payment_paybill_account: "FEES-1" });
+    // the record wins over the profile, as for the paybill itself
+    expect(tenantFromApi(tenant({ paymentPaybillAccount: "FROM-RECORD" }), { ...profile().schoolProfile, payment_paybill_account: "FROM-PROFILE" } as never)).toMatchObject({ payment_paybill_account: "FROM-RECORD" });
+  });
+
   it("fills a school the person may not read the profile of with plain defaults", () => {
     const t = tenantFromApi(tenant({ status: "weird" }), null);
     expect(t).toMatchObject({ county: "", country: "KE", level: "secondary", institution_type: "k12", accent: "#1B4D2E", moe_registration: null, status: "active", licensed_seats: 0, logo_url: null });

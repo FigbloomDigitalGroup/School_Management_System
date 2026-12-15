@@ -100,6 +100,8 @@ export function TermSetup() {
   }
 
   const [paybill, setPaybill] = useState(tenant.payment_paybill ?? "");
+  // The account number that goes with the paybill: API build only (apps/api migration 181). It only goes beside a paybill, so the box is shut while there is none.
+  const [paybillAccount, setPaybillAccount] = useState(tenant.payment_paybill_account ?? "");
   const [till, setTill] = useState(tenant.payment_till ?? "");
   const [bankDetails, setBankDetails] = useState(tenant.payment_bank_details ?? "");
   const [paymentNotes, setPaymentNotes] = useState(tenant.payment_notes ?? "");
@@ -113,6 +115,7 @@ export function TermSetup() {
 
   useEffect(() => {
     setPaybill(tenant.payment_paybill ?? "");
+    setPaybillAccount(tenant.payment_paybill_account ?? "");
     setTill(tenant.payment_till ?? "");
     setBankDetails(tenant.payment_bank_details ?? "");
     setPaymentNotes(tenant.payment_notes ?? "");
@@ -127,7 +130,7 @@ export function TermSetup() {
     e.preventDefault();
     setSavingPayment(true);
     try {
-      await saveSchoolPaymentMethods(tenant.id, { paybill, till, bankDetails, notes: paymentNotes });
+      await saveSchoolPaymentMethods(tenant.id, { paybill, till, bankDetails, notes: paymentNotes, ...(onApi() ? { paybillAccount } : {}) });
       setPaymentSet(Boolean(paybill.trim() || till.trim() || bankDetails.trim()));
       toast("Payment methods saved — parents will see these on the Fees screen.");
     } catch (err) {
@@ -490,11 +493,29 @@ export function TermSetup() {
                                 <span className="mb-1.5 block text-[12px] font-semibold">{tenant.country === "KE" ? "Paybill number" : "Payment reference 1"}</span>
                                 <input
                                   value={paybill}
-                                  onChange={(e) => setPaybill(e.target.value)}
+                                  onChange={(e) => {
+                                    setPaybill(e.target.value);
+                                    // An account number only goes beside a paybill (the API refuses one without), so emptying the paybill empties it too.
+                                    if (e.target.value.trim() === "") setPaybillAccount("");
+                                  }}
                                   placeholder={tenant.country === "KE" ? "e.g. 522533" : "e.g. account or reference number"}
                                   className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 font-mono text-[13px] outline-none"
                                 />
                               </label>
+                              {onApi() && (
+                                <label className="block">
+                                  <span className="mb-1.5 block text-[12px] font-semibold">{tenant.country === "KE" ? "Paybill account number" : "Account for payment reference 1"}</span>
+                                  <input
+                                    value={paybillAccount}
+                                    onChange={(e) => setPaybillAccount(e.target.value)}
+                                    disabled={paybill.trim() === ""}
+                                    maxLength={40}
+                                    placeholder={paybill.trim() === "" ? "Add the paybill number first" : "e.g. the school's account number"}
+                                    aria-describedby="paybill-account-hint"
+                                    className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 font-mono text-[13px] outline-none disabled:bg-[#F4F6F4] disabled:text-ink-faint"
+                                  />
+                                </label>
+                              )}
                               <label className="block">
                                 <span className="mb-1.5 block text-[12px] font-semibold">{tenant.country === "KE" ? "Till number" : "Payment reference 2"}</span>
                                 <input
@@ -505,6 +526,11 @@ export function TermSetup() {
                                 />
                               </label>
                             </div>
+                            {onApi() && (
+                              <p id="paybill-account-hint" className="-mt-1 text-[11.5px] leading-snug text-ink-faint">
+                                The account number is what parents type as the account when they pay to the paybill. If it is each child's admission number, leave it empty and say so in the note below.
+                              </p>
+                            )}
                             <label className="block">
                               <span className="mb-1.5 block text-[12px] font-semibold">Bank details</span>
                               <input

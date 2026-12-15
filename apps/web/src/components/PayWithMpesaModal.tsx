@@ -217,6 +217,7 @@ export function PayWithMpesaModal({ payeeName, payeeFirst, context, balanceCents
           {hasMethods ? (
             <div className="grid gap-2 rounded-lg border border-line bg-page p-3.5">
               {tenant.payment_paybill && <div className="flex justify-between text-[12.5px]"><span className="text-ink-muted">Paybill</span><Mono>{tenant.payment_paybill}</Mono></div>}
+              {tenant.payment_paybill && tenant.payment_paybill_account && <div className="flex justify-between gap-4 text-[12.5px]"><span className="text-ink-muted">Account number</span><Mono>{tenant.payment_paybill_account}</Mono></div>}
               {tenant.payment_till && <div className="flex justify-between text-[12.5px]"><span className="text-ink-muted">Till number</span><Mono>{tenant.payment_till}</Mono></div>}
               {tenant.payment_bank_details && <div className="flex justify-between gap-4 text-[12.5px]"><span className="text-ink-muted">Bank</span><span className="text-right">{tenant.payment_bank_details}</span></div>}
               {tenant.payment_notes && <p className="border-t border-line-soft pt-2 text-[12px] leading-relaxed text-ink-muted">{tenant.payment_notes}</p>}

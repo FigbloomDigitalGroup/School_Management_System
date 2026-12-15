@@ -1110,7 +1110,7 @@ export interface paths {
         };
         /**
          * Read tenant (same-tenant only)
-         * @description The school's identity, its kind (`institutionType`) and how it asks to be paid (`paymentPaybill`, `paymentTill`, `paymentBankDetails`, `paymentNotes`; W2.20, `docs/SCHOOL-PAYMENT-DETAILS.md`). `tenant.read` is held by every member role at the school (parent, learner, teacher, staff, driver and school administrator), so every one of them reads the payment details; they are the school's public instruction for paying, not a secret.
+         * @description The school's identity, its kind (`institutionType`) and how it asks to be paid (`paymentPaybill`, `paymentPaybillAccount`, `paymentTill`, `paymentBankDetails`, `paymentNotes`; W2.20 and migration 181, `docs/SCHOOL-PAYMENT-DETAILS.md`). `tenant.read` is held by every member role at the school (parent, learner, teacher, staff, driver and school administrator), so every one of them reads the payment details; they are the school's public instruction for paying, not a secret.
          */
         get: operations["getTenant"];
         put?: never;
@@ -1256,7 +1256,7 @@ export interface paths {
         head?: never;
         /**
          * Update school directory profile (Phase 3)
-         * @description School name and timezone are school identity: only a full school administrator (or a platform super admin) may change them. `area.people` implies read only (F-02). An org admin holding an explicit `resource.school_profile.write` delegation may change the OTHER profile fields (county, country, level, institution_type, contact_email, contact_phone, moe_registration, accent) but is refused (403) when `name` or `timezone` is present (P3-AUDIT-002). `timezone` must be a time zone name known to PostgreSQL (for example `Africa/Nairobi`); anything else is a 400. `logo_object_key` is not accepted or returned: a server-assigned logo key arrives with the storage integration (P3-AUDIT-005). How the school asks to be paid (`payment_paybill`, `payment_till`, `payment_bank_details`, `payment_notes`; W2.20, `docs/SCHOOL-PAYMENT-DETAILS.md`) is school configuration of the same weight as the identity: only a full school administrator (or a platform super admin) may change any of the four (403 otherwise, whatever delegation is held), and it needs a recently confirmed password (403 `reauth_required` otherwise, `POST /v1/auth/reauth`). Paybill and till are 5 to 7 digits; bank details and notes are trimmed and 1 to 500 characters; `null` clears a value; anything else is a 400. A change writes the audit event `finance.payment_details.updated` (financial; the field names, never a value). Everyone who may read the school sees the four on `GET /v1/tenants/{tenantId}` (`paymentPaybill`, `paymentTill`, `paymentBankDetails`, `paymentNotes`).
+         * @description School name and timezone are school identity: only a full school administrator (or a platform super admin) may change them. `area.people` implies read only (F-02). An org admin holding an explicit `resource.school_profile.write` delegation may change the OTHER profile fields (county, country, level, institution_type, contact_email, contact_phone, moe_registration, accent) but is refused (403) when `name` or `timezone` is present (P3-AUDIT-002). `timezone` must be a time zone name known to PostgreSQL (for example `Africa/Nairobi`); anything else is a 400. `logo_object_key` is not accepted or returned: a server-assigned logo key arrives with the storage integration (P3-AUDIT-005). How the school asks to be paid (`payment_paybill`, `payment_paybill_account`, `payment_till`, `payment_bank_details`, `payment_notes`; W2.20 and migration 181, `docs/SCHOOL-PAYMENT-DETAILS.md`) is school configuration of the same weight as the identity: only a full school administrator (or a platform super admin) may change any of the five (403 otherwise, whatever delegation is held), and it needs a recently confirmed password (403 `reauth_required` otherwise, `POST /v1/auth/reauth`). Paybill and till are 5 to 7 digits; the paybill's account number is trimmed and 1 to 40 characters with no control character, and only beside a paybill (a request that leaves the paybill with no value, or changes it, and does not name the account number, clears the account number); bank details and notes are trimmed and 1 to 500 characters; `null` clears a value; anything else is a 400. A change writes the audit event `finance.payment_details.updated` (financial; the field names, never a value). Everyone who may read the school sees the five on `GET /v1/tenants/{tenantId}` (`paymentPaybill`, `paymentPaybillAccount`, `paymentTill`, `paymentBankDetails`, `paymentNotes`).
          */
         patch: operations["patchSchoolProfile"];
         trace?: never;
@@ -9268,6 +9268,8 @@ export interface components {
             institutionType?: ("k12" | "higher_ed") | null;
             /** @description How the school asks to be paid, read by every member who may read the school (a parent, a learner, the bursar). The school's M-Pesa paybill number (5 to 7 digits), or null when none is set. Set with PATCH .../school-profile. */
             paymentPaybill?: string | null;
+            /** @description The account number to give with the school's paybill (1 to 40 characters), or null when none is set. Only ever set beside a paymentPaybill. Set with PATCH .../school-profile. */
+            paymentPaybillAccount?: string | null;
             /** @description The school's M-Pesa till number (5 to 7 digits), or null when none is set. */
             paymentTill?: string | null;
             /** @description The school's bank details for fee payments, as the school wrote them (1 to 500 characters), or null. */
@@ -10008,6 +10010,8 @@ export interface components {
             accent?: string | null;
             /** @description The school's M-Pesa paybill number: 5 to 7 digits, or null when none is set. */
             payment_paybill?: string | null;
+            /** @description The account number to give with the school's paybill: 1 to 40 characters once trimmed, or null when none is set. Only ever set beside a paybill. */
+            payment_paybill_account?: string | null;
             /** @description The school's M-Pesa till number: 5 to 7 digits, or null when none is set. */
             payment_till?: string | null;
             /** @description The school's bank details for fee payments, as the school wrote them (1 to 500 characters once trimmed), or null. */
@@ -10037,6 +10041,8 @@ export interface components {
             accent?: string | null;
             /** @description The school's M-Pesa paybill number: 5 to 7 digits, or null to clear it. Needs a recently confirmed password and a full school administrator. */
             payment_paybill?: string | null;
+            /** @description The account number to give with the school's paybill: 1 to 40 characters once trimmed, no control characters, or null to clear it. It only goes beside a paybill (a 400 otherwise). A request that changes or clears `payment_paybill` and does not name this field clears it. */
+            payment_paybill_account?: string | null;
             /** @description The school's M-Pesa till number: 5 to 7 digits, or null to clear it. */
             payment_till?: string | null;
             /** @description The school's bank details for fee payments, as the school wrote them (1 to 500 characters once trimmed; control characters other than tab and line breaks are refused), or null to clear it. */

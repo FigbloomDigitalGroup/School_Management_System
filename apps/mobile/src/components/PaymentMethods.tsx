@@ -23,6 +23,8 @@ export function PaymentMethodsCard({ methods }: { methods: PaymentMethods }) {
   const { t, s } = useTheme();
   const rows: [string, string][] = [];
   if (methods.paybill) rows.push(["Paybill", methods.paybill]);
+  // The account number only goes beside a paybill (the API never stores one without).
+  if (methods.paybill && methods.paybillAccount) rows.push(["Account number", methods.paybillAccount]);
   if (methods.till) rows.push(["Till number", methods.till]);
   if (methods.bank) rows.push(["Bank", methods.bank]);
 

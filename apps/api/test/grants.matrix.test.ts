@@ -358,6 +358,7 @@ const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
     "payment_bank_details",
     "payment_notes",
     "payment_paybill",
+    "payment_paybill_account",
     "payment_till",
     "updated_at",
   ],

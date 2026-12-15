@@ -47,6 +47,8 @@ export interface Tenant {
   ai_tutor_access?: "all" | "opt_in";
   licensed_seats: number;
   payment_paybill: string | null;
+  /** The account number to give with the paybill (API build only: apps/api migration 181); optional so schools read before it existed, and the Supabase build, still type-check. */
+  payment_paybill_account?: string | null;
   payment_till: string | null;
   payment_bank_details: string | null;
   payment_notes: string | null;

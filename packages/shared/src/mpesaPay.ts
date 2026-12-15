@@ -165,6 +165,8 @@ export async function fetchMpesaPromptAvailable(tenantId: string, backendOffers:
 
 export interface PaymentMethods {
   paybill: string | null;
+  /** The account number to give with the paybill. API build only (apps/api migration 181); absent on Supabase. */
+  paybillAccount?: string | null;
   till: string | null;
   bank: string | null;
   notes: string | null;

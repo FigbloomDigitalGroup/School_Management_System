@@ -113,6 +113,7 @@ export function tenantFromApi(record: TenantRecord, profile: SchoolProfile | nul
     logo_url: null,
     licensed_seats: 0,
     payment_paybill: record.paymentPaybill ?? profile?.payment_paybill ?? null,
+    payment_paybill_account: record.paymentPaybillAccount ?? profile?.payment_paybill_account ?? null,
     payment_till: record.paymentTill ?? profile?.payment_till ?? null,
     payment_bank_details: record.paymentBankDetails ?? profile?.payment_bank_details ?? null,
     payment_notes: record.paymentNotes ?? profile?.payment_notes ?? null,

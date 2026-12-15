@@ -590,26 +590,41 @@ export async function apiSaveSchoolAccent(tenantId: string, accent: string): Pro
 /** The same limits the API enforces (W2.20, apps/api/docs/SCHOOL-PAYMENT-DETAILS.md), so a slip is said in words before anything is sent. */
 const PAYMENT_NUMBER = /^[0-9]{5,7}$/;
 const PAYMENT_TEXT_MAX = 500;
+/** The paybill's account number: 1 to 40 characters, no control character (migration 181). */
+const PAYMENT_ACCOUNT_MAX = 40;
+const hasControlCharacter = (s: string): boolean => Array.from(s).some((ch) => { const c = ch.charCodeAt(0); return c < 0x20 || c === 0x7f; });
 
 /**
- * Saves how the school asks to be paid: paybill, till, bank details and a note (W2.20). A blank clears the value. Only a school
- * administrator may (the API says 403 to anyone else) and it asks for the password again (the client prompts and retries by itself).
- * All four are sent every time, so the form always saves exactly what it shows.
+ * Saves how the school asks to be paid: paybill, the account number that goes with it, till, bank details and a note (W2.20, migration 181). A
+ * blank clears the value. Only a school administrator may (the API says 403 to anyone else) and it asks for the password again (the client
+ * prompts and retries by itself). Everything the form shows is sent every time, so the form always saves exactly what it shows; `paybillAccount`
+ * is left out of the request when the caller does not pass it, and the API then keeps the account number unless the paybill changes (which
+ * clears it, so a new paybill is never left with the old one's account).
  */
 export async function apiSaveSchoolPaymentMethods(
-  tenantId: string, m: { paybill: string; till: string; bankDetails: string; notes: string },
+  tenantId: string, m: { paybill: string; till: string; bankDetails: string; notes: string; paybillAccount?: string },
 ): Promise<void> {
   const paybill = blankToNull(m.paybill);
   const till = blankToNull(m.till);
   const bankDetails = blankToNull(m.bankDetails);
   const notes = blankToNull(m.notes);
+  const paybillAccount = m.paybillAccount === undefined ? undefined : blankToNull(m.paybillAccount);
   if (paybill !== null && !PAYMENT_NUMBER.test(paybill)) throw new Error("The paybill number is 5 to 7 digits, with no spaces or letters.");
+  if (paybillAccount != null) {
+    if (paybillAccount.length > PAYMENT_ACCOUNT_MAX) throw new Error(`Keep the account number to ${PAYMENT_ACCOUNT_MAX} characters or fewer.`);
+    if (hasControlCharacter(paybillAccount)) throw new Error("The account number cannot have line breaks or other control characters in it.");
+    if (paybill === null) throw new Error("Add the paybill number first: an account number goes with a paybill.");
+  }
   if (till !== null && !PAYMENT_NUMBER.test(till)) throw new Error("The till number is 5 to 7 digits, with no spaces or letters.");
   if (bankDetails !== null && bankDetails.length > PAYMENT_TEXT_MAX) throw new Error(`Keep the bank details to ${PAYMENT_TEXT_MAX} characters or fewer.`);
   if (notes !== null && notes.length > PAYMENT_TEXT_MAX) throw new Error(`Keep the note to ${PAYMENT_TEXT_MAX} characters or fewer.`);
   await apiClient().patch("/v1/tenants/{tenantId}/school-profile", {
     path: { tenantId }, tenantId,
-    body: { payment_paybill: paybill, payment_till: till, payment_bank_details: bankDetails, payment_notes: notes },
+    body: {
+      payment_paybill: paybill,
+      ...(paybillAccount !== undefined ? { payment_paybill_account: paybillAccount } : {}),
+      payment_till: till, payment_bank_details: bankDetails, payment_notes: notes,
+    },
   });
 }
 
