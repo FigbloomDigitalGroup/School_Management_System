@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Text, View } from "react-native";
-import { formatMoney, formatShortDate, type FeeCharge, type FeeItem, type Receipt } from "@figbloom/shared";
+import { formatMoney, formatShortDate, parentCapabilities, type FeeCharge, type FeeItem, type Receipt } from "@figbloom/shared";
+import { useMpesaPrompt } from "../lib/useMpesaPrompt";
 import { useReceiptSignatures } from "../lib/useReceiptSignatures";
 import { Button } from "../ui/Button";
 import { PaymentMethodsCard, usePaymentMethods } from "./PaymentMethods";
@@ -37,6 +38,8 @@ export function FeesView({ tint, country, tenantId, uploadedBy, balance, billed,
 }) {
   const { t, s, accentInk } = useTheme();
   const methods = usePaymentMethods(tenantId);
+  // The capability, and on the API build the school's own connection: until the school's answer is in the family sees "How to pay".
+  const prompt = useMpesaPrompt(tenantId, parentCapabilities().mpesaPrompt);
   const receiptSigs = useReceiptSignatures(receipts.map((r) => r.id));
   const paid = billed - balance;
   const paidPct = billed > 0 ? (paid / billed) * 100 : 0;
@@ -127,7 +130,15 @@ export function FeesView({ tint, country, tenantId, uploadedBy, balance, billed,
         />
       )}
 
-      {balance > 0 && <Button label={`Pay ${formatMoney(balance, country)}`} tint={tint} onPress={onPay} style={{ marginTop: 20 }} />}
+      {balance > 0 && (
+        <Button
+          variant={prompt.offered ? "primary" : "secondary"}
+          label={prompt.offered ? `Pay ${formatMoney(balance, country)}` : "How to pay"}
+          tint={tint}
+          onPress={onPay}
+          style={{ marginTop: 20 }}
+        />
+      )}
     </>
   );
 }

@@ -16,6 +16,8 @@ jest.mock("./lib/signOut", () => ({ signOutOfThisPhone: jest.fn(() => Promise.re
 jest.mock("./pushNotifications", () => ({ registerPushToken: jest.fn() }));
 jest.mock("./screens/driver/locationTask", () => ({ stopLocationTracking: jest.fn() }));
 jest.mock("./components/FingerprintLock", () => ({ FingerprintLock: ({ children }: { children: unknown }) => children }));
+// The step-up sheets are tested in components/StepUpHost.test.tsx; App only has to mount the host.
+jest.mock("./components/StepUpHost", () => ({ StepUpHost: () => null }));
 jest.mock("./data", () => ({ ParentDataProvider: ({ children }: { children: unknown }) => children }));
 jest.mock("./studentData", () => ({ StudentDataProvider: ({ children }: { children: unknown }) => children }));
 jest.mock("./screens/SignIn", () => ({

@@ -68,6 +68,18 @@ export interface FamilyChild {
   full_name: string;
   admission_no: string;
   boarding: boolean;
+  gender: string | null;
+  date_of_birth: string | null;
+  home_address: string | null;
+  home_landmark: string | null;
+  home_lat: number | null;
+  home_lng: number | null;
+  birth_cert_no: string | null;
+  upi_no: string | null;
+  nationality: string | null;
+  religion: string | null;
+  previous_school: string | null;
+  avatar_object_id: string | null;
   relationship: string;
   is_primary_payer: boolean;
   /** The learner's class in the current academic year (active membership of an active class), or null. */
@@ -97,8 +109,17 @@ export async function listMyChildren(tx: Tx, tenantId: string): Promise<FamilyCh
   const links = await myChildLinks(tx);
   if (links.length === 0) return [];
   const ids = links.map((l) => l.learner_id);
-  const learners = await tx.query<{ id: string; full_name: string; admission_no: string; boarding: boolean }>(
-    `SELECT id, full_name, admission_no, boarding FROM learners
+  const learners = await tx.query<{
+    id: string; full_name: string; admission_no: string; boarding: boolean;
+    gender: string | null; date_of_birth: string | null;
+    home_address: string | null; home_landmark: string | null; home_lat: number | null; home_lng: number | null;
+    birth_cert_no: string | null; upi_no: string | null; nationality: string | null; religion: string | null;
+    previous_school: string | null; avatar_object_id: string | null;
+  }>(
+    `SELECT id, full_name, admission_no, boarding, gender, date_of_birth::text AS date_of_birth,
+            home_address, home_landmark, home_lat, home_lng,
+            birth_cert_no, upi_no, nationality, religion, previous_school, avatar_object_id
+       FROM learners
       WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND active = true AND archived_at IS NULL`,
     [tenantId, ids],
   );
@@ -113,6 +134,18 @@ export async function listMyChildren(tx: Tx, tenantId: string): Promise<FamilyCh
       full_name: l.full_name,
       admission_no: l.admission_no,
       boarding: l.boarding,
+      gender: l.gender ?? null,
+      date_of_birth: l.date_of_birth ?? null,
+      home_address: l.home_address ?? null,
+      home_landmark: l.home_landmark ?? null,
+      home_lat: l.home_lat ?? null,
+      home_lng: l.home_lng ?? null,
+      birth_cert_no: l.birth_cert_no ?? null,
+      upi_no: l.upi_no ?? null,
+      nationality: l.nationality ?? null,
+      religion: l.religion ?? null,
+      previous_school: l.previous_school ?? null,
+      avatar_object_id: l.avatar_object_id ?? null,
       relationship: link.relationship,
       is_primary_payer: link.is_primary_payer,
       class: classes.get(l.id) ?? null,

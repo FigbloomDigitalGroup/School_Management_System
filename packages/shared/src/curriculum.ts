@@ -1,3 +1,7 @@
+import { apiClient } from "./api/client";
+import { NotOnApiError } from "./capabilities";
+import { activeTenantId } from "./api/peopleApi";
+import { onApi } from "./backend";
 import { csvLines, splitCsvLine } from "./csv";
 import type { Pathway } from "./levels";
 import { supabase } from "./supabase";
@@ -50,6 +54,43 @@ export const TRACK_LABEL: Record<string, string> = {
 };
 
 export async function fetchLearningAreas(): Promise<LearningArea[]> {
+  if (onApi()) {
+    let tenantId: string;
+    try {
+      tenantId = activeTenantId();
+    } catch {
+      return [];
+    }
+    const res = await apiClient().get("/v1/tenants/{tenantId}/learning-areas", {
+      path: { tenantId },
+      query: { limit: 200 },
+      tenantId,
+    });
+    const list = (res as { learning_areas?: Array<{
+      id: string;
+      code: string;
+      name: string;
+      education_level: string | null;
+      min_grade: number | null;
+      max_grade: number | null;
+      is_core: boolean;
+      pathway: string | null;
+    }> }).learning_areas ?? [];
+    return list.map((a, idx) => ({
+      id: a.id,
+      code: a.code,
+      name: a.name,
+      level: (a.education_level ?? "primary") as ClassLevel,
+      min_grade: a.min_grade ?? 1,
+      max_grade: a.max_grade ?? 12,
+      is_core: a.is_core,
+      pathway: (a.pathway ?? null) as Pathway | null,
+      track: null,
+      sort_order: (idx + 1) * 10,
+      source: null,
+      verified_at: null,
+    }));
+  }
   const { data, error } = await supabase().from("learning_areas").select("*").order("sort_order").returns<LearningArea[]>();
   if (error) throw new Error(error.message);
   return data ?? [];
@@ -57,6 +98,7 @@ export async function fetchLearningAreas(): Promise<LearningArea[]> {
 
 /** Official strand counts per learning area and grade: "strands/sub-strands". */
 export async function fetchOfficialStrandCoverage(): Promise<Map<string, { strands: number; subStrands: number }>> {
+  if (onApi()) return new Map();
   const { data, error } = await supabase().from("strands").select("learning_area_id, grade, parent_id").is("tenant_id", null)
     .returns<{ learning_area_id: string; grade: number; parent_id: string | null }[]>();
   if (error) throw new Error(error.message);
@@ -73,12 +115,14 @@ export async function fetchOfficialStrandCoverage(): Promise<Map<string, { stran
 export const coverageKey = (learningAreaId: string, grade: number) => `${learningAreaId}:${grade}`;
 
 export async function updateLearningArea(id: string, patch: Partial<Pick<LearningArea, "name" | "code" | "is_core" | "source">>): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Curriculum catalogue editing");
   const { error } = await supabase().from("learning_areas").update(patch).eq("id", id);
   if (error) throw new Error(error.message);
 }
 
 /** Stamps (or clears) verified_at — "someone checked this against the official KICD design". */
 export async function setLearningAreaVerified(id: string, verified: boolean): Promise<void> {
+  if (onApi()) throw new NotOnApiError("Curriculum catalogue verification");
   const { error } = await supabase().from("learning_areas").update({ verified_at: verified ? new Date().toISOString() : null }).eq("id", id);
   if (error) throw new Error(error.message);
 }
@@ -158,6 +202,7 @@ export function parseStrandCsv(text: string, areas: Pick<LearningArea, "id" | "c
  * re-importing a corrected file never duplicates anything.
  */
 export async function importOfficialStrands(parsed: ParsedStrand[], source: string): Promise<{ strandsAdded: number; subStrandsAdded: number }> {
+  if (onApi()) throw new NotOnApiError("Official strand import");
   if (!parsed.length) return { strandsAdded: 0, subStrandsAdded: 0 };
   const sb = supabase();
   const areaIds = [...new Set(parsed.map((p) => p.learningAreaId))];

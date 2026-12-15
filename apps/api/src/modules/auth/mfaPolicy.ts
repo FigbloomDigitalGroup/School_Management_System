@@ -21,6 +21,7 @@ export const MFA_ALLOWLIST = new Set([
   "POST /v1/auth/password/change",
   "POST /v1/auth/reauth",
   "POST /v1/auth/select-tenant",
+  "POST /v1/auth/figbloom/switch-account",
   "GET /v1/auth/mfa/status",
   "POST /v1/auth/mfa/totp/enroll",
   "POST /v1/auth/mfa/totp/verify",

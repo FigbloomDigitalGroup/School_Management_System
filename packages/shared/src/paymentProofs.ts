@@ -1,4 +1,4 @@
-import { apiSubmitPaymentProof } from "./api/parentPayApi";
+import { apiListPaymentProofs, apiSubmitPaymentProof } from "./api/parentPayApi";
 import { onApi } from "./backend";
 import { safeFileName } from "./materials";
 import type { ParsedPaymentSms } from "./paymentSms";
@@ -36,8 +36,9 @@ export const PAYMENT_PROOF_LABEL: Record<PaymentProof["status"], string> = {
   rejected: "Rejected",
 };
 
-/** Newest first. */
+/** Newest first. On the API build they are read off the invoice on the family's fees (apiListPaymentProofs). */
 export async function listPaymentProofs(invoiceId: string): Promise<PaymentProof[]> {
+  if (onApi()) return apiListPaymentProofs(invoiceId);
   const { data, error } = await supabase()
     .from("payment_proofs")
     .select("id, invoice_id, file_path, file_name, note, status, uploaded_at, txn_code, txn_amount_cents, rejection_reason")

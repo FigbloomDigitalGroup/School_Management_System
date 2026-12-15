@@ -39,6 +39,9 @@ function loadSeed(): SeedOutput {
 
 async function signInTeacher(page: Page, seed: SeedOutput) {
   await page.goto("/signin");
+  // The Teacher portal opens on the school login ID tab; the seeded teacher signs in by email.
+  await page.getByRole("button", { name: "Teacher portal" }).click();
+  await page.getByRole("button", { name: "Email", exact: true }).click();
   await page.locator("#api-email").fill(seed.teacher.email);
   await page.locator("#api-password").fill(seed.teacher.password);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -48,6 +51,7 @@ async function signInTeacher(page: Page, seed: SeedOutput) {
 /** As leave.spec.ts: waits for the next TOTP step instead of spending +1, so the next sign-in at offset 0 is not refused. */
 async function signInAdmin(page: Page, seed: SeedOutput) {
   await page.goto("/signin");
+  await page.getByRole("button", { name: "Admin portal" }).click();
   await page.locator("#api-email").fill(seed.admin.email);
   await page.locator("#api-password").fill(seed.admin.password);
   await page.getByRole("button", { name: "Sign in" }).click();

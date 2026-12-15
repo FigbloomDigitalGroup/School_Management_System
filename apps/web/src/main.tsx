@@ -6,6 +6,12 @@ import { applyA11y, loadA11y } from "./lib/a11y";
 // Before the first render, so a saved text size never flashes at 100% first.
 applyA11y(loadA11y());
 
+// Client error reporting (packages/shared/src/errorReporting.ts). Off unless the build sets VITE_ERROR_REPORTING_DSN: Vite
+// replaces the variable with "" otherwise, so a build without it drops this line and its chunk completely.
+if (import.meta.env.VITE_ERROR_REPORTING_DSN) {
+  void import("./lib/startErrorReporting").then(({ startErrorReporting }) => startErrorReporting());
+}
+
 const root = createRoot(document.getElementById("root")!);
 
 // The public marketing page is what search engines and first-time visitors load, and it needs

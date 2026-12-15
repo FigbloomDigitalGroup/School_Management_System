@@ -183,7 +183,8 @@ describe("the web host sends every page the web app routes to the app (apps/web/
   });
 
   it("serves each page an e-mail from the API links to", () => {
-    const notifier = read("apps/api/src/modules/account/resendNotifier.ts");
+    // The link templates are in accountEmail.ts, which both the Resend and the SES notifier use.
+    const notifier = read("apps/api/src/modules/account/accountEmail.ts");
     const links = [...notifier.matchAll(/\$\{linkBaseUrl\}(\/[a-z/-]+)\?/g)].map((m) => m[1]!);
     expect(links).toEqual(expect.arrayContaining(["/accept-invite", "/reset-password", "/signup/verify"]));
     for (const link of new Set(links)) expect(served(link), `${link} (linked from an e-mail) has no rewrite`).toBe(true);
@@ -315,5 +316,22 @@ describe("the git history", () => {
     } catch { return; } // no git, or a shallow clone without history
     const unexpected = [...new Set(names)].filter((n) => !/(^|\/)debug\.keystore$/.test(n));
     expect(unexpected.map((n) => relative("", n))).toEqual([]);
+  });
+});
+
+describe("the API session token (FIG-2015 to FIG-2018: three screens sent every call signed out)", () => {
+  // The web keeps the session as JSON under ONE key (apps/web/src/lib/apiTokenStore.ts) and the shared client reads it from there.
+  // Three screens once read "figbloom_api_token" / "api_token" from localStorage instead; nothing writes those, so no Authorization
+  // header went out and the API answered 401 to the bank page, the invoice sender and the teacher reports.
+  it("is never read from a localStorage key of a screen's own", () => {
+    const offenders = clientFiles().flatMap((rel) =>
+      codeLines(rel).filter(({ text }) => /["'`](figbloom_api_token|api_token)["'`]/.test(text)).map(({ n }) => `${rel}:${n}`));
+    expect(offenders).toEqual([]);
+  });
+
+  it("is put in an Authorization header only by the shared client, not by a web screen or component", () => {
+    const offenders = [...sourceFiles("apps/web/src/screens"), ...sourceFiles("apps/web/src/components")].flatMap((rel) =>
+      codeLines(rel).filter(({ text }) => /\bBearer\b/.test(text)).map(({ n }) => `${rel}:${n}`));
+    expect(offenders).toEqual([]);
   });
 });

@@ -20,6 +20,12 @@ export interface PolicyRow {
 
 const isTrue = (expr: string | null) => expr === null || expr.trim().toLowerCase() === "true";
 const OWNER_PREDICATE = /pg_get_userbyid|relowner/i;
+/**
+ * The one reviewed exception to "no unconditional policy for the runtime role": a SELECT-only policy on platform-wide reference data
+ * with no tenant_id (migration 167, the statutory public-holiday calendar: every school reads the same rows, and the only writes are
+ * definer functions). Adding a line here is a security-relevant change and must carry a reason.
+ */
+const READ_ONLY_REFERENCE_POLICIES = new Set(["public_holidays.public_holidays_read"]);
 
 /**
  * Policies that could let the runtime role (figbloom_app) in without a predicate.
@@ -34,7 +40,9 @@ export function findUnconditionalRuntimePolicies(rows: PolicyRow[]): string[] {
     if (!applies) continue;
     const reads = p.cmd === "ALL" || p.cmd === "SELECT" || p.cmd === "UPDATE" || p.cmd === "DELETE";
     const where = `${p.table}.${p.policy}`;
-    if (reads && isTrue(p.qual)) bad.push(`${where}: unconditional USING`);
+    if (reads && isTrue(p.qual) && !(p.cmd === "SELECT" && READ_ONLY_REFERENCE_POLICIES.has(where))) {
+      bad.push(`${where}: unconditional USING`);
+    }
     // An ALL policy with no WITH CHECK falls back to USING, which the line above covers.
     const explicitCheck = p.cmd === "INSERT" || (p.cmd === "ALL" && p.with_check !== null);
     if (explicitCheck && isTrue(p.with_check)) bad.push(`${where}: unconditional WITH CHECK`);
@@ -76,6 +84,13 @@ describe("FIG-1605 policy detector (negative controls)", () => {
   });
   it("ignores policies that cannot apply to the runtime role", () => {
     expect(findUnconditionalRuntimePolicies([{ ...base, roles: ["someone_else"], qual: "true" }])).toEqual([]);
+  });
+  it("allows only the named read-only reference policy to be unconditional, and only for SELECT", () => {
+    const holidays: PolicyRow = { ...base, table: "public_holidays", policy: "public_holidays_read", cmd: "SELECT", qual: "true", with_check: null };
+    expect(findUnconditionalRuntimePolicies([holidays])).toEqual([]);
+    expect(findUnconditionalRuntimePolicies([{ ...holidays, cmd: "ALL" }])).toContain("public_holidays.public_holidays_read: unconditional USING");
+    expect(findUnconditionalRuntimePolicies([{ ...holidays, policy: "another_read" }])).toContain("public_holidays.another_read: unconditional USING");
+    expect(findUnconditionalRuntimePolicies([{ ...holidays, table: "school_days_off" }])).toContain("school_days_off.public_holidays_read: unconditional USING");
   });
 });
 
@@ -126,7 +141,8 @@ describe("FIG-1605 live catalogue", () => {
     );
     // account_tokens (072) is owner-only by design: no runtime privilege at all, reached only through definer functions
     // platform_subscriptions (122) and platform_invoices (123) are owner-only the same way: Figbloom billing, reached only through platform_billing_* definers
-    const insertOnly = new Set(["security_audit_events", "account_tokens", "guardian_invitations", "guardian_accounts", "finance_unmatched_cases", "finance_unmatched_case_notes", "learner_accounts", "platform_subscriptions", "platform_invoices"]);
+    // platform_sync_queue (168) is owner-only the same way: its nullable tenant_id only names the school a queued row is about; reached only through platform_sync_* definers
+    const insertOnly = new Set(["security_audit_events", "account_tokens", "guardian_invitations", "guardian_accounts", "finance_unmatched_cases", "finance_unmatched_case_notes", "learner_accounts", "platform_subscriptions", "platform_invoices", "platform_sync_queue"]);
     const missing = withTenant.rows
       .map((r) => r.table_name)
       .filter((t) => !insertOnly.has(t))

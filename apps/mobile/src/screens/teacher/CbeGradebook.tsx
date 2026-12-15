@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from "react-native";
 import {
   createCbeAssessment, fetchCbeAssessments, fetchCbeEntries, fetchStrandsForGrade, GRADE_INK, isRetryable, publishCbeAssessment,
-  rubricFor, saveCbeEntries, summariseStrands, yearLabel,
+  rubricFor, saveCbeEntries, setupCapabilities, summariseStrands, yearLabel,
   type CbeAssessment, type CbeEntry, type ClassGroup, type StrandNode, type Student, type Subject,
 } from "@figbloom/shared";
 import { accentFor, HIT } from "../../theme";
 import { PillPicker } from "../../components/PillPicker";
 import { Skeleton } from "../../components/Skeleton";
+import { holdCbeGrid } from "../../lib/heldWrites";
 import { queue } from "../../storage";
 import type { TeacherSession } from "../../teacherNavigation";
 import { Tap } from "../../ui/Tap";
@@ -163,16 +164,9 @@ export function TeacherCbeGradebookBody({ session, cls, termId, subject, roster 
       // is simply dropped rather than queued — the same limitation every
       // table in packages/shared/src/queue.ts has (it only knows how to
       // upsert, never delete). Judged levels and comments still queue fine.
-      await queue.enqueue("cbe_results", results.map((r) => ({
-        tenant_id: session.tenantId, assessment_id: assessment.id, student_id: r.studentId, strand_id: r.strandId,
-        level_code: r.code, entered_by: session.profileId,
-      })));
-      const keptComments = commentRows.filter((c) => c.comment.trim());
-      if (keptComments.length) {
-        await queue.enqueue("cbe_assessment_comments", keptComments.map((c) => ({
-          tenant_id: session.tenantId, assessment_id: assessment.id, student_id: c.studentId, comment: c.comment.trim(),
-        })));
-      }
+      await holdCbeGrid({
+        tenantId: session.tenantId, assessmentId: assessment.id, enteredBy: session.profileId, results, comments: commentRows,
+      });
       setLevels({});
       setComments({});
       setStatus("Saved on this phone. Will send when you have signal.");
@@ -297,7 +291,7 @@ export function TeacherCbeGradebookBody({ session, cls, termId, subject, roster 
         ) : !areaId ? (
           <View style={s.card}>
             <Text style={s.small}>
-              {subject.name} isn't linked to a KICD learning area, so there are no strands to assess against. Ask the school admin to add it from the KICD curriculum.
+              {subject.name} isn't linked to a KICD learning area, so there are no strands to assess against. Ask the school admin to {setupCapabilities().subjectLearningArea ? "link it to a learning area under Subjects on the web" : "add it from the KICD curriculum"}.
             </Text>
           </View>
         ) : strands === null || roster === null || assessments === null || (!!assessmentId && entries === null) ? (

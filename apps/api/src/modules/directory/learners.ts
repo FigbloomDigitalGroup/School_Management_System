@@ -15,6 +15,18 @@ export interface LearnerRecord {
   gender: LearnerGender;
   boarding: boolean;
   date_of_birth: string | null;
+  home_address: string | null;
+  home_landmark: string | null;
+  home_lat: number | null;
+  home_lng: number | null;
+  birth_cert_no: string | null;
+  upi_no: string | null;
+  nationality: string | null;
+  religion: string | null;
+  previous_school: string | null;
+  bio_updated_at: string | null;
+  bio_updated_by: string | null;
+  avatar_object_id: string | null;
   active: boolean;
   archived_at: string | null;
   /** Why the learner left the roll (migration 148); null when none was recorded and for every learner who is on the roll. */
@@ -46,6 +58,18 @@ export interface PublicLearner {
   gender: LearnerGender;
   boarding: boolean;
   date_of_birth: string | null;
+  home_address: string | null;
+  home_landmark: string | null;
+  home_lat: number | null;
+  home_lng: number | null;
+  birth_cert_no: string | null;
+  upi_no: string | null;
+  nationality: string | null;
+  religion: string | null;
+  previous_school: string | null;
+  bio_updated_at: string | null;
+  bio_updated_by: string | null;
+  avatar_object_id: string | null;
   active: boolean;
   archived_at: string | null;
   departure_reason: LearnerDepartureReason | null;
@@ -78,6 +102,18 @@ export function toPublicLearner(row: LearnerRecord): PublicLearner {
     gender: row.gender,
     boarding: row.boarding,
     date_of_birth: row.date_of_birth,
+    home_address: row.home_address,
+    home_landmark: row.home_landmark,
+    home_lat: row.home_lat,
+    home_lng: row.home_lng,
+    birth_cert_no: row.birth_cert_no,
+    upi_no: row.upi_no,
+    nationality: row.nationality,
+    religion: row.religion,
+    previous_school: row.previous_school,
+    bio_updated_at: row.bio_updated_at,
+    bio_updated_by: row.bio_updated_by,
+    avatar_object_id: row.avatar_object_id,
     active: row.active,
     archived_at: row.archived_at,
     departure_reason: row.departure_reason,
@@ -94,6 +130,18 @@ function mapRow(row: {
   gender: string;
   boarding: boolean;
   date_of_birth: Date | string | null;
+  home_address?: string | null;
+  home_landmark?: string | null;
+  home_lat?: number | null;
+  home_lng?: number | null;
+  birth_cert_no?: string | null;
+  upi_no?: string | null;
+  nationality?: string | null;
+  religion?: string | null;
+  previous_school?: string | null;
+  bio_updated_at?: Date | string | null;
+  bio_updated_by?: string | null;
+  avatar_object_id?: string | null;
   active: boolean;
   archived_at: Date | string | null;
   departure_reason?: string | null;
@@ -109,6 +157,18 @@ function mapRow(row: {
     gender: row.gender as LearnerGender,
     boarding: row.boarding,
     date_of_birth: isoDate(row.date_of_birth),
+    home_address: row.home_address ?? null,
+    home_landmark: row.home_landmark ?? null,
+    home_lat: row.home_lat ?? null,
+    home_lng: row.home_lng ?? null,
+    birth_cert_no: row.birth_cert_no ?? null,
+    upi_no: row.upi_no ?? null,
+    nationality: row.nationality ?? null,
+    religion: row.religion ?? null,
+    previous_school: row.previous_school ?? null,
+    bio_updated_at: row.bio_updated_at == null ? null : isoStamp(row.bio_updated_at),
+    bio_updated_by: row.bio_updated_by ?? null,
+    avatar_object_id: row.avatar_object_id ?? null,
     active: row.active,
     archived_at: row.archived_at == null ? null : isoStamp(row.archived_at),
     departure_reason: (row.departure_reason ?? null) as LearnerDepartureReason | null,
@@ -121,6 +181,9 @@ function mapRow(row: {
 const SELECT_COLS = `
   id, tenant_id, admission_no, full_name, gender, boarding,
   date_of_birth::text AS date_of_birth,
+  home_address, home_landmark, home_lat, home_lng,
+  birth_cert_no, upi_no, nationality, religion, previous_school,
+  bio_updated_at, bio_updated_by, avatar_object_id,
   active, archived_at, departure_reason, created_by, created_at, updated_at
 `;
 
@@ -442,6 +505,16 @@ export interface UpdateLearnerInput {
   gender?: LearnerGender;
   boarding?: boolean;
   date_of_birth?: string | null;
+  home_address?: string | null;
+  home_landmark?: string | null;
+  home_lat?: number | null;
+  home_lng?: number | null;
+  birth_cert_no?: string | null;
+  upi_no?: string | null;
+  nationality?: string | null;
+  religion?: string | null;
+  previous_school?: string | null;
+  avatar_object_id?: string | null;
   ip?: string | null;
 }
 
@@ -488,6 +561,22 @@ export async function updateLearner(db: Tx, input: UpdateLearnerInput): Promise<
     throw validationError(checked.messages[0] ?? "Invalid learner data");
   }
   const { admission_no, full_name, gender, boarding, date_of_birth: dateOfBirth } = checked.value;
+  const homeAddress = input.home_address !== undefined ? (input.home_address?.trim() || null) : current.home_address;
+  const homeLandmark = input.home_landmark !== undefined ? (input.home_landmark?.trim() || null) : current.home_landmark;
+  const homeLat = input.home_lat !== undefined ? input.home_lat : current.home_lat;
+  const homeLng = input.home_lng !== undefined ? input.home_lng : current.home_lng;
+  const birthCertNo = input.birth_cert_no !== undefined ? (input.birth_cert_no?.trim().toUpperCase() || null) : current.birth_cert_no;
+  const upiNo = input.upi_no !== undefined ? (input.upi_no?.trim().toUpperCase() || null) : current.upi_no;
+  const nationality = input.nationality !== undefined ? (input.nationality?.trim() || null) : current.nationality;
+  const religion = input.religion !== undefined ? (input.religion?.trim() || null) : current.religion;
+  const previousSchool = input.previous_school !== undefined ? (input.previous_school?.trim() || null) : current.previous_school;
+  const avatarObjectId = input.avatar_object_id !== undefined ? input.avatar_object_id : current.avatar_object_id;
+  const bioTouched =
+    input.birth_cert_no !== undefined ||
+    input.upi_no !== undefined ||
+    input.nationality !== undefined ||
+    input.religion !== undefined ||
+    input.previous_school !== undefined;
 
   try {
     const result = await db.query<{
@@ -498,6 +587,18 @@ export async function updateLearner(db: Tx, input: UpdateLearnerInput): Promise<
       gender: string;
       boarding: boolean;
       date_of_birth: Date | string | null;
+      home_address: string | null;
+      home_landmark: string | null;
+      home_lat: number | null;
+      home_lng: number | null;
+      birth_cert_no: string | null;
+      upi_no: string | null;
+      nationality: string | null;
+      religion: string | null;
+      previous_school: string | null;
+      bio_updated_at: Date | string | null;
+      bio_updated_by: string | null;
+      avatar_object_id: string | null;
       active: boolean;
       archived_at: Date | string | null;
       created_by: string | null;
@@ -510,10 +611,26 @@ export async function updateLearner(db: Tx, input: UpdateLearnerInput): Promise<
               gender = $5,
               boarding = $6,
               date_of_birth = $7::date,
+              home_address = $8,
+              home_landmark = $9,
+              home_lat = $10,
+              home_lng = $11,
+              birth_cert_no = $12,
+              upi_no = $13,
+              nationality = $14,
+              religion = $15,
+              previous_school = $16,
+              avatar_object_id = $17,
+              bio_updated_at = CASE WHEN $18::boolean THEN now() ELSE bio_updated_at END,
+              bio_updated_by = CASE WHEN $18::boolean THEN $19::uuid ELSE bio_updated_by END,
               updated_at = now()
         WHERE id = $1 AND tenant_id = $2 AND active = true
         RETURNING ${SELECT_COLS}`,
-      [input.learnerId, input.tenantId, admission_no, full_name, gender, boarding, dateOfBirth],
+      [
+        input.learnerId, input.tenantId, admission_no, full_name, gender, boarding, dateOfBirth,
+        homeAddress, homeLandmark, homeLat, homeLng, birthCertNo, upiNo, nationality, religion, previousSchool,
+        avatarObjectId, bioTouched, input.actorUserId,
+      ],
     );
     const row = result.rows[0];
     if (!row) throw notFound("Learner not found");

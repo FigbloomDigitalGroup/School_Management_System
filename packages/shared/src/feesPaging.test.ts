@@ -12,6 +12,16 @@ describe("fee items by band", () => {
     expect(feeBandOf(item({ level: "pre_primary", form_level: 1 })).label).toBe("PP1");
   });
 
+  it("lists Playgroup as its own band, before PP1", () => {
+    expect(feeBandOf(item({ level: "playgroup", form_level: 1 }))).toEqual({ key: "playgroup", label: "Playgroup", order: 0 });
+    const bands = groupFeeItems([
+      item({ level: "pre_primary", form_level: 1, amount_cents: 100 }),
+      item({ level: "playgroup", form_level: 1, amount_cents: 50 }),
+      item({ level: "primary", form_level: 1, amount_cents: 300 }),
+    ]);
+    expect(bands.map((b) => [b.label, b.totalCents])).toEqual([["Playgroup", 50], ["PP1", 100], ["Grade 1–3", 300]]);
+  });
+
   it("groups and totals each band, youngest first", () => {
     const bands = groupFeeItems([
       item({ applies_to: "boarders", form_level: null, amount_cents: 500 }),

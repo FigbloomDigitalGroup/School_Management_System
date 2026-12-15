@@ -4,18 +4,23 @@ import {
 import { createWebTokenStore } from "./apiTokenStore";
 
 /**
- * Which backend this build talks to, chosen when it is built (FIG-1890): VITE_BACKEND=api for the new API
- * (apps/api, at VITE_API_URL), anything else for Supabase. A build is one or the other: the two have separate accounts.
+ * Which backend this build talks to, chosen when it is built (FIG-1890): defaults to "api" (apps/api at VITE_API_URL)
+ * so normal application operations require zero Supabase configuration. Set VITE_BACKEND=supabase only when targeting
+ * the legacy read-only Supabase archive.
  */
-export const BACKEND = backendKindFrom(import.meta.env.VITE_BACKEND);
+const configuredBackend = import.meta.env.VITE_BACKEND?.trim();
+export const BACKEND = configuredBackend ? backendKindFrom(configuredBackend) : "api";
 
 if (BACKEND === "api") {
-  initBackend({ kind: "api", apiUrl: import.meta.env.VITE_API_URL });
+  const apiUrl =
+    import.meta.env.VITE_API_URL?.trim() ||
+    (typeof window !== "undefined" ? window.location.origin : "http://localhost:3000");
+  initBackend({ kind: "api", apiUrl });
   setApiTokenStore(createWebTokenStore());
 } else {
   initSupabase({
-    url: import.meta.env.VITE_SUPABASE_URL,
-    anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+    url: import.meta.env.VITE_SUPABASE_URL ?? "",
+    anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? "",
   });
 
   // Where files are kept (Supabase Storage or S3: the database's files_service row), looked up straight away so public file

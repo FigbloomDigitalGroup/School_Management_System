@@ -240,4 +240,75 @@ export async function registerStaffRoutes(app: FastifyInstance, pool: AppPool): 
       };
     });
   });
+
+  // W2.8: Subjects a teacher can teach
+  app.get("/v1/tenants/:tenantId/staff-subjects", async (request) => {
+    const params = request.params as { tenantId: string };
+    if (!UuidParam.safeParse(params.tenantId).success) throw validationError("tenantId must be a UUID");
+    return withTenantRequest(pool, app.appConfig, request, async ({ tx, auth }) => {
+      assertSameTenant(auth.authz.tenantId, params.tenantId);
+      await requirePermission(tx, auth.authz, "resource.staff.read", { ip: clientIp(request), deferAudit: true });
+      const r = await tx.query<{ staff_id: string; subject_id: string }>(
+        `SELECT staff_id, subject_id FROM staff_subjects WHERE tenant_id = $1 AND archived_at IS NULL ORDER BY staff_id, subject_id`,
+        [params.tenantId],
+      );
+      return { items: r.rows };
+    });
+  });
+
+  app.get("/v1/tenants/:tenantId/staff/:staffId/subjects", async (request) => {
+    const params = request.params as { tenantId: string; staffId: string };
+    if (!UuidParam.safeParse(params.tenantId).success) throw validationError("tenantId must be a UUID");
+    if (!UuidParam.safeParse(params.staffId).success) throw validationError("staffId must be a UUID");
+    return withTenantRequest(pool, app.appConfig, request, async ({ tx, auth }) => {
+      assertSameTenant(auth.authz.tenantId, params.tenantId);
+      await requirePermission(tx, auth.authz, "resource.staff.read", { ip: clientIp(request), deferAudit: true });
+      const r = await tx.query<{ subject_id: string }>(
+        `SELECT subject_id FROM staff_subjects WHERE tenant_id = $1 AND staff_id = $2 AND archived_at IS NULL ORDER BY subject_id`,
+        [params.tenantId, params.staffId],
+      );
+      return { subject_ids: r.rows.map((x) => x.subject_id) };
+    });
+  });
+
+  const SetStaffSubjectsSchema = z.strictObject({
+    subject_ids: z.array(UuidParam).max(100),
+  });
+
+  app.put("/v1/tenants/:tenantId/staff/:staffId/subjects", async (request) => {
+    const params = request.params as { tenantId: string; staffId: string };
+    if (!UuidParam.safeParse(params.tenantId).success) throw validationError("tenantId must be a UUID");
+    if (!UuidParam.safeParse(params.staffId).success) throw validationError("staffId must be a UUID");
+    const parsed = parseOrThrow(SetStaffSubjectsSchema, request.body, "subject_ids must be an array of UUIDs");
+    return withTenantRequest(pool, app.appConfig, request, async ({ tx, auth }) => {
+      assertSameTenant(auth.authz.tenantId, params.tenantId);
+      await requirePermission(tx, auth.authz, "resource.staff.write", { ip: clientIp(request), deferAudit: true });
+      await getStaffMemberById(tx, { tenantId: params.tenantId, staffId: params.staffId });
+      const uniqueIds = [...new Set(parsed.subject_ids)];
+      if (uniqueIds.length > 0) {
+        const valid = await tx.query<{ id: string }>(
+          `SELECT id FROM subjects WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+          [params.tenantId, uniqueIds],
+        );
+        if (valid.rows.length !== uniqueIds.length) {
+          throw validationError("One or more subject_ids do not belong to this school");
+        }
+      }
+      // The runtime role has no DELETE on this table (migration 165): subjects left out of the new set are archived, and a
+      // subject added back clears its archive stamp.
+      await tx.query(
+        `UPDATE staff_subjects SET archived_at = now()
+          WHERE tenant_id = $1 AND staff_id = $2 AND archived_at IS NULL AND NOT (subject_id = ANY($3::uuid[]))`,
+        [params.tenantId, params.staffId, uniqueIds],
+      );
+      for (const subjectId of uniqueIds) {
+        await tx.query(
+          `INSERT INTO staff_subjects (tenant_id, staff_id, subject_id) VALUES ($1, $2, $3)
+           ON CONFLICT (tenant_id, staff_id, subject_id) DO UPDATE SET archived_at = NULL`,
+          [params.tenantId, params.staffId, subjectId],
+        );
+      }
+      return { subject_ids: uniqueIds };
+    });
+  });
 }

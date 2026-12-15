@@ -26,7 +26,7 @@ const DateQuery = z.strictObject({
 });
 
 const CreateExportBody = z.strictObject({
-  dataset: z.enum(["overview", "attendance", "finance", "academics", "learners"]),
+  dataset: z.enum(["overview", "attendance", "finance", "academics", "learners", "full_school"]),
   format: z.enum(["xlsx", "docx", "csv", "json"]),
   filters: z.record(z.string(), z.unknown()).optional(),
 });
@@ -92,15 +92,22 @@ export async function registerReportingRoutes(app: FastifyInstance, pool: AppPoo
     const q = request.query as { kind?: string; format?: string; date?: string; termId?: string };
     const kind = String(q.kind ?? "overview");
     const format = String(q.format ?? "json").toLowerCase();
-    if (kind !== "overview" && kind !== "attendance" && kind !== "finance" && kind !== "academics" && kind !== "learners") {
-      throw validationError("kind must be overview, attendance, finance, academics or learners");
+    if (
+      kind !== "overview" &&
+      kind !== "attendance" &&
+      kind !== "finance" &&
+      kind !== "academics" &&
+      kind !== "learners" &&
+      kind !== "full_school"
+    ) {
+      throw validationError("kind must be overview, attendance, finance, academics, learners or full_school");
     }
     if (format !== "json" && format !== "csv" && format !== "xlsx" && format !== "docx") {
       throw validationError("format must be json, csv, xlsx or docx");
     }
     const perm = EXPORT_DATASET_PERMISSION[kind as ExportDataset];
 
-    if (format === "xlsx" || format === "docx" || kind === "learners") {
+    if (format === "xlsx" || format === "docx" || kind === "learners" || kind === "full_school") {
       const filters: Record<string, unknown> = {};
       if (q.date) filters.date = q.date;
       if (q.termId) filters.termId = optionalUuid(q.termId, "termId");

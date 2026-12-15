@@ -71,11 +71,11 @@ afterEach(() => {
 });
 
 describe("what the activities screen offers", () => {
-  it("offers everything on Supabase, and on the API everything but events (no event endpoints yet)", () => {
+  it("offers everything on Supabase and on the API", () => {
     initBackend({ kind: "supabase" });
     expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true });
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: false });
+    expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true });
   });
 
   it("maps an API activity to the screen's row, with its patrons by sign-in id when they are read", () => {
@@ -499,6 +499,26 @@ describe("a learner's activities, for the office", () => {
   });
 });
 
+describe("activity events on the API", () => {
+  it("lists events for one activity and across all activities via GET /activities/{id}/events", async () => {
+    boot({
+      [`GET /v1/tenants/${T}/activities`]: list("activities", [apiActivity()]),
+      [`GET /v1/tenants/${T}/activities/${A1}/events`]: {
+        body: {
+          events: [{
+            id: "e1", activity_id: A1, title: "Inter-school Final", kind: "fixture", event_date: "2026-12-01",
+            location: "Main Pitch", description: "vs Alliance", results_summary: "Won 2-1", created_at: "2026-11-20T08:00:00Z",
+          }],
+        },
+      },
+    });
+    const one = await fetchActivityEvents(T, A1);
+    expect(one).toMatchObject([{ id: "e1", title: "Inter-school Final", venue: "Main Pitch", score: "Won 2-1", status: "completed" }]);
+    const all = await fetchActivityEvents(T);
+    expect(all).toHaveLength(1);
+  });
+});
+
 describe("what the API cannot do, which throws before any call", () => {
   const event: EventInput = {
     activityId: A1, title: "Final", kind: "fixture", level: null, startsAt: "2026-12-01T10:00:00Z", endsAt: null, venue: "", opponent: "",
@@ -506,7 +526,6 @@ describe("what the API cannot do, which throws before any call", () => {
   };
 
   it.each([
-    ["reading events", () => fetchActivityEvents(T)],
     ["saving an event", () => saveActivityEvent(T, event)],
     ["deleting an event", () => deleteActivityEvent("e1")],
     ["reading participants", () => fetchEventParticipants("e1")],

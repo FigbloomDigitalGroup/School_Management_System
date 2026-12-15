@@ -17,6 +17,13 @@ export interface LearnerHealthProfile {
   chronic_conditions: string[];
   dietary_notes: string | null;
   emergency_notes: string | null;
+  medications: string | null;
+  special_needs: string | null;
+  doctor_name: string | null;
+  doctor_phone: string | null;
+  emergency_name: string | null;
+  emergency_relationship: string | null;
+  emergency_phone: string | null;
   row_version: number;
   updated_at: string;
 }
@@ -161,24 +168,42 @@ export async function upsertLearnerHealthProfile(
     chronic_conditions?: string[];
     dietary_notes?: string | null;
     emergency_notes?: string | null;
+    medications?: string | null;
+    special_needs?: string | null;
+    doctor_name?: string | null;
+    doctor_phone?: string | null;
+    emergency_name?: string | null;
+    emergency_relationship?: string | null;
+    emergency_phone?: string | null;
     ip?: string | null;
   },
 ): Promise<LearnerHealthProfile> {
   await assertActiveLearner(tx, input.tenantId, input.learnerId);
   const res = await tx.query<LearnerHealthProfile>(
     `INSERT INTO learner_health_profiles (
-       tenant_id, learner_id, blood_group, allergies, chronic_conditions, dietary_notes, emergency_notes, updated_by
-     ) VALUES ($1, $2, $3, $4::text[], $5::text[], $6, $7, $8)
+       tenant_id, learner_id, blood_group, allergies, chronic_conditions, dietary_notes, emergency_notes,
+       medications, special_needs, doctor_name, doctor_phone, emergency_name, emergency_relationship, emergency_phone,
+       updated_by
+     ) VALUES ($1, $2, $3, $4::text[], $5::text[], $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
      ON CONFLICT (tenant_id, learner_id) DO UPDATE SET
        blood_group = COALESCE($3, learner_health_profiles.blood_group),
        allergies = COALESCE($4::text[], learner_health_profiles.allergies),
        chronic_conditions = COALESCE($5::text[], learner_health_profiles.chronic_conditions),
        dietary_notes = COALESCE($6, learner_health_profiles.dietary_notes),
        emergency_notes = COALESCE($7, learner_health_profiles.emergency_notes),
-       updated_by = $8,
+       medications = COALESCE($8, learner_health_profiles.medications),
+       special_needs = COALESCE($9, learner_health_profiles.special_needs),
+       doctor_name = COALESCE($10, learner_health_profiles.doctor_name),
+       doctor_phone = COALESCE($11, learner_health_profiles.doctor_phone),
+       emergency_name = COALESCE($12, learner_health_profiles.emergency_name),
+       emergency_relationship = COALESCE($13, learner_health_profiles.emergency_relationship),
+       emergency_phone = COALESCE($14, learner_health_profiles.emergency_phone),
+       updated_by = $15,
        row_version = learner_health_profiles.row_version + 1,
        updated_at = now()
-     RETURNING id, tenant_id, learner_id, blood_group, allergies, chronic_conditions, dietary_notes, emergency_notes, row_version, updated_at`,
+     RETURNING id, tenant_id, learner_id, blood_group, allergies, chronic_conditions, dietary_notes, emergency_notes,
+               medications, special_needs, doctor_name, doctor_phone, emergency_name, emergency_relationship, emergency_phone,
+               row_version, updated_at`,
     [
       input.tenantId,
       input.learnerId,
@@ -187,6 +212,13 @@ export async function upsertLearnerHealthProfile(
       input.chronic_conditions ?? [],
       input.dietary_notes ?? null,
       input.emergency_notes ?? null,
+      input.medications ?? null,
+      input.special_needs ?? null,
+      input.doctor_name ?? null,
+      input.doctor_phone ?? null,
+      input.emergency_name ?? null,
+      input.emergency_relationship ?? null,
+      input.emergency_phone ?? null,
       input.actorUserId,
     ],
   );
@@ -202,7 +234,9 @@ export async function upsertLearnerHealthProfile(
 
 export async function getLearnerHealthProfile(tx: Tx, tenantId: string, learnerId: string): Promise<LearnerHealthProfile | null> {
   const res = await tx.query<LearnerHealthProfile>(
-    `SELECT id, tenant_id, learner_id, blood_group, allergies, chronic_conditions, dietary_notes, emergency_notes, row_version, updated_at
+    `SELECT id, tenant_id, learner_id, blood_group, allergies, chronic_conditions, dietary_notes, emergency_notes,
+            medications, special_needs, doctor_name, doctor_phone, emergency_name, emergency_relationship, emergency_phone,
+            row_version, updated_at
        FROM learner_health_profiles WHERE tenant_id = $1 AND learner_id = $2`,
     [tenantId, learnerId],
   );

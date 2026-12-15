@@ -2,6 +2,8 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { ConfirmHost } from "../components/ui/Confirm";
 import { ToastHost } from "../components/ui/Toast";
 import { ApiAcceptInvite } from "./ApiAcceptInvite";
+import { ApiFigbloomCallback } from "./ApiFigbloomCallback";
+import { ApiFigbloomSignedOut } from "./ApiFigbloomSignedOut";
 import { ApiSchool } from "./ApiHome";
 import { ApiForgotPassword, ApiResetPassword } from "./ApiPasswordReset";
 import { ApiSessionGuard } from "./ApiSessionGuard";
@@ -23,6 +25,8 @@ export function ApiApp() {
       <ApiSessionGuard>
         <Routes>
           <Route path="/signin" element={<ApiSignIn />} />
+          <Route path="/auth/figbloom/callback" element={<ApiFigbloomCallback />} />
+          <Route path="/auth/figbloom/signed-out" element={<ApiFigbloomSignedOut />} />
           <Route path="/accept-invite" element={<ApiAcceptInvite />} />
           <Route path="/invite" element={<ApiAcceptInvite />} />
           {/* Account e-mails link here (apps/api resendNotifier.ts). */}

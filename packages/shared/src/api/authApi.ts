@@ -32,15 +32,20 @@ export function apiMe(): Promise<ApiMe> {
 }
 
 /** Ends this session on the server and forgets it here. The server's answer does not matter: the person is signed out either way. */
-export async function apiLogout(): Promise<void> {
+export async function apiLogout(): Promise<{ figbloomSignOutUrl: string | null }> {
   const c = apiClient();
+  let figbloomSignOutUrl: string | null = null;
   try {
-    if (c.session()) await c.post("/v1/auth/logout", { tenantId: null, keepSessionOn401: true, timeoutMs: 5_000 });
+    if (c.session()) {
+      const res = await c.post("/v1/auth/logout", { tenantId: null, keepSessionOn401: true, timeoutMs: 5_000 });
+      figbloomSignOutUrl = typeof res?.figbloomSignOutUrl === "string" ? res.figbloomSignOutUrl : null;
+    }
   } catch {
     // Already ended, offline or slow: nothing more to do than forget it.
   } finally {
     c.store.clear();
   }
+  return { figbloomSignOutUrl };
 }
 
 /** Confirms the password for the sensitive-action window (default 300 s). A wrong password is a 401 that keeps the session. */
@@ -202,4 +207,23 @@ export async function apiAcceptInvitation(input: {
     keepSessionOn401: true,
   });
   return { status: res.status, tenantId: res.tenant_id };
+}
+
+/**
+ * Permanently deactivates and scrubs the caller's own account (`POST /v1/auth/me/delete`, FIG-1877).
+ * Clears the local token store only after the server confirms deletion. Step-up refusals (`reauth_required`,
+ * `mfa_required`) are handled automatically by the client's auth handlers; last-admin refusals throw a 409 ApiError.
+ */
+export async function apiDeleteOwnAccount(reason?: string): Promise<{ deleted: true }> {
+  const c = apiClient();
+  const trimmed = reason?.trim();
+  const res = await c.post("/v1/auth/me/delete", {
+    body: { confirmation: "DELETE", ...(trimmed ? { reason: trimmed } : {}) },
+    tenantId: null,
+  });
+  if (res.deleted !== true) {
+    throw new Error("The server's account deletion response was not understood.");
+  }
+  c.store.clear();
+  return { deleted: true };
 }

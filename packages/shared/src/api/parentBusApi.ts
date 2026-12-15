@@ -195,9 +195,9 @@ export function busUpdatesFromNotifications(body: unknown): BusUpdate[] {
 }
 
 /** The newest notifications of the signed-in guardian, newest first: one page, never the whole history. */
-async function newestNotifications(limit: number, signal?: AbortSignal): Promise<BusUpdate[]> {
+async function newestNotifications(limit: number, signal?: AbortSignal, poll = false): Promise<BusUpdate[]> {
   const tenantId = familyTenantId();
-  return busUpdatesFromNotifications(await apiClient().get("/v1/tenants/{tenantId}/me/transport/notifications", { path: { tenantId }, query: { limit }, tenantId, signal }));
+  return busUpdatesFromNotifications(await apiClient().get("/v1/tenants/{tenantId}/me/transport/notifications", { path: { tenantId }, query: { limit }, tenantId, signal, poll }));
 }
 
 /** How many of the newest notifications "today" and the live feed look at (the API's page is at most 200). */
@@ -218,7 +218,7 @@ export async function apiListBusUpdates(studentIds: string[], since: Date): Prom
 /** `subscribeBusUpdates` on the API: the newest notifications every 10 s, each one new since the last answer handed over, oldest first. Returns the stop function. */
 export function apiPollBusUpdates(onInsert: (u: BusUpdate) => void): () => void {
   return pollNewItems(
-    async (signal) => (await newestNotifications(FEED_NOTIFICATIONS, signal)).reverse(),
+    async (signal) => (await newestNotifications(FEED_NOTIFICATIONS, signal, true)).reverse(),
     (u) => u.id,
     onInsert,
     { intervalMs: POLL_MS.live },

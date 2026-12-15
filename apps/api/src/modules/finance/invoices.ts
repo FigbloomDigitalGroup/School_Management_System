@@ -466,3 +466,76 @@ export async function adjustInvoiceTotal(
   });
   return getInvoice(tx, input);
 }
+
+/**
+ * Cutover Point 1: Create a single-learner opening-balance invoice on a target term (typically a dedicated
+ * non-current prior-year "Opening Balances" term so Term 1 billing runs cleanly without skipping the learner).
+ * Inserts the invoice + an initial charge inside one transaction so triggers compute `charges_minor` and `total_minor`.
+ */
+export async function createOpeningBalanceInvoice(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    actorUserId: string;
+    learnerId: string;
+    termId: string;
+    amountMinor: number;
+    dueOn: string;
+    reason?: string;
+    ip?: string | null;
+  },
+): Promise<PublicInvoice> {
+  assertWholeShillings(input.amountMinor, "amount_minor");
+  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0 || input.amountMinor > 100_000_000_000) {
+    throw validationError("amount_minor must be a positive whole-shilling amount");
+  }
+  const reason = (input.reason ?? "Opening balance carried forward from 2026").trim();
+  if (reason.length < 1 || reason.length > 200) {
+    throw validationError("reason must be 1–200 characters");
+  }
+
+  const learner = await tx.query<{ id: string; active: boolean; archived_at: Date | null }>(
+    `SELECT id, active, archived_at FROM learners WHERE tenant_id = $1 AND id = $2 FOR SHARE`,
+    [input.tenantId, input.learnerId],
+  );
+  const l = learner.rows[0];
+  if (!l) throw notFound("Learner not found");
+  if (!l.active || l.archived_at) throw conflict("Cannot record an opening balance for an archived learner");
+
+  const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });
+  if (!term) throw notFound("Academic term not found");
+
+  const existing = await tx.query<{ id: string }>(
+    `SELECT id FROM finance_invoices
+      WHERE tenant_id = $1 AND learner_id = $2 AND term_id = $3 AND voided_at IS NULL
+      LIMIT 1`,
+    [input.tenantId, input.learnerId, input.termId],
+  );
+  if (existing.rows[0]) {
+    throw conflict("An active invoice already exists for this learner in the target term");
+  }
+
+  const inv = await tx.query<{ id: string }>(
+    `INSERT INTO finance_invoices (tenant_id, learner_id, term_id, currency, due_on, created_by)
+     VALUES ($1, $2, $3, $4, $5::date, $6)
+     RETURNING id`,
+    [input.tenantId, input.learnerId, input.termId, CURRENCY, input.dueOn, input.actorUserId],
+  );
+  const invoiceId = inv.rows[0]!.id;
+
+  await tx.query(
+    `INSERT INTO finance_charges (tenant_id, invoice_id, amount_minor, reason, created_by)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [input.tenantId, invoiceId, input.amountMinor, reason, input.actorUserId],
+  );
+
+  await recordSecurityEvent(tx, {
+    eventType: "finance.opening_balance.created",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { invoiceId, learnerId: input.learnerId, termId: input.termId, amountMinor: input.amountMinor },
+    ip: input.ip,
+  });
+
+  return getInvoice(tx, { tenantId: input.tenantId, invoiceId });
+}

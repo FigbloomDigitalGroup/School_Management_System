@@ -51,6 +51,14 @@ describe("openSession: the server answers", () => {
     expect(store.size).toBe(0);
   });
 
+  it("is signed out, and opens no saved copy, when the server ends the login part-way through reading the profile (a 401 on the API)", async () => {
+    const { parts, store, log } = setup({ readProfile: async () => "signed-out" });
+    store.set("ann", saved);
+    await expect(openSession(parts)).resolves.toEqual({ status: "signed-out" });
+    expect(log).not.toContain("readSaved");
+    expect(log).not.toContain("save");
+  });
+
   it("still opens when saving the identity fails", async () => {
     const { parts } = setup({ save: async () => { throw new Error("disk full"); } });
     await expect(openSession(parts)).resolves.toMatchObject({ status: "online" });

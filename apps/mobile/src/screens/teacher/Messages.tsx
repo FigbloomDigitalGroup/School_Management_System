@@ -6,6 +6,7 @@ import {
 } from "@figbloom/shared";
 import { accentFor } from "../../theme";
 import { PillPicker } from "../../components/PillPicker";
+import { holdClassMessage } from "../../lib/heldWrites";
 import { queue } from "../../storage";
 import type { TeacherSession } from "../../teacherNavigation";
 import { Button } from "../../ui/Button";
@@ -80,15 +81,7 @@ export function TeacherMessages({ session }: { session: TeacherSession }) {
       // No signal, or the server isn't answering — hold it on this phone rather than
       // losing what was typed; it sends by itself once there is signal. Won't
       // show up in "Sent by you" until then, since that reads the server.
-      await queue.enqueue("announcements", [{
-        tenant_id: session.tenantId,
-        author_id: session.profileId,
-        subject: subject.trim(),
-        body: body.trim(),
-        audience: { kind: "class", class_id: classId, recipients },
-        channels: ["in_app"],
-        published_at: new Date().toISOString(),
-      }]);
+      await holdClassMessage({ tenantId: session.tenantId, authorId: session.profileId, classId, recipients, subject, body });
       setSubject("");
       setBody("");
       setStatus("Saved on this phone. Will send when you have signal.");

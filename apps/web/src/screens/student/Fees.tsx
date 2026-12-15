@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/Button";
 import { Cell, DataTable, EmptyState, Mono } from "../../components/ui/DataTable";
 import { PayWithMpesaModal } from "../../components/PayWithMpesaModal";
 import { useToast } from "../../components/ui/Toast";
+import { useMpesaPrompt } from "../../lib/useMpesaPrompt";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
 import { listPaymentProofs, privateDocUrl, type PaymentProof } from "../../lib/uploads";
@@ -31,6 +32,8 @@ export function StudentFees() {
   const { data, loading, error } = useAsync(() => loadStudentFeeData(profile.id), [profile.id, reloadKey]);
   const toast = useToast();
   const can = studentCapabilities();
+  // Whether this school can send a prompt: the capability, and on the API build the school's own connection (its answer arrives a moment after the page).
+  const prompt = useMpesaPrompt(tenant.id, can.mpesaPrompt);
   // On the API the proofs on the invoice come with the fees; only Supabase asks again.
   const api = onApi();
 
@@ -72,7 +75,7 @@ export function StudentFees() {
         eyebrow={data ? `${data.className || "No class"} · ADM ${data.admissionNo}` : "Fees"}
         title="Fees"
         blurb={data?.termLabel ? `${data.termLabel} fee balance, structure and receipts.` : undefined}
-        actions={data && data.balance > 0 ? <Button variant={can.mpesaPrompt ? "accent" : "secondary"} onClick={openPay}>{can.mpesaPrompt ? "Pay with M-Pesa" : "How to pay"}</Button> : undefined}
+        actions={data && data.balance > 0 ? <Button variant={prompt.offered ? "accent" : "secondary"} onClick={openPay}>{prompt.offered ? "Pay with M-Pesa" : "How to pay"}</Button> : undefined}
       />
 
       <div className="px-7 py-6">
@@ -242,6 +245,7 @@ export function StudentFees() {
           invoiceId={invoiceId}
           country={tenant.country}
           learnerId={data.studentId}
+          promptOffered={prompt.offered}
           initialPhone={formatPhone(profile.phone).replace("+254 ", "0")}
           onClose={() => setOpen(false)}
           onSettled={() => setReloadKey((n) => n + 1)}

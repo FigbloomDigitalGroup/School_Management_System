@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "./supabase";
+import { addSubjectsFromKicd, fetchKicdChoices } from "./kicdChoices";
 import {
   createClass, createClasses, createSubject, createSubjects, deleteClass, fetchClassSubjects, fetchClassesOverview, fetchGuardianProfileIds,
   fetchLatestExamMeans, fetchPromotionRoster, fetchSubjects, fetchTermSetup, markLearnersLeft, moveLearnersToClass, saveSchoolAccent,
-  saveSchoolDetails, saveSchoolLogo, saveSchoolPaymentMethods, sendInAppNotices, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
+  saveSchoolDetails, saveSchoolLevel, saveSchoolLogo, saveSchoolPaymentMethods, sendInAppNotices, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
   updateSubject,
 } from "./schoolSetup";
 
@@ -208,6 +209,12 @@ describe("the term and the school's details", () => {
     ]);
   });
 
+  it("saveSchoolLevel has no database call to make, so it says so and touches nothing", async () => {
+    const sb = fake();
+    await expect(saveSchoolLevel("t1", "primary")).rejects.toThrow("only available on the new system");
+    expect(sb.calls).toHaveLength(0);
+  });
+
   it("each throws the database's own error when it refuses", async () => {
     fake(() => ({ error: REFUSED }));
     await expect(startTerm({ tenantId: "t1", year: 2026, index: 1, startsOn: "a", endsOn: "b" })).rejects.toBe(REFUSED);
@@ -381,6 +388,19 @@ describe("subjects", () => {
     const first = (op(sb.on("subjects")[0]!, "insert")![0] as Record<string, unknown>[])[0]!;
     expect("level" in first).toBe(false);
     expect("learning_area_id" in first).toBe(false);
+  });
+
+  it("Add from KICD on Supabase: the picker lists the catalogue rows, each its own learning area, and adding links each subject to its row in one request", async () => {
+    const row = { id: "la1", code: "MATH", name: "Mathematics", level: "junior_secondary", min_grade: 7, max_grade: 9, is_core: true, pathway: null, track: "cbe", sort_order: 10, source: null, verified_at: null };
+    const sb = fake((call) => (call.table === "learning_areas" ? { data: [row], error: null } : undefined));
+    const choices = await fetchKicdChoices();
+    expect(choices).toEqual([{ ...row, schoolAreaId: "la1" }]);
+
+    await addSubjectsFromKicd("t1", [{ choice: choices[0]!, subject: { name: "Mathematics", code: "MATH", isCore: true, level: "junior_secondary", minFormLevel: 7, maxFormLevel: 9 } }]);
+    expect(sb.on("subjects")).toHaveLength(1);
+    expect(op(sb.on("subjects")[0]!, "insert")![0]).toEqual([
+      { tenant_id: "t1", name: "Mathematics", code: "MATH", is_core: true, level: "junior_secondary", min_form_level: 7, max_form_level: 9, learning_area_id: "la1" },
+    ]);
   });
 
   it("updateSubject changes the name, code and year bounds of that subject only", async () => {

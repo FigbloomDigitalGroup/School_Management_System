@@ -19,6 +19,7 @@ Every application function: owner = the migrator (the owner of the tables it tou
 | `auth_credential_by_login_id(uuid,text)` | DEFINER (011) | `school_memberships`, `users` | login by login id | `figbloom_app` | new | exact key, no tenant context needed (closes F-C1) |
 | `auth_password_credential(uuid)` | DEFINER (011) | `users` | password change | `figbloom_app` | new | exact key |
 | `auth_change_own_password(uuid,text,text,inet)` | DEFINER (013) | `sessions`, `users`, `security_audit_events` | password change (the only write path to `users.password_hash`) | `figbloom_app` | the runtime role held column `UPDATE (password_hash)` on a table without RLS: arbitrary-account overwrite, no audit (review R-02) | account derived from a valid session, compare-and-swap on the verified hash, scrypt-shaped input only, revokes other sessions and audits in the same call; `UPDATE` on `users` revoked from the runtime role |
+| `auth_update_own_profile(uuid,boolean,text,boolean,text,boolean,text,boolean,uuid,inet)` | DEFINER (162) | `sessions`, `users`, `security_audit_events` | own-profile edit (`PATCH /v1/auth/me`; the only write path to `users.full_name`, `phone`, `second_phone`, `avatar_object_id`) | `figbloom_app` | migration 157 had granted column `UPDATE` on `users` to the runtime role, undoing R-02: any SQL as that role could rename or re-phone any account, silently | account derived from a valid session, only the fields marked as set, values checked (name 1-160, phones at most 40), audited in the same call; `UPDATE` on `users` revoked again |
 | `prune_idempotency_keys(interval,integer)` | INVOKER (013) | `idempotency_keys` | owner-run housekeeping (not an API call) | none | n/a (new; the table had no cleanup, review R-04) | qualified, fixed `search_path`, batch-bounded, not executable by the runtime role |
 | `auth_hmac_sha256_hex(bytea,bytea)` / `auth_hmac_hex_equals(text,text)` / `auth_session_hmac_matches(text,text)` / `auth_session_tenant_eligible(uuid,uuid)` | INVOKER helpers (014–015) | `auth_session_hmac_secrets`, `school_memberships`, `organization_memberships`, `tenants` | internal helpers called by session definers | none | n/a | fixed `search_path`, PUBLIC revoked |
 | `auth_active_session_hmac_secret()` / `auth_consume_session_proof(...)` / `auth_install_session_hmac_secret(text,text)` / `auth_rotate_session_hmac_secret(text,text)` / `auth_retire_session_hmac_secret(text)` / `auth_purge_session_proof_nonces(integer)` | DEFINER (014–015) | `auth_session_hmac_secrets`, `auth_session_proof_nonces` | owner/migrator or other definers | none | n/a | owner-only secret management and nonce consumption; never executable by `figbloom_app` |
@@ -149,6 +150,10 @@ All `search_path = pg_catalog, pg_temp`; `learner_accounts` is owner-only, so th
 | Function | Owner / mode | Execute | Notes |
 |---|---|---|---|
 | `platform_audit_events(uuid, text, timestamptz, timestamptz, uuid, integer)` | DEFINER (113), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | reads `security_audit_events` (still no `SELECT` grant) across schools for `super_admin` (`app_current_user_id()` re-checked against `platform_roles`, `42501` otherwise); never returns `ip` or `detail`; filters by school, event prefix and `since`; newest first, keyset `(occurred_at, id)`, at most 201 rows |
+| `account_bulk_invite_staff(uuid, jsonb, boolean, timestamptz)` | DEFINER (150), `search_path = pg_catalog, pg_temp` | `figbloom_app` | school administrator or super administrator only (`guardian_actor_may_manage`); up to 100 items; one subtransaction per staff record, calling `account_create_invitation` (and `account_revoke_invitation` for a re-send), so every rule and audit event is the single path's; `account_tokens` is owner-only; returns an outcome per item and, for a new invitation only, the address to e-mail (never put in a response); no token hash stored beyond what the called function stores |
+| `guardian_bulk_invite(uuid, jsonb, boolean, timestamptz)` | DEFINER (150) | `figbloom_app` | same actor rule; guardian row `FOR UPDATE` first (two runs cannot interleave the "already invited" check and the new invitation), then `guardian_create_invitation` by e-mail in a subtransaction; skips a live invitation unless re-sending; `guardian_invitations` and `guardian_accounts` are owner-only |
+| `student_account_create_many(uuid, jsonb)` | INVOKER (150) | `figbloom_app` | holds no privilege of its own: calls `student_account_create` per learner in a subtransaction and turns its expected refusals (23505, 55000, 54000, P0002) into outcomes; a failed office check (42501) is not caught |
+| `invitation_people(uuid, text)` | DEFINER (150), `STABLE` | `figbloom_app` | the read behind "who has not signed in yet": one row per active staff record, guardian record or learner with its invitation state and the newest session of the linked account; actor re-checked (administrator for staff and guardians, the office for learners); returns no address, phone, token hash, admission number or password material |
 | `student_account_create(uuid, uuid, text)` | DEFINER (110) | `figbloom_app` | office only; Argon2id hash format-checked; learner row locked; 23505 when a live login exists; `ST-NNNN` under the per-school login-id advisory lock; user (no e-mail, `must_change_password`), `student` membership, link; audited without password material |
 | `student_account_reset_password(uuid, uuid, text)` | DEFINER (110) | `figbloom_app` | office only; new hash on a live, active login; `must_change_password`; every session revoked; open reset tokens voided; audited |
 | `student_account_revoke(uuid, uuid, text)` | DEFINER (110) | `figbloom_app` | office only; reason required; link revoked, `student` membership archived, every session revoked; audited |
@@ -231,4 +236,68 @@ route has already checked `platform.org_signups.manage` with no school, and a re
 
 | Function | Owner / mode | Execute | Notes |
 |---|---|---|---|
+| `org_school_admins(uuid, uuid)` | DEFINER (164), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | `school_memberships` has forced, tenant-scoped RLS and an organisation administrator has no school context, so a direct read saw no rows and the list was always empty | the actor is `app_current_user_id()` (never an argument) and must be an `org_admin` of an active organisation that owns the school; anything else raises `42501`; returns only name, e-mail, status and since of the active school administrators, at most 200 rows |
 | `org_school_kinds(uuid[])` | DEFINER (133), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | a read of one column, `school_profiles.institution_type` (the table stays tenant-scoped with forced RLS; no policy or grant changes). No actor argument: the actor is `app_current_user_id()`, set by `withIdentityUserScope` from the verified session; 42501 without one. Answers only schools of an `active` organisation the actor is an `org_admin` of; any other id returns no row. Returns `tenant_id` and `institution_type` (`k12`, `higher_ed` or NULL) and nothing else from the profile; at most 500 ids per call (22023 above) |
+| `org_school_updated_at(uuid[])` | DEFINER (166), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | a read of one timestamp, `COALESCE(school_profiles.updated_at, tenants.created_at)` (matching `org_school_kinds(uuid[])`: `app_current_user_id()` only, active organisation where actor is `org_admin`, no other profile column, at most 500 ids per call) |
+
+## Addendum 2026-12-07 — migrations 167 & 168 (shared public holidays, Figbloom console `platform-schools`, and `platform-sync`)
+
+All functions set `search_path = pg_catalog, pg_temp`. `public_holidays` allows `SELECT` for `figbloom_app` and restricts writes to `super_admin` via `app_current_user_id()`. `platform_organization_links`, `platform_sync_queue`, and `platform_webhook_deliveries` are owner-only forced-RLS tables with no direct runtime grants.
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `platform_upsert_public_holiday(text, date, text)` | DEFINER (167), `VOLATILE` | `figbloom_app` | re-checks `super_admin` via `app_current_user_id()`; upserts shared public holiday and audits `platform.public_holiday.upserted` |
+| `platform_delete_public_holiday(uuid)` | DEFINER (167), `VOLATILE` | `figbloom_app` | re-checks `super_admin`; deletes one public holiday and audits `platform.public_holiday.deleted` |
+| `platform_console_list_schools()` | DEFINER (168), `STABLE` | `figbloom_app` | aggregate school counts and up to 20 school-admin emails per school for server-to-server `platform-schools` (`x-platform-secret`) |
+| `platform_console_set_school_status(uuid, text, text, text)` | DEFINER (168), `VOLATILE` | `figbloom_app` | suspends or reactivates one school for `console.figbloom.org`, preserving `previous_status` and writing school + platform audit rows |
+| `platform_sync_enqueue(text, uuid, uuid, jsonb)` | DEFINER (168), `VOLATILE` | `figbloom_app` | enqueues organization/school/staff_event into owner-only `platform_sync_queue` |
+| `platform_sync_claim_due(integer)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | `SKIP LOCKED` claim with 2-minute backoff lease |
+| `platform_sync_mark_result(uuid, boolean, text, timestamptz)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | marks queue item delivered or schedules retry |
+| `platform_school_link_upsert(uuid, text, boolean, text)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | records platform school link & HR status |
+| `platform_org_link_upsert(uuid, text)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | records platform organization link & sync timestamp |
+| `platform_org_decision_apply(uuid, text, text, text, timestamptz, text)` | DEFINER (168), `VOLATILE` | `figbloom_app`, `figbloom_worker` | idempotent, ordered application of signed platform organization decisions |
+| `platform_webhook_record_delivery(text, text, boolean)` | DEFINER (168), `VOLATILE` | `figbloom_app` | deduplicates signed webhook deliveries |
+| `platform_staff_left_apply(uuid, uuid, text, text)` | DEFINER (168), `VOLATILE` | `figbloom_app` | idempotent handler for signed `hr.employee.left` webhook; archives staff/membership and revokes active tenant sessions |
+
+## Addendum 2026-12-08 — migration 169 (Figbloom Cognito staff sign-in & `PLATFORM_MEMBERS`)
+
+`figbloom_auth_exchanges` is owner-only (forced RLS, owner policy, no runtime grants). All 7 functions set `search_path = pg_catalog, pg_temp` and grant `EXECUTE` only to `figbloom_app`. Migration 170 adds one more (`platform_member_enqueue_for_user`) with the same settings; it is the last row below.
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `auth_resolve_figbloom_staff_user(text, text, boolean)` | DEFINER (169), `VOLATILE` | `figbloom_app` | resolves active staff/admin (`platform_roles`, `organization_memberships`, or `school_memberships` in `school_admin`/`teacher`/`staff`) by active `figbloom_cognito` `sub`, else verified e-mail (linking `sub`); never creates users or allows learners/guardians |
+| `auth_can_switch_figbloom_account(text)` | DEFINER (169), `STABLE` | `figbloom_app` | predicate for `POST /v1/auth/figbloom/switch-account`; verifies portal `sub` maps to an active staff/admin user |
+| `auth_create_figbloom_exchange(text, uuid, text, text, timestamptz)` | DEFINER (169), `VOLATILE` | `figbloom_app` | stores SHA-256 of 60s single-use exchange code in owner-only `figbloom_auth_exchanges` |
+| `auth_consume_figbloom_exchange(text)` | DEFINER (169), `VOLATILE` | `figbloom_app` | atomically consumes an unexpired, unconsumed exchange code hash |
+| `auth_mark_session_cognito(uuid, uuid)` | DEFINER (169), `VOLATILE` | `figbloom_app` | marks an active session owned by `p_user_id` as `auth_method = 'cognito'` |
+| `auth_figbloom_session_context(uuid, uuid, uuid)` | DEFINER (169), `STABLE` | `figbloom_app` | returns `{ auth_method, identity_sub, platform_tenant_id }` for the signed-in session (checking staff/org/super membership for `p_tenant_id`) |
+| `auth_link_figbloom_identity(uuid, text, text, text)` | DEFINER (169), `VOLATILE` | `figbloom_app` | links an active staff/admin user to a `figbloom_cognito` subject idempotently (`figbloom-backfill` and user provisioning) |
+| `platform_member_enqueue_for_user(uuid)` | DEFINER (170), `VOLATILE` | `figbloom_app` | queues one `member` row in `platform_sync_queue` per linked school where the user has an active `school_admin`/`teacher`/`staff` membership; the Cognito `sub` is read from the user's own active `figbloom_cognito` identity, never from the caller (the sign-in callback is on the identity plane, where `school_memberships` and `platform_school_links` return no rows) |
+
+## Addendum 2026-12-09 — migration 171 (the fixed step code of a demo account, `MFA-DESIGN.md` "Demo step codes")
+
+`mfa_demo_codes` has no `tenant_id` and is owner-only (forced RLS, owner policy, no privilege for `figbloom_app` or `figbloom_worker`). Only the
+operator command `demo-logins` (run as the database owner) writes it. One new function reads it; one existing function is replaced.
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `auth_demo_step_code_ok(text)` | DEFINER (171), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | answers for the CALLER only (`app_current_user_id()`; raises `42501` without one; it takes no user id, so it cannot try codes against somebody else): true = the code is the caller's demo step code, false = the caller has one and this is not it, NULL = the caller has none. Compares SHA-256 of `figbloom-demo-step:<user id>:<code>` with the stored hash |
+| `auth_mfa_state(uuid, uuid, text[])` | DEFINER (088, replaced in 171) | `figbloom_app` | unchanged but for one line: `enrolled` is also true for an account that has a demo step code, so the sign-in screens show the code prompt and not the authenticator set-up. Same signature, same three columns, same grants; `required` and `assured` are exactly as before |
+
+## Addendum 2026-12-11 — migration 172 (self-service delete-own-account, `docs/DELETE-OWN-ACCOUNT.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `auth_delete_own_account(uuid, text, inet)` | DEFINER (172), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | caller is derived from `(p_session_id, app_current_user_id())` under `FOR UPDATE OF u`; refuses the last active `super_admin`, `org_admin`, or `school_admin`; disables and scrubs `users` PII, revokes `guardian_accounts`/`learner_accounts`/`account_tokens`/`sessions`, archives `school_memberships`, clears `organization_memberships`/`platform_roles`/`mfa_demo_codes`/`external_identities`/`device_tokens`, disables MFA, preserves school legal records, and writes `auth.account.deleted` |
+
+## Addendum 2026-12-14 — migration 177 (non-activity polling and `/v1/auth/me` session idle details, `docs/PHONE-SESSIONS.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `auth_touch_session_v2(text,double precision,boolean)` | DEFINER (177), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | validates session (non-revoked, unexpired, within `auth_session_idle_seconds`), advances `last_seen_at` only when `NOT p_is_poll` and past the throttle interval (a poll never extends idle lifetime), and returns `last_seen_at`; leaves `auth_touch_session(text,double precision)` untouched |
+
+## Addendum 2026-12-14 — migration 178 (worker retention purge for `school_retention_policies`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `worker_enforce_retention_policies(integer)` | DEFINER (178), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_worker` | worker-only bounded retention cleanup (advisory-locked, at most 1,000 rows per run); prunes departed `gate_visits` (`status = 'left'`) past `visitor_log_retention_days` only for tenants where `school_retention_policies.auto_archive_enabled = true` |

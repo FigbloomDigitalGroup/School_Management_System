@@ -44,6 +44,9 @@ export async function registerTenancyRoutes(app: FastifyInstance, pool: AppPool)
           paymentTill: profile.rows[0]?.payment_till ?? null,
           paymentBankDetails: profile.rows[0]?.payment_bank_details ?? null,
           paymentNotes: profile.rows[0]?.payment_notes ?? null,
+          // Can a parent or a learner be sent an M-Pesa prompt for this school? True only once the school has connected its own paybill and
+          // tested it (migration 176). A plain yes or no: nothing about the connection itself is shown to every member.
+          mpesaPromptAvailable: await app.mpesaProviders.promptAvailable(tx, tenantId),
         };
       } catch (err) {
         // Only a genuine not-found/forbidden is a 404. A database failure (timeout, outage,

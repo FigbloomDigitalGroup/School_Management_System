@@ -4,6 +4,7 @@ import { queue } from "../../storage";
 import {
   DriverTrip, HELD_SEND_MS, LOCATION_OFF_MESSAGE, LOCATION_OFF_RESUME_MESSAGE, NO_FIX_AFTER_MS, NO_FIX_MESSAGE, RESUME_TRACKING, TRACKING_NOT_RUNNING,
 } from "./Trip";
+import { SIGNED_OUT_MID_TRIP } from "./tripPings";
 import * as task from "./locationTask";
 
 // FIG-1491: with the phone's Location switched off a trip used to go live, say "Waiting for the first location fix…" for
@@ -291,5 +292,55 @@ describe("opening the app during a live trip", () => {
 
     expect(await screen.findByText("Start trip")).toBeTruthy();
     expect(screen.queryByText(TRACKING_NOT_RUNNING)).toBeNull();
+  });
+});
+
+// FIG-1907: on an API build the server ends the session (a 401) in the middle of a trip, which can outlast the session's 8 hours.
+describe("a live trip when the session ends", () => {
+  async function liveTripWithTick() {
+    place.checkLocationSwitch.mockResolvedValue("on");
+    await openScreen();
+    startTrip();
+    await waitFor(() => expect(place.startLocationTracking).toHaveBeenCalledTimes(1));
+    return place.startLocationTracking.mock.calls[0]![0] as (tick: { lat: number; lng: number; recordedAt: string }) => void;
+  }
+  const tick = { lat: -1.2921, lng: 36.8219, recordedAt: "2026-12-06T06:31:00Z" };
+
+  it("stops tracking, says so in words, keeps the ping, and does not offer to resume or ask the server again", async () => {
+    const onTick = await liveTripWithTick();
+    api.pingLocation.mockRejectedValue(new shared.ApiError({ status: 401, code: "unauthorized", message: "Session expired" }));
+    flush.mockClear();
+    place.stopLocationTracking.mockClear();
+    mocked(queue.enqueue).mockClear();
+
+    await act(async () => { onTick(tick); });
+
+    expect(await screen.findByText(SIGNED_OUT_MID_TRIP)).toBeTruthy();
+    expect(screen.getByText(TRACKING_NOT_RUNNING)).toBeTruthy();
+    expect(screen.queryByText(RESUME_TRACKING)).toBeNull();
+    expect(place.stopLocationTracking).toHaveBeenCalledTimes(1);
+    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+    expect(flush).not.toHaveBeenCalled();
+
+    // A fix the tracker was still reading is kept, not sent: no second call to the server, no loop.
+    api.pingLocation.mockClear();
+    await act(async () => { onTick({ ...tick, lat: -1.3 }); });
+    expect(api.pingLocation).not.toHaveBeenCalled();
+    expect(queue.enqueue).toHaveBeenCalledTimes(2);
+  });
+
+  it("a ping that merely cannot get through is held and the held pings are sent, with tracking left running", async () => {
+    const onTick = await liveTripWithTick();
+    api.pingLocation.mockRejectedValue(new shared.ApiError({ status: 0, code: "network_error", message: "Can't reach the server." }));
+    flush.mockClear();
+    place.stopLocationTracking.mockClear();
+    mocked(queue.enqueue).mockClear();
+
+    await act(async () => { onTick(tick); });
+
+    await waitFor(() => expect(flush).toHaveBeenCalledTimes(1));
+    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+    expect(place.stopLocationTracking).not.toHaveBeenCalled();
+    expect(screen.queryByText(SIGNED_OUT_MID_TRIP)).toBeNull();
   });
 });

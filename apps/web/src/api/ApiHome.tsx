@@ -16,8 +16,12 @@ export function ApiSchool() {
   const nav = useNavigate();
 
   async function signOut() {
-    await apiLogout();
+    const res = await apiLogout();
     forgetApiSchools();
+    if (res.figbloomSignOutUrl) {
+      window.location.assign(res.figbloomSignOutUrl);
+      return;
+    }
     nav("/signin", { replace: true });
   }
 

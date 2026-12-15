@@ -9,6 +9,7 @@ import { toClientError } from "./http/errors.js";
 import { registerHealthRoutes, type Lifecycle } from "./http/routes/health.js";
 import { RequestAbortedError } from "./db/cancel.js";
 import { registerAuthRoutes } from "./http/routes/auth.js";
+import { registerFigbloomAuthRoutes } from "./http/routes/figbloomAuth.js";
 import { registerPublicSchoolRoutes } from "./http/routes/publicSchools.js";
 import { registerTenancyRoutes } from "./http/routes/tenancy.js";
 import { registerRbacRoutes } from "./http/routes/rbac.js";
@@ -28,6 +29,7 @@ import { registerAcademicsHigherRoutes } from "./http/routes/academicsHigher.js"
 import { registerAttendanceRoutes } from "./http/routes/attendance.js";
 import { registerFinanceRoutes } from "./http/routes/finance.js";
 import { registerMpesaRoutes } from "./http/routes/mpesa.js";
+import { registerMpesaConnectionRoutes } from "./http/routes/mpesaConnection.js";
 import { registerCommunicationsRoutes } from "./http/routes/communications.js";
 import { registerMeNotificationRoutes } from "./http/routes/meNotifications.js";
 import { registerNotificationRoutes } from "./http/routes/notifications.js";
@@ -56,6 +58,7 @@ import { registerPlatformSchoolRoutes } from "./http/routes/platformSchools.js";
 import { registerPlatformUsageRoutes } from "./http/routes/platformUsage.js";
 import { registerUnmatchedCallbackRoutes } from "./http/routes/unmatchedCallbacks.js";
 import { registerAccountRoutes } from "./http/routes/accounts.js";
+import { registerBulkInvitationRoutes } from "./http/routes/bulkInvitations.js";
 import { registerGuardianInvitationRoutes } from "./http/routes/guardianInvitations.js";
 import { registerFamilyRoutes } from "./http/routes/family.js";
 import { registerStudentAccountRoutes } from "./http/routes/studentAccounts.js";
@@ -65,7 +68,14 @@ import { registerAiRoutes } from "./http/routes/ai.js";
 import { registerMyHrRoutes } from "./http/routes/myHr.js";
 import { registerHrHandoffRoutes } from "./http/routes/hrHandoff.js";
 import { registerHrLeaveRoutes } from "./http/routes/hrLeave.js";
-import { mpesaProviderFromConfig, type MpesaProvider } from "./modules/finance/mpesaProvider.js";
+import { registerModulesCompletionRoutes } from "./http/routes/modulesCompletion.js";
+import { registerAttachmentRoutes } from "./http/routes/attachments.js";
+import { registerHolidayRoutes } from "./http/routes/holidays.js";
+import { registerSchoolOperationsRoutes } from "./http/routes/schoolOperations.js";
+import { registerPlatformConsoleSchoolsRoutes } from "./http/routes/platformConsoleSchools.js";
+import { registerPlatformSyncRoutes } from "./http/routes/platformSync.js";
+import type { MpesaProvider } from "./modules/finance/mpesaProvider.js";
+import { FixedProviderSource, mpesaProviderSourceFromConfig, type MpesaProviderSource } from "./modules/finance/mpesaCredentials.js";
 
 export interface RouteEntry {
   method: string;
@@ -79,8 +89,11 @@ declare module "fastify" {
     appConfig: AppConfig;
     /** Readiness state: flipped by the shutdown sequence (FIG-1617). */
     lifecycle: Lifecycle;
-    /** Stage 11 M-Pesa provider (Daraja when configured; a fake in tests). */
-    mpesaProvider: MpesaProvider;
+    /**
+     * Where a school's M-Pesa provider comes from: its own Daraja connection (migration 176), PayHero, or a fixed fake in tests.
+     * Ask it inside the school's own transaction; never read credentials anywhere else.
+     */
+    mpesaProviders: MpesaProviderSource;
   }
   interface FastifyRequest {
     /** Aborts when the client goes away before the response is finished (F-C3). */
@@ -89,8 +102,10 @@ declare module "fastify" {
 }
 
 export interface AppDependencies {
-  /** Overrides the provider built from config (tests use a deterministic fake). */
+  /** One fixed provider for every school (tests use a deterministic fake). */
   mpesaProvider?: MpesaProvider;
+  /** Overrides how a school's provider is found (tests of the per-school connection use a source with a stubbed Safaricom). */
+  mpesaProviderSource?: MpesaProviderSource;
 }
 
 export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDependencies = {}) {
@@ -139,7 +154,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
       cb(null, config.corsAllowedOrigins.includes(origin));
     },
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id", "X-Tenant-Id"],
+    allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id", "X-Tenant-Id", "X-Figbloom-Poll"],
     exposedHeaders: ["X-Request-Id", "Retry-After", "Idempotent-Replayed"],
     credentials: false,
     maxAge: config.corsMaxAgeSeconds,
@@ -164,7 +179,10 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   });
 
   app.decorate("appConfig", config);
-  app.decorate("mpesaProvider", deps.mpesaProvider ?? mpesaProviderFromConfig(config));
+  app.decorate(
+    "mpesaProviders",
+    deps.mpesaProviderSource ?? (deps.mpesaProvider ? new FixedProviderSource(deps.mpesaProvider) : mpesaProviderSourceFromConfig(config)),
+  );
   const lifecycle: Lifecycle = { draining: false };
   app.decorate("lifecycle", lifecycle);
 
@@ -217,6 +235,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
 
   await registerHealthRoutes(app, pool, lifecycle);
   await registerAuthRoutes(app, pool, config);
+  await registerFigbloomAuthRoutes(app, pool, config);
   await registerPublicSchoolRoutes(app, pool);
   await registerTenancyRoutes(app, pool);
   await registerOrgRoutes(app, pool);
@@ -236,6 +255,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerAttendanceRoutes(app, pool);
   await registerFinanceRoutes(app, pool);
   await registerMpesaRoutes(app, pool);
+  await registerMpesaConnectionRoutes(app, pool);
   await registerCommunicationsRoutes(app, pool);
   await registerMeNotificationRoutes(app, pool);
   await registerNotificationRoutes(app, pool);
@@ -265,6 +285,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerUnmatchedCallbackRoutes(app, pool);
   await registerAccountRoutes(app, pool);
   await registerGuardianInvitationRoutes(app, pool);
+  await registerBulkInvitationRoutes(app, pool);
   await registerFamilyRoutes(app, pool);
   await registerStudentAccountRoutes(app, pool);
   await registerTeachingRoutes(app, pool);
@@ -273,6 +294,12 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerMyHrRoutes(app, pool);
   await registerHrHandoffRoutes(app, pool);
   await registerHrLeaveRoutes(app, pool);
+  await registerModulesCompletionRoutes(app, pool);
+  await registerAttachmentRoutes(app, pool);
+  await registerHolidayRoutes(app, pool);
+  await registerSchoolOperationsRoutes(app, pool);
+  await registerPlatformConsoleSchoolsRoutes(app, pool);
+  await registerPlatformSyncRoutes(app, pool);
 
   return app;
 }

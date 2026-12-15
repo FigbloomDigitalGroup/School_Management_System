@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
-  PAPER_KIND_LABEL, PAPER_MODE_LABEL, deleteExamPaper, fetchClassSizes, fetchExamPapers, fetchMyTeachingPairs, fetchTeacherClasses, paperStatus,
+  PAPER_KIND_LABEL, PAPER_MODE_LABEL, deleteExamPaper, examPapersCapabilities, fetchClassSizes, fetchExamPapers, fetchMyTeachingPairs, fetchTeacherClasses, onApi, paperStatus,
   savedPaperPublishProblem, setPaperPublished, windowLabel,
   type ExamPaperRow, type PaperStatusTone,
 } from "@figbloom/shared";
@@ -77,14 +77,20 @@ export function TeacherExamPapers({ session }: { session: TeacherSession }) {
   }
 
   function remove(p: ExamPaperRow) {
-    Alert.alert("Delete this?", `"${p.title}" for ${p.className}. Its questions are deleted too.`, [
-      { text: "Keep it", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => void run(p, () => deleteExamPaper(p.id), "Deleted.") },
-    ]);
+    const archive = onApi();
+    Alert.alert(
+      archive ? "Archive this paper?" : "Delete this?",
+      archive ? `"${p.title}" for ${p.className} will leave every list. This can't be undone.` : `"${p.title}" for ${p.className}. Its questions are deleted too.`,
+      [
+        { text: "Keep it", style: "cancel" },
+        { text: archive ? "Archive" : "Delete", style: "destructive", onPress: () => void run(p, () => deleteExamPaper(p.id), archive ? "Archived." : "Deleted.") },
+      ],
+    );
   }
 
   const ready = state.kind === "ready" ? state : null;
   const now = Date.now();
+  const caps = examPapersCapabilities();
   const tone = (k: PaperStatusTone) => ({ bg: t.status[`${k}Bg`], ink: t.status[`${k}Ink`] });
 
   return (
@@ -123,9 +129,11 @@ export function TeacherExamPapers({ session }: { session: TeacherSession }) {
                     <Text style={s.faint}>{windowLabel(p, now)}</Text>
                     <View style={[s.row, { flexWrap: "wrap", gap: 4, marginTop: 4 }]}>
                       <Button variant="quiet" tint={a.deep} label="Edit" disabled={busy} onPress={() => nav.navigate("ExamPaperEditor", { paper: p })} style={{ paddingHorizontal: 10 }} />
-                      <Button variant="quiet" tint={a.deep} label={p.publishedAt ? "Unpublish" : "Publish"} loading={busy} onPress={() => void togglePublish(p)} style={{ paddingHorizontal: 10 }} />
-                      {p.attemptCount === 0 && (
-                        <Button variant="quiet" tint={t.status.warnInk} label="Delete" disabled={busy} onPress={() => remove(p)} style={{ paddingHorizontal: 10 }} />
+                      {(!p.publishedAt || caps.unpublishPaper) && (
+                        <Button variant="quiet" tint={a.deep} label={p.publishedAt ? "Unpublish" : "Publish"} loading={busy} onPress={() => void togglePublish(p)} style={{ paddingHorizontal: 10 }} />
+                      )}
+                      {(p.attemptCount === 0 || onApi()) && caps.deletePaper && (
+                        <Button variant="quiet" tint={t.status.warnInk} label={onApi() ? "Archive" : "Delete"} disabled={busy} onPress={() => remove(p)} style={{ paddingHorizontal: 10 }} />
                       )}
                     </View>
                   </View>

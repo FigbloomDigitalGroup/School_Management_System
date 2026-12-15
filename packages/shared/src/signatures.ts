@@ -197,6 +197,7 @@ export interface SignatureStatusRow {
  * Returns how many were newly signed (already signed and unchanged are skipped).
  */
 export async function signDocuments(kind: SignedDocKind, ids: string[], capacity: SignerCapacity, mark: SignatureMark, hashes?: string[]): Promise<number> {
+  if (onApi()) throw new NotOnApiError("Document signatures");
   const problem = signatureProblem(mark);
   if (problem) throw new Error(problem);
   const { data, error } = await supabase().rpc("sign_documents", {
@@ -213,8 +214,12 @@ export async function signDocuments(kind: SignedDocKind, ids: string[], capacity
   return (data as number | null) ?? 0;
 }
 
+/**
+ * The signatures on these documents. On the API build there are none (signing waits on C12 / FIG-1880), so this answers an empty list, as
+ * fetchSignableAttachmentIds does: a report card then prints unsigned and a screen that lists cards loads, instead of failing on Supabase.
+ */
 export async function fetchDocumentSignatures(kind: SignedDocKind, ids: string[]): Promise<StoredSignature[]> {
-  if (!ids.length) return [];
+  if (onApi() || !ids.length) return [];
   const { data, error } = await supabase().rpc("document_signatures", { p_kind: kind, p_ids: ids });
   if (error) throw new Error(error.message);
   return ((data ?? []) as {

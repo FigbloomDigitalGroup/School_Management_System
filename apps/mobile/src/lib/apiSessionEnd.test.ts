@@ -1,5 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { ApiError } from "@figbloom/shared";
 import { clearSessionEnded, buildApiAuthHandlers, forgetSavedSessions, noteSessionEnded, sessionEndedReason, subscribeSessionEnded } from "./apiSessionEnd";
+import { phoneSessionStore } from "./signInHold";
+import { answerStepUp, currentStepUp, registerStepUpHost } from "./stepUp";
 
 // FIG-1907: what the phone does when the server (or the token's own expiry) ends the session.
 
@@ -68,8 +71,34 @@ describe("the reason a session ended", () => {
 });
 
 describe("the handlers registered with the shared client", () => {
-  it("has onSignedOut, and (until the next slice) only that", () => {
-    expect(Object.keys(buildApiAuthHandlers())).toEqual(["onSignedOut"]);
+  it("has onSignedOut, onReauthRequired and onMfaRequired", () => {
+    expect(Object.keys(buildApiAuthHandlers())).toEqual(["onSignedOut", "onReauthRequired", "onMfaRequired"]);
+  });
+
+  it("hands a reauth_required or mfa_required refusal to the step-up host and answers with what the person did", async () => {
+    const off = registerStepUpHost();
+    const handlers = buildApiAuthHandlers();
+    const reauth = handlers.onReauthRequired?.();
+    expect(currentStepUp()).toBe("reauth");
+    answerStepUp(true);
+    await expect(reauth).resolves.toBe(true);
+
+    const mfa = handlers.onMfaRequired?.(new ApiError({ status: 403, code: "mfa_required", message: "challenge" }));
+    expect(currentStepUp()).toBe("mfa");
+    answerStepUp(false);
+    await expect(mfa).resolves.toBe(false);
+    off();
+  });
+
+  it("answers false without asking while a sign-in is in progress (its screens run their own sheets), and when no host is mounted", async () => {
+    const off = registerStepUpHost();
+    phoneSessionStore().hold();
+    await expect(buildApiAuthHandlers().onReauthRequired?.()).resolves.toBe(false);
+    await expect(buildApiAuthHandlers().onMfaRequired?.(new ApiError({ status: 403, code: "mfa_required", message: "challenge" }))).resolves.toBe(false);
+    expect(currentStepUp()).toBeNull();
+    phoneSessionStore().discard();
+    off();
+    await expect(buildApiAuthHandlers().onReauthRequired?.()).resolves.toBe(false);
   });
 
   it("onSignedOut notes why and forgets the saved identities, leaving cached figures and the queue", async () => {

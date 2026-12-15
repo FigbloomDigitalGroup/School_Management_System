@@ -103,7 +103,11 @@ export function formatWhen(iso: string): string {
 }
 
 export function formatShortDate(dateOnly: string): string {
-  return new Date(`${dateOnly}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const trimmed = dateOnly.trim();
+  if (!trimmed) return "";
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? new Date(`${trimmed}T00:00:00`) : new Date(trimmed);
+  if (!Number.isFinite(parsed.getTime())) return "";
+  return parsed.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
 /**

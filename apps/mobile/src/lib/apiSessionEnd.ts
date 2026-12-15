@@ -1,5 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SAVED_SESSION_KEY, type AuthHandlers, type SignOutReason } from "@figbloom/shared";
+import { phoneSessionStore } from "./signInHold";
+import { requestStepUp } from "./stepUp";
 
 /**
  * What the phone does when the API ends the session by itself (FIG-1907): the server answered 401 to a signed-in call
@@ -48,14 +50,21 @@ export function clearSessionEnded(): void {
 // ---------------------------------------------------------------- the handlers registered with the shared client
 
 /**
- * The one place the phone's API auth handlers are built (client.ts registers them with the shared client). The next slice adds
- * `onReauthRequired` and `onMfaRequired` here, next to `onSignedOut`.
+ * The one place the phone's API auth handlers are built (client.ts registers them with the shared client).
+ *
+ * `onReauthRequired` and `onMfaRequired` hand a refused call ("confirm your password", "answer the two-step challenge") to the
+ * StepUpHost sheet over the open screen (lib/stepUp.ts); the client sends the call again once when the answer is true. While a
+ * sign-in is in progress (its token is held in memory, see signInHold.ts) they answer false: the sign-in screens run their own
+ * sheets (ApiSignIn, MfaEnrol), and a refusal then is theirs to handle.
  */
 export function buildApiAuthHandlers(): AuthHandlers {
+  const stepUp = (kind: "reauth" | "mfa") => (phoneSessionStore().holding() ? Promise.resolve(false) : requestStepUp(kind));
   return {
     onSignedOut(reason) {
       noteSessionEnded(reason);
       void forgetSavedSessions().catch(() => {});
     },
+    onReauthRequired: () => stepUp("reauth"),
+    onMfaRequired: () => stepUp("mfa"),
   };
 }

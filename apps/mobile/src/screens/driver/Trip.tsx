@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import {
-  endTrip, listRouteStops, locationPingRow, myActiveTrip, myAssignment, pingLocation, startTrip, stopsInTravelOrder,
+  endTrip, listRouteStops, myActiveTrip, myAssignment, startTrip, stopsInTravelOrder,
   type AssignmentRow, type RouteStop, type Trip, type TripDirection,
 } from "@figbloom/shared";
 import { accentFor } from "../../theme";
@@ -14,6 +14,7 @@ import { RefusedPings } from "./RefusedPings";
 import { ReportBreakdown } from "./ReportBreakdown";
 import { TripMap } from "./TripMap";
 import { TripRiders } from "./TripRiders";
+import { holdPing, sendOrHoldPing, SIGNED_OUT_MID_TRIP } from "./tripPings";
 import { RIPPLE_ON_DARK } from "../../ui/color";
 import { Tap } from "../../ui/Tap";
 import { AppearanceSetting } from "../../ui/AppearanceSetting";
@@ -88,6 +89,9 @@ export function DriverTrip({ driverId, tenantId, accent, fullName }: DriverProps
   /** Why a live trip has no tracking (permission, Location switched off, the service would not start); null when there is nothing to say. */
   const [trackingProblem, setTrackingProblem] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
+  /** API build: the server ended the session mid-trip (a 401). Tracking is stopped and the screen says so, with no Resume button. */
+  const [signedOut, setSignedOut] = useState(false);
+  const signedOutRef = useRef(false);
   const tripRef = useRef<Trip | null>(null);
 
   // A trip that is live but has had no GPS fix for a while: say what to check instead of waiting in silence.
@@ -154,17 +158,23 @@ export function DriverTrip({ driverId, tenantId, accent, fullName }: DriverProps
       lat: tick.lat, lng: tick.lng, speedKmh: tick.speedKmh, heading: tick.heading, recordedAt: tick.recordedAt,
     };
     (async () => {
-      try {
-        await pingLocation(input);
-        setLastPing({ at: new Date(tick.recordedAt), lat: tick.lat, lng: tick.lng });
-      } catch {
-        // No signal (or a transient failure): keep the fix on disk rather than lose it,
-        // same fallback the teacher app's attendance register uses. It goes out, in order
-        // with its original time, next time this trip (or the next one) gets a signal.
-        await queue.enqueue("vehicle_locations", [locationPingRow(input)]);
+      // A fix that arrives after the session ended (the tracker was still reading one) is kept, not sent: every call would be refused.
+      if (signedOutRef.current) { await holdPing(input); return; }
+      // No signal (or a transient failure): the fix is kept on disk rather than lost, same fallback the teacher app's attendance register
+      // uses. It goes out, in order with its original time and with the key of the attempt that failed, next time this trip (or the next
+      // one) gets a signal (tripPings.ts).
+      const outcome = await sendOrHoldPing(input);
+      if (outcome === "sent") setLastPing({ at: new Date(tick.recordedAt), lat: tick.lat, lng: tick.lng });
+      if (outcome === "signed-out") {
+        // The session is gone: stop the tracker and say so, instead of asking the server again every ten seconds.
+        signedOutRef.current = true;
+        setSignedOut(true);
+        setTrackingProblem(SIGNED_OUT_MID_TRIP);
+        await stopLocationTracking().catch(() => {});
+      } else {
+        await queue.flush();
       }
-      const pending = await queue.flush().then(() => queue.pendingFor("vehicle_locations"));
-      setHeld(pending.length);
+      setHeld((await queue.pendingFor("vehicle_locations")).length);
     })().catch((err: unknown) => {
       setActionError(err instanceof Error ? `Could not send a location update: ${err.message}` : "Could not send a location update.");
     });
@@ -210,6 +220,8 @@ export function DriverTrip({ driverId, tenantId, accent, fullName }: DriverProps
       tripRef.current = newTrip;
       setLastPing(null);
       setSelfPos(null);
+      signedOutRef.current = false;
+      setSignedOut(false);
 
       await startLocationTracking(onTick);
     } catch (err) {
@@ -234,6 +246,8 @@ export function DriverTrip({ driverId, tenantId, accent, fullName }: DriverProps
       setLastPing(null);
       setSelfPos(null);
       setTrackingProblem(null);
+      signedOutRef.current = false;
+      setSignedOut(false);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not end the trip.");
     } finally {
@@ -336,9 +350,11 @@ export function DriverTrip({ driverId, tenantId, accent, fullName }: DriverProps
               <View style={[s.card, { marginTop: 12, gap: 6, borderColor: t.status.warnInk }]} accessibilityRole="alert">
                 <Text style={{ fontSize: 13.5, fontWeight: "600", color: t.status.warnInk }}>{TRACKING_NOT_RUNNING}</Text>
                 <Text style={s.small}>{trackingProblem}</Text>
-                <Tap accessibilityRole="button" disabled={resuming} onPress={() => void resumeTracking()} style={{ minHeight: 44, justifyContent: "center" }}>
-                  <Text style={{ fontSize: 13.5, fontWeight: "600", color: t.brand.orange }}>{resuming ? "Starting…" : RESUME_TRACKING}</Text>
-                </Tap>
+                {!signedOut && (
+                  <Tap accessibilityRole="button" disabled={resuming} onPress={() => void resumeTracking()} style={{ minHeight: 44, justifyContent: "center" }}>
+                    <Text style={{ fontSize: 13.5, fontWeight: "600", color: t.brand.orange }}>{resuming ? "Starting…" : RESUME_TRACKING}</Text>
+                  </Tap>
+                )}
               </View>
             )}
 

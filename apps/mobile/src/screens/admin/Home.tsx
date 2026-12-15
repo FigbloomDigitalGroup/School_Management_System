@@ -1,5 +1,5 @@
 import { Linking, RefreshControl, ScrollView, Text, View } from "react-native";
-import { ADMIN_AREA_INFO, CONSOLE_INFO, SITE_ORIGIN, fetchCoverageThisWeek, fetchLatestRegisters, fetchSchoolOverview, homeRouteFor, phoneConsolesFor } from "@figbloom/shared";
+import { ADMIN_AREA_INFO, CONSOLE_INFO, SITE_ORIGIN, fetchCoverageThisWeek, fetchLatestRegisters, fetchSchoolOverview, homeRouteFor, isNotOnApiError, phoneConsolesFor } from "@figbloom/shared";
 import { ConsoleSwitcher } from "../../components/ConsoleSwitcher";
 import { Skeleton } from "../../components/Skeleton";
 import { useConsoleSwitch } from "../../lib/consoleSwitch";
@@ -14,6 +14,12 @@ import { LatestRegistersSection, OverviewSections, type OpenRegisterHandler } fr
 
 /** Where the school's admin console lives on the web: everything the phone does not do yet is there. */
 export const webConsoleUrl = (slug: string): string => `${SITE_ORIGIN}${homeRouteFor("school_admin", slug)}`;
+
+/** Period cover is read from Supabase only so far: where the build runs on the API the card is left out, not shown as a failure. */
+function leaveOutWhenNotOnApi(err: unknown): null {
+  if (isNotOnApiError(err)) return null;
+  throw err;
+}
 
 /** Placeholders shaped like the sections on their way, so a slow network reads as "coming" and not "empty". */
 function LoadingSections() {
@@ -55,7 +61,7 @@ export function AdminHome({ session, onOpenRegister }: { session: StaffSession; 
   const overview = useLoad(full ? () => fetchSchoolOverview(session.tenantId) : null, session.tenantId);
   const registers = useLoad(!full && areas.includes("attendance") ? () => fetchLatestRegisters(session.tenantId) : null, session.tenantId);
   // Periods this week whose teacher is on approved leave (a full admin's, as on the web Dashboard). It never holds the overview back.
-  const coverage = useLoad(full ? () => fetchCoverageThisWeek(session.tenantId) : null, session.tenantId);
+  const coverage = useLoad(full ? () => fetchCoverageThisWeek(session.tenantId).catch(leaveOutWhenNotOnApi) : null, session.tenantId);
 
   return (
     <View style={s.screen}>

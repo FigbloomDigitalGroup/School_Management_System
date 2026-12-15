@@ -74,6 +74,11 @@ describe("normaliseGuide", () => {
 });
 
 describe("guide tone", () => {
+  it("treats Playgroup as young: a parent sits with the child and may tick homework done", () => {
+    expect(isYoungLearner("playgroup", 1)).toBe(true);
+    expect(guideToneFor("playgroup", 1)).toBe("sit_with");
+    expect(defaultGuide("playgroup", 1).minutes).toBe(15);
+  });
   it("treats PP1 to Grade 3 as young", () => {
     expect(isYoungLearner("pre_primary", 1)).toBe(true);
     expect(isYoungLearner("primary", 3)).toBe(true);

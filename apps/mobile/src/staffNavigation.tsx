@@ -7,15 +7,17 @@ import { useHrLeaveAccess } from "./lib/useHrLeaveAccess";
 import { ChatList } from "./screens/chat/ChatList";
 import { ChatThread } from "./screens/chat/ChatThread";
 import { MyLeave } from "./screens/admin/MyLeave";
+import { StaffVisitors } from "./screens/staff/StaffVisitors";
 import { TeacherAccount } from "./screens/teacher/Account";
 import { TeacherItems } from "./screens/teacher/Items";
+import { TeacherNotices } from "./screens/teacher/Notices";
 import { staffScreensFor, staffWebUrl } from "./staffScreens";
 import { accentFor } from "./theme";
 
 /**
  * Other staff's own console (FIG-1904): notices, chats with colleagues, their items, leave through HR where the school's leave runs
- * there, and Visitors for those who hold that area. The phone has its own Chats, My items and My leave; the rest say they are on the
- * web. Staff who hold admin areas have the school's admin console too, one switch away.
+ * there, and Visitors for those who hold that area. The phone has its own Visitors, Notices, Chats, My items and My leave; Loans
+ * says it is on the web. Staff who hold admin areas have the school's admin console too, one switch away.
  */
 export function StaffNavigation({ session }: { session: StaffSession }) {
   const tint = accentFor(session.accent).deep;
@@ -32,6 +34,8 @@ export function StaffNavigation({ session }: { session: StaffSession }) {
         webUrl={(screen) => staffWebUrl(session.school.slug, screen.to)}
         phoneScreens={
           <>
+            <Stack.Screen name="Visitors">{() => <StaffVisitors session={session} />}</Stack.Screen>
+            <Stack.Screen name="Notices">{() => <TeacherNotices session={session} back />}</Stack.Screen>
             <Stack.Screen name="Chats">
               {() => <ChatList tint={tint} blurb="With parents and your colleagues at the school." empty="Start a chat with a colleague, or with a parent." />}
             </Stack.Screen>

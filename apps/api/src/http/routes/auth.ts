@@ -13,11 +13,17 @@ import { challengeMfa, disableTotp, enrollTotp, regenerateRecoveryCodes, verifyA
 import { guardMfaAttempt, loadMfaState, recordMfaFailure } from "../../modules/auth/mfaPolicy.js";
 import type { IdentityDb } from "../../db/sql.js";
 import {
+  buildFigbloomSignOutUrl,
+  isCognitoConfigured,
+} from "../../modules/auth/figbloomCognito.js";
+import {
   changePassword,
+  deleteOwnAccount,
   loginWithEmail,
   loginWithLoginId,
   logout,
   selectTenant,
+  updateOwnProfile,
 } from "../../modules/auth/service.js";
 import {
   AUTH_ME_MEMBERSHIP_HARD_CAP,
@@ -70,6 +76,18 @@ const ChangePasswordSchema = z.object({
   newPassword: z.string().min(1).max(256),
 });
 
+const PatchMeSchema = z.strictObject({
+  full_name: z.string().trim().min(1).max(160).optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+  second_phone: z.string().trim().max(40).nullable().optional(),
+  avatar_object_id: uuidString.nullable().optional(),
+});
+
+const DeleteMeSchema = z.strictObject({
+  confirmation: z.literal("DELETE"),
+  reason: z.string().trim().max(500).optional(),
+});
+
 export async function registerAuthRoutes(
   app: FastifyInstance,
   pool: AppPool,
@@ -106,21 +124,42 @@ export async function registerAuthRoutes(
   });
 
   app.post("/v1/auth/logout", async (request, reply) => {
-    await withIdentityAccess(
+    const authMethod = await withIdentityAccess(
       pool,
       async (db) => {
         const auth = await requireSessionAuth(db, request);
+        let method = "password";
+        try {
+          const ctxRes = await db.query<{ ctx: { auth_method?: string } }>(
+            `SELECT public.auth_figbloom_session_context($1::uuid, $2::uuid, NULL::uuid) AS ctx`,
+            [auth.user.id, auth.session.id],
+          );
+          if (ctxRes.rows[0]?.ctx?.auth_method) method = ctxRes.rows[0].ctx.auth_method;
+        } catch {
+          // Graceful fallback during rolling deployments prior to migration 169.
+        }
         await logout(db, config, auth.session, clientIp(request));
+        return method;
       },
       { acquireTimeoutMs: config.poolAcquireTimeoutMs },
     );
-    return reply.send({ ok: true });
+    return reply.send({
+      ok: true,
+      figbloomSignOutUrl: buildFigbloomSignOutUrl(config, authMethod),
+    });
   });
 
   app.get("/v1/auth/me", async (request) => {
-    const auth = await withIdentityAccess(
+    const { auth, idleTimeoutSeconds } = await withIdentityAccess(
       pool,
-      (db) => requireSessionAuth(db, request),
+      async (db) => {
+        const a = await requireSessionAuth(db, request);
+        const idleRes = await db.query<{ idle_seconds: number }>(
+          `SELECT public.auth_session_idle_seconds($1::uuid) AS idle_seconds`,
+          [a.user.id],
+        );
+        return { auth: a, idleTimeoutSeconds: Number(idleRes.rows[0]?.idle_seconds ?? 900) };
+      },
       { acquireTimeoutMs: config.poolAcquireTimeoutMs },
     );
     const memberships = await withIdentityUserScope(
@@ -155,12 +194,34 @@ export async function registerAuthRoutes(
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
     }
+    let figbloomCtx: {
+      auth_method?: string;
+      identity_sub?: string | null;
+      platform_tenant_id?: string | null;
+    } = {};
+    try {
+      const fbRes = await withIdentityUserScope(
+        pool,
+        auth.user.id,
+        (db) =>
+          db.query<{ ctx: typeof figbloomCtx }>(
+            `SELECT public.auth_figbloom_session_context($1::uuid, $2::uuid, $3::uuid) AS ctx`,
+            [auth.user.id, auth.session.id, authz?.tenantId ?? null],
+          ),
+        { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+      );
+      figbloomCtx = fbRes.rows[0]?.ctx ?? {};
+    } catch {
+      figbloomCtx = {};
+    }
     return {
       user: auth.user,
       session: {
         id: auth.session.id,
         activeTenantId: authz?.tenantId ?? null,
         expiresAt: auth.session.expires_at,
+        idleTimeoutSeconds,
+        lastSeenAt: auth.session.last_seen_at ?? null,
       },
       memberships: memberships.map((m) => ({
         tenantId: m.tenant_id,
@@ -172,7 +233,68 @@ export async function registerAuthRoutes(
       authz: authz
         ? { role: authz.role, tenantId: authz.tenantId, isSuperAdmin: authz.isSuperAdmin }
         : null,
+      figbloom: {
+        barEnabled: config.figbloomBarEnabled,
+        portalUrl: config.figbloomPortalUrl,
+        cognitoSignIn: config.cognitoSignInEnabled && isCognitoConfigured(config),
+        autoSignIn: config.figbloomAutoSignInEnabled && isCognitoConfigured(config),
+        userSub: figbloomCtx.identity_sub ?? null,
+        authMethod: figbloomCtx.auth_method === "cognito" ? "cognito" : "password",
+        platformTenantId: figbloomCtx.platform_tenant_id ?? null,
+      },
     };
+  });
+
+  app.patch("/v1/auth/me", async (request) => {
+    const body = parseOrThrow(PatchMeSchema, request.body, "Invalid profile update payload");
+    const auth = await withIdentityAccess(
+      pool,
+      async (db) => {
+        const a = await requireSessionAuth(db, request);
+        assertPasswordChangeNotRequired(a.user, request);
+        return a;
+      },
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
+    // User-scoped (app.user_id only), so the driver check can read the caller's own membership row (self-read policy).
+    const updated = await withIdentityUserScope(
+      pool,
+      auth.user.id,
+      (db) =>
+        updateOwnProfile(db, {
+          userId: auth.user.id,
+          sessionId: auth.session.id,
+          activeTenantId: auth.session.active_tenant_id,
+          fullName: body.full_name,
+          phone: body.phone,
+          secondPhone: body.second_phone,
+          avatarObjectId: body.avatar_object_id,
+          ip: clientIp(request),
+        }),
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
+    return { user: updated };
+  });
+
+  app.post("/v1/auth/me/delete", async (request) => {
+    const body = parseOrThrow(DeleteMeSchema, request.body, "Type DELETE to confirm account deletion");
+    const auth = await withIdentityAccess(
+      pool,
+      (db) => requireSessionAuth(db, request),
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
+    return withIdentityUserScope(
+      pool,
+      auth.user.id,
+      (db) =>
+        deleteOwnAccount(db, config, {
+          sessionId: auth.session.id,
+          userId: auth.user.id,
+          reason: body.reason,
+          ip: clientIp(request),
+        }),
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
   });
 
   app.post("/v1/auth/select-tenant", async (request, reply) => {

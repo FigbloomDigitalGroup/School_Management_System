@@ -10,6 +10,7 @@ import { Button } from "../../components/ui/Button";
 import { fetchChildBehaviourSummary, formatShortDate } from "@figbloom/shared";
 import { useAsync } from "../../lib/useAsync";
 import { useParentData } from "../../lib/parentContext";
+import { useMpesaPrompt } from "../../lib/useMpesaPrompt";
 import { useTenantSession } from "../../lib/sessionContext";
 import { ChildSwitcher } from "./ChildSwitcher";
 import { ParentChildProfile } from "../../components/learners/ParentChildProfile";
@@ -33,6 +34,8 @@ export function ParentHome() {
   const { data, loading, error, child } = useParentData();
   const toast = useToast();
   const can = parentCapabilities();
+  // Whether this school can send a prompt: the capability, and on the API build the school's own connection (its answer arrives a moment after the page).
+  const prompt = useMpesaPrompt(tenant.id, can.mpesaPrompt);
   // A CBE learner with no exam marks is summarised from their published strand
   // assessments instead; exam marks still win for anyone who has them.
   const rubric = child ? rubricFor(tenant.country, child.classLevel) : null;
@@ -139,8 +142,8 @@ export function ParentHome() {
               </div>
               <p className="mt-1.5 max-w-[560px] text-[13px] leading-relaxed text-ink-muted">{fee?.detail}</p>
               {child.balance > 0 && (
-                <Button variant={can.mpesaPrompt ? "accent" : "secondary"} className="mt-3.5" onClick={() => navigate(`/s/${slug}/parent/fees?pay=1`)}>
-                  {can.mpesaPrompt ? "Pay with M-Pesa" : "How to pay"}
+                <Button variant={prompt.offered ? "accent" : "secondary"} className="mt-3.5" onClick={() => navigate(`/s/${slug}/parent/fees?pay=1`)}>
+                  {prompt.offered ? "Pay with M-Pesa" : "How to pay"}
                 </Button>
               )}
             </section>

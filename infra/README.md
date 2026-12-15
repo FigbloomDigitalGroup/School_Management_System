@@ -14,9 +14,10 @@ platform's exports ([`lib/platform.ts`](lib/platform.ts)):
 |---|---|
 | `SchoolsApiData-prod` | PostgreSQL 16 on RDS, the generated secrets, the private files bucket ([File storage](#file-storage-s3)), and the security groups that decide who may reach the database. Termination protected. The database has deletion protection and takes a snapshot on removal. Secrets and the bucket are kept even if the stack goes. |
 | `SchoolsApi-prod` | The image (built from `infra/api/Dockerfile`), the ECS cluster, the **api** service (2 tasks), the **worker** service (1 task), the **ops** task definition for one-off commands (plus, only in a deploy given `-c opsRun`, the custom resource that starts it), and the host rule on the shared load balancer. |
+| `SchoolsWeb-prod` | The web app on AWS instead of Vercel: a private S3 bucket behind CloudFront at `schoolmanagement.figbloom.org` ([The web app](#the-web-app-s3--cloudfront)). Termination protected. Added only when its certificate exists (`infra/scripts/cdk.sh` looks for it). |
 
 `api/entrypoint.mjs` is the container's entrypoint. It builds each process's database URL from what ECS
-injects, so a process gets only its own credential. Modes: `api`, `worker`, `release`, `bootstrap-admin`,
+injects, so a process gets only its own credential. Modes: `api`, `worker`, `release`, `bootstrap-admin`, `mfa-reset`,
 `session-hmac`.
 
 Every API and worker task first runs `release` as an init container:
@@ -71,6 +72,53 @@ Needs:
    Then sign in and enrol two-step (required for platform administrators). The token is also in the
    `/figbloom/schools-api/ops` log group for 7 days; once used it is worthless.
 
+## The web app (S3 + CloudFront)
+
+The web app (`apps/web`, built for the API: `VITE_BACKEND=api`) is served from AWS, not Vercel. `SchoolsWeb-prod` is a **private S3 bucket
+behind CloudFront** at **https://schoolmanagement.figbloom.org** (`settings.webOrigins[0]`, the address the API already allows and e-mails
+link to). The code is `lib/web-stack.ts` (the resources) and `lib/web-headers.ts` (headers and path rules); `test/web.test.ts` pins both.
+
+- Only the distribution can read the bucket (origin access control). No website endpoint, no public access, plain HTTP refused.
+- A path with no file extension is a page of the app and loads `index.html` (the app routes on the client); a path with an extension is
+  a file, and a missing one is a 404 that shows `404.html`. `/privacy` and `/delete-account` keep their short addresses (the policy's
+  own canonical link, the store listings). So a **new app route needs no rewrite**, which `vercel.json` needed.
+- The headers of `apps/web/vercel.json` are on every response (HSTS, frame, nosniff, referrer policy, Content-Security-Policy), and
+  `X-Robots-Tag: noindex` on the sign-in, invitation, Figbloom return and signed-in pages. The policy differs from `vercel.json`'s in
+  four ways: no Supabase hosts, no LiveKit hosts (calls and live classes are off at launch), this stage's API and files bucket only,
+  and `https://erp.figbloom.org` for the Figbloom bar's script. CloudFront refuses a header value over 1,783 characters; the test keeps it under.
+- Hashed files (`assets/`) are cached for a year, pictures for a day, pages not at all. A release uploads the files first and the pages
+  last, then clears CloudFront's copies. Nothing is deleted, so a tab left open on last release still finds its files.
+- DNS for `figbloom.org` is at **cloudoon, not Route 53**: the stack makes no DNS record. It prints the name to point the address at.
+
+Rough cost: a few dollars a month at a school's traffic (CloudFront price class 200, which includes Africa; S3 and the function are cents). An estimate, not a quote.
+
+### First deployment
+
+None of this changes what visitors see: they keep reaching Vercel until the DNS record in step 5 is changed.
+
+1. **Certificate, in us-east-1** (CloudFront reads certificates only from there). Add its validation CNAME at the figbloom.org DNS host and keep it forever:
+   ```sh
+   aws acm request-certificate --profile figbloom-prod --region us-east-1 --domain-name schoolmanagement.figbloom.org --validation-method DNS
+   aws acm describe-certificate --profile figbloom-prod --region us-east-1 --certificate-arn <arn>      --query 'Certificate.[Status, DomainValidationOptions[0].ResourceRecord]'
+   ```
+2. **Deploy the stack.** `sh infra/scripts/cdk.sh web-diff`, read it, then `sh infra/scripts/cdk.sh web-deploy`. `cdk.sh` finds the ISSUED certificate and targets `SchoolsWeb-prod`
+   (plain `cdk.sh diff` and `cdk.sh deploy` target only `SchoolsApiData-*` and `SchoolsApi-*` so API deploys or `-c opsRun=...` runs never remove the web upload helpers created by `web-release`). This makes the bucket and the distribution, with no site in it yet. The output `DistributionDomainName`
+   (`dxxxx.cloudfront.net`) is the name to point DNS at. CloudFront takes several minutes to create a distribution.
+3. **Release the site.** `sh infra/scripts/cdk.sh web-release` builds `apps/web` with `VITE_BACKEND=api VITE_API_URL=https://sms-api.figbloom.org` and uploads it.
+   The Google keys the build reads (`VITE_GOOGLE_MAPS_API_KEY`, `VITE_GOOGLE_OAUTH_CLIENT_ID`, `VITE_GOOGLE_PICKER_API_KEY`, `VITE_GOOGLE_CLOUD_PROJECT_NUMBER`,
+   `VITE_MAX_UPLOAD_MB`) come from the environment or `apps/web/.env.production.local`; they are the values in the Vercel project's settings. Needs Node and `npm ci` at the repository root.
+4. **Try it before anyone is sent to it.** Look up a CloudFront address (`nslookup <DistributionDomainName>`), put `<that IP> schoolmanagement.figbloom.org` in your own hosts file,
+   and use the site in a browser: the certificate, the API calls, the file uploads and sign-in then behave exactly as they will after the switch. Remove the line afterwards.
+5. **The switch.** A day before, lower the TTL of the `schoolmanagement` record at cloudoon to 60 seconds. Then change that record from Vercel's name to `DistributionDomainName`.
+   **Rolling back** is changing it back to Vercel's name; keep the Vercel project until the AWS site has run for a while.
+
+Releasing a new version of the site later is `sh infra/scripts/cdk.sh web-release` again.
+
+Staging works the same way: `STAGE=staging WEB_ORIGIN=https://<staging web address> sh infra/scripts/cdk.sh ...`, with the certificate for that address requested in
+**us-east-1 of the staging account**. Its address must also be in the API's `webOrigins` (it is: `WEB_ORIGIN` is the same value).
+
+Not done here: CloudFront access logs, a web application firewall, and a deploy pipeline from GitHub (deploys run from a signed-in machine, like the API's).
+
 ## Releasing a new version
 
 ```sh
@@ -91,7 +139,78 @@ Migrations are forward-only, so old tasks briefly run against the new schema: ke
 
 An operator command runs once in the **ops task**, as the database owner:
 
+- `restore-check`: **read only.** Compares a database restored from a backup with the live one, table by table (row counts, table names, newest migration,
+  size), so a restore test says what it found. It sends the owner's password only to an RDS endpoint in `eu-west-1` that is not the live one, over verified TLS,
+  and prints counts and table names, never a row. Exit 3 (and `FAIL`) when the copy has other tables, another newest migration, or a table that is empty in the
+  copy but not live; row counts that differ by a few rows are listed and still pass (the copy is a few minutes old). See "Restore test" under Recovery:
+  ```sh
+  RESTORE_CHECK_HOST=<restored instance endpoint> CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=restore-check
+  ```
+
 - `bootstrap-admin`: the first platform administrator (above).
+- `mfa-reset`: reset ONE person's two-step sign-in, for someone who has lost their authenticator and every recovery code (and, for the only platform
+  administrator, there is nobody else who could use the product's own reset). It disables their two-step factor, invalidates their recovery codes, signs
+  them out everywhere, clears their two-step throttle and writes an `auth.mfa.operator_reset` audit event carrying your reason. It never changes a
+  password and never reads or prints the secret. They then sign in with their password and enrol again. It refuses without all three variables, for an
+  address that is not an active user, or for a user with no two-step enrolment:
+  ```sh
+  MFA_RESET_EMAIL=person@figbloom.org MFA_RESET_REASON="Lost phone and recovery codes; asked and approved by <name> on <date>" FIGBLOOM_MFA_RESET_CONFIRM=yes \
+    CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=mfa-reset
+  ```
+  Read the output in the newest `ops/ops/...` stream of `/figbloom/schools-api/ops`, then run a plain `cdk.sh deploy` to remove the one-off resource.
+- `platform-admin`: add or retire an EXTRA platform (super) administrator. `bootstrap-admin` makes only the first one and refuses once one exists, and nothing in
+  the product adds another, so a bounded job only a super administrator can do through the API (copying a school from the old system) had no safe way to get an
+  account, and nothing could retire it. `add` creates a NEW user (it never promotes an existing one), gives it the super_admin role and prints a single-use 30-minute
+  setup token; the person sets a password with `POST /v1/auth/password-reset/complete` and, where two-step is enforced, enrols at the first sign-in. `retire` removes
+  the role, disables the account, signs it out everywhere and revokes its unused tokens, and refuses to retire the last active super administrator. Both need
+  `FIGBLOOM_PLATFORM_ADMIN_CONFIRM=yes` and a reason (who asked, who approved, why), run in one transaction and write a `platform.admin.added` / `platform.admin.retired`
+  audit event carrying the reason:
+  ```sh
+  PLATFORM_ADMIN_ACTION=add PLATFORM_ADMIN_EMAIL=data-load@figbloom.org PLATFORM_ADMIN_REASON="Copy a demo school; asked and approved by <name> on <date>" \
+  FIGBLOOM_PLATFORM_ADMIN_CONFIRM=yes CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=platform-admin
+  ```
+  Read the setup token in the ops log stream, finish the job, then run the same command with `PLATFORM_ADMIN_ACTION=retire`; then a plain `cdk.sh deploy` removes the one-off resource.
+- `demo-logins`: give named people in ONE **demo** school a sign-in with the login id you choose (`TC-0001`, `SF-0006`, `BD-0001`, ...), for a school whose
+  people share a known password. The normal routes do not fit: an invitation is e-mailed (and its token is then not shown), a learner login made by the office
+  has a random one-time password, and the invitation flow numbers the logins itself. In one transaction it creates a NEW user and school membership for each
+  entry, links it to the record that already exists in the school (found by exact full name: the staff record, the guardian, the learner; a missing staff
+  record is created), gives a staff member the admin areas you list, makes a group owner an organization member, and prints a single-use 30-minute
+  password-reset token per login. It never chooses a password and sends no e-mail; it only creates new accounts (an id or address that is taken is refused)
+  and leaves an already-active account alone. Then set each password through the API, which applies its own rules (at least 10 characters with a letter and a digit):
+  ```sh
+  DEMO_SCHOOL_SLUG=kijani-ridge FIGBLOOM_DEMO_LOGINS_CONFIRM=yes   DEMO_LOGINS='[{"login_id":"TC-0001","role":"teacher","name":"Exact Name"},{"role":"school_admin","email":"head@example.org","name":"Exact Name"},{"role":"org_admin","email":"owner@example.org","name":"Group Owner"}]'     CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=demo-logins
+  ```
+  Each entry is `{role, name, login_id?, email?, areas?, title?}`; `role` is `school_admin`, `teacher`, `staff`, `driver`, `parent`, `student` or `org_admin`. A parent's
+  guardian must already be linked to a learner. Up to 60 entries (the task override is limited to about 8 KB). Read the `TOKEN` lines in the ops log stream, call
+  `POST /v1/auth/password-reset/complete` for each at once, then run a plain `cdk.sh deploy` to remove the one-off resource. Administrators, a group owner and anyone
+  holding the Fees area are always asked for two-step sign-in (an authenticator app). For a demo school that is the wrong ask, so add `DEMO_STEP_CODE=123456` (exactly
+  six digits) to the run: each entry the API would ask for a code (it asks the database itself) gets that ONE fixed code instead, the sign-in screens show the code
+  prompt, and the same code works every time. It also applies to accounts made by an earlier run, active or not, and never touches a password (so re-run the same
+  entries with just this variable to add it to logins that already exist). It refuses an account that reaches anything outside the one demo school (a platform role, a
+  membership of another school, an organization that has another school), writes a `demo.step_code.set` audit event per account and never prints the code. The code
+  is a hash in the owner-only table `mfa_demo_codes` (migration 171, so the API must be released first), is a shared and known value on purpose, and is passed through
+  the deploy like `DEMO_LOGINS`, so use it only for a school with no real people. `DEMO_STEP_CODE=remove` takes it away again (the account then needs a real
+  authenticator). Roles the API asks for a code only because `MFA_REQUIRED_ROLES` says so are not covered.
+  A school made through the platform starts in `onboarding` (hidden from the sign-in page's school search) and becomes `active` when its first invited administrator
+  accepts the invitation. The head teacher made here accepts nothing, so add `DEMO_ACTIVATE_SCHOOL=yes` to the same run: in the same transaction it moves an
+  `onboarding` school to `active` and writes a `demo.school.activated` audit event. It refuses when the school has no administrator (an entry of the run counts), takes
+  only the exact value `yes`, and leaves a school in any other status (active, trial, overdue, stalled in setup, suspended) exactly as it is. It can be given on its own
+  to a school whose logins were made earlier: logins already set up are left alone.
+- `legacy-school`: re-create ONE school that was on the old system (the self-hosted Supabase), with its first administrator's **existing password**, and tell
+  nobody. `POST /v1/platform/schools` e-mails the administrator an invitation and makes them choose a new password; this does neither. In one transaction it
+  creates the organization (a group owner, active), the school (`onboarding`, then `active`, as accepting the first invitation does), the administrator's new
+  user (active, the e-mail and the **bcrypt hash** you give, no forced password change), their school membership (`school_admin`, login id `AD-0001`) and
+  their organization membership (`org_admin`), and writes a `platform.school.restored` audit event with the reason and the hash format, never the hash. The API
+  accepts a bcrypt hash for checking only and replaces it with an Argon2id one at the first successful sign-in (`identity/password.ts`). It only creates:
+  a web address, organization address or e-mail that is already in use is refused and nothing changes. The hash must be bcrypt (cost 04-12); a plaintext
+  password or any other format is refused, so a password cannot be passed by mistake, and a database error is printed as its code only, never its message.
+  ```sh
+  LEGACY_SCHOOL_NAME="School Name" LEGACY_SCHOOL_SLUG=school-name LEGACY_ORGANIZATION_NAME="Organization Name" LEGACY_ADMIN_EMAIL=admin@example.org   LEGACY_ADMIN_NAME="Admin Name" LEGACY_ADMIN_PASSWORD_HASH='$2a$10$...' LEGACY_SCHOOL_REASON="Moved from the old system; asked and approved by <name> on <date>"   FIGBLOOM_LEGACY_SCHOOL_CONFIRM=yes CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy -c opsRun=legacy-school
+  ```
+  Read the ops log stream, then run a plain `cdk.sh deploy` to remove the one-off resource. **The hash passes through the deploy**, the one deliberate
+  exception to "never a secret" above: it is salted and is not the password, but it stays in the CDK template copy in the bootstrap bucket and in the
+  CloudFormation and ECS records of that run, so use it for one school and one run, and treat those places as you treat the database. The new administrator is
+  asked to set up two-step sign-in at the first sign-in (every school administrator and organization administrator is), which the old system did not ask.
 - `session-hmac status`: keys and replay nonces.
 - `session-hmac verify`: does the secret store's key match the database?
 - `release`: run the release step by hand.
@@ -126,6 +245,8 @@ active key. `release` never changes the database's key: on a mismatch it stops w
 | `session-mint-hmac-key` | API, `release` | see rotation above |
 | `idempotency-fingerprint-key` | API | |
 | `mfa-encryption-key` | API | **Encrypts every user's two-step secret. Never change or delete it.** |
+| `mpesa-credentials-key` | API, worker | **Encrypts each school's own Daraja keys. Losing or changing it makes saved connections unreadable.** |
+| `mpesa-callback-secret` | API | Authenticates Daraja STK callbacks on `/v1/mpesa/callback` (`MPESA_CALLBACK_URL`). |
 | `resend-api-key` | API | Created as a random placeholder (e-mail off). Store the real key as below. |
 
 ### Turning on e-mail (Resend)
@@ -185,13 +306,12 @@ Still to do before anything is stored:
 3. **The web and the records.** Nothing is stored yet, because no record links a file (`homework_items`,
    `learning_materials`, `online_exam_papers`, payment proofs and so on have no `storage_object_id`), and no web screen
    starts an upload. See "Not done here" in `apps/api/docs/STORAGE-OWNER-TYPES.md`.
-4. **`POST /documents/{id}/storage-presign`** makes its keys `<school id>/<document id>`, outside `tenants/`, so S3 would
-   refuse them under these permissions. No web screen calls it yet; change its key to start with `tenants/` before using it.
+4. **`POST /documents/{id}/storage-presign`** now prefixes keys under `tenants/<school id>/documents/<document id>`, matching the `tenants/*` S3 task-role policy.
 
 ## Not set up yet (the API answers "not configured" for these)
 
 - SMS and WhatsApp. E-mail is Resend, above.
-- M-Pesa or PayHero.
+- Per-school M-Pesa Daraja secrets are provisioned in `infra/` (above), pending a deploy and real Safaricom sandbox run (`apps/api/docs/MPESA-SCHOOL-CONNECTION.md`); PayHero stays off unless `PAYMENT_PROVIDER=payhero` is set.
 - Push notifications (FCM).
 - Bloom AI.
 
@@ -200,10 +320,36 @@ Each needs its provider account first. Then its variables go into Secrets Manage
 
 Also not set up:
 
-- Alarms. The other apps have an SNS topic and CloudWatch alarms; copy their pattern.
 - A deploy pipeline from GitHub. Deploys run from a signed-in machine.
 - ECS Exec.
 - A standby database (`multiAz`).
+
+## Alerts
+
+`lib/monitoring.ts` gives this app what the other FigBloom apps have (a topic and alarms) and adds an outside check. It only watches:
+nothing in it can change the system. Thresholds were read from 14 days of production metrics (30 Nov to 13 Dec 2026) and are written, with
+that evidence, beside each alarm.
+
+- **Topic** `figbloom-schools-api-prod-alerts`. Every alarm publishes when it fires and again when it recovers.
+- **First deploy: subscribe the team's address, once.** Nobody receives anything until you do. The `SubscribeCommand` stack output is the exact
+  command (`aws sns subscribe ... --protocol email --notification-endpoint <address>`); then open the confirmation e-mail AWS sends.
+  Check with `aws sns list-subscriptions-by-topic --topic-arn <AlertTopicArn>`: the endpoint must say `Confirmed`, not `PendingConfirmation`.
+  It is done by hand on purpose: a subscription that CloudFormation owns (`ALERT_EMAILS=a@x.org sh infra/scripts/cdk.sh deploy`, for staging)
+  is deleted by the next deploy that does not pass the variable.
+- **The probe** (`figbloom-schools-api-prod-uptime-probe`, a Lambda outside the VPC, every minute) asks for `https://sms-api.figbloom.org/readyz`
+  and the web front page the way a browser would, reads each certificate's days left, and reads the database's newest restorable time and
+  newest automated snapshot. It writes CloudWatch metrics (`Figbloom/Uptime`) as log lines; its log group is `/figbloom/schools-api/uptime-probe`
+  (7 days). It holds no secret; its only permissions are `rds:DescribeDBInstances` and `rds:DescribeDBSnapshots`.
+- **Alarms** (names `figbloom-schools-api-prod-...`): `api-down` and `web-down` (3 failed minutes of 5, or the probe stopped), `*-certificate-expiring`
+  (under 14 days), `database-restorable-time-stale` and `database-snapshot-stale` (backups not happening), `api-no-healthy-target`, `api-task-unhealthy`,
+  `api-server-errors` (10 5xx in 5 minutes, the other apps' number), `api-connect-errors`, `api-slow` (p95 over 2 s for 15 minutes),
+  `api-cpu-high`, `api-memory-high`, `worker-memory-high`, and the database's `cpu-high`, `cpu-credits-low`, `connections-high`, `storage-low`,
+  `memory-low`. An alarm for something that is quiet when nobody uses it (errors, latency) ignores silence; an alarm for something that must always
+  report (the probe, healthy targets, backups) treats silence as a failure.
+- **Events**: a task that stopped because its container exited or never started, a deployment that failed or rolled back, and the database's own
+  availability, failure, failover, low-storage, recovery and deletion events (this instance only) all go to the same topic.
+- **Not covered**: this runs in `eu-west-1`, so it cannot report that region being down. Add a check from outside AWS (any free uptime service
+  pointed at `/readyz`) for that. CloudFront's own error rate is not alarmed (its metrics exist only in `us-east-1`; the probe covers the front page).
 
 ## Recovery
 
@@ -211,6 +357,12 @@ Also not set up:
   `CDK_REQUIRE_APPROVAL=never sh infra/scripts/cdk.sh deploy --import-existing-resources`.
 - **The shared load balancer answers 504** for our host: its security group allows no outbound traffic except each app's own rule (ours: `EdgeEgressToApi`, port 4100).
 - **Database:** point-in-time restore for the last 14 days (automated backups). There is a final snapshot if the instance is ever deleted.
+- **Restore test** (run it again after any change to the database's setup, and at least each term). Nothing here touches the live database.
+  1. `aws rds restore-db-instance-to-point-in-time --source-db-instance-identifier figbloom-schools-api-prod --target-db-instance-identifier figbloom-schools-api-restore-test-<yyyymmdd> --use-latest-restorable-time --db-instance-class db.t4g.small --db-subnet-group-name <the live one's> --vpc-security-group-ids <the live one's> --db-parameter-group-name <the live one's> --no-publicly-accessible --no-multi-az --no-deletion-protection --tags Key=Project,Value=figbloom Key=Purpose,Value=restore-test`
+     (read the three names with `aws rds describe-db-instances`). Note the time, then `aws rds wait db-instance-available`: that interval is how long a real recovery takes before anything can connect.
+  2. `RESTORE_CHECK_HOST=<its endpoint> ... cdk.sh deploy -c opsRun=restore-check`, read the newest `ops/ops/...` stream of `/figbloom/schools-api/ops`, then a plain deploy to remove the one-off resource. It must end `PASS`.
+  3. Delete only the instance you made: `aws rds delete-db-instance --db-instance-identifier figbloom-schools-api-restore-test-<yyyymmdd> --skip-final-snapshot --delete-automated-backups`. The alert topic is not told: its database events are limited to the live instance.
+  A real recovery would point the API at the restored instance (`DB_HOST`) with the same `db-owner` secret, session-mint key and MFA encryption key (below).
 - **Secrets:** kept on stack deletion. A restored database needs the same `db-owner` password, the same session-mint key and the same MFA encryption key.
 - **Logs:**
   - API and worker: `/figbloom/schools-api/api` and `/figbloom/schools-api/worker`, kept 90 days.

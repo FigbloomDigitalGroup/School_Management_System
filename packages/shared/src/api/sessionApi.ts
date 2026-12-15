@@ -1,4 +1,5 @@
 import { isAdminArea, mayHoldAdminAreas, type AdminArea } from "../adminAreas";
+import { parseSchoolLevel } from "../levels";
 import type { Profile, Role, Tenant, TenantStatus } from "../types";
 import { apiMe, type ApiMe, type ApiUser } from "./authApi";
 import { apiClient, setApiActiveTenant } from "./client";
@@ -76,8 +77,13 @@ export function accentFromApi(v: string | null | undefined): string {
   return typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v : DEFAULT_ACCENT;
 }
 
-function levelFromApi(v: string | null | undefined): Tenant["level"] {
-  return v === "primary" || v === "secondary" || v === "combined" ? v : "secondary";
+/**
+ * The school kind, and whether it is really the school's. A blank, an unknown word, or a profile this person may not read gives
+ * "secondary" as before (the rest of the app plans years from it) but `known: false`, so a picker lists every level instead of hiding some.
+ */
+function levelFromApi(v: string | null | undefined): { level: Tenant["level"]; known: boolean } {
+  const level = parseSchoolLevel(v);
+  return { level: level ?? "secondary", known: level !== null };
 }
 
 function countryFromApi(v: string | null | undefined): string {
@@ -95,13 +101,15 @@ function institutionTypeFromApi(v: string | null | undefined): Tenant["instituti
 /** The school the screens expect, from the API's record and (when the person may read it) its profile. */
 export function tenantFromApi(record: TenantRecord, profile: SchoolProfile | null): Tenant {
   const status = (TENANT_STATUSES as readonly string[]).includes(record.status ?? "") ? (record.status as TenantStatus) : "active";
+  const schoolKind = levelFromApi(profile?.level);
   return {
     id: record.id ?? profile?.tenantId ?? "",
     name: record.name ?? profile?.name ?? "",
     slug: record.slug ?? profile?.slug ?? "",
     county: profile?.county ?? "",
     country: countryFromApi(profile?.country),
-    level: levelFromApi(profile?.level),
+    level: schoolKind.level,
+    level_known: schoolKind.known,
     institution_type: institutionTypeFromApi(profile?.institution_type ?? record.institutionType),
     higher_ed_subtype: null,
     delivery_mode: "in_person",
@@ -158,7 +166,7 @@ export function roleOutsideSchools(me: MeView): Role | null {
 /** school id -> its record, so a person's schools are asked about once per page load, not per screen. */
 const tenantRecords = new Map<string, TenantRecord>();
 
-async function tenantRecord(tenantId: string): Promise<TenantRecord | null> {
+export async function tenantRecord(tenantId: string): Promise<TenantRecord | null> {
   const known = tenantRecords.get(tenantId);
   if (known) return known;
   try {
@@ -175,11 +183,11 @@ async function tenantRecord(tenantId: string): Promise<TenantRecord | null> {
  * Only a school administrator may read the school's profile (`resource.school_profile.read`: no area, and no other role, carries it).
  * Anyone else would be refused, and the refusal is recorded in the audit log on every page load, so they are not asked.
  */
-function mayReadSchoolProfile(role: string): boolean {
+export function mayReadSchoolProfile(role: string): boolean {
   return role === "school_admin";
 }
 
-async function schoolProfile(tenantId: string): Promise<SchoolProfile | null> {
+export async function schoolProfile(tenantId: string): Promise<SchoolProfile | null> {
   try {
     const res = await apiClient().get("/v1/tenants/{tenantId}/school-profile", { path: { tenantId }, tenantId });
     return res.schoolProfile;

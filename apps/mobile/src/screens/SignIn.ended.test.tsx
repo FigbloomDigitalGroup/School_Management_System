@@ -111,34 +111,10 @@ describe("keeping the last login for next time", () => {
     await act(async () => { fireEvent.press(screen.getByText("Sign in")); });
   }
 
-  it("on an API build keeps the school and ID after a sign-in, and never the password", async () => {
-    shared.initBackend({ kind: "api", apiUrl: "https://api.example.test" });
-    await signInWithSchoolAndId();
-    expect(signInWithEmail).toHaveBeenCalledWith("pt-0002@login.kijani.figbloom.internal", "s3cret-pass");
-    const raw = (await AsyncStorage.getItem(LAST_LOGIN_KEY)) ?? "";
-    expect(JSON.parse(raw)).toEqual({ kind: "id", school: SCHOOL, loginId: "PT-0002" });
-    expect(raw).not.toContain("s3cret-pass");
-    expect(raw).not.toContain("figbloom.internal");
-  });
-
-  it("on an API build keeps a school admin's e-mail, and never the password", async () => {
-    shared.initBackend({ kind: "api", apiUrl: "https://api.example.test" });
-    open();
-    fireEvent.press(await screen.findByText("School admin? Sign in with your email"));
-    fireEvent.changeText(screen.getByPlaceholderText("you@school.sc.ke"), " grace@kijani.sc.ke ");
-    fireEvent.changeText(screen.getByPlaceholderText("••••••••"), "s3cret-pass");
-    await act(async () => { fireEvent.press(screen.getByText("Sign in")); });
-    const raw = (await AsyncStorage.getItem(LAST_LOGIN_KEY)) ?? "";
-    expect(JSON.parse(raw)).toEqual({ kind: "email", email: "grace@kijani.sc.ke" });
-    expect(raw).not.toContain("s3cret-pass");
-  });
-
-  it("keeps nothing when the sign-in is refused", async () => {
-    shared.initBackend({ kind: "api", apiUrl: "https://api.example.test" });
-    signInWithEmail.mockRejectedValue({ code: "unauthorized", message: "wrong password" });
-    await signInWithSchoolAndId();
-    expect(await AsyncStorage.getItem(LAST_LOGIN_KEY)).toBeNull();
-  });
+  // The three tests that stood here signed in on an API build THROUGH THIS Supabase-shaped look-up (school search, ID resolve). An API
+  // build now gets its own screen (ApiSignIn.tsx: a school's address, no search, no resolve), so they moved, rewritten for it, into
+  // ApiSignIn.test.tsx: "keeps the school and ID for next time, never the password", the school admin's e-mail, and "keeps nothing
+  // when the sign-in is refused".
 
   it("on a Supabase build keeps nothing at all", async () => {
     await signInWithSchoolAndId();

@@ -5,6 +5,7 @@ import {
   locationBody, riderMarkEventBody,
 } from "./api/fleetApi";
 import { apiListBusUpdates, apiMyChildBus, apiPollBusUpdates } from "./api/parentBusApi";
+import { apiReplaceRouteStops } from "./api/modulesApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { writeErrorFrom, type WriteQueue } from "./queue";
@@ -102,11 +103,19 @@ export async function listRouteStops(routeId: string): Promise<RouteStop[]> {
  * used to delete and re-insert every stop, which took every child off theirs.
  */
 export async function replaceRouteStops(
-  _tenantId: string,
+  tenantId: string,
   routeId: string,
   stops: { id?: string | null; name: string; lat: number; lng: number }[],
 ): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Saving a route's stops");
+  if (onApi()) {
+    await apiReplaceRouteStops(
+      routeId,
+      stops.map((s) => ({ ...(s.id ? { id: s.id } : {}), name: s.name, lat: s.lat, lng: s.lng })),
+      undefined,
+      tenantId,
+    );
+    return;
+  }
   const { error } = await supabase().rpc("save_route_stops", {
     p_route_id: routeId,
     p_stops: stops.map((s) => ({ ...(s.id ? { id: s.id } : {}), name: s.name, lat: s.lat, lng: s.lng })),
@@ -201,6 +210,11 @@ export interface LocationPingInput {
    *  corrupts trip replay's timeline. Omit it for an always-live ping; the column then defaults
    *  to insert time, which is the fix time anyway. */
   recordedAt?: string;
+  /**
+   * API build only: made once per fix by the caller, sent with the live attempt and kept with the held copy (`enqueueLocationPing`), so
+   * a live attempt that got no answer and the held retry of it are the same request. Left out, a held copy gets a key of its own.
+   */
+  idempotencyKey?: string;
 }
 
 /** The exact `vehicle_locations` row shape — shared with the offline queue (lib/queue.ts) so a
@@ -375,6 +389,8 @@ export interface RiderMarkInput {
   tenantId: string; tripId: string; studentId: string; stopId: string | null; status: RiderStatus;
   /** When the driver tapped it, so a mark queued in a dead zone keeps its real time. */
   markedAt: string;
+  /** API build only: made once per tap by the caller; the same use as `LocationPingInput.idempotencyKey`. */
+  idempotencyKey?: string;
 }
 
 /** The `trip_riders` row a mark upserts, live or from the offline queue (keyed trip_id,student_id). */
@@ -718,7 +734,7 @@ export async function fetchTripPath(tripId: string): Promise<TripPoint[]> {
 export async function enqueueLocationPing(queue: Pick<WriteQueue, "enqueue" | "enqueueApi">, input: LocationPingInput): Promise<unknown> {
   if (!onApi()) return queue.enqueue("vehicle_locations", [locationPingRow(input)]);
   return queue.enqueueApi("vehicle_locations", {
-    op: "driver-location", params: { tenantId: input.tenantId, tripId: input.tripId }, body: locationBody(input),
+    op: "driver-location", params: { tenantId: input.tenantId, tripId: input.tripId }, body: locationBody(input), idempotencyKey: input.idempotencyKey,
   });
 }
 
@@ -726,7 +742,7 @@ export async function enqueueLocationPing(queue: Pick<WriteQueue, "enqueue" | "e
 export async function enqueueRiderMark(queue: Pick<WriteQueue, "enqueue" | "enqueueApi">, input: RiderMarkInput): Promise<unknown> {
   if (!onApi()) return queue.enqueue("trip_riders", [riderMarkRow(input)]);
   return queue.enqueueApi("trip_riders", {
-    op: "trip-event", params: { tenantId: input.tenantId, tripId: input.tripId }, body: riderMarkEventBody(input),
+    op: "trip-event", params: { tenantId: input.tenantId, tripId: input.tripId }, body: riderMarkEventBody(input), idempotencyKey: input.idempotencyKey,
   });
 }
 

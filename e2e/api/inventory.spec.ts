@@ -23,6 +23,7 @@ function loadSeed(): SeedOutput {
  */
 async function signInAdmin(page: Page, seed: SeedOutput) {
   await page.goto("/signin");
+  await page.getByRole("button", { name: "Admin portal" }).click();
   await page.locator("#api-email").fill(seed.admin.email);
   await page.locator("#api-password").fill(seed.admin.password);
   await page.getByRole("button", { name: "Sign in" }).click();

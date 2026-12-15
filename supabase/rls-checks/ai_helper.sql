@@ -305,7 +305,7 @@ select pg_temp.expect_eq('and the opt-in rolls back with it',
 select pg_temp.expect_eq('on for this term', pg_temp.optin('mum', 'student', true), 'already_charged');
 update terms set is_current = false where id = current_setting('t.term')::uuid;
 insert into terms (tenant_id, name, year, index, starts_on, ends_on, is_current)
-values (current_setting('t.a')::uuid, 'Check Term 1', 2027, 1, '2027-01-05', '2027-04-02', true);
+values (current_setting('t.a')::uuid, 'Check Term 1', 2029, 1, '2029-01-05', '2029-04-02', true);
 select pg_temp.expect_eq('next term the family chooses (and is charged) again', pg_temp.allowed('learner'), 'needs_optin');
 
 rollback;

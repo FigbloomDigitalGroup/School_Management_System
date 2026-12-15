@@ -54,6 +54,7 @@ export interface ApiOrgSchool {
   name: string;
   slug: string;
   status: string;
+  updatedAt?: string;
   organizationId: string;
   /** `k12`, `higher_ed`, or `null` when the school has not set one (W1.10a). Optional: an older API does not send it. */
   institutionType?: "k12" | "higher_ed" | null;
@@ -80,7 +81,7 @@ export function orgSchoolFromApi(s: ApiOrgSchool): OrganizationTenantSummary {
     present_today_pm: 0,
     fees_billed_cents: 0,
     fees_collected_cents: 0,
-    updated_at: EPOCH,
+    updated_at: s.updatedAt ?? EPOCH,
   };
 }
 
@@ -232,4 +233,21 @@ export async function apiGrantSchoolAccess(tenantId: string, delegateUserId: str
 export async function apiRemoveSchoolAccess(tenantId: string, delegateUserId: string): Promise<number> {
   const res = await apiClient().delete("/v1/rbac/org-delegations", { body: { delegateUserId }, tenantId });
   return Array.isArray(res.revoked) ? res.revoked.length : 0;
+}
+
+export interface OrgSchoolAdminItem {
+  userId: string;
+  fullName: string;
+  email: string | null;
+  status: string;
+  since: string;
+}
+
+/** Active school administrators of one school in an organisation the caller administers (W2.23a). */
+export async function apiFetchOrgSchoolAdmins(organizationId: string, schoolId: string): Promise<OrgSchoolAdminItem[]> {
+  const res = await apiClient().get("/v1/org/organizations/{organizationId}/schools/{schoolId}/admins", {
+    path: { organizationId, schoolId },
+    tenantId: null,
+  });
+  return res.items;
 }

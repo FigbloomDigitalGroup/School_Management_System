@@ -139,7 +139,7 @@ export function mpesaConfigured(config: MpesaSettings): boolean {
   );
 }
 
-class UnconfiguredProvider implements MpesaProvider {
+export class UnconfiguredProvider implements MpesaProvider {
   readonly configured = false;
   async stkPush(): Promise<StkPushResult> {
     throw new Error("M-Pesa is not configured");
@@ -149,17 +149,43 @@ class UnconfiguredProvider implements MpesaProvider {
   }
 }
 
+export type AccessCheck = "ok" | "auth_failed" | "unreachable";
+
 export class DarajaProvider implements MpesaProvider {
   readonly configured = true;
   private token: { value: string; expiresAt: number } | null = null;
   private readonly base: string;
 
-  constructor(private readonly config: MpesaSettings) {
+  /** `fetchImpl` is for tests only (a stubbed Safaricom); the default is the global fetch. */
+  constructor(
+    private readonly config: MpesaSettings,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {
     this.base = config.mpesaEnv === "production" ? "https://api.safaricom.co.ke" : "https://sandbox.safaricom.co.ke";
   }
 
+  /**
+   * "Test connection": asks Safaricom for an access token with the consumer key and secret, and nothing else. No money moves.
+   * 400 and 401 are Safaricom refusing the key or secret; anything else (a network failure, a 5xx) says nothing about the
+   * credentials, so it is reported as unreachable and never counted against them. The passkey and the shortcode are NOT proved
+   * here: only a real prompt proves them.
+   */
+  async checkAccess(): Promise<AccessCheck> {
+    try {
+      const basic = Buffer.from(`${this.config.mpesaConsumerKey}:${this.config.mpesaConsumerSecret}`).toString("base64");
+      const { status, body } = await this.fetchJson("/oauth/v1/generate?grant_type=client_credentials", {
+        headers: { Authorization: `Basic ${basic}` },
+      });
+      if (status === 200 && typeof body.access_token === "string") return "ok";
+      if (status === 400 || status === 401) return "auth_failed";
+      return "unreachable";
+    } catch {
+      return "unreachable";
+    }
+  }
+
   private async fetchJson(path: string, init: RequestInit): Promise<{ status: number; body: Record<string, unknown> }> {
-    const res = await fetch(`${this.base}${path}`, { ...init, signal: AbortSignal.timeout(this.config.mpesaHttpTimeoutMs) });
+    const res = await this.fetchImpl(`${this.base}${path}`, { ...init, signal: AbortSignal.timeout(this.config.mpesaHttpTimeoutMs) });
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     return { status: res.status, body };
   }

@@ -2,6 +2,8 @@ import { Alert, PermissionsAndroid, Platform } from "react-native";
 import BackgroundService from "react-native-background-actions";
 import Geolocation from "react-native-geolocation-service";
 import { PERMISSIONS, RESULTS, check, request } from "react-native-permissions";
+import { onApi } from "@figbloom/shared";
+import { prepareApiSession } from "../../lib/apiSwitch";
 
 /**
  * Free background GPS, no paid plugin. On Android, a foreground service with
@@ -118,6 +120,20 @@ export async function ensureLocationPermissions(): Promise<PermissionResult> {
   return { ok: true };
 }
 
+/**
+ * API build: the session token is read from the keychain into memory at app start (lib/apiSwitch.ts `prepareApiSession`), and every ping
+ * is an authenticated call. The tracker runs in the app's own JavaScript (react-native-background-actions registers it as a headless task
+ * of the same runtime), so it sees that same token store; but it must not take its first fix before the store has loaded, or the first
+ * ping would go out with no token. `prepareApiSession` is the one shared promise the app's own start-up waits on, so this adds no second
+ * read. It never rejects. Supabase builds have no such wait: the login library holds its own session.
+ *
+ * If the app's process is killed the tracker dies with it (the service is START_NOT_STICKY): nothing restarts it by itself, and opening the
+ * app on a live trip starts it again (Trip.tsx, FIG-1488), after the same wait.
+ */
+export function sessionReadyForPings(): Promise<void> {
+  return onApi() ? prepareApiSession().catch(() => {}) : Promise.resolve();
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -150,6 +166,7 @@ interface TaskParams {
 const task = async (params?: TaskParams) => {
   const onTick = params?.onTick;
   const delay = params?.delay ?? PING_MIN_INTERVAL_MS;
+  await sessionReadyForPings();
   while (BackgroundService.isRunning()) {
     const tick = await getPositionOnce();
     if (tick && onTick) onTick(tick);
@@ -165,7 +182,9 @@ const task = async (params?: TaskParams) => {
 let iosWatchId: number | null = null;
 let iosLastSentAt = 0;
 
-function startIosWatch(onTick: (tick: LocationTick) => void): void {
+function startIosWatch(deliver: (tick: LocationTick) => void): void {
+  // A fix that arrives before the session is read waits for it (in the order they came).
+  const onTick = (tick: LocationTick) => { void sessionReadyForPings().then(() => deliver(tick)); };
   iosLastSentAt = 0;
   iosWatchId = Geolocation.watchPosition(
     (position) => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import {
   isBannedAuthError, isSchoolSuspendedError, onApi, passwordResetRequestedMessage, requestPasswordReset, resolveLoginId,
@@ -12,6 +12,15 @@ import { Field } from "../ui/Field";
 import { SuspendedNotice } from "../ui/SuspendedNotice";
 import { Tap } from "../ui/Tap";
 import { useTheme } from "../ui/ThemeContext";
+import { ApiSignIn } from "./ApiSignIn";
+
+/**
+ * The sign-in screen. The build chooses which one (FIG-1907): an API build gets ApiSignIn (a school's address, a login ID or an
+ * e-mail, then the steps the API asks for); every other build gets the Supabase screen below, unchanged.
+ */
+export function SignIn(props: ComponentProps<typeof SupabaseSignIn> = {}) {
+  return onApi() ? <ApiSignIn {...props} /> : <SupabaseSignIn {...props} />;
+}
 
 /**
  * Unified sign-in (FIG-396/403) — no parent/student/driver tabs. The path
@@ -29,7 +38,7 @@ import { useTheme } from "../ui/ThemeContext";
  * office (or a learner's parent) sets a new temporary password. For an email
  * it sends the usual reset link, which opens the web's reset page.
  */
-export function SignIn({ suspendedAtStart = false, unsupportedAtStart = false, endedAtStart = null }: {
+function SupabaseSignIn({ suspendedAtStart = false, unsupportedAtStart = false, endedAtStart = null }: {
   /** Set by App when an open session found its school suspended and signed this phone out. */
   suspendedAtStart?: boolean;
   /** Set by App when the account that was signed in has no screens in this app (yet) and was signed out. */

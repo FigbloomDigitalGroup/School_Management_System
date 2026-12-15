@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, ScrollView, Text, TextInput, View } from "react-native";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import {
-  CHAT_BODY_MAX, CHAT_OVERSIGHT_NOTICE, chatDayLabel, chatDraftBody, chatFileUrl, chatMimeForFile, chatRoleWord, fetchChatMessages, fetchConversationPeople,
-  formatFileSize, groupMessagesByDay, markConversationRead, mergeMessage, pushChatMessage, removeUnsentChatFile, sendChatMessage,
+  CHAT_BODY_MAX, CHAT_OVERSIGHT_NOTICE, chatCapabilities, chatDayLabel, chatDraftBody, chatFileUrl, chatMimeForFile, chatRoleWord, fetchChatMessages, fetchConversationPeople,
+  formatFileSize, groupMessagesByDay, markConversationRead, mergeMessage, onApi, pushChatMessage, removeUnsentChatFile, sendChatMessage,
   subscribeChatMessages, uploadChatBlob, uploadProblem, type ChatMessage, type ChatPerson, type Role,
 } from "@figbloom/shared";
 import { CallButtons } from "../../calls/CallButtons";
@@ -134,10 +134,12 @@ export function ChatThread({ tint }: { tint: string }) {
         </View>
       </View>
 
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 16, paddingVertical: 6, backgroundColor: t.appSurface.shell }}>
-        <Eye size={13} color={t.appSurface.inkFaint} />
-        <Text style={[s.faint, { flex: 1 }]}>{CHAT_OVERSIGHT_NOTICE}</Text>
-      </View>
+      {chatCapabilities().oversight && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 16, paddingVertical: 6, backgroundColor: t.appSurface.shell }}>
+          <Eye size={13} color={t.appSurface.inkFaint} />
+          <Text style={[s.faint, { flex: 1 }]}>{CHAT_OVERSIGHT_NOTICE}</Text>
+        </View>
+      )}
 
       {error ? (
         <Text style={[s.small, { color: t.status.warnInk, padding: 16 }]}>Could not load this chat: {error}</Text>
@@ -196,16 +198,18 @@ export function ChatThread({ tint }: { tint: string }) {
             </View>
           )}
           <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
-            <Tap
-              accessibilityRole="button"
-              accessibilityLabel="Attach a file"
-              accessibilityState={{ expanded: attachOpen }}
-              disabled={sending}
-              onPress={() => setAttachOpen((open) => !open)}
-              style={{ width: 44, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: t.appSurface.line, alignItems: "center", justifyContent: "center", opacity: sending ? 0.5 : 1 }}
-            >
-              <Text style={{ color: t.appSurface.ink, fontSize: 18 }}>📎</Text>
-            </Tap>
+            {!onApi() && (
+              <Tap
+                accessibilityRole="button"
+                accessibilityLabel="Attach a file"
+                accessibilityState={{ expanded: attachOpen }}
+                disabled={sending}
+                onPress={() => setAttachOpen((open) => !open)}
+                style={{ width: 44, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: t.appSurface.line, alignItems: "center", justifyContent: "center", opacity: sending ? 0.5 : 1 }}
+              >
+                <Text style={{ color: t.appSurface.ink, fontSize: 18 }}>📎</Text>
+              </Tap>
+            )}
             <TextInput
               value={draft}
               onChangeText={setDraft}

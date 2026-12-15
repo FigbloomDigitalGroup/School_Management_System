@@ -233,6 +233,7 @@ export async function runMaintenance(pool: AppPool, workerName: string): Promise
   await step("vehicle_locations_prune", () => h.query<{ n: number }>(`SELECT public.worker_prune_vehicle_locations(1000) AS n`));
   await step("storage_abandoned_cleanup", () => h.query<{ n: number }>(`SELECT public.worker_cleanup_abandoned_uploads(200) AS n`));
   await step("export_jobs_expire", () => h.query<{ n: number }>(`SELECT public.worker_expire_export_jobs(200) AS n`));
+  await step("retention_policies", () => h.query<{ r: Record<string, unknown> }>(`SELECT public.worker_enforce_retention_policies(500) AS r`));
   const result: MaintenanceResult = {
     previewsRedacted: prev?.rows[0]?.n ?? 0,
     casesRaised: sweep?.rows[0]?.n ?? 0,

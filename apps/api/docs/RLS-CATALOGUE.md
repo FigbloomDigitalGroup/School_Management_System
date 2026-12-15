@@ -39,6 +39,7 @@ no mode GUC and no application-settable bypass.
 | `homework_submissions` | tenant (`SELECT, INSERT` + column-level `UPDATE` of the marking columns only: who marked it, in which role, when, and the clear; no `DELETE`: an undo keeps the row; the item and the learner are composite foreign keys) | same | 135 | `homework.handIn` |
 | `learning_materials` | tenant, metadata only | same | 030 | `stage9.academics` |
 | `report_card_publications` | tenant | same | 030 | `stage9.academics` |
+| `report_card_comments` | tenant (`SELECT, INSERT` and a column-level `UPDATE` of the two texts, who and when; no `DELETE`: clearing sets the text to NULL) | same | 153 | `reportCards.options` |
 | `grading_schemes` | tenant | same | 030 | `stage9.academics` |
 | `curriculum_provenance` | tenant (platform rows have a null tenant and are invisible to the runtime role) | same | 031 | `stage9.academics` |
 | `learning_areas` | tenant | same | 031 | `stage9.academics` |
@@ -81,6 +82,7 @@ no mode GUC and no application-settable bypass.
 | `finance_invoice_adjustments` | tenant, append-only | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_payments` | tenant; settled payments immutable | same (+ worker settles pending prompts) | 037 | `stage11.finance` |
 | `finance_mpesa_events` | tenant, append-only provider log (masked phone) | same (+ worker insert) | 038 | `stage11.finance` |
+| `finance_mpesa_connections` | tenant, a school's own M-Pesa paybill and its encrypted Daraja secrets (`SELECT, INSERT` + column-level `UPDATE`; no `DELETE`: disconnecting wipes the secrets and keeps the row; `figbloom_worker` has a SELECT-only tenant policy so the settle job can ask Safaricom with the school's own credentials) | same | 176 | `mpesaConnection` |
 | `finance_mpesa_unmatched_callbacks` | none: operator-only quarantine, no runtime privilege; written through a SECURITY DEFINER function | owner policy only | 038 | `stage910.rlsCatalogue` |
 | `finance_payment_proofs` | tenant; reviewed proofs final, never deleted; file metadata only | same (+ worker read) | 038 | `stage11.finance` |
 | `finance_reconciliation_runs` | tenant, append-only | same | 038 | `stage11.finance` |
@@ -148,10 +150,33 @@ no mode GUC and no application-settable bypass.
 | `plan_pricing` | **owner-only** (Figbloom plan prices; read and written only through `platform_billing_*` SECURITY DEFINER functions) | same | 122 | `platform.billing` |
 | `platform_subscriptions` | **owner-only** (school subscription terms; read and written only through `platform_billing_*` SECURITY DEFINER functions) | same | 122 | `platform.billing` |
 | `platform_invoices` | **owner-only** (Figbloom invoices for schools; read and written only through `platform_billing_invoice_*` SECURITY DEFINER functions) | same | 123 | `platform.billing` |
+| `public_holidays` | **platform reference**, no `tenant_id` (the statutory public-holiday calendar, default `KE`; every school reads the same rows); `figbloom_app` SELECT-only via `public_holidays_read`, whose `USING (true)` is the one allowed unconditional runtime policy (named in `fig1605.policyCatalogue`); written only through the `platform_upsert_public_holiday` and `platform_delete_public_holiday` SECURITY DEFINER functions (`platform.holidays.manage`) | `true` (SELECT only) | 167 | `holidays`, `stage910.rlsCatalogue` |
+| `school_days_off` | tenant (`SELECT, INSERT` + column-level `UPDATE (starts_on, ends_on, name, kind, archived_at)`; no `DELETE`) | same | 167 | `holidays` |
+| `platform_organization_links` | **owner-only**, no `tenant_id` (organisation id to Figbloom platform id; written only by `platform_org_link_upsert()`) | same | 168 | `platformSync` |
+| `platform_sync_queue` | **owner-only**, nullable `tenant_id` (the outbox to the Figbloom platform; queued by `platform_sync_enqueue()` and, for members, `platform_member_enqueue_for_user()`; claimed and settled only by `platform_sync_claim_due()` and `platform_sync_mark_result()`) | same | 168, 169, 170 | `platformSync` |
+| `platform_webhook_deliveries` | **owner-only**, no `tenant_id` (delivery ids of signed platform webhooks, so a repeat is a no-op; written only by `platform_webhook_record_delivery()`) | same | 168 | `platformSync` |
+| `figbloom_auth_exchanges` | **owner-only**, no `tenant_id` (SHA-256 of single-use, 60-second sign-in exchange codes; written and consumed only by `auth_create_figbloom_exchange()` and `auth_consume_figbloom_exchange()`) | same | 169 | `figbloomCognito` |
+| `mfa_demo_codes` | **owner-only**, no `tenant_id` (a SHA-256 of user id + code, never the code, for the fixed step code of a DEMO account; written only by the operator command `demo-logins` as the database owner; the runtime role reaches it only through `auth_demo_step_code_ok` and `auth_mfa_state`, which answer for the caller only) | same | 171 | `auth.mfa` |
 | `finance_bank_statements` | tenant (`SELECT, INSERT` + column-level `UPDATE (matched_count, unmatched_count, status)`) | same | 097 | `bankReconciliation.unit` |
 | `finance_bank_statement_lines` | tenant (`SELECT, INSERT` + column-level `UPDATE (match_status, matched_payment_id, matched_invoice_id, matched_by, matched_at, match_note)`) | same | 097 | `bankReconciliation.unit` |
 | `teacher_reports` | tenant (`SELECT, INSERT` + column-level `UPDATE` on editable/review fields) | same | 098 | `teacherReports.unit` |
 | `platform_school_links` | tenant; `SELECT` plus column-level `UPDATE (hr_enabled, hr_reason, hr_checked_at)` for the app (117: the HR & Payroll hand-off records the platform's last answer about HR for its own school); an operator adds, removes and re-points rows (and sets `platform_tenant_id`) as the migrator | same | 108, 117 | `myHr`, `hrHandoff` |
+| `staff_subjects` | tenant (`SELECT, INSERT` at table level and `UPDATE (archived_at)`; no `DELETE` (migration 165 revoked the one 158 granted): the staff route replaces a teacher's whole subject set by archiving the subjects left out and clearing the stamp on any added back. Same-school staff member and subject through composite keys; `UNIQUE (tenant_id, staff_id, subject_id)`) | same | 158, 165 | `stage910.rlsCatalogue` (policy shape only; no isolation test yet) |
+| `learner_bio_requests` | tenant, personal data (`SELECT, INSERT` + column-level `UPDATE (status, decided_by, decided_at, note)`; the requested `changes`, the `previous` values and `requested_by` are never updatable; no `DELETE`: a request is decided or withdrawn, never removed. Same-school learner through `(learner_id, tenant_id)`) | same | 158 | `family.reads` |
+| `he_section_assessments` | tenant (`SELECT, INSERT` only (the table-level `UPDATE` 160 granted was revoked by 165: the code only inserts and reads); no `DELETE`. Same-school section through `(section_id, tenant_id)`) | same | 160, 165 | `stage910.rlsCatalogue` (policy shape only; no isolation test yet) |
+| `he_section_marks` | tenant, learner marks (`SELECT, INSERT` and `UPDATE (score, entered_by, updated_at)` since 165; the marks route upserts exactly those; one row per assessment and learner; an overwritten score leaves no revision row, unlike `he_grades` and `he_grade_revisions`. Same-school assessment and learner through composite keys) | same | 160 | `stage910.rlsCatalogue` (policy shape only; no isolation test yet) |
+| `ai_chats` | tenant, one person's saved AI conversations in `messages` (`SELECT, INSERT` and `UPDATE (title, messages, archived_at, updated_at)` since 165; no `DELETE`: archived, never removed. Only the tenant policy: "only my own chats" is the `user_id` filter in the route, there is no `AS RESTRICTIVE` `user_id = app_current_user_id()` policy as on `conversations`) | same | 160 | `stage910.rlsCatalogue` (policy shape only; no isolation test yet) |
+| `ai_usage_monthly` | tenant, per-learner counters (primary key `(tenant_id, learner_id, month_key)`; `SELECT, INSERT` only since 165 revoked the table-level `UPDATE`; the API only reads it today (`GET /ai/usage`), nothing inserts or updates a counter. Same-school learner through `(learner_id, tenant_id)`) | same | 160 | `stage910.rlsCatalogue` (policy shape only; no isolation test yet) |
+| `timetable_coverage` | tenant (`SELECT, INSERT` and `UPDATE (status)` since 165; the route only sets `status = 'cancelled'`; no `DELETE`. Same-school slot through `(slot_id, tenant_id)`; `absent_staff_id` and `cover_staff_id` are plain `uuid` with no foreign key) | same | 160 | `stage910.rlsCatalogue` (policy shape only; no isolation test yet) |
+| `activity_events` | tenant (`SELECT, INSERT` only since 165 revoked the table-level `UPDATE`; the API only inserts and reads today; no `DELETE`: archived by `archived_at`. Same-school activity through `(activity_id, tenant_id)`) | same | 160 | `stage910.rlsCatalogue` (policy shape only; no isolation test yet) |
+| `file_attachments` | tenant (`SELECT, INSERT` + column-level `UPDATE (archived_at)`; no `DELETE`: an attachment is archived. `storage_object_id` and the polymorphic `owner_id` are plain `uuid` with no foreign key; the route checks the object is in the school before it inserts) | same | 161 | `stage910.rlsCatalogue` (policy shape only; no isolation test yet) |
+| `finance_arrears_carry_forwards` | tenant (`SELECT, INSERT` only; immutable carry-forward ledger linking source invoice/term, target invoice/term, charge, and learner via composite foreign keys) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
+| `learner_exeats` | tenant (`SELECT, INSERT` + column-level `UPDATE (status, decided_by, decided_at, decision_note, returned_at, updated_at)`; no `DELETE`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
+| `library_books` | tenant (`SELECT, INSERT` + column-level `UPDATE (title, author, category, isbn, shelf_location, copies_total, copies_available, archived_at, updated_at)`; no `DELETE`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
+| `library_loans` | tenant (`SELECT, INSERT` + column-level `UPDATE (status, returned_at, returned_by, condition_note)`; no `DELETE`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
+| `boarding_houses` | tenant (`SELECT, INSERT` + column-level `UPDATE (name, gender, capacity, patron_user_id, active, updated_at)`; no `DELETE`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
+| `boarding_allocations` | tenant (`SELECT, INSERT` + column-level `UPDATE (status, vacated_at, bed_label, notes, updated_at)`; partial unique active index per `(tenant_id, learner_id)`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
+| `school_retention_policies` | tenant (`SELECT, INSERT` + column-level `UPDATE (audit_retention_days, attendance_retention_days, finance_retention_days, learner_records_retention_days, visitor_log_retention_days, auto_archive_enabled, updated_by, updated_at)`; no `DELETE`; `tenant_id` primary key) | same | 174 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
 
 Not in this table on purpose: `security_audit_events` carries `tenant_id` for attribution but is an
 append-only log; the runtime role holds `INSERT` only (asserted in `phase3.runtimeIsolation`). Identity-plane
@@ -213,6 +238,15 @@ the same tenant policy, so a school can only record an answer about itself. It a
 `hr_requested_by` (`tenants` is an identity table, still `SELECT`-only for the runtime role); their one write path is the
 `SECURITY DEFINER` function `hr_record_request()`, which takes the school and the person from `app_current_tenant_id()` and
 `app_current_user_id()`. Every call to the platform happens between two short tenant transactions, with no connection held.
+
+Migrations 157 to 165 (the Supabase replacement branch) add the nine tables above and no other table. They also add: `users.second_phone`
+and `users.avatar_object_id` (157: `SELECT` only for the runtime role; 162 revokes the `UPDATE` that 157 granted on `users`, so the only
+write path is the definer function `auth_update_own_profile()`); the object-link columns `learners.avatar_object_id`,
+`staff_members.avatar_object_id`, `school_profiles.logo_object_id` and `storage_object_id` on `finance_payment_proofs`,
+`learning_materials` and `online_exam_papers` (158, 161: plain `uuid`, no foreign key; a column-level `UPDATE` each except on
+`finance_payment_proofs`, whose guard trigger refuses any change outside the review columns, so its link is set on `INSERT`); and
+`org_school_admins()` (164: a definer reader, no table). 163 adds only permission rows. 165 narrows what 158 and 160 granted on the
+new tables to column-level `UPDATE` (and archives `staff_subjects` rows instead of deleting them).
 
 ## Updating this file
 

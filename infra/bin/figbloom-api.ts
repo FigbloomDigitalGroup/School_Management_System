@@ -5,11 +5,14 @@
 //   sh infra/scripts/cdk.sh deploy
 //   STAGE=staging WEB_ORIGIN=https://<staging web address> sh infra/scripts/cdk.sh diff     # the staging account
 import { App, Tags } from "aws-cdk-lib";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DataStack } from "../lib/data-stack.js";
 import { opsRunFromContext } from "../lib/ops-run.js";
 import { ServiceStack } from "../lib/service-stack.js";
 import { isStage, settingsFor } from "../lib/settings.js";
+import { WebStack, webStackName } from "../lib/web-stack.js";
 
 const app = new App();
 
@@ -31,6 +34,11 @@ if (!account) throw new Error(`No AWS account. Run through infra/scripts/cdk.sh 
 if (account !== settings.account && app.node.tryGetContext("account") === undefined) {
   throw new Error(`Stage ${settings.stage} belongs to AWS account ${settings.account}, but the credentials are for ${account}. Sign in with the right profile.`);
 }
+// Addresses CloudFormation subscribes to the alert topic (lib/monitoring.ts). Production leaves it empty and subscribes once by hand.
+const alertEmails = String(app.node.tryGetContext("alertEmails") ?? "")
+  .split(",")
+  .map((e) => e.trim())
+  .filter(Boolean);
 const certificateArn: string | undefined = app.node.tryGetContext("certificateArn");
 if (!certificateArn) {
   throw new Error(`No certificate. infra/scripts/cdk.sh finds the ISSUED certificate for ${settings.apiDomain}; or pass -c certificateArn=<arn>.`);
@@ -52,8 +60,32 @@ const service = new ServiceStack(app, settings.stacks.service, {
   repoRoot: fileURLToPath(new URL("../../", import.meta.url)),
   // -c opsRun=<command>: run one operator command during this deploy (lib/ops-run.ts).
   opsRun: opsRunFromContext(app.node.tryGetContext("opsRun"), process.env),
-  description: `Figbloom Schools API (${settings.stage}): image, ECS Fargate API and worker, operator task, host rule on the shared load balancer`,
+  alertEmails,
+  description: `Figbloom Schools API (${settings.stage}): image, ECS Fargate API and worker, operator task, host rule on the shared load balancer, alerts`,
 });
+
+// The web app (S3 + CloudFront, in place of Vercel). Its certificate must be in us-east-1, so it is a separate context value that
+// infra/scripts/cdk.sh sets when it finds one; without it the stack is left out and the API's stacks deploy as they always did.
+// -c webDist=<the built apps/web/dist> also uploads the site (infra/scripts/cdk.sh web-release does the build and passes it).
+const webCertificateArn: string | undefined = app.node.tryGetContext("webCertificateArn");
+const webDist: string | undefined = app.node.tryGetContext("webDist");
+if (webDist && !webCertificateArn) {
+  throw new Error("-c webDist needs -c webCertificateArn: the web stack needs the web address's certificate (infra/README.md, 'The web app').");
+}
+if (webDist && !existsSync(resolve(webDist, "index.html"))) {
+  throw new Error(`No index.html in ${resolve(webDist)}. Build the web app first: infra/scripts/cdk.sh web-release does it.`);
+}
+const web = webCertificateArn
+  ? new WebStack(app, webStackName(settings), {
+      env,
+      config: settings,
+      certificateArn: webCertificateArn,
+      distDir: webDist ? resolve(webDist) : undefined,
+      // The live site's front door: deleting the stack would take the address down, so it needs a deliberate second step.
+      terminationProtection: settings.stage === "prod",
+      description: `Figbloom Schools web (${settings.stage}): the web app on S3 behind CloudFront, replacing Vercel`,
+    })
+  : undefined;
 
 // The account's tag convention (every other stack carries these four).
 Tags.of(app).add("Project", "figbloom");
@@ -61,3 +93,4 @@ Tags.of(app).add("ManagedBy", "cdk");
 Tags.of(app).add("Environment", settings.stage);
 Tags.of(data).add("Component", `${settings.component}-data`);
 Tags.of(service).add("Component", settings.component);
+if (web) Tags.of(web).add("Component", `${settings.component}-web`);

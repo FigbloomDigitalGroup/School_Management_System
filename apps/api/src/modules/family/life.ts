@@ -89,6 +89,13 @@ export interface ChildHealth {
     chronic_conditions: string[];
     dietary_notes: string | null;
     emergency_notes: string | null;
+    medications: string | null;
+    special_needs: string | null;
+    doctor_name: string | null;
+    doctor_phone: string | null;
+    emergency_name: string | null;
+    emergency_relationship: string | null;
+    emergency_phone: string | null;
     updated_at: string;
   } | null;
   medication_authorizations: Array<{
@@ -144,9 +151,18 @@ export async function childHealth(tx: Tx, input: { tenantId: string; learnerId: 
     chronic_conditions: string[];
     dietary_notes: string | null;
     emergency_notes: string | null;
+    medications: string | null;
+    special_needs: string | null;
+    doctor_name: string | null;
+    doctor_phone: string | null;
+    emergency_name: string | null;
+    emergency_relationship: string | null;
+    emergency_phone: string | null;
     updated_at: Date;
   }>(
-    `SELECT blood_group, allergies, chronic_conditions, dietary_notes, emergency_notes, updated_at
+    `SELECT blood_group, allergies, chronic_conditions, dietary_notes, emergency_notes,
+            medications, special_needs, doctor_name, doctor_phone, emergency_name, emergency_relationship, emergency_phone,
+            updated_at
        FROM learner_health_profiles WHERE tenant_id = $1 AND learner_id = $2`,
     p,
   );
@@ -223,6 +239,13 @@ export async function childHealth(tx: Tx, input: { tenantId: string; learnerId: 
           chronic_conditions: prof.chronic_conditions,
           dietary_notes: prof.dietary_notes,
           emergency_notes: prof.emergency_notes,
+          medications: prof.medications ?? null,
+          special_needs: prof.special_needs ?? null,
+          doctor_name: prof.doctor_name ?? null,
+          doctor_phone: prof.doctor_phone ?? null,
+          emergency_name: prof.emergency_name ?? null,
+          emergency_relationship: prof.emergency_relationship ?? null,
+          emergency_phone: prof.emergency_phone ?? null,
           updated_at: prof.updated_at.toISOString(),
         }
       : null,

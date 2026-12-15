@@ -20,14 +20,17 @@ describe("searching as a person types", () => {
     expect(result.current).toMatchObject({ results: ["Ann"], searching: false, error: null, enough: true });
   });
 
-  it("waits a quarter of a second after the last letter, not less", () => {
+  it("waits a quarter of a second after the last letter, not less", async () => {
     jest.useFakeTimers();
     try {
       const search = jest.fn().mockResolvedValue([]);
       renderHook(() => useSearch("Ann", search));
       act(() => { jest.advanceTimersByTime(249); });
       expect(search).not.toHaveBeenCalled();
-      act(() => { jest.advanceTimersByTime(1); });
+      await act(async () => {
+        jest.advanceTimersByTime(1);
+        await Promise.resolve();
+      });
       expect(search).toHaveBeenCalledTimes(1);
     } finally {
       jest.useRealTimers();

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "./backend";
-import { NotOnApiError } from "./capabilities";
-import { resetApiClient, setApiTokenStore } from "./api/client";
+import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./api/client";
+import { setApiActiveRole } from "./api/ownLearner";
 import { forgetApiSchools } from "./api/sessionApi";
 import { createMemoryTokenStore, type TokenStore } from "./api/tokenStore";
 import { BASE, createFakeApi, type FakeRoute } from "./testing/fakeApi";
@@ -52,6 +52,7 @@ function fakeSupabase(options: {
 // ---------------------------------------------------------------- the API side
 
 const USER = "99999999-9999-4999-8999-999999999999";
+const SCHOOL = "11111111-1111-4111-8111-111111111111";
 const SESSION = { token: "tok-1", expiresAt: "2099-01-01T00:00:00.000Z", userId: USER };
 let store: TokenStore;
 
@@ -165,12 +166,25 @@ describe("fetchMyAccountSummary", () => {
     await expect(fetchMyAccountSummary("u1")).rejects.toThrow("No profile found for this account.");
   });
 
-  it("on the API says it is not there yet, and asks nothing", async () => {
+  it("on the API reads the person from GET /auth/me and the school's name from the school being used, and never asks Supabase", async () => {
     const supabaseSpy = vi.spyOn(client, "supabase");
-    const api = bootApi({});
-    await expect(fetchMyAccountSummary("u1")).rejects.toBeInstanceOf(NotOnApiError);
-    expect(api.calls).toHaveLength(0);
+    const api = bootApi({
+      "GET /v1/auth/me": { body: { user: { id: USER, full_name: "Rose Atieno", phone: "0712345678", email: "rose@school.test" }, memberships: [], authz: null } },
+      [`GET /v1/tenants/${SCHOOL}`]: { body: { id: SCHOOL, name: "Alliance Girls" } },
+    });
+    setApiActiveTenant(SCHOOL);
+    expect(await fetchMyAccountSummary("u1")).toEqual({ fullName: "Rose Atieno", phone: "0712345678", tenantName: "Alliance Girls" });
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /v1/auth/me", `GET /v1/tenants/${SCHOOL}`]);
     expect(supabaseSpy).not.toHaveBeenCalled();
+  });
+
+  it("on the API asks no school when none is open, answers no phone for a person with none, and leaves the name null when the school cannot be read", async () => {
+    const api = bootApi({ "GET /v1/auth/me": { body: { user: { id: USER, full_name: "Rose Atieno", phone: null }, memberships: [], authz: null } } });
+    expect(await fetchMyAccountSummary("u1")).toEqual({ fullName: "Rose Atieno", phone: null, tenantName: null });
+    expect(api.calls.map((c) => c.path)).toEqual(["/v1/auth/me"]);
+    setApiActiveTenant(SCHOOL);
+    api.on(`GET /v1/tenants/${SCHOOL}`, { status: 403, body: { error: { code: "forbidden", message: "no" } } });
+    expect((await fetchMyAccountSummary("u1")).tenantName).toBeNull();
   });
 });
 
@@ -192,10 +206,26 @@ describe("fetchLearnerHome", () => {
     await expect(fetchLearnerHome("s1")).rejects.toThrow("boom");
   });
 
-  it("on the API says the learner's home is not there (the API's learner has none), and asks nothing", async () => {
-    const api = bootApi({});
-    await expect(fetchLearnerHome("s1")).rejects.toBeInstanceOf(NotOnApiError);
-    expect(api.calls).toHaveLength(0);
+  it("on the API reads the child's home fields from GET /me/children (and returns null when missing or student)", async () => {
+    const api = bootApi({
+      [`GET /v1/tenants/${SCHOOL}/me/children`]: {
+        body: {
+          children: [{
+            learner_id: "s1", full_name: "Amina", admission_no: "A1", boarding: false,
+            relationship: "mother", is_primary_payer: true, class: null,
+            ...HOME,
+          }],
+        },
+      },
+    });
+    setApiActiveTenant(SCHOOL);
+    setApiActiveRole("parent");
+    expect(await fetchLearnerHome("s1")).toEqual(HOME);
+    expect(await fetchLearnerHome("missing")).toBeNull();
+    setApiActiveRole("student");
+    expect(await fetchLearnerHome("s1")).toBeNull();
+    setApiActiveRole(null);
+    expect(api.callsTo(`GET /v1/tenants/${SCHOOL}/me/children`)).toHaveLength(2);
   });
 });
 
@@ -215,9 +245,5 @@ describe("fetchTeacherSubjectAssignments", () => {
     await expect(fetchTeacherSubjectAssignments("p1")).rejects.toThrow("boom");
   });
 
-  it("on the API says it is not there yet, and asks nothing", async () => {
-    const api = bootApi({});
-    await expect(fetchTeacherSubjectAssignments("p1")).rejects.toBeInstanceOf(NotOnApiError);
-    expect(api.calls).toHaveLength(0);
-  });
+  // On an API build it is the signed-in teacher's own assignments from apps/api: api/phoneOpenApi.test.ts.
 });

@@ -1,11 +1,11 @@
-import { LEVELS, subjectOffered, yearSortKey } from "../levels";
-import type { ClassGroup, ClassLevel, Subject, Term } from "../types";
-import { NotOnApiError } from "../capabilities";
+import { LEVELS, parseSchoolLevel, subjectOffered, yearSortKey } from "../levels";
+import type { ClassGroup, ClassLevel, Subject, Tenant, Term } from "../types";
 import { planNextYear, type NewClassProposal, type NextYearRow } from "../nextYearPlan";
 import { PROMOTION_MAX_CLASSES, PROMOTION_MAX_LEARNERS, promotionWindowFromRoster, type PromotionTargetYear, type PromotionWindowData } from "../promotion";
 import type { PromotionRosterRow } from "../schoolSetup";
 import { apiClient } from "./client";
 import { isApiError, userMessage } from "./errors";
+import { apiSetSubjectLearningArea } from "./modulesApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
 import { permissionCodes } from "./sessionApi";
@@ -152,8 +152,8 @@ export function subjectFromApi(s: ApiSubject, tenantId: string): Subject {
   return {
     id: s.id, tenant_id: tenantId, name: s.name, code: s.code, is_core: s.is_core ?? true,
     level: s.education_level ?? null, min_form_level: s.min_form_level ?? null, max_form_level: s.max_form_level ?? null,
-    // The API's subject has no link to a KICD learning area.
-    learning_area_id: null,
+    // The KICD learning area the subject is linked to; null when it is not linked (or the API is older than the field).
+    learning_area_id: s.learning_area_id ?? null,
   };
 }
 
@@ -335,6 +335,27 @@ export async function apiStartTerm(input: { tenantId: string; year: number; inde
     body: { academic_year_id: year.id, index: input.index, label: `Term ${input.index}, ${input.year}`, starts_on: input.startsOn, ends_on: input.endsOn },
   })).term;
   if (!term.is_current) await c.post("/v1/tenants/{tenantId}/academic-terms/{termId}/set-current", { path: { tenantId, termId: term.id }, tenantId });
+}
+
+/** Updates an existing academic term's label and/or dates (`PATCH /v1/tenants/{tenantId}/academic-terms/{termId}`). */
+export async function apiUpdateTerm(input: {
+  tenantId: string;
+  termId: string;
+  label?: string;
+  startsOn?: string;
+  endsOn?: string;
+}): Promise<Term> {
+  const { tenantId, termId } = input;
+  const body: { label?: string; starts_on?: string; ends_on?: string } = {};
+  if (input.label !== undefined) body.label = input.label.trim();
+  if (input.startsOn !== undefined) body.starts_on = input.startsOn;
+  if (input.endsOn !== undefined) body.ends_on = input.endsOn;
+  const { term } = await apiClient().patch("/v1/tenants/{tenantId}/academic-terms/{termId}", {
+    path: { tenantId, termId },
+    body,
+    tenantId,
+  });
+  return termFromApi(term, undefined, tenantId);
 }
 
 // ---------------------------------------------------------------- setting up next year (classes in a later academic year)
@@ -566,6 +587,15 @@ export async function apiSaveSchoolAccent(tenantId: string, accent: string): Pro
   await apiClient().patch("/v1/tenants/{tenantId}/school-profile", { path: { tenantId }, tenantId, body: { accent } });
 }
 
+/**
+ * Saves the school's kind (`level` on the profile): "primary", "secondary" or "combined". The API stores any short word, so the check is made here:
+ * a stray value saved would read back as "not set". Only a school administrator may write the profile (the API says 403 to anyone else).
+ */
+export async function apiSaveSchoolLevel(tenantId: string, level: Tenant["level"]): Promise<void> {
+  if (parseSchoolLevel(level) !== level) throw new Error("Choose primary, secondary or combined.");
+  await apiClient().patch("/v1/tenants/{tenantId}/school-profile", { path: { tenantId }, tenantId, body: { level } });
+}
+
 /** The same limits the API enforces (W2.20, apps/api/docs/SCHOOL-PAYMENT-DETAILS.md), so a slip is said in words before anything is sent. */
 const PAYMENT_NUMBER = /^[0-9]{5,7}$/;
 const PAYMENT_TEXT_MAX = 500;
@@ -601,12 +631,11 @@ export async function apiFetchSubjects(tenantId: string): Promise<Subject[]> {
 /** A subject to make. `level` is left out of the request when it is undefined, so the API's own default applies; null means any level. */
 export interface ApiNewSubject {
   name: string; code: string; isCore: boolean; level?: ClassLevel | null; minFormLevel: number | null; maxFormLevel: number | null;
-  /** The KICD learning area it was added from: the API's subject has no such link, so a call that gives one is refused. */
+  /** The school's own learning area (its id on the API) the subject is linked to once it is made, with a second call: the create route takes no link. */
   learningAreaId?: string;
 }
 
 function subjectBody(s: ApiNewSubject) {
-  if (s.learningAreaId !== undefined) throw new NotOnApiError("Adding a subject from the KICD catalogue");
   return {
     code: s.code, name: s.name, is_core: s.isCore,
     ...(s.level !== undefined ? { education_level: s.level } : {}),
@@ -614,19 +643,33 @@ function subjectBody(s: ApiNewSubject) {
   };
 }
 
+/** The subject was made but linking it to its learning area was refused: the subject exists, so it counts as made. */
+export class SubjectLinkError extends Error {}
+
+/** Makes one subject and, when it came from a learning area, links it to that area. */
+async function createOneSubject(tenantId: string, s: ApiNewSubject): Promise<void> {
+  const made = await apiClient().post("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, tenantId, body: subjectBody(s) });
+  if (s.learningAreaId === undefined) return;
+  try {
+    await apiSetSubjectLearningArea(made.subject.id, s.learningAreaId, tenantId);
+  } catch (err) {
+    throw new SubjectLinkError(`${s.name} was added, but linking it to its learning area did not work (${userMessage(err)}). Choose its learning area on the Subjects page to link it.`);
+  }
+}
+
 export async function apiCreateSubject(tenantId: string, s: ApiNewSubject): Promise<void> {
-  await apiClient().post("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, tenantId, body: subjectBody(s) });
+  await createOneSubject(tenantId, s);
 }
 
 /** One at a time (the API has no batch): see apiCreateClasses for what a refusal part-way leaves. */
 export async function apiCreateSubjects(tenantId: string, subjects: ApiNewSubject[]): Promise<void> {
-  const bodies = subjects.map(subjectBody);
   let made = 0;
-  for (const [i, s] of subjects.entries()) {
+  for (const s of subjects) {
     try {
-      await apiClient().post("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, tenantId, body: bodies[i]! });
+      await createOneSubject(tenantId, s);
       made++;
     } catch (err) {
+      if (err instanceof SubjectLinkError) throw new Error(`${made + 1} of ${subjects.length} subjects were added. ${err.message}`);
       throw partialFailure("subjects", made, subjects.length, s.name, err);
     }
   }

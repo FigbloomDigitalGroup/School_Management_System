@@ -11,6 +11,8 @@
     { "source": "/invite", "destination": "/index.html" },
     { "source": "/signup/verify", "destination": "/index.html" },
     { "source": "/hr/launch", "destination": "/index.html" },
+    { "source": "/auth/figbloom/callback", "destination": "/index.html" },
+    { "source": "/auth/figbloom/signed-out", "destination": "/index.html" },
     { "source": "/platform/:path*", "destination": "/index.html" },
     { "source": "/s/:path+", "destination": "/index.html" },
     { "source": "/org/:path+", "destination": "/index.html" }

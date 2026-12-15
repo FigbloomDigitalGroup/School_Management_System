@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { onApi } from "./backend";
 import { supabase } from "./supabase";
 
 /**
@@ -24,6 +25,7 @@ export function pointFunctionsAt(client: SupabaseClient, baseUrl: string): void 
 let loading: Promise<void> | null = null;
 
 export function loadFunctionsService(): Promise<void> {
+  if (onApi()) return Promise.resolve();
   loading ??= (async () => {
     const { data, error } = await supabase().from("functions_service").select("base_url").maybeSingle<{ base_url: string }>();
     // no such table yet (the app deployed before its migration): the functions are where they always were

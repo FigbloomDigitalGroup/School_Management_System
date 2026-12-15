@@ -20,6 +20,8 @@ interface Props {
   /** The child the fee is for: the API reads the payment back from that child's own fees. */
   learnerId?: string;
   country: string;
+  /** Whether this school can send a prompt at all (the screen's `useMpesaPrompt`): when it cannot, the dialog opens on the school's own ways to pay. */
+  promptOffered: boolean;
   /** Prefilled M-Pesa number, or "" — never a stand-in: a prefilled demo number would send a real prompt to a stranger's phone. */
   initialPhone: string;
   onClose: () => void;
@@ -34,10 +36,10 @@ interface Props {
  * When online M-Pesa isn't available for the school, the dialog shows the
  * school's own paybill/till/bank details instead of pretending.
  */
-export function PayWithMpesaModal({ payeeName, payeeFirst, context, balanceCents, invoiceId, learnerId, country, initialPhone, onClose, onSettled }: Props) {
+export function PayWithMpesaModal({ payeeName, payeeFirst, context, balanceCents, invoiceId, learnerId, country, promptOffered, initialPhone, onClose, onSettled }: Props) {
   const { tenant } = useTenantSession();
-  // Online M-Pesa is off on the API build until it is connected: nothing is asked of the family, they are shown how to pay instead.
-  const promptOff = !parentCapabilities().mpesaPrompt;
+  // A school that has not connected its own paybill (API build) cannot send a prompt: nothing is asked of the family, they are shown how to pay instead.
+  const promptOff = !promptOffered;
   const [phase, setPhase] = useState<Phase>(promptOff ? "unavailable" : "form");
   // what was typed, kept as typed: a decimal point is refused with a reason, never dropped (FIG-1334)
   const [amountText, setAmountText] = useState(balanceCents > 0 ? String(wholeShillings(balanceCents) / 100) : "");
@@ -209,7 +211,7 @@ export function PayWithMpesaModal({ payeeName, payeeFirst, context, balanceCents
         <div className="grid gap-3.5">
           <p className="text-[13px] leading-relaxed text-ink-muted">
             {promptOff
-              ? "Paying from this page with M-Pesa is not on yet. Pay with the school's details below."
+              ? "Your school has not switched on paying from this page with M-Pesa yet. Pay with the school's details below."
               : "Online M-Pesa isn't available for your school right now. Nothing was sent to your phone and nothing was charged."}
           </p>
           {hasMethods ? (

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { fetchTeacherNotices, markNoticeRead, startPolling, subscribeAnnouncements, type NoticeInfo } from "@figbloom/shared";
 import { accentFor } from "../../theme";
-import type { TeacherSession } from "../../teacherNavigation";
+import type { StaffSession } from "../../lib/staffSession";
+import { ScreenHeader } from "../../components/ScreenHeader";
 import { OwnerAttachments } from "../../components/MediaLinks";
 import { PendingSignatures } from "../../components/PendingSignatures";
 import { Tap } from "../../ui/Tap";
@@ -17,7 +18,7 @@ const NOTICE_POLL_MS = 20_000;
  * plus anything sent to this teacher personally. Streams live
  * (subscribeAnnouncements) with a poll as fallback, same as web.
  */
-export function TeacherNotices({ session }: { session: TeacherSession }) {
+export function TeacherNotices({ session, back = false }: { session: Pick<StaffSession, "accent" | "profileId" | "tenantId">; back?: boolean }) {
   const { t, s, accentInk } = useTheme();
   const a = accentFor(session.accent);
   const [notices, setNotices] = useState<NoticeInfo[] | null>(null);
@@ -62,10 +63,7 @@ export function TeacherNotices({ session }: { session: TeacherSession }) {
   if (selected) {
     return (
       <View style={s.screen}>
-        <View style={[s.header, { backgroundColor: a.deep }]}>
-          <Text style={s.headerTitle}>Notices</Text>
-          <Text style={s.headerSub}>{selected.from} · {selected.when}</Text>
-        </View>
+        <ScreenHeader title="Notices" sub={`${selected.from} · ${selected.when}`} color={a.deep} />
         <ScrollView contentContainerStyle={{ padding: 16 }}>
           <BackLink label="All notices" color={accentInk(a.deep)} onPress={() => setOpenId(null)} />
           <Text style={{ color: t.appSurface.ink, fontSize: 18, fontWeight: "600", marginTop: 8, lineHeight: 25 }}>{selected.subject}</Text>
@@ -78,12 +76,12 @@ export function TeacherNotices({ session }: { session: TeacherSession }) {
 
   return (
     <View style={s.screen}>
-      <View style={[s.header, { backgroundColor: a.deep }]}>
-        <Text style={s.headerTitle}>Notices</Text>
-        <Text style={s.headerSub}>
-          {notices.length === 0 ? "Nothing here yet" : `${notices.length} notice${notices.length === 1 ? "" : "s"}`}
-        </Text>
-      </View>
+      <ScreenHeader
+        title="Notices"
+        sub={notices.length === 0 ? "Nothing here yet" : `${notices.length} notice${notices.length === 1 ? "" : "s"}`}
+        color={a.deep}
+        back={back}
+      />
       <ScrollView contentContainerStyle={{ padding: 16 }}>
         {/* Forms the school has asked this teacher to sign; nothing at all when there are none. */}
         <PendingSignatures tint={a.deep} compact />

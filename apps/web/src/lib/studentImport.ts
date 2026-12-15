@@ -61,8 +61,34 @@ function parseDate(raw: string): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "invalid";
 }
 
+/**
+ * The form of a class name that is compared, so a file written by another system still finds the class: any case, runs of spaces
+ * as one, and no stray punctuation at either end ("Grade 3 ." and "grade  3" are both "grade 3"). Anything else has to match.
+ */
+export function classKey(name: string): string {
+  const spaced = name.toLowerCase().replace(/\s+/g, " ").trim();
+  // A name with no letter or digit at all ("-", ".") is compared as written, so it is never a blank key and never the same as another such name.
+  return spaced.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || spaced;
+}
+
+/**
+ * This school's classes as the import looks them up: classKey(name) -> id. Two classes that only differ by what classKey ignores
+ * ("Grade 3" and "Grade 3.") are left out, so a row is never placed in one of them by a guess; it is reported as not found.
+ */
+export function buildClassIndex(classes: readonly { id: string; name: string }[]): Map<string, string> {
+  const index = new Map<string, string>();
+  const clashing = new Set<string>();
+  for (const c of classes) {
+    const key = classKey(c.name);
+    if (index.has(key) && index.get(key) !== c.id) clashing.add(key);
+    index.set(key, c.id);
+  }
+  for (const key of clashing) index.delete(key);
+  return index;
+}
+
 export interface ParseContext {
-  /** Class name (any case) -> id, from the classes already loaded for this school. */
+  /** classKey(class name) -> id, for the classes already loaded for this school (buildClassIndex). */
   classIdByName: Map<string, string>;
   /** Admission numbers already on the active roster — a re-import of the same file must not duplicate them. */
   existingAdmissionNos: Set<string>;
@@ -126,7 +152,7 @@ export function parseStudentCsv(text: string, ctx: ParseContext): ImportRow[] {
     const gender = parseGender(genderRaw);
     if (gender === null) errors.push("Missing gender (male/female).");
     else if (gender === "invalid") errors.push(`"${genderRaw}" isn't male or female.`);
-    const classId = ctx.classIdByName.get(className.trim().toLowerCase());
+    const classId = ctx.classIdByName.get(classKey(className));
     if (!className) errors.push("Missing class.");
     else if (!classId) errors.push(`"${className}" is not one of this school's classes.`);
     const date_of_birth = parseDate(dobRaw);
@@ -230,7 +256,7 @@ export async function importStudents(
   if (onApi()) {
     const learners: ImportLearnerRow[] = valid.map((r) => ({
       line: r.line, admissionNo: r.admission_no, fullName: r.full_name, gender: r.gender!, dateOfBirth: r.date_of_birth, boarding: r.boarding,
-      classId: classIdByName.get(r.className.trim().toLowerCase()) ?? null,
+      classId: classIdByName.get(classKey(r.className)) ?? null,
     }));
     const outcome = await apiImportLearners(tenantId, learners);
     if (outcome.unplaced.length > 0) {
@@ -245,7 +271,7 @@ export async function importStudents(
       admission_no: r.admission_no,
       full_name: r.full_name,
       gender: r.gender,
-      class_id: classIdByName.get(r.className.trim().toLowerCase())!,
+      class_id: classIdByName.get(classKey(r.className))!,
       boarding: r.boarding,
       date_of_birth: r.date_of_birth,
       home_address: r.home_address,

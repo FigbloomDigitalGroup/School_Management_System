@@ -33,6 +33,8 @@ import { TeacherVisitors } from "./screens/teacher/Visitors";
 import { TeacherPerformance } from "./screens/teacher/Performance";
 import { TeacherReportCards } from "./screens/teacher/ReportCards";
 import { TeacherBloom } from "./screens/teacher/Bloom";
+import { TeacherBehaviour } from "./screens/teacher/Behaviour";
+import { TeacherActivities } from "./screens/teacher/Activities";
 import { TeacherLiveClass } from "./screens/teacher/LiveClass";
 import { VisitAlerts } from "./components/VisitAlerts";
 import { useTheme } from "./ui/ThemeContext";
@@ -95,6 +97,8 @@ function MoreStack({ session }: { session: TeacherSession }) {
       </Stack.Screen>
       <Stack.Screen name="ChatThread">{() => <ChatThread tint={tint} />}</Stack.Screen>
       <Stack.Screen name="Visitors">{() => <TeacherVisitors session={session} />}</Stack.Screen>
+      <Stack.Screen name="Behaviour">{() => <TeacherBehaviour session={session} />}</Stack.Screen>
+      <Stack.Screen name="Activities">{() => <TeacherActivities session={session} />}</Stack.Screen>
       <Stack.Screen name="Performance">{() => <TeacherPerformance session={session} />}</Stack.Screen>
       <Stack.Screen name="ReportCards">{() => <TeacherReportCards session={session} />}</Stack.Screen>
       <Stack.Screen name="Bloom">{() => <TeacherBloom session={session} />}</Stack.Screen>

@@ -347,6 +347,12 @@ describe("family reads (A1)", () => {
       const cards = r.json().report_cards as Array<Record<string, any>>;
       expect(cards).toHaveLength(1);
       expect(cards[0]).toMatchObject({ term: { id: term }, class: { id: class1A, name: "Form 1 A" }, summary: { sum: "78", count: 2, average: "39.00" } });
+      // subject rows are the child's own published marks (mark_entries) grouped by subject; no optional section was asked for
+      expect(cards[0]!.subject_rows).toEqual([
+        { subject_id: english, subject_name: "English", score: 8, max_score: 100, percent: 8 },
+        { subject_id: maths, subject_name: "Mathematics", score: 70, max_score: 100, percent: 70 },
+      ]);
+      expect(cards[0]).toMatchObject({ position: null, attendance: null, fees: null, next_term_begins: null, teacher_comment: null, principal_comment: null });
       const text = JSON.stringify(r.json());
       for (const leak of [c3, other, "Needs help"]) expect(text).not.toContain(leak);
       // C2 (class 2B) has no report card; C3's family sees C3's own figures
@@ -354,6 +360,49 @@ describe("family reads (A1)", () => {
       const c3card = (await child(c3, "/report-cards", p2)).json().report_cards[0];
       expect(c3card.summary).toMatchObject({ sum: "56", count: 2 });
       expect(JSON.stringify(c3card)).not.toContain(c1);
+    });
+
+    it("report cards: position, attendance, fees, next term and comments are the child's own entry of the optional sections", async () => {
+      await owner(
+        `INSERT INTO report_card_comments (tenant_id, term_id, class_id, learner_id, teacher_comment, principal_comment)
+         VALUES ($1, $2, $3, $4, 'Works hard.', 'Well done.'), ($1, $2, $3, $5, 'Needs a nudge.', NULL)`,
+        [A(), term, class1A, c1, c3],
+      );
+      // The invoice totals are recomputed by a trigger from the lines and payments, so seed the figures with triggers off in one
+      // owner-side transaction (the test database's migrator is a superuser), and remove the invoice again afterwards.
+      const seedInvoice = async (sql: string, params: unknown[]) => {
+        const conn = await ctx.pool.connect();
+        try {
+          await conn.query("BEGIN");
+          await conn.query("SET LOCAL session_replication_role = replica");
+          await conn.query(sql, params);
+          await conn.query("COMMIT");
+        } finally {
+          conn.release();
+        }
+      };
+      await seedInvoice(
+        `INSERT INTO finance_invoices (tenant_id, learner_id, term_id, due_on, lines_minor, total_minor, paid_minor) VALUES ($1, $2, $3, '2035-01-01', 500000, 500000, 200000)`,
+        [A(), c1, term],
+      );
+      try {
+        await ok("POST", "/report-cards", { term_id: term, class_id: class1A, options: { show_position: true, show_attendance: true, show_fees: true, next_term_begins: "2031-01-06" } });
+      } finally {
+        await seedInvoice(`DELETE FROM finance_invoices WHERE tenant_id = $1 AND learner_id = $2 AND term_id = $3`, [A(), c1, term]);
+      }
+      const r = await child(c1, "/report-cards");
+      expect(r.statusCode, r.body).toBe(200);
+      conforms("/v1/tenants/{tenantId}/me/children/{learnerId}/report-cards", 200, r.json());
+      const card = r.json().report_cards[0] as Record<string, any>;
+      // other (90) ranks first, c1 (mean of 70 and 8) second, c3 third
+      expect(card.position).toEqual({ rank: 2, out_of: 3, mean_percent: 39 });
+      // morning present yesterday, morning absent the day before; the afternoon excuse of an early sign-out is not counted
+      expect(card.attendance).toEqual({ present: 1, absent: 1, days: 2 });
+      expect(card.fees).toEqual({ billed_minor: 500000, paid_minor: 200000, balance_minor: 300000 });
+      expect(card).toMatchObject({ next_term_begins: "2031-01-06", teacher_comment: "Works hard.", principal_comment: "Well done." });
+      expect(card.subject_rows).toHaveLength(2);
+      const text = JSON.stringify(r.json());
+      for (const leak of [c3, other, "Needs a nudge."]) expect(text).not.toContain(leak);
     });
 
     it("homework and materials: the child's current class only; old homework only on request", async () => {
@@ -394,6 +443,71 @@ describe("family reads (A1)", () => {
         { day_of_week: 1, starts_at: "08:00", ends_at: "08:40", room: "Lab 1", subject: { id: maths, name: "Mathematics" }, teacher_name: "Teacher Tia" },
       ]);
       expect((await child(c2, "/timetable")).json()).toEqual({ timetable: null }); // class 2B has none
+    });
+  });
+
+  describe("a parent keeps their child's profile up to date", () => {
+    const put = (learnerId: string, path: string, body: unknown, token = p1) => call("PUT", `${base(A())}/${learnerId}${path}`, token, body, A());
+    const conformsTo = (method: "PUT" | "POST", specPath: string, body: unknown) => {
+      const schema = responseSchema(spec, method, specPath, 200);
+      const errs = validate(spec, schema, body);
+      expect(errs, `${method} ${specPath}: ${errs.join("; ")}`).toEqual([]);
+    };
+    const BIO = "/v1/tenants/{tenantId}/me/children/{learnerId}/bio";
+
+    it("bio: everyday fields are saved at once, identity fields wait for the school, and a newer request replaces the older one", async () => {
+      const r = await put(c1, "/bio", { nationality: "Kenyan", religion: "  Christian ", full_name: "Renamed Child", upi_no: " abc 123 " });
+      expect(r.statusCode, r.body).toBe(200);
+      conformsTo("PUT", BIO, r.json());
+      expect(r.json()).toEqual({ saved: ["nationality", "religion"], pending: ["full_name", "upi_no"] });
+      const row = (await owner(`SELECT full_name, nationality, religion, upi_no, bio_updated_by FROM learners WHERE id = $1`, [c1]))[0];
+      expect(row).toMatchObject({ full_name: "Child One", nationality: "Kenyan", religion: "Christian", upi_no: null, bio_updated_by: p1User });
+      const pending = await get(`${base(A())}/${c1}/bio-request`, p1, A());
+      expect(pending.statusCode, pending.body).toBe(200);
+      expect(pending.json().request).toMatchObject({ learner_id: c1, status: "pending", changes: { full_name: "Renamed Child", upi_no: "ABC123" }, previous: { full_name: "Child One" } });
+      // saving the same everyday values again changes nothing; a second identity change replaces the first request
+      const again = await put(c1, "/bio", { nationality: "Kenyan", full_name: "Another Name" });
+      expect(again.json()).toEqual({ saved: [], pending: ["full_name"] });
+      const rows = await owner(`SELECT status FROM learner_bio_requests WHERE learner_id = $1 ORDER BY created_at`, [c1]);
+      expect(rows.map((x) => x.status)).toEqual(["withdrawn", "pending"]);
+    });
+
+    it("bio: the parent can withdraw their pending request; the learner row is never changed by it", async () => {
+      const cur = (await get(`${base(A())}/${c1}/bio-request`, p1, A())).json().request as { id: string };
+      const w = await call("POST", `${base(A())}/${c1}/bio-request/${cur.id}/withdraw`, p1, undefined, A());
+      expect(w.statusCode, w.body).toBe(200);
+      conformsTo("POST", "/v1/tenants/{tenantId}/me/children/{learnerId}/bio-request/{requestId}/withdraw", w.json());
+      expect(w.json()).toEqual({ ok: true });
+      expect((await get(`${base(A())}/${c1}/bio-request`, p1, A())).json().request).toBeNull();
+      expect((await owner(`SELECT full_name FROM learners WHERE id = $1`, [c1]))[0].full_name).toBe("Child One");
+    });
+
+    it("home: address, landmark and coordinates are saved and show on the child", async () => {
+      const r = await put(c1, "/home", { home_address: " Rongai, Kajiado ", home_landmark: "Near the church", home_lat: -1.39, home_lng: 36.74 });
+      expect(r.statusCode, r.body).toBe(200);
+      conformsTo("PUT", "/v1/tenants/{tenantId}/me/children/{learnerId}/home", r.json());
+      const kids = (await get(base(A()), p1, A())).json().children as Array<Record<string, unknown>>;
+      expect(kids.find((k) => k.learner_id === c1)).toMatchObject({
+        home_address: "Rongai, Kajiado", home_landmark: "Near the church", home_lat: -1.39, home_lng: 36.74, nationality: "Kenyan", religion: "Christian",
+      });
+      expect((await put(c1, "/home", { home_lat: 123 })).statusCode).toBe(400);
+    });
+
+    it("online exams: the parent's read of the child's papers answers 200 in the documented shape, and only for their own child", async () => {
+      const r = await get(`${base(A())}/${c1}/online-exams`, p1, A());
+      expect(r.statusCode, r.body).toBe(200);
+      conforms("/v1/tenants/{tenantId}/me/children/{learnerId}/online-exams", 200, r.json());
+      expect(r.json()).toEqual({ exams: [] });
+      expect((await get(`${base(A())}/${c1}/online-exams`, p2, A())).statusCode).toBe(404);
+      expect((await get(`${base(A())}/${c1}/online-exams`, admin, A())).statusCode).toBe(403);
+    });
+
+    it("another family's child, a school administrator and a bad body are refused", async () => {
+      expect((await put(c1, "/bio", { nationality: "X" }, p2)).statusCode).toBe(404);
+      expect((await put(c3, "/home", { home_address: "X" }, p1)).statusCode).toBe(404);
+      expect((await put(c1, "/bio", { nationality: "X" }, admin)).statusCode).toBe(403);
+      expect((await put(c1, "/bio", { nickname: "X" })).statusCode).toBe(400);
+      expect((await owner(`SELECT nationality FROM learners WHERE id = $1`, [c3]))[0].nationality).toBeNull();
     });
   });
 
@@ -516,7 +630,7 @@ describe("family reads (A1)", () => {
       await ok("POST", "/inventory/issues", { item_id: book, learner_id: c1, due_on: isoDay(60) });
       await ok("POST", "/inventory/issues", { item_id: jumper, learner_id: c3 });
 
-      await ok("PUT", `/health/learners/${c1}/profile`, { blood_group: "O+", allergies: ["Peanuts"], chronic_conditions: [] });
+      await ok("PUT", `/health/learners/${c1}/profile`, { blood_group: "O+", allergies: ["Peanuts"], chronic_conditions: [], medications: "Inhaler", special_needs: "Front seat", doctor_name: "Dr Njeri", doctor_phone: "+254700000001", emergency_name: "Aunt Jane", emergency_relationship: "aunt", emergency_phone: "+254700000002" });
       await ok("PUT", `/health/learners/${c3}/profile`, { blood_group: "A-", allergies: ["Penicillin"] });
       authorization = (await ok("POST", "/health/medications/authorizations", {
         learner_id: c1, medication_name: "Salbutamol", dosage_instruction: "2 puffs", frequency_instruction: "when needed", route: "inhaled",
@@ -553,7 +667,7 @@ describe("family reads (A1)", () => {
       expect(r.statusCode, r.body).toBe(200);
       conforms("/v1/tenants/{tenantId}/me/children/{learnerId}/health", 200, r.json());
       const h = r.json().health;
-      expect(h.profile).toMatchObject({ blood_group: "O+", allergies: ["Peanuts"] });
+      expect(h.profile).toMatchObject({ blood_group: "O+", allergies: ["Peanuts"], medications: "Inhaler", special_needs: "Front seat", doctor_name: "Dr Njeri", doctor_phone: "+254700000001", emergency_name: "Aunt Jane", emergency_relationship: "aunt", emergency_phone: "+254700000002" });
       expect(h.medication_authorizations).toEqual([expect.objectContaining({ id: authorization, medication_name: "Salbutamol", status: "pending_consent", guardian_consent_status: "pending" })]);
       expect(h.sick_bay_visits).toEqual([expect.objectContaining({ complaint: "Headache", temperature_c: "37.4", treatment: "Rest" })]);
       for (const leak of ["Penicillin", "Amoxicillin", "Stomach ache"]) expect(JSON.stringify(r.json())).not.toContain(leak);

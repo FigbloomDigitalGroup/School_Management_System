@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
 import { NotOnApiError, canManageMaterials, materialsCapabilities } from "../capabilities";
 import {
-  createLearningMaterial, createMaterial, deleteMaterial, fetchMaterials, setMaterialPublished, updateMaterial,
+  createLearningMaterial, createMaterial, deleteMaterial, fetchClassMaterials, fetchMaterials, setMaterialPublished, updateMaterial,
 } from "../materials";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
+import { forgetOwnLearner, setApiActiveRole } from "./ownLearner";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -242,18 +243,27 @@ describe("draft, publish, edit and archive on API", () => {
 });
 
 describe("materialsCapabilities and NotOnApiError guards", () => {
-  it("reports Supabase vs API capabilities and still guards the Supabase-only file and link create", async () => {
+  it("reports Supabase vs API capabilities, creates a link material on the API, and still guards the Supabase-only file create", async () => {
     expect(materialsCapabilities()).toEqual({
-      filesAndLinks: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+      filesAndLinks: true, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
     });
 
     initBackend({ kind: "api", apiUrl: BASE });
     expect(materialsCapabilities()).toEqual({
-      filesAndLinks: false, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+      filesAndLinks: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true, links: true,
     });
 
-    await expect(createMaterial(T, { classId: C1, subjectId: S1, title: "T", description: "" }, { kind: "link", url: "https://example.com" }))
+    // A link goes up as one create with the url; the draft id comes back from the API.
+    const server = boot({
+      [`POST ${P}/learning-materials`]: { status: 201, body: { material: { id: "new-link", tenantId: T, title: "T", description: null, class_id: C1, subject_id: S1, url: "https://example.com", storage_status: "metadata_only", published_at: null, archived_at: null, created_at: "2026-05-02T08:00:00Z" } } },
+    });
+    expect(await createMaterial(T, { classId: C1, subjectId: S1, title: "T", description: "" }, { kind: "link", url: "https://example.com" })).toBe("new-link");
+    expect(server.callsTo(`POST ${P}/learning-materials`)[0]!.body).toMatchObject({ title: "T", url: "https://example.com" });
+    // A file still cannot be created this way on the API (it is attached after the draft exists); nothing is asked.
+    server.calls.length = 0;
+    await expect(createMaterial(T, { classId: C1, subjectId: S1, title: "T", description: "" }, { kind: "document", id: "f1", filePath: "x/y.pdf", fileName: "y.pdf", mimeType: "application/pdf", sizeBytes: 10 }))
       .rejects.toThrow(NotOnApiError);
+    expect(server.calls).toHaveLength(0);
   });
 
   it("checks canManageMaterials on Supabase vs API", () => {
@@ -265,5 +275,85 @@ describe("materialsCapabilities and NotOnApiError guards", () => {
     expect(canManageMaterials([], "parent")).toBe(false);
     expect(canManageMaterials(["academics"], "teacher")).toBe(true);
     expect(canManageMaterials([], "school_admin")).toBe(true);
+  });
+});
+
+describe("fetchClassMaterials on API (a learner's or parent's class materials)", () => {
+  const K1 = "a1111111-1111-4111-8111-111111111111";
+  const K2 = "a2222222-2222-4222-8222-222222222222";
+  const C2 = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
+  const kid = (learner: string, name: string, cls: { id: string; name: string } | null) => ({
+    learner_id: learner, full_name: name, admission_no: "ADM-1", boarding: false, relationship: "mother", is_primary_payer: true,
+    class: cls && { ...cls, form_level: 2, stream: null, academic_year_id: YEAR },
+  });
+  const material = (id: string, o: Record<string, unknown> = {}) => ({
+    id, title: `Notes ${id}`, description: null, subject: { id: S1, name: "Biology" }, url: null, storage_status: "metadata_only",
+    created_at: "2026-11-01T08:00:00Z", published_at: "2026-11-05T09:00:00Z", ...o,
+  });
+  const mats = (learner: string) => `GET ${P}/me/children/${learner}/materials`;
+  const ok = (body: unknown): FakeReply => ({ body });
+
+  afterEach(() => {
+    setApiActiveRole(null);
+    forgetOwnLearner();
+  });
+
+  it("asks for the child who is in the class and shows the published materials newest first, links apart from documents", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina", { id: C1, name: "Form 2 East" })] }),
+      [mats(K1)]: ok({ materials: [
+        material("m-old", { published_at: "2026-11-02T09:00:00Z" }),
+        material("m-link", { url: "https://www.youtube.com/watch?v=abc", description: "Watch it", published_at: "2026-11-09T09:00:00Z", created_at: "2026-11-01T00:00:00Z" }),
+        material("m-nosubject", { subject: null, published_at: "2026-11-06T09:00:00Z" }),
+      ] }),
+    });
+    const rows = await fetchClassMaterials(C1);
+    expect(rows.map((r) => r.id)).toEqual(["m-link", "m-nosubject", "m-old"]);
+    expect(rows[0]).toEqual({
+      id: "m-link", kind: "link", title: "Notes m-link", filePath: null, fileName: null, mimeType: null, sizeBytes: null,
+      url: "https://www.youtube.com/watch?v=abc", classId: C1, className: "Form 2 East", subjectId: S1, subjectName: "Biology",
+      description: "Watch it", publishedAt: "2026-11-09T09:00:00Z", createdAt: "2026-11-01T00:00:00Z",
+    });
+    expect(rows[1]).toMatchObject({ kind: "document", url: null, description: "", subjectId: "", subjectName: "General" });
+    expect(api.callsTo(mats(K1))).toHaveLength(1);
+  });
+
+  it("reads only the child of that class when a parent has two children in different classes", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina", { id: C1, name: "Form 2 East" }), kid(K2, "Brian", { id: C2, name: "Form 4 West" })] }),
+      [mats(K1)]: ok({ materials: [material("m-1")] }),
+      [mats(K2)]: ok({ materials: [material("m-2")] }),
+    });
+    expect((await fetchClassMaterials(C2)).map((r) => r.id)).toEqual(["m-2"]);
+    expect(api.callsTo(mats(K1))).toHaveLength(0);
+    expect(api.callsTo(mats(K2))).toHaveLength(1);
+  });
+
+  it("is empty, and asks for nothing, for a class none of the caller's children is in", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina", { id: C1, name: "Form 2 East" }), kid(K2, "Brian", null)] }),
+      [mats(K1)]: ok({ materials: [material("m-1")] }),
+    });
+    expect(await fetchClassMaterials(C2)).toEqual([]);
+    expect(api.callsTo(mats(K1))).toHaveLength(0);
+  });
+
+  it("serves a learner from their own record, never the parent's list of children", async () => {
+    setApiActiveRole("student");
+    boot({
+      [`GET ${P}/me/learner`]: ok({ learner: { learner_id: K1, full_name: "Amina", admission_no: "ADM-1", boarding: false, login_id: "ST-1", class: { id: C1, name: "Form 2 East", form_level: 2, stream: null, academic_year_id: YEAR } } }),
+      [mats(K1)]: ok({ materials: [material("m-1")] }),
+    });
+    expect((await fetchClassMaterials(C1)).map((r) => r.id)).toEqual(["m-1"]);
+    expect(api.callsTo(`GET ${P}/me/children`)).toHaveLength(0);
+    expect(api.callsTo(mats(K1))).toHaveLength(1);
+  });
+
+  it("fails, and does not pretend the class has nothing, when the API refuses the read", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina", { id: C1, name: "Form 2 East" })] }),
+      [mats(K1)]: refused("forbidden", 403),
+    });
+    await expect(fetchClassMaterials(C1)).rejects.toMatchObject({ status: 403 });
   });
 });

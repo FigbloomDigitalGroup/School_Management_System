@@ -108,3 +108,12 @@ html[data-a11y-reduce-motion] *::after {
   body.printing-payslip .my-hr-payslip * { visibility: visible; }
   body.printing-payslip .my-hr-payslip { position: absolute; inset: 0 auto auto 0; width: 100%; }
 }
+
+/* Sign-in invitations: "Print this slip" prints the learner logins alone, never the rest of the page and never another page
+   (body.printing-slip is set just for the print, by the page's own print button, and removed after). */
+@media print {
+  body.printing-slip * { visibility: hidden; }
+  body.printing-slip .bulk-slip,
+  body.printing-slip .bulk-slip * { visibility: visible; }
+  body.printing-slip .bulk-slip { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0; }
+}

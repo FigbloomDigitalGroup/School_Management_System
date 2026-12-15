@@ -1,5 +1,6 @@
 import { apiFetchAccessPeople, apiFetchStaffAreas, apiSetStaffAreas } from "./api/accessApi";
 import { apiFetchSchoolTeacherOptions } from "./api/coursesApi";
+import { apiMyAdminAreas } from "./api/phoneOpenApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { supabase } from "./supabase";
@@ -184,6 +185,8 @@ export const ADMIN_AREA_PAGES: Record<AdminArea, { to: string; label: string }[]
 export const ADMIN_PAGE_AREA: Record<string, AdminArea | "full" | null> = {
   "admin": null,
   "admin/people": "people",
+  // bulk sign-in invitations (API build): school administrators only; the page also needs identity.accounts.manage
+  "admin/sign-in-invitations": "full",
   "admin/classes": "academics",
   "admin/subjects": "academics",
   "admin/courses": "academics",
@@ -230,8 +233,12 @@ export function mayOpenAdminPage(access: AdminAccess, page: string): boolean {
   return need !== undefined && need !== "full" && access.includes(need);
 }
 
-/** The signed-in person's areas at their school: their own and those of every school role they hold. */
-export async function fetchMyAdminAreas(): Promise<AdminArea[]> {
+/**
+ * The signed-in person's areas at their school: their own and those of every school role they hold. On the API (FIG-1907) they are the
+ * `area.*` permissions in `tenantId`, or in the school the app has made active when it is not given; the Supabase path ignores it.
+ */
+export async function fetchMyAdminAreas(tenantId?: string): Promise<AdminArea[]> {
+  if (onApi()) return apiMyAdminAreas(tenantId);
   const { data, error } = await supabase().rpc("my_admin_areas");
   if (error) throw new Error(error.message);
   return sortAreas((data ?? []) as string[]);

@@ -58,13 +58,16 @@ src/
   teacherNavigation.tsx  the teacher's five tabs, with everything else under More
   adminNavigation.tsx the school's admin console: Home and Account for now, more a part at a time
   navShared.tsx       the navigation colours and tab icon both navigators use
-  screens/parent/     Home · Fees · Pay · Results · Inbox · Account
-  screens/student/    Today · Timetable · Work · Results · Notices
+  screens/parent/     Home · Fees · Pay · Results · Timetable · Behaviour · Inbox · Account
+  screens/student/    Today · Timetable · Work · Behaviour · Results · Notices
   screens/driver/     Trip — start/end a trip, background GPS while it runs
   screens/teacher/    Attendance · Gradebook · Messages · Notices · More (Timetable ·
-                      Classes · Leave · Homework · Materials · Items · Buses · Visitors ·
-                      Performance · Report cards · Bloom · Live class · Account)
-  screens/admin/      Home (who you are, what your areas allow, the way to the web console)
+                      Classes · Leave · Homework · Exam papers · Materials · Behaviour ·
+                      Activities · Items · Buses · Visitors · Performance · Report cards ·
+                      Bloom · Live class · Account)
+  screens/admin/      Home · More (Fees · People · Sick bay · Buses · Behaviour ·
+                      Visitors · Activities · Inventory · Operations · Audit · Announcements ·
+                      Chats · School chats · Call log · Leave · HR leave) · Account
 ```
 
 ## The admin console on the phone

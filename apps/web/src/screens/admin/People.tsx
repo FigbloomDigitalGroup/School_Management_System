@@ -1,5 +1,6 @@
 import { LearnerBehaviour } from "../../components/behaviour/Behaviour";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   addLearner, archiveLearners, deleteLearners, fetchArchivedLearners, fetchPeopleRoster, learnerCount, restoreLearners, reviewStaffPhoto, setTeacherQualified,
   STAFF_TITLE_SUGGESTIONS, updateLearnerDetails, updateStaffDetails, type RosterLearner, type RosterStaff,
@@ -22,7 +23,7 @@ import { useAsync } from "../../lib/useAsync";
 import { useLearnerLoginStatuses } from "../../lib/useLearnerLoginStatuses";
 import { LearnerDocumentSignatures } from "../../components/signatures/LearnerDocumentSignatures";
 import { listStudentDocuments, privateDocUrl, uploadStudentDocument, type StudentDocument } from "../../lib/uploads";
-import { downloadCsvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ImportRow } from "../../lib/studentImport";
+import { buildClassIndex, downloadCsvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ImportRow } from "../../lib/studentImport";
 import { deleteAccount, inviteStaff, provisionGuardian, provisionStudent, type InviteStaffInput, type InviteStaffResult, type ProvisionGuardianResult, type ProvisionStudentResult } from "@figbloom/shared";
 import { EMPTY_HOME_BUS, HomeAndBusEditor, HomeAndBusFields, planBus, saveBus, useSchoolRoutes, type HomeBusValue } from "../../components/learners/HomeAndBus";
 import { HealthEditor, OptionalHealthSection, type PaperConsent } from "../../components/learners/Health";
@@ -55,6 +56,7 @@ const DOC_TYPES: { value: string; label: string }[] = [
  */
 export function People() {
   const toast = useToast();
+  const navigate = useNavigate();
   const { profile, tenant, adminAreas, actingForTenant, delegatedOrgConsole } = useTenantSession();
   // Admin access (20261031000000) is managed by full admins only; someone here through the people area manages records, not access.
   const myAccess = adminAccessFor(profile.role, adminAreas, actingForTenant, delegatedOrgConsole);
@@ -259,6 +261,7 @@ export function People() {
         actions={
           tab === "students" ? (
             <>
+              {apiBuild && <Button onClick={() => navigate("../admin/operations?tab=nemis")}>NEMIS</Button>}
               {mayImport && <Button onClick={() => setImportOpen(true)}>Import from CSV</Button>}
               <Button variant="accent" onClick={() => setAddOpen(true)}>Add a learner</Button>
             </>
@@ -842,10 +845,7 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
   const [ignored, setIgnored] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
 
-  const classIdByName = useMemo(
-    () => new Map(classes.map((c) => [c.name.trim().toLowerCase(), c.id])),
-    [classes],
-  );
+  const classIdByName = useMemo(() => buildClassIndex(classes), [classes]);
 
   function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];

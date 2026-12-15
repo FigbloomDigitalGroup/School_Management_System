@@ -4,8 +4,8 @@ import { isNotOnApiError, setupCapabilities } from "../capabilities";
 import { PROMOTION_GRADUATE, PROMOTION_WITHDRAWN, describePromotionError, planPromotion, promotionCallInput } from "../promotion";
 import {
   createClass, createClasses, createSubject, createSubjects, deleteClass, fetchClassSubjects, fetchClassesOverview, fetchLatestExamMeans, fetchSubjects, fetchTermSetup,
-  fetchGuardianProfileIds, sendInAppNotices, markLearnersLeft, moveLearnersToClass, fetchPromotionRoster, saveSchoolAccent, saveSchoolDetails, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
-  updateSubject,
+  fetchGuardianProfileIds, sendInAppNotices, markLearnersLeft, moveLearnersToClass, fetchPromotionRoster, pickableLevels, saveSchoolAccent, saveSchoolDetails, saveSchoolLevel, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
+  updateSubject, updateTerm,
 } from "../schoolSetup";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
@@ -93,6 +93,14 @@ describe("mapping", () => {
     expect(subjectFromApi(subject({ education_level: "junior_secondary", min_form_level: 7, max_form_level: 9, is_core: false }) as never, T)).toMatchObject({
       level: "junior_secondary", min_form_level: 7, max_form_level: 9, is_core: false, learning_area_id: null,
     });
+  });
+
+  it("carries the KICD learning area a subject is linked to, and null when it is not linked or the API does not say", () => {
+    const area = "0a0a0a0a-1111-4111-8111-0a0a0a0a0a0a";
+    expect(subjectFromApi(subject({ learning_area_id: area }) as never, T).learning_area_id).toBe(area);
+    expect(subjectFromApi(subject({ learning_area_id: null }) as never, T).learning_area_id).toBeNull();
+    // An API from before the field sends no key at all.
+    expect(subjectFromApi(subject() as never, T).learning_area_id).toBeNull();
   });
 });
 
@@ -403,6 +411,21 @@ describe("the term and the school's details", () => {
     await expect(startTerm({ tenantId: T, year: 2026, index: 3, startsOn: "2026-12-20", endsOn: "2027-01-20" })).rejects.toMatchObject({ message: "The term must fall inside its year" });
   });
 
+  it("updates a term's label and dates via PATCH", async () => {
+    boot({
+      [`PATCH ${P}/academic-terms/${CURRENT_TERM}`]: {
+        body: { term: term({ label: "Term 2 (Revised)", starts_on: "2026-05-04", ends_on: "2026-08-07" }) },
+      },
+    });
+    const updated = await updateTerm({ tenantId: T, termId: CURRENT_TERM, label: "  Term 2 (Revised) ", startsOn: "2026-05-04", endsOn: "2026-08-07" });
+    expect(api.callsTo(`PATCH ${P}/academic-terms/${CURRENT_TERM}`)[0]!.body).toEqual({
+      label: "Term 2 (Revised)",
+      starts_on: "2026-05-04",
+      ends_on: "2026-08-07",
+    });
+    expect(updated).toMatchObject({ id: CURRENT_TERM, name: "Term 2 (Revised)", starts_on: "2026-05-04", ends_on: "2026-08-07" });
+  });
+
   it("saves the school's details, sending a blank county or registration as none", async () => {
     boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
     await saveSchoolDetails(T, { name: "  Alliance High ", county: " ", moeRegistration: "" });
@@ -416,6 +439,36 @@ describe("the term and the school's details", () => {
     boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
     await saveSchoolAccent(T, "#112233");
     expect(api.callsTo(`PATCH ${P}/school-profile`)[0]!.body).toEqual({ accent: "#112233" });
+  });
+
+  describe("the school's type", () => {
+    it("saves primary, secondary or combined as the profile's level, and nothing else with it", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      await saveSchoolLevel(T, "primary");
+      await saveSchoolLevel(T, "combined");
+      const [a, b] = api.callsTo(`PATCH ${P}/school-profile`);
+      expect(a!.body).toEqual({ level: "primary" });
+      expect(b!.body).toEqual({ level: "combined" });
+    });
+
+    it("refuses any other word before sending anything (the API would store it, and it would read back as not set)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      await expect(saveSchoolLevel(T, "Primary" as never)).rejects.toThrow("Choose primary, secondary or combined.");
+      await expect(saveSchoolLevel(T, "" as never)).rejects.toThrow("Choose primary, secondary or combined.");
+      expect(api.calls).toHaveLength(0);
+    });
+
+    it("passes the API's refusal on (only someone who may write the school profile can)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { status: 403, body: { error: { code: "forbidden", message: "Forbidden" } } } });
+      await expect(saveSchoolLevel(T, "primary")).rejects.toMatchObject({ code: "forbidden" });
+    });
+
+    it("is offered on the API build only", () => {
+      boot({});
+      expect(setupCapabilities().schoolLevel).toBe(true);
+      initBackend({ kind: "supabase" });
+      expect(setupCapabilities().schoolLevel).toBe(false);
+    });
   });
 
   describe("how the school asks to be paid (W2.20)", () => {
@@ -480,11 +533,34 @@ describe("subjects and who teaches them", () => {
     expect(b!.body).toEqual({ code: "ART", name: "Art", is_core: true, education_level: null, min_form_level: null, max_form_level: 4 });
   });
 
-  it("refuses to add a subject from the KICD catalogue instead of dropping the link", async () => {
-    boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } } });
-    const err = await createSubject(T, { name: "Maths", code: "MAT", isCore: true, minFormLevel: null, maxFormLevel: null, learningAreaId: "la1" }).then(() => null, (e: unknown) => e);
-    expect(isNotOnApiError(err)).toBe(true);
-    expect(api.calls).toHaveLength(0);
+  describe("a subject added from a learning area", () => {
+    const AREA = "a0000001-1111-4111-8111-111111111111";
+    const link = `PUT ${P}/subjects/${S1}/learning-area`;
+    const maths = { name: "Maths", code: "MAT", isCore: true, minFormLevel: null, maxFormLevel: null, learningAreaId: AREA };
+
+    it("makes the subject, without the link in its body, then links it to the learning area", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } }, [link]: { body: { subject: { id: S1, learning_area_id: AREA } } } });
+      await createSubject(T, maths);
+      expect(api.callsTo(`POST ${P}/subjects`)[0]!.body).toEqual({ code: "MAT", name: "Maths", is_core: true, min_form_level: null, max_form_level: null });
+      expect(api.callsTo(link).map((c) => c.body)).toEqual([{ learning_area_id: AREA }]);
+    });
+
+    it("does not call the link route for a subject made without a learning area", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } } });
+      await createSubject(T, { ...maths, learningAreaId: undefined });
+      expect(api.callsTo(link)).toHaveLength(0);
+    });
+
+    it("says the subject was made when only its link is refused, so the person links it on the Subjects page", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } }, [link]: refused("not_found", 404, "Learning area not found in this school") });
+      await expect(createSubject(T, maths)).rejects.toThrow(/Maths was added, but linking it to its learning area did not work \(Learning area not found in this school\)\. Choose its learning area on the Subjects page/);
+    });
+
+    it("counts a subject whose link was refused as made when several are added", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } }, [link]: refused("not_found", 404, "gone") });
+      await expect(createSubjects(T, [maths, { ...maths, name: "Eng", code: "ENG" }])).rejects.toThrow(/^1 of 2 subjects were added\. Maths was added, but linking/);
+      expect(api.callsTo(`POST ${P}/subjects`)).toHaveLength(1);
+    });
   });
 
   it("adds several one by one and says how far it got", async () => {
@@ -907,10 +983,10 @@ describe("what the API cannot do yet", () => {
 });
 
 describe("setupCapabilities", () => {
-  it("offers every control on Supabase except the three that only the API has", () => {
+  it("offers every control on Supabase except the six that only the API has", () => {
     initBackend({ kind: "supabase" });
     const caps = setupCapabilities();
-    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore", "nextYearClasses"]);
+    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore", "nextYearClasses", "playgroupLevel", "schoolLevel", "subjectLearningArea"]);
     // The Supabase screens keep the KICD catalogue and every wording they had, and both fee steps.
     expect(caps.kicdCatalogue).toBe(true);
     expect(caps.feeSetup).toBe(true);
@@ -929,13 +1005,37 @@ describe("setupCapabilities", () => {
     expect(caps.promoteClass).toBe(true);
     // "Set up next year" makes next year's classes so promotion has somewhere to go: only where a class belongs to an academic year.
     expect(caps.nextYearClasses).toBe(true);
-    // Not backed, each for its own slice: the KICD catalogue needs a subject-to-learning-area link; the rest are other slices.
-    for (const name of ["kicdCatalogue", "schoolCrest", "aiSettings"] as const) {
-      expect(caps[name], name).toBe(false);
+    // The KICD catalogue (subject-to-learning-area link), the school crest (storage) and the AI settings panel are all backed now.
+    // `subjectLearningArea` is the API-only "Learning area" choice on a subject (it links, or makes, the school's own learning area).
+    for (const name of ["kicdCatalogue", "subjectLearningArea", "schoolCrest", "aiSettings"] as const) {
+      expect(caps[name], name).toBe(true);
     }
     // W2.20: the fee structure step counts the term's fee items from the finance list, and the payment methods form saves to the school profile.
     expect(caps.feeSetup).toBe(true);
     expect(caps.paymentMethods).toBe(true);
+    // Playgroup: the API database accepts it (migration 180).
+    expect(caps.playgroupLevel).toBe(true);
+  });
+});
+
+describe("pickableLevels (what a person may pick when adding a class or a subject)", () => {
+  const primary = { level: "primary" as const, level_known: true };
+
+  it("offers Playgroup, Pre-primary, Primary and Junior school to a primary school on the API build", () => {
+    initBackend({ kind: "api", apiUrl: BASE });
+    expect(pickableLevels(primary)).toEqual(["playgroup", "pre_primary", "primary", "junior_secondary"]);
+  });
+
+  it("never offers Playgroup on the Supabase build, whose database has no such level, and changes nothing else", () => {
+    initBackend({ kind: "supabase" });
+    expect(pickableLevels(primary)).toEqual(["pre_primary", "primary", "junior_secondary"]);
+    expect(pickableLevels({ level: "combined" })).toEqual(["pre_primary", "primary", "junior_secondary", "senior_school", "secondary"]);
+  });
+
+  it("never offers a known secondary school Playgroup, and lists every level for a school whose kind is not on record", () => {
+    initBackend({ kind: "api", apiUrl: BASE });
+    expect(pickableLevels({ level: "secondary", level_known: true })).toEqual(["junior_secondary", "senior_school", "secondary"]);
+    expect(pickableLevels({ level: "secondary", level_known: false })).toEqual(["playgroup", "pre_primary", "primary", "junior_secondary", "senior_school", "secondary"]);
   });
 });
 

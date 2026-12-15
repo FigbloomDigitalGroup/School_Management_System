@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
-  createFeeItem, deleteFeeItem, fetchSchoolYearGroups, fetchTermFeeItems, formatMoney, levelsForTenant, parseShillings, targetYearLabel, updateFeeItem, yearGroupKey,
-  yearLabel, yearsFor, type FeeItem, type YearGroup,
+  createFeeItem, deleteFeeItem, fetchSchoolYearGroups, fetchTermFeeItems, formatMoney, parseShillings, pickableLevels, targetYearLabel, updateFeeItem, yearGroupKey,
+  yearLabel, yearsFor, type ClassLevel, type FeeItem, type YearGroup,
 } from "@figbloom/shared";
 import { useTenantSession } from "../../lib/sessionContext";
 import { Button } from "../../components/ui/Button";
@@ -18,10 +18,10 @@ const APPLIES_TO_OPTIONS: { value: FeeItem["applies_to"]; label: string }[] = [
   { value: "form_level", label: "One year group" },
 ];
 
-/** Year groups the school has classes in; every year it could run when it has none yet. */
-async function fetchYearGroups(tenantId: string, tenantLevel: Parameters<typeof levelsForTenant>[0]): Promise<YearGroup[]> {
+/** Year groups the school has classes in; every year it could run when it has none yet (`levels`: what this person may pick here, `pickableLevels`). */
+async function fetchYearGroups(tenantId: string, levels: ClassLevel[]): Promise<YearGroup[]> {
   const groups = await fetchSchoolYearGroups(tenantId);
-  return groups.length ? groups : levelsForTenant(tenantLevel).flatMap((l) => yearsFor(l).map((y) => ({ key: yearGroupKey(l, y), level: l, year: y })));
+  return groups.length ? groups : levels.flatMap((l) => yearsFor(l).map((y) => ({ key: yearGroupKey(l, y), level: l, year: y })));
 }
 
 function FeeItemRow({ item, country, onSaved, onDeleted, toast }: {
@@ -107,7 +107,7 @@ export function FeeItemsEditor({ termId, termName, tenantId, country, onClose }:
   const [loadedFor, setLoadedFor] = useState(termId);
   if (!loading && loadedFor !== termId) setLoadedFor(termId);
   const pending = loading && (!items || loadedFor !== termId);
-  const { data: yearGroups } = useAsync(() => fetchYearGroups(tenantId, tenant.level), [tenantId, tenant.level]);
+  const { data: yearGroups } = useAsync(() => fetchYearGroups(tenantId, pickableLevels(tenant)), [tenantId, tenant.level, tenant.level_known]);
   const reload = () => setReloadKey((k) => k + 1);
 
   const [name, setName] = useState("");

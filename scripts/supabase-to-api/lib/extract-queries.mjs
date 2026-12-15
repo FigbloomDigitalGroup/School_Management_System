@@ -60,6 +60,14 @@ export const EXTRACTS = [
     optionalTable: "early_sign_out_collectors",
     sql: `select * from public.early_sign_out_collectors where tenant_id = any($1) order by tenant_id, sign_out_id`,
   },
+  {
+    name: "fee_invoices",
+    optionalTable: "fee_invoices",
+    sql: `select id, tenant_id, student_id, term_id, total_cents, paid_cents, charges_cents, due_on, status
+            from public.fee_invoices
+           where tenant_id = any($1)
+           order by tenant_id, student_id, term_id`,
+  },
 ];
 
 /**

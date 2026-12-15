@@ -258,7 +258,24 @@ function MaterialEditor({ material, classes, scope, onClose, onSaved }: {
       return;
     }
 
-    if (!caps.filesAndLinks) { await saveApi(publish); return; }
+    if (!caps.filesAndLinks) {
+      if (caps.links && link.trim()) {
+        const url = validateLink(link);
+        if (!url.ok) { setError(url.message); return; }
+        setSaving(true);
+        try {
+          const id = await createMaterial(tenant.id, checked.value, { kind: kindForLink(url.value), url: url.value });
+          if (publish) await setMaterialPublished(id, true);
+          onSaved(publish ? "Published. Learners in the class can see it now." : "Saved as a draft");
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not save.");
+          setSaving(false);
+        }
+        return;
+      }
+      await saveApi(publish);
+      return;
+    }
 
     if (source === "link") {
       const url = validateLink(link);
@@ -434,6 +451,16 @@ function MaterialEditor({ material, classes, scope, onClose, onSaved }: {
               <TextField id="lm-link" label="Link" placeholder="e.g. https://www.youtube.com/watch?v=…" value={link} disabled={saving} onChange={(e) => setLink(e.target.value)} />
             )}
           </>
+        ) : caps.links ? (
+          <TextField
+            id="lm-link"
+            label="Link (optional)"
+            placeholder="e.g. https://www.youtube.com/watch?v=…"
+            hint="Paste a YouTube, Vimeo, Google Drive or web link, or leave blank for notes only."
+            value={link}
+            disabled={saving}
+            onChange={(e) => setLink(e.target.value)}
+          />
         ) : (
           <p className="rounded-lg border border-line-soft bg-page px-3.5 py-2.5 text-[12px] text-ink-muted">
             File uploads and external links are not on the new system yet; entries save a title and notes for the class.
