@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { LEVELS, PATHWAY_LABEL, apiFetchNextYearSetup, createClass, createClasses, defaultLevelForTenant, deleteClass, fetchClassTimetableSlots, fetchClassesOverview, levelsForTenant, onApi, saveClassTimetable, setClassRoom, setClassTeacher, setupCapabilities, timetableCapabilities, yearLabel, yearRangeLabel, yearsFor } from "@figbloom/shared";
+import { LEVELS, PATHWAY_LABEL, apiFetchNextYearSetup, createClass, createClasses, defaultLevelForTenant, defaultYearChoice, deleteClass, fetchClassTimetableSlots, fetchClassesOverview, headingYearsLabel, levelHeading, levelHeadings, levelsForTenant, onApi, pickableLevels, saveClassTimetable, setClassRoom, setClassTeacher, setupCapabilities, timetableCapabilities, yearChoicesFor, yearLabel } from "@figbloom/shared";
 import type { ClassGroup, ClassLevel, Pathway } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Button } from "../../components/ui/Button";
@@ -20,14 +20,23 @@ interface TeacherOption { id: string; full_name: string }
 
 // A class's level (FIG-356, CBE) decides its valid years and what a year is
 // called — PP1, Grade 7, Form 3 — all from packages/shared/src/levels.ts.
-const levelOptionLabel = (l: ClassLevel) => LEVELS[l].short;
+// Playgroup is a level of its own in storage but is listed under Pre-primary, as the year before PP1 (levelHeading), so the Level list below holds
+// HEADINGS and the Year list holds the (level, year) pairs under the chosen heading.
+const levelOptionLabel = (l: ClassLevel) => LEVELS[levelHeading(l)].short;
 
-/** Level plus the years it covers, e.g. "Junior school (Grade 7–9)". */
-function levelOptionText(l: ClassLevel): string {
-  return `${LEVELS[l].label} (${yearRangeLabel(l, LEVELS[l].min, LEVELS[l].max)})`;
+/** Heading plus the years it covers, e.g. "Junior school (Grade 7–9)" or "Pre-primary (Playgroup, PP1–PP2)". */
+function headingOptionText(heading: ClassLevel, offered: ClassLevel[]): string {
+  return `${LEVELS[heading].label} (${headingYearsLabel(heading, offered)})`;
 }
 
-function LevelSelect({ value, onChange }: { value: ClassLevel; onChange: (l: ClassLevel) => void }) {
+/** The heading a form starts on: the school kind's usual level, or the first one listed when that is not on offer. */
+function startHeading(tenantLevel: Parameters<typeof defaultLevelForTenant>[0], offered: ClassLevel[]): ClassLevel {
+  const headings = levelHeadings(offered);
+  const usual = levelHeading(defaultLevelForTenant(tenantLevel));
+  return headings.includes(usual) ? usual : headings[0] ?? usual;
+}
+
+function LevelSelect({ value, offered, onChange }: { value: ClassLevel; offered: ClassLevel[]; onChange: (heading: ClassLevel) => void }) {
   const { tenant } = useTenantSession();
   return (
     <label className="block">
@@ -37,8 +46,14 @@ function LevelSelect({ value, onChange }: { value: ClassLevel; onChange: (l: Cla
         onChange={(e) => onChange(e.target.value as ClassLevel)}
         className="w-full rounded-md border border-[#D3DAD5] bg-white px-3 py-2 text-[13px]"
       >
-        {levelsForTenant(tenant.level).map((l) => <option key={l} value={l}>{levelOptionText(l)}</option>)}
+        {levelHeadings(offered).map((h) => <option key={h} value={h}>{headingOptionText(h, offered)}</option>)}
       </select>
+      {tenant.level_known === false && (
+        <span className="mt-1.5 block text-[11.5px] text-ink-faint">
+          Every level is listed because this school's type isn't set (or isn't visible to your account).
+          {setupCapabilities().schoolLevel && " A school administrator can set it under School settings."}
+        </span>
+      )}
     </label>
   );
 }
@@ -96,8 +111,8 @@ export function AdminClasses() {
   const nextYearReady = nextYear.data?.target && nextYear.data.madeCount > 0 ? { label: nextYear.data.target.label, count: nextYear.data.madeCount } : null;
   const reload = () => setReloadKey((k) => k + 1);
   // Only worth a Level column once classes actually differ — a secondary
-  // school's list stays "Form 1 East … Form 4 West" until it adds CBE years.
-  const multiLevel = tenant.level === "combined" || new Set((data?.classes ?? []).map((c) => c.level)).size > 1;
+  // school's list stays "Form 1 East … Form 4 West" until it adds CBE years. Playgroup and PP1 are both "Pre-primary" here, so they do not count as two.
+  const multiLevel = tenant.level === "combined" || new Set((data?.classes ?? []).map((c) => levelHeading(c.level))).size > 1;
 
   async function changeClassTeacher(classId: string, teacherId: string) {
     try {
@@ -369,10 +384,13 @@ function BulkCreateClassesModal({ existingNames, onClose, onCreated, toast }: {
   toast: ToastFn;
 }) {
   const { tenant } = useTenantSession();
-  const [level, setLevel] = useState<ClassLevel>(defaultLevelForTenant(tenant.level));
+  const offered = pickableLevels(tenant);
+  const [heading, setHeading] = useState<ClassLevel>(startHeading(tenant.level, offered));
   const [pathway, setPathway] = useState<Pathway | "">("");
-  const formRange = yearsFor(level);
-  const [selectedForms, setSelectedForms] = useState<Set<number>>(new Set(formRange));
+  const choices = yearChoicesFor(heading, offered);
+  // Every year is ticked to start with, except an optional one (Playgroup): most schools do not run it, so Bulk add never makes it by accident.
+  const tickedAtStart = (h: ClassLevel) => new Set(yearChoicesFor(h, offered).filter((c) => !c.optional).map((c) => c.key));
+  const [selected, setSelected] = useState<Set<string>>(tickedAtStart(heading));
   const [streamsText, setStreamsText] = useState("");
   // A row's checked state is its default (checked, unless it already
   // exists) flipped once for every name in here — so an already-existing
@@ -381,30 +399,30 @@ function BulkCreateClassesModal({ existingNames, onClose, onCreated, toast }: {
   const [toggled, setToggled] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
 
-  function changeLevel(next: ClassLevel) {
-    setLevel(next);
-    setSelectedForms(new Set(yearsFor(next)));
+  function changeHeading(next: ClassLevel) {
+    setHeading(next);
+    setSelected(tickedAtStart(next));
     if (next !== "senior_school") setPathway("");
     setToggled(new Set());
   }
 
-  function toggleForm(f: number) {
-    setSelectedForms((s) => {
+  function toggleChoice(key: string) {
+    setSelected((s) => {
       const next = new Set(s);
-      if (next.has(f)) next.delete(f); else next.add(f);
+      if (next.has(key)) next.delete(key); else next.add(key);
       return next;
     });
   }
 
   const streams = [...new Set(streamsText.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
 
-  const rows = formRange
-    .filter((f) => selectedForms.has(f))
-    .flatMap((formLevel) => (streams.length ? streams : [null]).map((stream) => {
-      const name = `${yearLabel(level, formLevel)}${stream ? ` ${stream}` : ""}`;
+  const rows = choices
+    .filter((c) => selected.has(c.key))
+    .flatMap((c) => (streams.length ? streams : [null]).map((stream) => {
+      const name = `${yearLabel(c.level, c.year)}${stream ? ` ${stream}` : ""}`;
       const already = existingNames.has(name.toLowerCase());
       const checked = toggled.has(name) ? already : !already;
-      return { formLevel, stream, name, already, checked };
+      return { level: c.level, formLevel: c.year, stream, name, already, checked };
     }));
 
   const toCreate = rows.filter((r) => r.checked);
@@ -417,7 +435,7 @@ function BulkCreateClassesModal({ existingNames, onClose, onCreated, toast }: {
         tenant.id,
         toCreate.map((r) => ({
           name: r.name,
-          level,
+          level: r.level,
           formLevel: r.formLevel,
           pathway: pathway || null,
           stream: r.stream,
@@ -450,23 +468,23 @@ function BulkCreateClassesModal({ existingNames, onClose, onCreated, toast }: {
       }
     >
       <div className="grid gap-3">
-        <LevelSelect value={level} onChange={changeLevel} />
-        {level === "senior_school" && <PathwaySelect value={pathway} onChange={setPathway} />}
+        <LevelSelect value={heading} offered={offered} onChange={changeHeading} />
+        {heading === "senior_school" && <PathwaySelect value={pathway} onChange={setPathway} />}
 
         <div>
           <span className="mb-1.5 block text-[12.5px] font-semibold">Years</span>
           <div className="flex flex-wrap gap-1.5">
-            {formRange.map((f) => (
+            {choices.map((c) => (
               <button
-                key={f}
+                key={c.key}
                 type="button"
-                onClick={() => toggleForm(f)}
+                onClick={() => toggleChoice(c.key)}
                 className="rounded-full border px-3 py-1.5 text-small"
-                style={selectedForms.has(f)
+                style={selected.has(c.key)
                   ? { borderColor: "var(--accent)", background: "var(--accent)", color: "#fff", fontWeight: 600 }
                   : { borderColor: "#D3DAD5", background: "#fff", color: "#5F6B62" }}
               >
-                {yearLabel(level, f)}
+                {yearLabel(c.level, c.year)}
               </button>
             ))}
           </div>
@@ -519,21 +537,27 @@ function CreateClassModal({ teachers, onClose, onCreated, toast }: {
   toast: ToastFn;
 }) {
   const { tenant } = useTenantSession();
+  const offered = pickableLevels(tenant);
   // Pre-selected from the school's kind (levels.ts); every school now runs
-  // more than one level — a primary school has PP and junior years, a
+  // more than one level — a primary school has Playgroup, PP and junior years, a
   // secondary school junior/senior CBE alongside its last 8-4-4 Forms.
-  const [level, setLevel] = useState<ClassLevel>(defaultLevelForTenant(tenant.level));
+  const [heading, setHeading] = useState<ClassLevel>(startHeading(tenant.level, offered));
   const [pathway, setPathway] = useState<Pathway | "">("");
   const [name, setName] = useState("");
-  const [formLevel, setFormLevel] = useState<number>(yearsFor(level)[0]!);
+  const choices = yearChoicesFor(heading, offered);
+  // The year starts on the first one that is not optional: PP1 under Pre-primary, never Playgroup.
+  const [choiceKey, setChoiceKey] = useState<string>(defaultYearChoice(choices)?.key ?? "");
+  const choice = choices.find((c) => c.key === choiceKey) ?? defaultYearChoice(choices)!;
+  const level = choice.level;
+  const formLevel = choice.year;
   const [stream, setStream] = useState("");
   const [room, setRoom] = useState("");
   const [classTeacherId, setClassTeacherId] = useState("");
   const [saving, setSaving] = useState(false);
 
-  function changeLevel(next: ClassLevel) {
-    setLevel(next);
-    setFormLevel(yearsFor(next)[0]!);
+  function changeHeading(next: ClassLevel) {
+    setHeading(next);
+    setChoiceKey(defaultYearChoice(yearChoicesFor(next, offered))?.key ?? "");
     if (next !== "senior_school") setPathway("");
   }
 
@@ -590,17 +614,17 @@ function CreateClassModal({ teachers, onClose, onCreated, toast }: {
             className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 text-[13px] outline-none"
           />
         </label>
-        <LevelSelect value={level} onChange={changeLevel} />
-        {level === "senior_school" && <PathwaySelect value={pathway} onChange={setPathway} />}
+        <LevelSelect value={heading} offered={offered} onChange={changeHeading} />
+        {heading === "senior_school" && <PathwaySelect value={pathway} onChange={setPathway} />}
         <div className="grid gap-3" style={{ gridTemplateColumns: "1fr 1fr" }}>
           <label className="block">
             <span className="mb-1.5 block text-[12.5px] font-semibold">Year</span>
             <select
-              value={formLevel}
-              onChange={(e) => setFormLevel(Number(e.target.value))}
+              value={choice.key}
+              onChange={(e) => setChoiceKey(e.target.value)}
               className="w-full rounded-md border border-[#D3DAD5] bg-white px-3 py-2 text-[13px]"
             >
-              {yearsFor(level).map((f) => <option key={f} value={f}>{yearLabel(level, f)}</option>)}
+              {choices.map((c) => <option key={c.key} value={c.key}>{yearLabel(c.level, c.year)}</option>)}
             </select>
           </label>
           <label className="block">

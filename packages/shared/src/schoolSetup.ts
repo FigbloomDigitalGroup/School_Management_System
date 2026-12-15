@@ -1,13 +1,13 @@
 import {
   apiFetchPromotionRoster, apiArchiveClass, apiCreateClass, apiCreateClasses, apiCreateSubject, apiCreateSubjects, apiFetchClassSubjects, apiFetchClassesOverview, apiFetchSubjects,
-  apiFetchTermSetup, apiSaveSchoolAccent, apiSaveSchoolDetails, apiSaveSchoolPaymentMethods, apiSetClassRoom, apiSetClassSubjectTeacher, apiSetClassTeacher, apiStartTerm,
+  apiFetchTermSetup, apiSaveSchoolAccent, apiSaveSchoolDetails, apiSaveSchoolLevel, apiSaveSchoolPaymentMethods, apiSetClassRoom, apiSetClassSubjectTeacher, apiSetClassTeacher, apiStartTerm,
   apiUpdateSubject, apiUpdateTerm,
 } from "./api/setupApi";
 import { onApi } from "./backend";
-import { NotOnApiError } from "./capabilities";
-import { subjectOffered, yearSortKey, type Pathway } from "./levels";
+import { NotOnApiError, setupCapabilities } from "./capabilities";
+import { levelsForSchool, subjectOffered, yearSortKey, type Pathway } from "./levels";
 import { supabase } from "./supabase";
-import type { ClassGroup, ClassLevel, Profile, Subject, Term } from "./types";
+import type { ClassGroup, ClassLevel, Profile, Subject, Tenant, Term } from "./types";
 
 /**
  * Setting a school up (FIG-1897): its classes, its term and details, promoting a class at the year's end, its subjects
@@ -24,10 +24,19 @@ import type { ClassGroup, ClassLevel, Profile, Subject, Term } from "./types";
 
 interface TeacherOption { id: string; full_name: string }
 
+/**
+ * The levels a person may pick when adding a class or a subject on THIS backend: the school's (`levelsForSchool`) less the ones the backend cannot
+ * store. Playgroup is API only (`setupCapabilities().playgroupLevel`): the old Supabase database has no such level, so that build never offers it.
+ */
+export function pickableLevels(school: Pick<Tenant, "level" | "level_known">): ClassLevel[] {
+  const caps = setupCapabilities();
+  return levelsForSchool(school).filter((l) => l !== "playgroup" || caps.playgroupLevel);
+}
+
 // ---------------------------------------------------------------- classes
 
 export interface ClassesOverview {
-  /** Youngest year first (PP1 … Grade 12, then Form 1 … 4), then by name. */
+  /** Youngest year first (Playgroup, PP1 … Grade 12, then Form 1 … 4), then by name. */
   classes: ClassGroup[];
   teachers: TeacherOption[];
   subjects: { id: string; name: string }[];
@@ -242,6 +251,12 @@ export async function saveSchoolAccent(tenantId: string, accent: string): Promis
   if (onApi()) return apiSaveSchoolAccent(tenantId, accent);
   const { error } = await supabase().rpc("set_school_accent", { p_tenant_id: tenantId, p_accent: accent });
   if (error) throw error;
+}
+
+/** Sets the school's kind (primary, secondary or combined). API only (`setupCapabilities().schoolLevel`): Supabase has no call for it. */
+export async function saveSchoolLevel(tenantId: string, level: Tenant["level"]): Promise<void> {
+  if (!onApi()) throw new Error("Changing the school type is only available on the new system.");
+  return apiSaveSchoolLevel(tenantId, level);
 }
 
 // ---------------------------------------------------------------- promoting a class

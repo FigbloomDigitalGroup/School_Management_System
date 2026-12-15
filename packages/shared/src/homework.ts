@@ -267,11 +267,13 @@ const MAX_MINUTES = 600;
 
 // ------------------------------------------------------------------ grade tone
 
-/** PP1–PP2 and Grade 1–3. Mirrors is_young_class() in the migration: these
+/** Playgroup, PP1–PP2 and Grade 1–3. Mirrors is_young_class() in the migration
+ *  (which has no Playgroup: that database is not used any more) and YOUNG_CLASS_SQL in
+ *  apps/api/src/modules/family/homeworkHandIn.ts; change all three together. These
  *  are the learners a parent sits with, and the ones whose parent may tick
  *  "done" for them (a young child often has no login of their own). */
 export function isYoungLearner(level: ClassLevel | null | undefined, year: number): boolean {
-  return level === "pre_primary" || (level === "primary" && year <= 3);
+  return level === "playgroup" || level === "pre_primary" || (level === "primary" && year <= 3);
 }
 
 /** A parent of a young child marks homework done; older learners mark their own. */

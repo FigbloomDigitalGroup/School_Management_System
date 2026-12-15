@@ -14,7 +14,7 @@ export type HigherEdSubtype = "university" | "college" | "short_course" | "tvet"
 /** A class's own grading band — independent of Tenant.level, which stays a
  *  whole-tenant descriptor. A 'combined' tenant's classes each carry their
  *  own ClassLevel so grading can key per-class (FIG-356). */
-export type ClassLevel = "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary";
+export type ClassLevel = "playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary";
 
 /** Descriptive only (FIG-358 v1) — attendance/timetable stay roll-call/
  *  fixed-grid regardless of this value; only nav/routes (Fleet, Bus) are
@@ -28,6 +28,12 @@ export interface Tenant {
   county: string;
   country: string;           // ISO 3166-1 alpha-2, e.g. "KE" — keys the grading-scheme registry
   level: "primary" | "secondary" | "combined";
+  /**
+   * False when `level` is only a stand-in: on the API build the school kind comes from the school profile, which only a school administrator may
+   * read and which may never have been filled in, so `level` then reads "secondary". Missing means it is the real value (every Supabase row).
+   * Pickers of a class or subject level use `levelsForSchool`, which lists every level while this is false.
+   */
+  level_known?: boolean;
   institution_type: InstitutionType;
   higher_ed_subtype: HigherEdSubtype | null;
   delivery_mode: DeliveryMode;
@@ -186,7 +192,7 @@ export interface ClassGroup {
   id: string;
   tenant_id: string;
   name: string;              // "Form 2 West"
-  level: ClassLevel;         // pre_primary 1-2 (PP1-2), primary 1-6, junior_secondary 7-9, senior_school 10-12, secondary 1-4 (8-4-4 Form 1-4) — see levels.ts
+  level: ClassLevel;         // playgroup 1 (the year before PP1), pre_primary 1-2 (PP1-2), primary 1-6, junior_secondary 7-9, senior_school 10-12, secondary 1-4 (8-4-4 Form 1-4) — see levels.ts
   form_level: number;
   pathway?: import("./levels").Pathway | null; // senior_school only
   stream: string | null;     // "West"

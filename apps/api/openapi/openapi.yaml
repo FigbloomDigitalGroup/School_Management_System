@@ -32639,6 +32639,7 @@ components:
           anyOf:
             - type: string
               enum:
+                - playgroup
                 - pre_primary
                 - primary
                 - junior_secondary
@@ -32714,6 +32715,7 @@ components:
           anyOf:
             - type: string
               enum:
+                - playgroup
                 - pre_primary
                 - primary
                 - junior_secondary
@@ -33807,6 +33809,7 @@ components:
           anyOf:
             - type: string
               enum:
+                - playgroup
                 - pre_primary
                 - primary
                 - junior_secondary
@@ -35194,6 +35197,7 @@ components:
           anyOf:
             - type: string
               enum:
+                - playgroup
                 - pre_primary
                 - primary
                 - junior_secondary
@@ -35233,6 +35237,7 @@ components:
           anyOf:
             - type: string
               enum:
+                - playgroup
                 - pre_primary
                 - primary
                 - junior_secondary
@@ -35275,6 +35280,7 @@ components:
           anyOf:
             - type: string
               enum:
+                - playgroup
                 - pre_primary
                 - primary
                 - junior_secondary
@@ -35328,6 +35334,7 @@ components:
           anyOf:
             - type: string
               enum:
+                - playgroup
                 - pre_primary
                 - primary
                 - junior_secondary
@@ -35499,6 +35506,7 @@ components:
           anyOf:
             - type: string
               enum:
+                - playgroup
                 - pre_primary
                 - primary
                 - junior_secondary
@@ -36188,6 +36196,7 @@ components:
           anyOf:
             - type: string
               enum:
+                - playgroup
                 - pre_primary
                 - primary
                 - junior_secondary

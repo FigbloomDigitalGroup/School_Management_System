@@ -10108,7 +10108,7 @@ export interface components {
             code: string;
             name: string;
             /** @description The level the year range is read within (migration 101). Null means any level. */
-            education_level: ("pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            education_level: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             /** @description Lowest form or grade that takes the subject. Null means no lower bound. */
             min_form_level: number | null;
             /** @description Highest form or grade that takes the subject. Null means no upper bound. */
@@ -10136,7 +10136,7 @@ export interface components {
             academic_year_id: string;
             name: string;
             form_level: number | null;
-            education_level: ("pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            education_level: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             pathway: ("stem" | "social_sciences" | "arts_sports") | null;
             stream: string | null;
             /** Format: uuid */
@@ -10538,7 +10538,7 @@ export interface components {
             provenance_id: string;
             code: string;
             name: string;
-            education_level: ("pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            education_level: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             min_grade: number | null;
             max_grade: number | null;
             pathway: ("stem" | "social_sciences" | "arts_sports") | null;
@@ -11085,7 +11085,7 @@ export interface components {
         PostSubjectsRequest: {
             code: string;
             name: string;
-            education_level?: ("pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             min_form_level?: number | null;
             max_form_level?: number | null;
             is_core?: boolean;
@@ -11093,7 +11093,7 @@ export interface components {
         PatchSubjectRequest: {
             code?: string;
             name?: string;
-            education_level?: ("pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             min_form_level?: number | null;
             max_form_level?: number | null;
             is_core?: boolean;
@@ -11103,7 +11103,7 @@ export interface components {
             academic_year_id: string;
             name: string;
             form_level?: number | null;
-            education_level?: ("pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             pathway?: ("stem" | "social_sciences" | "arts_sports") | null;
             stream?: string | null;
             class_teacher_staff_id?: string | null;
@@ -11112,7 +11112,7 @@ export interface components {
         PatchClassRequest: {
             name?: string;
             form_level?: number | null;
-            education_level?: ("pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             pathway?: ("stem" | "social_sciences" | "arts_sports") | null;
             stream?: string | null;
             class_teacher_staff_id?: string | null;
@@ -11167,7 +11167,7 @@ export interface components {
             name: string;
             /** Format: uuid */
             academic_year_id: string;
-            education_level: ("pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            education_level: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             form_level: number | null;
             pathway: ("stem" | "social_sciences" | "arts_sports") | null;
             stream: string | null;
@@ -11381,7 +11381,7 @@ export interface components {
             provenance_id: string;
             code: string;
             name: string;
-            education_level?: ("pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             min_grade?: number | null;
             max_grade?: number | null;
             pathway?: ("stem" | "social_sciences" | "arts_sports") | null;

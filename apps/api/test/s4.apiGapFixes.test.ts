@@ -319,6 +319,118 @@ describe("API gap fixes for the web (migration 101)", () => {
     });
   });
 
+  describe("playgroup: the level before Pre-primary 1 (migration 180)", () => {
+    /** Runs an insert that must be refused and returns the name of the CHECK that refused it (an old database names another one). */
+    async function refusedBy(sql: string, params: unknown[]): Promise<string | undefined> {
+      try {
+        await ctx.pool.query(sql, params);
+      } catch (err) {
+        const e = err as { code?: string; constraint?: string };
+        expect(e.code, JSON.stringify(err)).toBe("23514");
+        return e.constraint;
+      }
+      return undefined;
+    }
+
+    it("creates a class at level playgroup in year 1, reads it back and lists it; pre-primary keeps years 1 and 2", async () => {
+      const r = await admin("POST", "/classes", { academic_year_id: yearId, name: "Playgroup Red", form_level: 1, education_level: "playgroup", room: "Hut 1" });
+      expect(r.status, JSON.stringify(r.json())).toBe(201);
+      const id = r.json().school_class.id as string;
+      expect(r.json().school_class).toMatchObject({ name: "Playgroup Red", education_level: "playgroup", form_level: 1, pathway: null, room: "Hut 1" });
+      expect((await admin("GET", `/classes/${id}`)).json().school_class).toMatchObject({ id, education_level: "playgroup", form_level: 1 });
+      const list = await admin("GET", `/classes?academicYearId=${yearId}`);
+      expect(list.json().classes.find((c: { id: string }) => c.id === id)).toMatchObject({ education_level: "playgroup", form_level: 1 });
+      await newClass("PP1 Blue", { education_level: "pre_primary", form_level: 1 });
+      await newClass("PP2 Blue", { education_level: "pre_primary", form_level: 2 });
+    });
+
+    it("refuses a playgroup class in any year but 1 (400 from the API), and the database CHECKs refuse it too", async () => {
+      for (const form_level of [2, 7, 12]) {
+        const r = await admin("POST", "/classes", { academic_year_id: yearId, name: `Playgroup Y${form_level}`, form_level, education_level: "playgroup" });
+        expect(r.status, `form_level ${form_level} -> ${JSON.stringify(r.json())}`).toBe(400);
+        expect(r.json().error.message).toBe("form_level must be 1 for playgroup");
+      }
+      // the wording for the levels that already existed is unchanged
+      const old = await admin("POST", "/classes", { academic_year_id: yearId, name: "PP Y3", form_level: 3, education_level: "pre_primary" });
+      expect(old.status).toBe(400);
+      expect(old.json().error.message).toBe("form_level must be between 1 and 2 for pre_primary");
+      const list = await admin("GET", `/classes?academicYearId=${yearId}`);
+      expect(list.json().classes.filter((c: { name: string }) => /^Playgroup Y\d/.test(c.name))).toEqual([]);
+
+      // the database, without the API in front: year 1 is accepted, year 2 is refused by the level/year CHECK, an unknown level by the level CHECK
+      const insert = `INSERT INTO classes (tenant_id, academic_year_id, name, form_level, education_level) VALUES ($1, $2, $3, $4, $5)`;
+      await ctx.pool.query(insert, [A(), yearId, "Playgroup DB year 1", 1, "playgroup"]);
+      expect(await refusedBy(insert, [A(), yearId, "Playgroup DB year 2", 2, "playgroup"])).toBe("classes_level_year_chk");
+      expect(await refusedBy(insert, [A(), yearId, "Nursery DB", 1, "nursery"])).toBe("classes_education_level_chk");
+    });
+
+    it("changes an existing pre-primary year 1 class to playgroup and keeps year 1; a year 2 class cannot follow", async () => {
+      const pp1 = await newClass("PP1 Green", { education_level: "pre_primary", form_level: 1 });
+      const pp2 = await newClass("PP2 Green", { education_level: "pre_primary", form_level: 2 });
+      let r = await admin("PATCH", `/classes/${pp1}`, { education_level: "playgroup" });
+      expect(r.status, JSON.stringify(r.json())).toBe(200);
+      expect(r.json().school_class).toMatchObject({ id: pp1, name: "PP1 Green", education_level: "playgroup", form_level: 1 });
+      // the same change on a year 2 class is refused and changes nothing
+      r = await admin("PATCH", `/classes/${pp2}`, { education_level: "playgroup" });
+      expect(r.status).toBe(400);
+      expect(r.json().error.message).toBe("form_level must be 1 for playgroup");
+      expect((await admin("GET", `/classes/${pp2}`)).json().school_class).toMatchObject({ education_level: "pre_primary", form_level: 2 });
+      // and back: the Playgroup class becomes pre-primary again, year 2 included
+      r = await admin("PATCH", `/classes/${pp1}`, { education_level: "pre_primary", form_level: 2 });
+      expect(r.status, JSON.stringify(r.json())).toBe(200);
+      expect(r.json().school_class).toMatchObject({ education_level: "pre_primary", form_level: 2 });
+    });
+
+    it("a subject at level playgroup takes no bounds or years 1 to 1; any other year is refused by the API and by the database", async () => {
+      const open = await admin("POST", "/subjects", { code: "PGPLAY", name: "Play activities", education_level: "playgroup" });
+      expect(open.status, JSON.stringify(open.json())).toBe(201);
+      expect(open.json().subject).toMatchObject({ education_level: "playgroup", min_form_level: null, max_form_level: null });
+      const one = await admin("POST", "/subjects", { code: "PGSONG", name: "Songs", education_level: "playgroup", min_form_level: 1, max_form_level: 1 });
+      expect(one.status, JSON.stringify(one.json())).toBe(201);
+      expect(one.json().subject).toMatchObject({ education_level: "playgroup", min_form_level: 1, max_form_level: 1 });
+      for (const bounds of [{ min_form_level: 2 }, { max_form_level: 2 }, { min_form_level: 2, max_form_level: 2 }]) {
+        const bad = await admin("POST", "/subjects", { code: "PGBAD", name: "Too old", education_level: "playgroup", ...bounds });
+        expect(bad.status, `${JSON.stringify(bounds)} -> ${JSON.stringify(bad.json())}`).toBe(400);
+        expect(bad.json().error.message).toMatch(/^(min|max)_form_level must be 1 for playgroup$/);
+      }
+      // an existing subject keeps its bounds when its level changes, so bounds 1-2 cannot move to playgroup
+      const id = one.json().subject.id as string;
+      const moved = await admin("PATCH", `/subjects/${id}`, { education_level: "pre_primary", min_form_level: 1, max_form_level: 2 });
+      expect(moved.status, JSON.stringify(moved.json())).toBe(200);
+      const back = await admin("PATCH", `/subjects/${id}`, { education_level: "playgroup" });
+      expect(back.status).toBe(400);
+      expect(back.json().error.message).toBe("max_form_level must be 1 for playgroup");
+      const fixed = await admin("PATCH", `/subjects/${id}`, { education_level: "playgroup", max_form_level: 1 });
+      expect(fixed.status, JSON.stringify(fixed.json())).toBe(200);
+      expect(fixed.json().subject).toMatchObject({ education_level: "playgroup", min_form_level: 1, max_form_level: 1 });
+
+      // the database, without the API in front
+      const insert = `INSERT INTO subjects (tenant_id, code, name, education_level, min_form_level, max_form_level) VALUES ($1, $2, $3, $4, $5, $6)`;
+      await ctx.pool.query(insert, [A(), "PGDB1", "db years 1-1", "playgroup", 1, 1]);
+      await ctx.pool.query(insert, [A(), "PGDB2", "db no bounds", "playgroup", null, null]);
+      expect(await refusedBy(insert, [A(), "PGDB3", "db min 2", "playgroup", 2, null])).toBe("subjects_level_year_chk");
+      expect(await refusedBy(insert, [A(), "PGDB4", "db max 2", "playgroup", null, 2])).toBe("subjects_level_year_chk");
+      expect(await refusedBy(insert, [A(), "PGDB5", "db unknown level", "nursery", null, null])).toBe("subjects_education_level_chk");
+    });
+
+    it("a learning area at level playgroup works, with no grade band or with grades 1 to 1; the database refuses an unknown level", async () => {
+      const prov = await admin("POST", "/curriculum-provenance", { source_kind: "school_configured", source_label: "Playgroup notes" });
+      expect(prov.status, JSON.stringify(prov.json())).toBe(201);
+      const provenance_id = prov.json().provenance.id as string;
+      const plain = await admin("POST", "/learning-areas", { provenance_id, code: "PGA", name: "Play and exploration", education_level: "playgroup" });
+      expect(plain.status, JSON.stringify(plain.json())).toBe(201);
+      expect(plain.json().learning_area).toMatchObject({ education_level: "playgroup", min_grade: null, max_grade: null });
+      // grade 1 to 1 fits learning_areas_grade_band_chk (079): both bounds are inside 1-12 and the lower is not above the upper
+      const banded = await admin("POST", "/learning-areas", { provenance_id, code: "PGB", name: "Songs and stories", education_level: "playgroup", min_grade: 1, max_grade: 1, is_core: true });
+      expect(banded.status, JSON.stringify(banded.json())).toBe(201);
+      expect(banded.json().learning_area).toMatchObject({ education_level: "playgroup", min_grade: 1, max_grade: 1, is_core: true });
+
+      const insert = `INSERT INTO learning_areas (tenant_id, provenance_id, code, name, education_level) VALUES ($1, $2, $3, $4, $5)`;
+      await ctx.pool.query(insert, [A(), provenance_id, "PGDB", "db playgroup", "playgroup"]);
+      expect(await refusedBy(insert, [A(), provenance_id, "NURS", "db unknown level", "nursery"])).toBe("learning_areas_education_level_chk");
+    });
+  });
+
   describe("teaching assignments: change teacher, end", () => {
     it("changes the teacher in place, ends the assignment, and a new one can be made", async () => {
       const ta = await admin("POST", "/teaching-assignments", { staff_member_id: staff.one, class_id: classY, subject_id: mathId });

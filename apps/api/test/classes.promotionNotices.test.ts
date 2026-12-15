@@ -523,6 +523,16 @@ describe("class promotion: notices to the family", () => {
       expect(isRepeatMove(c("Grade 4 A", 4, "primary"), c("Grade 4 B", 4, "primary"))).toBe(true);
     });
 
+    it("treats Playgroup as a level of its own: Playgroup to PP1 is a move up, Playgroup to Playgroup is a repeat", () => {
+      const c = (name: string, form_level: number | null, education_level: string | null = null) => ({ name, form_level, education_level });
+      // both are year 1, so only the level tells them apart
+      expect(isRepeatMove(c("Playgroup Red", 1, "playgroup"), c("PP1 Red", 1, "pre_primary"))).toBe(false);
+      expect(isRepeatMove(c("Playgroup Red", 1, "playgroup"), c("Playgroup Blue", 1, "playgroup"))).toBe(true);
+      // with no year on either side, the level and the name decide
+      expect(isRepeatMove(c("Little Ones", null, "playgroup"), c(" little  ones ", null, "playgroup"))).toBe(true);
+      expect(isRepeatMove(c("Little Ones", null, "playgroup"), c("Little Ones", null, "pre_primary"))).toBe(false);
+    });
+
     it("keeps the count with the key, so a replay can answer it", () => {
       expect(promotionResourceType(undefined)).toBe("class_promotion");
       expect(noticesSentFromResourceType(promotionResourceType(12))).toBe(12);

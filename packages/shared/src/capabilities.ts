@@ -78,6 +78,16 @@ export interface SetupCapabilities {
   paymentMethods: boolean;
   /** Upload the school's crest. */
   schoolCrest: boolean;
+  /**
+   * API only: the "School type" card in School settings (primary, secondary or combined), which decides the levels offered for a class or subject. It is
+   * `PATCH .../school-profile` with `level`; a school administrator may save it. Supabase fixes the kind when the school is made and has no way to change it.
+   */
+  schoolLevel: boolean;
+  /**
+   * API only: Playgroup, the year before PP1, can be picked when a class or subject is made (`pickableLevels`). The API database accepts it (migration 180);
+   * the old Supabase database keeps its levels in an enum with no such value, so that build never offers it.
+   */
+  playgroupLevel: boolean;
   /** The AI settings panel. */
   aiSettings: boolean;
 }
@@ -85,13 +95,13 @@ export interface SetupCapabilities {
 const SETUP_ON_SUPABASE: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: false, promoteClass: true, nextYearClasses: false, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: false, kicdCatalogue: true, subjectLearningArea: false, changeSubjectTeacher: true,
-  feeSetup: true, paymentMethods: true, schoolCrest: true, aiSettings: true,
+  feeSetup: true, paymentMethods: true, schoolCrest: true, schoolLevel: false, playgroupLevel: false, aiSettings: true,
 };
 
 const SETUP_ON_API: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, nextYearClasses: true, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: true, subjectLearningArea: true, changeSubjectTeacher: true,
-  feeSetup: true, paymentMethods: true, schoolCrest: true, aiSettings: true,
+  feeSetup: true, paymentMethods: true, schoolCrest: true, schoolLevel: true, playgroupLevel: true, aiSettings: true,
 };
 
 export function setupCapabilities(): SetupCapabilities {

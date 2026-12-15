@@ -94,6 +94,10 @@ describe("the class level of a child", () => {
   it("reads the class name first, then an unambiguous year, then what the child has results in", () => {
     expect(levelOfChildClass({ name: "Form 2 West", form_level: 2 })).toBe("secondary");
     expect(levelOfChildClass({ name: "PP1 Blue", form_level: 1 })).toBe("pre_primary");
+    // Year 1 is also Form 1 and Grade 1, so only the name can say Playgroup.
+    expect(levelOfChildClass({ name: "Playgroup", form_level: 1 })).toBe("playgroup");
+    expect(levelOfChildClass({ name: "Play group Bees", form_level: 1 })).toBe("playgroup");
+    expect(levelOfChildClass({ name: "PLAYGROUP red", form_level: 1 })).toBe("playgroup");
     expect(levelOfChildClass({ name: "Grade 4 East", form_level: 4 })).toBe("primary");
     expect(levelOfChildClass({ name: "East", form_level: 8 })).toBe("junior_secondary");
     expect(levelOfChildClass({ name: "East", form_level: 11 })).toBe("senior_school");

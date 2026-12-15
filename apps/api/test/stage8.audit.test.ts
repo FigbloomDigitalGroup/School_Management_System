@@ -737,13 +737,18 @@ describe("Stage 8 adversarial audit", () => {
       ),
       `unexpected download routes: ${downloadHits.join(", ")}`,
     ).toBe(true);
-    // Stage 16 deterministic learner CSV import and Stage 6 curriculum catalogue import-batches are intentional;
+    // Stage 16 deterministic learner CSV import, Stage 6 curriculum catalogue import-batches and the FIG-1883
+    // finance arrears import (one JSON body of 1 to 200 items, finance administer + recent sign-in) are intentional;
     // all other /import* surfaces remain forbidden.
     const importHits = urls.filter((u) => /\/import/i.test(u));
     expect(
       importHits.every(
-        (u) => u.includes("/imports/learners/") || u.includes("/academics/cbe/curriculum-catalogue/import-batches"),
+        (u) =>
+          u.includes("/imports/learners/") ||
+          u.includes("/academics/cbe/curriculum-catalogue/import-batches") ||
+          u === "POST /v1/tenants/:tenantId/finance/arrears/import",
       ),
+      `unexpected import routes: ${importHits.join(", ")}`,
     ).toBe(true);
     // Documents remain metadata-only, in the response and in the database CHECK.
     const doc = await req("POST", `/v1/tenants/${A()}/documents`, {

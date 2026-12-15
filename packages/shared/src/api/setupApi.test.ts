@@ -4,7 +4,7 @@ import { isNotOnApiError, setupCapabilities } from "../capabilities";
 import { PROMOTION_GRADUATE, PROMOTION_WITHDRAWN, describePromotionError, planPromotion, promotionCallInput } from "../promotion";
 import {
   createClass, createClasses, createSubject, createSubjects, deleteClass, fetchClassSubjects, fetchClassesOverview, fetchLatestExamMeans, fetchSubjects, fetchTermSetup,
-  fetchGuardianProfileIds, sendInAppNotices, markLearnersLeft, moveLearnersToClass, fetchPromotionRoster, saveSchoolAccent, saveSchoolDetails, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
+  fetchGuardianProfileIds, sendInAppNotices, markLearnersLeft, moveLearnersToClass, fetchPromotionRoster, pickableLevels, saveSchoolAccent, saveSchoolDetails, saveSchoolLevel, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
   updateSubject, updateTerm,
 } from "../schoolSetup";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -439,6 +439,36 @@ describe("the term and the school's details", () => {
     boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
     await saveSchoolAccent(T, "#112233");
     expect(api.callsTo(`PATCH ${P}/school-profile`)[0]!.body).toEqual({ accent: "#112233" });
+  });
+
+  describe("the school's type", () => {
+    it("saves primary, secondary or combined as the profile's level, and nothing else with it", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      await saveSchoolLevel(T, "primary");
+      await saveSchoolLevel(T, "combined");
+      const [a, b] = api.callsTo(`PATCH ${P}/school-profile`);
+      expect(a!.body).toEqual({ level: "primary" });
+      expect(b!.body).toEqual({ level: "combined" });
+    });
+
+    it("refuses any other word before sending anything (the API would store it, and it would read back as not set)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      await expect(saveSchoolLevel(T, "Primary" as never)).rejects.toThrow("Choose primary, secondary or combined.");
+      await expect(saveSchoolLevel(T, "" as never)).rejects.toThrow("Choose primary, secondary or combined.");
+      expect(api.calls).toHaveLength(0);
+    });
+
+    it("passes the API's refusal on (only someone who may write the school profile can)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { status: 403, body: { error: { code: "forbidden", message: "Forbidden" } } } });
+      await expect(saveSchoolLevel(T, "primary")).rejects.toMatchObject({ code: "forbidden" });
+    });
+
+    it("is offered on the API build only", () => {
+      boot({});
+      expect(setupCapabilities().schoolLevel).toBe(true);
+      initBackend({ kind: "supabase" });
+      expect(setupCapabilities().schoolLevel).toBe(false);
+    });
   });
 
   describe("how the school asks to be paid (W2.20)", () => {
@@ -983,10 +1013,10 @@ describe("what the API cannot do yet", () => {
 });
 
 describe("setupCapabilities", () => {
-  it("offers every control on Supabase except the four that only the API has", () => {
+  it("offers every control on Supabase except the six that only the API has", () => {
     initBackend({ kind: "supabase" });
     const caps = setupCapabilities();
-    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore", "nextYearClasses", "subjectLearningArea"]);
+    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore", "nextYearClasses", "playgroupLevel", "schoolLevel", "subjectLearningArea"]);
     // The Supabase screens keep the KICD catalogue and every wording they had, and both fee steps.
     expect(caps.kicdCatalogue).toBe(true);
     expect(caps.feeSetup).toBe(true);
@@ -1013,6 +1043,29 @@ describe("setupCapabilities", () => {
     // W2.20: the fee structure step counts the term's fee items from the finance list, and the payment methods form saves to the school profile.
     expect(caps.feeSetup).toBe(true);
     expect(caps.paymentMethods).toBe(true);
+    // Playgroup: the API database accepts it (migration 180).
+    expect(caps.playgroupLevel).toBe(true);
+  });
+});
+
+describe("pickableLevels (what a person may pick when adding a class or a subject)", () => {
+  const primary = { level: "primary" as const, level_known: true };
+
+  it("offers Playgroup, Pre-primary, Primary and Junior school to a primary school on the API build", () => {
+    initBackend({ kind: "api", apiUrl: BASE });
+    expect(pickableLevels(primary)).toEqual(["playgroup", "pre_primary", "primary", "junior_secondary"]);
+  });
+
+  it("never offers Playgroup on the Supabase build, whose database has no such level, and changes nothing else", () => {
+    initBackend({ kind: "supabase" });
+    expect(pickableLevels(primary)).toEqual(["pre_primary", "primary", "junior_secondary"]);
+    expect(pickableLevels({ level: "combined" })).toEqual(["pre_primary", "primary", "junior_secondary", "senior_school", "secondary"]);
+  });
+
+  it("never offers a known secondary school Playgroup, and lists every level for a school whose kind is not on record", () => {
+    initBackend({ kind: "api", apiUrl: BASE });
+    expect(pickableLevels({ level: "secondary", level_known: true })).toEqual(["junior_secondary", "senior_school", "secondary"]);
+    expect(pickableLevels({ level: "secondary", level_known: false })).toEqual(["playgroup", "pre_primary", "primary", "junior_secondary", "senior_school", "secondary"]);
   });
 });
 

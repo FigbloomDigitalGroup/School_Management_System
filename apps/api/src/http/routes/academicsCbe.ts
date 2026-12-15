@@ -72,7 +72,7 @@ const ProvenanceBody = z.strictObject({
   source_uri: z.string().max(500).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
 });
-const LearningAreaLevel = z.enum(["pre_primary", "primary", "junior_secondary", "senior_school", "secondary"]);
+const LearningAreaLevel = z.enum(["playgroup", "pre_primary", "primary", "junior_secondary", "senior_school", "secondary"]);
 const LearningAreaPathway = z.enum(["stem", "social_sciences", "arts_sports"]);
 const AreaBody = z.strictObject({
   provenance_id: z.guid(),

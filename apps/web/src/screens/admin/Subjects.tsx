@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   LEVELS, PATHWAY_LABEL, addSubjectsFromKicd, apiCreateLearningAreaForSubject, apiLinkSubjectToLearningArea, apiListSchoolLearningAreas, createSubject, createSubjects,
-  fetchKicdChoices, fetchSubjects, isValidYear, levelsForTenant, setupCapabilities, updateSubject, yearLabel,
+  fetchKicdChoices, fetchSubjects, isValidYear, pickableLevels, setupCapabilities, updateSubject, yearLabel,
   yearRangeLabel, yearsBackwards,
   type ClassLevel, type KicdChoice, type Pathway, type SchoolLearningArea, type Subject,
 } from "@figbloom/shared";
@@ -42,10 +42,20 @@ function downloadSubjectsCsv(subjects: Subject[], unit: string): void {
   URL.revokeObjectURL(url);
 }
 
+/** What is wrong with a year a person typed for a subject at this level, in words: a level with one year (Playgroup) has nothing to choose. */
+function yearRangeProblem(level: ClassLevel): string {
+  const { min, max, label } = LEVELS[level];
+  return min === max
+    ? `${label} has just one year, so leave From and To blank.`
+    : `${label} runs ${yearLabel(level, min)} to ${yearLabel(level, max)} — pick years in that range.`;
+}
+
 function rangeLabel(s: Subject, unit: string): string {
   if (s.level) {
     const lvl = s.level;
     const label = (n: number) => yearLabel(lvl, n);
+    // One year only (Playgroup): "Playgroup and up" or "Up to Playgroup" would be nonsense, and any bound can only mean the whole level.
+    if (LEVELS[lvl].min === LEVELS[lvl].max) return `All of ${LEVELS[lvl].label.toLowerCase()}`;
     if (s.min_form_level == null && s.max_form_level == null) return `All of ${LEVELS[lvl].label.toLowerCase()}`;
     if (s.min_form_level != null && s.max_form_level != null) {
       return s.min_form_level === s.max_form_level ? `${label(s.min_form_level)} only` : yearRangeLabel(lvl, s.min_form_level, s.max_form_level);
@@ -111,8 +121,7 @@ export function AdminSubjects() {
     if (!name.trim() || !code.trim()) { toast("Give the subject a name and a short code.", "error"); return; }
     const lo = parseFormBound(minForm), hi = parseFormBound(maxForm);
     if (level && [lo, hi].some((n) => n != null && !isValidYear(level, n))) {
-      const { min, max } = LEVELS[level];
-      toast(`${LEVELS[level].label} runs ${yearLabel(level, min)} to ${yearLabel(level, max)} — pick years in that range.`, "error");
+      toast(yearRangeProblem(level), "error");
       return;
     }
     if (yearsBackwards(lo, hi)) {
@@ -260,7 +269,7 @@ export function AdminSubjects() {
                   <select value={level} onChange={(e) => setLevel(e.target.value as ClassLevel | "")}
                     className="w-full rounded-md border border-[#D3DAD5] bg-white px-2 py-1.5 text-[13px]">
                     <option value="">Any level</option>
-                    {levelsForTenant(tenant.level).map((l) => <option key={l} value={l}>{LEVELS[l].label}</option>)}
+                    {pickableLevels(tenant).map((l) => <option key={l} value={l}>{LEVELS[l].label}</option>)}
                   </select>
                 </label>
                 <label className="block">
@@ -278,7 +287,9 @@ export function AdminSubjects() {
               {caps.subjectDetails && (
               <p className="text-[11px] text-ink-faint">
                 {level
-                  ? `Years are numbered as ${LEVELS[level].label.toLowerCase()} numbers them (${yearLabel(level, LEVELS[level].min)} is ${LEVELS[level].min}). Leave blank for all of ${LEVELS[level].label.toLowerCase()}.`
+                  ? (LEVELS[level].min === LEVELS[level].max
+                    ? `${LEVELS[level].label} has just one year, so there is nothing to choose: leave "From"/"To" blank.`
+                    : `Years are numbered as ${LEVELS[level].label.toLowerCase()} numbers them (${yearLabel(level, LEVELS[level].min)} is ${LEVELS[level].min}). Leave blank for all of ${LEVELS[level].label.toLowerCase()}.`)
                   : `Leave "From"/"To" blank for a subject every class offers, regardless of ${unit.toLowerCase()}.`}
               </p>
               )}
@@ -343,7 +354,7 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
   existing: Subject[]; onClose: () => void; onAdded: (count: number) => void; toast: ToastFn;
 }) {
   const { tenant } = useTenantSession();
-  const levels = levelsForTenant(tenant.level).filter((l) => LEVELS[l].track === "cbe");
+  const levels = pickableLevels(tenant).filter((l) => LEVELS[l].track === "cbe");
   const caps = setupCapabilities();
   // Never from the cache: on the API a choice says whether the school already has its learning area, which changes each time one is added.
   const { data: areas, loading, error } = useAsync(() => fetchKicdChoices(), [], { cache: false });
@@ -492,7 +503,7 @@ function SubjectRow({ subject, unit, editLevelAndCore, areas, onSaved, toast }: 
   const [isCore, setIsCore] = useState(subject.is_core);
   const [saving, setSaving] = useState(false);
   // A subject keeps its own level in the list even when this kind of school does not usually run it.
-  const levelChoices = [...new Set<ClassLevel>([...levelsForTenant(tenant.level), ...(subject.level ? [subject.level] : [])])];
+  const levelChoices = [...new Set<ClassLevel>([...pickableLevels(tenant), ...(subject.level ? [subject.level] : [])])];
 
   const dirty = name.trim() !== subject.name
     || code.trim().toUpperCase() !== subject.code
@@ -507,8 +518,7 @@ function SubjectRow({ subject, unit, editLevelAndCore, areas, onSaved, toast }: 
       const parse = (raw: string) => { const n = parseInt(raw.trim(), 10); return Number.isFinite(n) ? n : null; };
       const lo = parse(minForm), hi = parse(maxForm);
       if (editLevelAndCore && level && [lo, hi].some((n) => n != null && !isValidYear(level, n))) {
-        const { min, max } = LEVELS[level];
-        toast(`${LEVELS[level].label} runs ${yearLabel(level, min)} to ${yearLabel(level, max)} — pick years in that range.`, "error");
+        toast(yearRangeProblem(level), "error");
         return;
       }
       if (yearsBackwards(lo, hi)) {
