@@ -12,6 +12,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from "node:path";
 import { createApi } from "./lib/api.mjs";
 import { readJsonl, summariseAttendance } from "./lib/attendance.mjs";
+import { summariseContent } from "./lib/content.mjs";
 import { openLedger } from "./lib/ledger.mjs";
 import { buildPlan, summarisePlan } from "./lib/mapping.mjs";
 import { planOpeningBalances } from "./lib/openingBalances.mjs";
@@ -58,6 +59,10 @@ async function main() {
     if (existsSync(file)) snapshot[name] = readJson(file);
     else console.log(`snapshot has no ${name}.json (taken by an older extract.mjs): ${name} will not be planned. Run extract.mjs again.`);
   }
+  // Homework, learning materials and announcements came later still; content_counts.json says how many hand-in marks, read
+  // receipts and attachments have nowhere to go (counts only).
+  const countsFile = join(args.snapshot, "content_counts.json");
+  if (existsSync(countsFile)) snapshot.content_counts = readJson(countsFile);
   if (args.cutoverKeyData) {
     snapshot.attendance_settings = [];
     snapshot.early_sign_outs = [];
@@ -90,6 +95,14 @@ async function main() {
   if (!args.cutoverKeyData && !existsSync(registerFile("morning"))) {
     console.log("snapshot has no attendance.jsonl (taken by an older extract.mjs): attendance registers will not be planned. Run extract.mjs again.");
   }
+  // Homework, materials and announcements are streamed the same way: one JSON-lines file each, an older snapshot has none.
+  const contentFile = (kind) => join(args.snapshot, { homework: "assignments.jsonl", materials: "learning_materials.jsonl", announcements: "announcements.jsonl" }[kind]);
+  const readContent = (kind) => readJsonl(contentFile(kind));
+  if (!existsSync(contentFile("homework"))) {
+    console.log("snapshot has no assignments.jsonl (taken by an older extract.mjs): homework, learning materials and announcements will not be planned. Run extract.mjs again.");
+  }
+  const contentBlockedFile = join(stateDir, "content-blocked.jsonl");
+  writeFileSync(contentBlockedFile, "", { mode: 0o600 });
   const blockedFile = join(stateDir, "attendance-blocked.jsonl");
   writeFileSync(blockedFile, "", { mode: 0o600 });
   let pendingBlocked = [];
@@ -113,6 +126,13 @@ async function main() {
         });
     if (schoolPlan.openingBalances) s.openingBalances = schoolPlan.openingBalances.stats;
     flushBlocked();
+    const blockedContent = [];
+    s.content = await summariseContent(schoolPlan.content, {
+      readRows: readContent,
+      tenantId: schoolPlan.school.sourceId,
+      onBlockedRow: (b) => blockedContent.push(JSON.stringify({ school: s.slug, ...b })),
+    });
+    if (blockedContent.length) appendFileSync(contentBlockedFile, `${blockedContent.join("\n")}\n`);
   }
   for (const s of summary) {
     console.log(`\n${s.slug}`);
@@ -130,6 +150,12 @@ async function main() {
       console.log(`  attendance ${session}: ${a.rows} rows, ${a.toCopy} to copy over ${a.classes} classes and ${a.days} days, ${a.blocked} blocked; marks ${JSON.stringify(a.byMark)}`);
       for (const [reason, n] of Object.entries(a.blockedReasons)) console.log(`    ${n} x ${reason}`);
       for (const [reason, n] of Object.entries(a.warnings)) console.log(`    warning, ${n} x ${reason}`);
+    }
+    for (const [kind, c] of Object.entries(s.content)) {
+      const published = kind === "homework" ? "" : `, ${c.toPublish} to publish and ${c.drafts} left as drafts`;
+      console.log(`  ${kind}: ${c.rows} rows, ${c.toCopy} to copy${published}, ${c.blocked} blocked`);
+      for (const [code, r] of Object.entries(c.blockedReasons)) console.log(`    ${r.count} x ${code}: ${r.reason}`);
+      for (const [reason, n] of Object.entries(c.warnings)) console.log(`    warning, ${n} x ${reason}`);
     }
   }
   writeFileSync(
@@ -154,6 +180,7 @@ async function main() {
   );
   console.log(`\nplan report: ${join(stateDir, "plan-report.json")}`);
   console.log(`blocked attendance rows (source ids and reasons, no names): ${blockedFile}`);
+  console.log(`blocked homework, materials and announcements (source ids and reason codes, no names): ${contentBlockedFile}`);
 
   if (!args.apply) {
     console.log("Dry run only: nothing was sent. Add --apply to carry it out.");
@@ -185,7 +212,7 @@ async function main() {
   for (const schoolPlan of plan.schools) {
     console.log(`\napplying ${schoolPlan.school.slug} to ${target}`);
     try {
-      results.push(await applySchool({ api, ledger, adopt: args.adopt, secretsFile, log: console.log, readAttendance }, schoolPlan));
+      results.push(await applySchool({ api, ledger, adopt: args.adopt, secretsFile, log: console.log, readAttendance, readContent }, schoolPlan));
     } catch (e) {
       results.push({ school: schoolPlan.school.slug, stopped: describe(e).message, stats: {}, failures: [] });
       console.error(`  stopped: ${describe(e).message}`);

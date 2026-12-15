@@ -79,6 +79,7 @@ export function buildPlan(snapshot, options = {}) {
   const attendanceSettingsBy = by(snapshot.attendance_settings, "tenant_id");
   const signOutsBy = by(snapshot.early_sign_outs, "tenant_id");
   const collectorsBy = by(snapshot.early_sign_out_collectors, "tenant_id");
+  const contentCounts = snapshot.content_counts ?? {};
 
   const schools = [];
   for (const tenant of snapshot.tenants ?? []) {
@@ -97,6 +98,7 @@ export function buildPlan(snapshot, options = {}) {
         attendanceSettings: attendanceSettingsBy.get(tenant.id) ?? [],
         earlySignOuts: signOutsBy.get(tenant.id) ?? [],
         signOutCollectors: collectorsBy.get(tenant.id) ?? [],
+        contentCounts: contentCounts[tenant.id] ?? {},
         overrides,
         now,
       }),
@@ -107,7 +109,7 @@ export function buildPlan(snapshot, options = {}) {
 
 function planSchool({
   tenant, org, terms, classes, profiles, students, guardians, subjects, teachingAssignments,
-  attendanceSettings, earlySignOuts, signOutCollectors, overrides, now,
+  attendanceSettings, earlySignOuts, signOutCollectors, contentCounts, overrides, now,
 }) {
   const blocked = [];
   const warnings = [];
@@ -492,6 +494,17 @@ function planSchool({
     },
   };
 
+  // ---- homework, learning materials, announcements: streamed from their own files (content.mjs) using the lookups below ----
+  const classRowById = new Map(classes.map((c) => [c.id, c]));
+  const levelsByFormLevel = new Map(); // form level -> the school levels of the copied classes at it (for a year notice that names a level)
+  for (const id of classKeyBySourceId.keys()) {
+    const c = classRowById.get(id);
+    if (!Number.isInteger(c?.form_level)) continue;
+    if (!levelsByFormLevel.has(c.form_level)) levelsByFormLevel.set(c.form_level, new Set());
+    levelsByFormLevel.get(c.form_level).add(c.level ?? null);
+  }
+  const content = { ctx: { classKeyBySourceId, subjectKeyBySourceId, terms: termInfo, levelsByFormLevel } };
+
   // ---- what has nowhere to go in the API ----
   const count = (rows, pred) => rows.filter(pred).length;
   const notCarried = {
@@ -503,6 +516,12 @@ function planSchool({
     people_with_logins: count(profiles, (p) => p.login_id),
     subject_learning_area_links: count(subjects, (s) => s.learning_area_id),
     school_settings: 1,
+    // Counted by extract.mjs (aggregates, no rows). The API has no way to write them (see README.md, Homework and Announcements).
+    homework_hand_in_marks: contentCounts.homework_hand_ins ?? 0,
+    homework_hand_in_files: contentCounts.homework_hand_ins_with_file ?? 0,
+    homework_attachments: contentCounts.attachments_on_homework ?? 0,
+    announcement_read_receipts: contentCounts.announcement_reads ?? 0,
+    announcement_attachments: contentCounts.attachments_on_announcements ?? 0,
   };
 
   return {
@@ -518,6 +537,7 @@ function planSchool({
     learners,
     guardians: guardianItems,
     attendance,
+    content,
     blocked,
     warnings,
     notCarried,
