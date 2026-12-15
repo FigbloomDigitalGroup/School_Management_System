@@ -205,6 +205,7 @@ export function apiSubscribeVisits(
         query: { limit: POLL_VISITS_LIMIT, ...(mine ? { mine: "true" as const } : {}) },
         tenantId,
         signal,
+        poll: true,
       });
       const items = res.visits.map(visitFromApi);
       if (!seeded) {

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { AppState } from "react-native";
-import { fetchChatUnreadCount, subscribeChatMessages } from "@figbloom/shared";
+import { fetchChatUnreadCount, startPolling, subscribeChatMessages } from "@figbloom/shared";
+import { PHONE_POLL_MS, recheckMs } from "./pollEnv";
 
+/** The recheck behind realtime on Supabase; on the API build the badge is asked for this often (polling is all there is). */
 const POLL_MS = 20_000;
 
 const readListeners = new Set<() => void>();
@@ -13,8 +14,9 @@ export function notifyChatRead(): void {
 
 /**
  * Unread chat messages for a badge. Live over Realtime, and polled as well
- * (and refreshed when the app comes back to the foreground), so a dropped
- * socket or a thread read elsewhere still settles the count.
+ * (paused while the app is in the background, and asked once more when it comes
+ * back to the foreground: src/lib/pollEnv.ts), so a dropped socket or a thread
+ * read elsewhere still settles the count.
  */
 export function useChatUnread(tenantId: string | null): number {
   const [unread, setUnread] = useState(0);
@@ -27,11 +29,10 @@ export function useChatUnread(tenantId: string | null): number {
         .catch(() => {});
     };
     load();
-    const poll = setInterval(load, POLL_MS);
+    const stopPolling = startPolling(load, { intervalMs: recheckMs(POLL_MS, PHONE_POLL_MS.badge) });
     const unsubscribe = subscribeChatMessages({ tenantId }, load);
-    const appState = AppState.addEventListener("change", (state) => { if (state === "active") load(); });
     readListeners.add(load);
-    return () => { alive = false; clearInterval(poll); unsubscribe(); appState.remove(); readListeners.delete(load); };
+    return () => { alive = false; stopPolling(); unsubscribe(); readListeners.delete(load); };
   }, [tenantId]);
   return unread;
 }

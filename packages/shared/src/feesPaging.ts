@@ -22,12 +22,13 @@ export interface FeeBand {
   totalCents: number;
 }
 
-/** "Grade 1–3", "PP1", "Form 3": the band a year-group item is shown under. Grades go in threes; anything else is its own band. */
+/** "Grade 1–3", "PP1", "Form 3": the band a year-group item is shown under. Grades go in threes; anything else is its own band. Playgroup comes first. */
 export function feeBandOf(item: Pick<FeeItem, "applies_to" | "level" | "form_level">): { key: string; label: string; order: number } {
   if (item.applies_to !== "form_level" || item.form_level == null) {
     return { key: "everyone", label: "Every learner, boarders and day scholars", order: -1 };
   }
   const label = targetYearLabel(item.level, item.form_level);
+  if (item.level === "playgroup") return { key: "playgroup", label, order: 0 };
   const grade = /^Grade (\d+)$/.exec(label);
   if (grade) {
     const n = Number(grade[1]);

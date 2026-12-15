@@ -18,6 +18,7 @@ import {
   getHeMeetingById,
   getHeSectionById,
   getOnlinePaperById,
+  readOnlinePaper,
   getOnlineAttempt,
   listHeCourses,
   listHeEnrolments,
@@ -37,10 +38,10 @@ import {
 import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/idempotency.js";
 import { getLiveKitProvider } from "../../modules/communications/livekitProvider.js";
 import { requirePermission } from "../../modules/rbac/authorize.js";
-import { startMyAttempt, submitMyAttempt } from "../../modules/student/exams.js";
+import { closeOverduePaperAttempts, startMyAttempt, submitMyAttempt } from "../../modules/student/exams.js";
 import { assertMyOwnLearner, LEARNER_NOT_FOUND, myOwnLearner } from "../../modules/student/self.js";
 import type { Tx } from "../../db/sql.js";
-import { notFound } from "../errors.js";
+import { conflict, notFound, validationError } from "../errors.js";
 import type { RequestAuth } from "../middleware/authContext.js";
 import { assertUuid, authoriseContentWrite, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
@@ -120,27 +121,66 @@ const GradeCorrectionBody = z.strictObject({
 const QuestionSchema = z.strictObject({
   id: z.string().min(1).max(64),
   prompt: z.string().min(1).max(1000),
-  kind: z.enum(["mcq", "true_false"]),
+  kind: z.enum(["mcq", "true_false", "short_answer", "long_answer"]),
   options: z.array(z.string().min(1).max(200)).optional(),
-  correct_answer: z.string().min(1).max(200),
+  correct_answer: z.string().max(200).optional(),
+  model_answer: z.string().max(4000).nullable().optional(),
   points: z.number().positive().max(1000),
 });
+/**
+ * W2.12 (migration 156, docs/EXAM-PAPERS.md): the optional fields of a paper, on create and on PATCH. All optional, so a
+ * body from before them is accepted exactly as it was. `null` clears opens_at, closes_at, duration_minutes, assessment_id
+ * and body where the paper may be without them (a read-only paper cannot lose its body). The rules that tie them together
+ * (a read-only paper needs its text and has no questions or time limit, the window closes after it opens, the link is to an
+ * exam of the same class and subject) are checked against the stored paper in `modules/academics/higherEd.ts`.
+ */
+const PaperFields = {
+  /** An exam, or a test / CAT (the same engine; the word the school uses). Default "exam". */
+  kind: z.enum(["exam", "assessment"]).optional(),
+  /** "online": the learner sits it in the app (default). "read": the learner reads its typed text, nothing is sat online. */
+  mode: z.enum(["online", "read"]).optional(),
+  /** Shown to the learner before and while they sit it; at most 4000 characters after trimming. */
+  instructions: z.string().max(4000).optional(),
+  /** The typed text of a read-only paper (1 to 50000 characters after trimming). */
+  body: z.string().max(50000).nullable().optional(),
+  /** When learners may start it (null: as soon as it is published) and when it closes (null: never). */
+  opens_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  closes_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  /** The time allowed once started, in minutes (1 to 600); an online paper only. */
+  duration_minutes: z.number().int().min(1).max(600).nullable().optional(),
+  /** The exam (assessment) its scores will go into: same class and subject, kind exam, a draft, of the current term. */
+  assessment_id: z.guid().nullable().optional(),
+};
 const PaperBody = z.strictObject({
   class_id: z.guid(),
   subject_id: z.guid(),
   title: z.string().min(1).max(160),
   max_score: z.number().positive(),
   questions: z.array(QuestionSchema).nullable().optional(),
+  ...PaperFields,
 });
 const PaperPatch = z.strictObject({
   title: z.string().min(1).max(160).optional(),
   max_score: z.number().positive().max(10000).optional(),
   questions: z.array(QuestionSchema).nullable().optional(),
+  ...PaperFields,
 }).refine((body) => Object.keys(body).length > 0, "At least one exam paper field is required");
 const AttemptBody = z.strictObject({ learner_id: z.guid() });
 const SubmitBody = z.strictObject({
   score: z.number().optional(),
   answers: z.record(z.string(), z.string()).optional(),
+});
+/** W2.13: the marker's manual marks (by question id), per-question feedback and the final score of one submitted script. */
+const MarkAttemptBody = z.strictObject({
+  manual_marks: z.record(z.string(), z.number().min(0).max(1000)).optional(),
+  feedback: z.record(z.string(), z.string().max(1000)).optional(),
+  final_score: z.number().min(0).max(10000),
+});
+/** W2.13: extend one learner's deadline and/or excuse their attempt (`null` clears the extension or the reason). */
+const OverrideAttemptBody = z.strictObject({
+  extended_until: z.iso.datetime({ offset: true }).nullable().optional(),
+  excused: z.boolean().optional(),
+  excuse_reason: z.string().max(500).nullable().optional(),
 });
 
 /** Request bodies by OpenAPI operation key; test/openapi.stage910.contract.test.ts compares them with the spec. */
@@ -158,6 +198,8 @@ export const HIGHER_REQUEST_SCHEMAS = {
   "PATCH /v1/tenants/{tenantId}/online-exam-papers/{paperId}": PaperPatch,
   "POST /v1/tenants/{tenantId}/online-exam-papers/{paperId}/attempts": AttemptBody,
   "POST /v1/tenants/{tenantId}/online-exam-attempts/{attemptId}/submit": SubmitBody,
+  "POST /v1/tenants/{tenantId}/online-exam-attempts/{attemptId}/mark": MarkAttemptBody,
+  "POST /v1/tenants/{tenantId}/online-exam-papers/{paperId}/attempts/{attemptId}/override": OverrideAttemptBody,
 } as const;
 
 export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: AppPool): Promise<void> {
@@ -559,6 +601,20 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
     });
   });
 
+  // W2.12: one paper with its typed body, for the person who may edit it (the same rule as PATCH: resource.academics.write, or a
+  // teacher assigned to its class and subject). The list has no body (`has_body` says one exists); no questions here either.
+  app.get("/v1/tenants/:tenantId/online-exam-papers/:paperId", async (request) => {
+    const params = request.params as { tenantId: string; paperId: string };
+    assertUuid(params.paperId, "paperId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await authoriseContentWrite(tx, auth, ip, async () => {
+        const now = await getOnlinePaperById(tx, { tenantId: params.tenantId, id: params.paperId });
+        return now ? [{ classId: now.class_id, subjectId: now.subject_id }] : [];
+      });
+      return { paper: await readOnlinePaper(tx, { tenantId: params.tenantId, id: params.paperId }) };
+    });
+  });
+
   app.patch("/v1/tenants/:tenantId/online-exam-papers/:paperId", async (request) => {
     const params = request.params as { tenantId: string; paperId: string };
     assertUuid(params.paperId, "paperId");
@@ -702,6 +758,226 @@ export async function registerAcademicsHigherRoutes(app: FastifyInstance, pool: 
     });
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
+  });
+
+  // ---- W2.13: online exam scripts, marking, release (N17), override and send-to-gradebook
+
+  app.get("/v1/tenants/:tenantId/online-exam-papers/:paperId/attempts", async (request) => {
+    const params = request.params as { tenantId: string; paperId: string };
+    assertUuid(params.paperId, "paperId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.read", { ip, deferAudit: true });
+      const paperRes = await tx.query<{
+        id: string; title: string; max_score: string; questions: unknown; results_released_at: Date | null; assessment_id: string | null;
+        closes_at: Date | null; duration_minutes: number | null; db_now: Date;
+      }>(
+        `SELECT id, title, max_score::text AS max_score, questions, results_released_at, assessment_id,
+                closes_at, duration_minutes, now() AS db_now
+           FROM online_exam_papers WHERE tenant_id = $1 AND id = $2`,
+        [params.tenantId, params.paperId],
+      );
+      const paper = paperRes.rows[0];
+      if (!paper) throw notFound("Online exam paper not found");
+
+      await closeOverduePaperAttempts(tx, {
+        tenantId: params.tenantId,
+        actorUserId: auth.user.id,
+        paperId: params.paperId,
+        closes_at: paper.closes_at,
+        duration_minutes: paper.duration_minutes,
+        now: new Date(paper.db_now),
+        ip,
+      });
+
+      const res = await tx.query<{
+        id: string; learner_id: string; learner_name: string; admission_no: string;
+        status: string; created_at: Date; submitted_at: Date | null;
+        answers: Record<string, string> | null;
+        auto_score: string | null; manual_marks: Record<string, number> | null;
+        feedback: Record<string, string> | null; final_score: string | null;
+        marked_at: Date | null; extended_until: Date | null;
+        excused: boolean; excuse_reason: string | null; sent_to_gradebook_at: Date | null;
+      }>(
+        `SELECT a.id, a.learner_id, l.full_name AS learner_name, l.admission_no,
+                a.status, a.created_at, a.submitted_at,
+                a.answers,
+                (SELECT m.score::text FROM attempt_marks m
+                  WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1) AS auto_score,
+                a.manual_marks, a.feedback, a.final_score::text AS final_score,
+                a.marked_at, a.extended_until, a.excused, a.excuse_reason, a.sent_to_gradebook_at
+           FROM online_exam_attempts a
+           JOIN learners l ON l.id = a.learner_id AND l.tenant_id = a.tenant_id
+          WHERE a.tenant_id = $1 AND a.paper_id = $2
+          ORDER BY l.full_name, a.created_at`,
+        [params.tenantId, params.paperId],
+      );
+
+      return {
+        paper: {
+          id: paper.id,
+          title: paper.title,
+          max_score: Number(paper.max_score),
+          questions: Array.isArray(paper.questions) ? paper.questions : [],
+          results_released_at: paper.results_released_at ? paper.results_released_at.toISOString() : null,
+          assessment_id: paper.assessment_id,
+        },
+        attempts: res.rows.map((r) => ({
+          id: r.id,
+          learner_id: r.learner_id,
+          learner_name: r.learner_name,
+          admission_no: r.admission_no,
+          status: r.status,
+          started_at: r.created_at.toISOString(),
+          submitted_at: r.submitted_at ? r.submitted_at.toISOString() : null,
+          answers: r.answers ?? {},
+          auto_score: r.auto_score != null ? Number(r.auto_score) : null,
+          manual_marks: r.manual_marks ?? {},
+          feedback: r.feedback ?? {},
+          final_score: r.final_score != null ? Number(r.final_score) : (r.auto_score != null ? Number(r.auto_score) : null),
+          marked_at: r.marked_at ? r.marked_at.toISOString() : null,
+          extended_until: r.extended_until ? r.extended_until.toISOString() : null,
+          excused: r.excused,
+          excuse_reason: r.excuse_reason,
+          sent_to_gradebook_at: r.sent_to_gradebook_at ? r.sent_to_gradebook_at.toISOString() : null,
+        })),
+      };
+    });
+  });
+
+  app.post("/v1/tenants/:tenantId/online-exam-attempts/:attemptId/mark", async (request) => {
+    const params = request.params as { tenantId: string; attemptId: string };
+    assertUuid(params.attemptId, "attemptId");
+    const body = parseOrThrow(MarkAttemptBody, request.body, "final_score is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const res = await tx.query<{ id: string; final_score: string; marked_at: Date }>(
+        `UPDATE online_exam_attempts
+            SET manual_marks = COALESCE($3::jsonb, manual_marks),
+                feedback = COALESCE($4::jsonb, feedback),
+                final_score = $5,
+                marked_at = now(),
+                marked_by = $6
+          WHERE tenant_id = $1 AND id = $2
+          RETURNING id, final_score::text AS final_score, marked_at`,
+        [
+          params.tenantId,
+          params.attemptId,
+          body.manual_marks ? JSON.stringify(body.manual_marks) : null,
+          body.feedback ? JSON.stringify(body.feedback) : null,
+          body.final_score,
+          auth.user.id,
+        ],
+      );
+      const row = res.rows[0];
+      if (!row) throw notFound("Attempt not found");
+      return { attempt: { id: row.id, final_score: Number(row.final_score), marked_at: row.marked_at.toISOString() } };
+    });
+  });
+
+  app.post("/v1/tenants/:tenantId/online-exam-papers/:paperId/release", async (request) => {
+    const params = request.params as { tenantId: string; paperId: string };
+    assertUuid(params.paperId, "paperId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const res = await tx.query<{ id: string; results_released_at: Date }>(
+        `UPDATE online_exam_papers
+            SET results_released_at = COALESCE(results_released_at, now()),
+                results_released_by = COALESCE(results_released_by, $3)
+          WHERE tenant_id = $1 AND id = $2 AND archived_at IS NULL
+          RETURNING id, results_released_at`,
+        [params.tenantId, params.paperId, auth.user.id],
+      );
+      const row = res.rows[0];
+      if (!row) throw notFound("Online exam paper not found");
+      return { paper_id: row.id, results_released_at: row.results_released_at.toISOString() };
+    });
+  });
+
+  app.post("/v1/tenants/:tenantId/online-exam-papers/:paperId/attempts/:attemptId/override", async (request) => {
+    const params = request.params as { tenantId: string; paperId: string; attemptId: string };
+    assertUuid(params.paperId, "paperId");
+    assertUuid(params.attemptId, "attemptId");
+    const body = parseOrThrow(OverrideAttemptBody, request.body, "Invalid override payload");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const res = await tx.query<{ id: string; extended_until: Date | null; excused: boolean; excuse_reason: string | null }>(
+        `UPDATE online_exam_attempts
+            SET extended_until = COALESCE($4::timestamptz, extended_until),
+                excused = COALESCE($5::boolean, excused),
+                excuse_reason = COALESCE($6, excuse_reason)
+          WHERE tenant_id = $1 AND paper_id = $2 AND id = $3
+          RETURNING id, extended_until, excused, excuse_reason`,
+        [params.tenantId, params.paperId, params.attemptId, body.extended_until ?? null, body.excused ?? null, body.excuse_reason ?? null],
+      );
+      const row = res.rows[0];
+      if (!row) throw notFound("Attempt not found");
+      return {
+        attempt: {
+          id: row.id,
+          extended_until: row.extended_until ? row.extended_until.toISOString() : null,
+          excused: row.excused,
+          excuse_reason: row.excuse_reason,
+        },
+      };
+    });
+  });
+
+  app.post("/v1/tenants/:tenantId/online-exam-papers/:paperId/send-to-gradebook", async (request) => {
+    const params = request.params as { tenantId: string; paperId: string };
+    assertUuid(params.paperId, "paperId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const paperRes = await tx.query<{ id: string; assessment_id: string | null; max_score: string }>(
+        `SELECT id, assessment_id, max_score::text AS max_score FROM online_exam_papers WHERE tenant_id = $1 AND id = $2`,
+        [params.tenantId, params.paperId],
+      );
+      const paper = paperRes.rows[0];
+      if (!paper) throw notFound("Online exam paper not found");
+      if (!paper.assessment_id) throw validationError("Link this paper to a term exam first.");
+
+      // The linked exam's marks table is mark_entries. Hold the assessment row (FOR SHARE) as upsertMark does, so a
+      // concurrent publish waits for this write, and refuse once it is published: those marks change only by correction.
+      const assessmentRes = await tx.query<{ status: string; max_score: string; archived_at: Date | null }>(
+        `SELECT status, max_score::text AS max_score, archived_at FROM assessments WHERE tenant_id = $1 AND id = $2 FOR SHARE`,
+        [params.tenantId, paper.assessment_id],
+      );
+      const assessment = assessmentRes.rows[0];
+      if (!assessment || assessment.archived_at !== null) throw notFound("Assessment not found");
+      if (assessment.status !== "draft") {
+        throw conflict("Marks of a published assessment are locked. Record a correction instead.");
+      }
+
+      const attempts = await tx.query<{ id: string; learner_id: string; score: string | null }>(
+        `SELECT a.id, a.learner_id,
+                COALESCE(a.final_score, (SELECT m.score FROM attempt_marks m WHERE m.tenant_id = a.tenant_id AND m.attempt_id = a.id LIMIT 1))::text AS score
+           FROM online_exam_attempts a
+          WHERE a.tenant_id = $1 AND a.paper_id = $2 AND a.excused = false AND a.status = 'submitted'`,
+        [params.tenantId, params.paperId],
+      );
+      let written = 0;
+      for (const att of attempts.rows) {
+        if (att.score == null) continue;
+        // The score goes in as it is (no scaling: open question 7 of docs/SUPABASE-REPLACEMENT-REMAINING.md), so it must fit the exam.
+        const fits = await tx.query<{ ok: boolean }>(`SELECT ($1::numeric >= 0 AND $1::numeric <= $2::numeric) AS ok`, [att.score, assessment.max_score]);
+        if (!fits.rows[0]?.ok) throw validationError("A script's score is above the linked exam's total, so it cannot be sent as it is.");
+        // One mark per learner and exam (mark_entries_assessment_learner_uidx). A replaced mark steps row_version by one
+        // (trigger mark_entries_version_step) and drops any absence flag (score and absence are exclusive).
+        await tx.query(
+          `INSERT INTO mark_entries (tenant_id, assessment_id, learner_id, score, marked_by, row_version)
+           VALUES ($1, $2, $3, $4, $5, 1)
+           ON CONFLICT (assessment_id, learner_id) DO UPDATE
+             SET score = EXCLUDED.score, absence = NULL, marked_at = now(), marked_by = EXCLUDED.marked_by,
+                 row_version = mark_entries.row_version + 1`,
+          [params.tenantId, paper.assessment_id, att.learner_id, att.score, auth.user.id],
+        );
+        await tx.query(
+          `UPDATE online_exam_attempts SET sent_to_gradebook_at = now() WHERE tenant_id = $1 AND id = $2`,
+          [params.tenantId, att.id],
+        );
+        written += 1;
+      }
+      return { ok: true, assessment_id: paper.assessment_id, written };
+    });
   });
 
   app.post("/v1/tenants/:tenantId/live-classes/token", async (request, reply) => {

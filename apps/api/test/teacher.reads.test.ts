@@ -379,6 +379,34 @@ describe("teacher reads", () => {
       for (const c of await ok("teacherA", "/chat/contacts", "contacts")) expect(Object.keys(c).sort()).toEqual(["full_name", "role", "user_id"]);
     });
 
+    it("every staff-role caller (school admin, driver, office staff) gets the same list without themselves, and no parent or student", async () => {
+      for (const [who, me] of [["admin", "Admin A"], ["driver", "Driver One"], ["office", "Office Staff"]] as const) {
+        const list = await contacts(who);
+        expect(list, who).toEqual(expect.arrayContaining(["Teacher A:teacher", "Teacher Two:teacher"]));
+        expect(list.some((c) => c.startsWith(`${me}:`)), who).toBe(false);
+        expect(list.some((c) => c.startsWith("Parent A") || c.startsWith("Student One")), who).toBe(false);
+      }
+    });
+
+    it("is paged by name with a stable order: following next_cursor gives the whole list once, and a sort is refused", async () => {
+      const whole = await ok("teacherA", "/chat/contacts", "contacts");
+      const names = whole.map((c) => (c.full_name as string).toLowerCase());
+      expect(names).toEqual([...names].sort());
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < 20; i++) {
+        const res = await get("teacherA", `/chat/contacts?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+        expect(res.statusCode, res.body).toBe(200);
+        const body = res.json() as { contacts: Array<{ user_id: string }>; page: { next_cursor: string | null } };
+        expect(body.contacts.length).toBeLessThanOrEqual(2);
+        seen.push(...body.contacts.map((c) => c.user_id));
+        cursor = body.page.next_cursor;
+        if (!cursor) break;
+      }
+      expect(seen).toEqual(whole.map((c) => c.user_id));
+      expect((await get("teacherA", "/chat/contacts?sort=full_name")).statusCode).toBe(400);
+    });
+
     it("a disabled account and an archived membership drop out", async () => {
       await whileChanged(`UPDATE users SET status = 'disabled' WHERE id = $1`, `UPDATE users SET status = 'active' WHERE id = $1`, [id.teacher3], async () => {
         expect((await contacts("teacherA")).some((c) => c.startsWith("Teacher Three"))).toBe(false);

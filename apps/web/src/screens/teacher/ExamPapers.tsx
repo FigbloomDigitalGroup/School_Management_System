@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ExamPaperChangeRefused, PAPER_KIND_LABEL, PAPER_MODE_LABEL, QUESTION_KIND_LABEL, addOption, aiCapabilities, applyPaperImport, blankQuestion, canAddOption, canManageExamPapers, canRemoveOption, changeQuestionKind,
+  ExamPaperChangeRefused, PAPER_KIND_LABEL, PAPER_MODE_LABEL, QUESTION_KIND_LABEL, addOption, aiCapabilities, apiPaperFieldChanges, apiPaperFieldsProblem, applyPaperImport, blankQuestion, canAddOption, canManageExamPapers, canRemoveOption, changeQuestionKind,
   createExamPaper, createOnlineExamPaper, deleteExamPaper, examPapersCapabilities,
-  fetchClassSizes, fetchCurrentTermExams, fetchExamPapers, fetchHomeworkSubjectsForClass, fetchMyTeachingPairs, fetchPaperContent, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses,
-  fromLocalInput, moveQuestion, onApi, paperStatus, paperWindow, publishProblem, questionsToCheck, removeOption,
+  fetchClassSizes, fetchExamPapers, fetchHomeworkSubjectsForClass, fetchLinkableExams, fetchMyTeachingPairs, fetchPaperContent, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses,
+  fromLocalInput, moveQuestion, onApi, paperStatus, paperWhenLabel, paperWindow, publishProblem, questionsToCheck, removeOption,
   flaggedQuestionsBanner, flaggedQuestionsProblem, saveExamQuestions, savePaperBody, savedPaperPublishProblem,
   setPaperFile, setPaperPublished, toLocalInput, totalPoints, updateExamPaper, updateOnlineExamPaper, validatePaper,
-  validateQuestions, windowLabel,
-  type ExamPaperRow, type PaperImportDraft, type PaperKind, type PaperMode, type QuestionDraft, type QuestionKind, type ReviewQuestion,
+  validateQuestions,
+  type ExamPaperRow, type OnlinePaperChanges, type PaperImportDraft, type PaperKind, type PaperMode, type QuestionDraft, type QuestionKind, type ReviewQuestion,
 } from "@figbloom/shared";
 import { AiPaperImportModal } from "../../components/AiPaperImport";
 import { AiQuestionsModal } from "../../components/AiQuestions";
@@ -24,6 +24,7 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { privateDocUrl, uploadExamPaperFile } from "../../lib/uploads";
 import { useAsync } from "../../lib/useAsync";
 import { ExamScripts } from "./ExamScripts";
+import { LinkField, ModeSwitch, ScheduleFields, colsProps, modeLockNote } from "./PaperFields";
 import { confirmDialog } from "../../components/ui/Confirm";
 
 type Option = { id: string; name: string };
@@ -180,7 +181,7 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
               { key: "class", header: "Class · subject", width: "1.1fr", render: (p: ExamPaperRow) => <Cell sub={p.subjectName}>{p.className}</Cell> },
               { key: "when", header: caps.scheduling ? "When" : "Created", width: "1.6fr", render: (p: ExamPaperRow) => (
                 <span className="text-[12.5px] text-ink-muted">
-                  {caps.scheduling ? windowLabel(p, now) : new Date(p.opensAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+                  {caps.scheduling ? paperWhenLabel(p, now) : new Date(p.opensAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
                 </span>
               ) },
               ...((caps.scheduling || caps.draftWorkflow)
@@ -264,7 +265,8 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
   const [examId, setExamId] = useState(paper?.examId ?? "");
   const [mode, setMode] = useState<PaperMode>(paper?.mode ?? "online");
   const [body, setBody] = useState("");
-  const [opensAt, setOpensAt] = useState(paper ? toLocalInput(paper.opensAt) : tomorrowMorning());
+  // API build: a paper never given an opening time opens when it is published, so the field starts empty (a new paper too).
+  const [opensAt, setOpensAt] = useState(paper ? (paper.opensWhenPublished ? "" : toLocalInput(paper.opensAt)) : onApi() ? "" : tomorrowMorning());
   const [closesAt, setClosesAt] = useState(toLocalInput(paper?.closesAt ?? null));
   const [duration, setDuration] = useState(paper?.durationMinutes ? String(paper.durationMinutes) : paper ? "" : "60");
   const [maxScore, setMaxScore] = useState(paper?.maxScore ? String(paper.maxScore) : "100");
@@ -278,20 +280,33 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
   // Set once a new paper is created, so a retry after a later step fails updates it rather than creating a second one.
   const createdId = useRef<string | null>(null);
 
-  const { data: content, loading: contentLoading } = useAsync(
-    () => (paper && caps.editPaper && !fixedPlace ? fetchPaperContent(paper.id) : Promise.resolve({ body: "", questions: [] })),
-    [paper?.id, caps.editPaper, fixedPlace],
+  // The typed text of a read-only paper comes from its own read (no list carries it). On the API build that read gives the text only: the
+  // questions of a saved paper are never sent to staff, so the edit form replaces them or leaves them (exam-papers-9).
+  const readsBody = !!paper && caps.editPaper && (!fixedPlace || (paper.mode === "read" && paper.hasBody === true));
+  const { data: content, loading: contentLoading, error: contentError } = useAsync(
+    () => (readsBody && paper ? fetchPaperContent(paper.id) : Promise.resolve({ body: "", questions: [] })),
+    [paper?.id, readsBody],
   );
+  // The paper's text as saved, to tell on Save whether it was edited (API build).
+  const savedBody = useRef("");
   useEffect(() => {
     if (!content) return;
+    savedBody.current = content.body;
     setBody(content.body);
     setQuestions(content.questions);
   }, [content]);
 
-  const { data: exams } = useAsync(
-    () => (caps.examLink ? fetchCurrentTermExams(tenant.id) : Promise.resolve([])),
-    [tenant.id, caps.examLink],
+  // On the API build the exams on offer depend on the paper's class and subject; Supabase lists the term's exams whatever they are.
+  const examClassId = onApi() ? classId : "";
+  const examSubjectId = onApi() ? subjectId : "";
+  const { data: exams, loading: examsLoading } = useAsync(
+    () => (caps.examLink ? fetchLinkableExams(tenant.id, examClassId, examSubjectId) : Promise.resolve([])),
+    [tenant.id, caps.examLink, examClassId, examSubjectId],
   );
+  // A new API paper's exam belonged to the class and subject chosen before: changing either clears it.
+  useEffect(() => {
+    if (!paper && onApi()) setExamId("");
+  }, [paper, classId, subjectId]);
 
   const { data: subjectList } = useAsync(
     async () => ({ classId, list: classId ? await scope.subjectsFor(classId) : [] }),
@@ -356,17 +371,30 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
     }
   }
 
+  /** The window and time allowed as the API takes them (ISO times, null when empty), or the sentence saying one is not a real time. */
+  function apiWindow(): { opensAt: string | null; closesAt: string | null; durationMinutes: number | null } | string {
+    const opens = fromLocalInput(opensAt);
+    const closes = fromLocalInput(closesAt);
+    if (opensAt && !opens) return "Pick a real opening time.";
+    if (closesAt && !closes) return "Pick a real closing time.";
+    return { opensAt: opens, closesAt: closes, durationMinutes: mode === "online" && duration.trim() ? Number(duration) : null };
+  }
+
   /**
-   * The API build makes the paper in one call, then publishes it if asked. A paper cannot be edited afterwards, so a failed
-   * publish closes the editor (saving again would make a second paper) and points to the Publish button in the list.
+   * The API build makes the paper in one call (every field of it, including a read-only paper's text, the window, the time allowed and
+   * the exam it counts towards), then publishes it if asked. A failed publish closes the editor (saving again would make a second paper)
+   * and points to the Publish button in the list.
    */
   async function saveApi(publish: boolean) {
     const cleanTitle = title.trim().replace(/\s+/g, " ");
     if (!classId) { setError("Pick the class."); return; }
     if (!subjectId) { setError("Pick the subject."); return; }
     if (!cleanTitle) { setError("Give the paper a title, e.g. Mid-term Mathematics Paper 1."); return; }
+    const win = apiWindow();
+    if (typeof win === "string") { setError(win); return; }
+    // A read-only paper has no online questions: any left in the builder (typed before switching) are not saved.
     let qs: QuestionDraft[] = [];
-    if (questions.length > 0) {
+    if (mode === "online" && questions.length > 0) {
       const q = validateQuestions(questions);
       if (!q.ok) { setError(q.message); return; }
       qs = q.value;
@@ -377,10 +405,12 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
         return;
       }
     }
+    const problem = apiPaperFieldsProblem({ mode, instructions, body: mode === "read" ? body : "", ...win, questionCount: qs.length });
+    if (problem) { setError(problem); return; }
     if (publish) {
-      // A learner's Exams page leaves out a paper with no questions, so publishing one would show them nothing.
-      const problem = publishProblem({ mode: "online", hasContent: false, questionCount: qs.length });
-      if (problem) { setError(problem); return; }
+      // A learner's Exams page leaves out an online paper with no questions, so publishing one would show them nothing.
+      const publishIssue = publishProblem({ mode, hasContent: mode === "read" && !!body.trim(), questionCount: qs.length });
+      if (publishIssue) { setError(publishIssue); return; }
     }
     setSaving(true);
     setError("");
@@ -392,6 +422,12 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
         title: cleanTitle,
         maxScore: qs.length > 0 ? totalPoints(qs) : Number(maxScore),
         questions: qs,
+        kind,
+        mode,
+        instructions,
+        body: mode === "read" ? body : "",
+        ...win,
+        examId: examId || null,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create the paper.");
@@ -404,28 +440,43 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
     }
     try {
       await setPaperPublished(id, true);
-      onSaved("Published. Learners in the class can see it.");
+      onSaved(`Published. Learners in the class can see it${win.opensAt && Date.parse(win.opensAt) > Date.now() ? " and when it opens" : ""}.`);
     } catch (err) {
       onSaved(`The paper was saved as a draft but not published: ${err instanceof Error ? err.message : "something went wrong"}. Press Publish in the list to try again.`, "error");
     }
   }
 
   /**
-   * Saves a paper that is already on the API: only what changed is sent (title, total marks, or a whole new set of questions). If a
-   * learner has started the paper the API refuses the marks and questions, and this editor locks them and says so; the title can
-   * still be saved (nothing in a refused request is kept, so the title is saved by pressing Save changes again).
+   * Saves a paper that is already on the API: only what changed is sent (title, total marks, a whole new set of questions, and the
+   * instructions, kind, mode, text, window, time allowed and exam link). If a learner has started the paper the API refuses the marks,
+   * the questions and a change of mode, and this editor locks them and says so; everything else can still be saved (nothing in a refused
+   * request is kept, so it is saved by pressing Save changes again).
    */
   async function saveApiEdit() {
     if (!paper) return;
     const cleanTitle = title.trim().replace(/\s+/g, " ");
     if (!cleanTitle) { setError("Give the paper a title, e.g. Mid-term Mathematics Paper 1."); return; }
-    const changes: { title?: string; maxScore?: number; questions?: QuestionDraft[] } = {};
+    const win = apiWindow();
+    if (typeof win === "string") { setError(win); return; }
+    const problem = apiPaperFieldsProblem({ mode, instructions, body: mode === "read" ? body : "", ...win, questionCount: 0 });
+    if (problem) { setError(problem); return; }
+    const changes: OnlinePaperChanges = apiPaperFieldChanges(paper, savedBody.current, {
+      kind, mode, instructions, body: mode === "read" ? body : "", ...win, examId: examId || null,
+    });
     if (cleanTitle !== paper.title) changes.title = cleanTitle;
-    if (replacing && !locked) {
-      if (questions.length === 0) { setError("Add at least one question, or choose Keep the current questions."); return; }
+    if (mode === "read") {
+      // A read-only paper has no questions; its total marks are what it is marked out of.
+      if (!locked && maxScore.trim() !== "" && Number(maxScore) !== paper.maxScore) {
+        const score = Number(maxScore);
+        if (!Number.isFinite(score) || score <= 0 || score > 10000) { setError("Total marks must be greater than 0 and at most 10000."); return; }
+        changes.maxScore = score;
+      }
+    } else if (replacing && !locked) {
+      if (questions.length === 0) { setError(paper.mode === "read" ? "Add at least one question: a paper sat online needs questions." : "Add at least one question, or choose Keep the current questions."); return; }
       const q = validateQuestions(questions);
       if (!q.ok) { setError(q.message); return; }
       changes.questions = q.value;
+      delete changes.clearQuestions;
     } else if (!locked && maxScore.trim() !== "" && Number(maxScore) !== paper.maxScore) {
       const score = Number(maxScore);
       if (!Number.isFinite(score) || score <= 0 || score > 10000) { setError("Total marks must be greater than 0 and at most 10000."); return; }
@@ -443,7 +494,11 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
         setReplacing(false);
         setQuestions([]);
         setMaxScore(paper.maxScore ? String(paper.maxScore) : "");
-        setError(`${err.message}${changes.title ? " Your new title hasn't been saved yet: press Save changes to keep it." : ""}`);
+        setMode(paper.mode);
+        // What the refused request also carried is not kept: the rest has to be saved by pressing Save changes again.
+        const refusedKeys = ["maxScore", "questions", "mode", "clearQuestions"];
+        const kept = Object.keys(changes).filter((k) => !refusedKeys.includes(k) && !(changes.mode !== undefined && (k === "body" || k === "durationMinutes")));
+        setError(`${err.message}${kept.length === 1 && kept[0] === "title" ? " Your new title hasn't been saved yet: press Save changes to keep it." : kept.length > 0 ? " Your other changes haven't been saved yet: press Save changes to keep them." : ""}`);
       } else {
         setError(err instanceof Error ? err.message : "Could not save.");
       }
@@ -472,13 +527,13 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
       title={paper ? "Edit paper" : "New paper"}
       blurb={locked
         ? (fixedPlace
-            ? "A learner has already started this paper, so its total marks and questions are fixed. You can still change the title."
+            ? "A learner has already started this paper, so its total marks, questions and whether it is sat online or read only are fixed. You can still change the title, instructions, times and the exam it counts towards."
             : "Learners have already started this paper, so its class, subject, type and questions are fixed. You can still change the title, instructions and times.")
         : fixedPlace
-          ? "Its class and subject are fixed once saved. Until a learner starts the paper you can change the title, total marks and questions; after that, only the title."
+          ? "Its class and subject are fixed once saved. Until a learner starts the paper you can change everything else; after that, the total marks, questions and whether it is sat online or read only are fixed."
           : caps.oneStepCreate
             ? (caps.editPaper
-                ? "You can change the title, total marks and questions later, until a learner starts the paper."
+                ? "You can change the paper later. Its total marks, questions and whether it is sat online or read only are fixed once a learner starts it."
                 : "A paper can't be changed or removed once it is created, so check the questions first.")
             : undefined}
       footNote={mode === "online" && questions.length ? `${questions.length} question${questions.length === 1 ? "" : "s"} · ${totalPoints(questions)} marks` : undefined}
@@ -487,7 +542,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
         caps.oneStepCreate && fixedPlace ? (
           <>
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="accent" disabled={saving} onClick={() => void saveApiEdit()}>{saving ? "Saving…" : "Save changes"}</Button>
+            <Button variant="accent" disabled={saving || contentLoading || !!contentError} onClick={() => void saveApiEdit()}>{saving ? "Saving…" : "Save changes"}</Button>
           </>
         ) : caps.oneStepCreate ? (
           <>
@@ -505,7 +560,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
       }
     >
       <div className="grid gap-3.5">
-        <div className="grid gap-3.5" style={{ gridTemplateColumns: caps.scheduling ? "1fr 1fr 1fr" : "1fr 1fr" }}>
+        <div {...colsProps(caps.scheduling ? "1fr 1fr 1fr" : "1fr 1fr", onApi())}>
           {caps.scheduling && (
             <SelectField id="ep-kind" label="Type" value={kind} onChange={(e) => setKind(e.target.value as PaperKind)}
               options={(Object.keys(PAPER_KIND_LABEL) as PaperKind[]).map((k) => ({ value: k, label: PAPER_KIND_LABEL[k] }))} />
@@ -523,47 +578,41 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
         )}
 
         {caps.readMode && (
-          <div>
-            <div className="mb-1.5 text-small font-semibold">How learners take it</div>
-            <div className="flex gap-2">
-              {(["online", "read"] as PaperMode[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  disabled={locked}
-                  onClick={() => setMode(m)}
-                  className="flex-1 rounded-lg border px-3.5 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-60"
-                  style={mode === m ? { borderColor: "#17402A", background: "#F1F6F2" } : { borderColor: "#D3DAD5" }}
-                >
-                  <div className="text-[13px] font-semibold">{m === "online" ? "Sit it online" : "Read only"}</div>
-                  <div className="mt-0.5 text-[11.5px] text-ink-faint">
-                    {m === "online" ? "Timed questions in the app. Multiple choice is marked for you." : "Learners open the paper and answer on paper, in class or at home."}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
+          <ModeSwitch
+            mode={mode}
+            api={onApi()}
+            locked={locked}
+            note={onApi() ? modeLockNote({ saved: !!paper, published, locked }) : undefined}
+            onChange={(m) => {
+              setMode(m);
+              // A saved read-only paper has no questions to keep: switching it to online goes straight to the question builder.
+              if (fixedPlace && paper) {
+                setReplacing(m === "online" && paper.mode === "read");
+                if (m === paper.mode) setQuestions([]);
+              }
+            }}
+          />
+        )}
+        {fixedPlace && paper && mode !== paper.mode && !locked && (
+          <p role="status" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3.5 py-2.5 text-[12.5px] leading-snug text-warn-ink">
+            {mode === "read"
+              ? "Saving will remove this paper's online questions and its time allowed. You will type the paper in below."
+              : "Saving will remove the typed paper. Add the questions below, and a time allowed if you want one."}
+          </p>
         )}
 
         {caps.scheduling && (
-          <div className="grid gap-3.5" style={{ gridTemplateColumns: mode === "online" ? "1fr 1fr 0.7fr" : "1fr 1fr" }}>
-            <TextField id="ep-opens" label="Opens" type="datetime-local" value={opensAt} onChange={(e) => setOpensAt(e.target.value)} />
-            <TextField id="ep-closes" label="Closes (optional)" type="datetime-local" value={closesAt} onChange={(e) => setClosesAt(e.target.value)} hint="Leave empty to keep it open." />
-            {mode === "online" && (
-              <TextField id="ep-duration" label="Time allowed (min)" type="number" min={1} max={600} value={duration} onChange={(e) => setDuration(e.target.value)} hint="Empty for no limit." />
-            )}
-          </div>
-        )}
-
-        {caps.examLink && (
-          <SelectField
-            id="ep-exam" label="Counts towards" value={examId} onChange={(e) => setExamId(e.target.value)}
-            options={[{ value: "", label: "Nothing: practice only" }, ...(exams ?? []).map((x) => ({ value: x.id, label: `${x.name} (this term)` }))]}
-            hint={mode === "online" ? "Pick a term exam to send the marked scores into the Gradebook from Scripts." : "Read-only papers are marked by hand: type the marks into the Gradebook as usual."}
+          <ScheduleFields
+            mode={mode} api={onApi()} opensAt={opensAt} closesAt={closesAt} duration={duration}
+            onOpens={setOpensAt} onCloses={setClosesAt} onDuration={setDuration}
           />
         )}
 
-        {caps.oneStepCreate && (fixedPlace ? !replacing : questions.length === 0) && (
+        {caps.examLink && (
+          <LinkField examId={examId} onChange={setExamId} exams={exams ?? undefined} mode={mode} api={onApi()} loading={examsLoading} />
+        )}
+
+        {caps.oneStepCreate && (fixedPlace ? !replacing : mode === "read" || questions.length === 0) && (
           <TextField
             id="ep-max-score"
             label="Total marks"
@@ -573,38 +622,57 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
             value={maxScore}
             disabled={locked}
             onChange={(e) => setMaxScore(e.target.value)}
-            hint={fixedPlace
-              ? (locked
-                ? "Fixed: a learner has started this paper."
-                : "Changing this does not change the marks of the questions already on the paper.")
-              : "Used when creating an online paper without inline questions, or add questions below."}
+            hint={mode === "read"
+              ? (locked ? "Fixed: a learner has started this paper." : "What the paper is marked out of. You mark it on paper, so this is only for the record.")
+              : fixedPlace
+                ? (locked
+                  ? "Fixed: a learner has started this paper."
+                  : "Changing this does not change the marks of the questions already on the paper.")
+                : "Used when creating an online paper without inline questions, or add questions below."}
           />
         )}
 
-        {(caps.fileAttachments || caps.readMode) && (
+        {(caps.fileAttachments || (caps.readMode && mode === "read")) && (
           <div className="rounded-lg border border-line-soft bg-page px-3.5 py-3">
             <div className="text-small font-semibold">{mode === "read" ? "The paper" : "Reference sheet (optional)"}</div>
             <p className="mt-0.5 text-[11.5px] text-ink-faint">
-              {mode === "read" ? "Upload it as a PDF, type it in below, or both. Learners can open it from when the paper opens." : "A formula sheet, map or passage learners can open while they sit the paper."}
+              {mode === "read"
+                ? (caps.fileAttachments
+                    ? "Upload it as a PDF, type it in below, or both. Learners can open it from when the paper opens."
+                    : "Type the paper in below. Learners can read it on screen from when the paper opens, and answer on paper. A PDF can't be uploaded on the new system yet.")
+                : "A formula sheet, map or passage learners can open while they sit the paper."}
             </p>
-            <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-              <input type="file" accept="application/pdf,image/*" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setRemoveFile(false); }} className="text-[12.5px]" />
-              {paper?.fileName && !file && !removeFile && (
-                <>
-                  <button type="button" className="text-[12.5px] font-semibold text-forest underline" onClick={() => void openFile()}>{paper.fileName}</button>
-                  <Button onClick={() => setRemoveFile(true)}>Remove</Button>
-                </>
-              )}
-            </div>
+            {caps.fileAttachments && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+                <input type="file" accept="application/pdf,image/*" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setRemoveFile(false); }} className="text-[12.5px]" />
+                {paper?.fileName && !file && !removeFile && (
+                  <>
+                    <button type="button" className="text-[12.5px] font-semibold text-forest underline" onClick={() => void openFile()}>{paper.fileName}</button>
+                    <Button onClick={() => setRemoveFile(true)}>Remove</Button>
+                  </>
+                )}
+              </div>
+            )}
             {mode === "read" && (
-              <textarea
-                aria-label="Type the paper"
-                className={`${TEXTAREA} mt-3`}
-                rows={8}
-                placeholder="Or type the paper here."
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-              />
+              <>
+                <textarea
+                  aria-label="Type the paper"
+                  className={`${TEXTAREA} ${caps.fileAttachments ? "mt-3" : "mt-2.5"}`}
+                  rows={caps.fileAttachments ? 8 : 12}
+                  placeholder={caps.fileAttachments ? "Or type the paper here." : "Type the paper here."}
+                  value={body}
+                  disabled={contentLoading}
+                  onChange={(e) => setBody(e.target.value)}
+                />
+                {!caps.fileAttachments && (
+                  <p className="mt-1 text-[11.5px] text-ink-faint" aria-live="polite">
+                    {contentLoading ? "Loading the paper…" : `${body.trim().length.toLocaleString("en-GB")} of 50,000 characters`}
+                  </p>
+                )}
+                {contentError && (
+                  <p className="mt-1.5 flex items-start gap-1.5 text-[12px] leading-snug text-warn-ink"><span aria-hidden>✕</span>Could not load the paper's text: {contentError.message}</p>
+                )}
+              </>
             )}
           </div>
         )}
@@ -623,8 +691,8 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
         )}
         {mode === "online" && fixedPlace && replacing && !locked && (
           <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3.5 py-2.5 text-[12.5px] leading-snug text-warn-ink">
-            <span>These questions will replace every question on the paper when you save. The total marks are set from their marks.</span>
-            <Button onClick={() => { setReplacing(false); setQuestions([]); }}>Keep the current questions</Button>
+            <span>{paper?.mode === "read" ? "These questions will make up the paper when you save. The total marks are set from their marks." : "These questions will replace every question on the paper when you save. The total marks are set from their marks."}</span>
+            {paper?.mode !== "read" && <Button onClick={() => { setReplacing(false); setQuestions([]); }}>Keep the current questions</Button>}
           </div>
         )}
         {mode === "online" && (!fixedPlace || (replacing && !locked)) && (

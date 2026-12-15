@@ -14,14 +14,16 @@ const ParentMaterials = lazy(() => import("../../screens/parent/Materials").then
 const ParentResults = lazy(() => import("../../screens/parent/Results").then((m) => ({ default: m.ParentResults })));
 const ParentSettings = lazy(() => import("../../screens/parent/Settings").then((m) => ({ default: m.ParentSettings })));
 const ParentStudyHelper = lazy(() => import("../../screens/parent/StudyHelper").then((m) => ({ default: m.ParentStudyHelper })));
+const ParentTimetable = lazy(() => import("../../screens/parent/Timetable").then((m) => ({ default: m.ParentTimetable })));
 
 /**
- * Every parent page on the new API (Home, Fees, Results, Homework, Learning materials, Sports & activities, Bus, Health,
+ * Every parent page on the new API (Home, Fees, Timetable, Results, Homework, Learning materials, Sports & activities, Bus, Health,
  * Issued items, Inbox, Chats, Account, Bloom study helper), served by `ApiParent.tsx` (which also holds the Home route).
  */
 export const pages: AreaPages = {
   parent: [
     { path: "parent/fees", element: <Lazy><ParentFees /></Lazy> },
+    { path: "parent/timetable", element: <Lazy><ParentTimetable /></Lazy> },
     { path: "parent/results", element: <Lazy><ParentResults /></Lazy> },
     { path: "parent/homework", element: <Lazy><ParentHomework /></Lazy> },
     { path: "parent/materials", element: <Lazy><ParentMaterials /></Lazy> },

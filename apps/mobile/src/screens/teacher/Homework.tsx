@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
 import {
   addNeed, createHomework, defaultGuide, deleteHomework, dueDateToText, DUE_IN_THE_PAST, EMPTY_GUIDE, fetchClassSizes, fetchMyHomework,
-  fetchTeacherClasses, fetchTeacherSubjectsForClass, formatShortDate, GUIDE_PLACEHOLDERS, guideToneFor, HAND_IN_OPTIONS, handedInLabel,
-  isGuideEmpty, minutesWords, NEED_CHIPS, notifyHomeworkParents, parseDueDate, PICK_A_DUE_DATE, removeNeed, retoneGuide, updateHomework,
+  fetchTeacherClasses, fetchTeacherSubjectsForClass, formatShortDate, fromLocalInput, GUIDE_PLACEHOLDERS, guideToneFor, HAND_IN_OPTIONS, handedInLabel,
+  isGuideEmpty, minutesWords, NEED_CHIPS, notifyHomeworkParents, PICK_A_DUE_DATE, removeNeed, retoneGuide, updateHomework,
   validateHomework,
   type ClassGroup, type HandIn, type HomeworkRow, type ParentGuide, type Subject,
 } from "@figbloom/shared";
@@ -11,8 +11,10 @@ import { accentFor, HIT } from "../../theme";
 import { PillPicker } from "../../components/PillPicker";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import { MediaLinks, useAttachments } from "../../components/MediaLinks";
+import { joinDateTime, splitDateTime } from "../../lib/dateInput";
 import type { TeacherSession } from "../../teacherNavigation";
 import { Button } from "../../ui/Button";
+import { DateTimeField } from "../../ui/DateTimeField";
 import { Field } from "../../ui/Field";
 import { EmptyState } from "../../ui/StateView";
 import { Tap } from "../../ui/Tap";
@@ -21,12 +23,15 @@ import { useTheme } from "../../ui/ThemeContext";
 
 /** Today as YYYY-MM-DD in the teacher's own timezone (toISOString alone is UTC, a day behind after midnight in Nairobi). */
 const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+const dayIsoFromDate = (ymd: string): string | null => {
+  const joined = joinDateTime(ymd, "00:00");
+  return joined ? fromLocalInput(joined) : null;
+};
+const dateFromDayIso = (iso: string | null): string => (iso ? splitDateTime(iso).date : "");
 
 /**
  * Homework for a class and subject the teacher teaches. Learners in the class
  * see it on their Work tab and mark it handed in; the list shows how many have.
- * The due date is a text box, like the dates on Leave: no native date picker yet. It is typed as day/month/year
- * (31/10/2026) and parseDueDate also takes the stored year-month-day; what is wrong is said under the box (FIG-1493).
  * "For parents" is the same guide as on web, folded away until the teacher
  * opens it; new work can be announced to the class's parents as it's set.
  */
@@ -39,7 +44,7 @@ export function TeacherHomework({ session }: { session: TeacherSession }) {
   const [subjectId, setSubjectId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const [dueOn, setDueOn] = useState("");
+  const [dueOn, setDueOn] = useState<string | null>(null);
   const [dueError, setDueError] = useState<string | null>(null);
   const [handIn, setHandIn] = useState<HandIn>("paper");
   const [guide, setGuide] = useState<ParentGuide>({ ...EMPTY_GUIDE, needs: [] });
@@ -107,7 +112,7 @@ export function TeacherHomework({ session }: { session: TeacherSession }) {
     setEditingId(null);
     setTitle("");
     setBody("");
-    setDueOn("");
+    setDueOn(null);
     setDueError(null);
     setHandIn("paper");
     setGuide(defaultGuide(cls?.level, cls?.form_level ?? 0));
@@ -122,7 +127,7 @@ export function TeacherHomework({ session }: { session: TeacherSession }) {
     setSubjectId(w.subjectId);
     setTitle(w.title);
     setBody(w.body);
-    setDueOn(dueDateToText(w.dueOn));
+    setDueOn(dayIsoFromDate(w.dueOn));
     setDueError(null);
     setHandIn(w.handIn);
     setGuide(w.guide ? { ...w.guide, needs: [...w.guide.needs] } : { ...EMPTY_GUIDE, needs: [] });
@@ -131,16 +136,14 @@ export function TeacherHomework({ session }: { session: TeacherSession }) {
   }
 
   async function save() {
-    // The date is read here, and what is wrong with it is said under its own box, not in the status line at the foot of the form.
-    // The other fields are still checked first, in the same order as before: a date that cannot be read reaches validateHomework as "".
-    const due = parseDueDate(dueOn);
+    const dueDate = dateFromDayIso(dueOn);
     const checked = validateHomework(
-      { classId: classId ?? "", subjectId: subjectId ?? "", title, body, dueOn: due.ok ? due.iso : "", handIn, guide },
+      { classId: classId ?? "", subjectId: subjectId ?? "", title, body, dueOn: dueDate, handIn, guide },
       localToday(),
       { allowPast: !!editingId },
     );
     if (!checked.ok) {
-      if (!due.ok && checked.message === PICK_A_DUE_DATE) { setDueError(due.message); setStatus(null); }
+      if (checked.message === PICK_A_DUE_DATE) { setDueError(PICK_A_DUE_DATE); setStatus(null); }
       else if (checked.message === DUE_IN_THE_PAST) { setDueError(`${DUE_IN_THE_PAST} Today is ${dueDateToText(localToday())}.`); setStatus(null); }
       else { setDueError(null); setStatus(checked.message); }
       return;
@@ -224,14 +227,13 @@ export function TeacherHomework({ session }: { session: TeacherSession }) {
               hint="To attach a worksheet, video or link, edit this homework on the web."
             />
 
-            <Field
+            <DateTimeField
               label="Due date"
+              mode="date"
               value={dueOn}
-              onChangeText={(v) => { setDueOn(v); setDueError(null); }}
-              placeholder="31/10/2026"
-              hint="Type it as day/month/year, for example 31/10/2026."
+              onChange={(v) => { setDueOn(v); setDueError(null); }}
+              min={editingId ? undefined : dayIsoFromDate(today) ?? undefined}
               error={dueError ?? undefined}
-              autoCorrect={false}
             />
 
 

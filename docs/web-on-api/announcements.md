@@ -15,6 +15,9 @@ The composer's reach counts on the API build (W2.18). The API half is `GET /comm
   learners. A school with a primary and a secondary level that share a year number would reach both.
 - If the reach cannot be read (the sender lacks `resource.announcement.write`, or the call fails) the composer shows **no number**,
   never a zero, and sending is not blocked.
+- **"Recently sent" shows the school's own announcements only.** It asks for `published=true&exclude_personal=true&limit=5`, so notices to
+  ONE person (leave approvals, behaviour entries, class promotion notices, one row per recipient) do not fill its five slots. They
+  stay announcement rows and still reach the recipient's inbox (`apps/api/docs/ANNOUNCEMENT-INBOX.md`).
 
 ## Hidden on the API build, and why
 

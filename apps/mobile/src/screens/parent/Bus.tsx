@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { AppState, Image, RefreshControl, ScrollView, Text, View } from "react-native";
-import { isLive, listBusUpdates, myChildBus, subscribeBusUpdates, subscribeVehiclePositions, type BusOnRoute, type BusUpdate } from "@figbloom/shared";
+import { Image, RefreshControl, ScrollView, Text, View } from "react-native";
+import { isLive, listBusUpdates, myChildBus, startPolling, subscribeBusUpdates, subscribeVehiclePositions, type BusOnRoute, type BusUpdate } from "@figbloom/shared";
 import { accentFor } from "../../theme";
 import { useChild, useChildren, useTenantId } from "../../data";
 import { Skeleton } from "../../components/Skeleton";
 import { BusMap } from "../../components/BusMap";
+import { PHONE_POLL_MS, recheckMs } from "../../lib/pollEnv";
 import { useRouteTrace } from "../../lib/useRouteTrace";
 import { useTheme } from "../../ui/ThemeContext";
 
@@ -16,7 +17,10 @@ interface Ride { childId: string; first: string; bus: BusOnRoute | null; routeNa
 const ICON: Record<BusUpdate["kind"], string> = { trip_started: "🚌", distance: "📍", arrived: "✅", delay: "⏱", boarded: "🟢", alighted: "🏠", absent: "⚠️", breakdown: "🛠" };
 /**
  * Positions arrive live (subscribeVehiclePositions); this slower refresh is the safety net for a
- * dropped connection or a missed event, and it re-reads which bus a child rides.
+ * dropped connection or a missed event, and it re-reads which bus a child rides. On the API build
+ * there is no live feed (and a family may not read the fleet): this read is how the bus moves, so it
+ * runs at PHONE_POLL_MS.bus (10 s) there. It pauses while the app is in the background and asks once
+ * more when the app is back in front (src/lib/pollEnv.ts).
  */
 const REFRESH_MS = 30_000;
 /** "Updated 2 min ago" and the on-the-road dot are re-worked this often between pings. */
@@ -77,9 +81,7 @@ export function ParentBus() {
 
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), REFRESH_MS);
-    // Coming back to the app (say, from a push notification): catch up at once.
-    const sub = AppState.addEventListener("change", (st) => { if (st === "active") void load(); });
+    const stopRefresh = startPolling(load, { intervalMs: recheckMs(REFRESH_MS, PHONE_POLL_MS.bus) });
     const off = subscribeBusUpdates(tenantId, (u) => {
       if (u.student_ids.some((id) => ids.includes(id))) setUpdates((prev) => [u, ...prev.filter((p) => p.id !== u.id)]);
     });
@@ -89,7 +91,7 @@ export function ParentBus() {
       setNow(Date.now());
     });
     const clock = setInterval(() => setNow(Date.now()), CLOCK_MS);
-    return () => { clearInterval(timer); clearInterval(clock); sub.remove(); off(); offPositions(); };
+    return () => { stopRefresh(); clearInterval(clock); off(); offPositions(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by id list
   }, [load, tenantId]);
 

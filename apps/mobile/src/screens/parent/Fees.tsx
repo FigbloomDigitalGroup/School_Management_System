@@ -1,6 +1,6 @@
 import { ScrollView, Text, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
-import { itemsForStudent } from "@figbloom/shared";
+import { itemsForStudent, type FeeItem } from "@figbloom/shared";
 import { accentFor } from "../../theme";
 import { useChild, useFeeItems, useParentProfileId, useTenantId, useTermLabel } from "../../data";
 import { FeesView } from "../../components/FeesView";
@@ -15,7 +15,10 @@ export function ParentFees() {
   const termLabel = useTermLabel();
   const tenantId = useTenantId();
   const profileId = useParentProfileId();
-  const items = itemsForStudent(feeItems as never, { boarding: child.boarding }, child.formLevel, child.classLevel);
+  const structureItems = itemsForStudent(feeItems as never, { boarding: child.boarding }, child.formLevel, child.classLevel);
+  const items: FeeItem[] = structureItems.length > 0
+    ? structureItems
+    : child.feeLines.map((l) => ({ id: l.id, tenant_id: tenantId, term_id: "", name: l.name, amount_cents: l.amountCents, applies_to: "all", form_level: null }));
   const a = accentFor(accent);
   const tint = index === 0 ? a.deep : a.hex;
 

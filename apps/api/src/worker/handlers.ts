@@ -1,4 +1,5 @@
 import { settlePrompt } from "../modules/finance/mpesa.js";
+import { FixedProviderSource, type MpesaProviderSource } from "../modules/finance/mpesaCredentials.js";
 import type { MpesaProvider, StkQueryResult } from "../modules/finance/mpesaProvider.js";
 import type { PushProvider } from "../modules/notifications/pushProvider.js";
 import { processNotificationOutboxJob } from "../modules/notifications/service.js";
@@ -21,9 +22,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * push vendor integration.
  */
 export function workerHandlers(
-  provider: MpesaProvider,
+  providers: MpesaProvider | MpesaProviderSource,
   deps?: { pushProvider?: PushProvider; storageProvider?: StorageProvider },
 ): Record<string, JobHandler> {
+  // a single provider (PayHero, a test fake) serves every school; a source finds each school's own Daraja connection (migration 176)
+  const source: MpesaProviderSource = "forQuery" in providers ? providers : new FixedProviderSource(providers);
   return {
     "notification.dispatch": async (ctx) => {
       await processNotificationOutboxJob(ctx, deps?.pushProvider);
@@ -76,13 +79,16 @@ export function workerHandlers(
     "mpesa.stk_settle": async (ctx) => {
       const paymentId = ctx.payload.paymentId;
       if (typeof paymentId !== "string" || !UUID.test(paymentId)) throw new PermanentJobError("invalid_payload");
-      const payment = await ctx.inTenant(async (tx) => {
+      const loaded = await ctx.inTenant(async (tx) => {
         const res = await tx.query<{ status: string; checkout_request_id: string | null }>(
           `SELECT status, checkout_request_id FROM finance_payments WHERE tenant_id = $1 AND id = $2 AND method = 'mpesa'`,
           [ctx.tenantId, paymentId],
         );
-        return res.rows[0] ?? null;
+        // the school's own connection, read in the same short transaction; Safaricom is asked after it, never inside one
+        return { payment: res.rows[0] ?? null, provider: await source.forQuery(tx, ctx.tenantId) };
       });
+      const payment = loaded.payment;
+      const provider = loaded.provider;
       if (!payment) throw new PermanentJobError("payment_not_visible");
       if (payment.status !== "pending" && !payment.checkout_request_id) return;
       if (!payment.checkout_request_id) {

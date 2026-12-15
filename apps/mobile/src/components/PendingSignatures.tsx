@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Linking, Text, View } from "react-native";
 import {
-  CAPACITY_LABEL, fetchDocumentSignatures, fetchMySignatureRequests, fileLink, signatureFor, signDocuments, supabase,
+  CAPACITY_LABEL, fetchDocumentSignatures, fetchMySignatureRequests, fetchSignableAttachmentIds, fileLink, signatureFor, signDocuments,
   type SignatureMark as Mark, type SignatureRequest, type StoredSignature,
 } from "@figbloom/shared";
 import { fileHash } from "../lib/signing";
@@ -98,8 +98,9 @@ export function MessageToSign({ announcementId, tint }: { announcementId: string
   const [ids, setIds] = useState<string[]>([]);
   useEffect(() => {
     let alive = true;
-    supabase().from("attachments").select("id").eq("announcement_id", announcementId).eq("needs_signature", true)
-      .then(({ data }) => { if (alive) setIds(((data ?? []) as { id: string }[]).map((r) => r.id)); });
+    // A read that fails leaves nothing to sign, as it always did here.
+    fetchSignableAttachmentIds(announcementId).catch(() => [] as string[])
+      .then((found) => { if (alive) setIds(found); });
     return () => { alive = false; };
   }, [announcementId]);
   return ids.length ? <PendingSignatures tint={tint} onlyDocIds={ids} compact /> : null;

@@ -49,14 +49,14 @@ afterEach(() => {
 });
 
 describe("capabilities & helpers", () => {
-  it("shows the reach counts but not the parents/learners/both choice on the API (the server ignores it), hides attachments, signatures, aiHelper and smsAndEmail, and enables all on Supabase", () => {
+  it("shows the reach counts and attachments but not the parents/learners/both choice on the API (the server ignores it), hides signatures, aiHelper and smsAndEmail, and enables all on Supabase", () => {
     initBackend({ kind: "supabase" });
     expect(announcementsCapabilities()).toEqual({
       reachCounts: true, recipientsChoice: true, attachments: true, signatures: true, aiHelper: true, smsAndEmail: true,
     });
     initBackend({ kind: "api", apiUrl: BASE });
     expect(announcementsCapabilities()).toEqual({
-      reachCounts: true, recipientsChoice: false, attachments: false, signatures: false, aiHelper: false, smsAndEmail: false,
+      reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, smsAndEmail: false,
     });
   });
 
@@ -92,6 +92,38 @@ describe("fetchAnnouncementsData on API", () => {
     expect(d.recent.map((r) => r.subject)).toEqual(["Newer notice", "Older notice"]);
     expect(d.byRole).toEqual({ everyone: 0, parents: 0, students: 0, teachers: 0, staff: 0 });
     expect(api.calls.find((c) => c.path === `${P}/communications/announcements`)?.query.get("published")).toBe("true");
+  });
+
+  it("asks only for the school's own announcements: published, personal notices left out, the 5 newest", async () => {
+    boot({
+      [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+      [`GET ${P}/classes`]: list("classes", [klass()]),
+      [`GET ${P}/communications/announcements`]: list("announcements", [announcement()]),
+    });
+    await fetchAnnouncementsData(T);
+    const calls = api.callsTo(`GET ${P}/communications/announcements`);
+    expect(calls).toHaveLength(1);
+    expect(Object.fromEntries(calls[0]!.query)).toEqual({ published: "true", exclude_personal: "true", limit: "5" });
+  });
+
+  it("shows the 5 newest of the rest when one-person notices are many (the server leaves them out; the page does not filter them itself)", async () => {
+    // A server as the API now is: personal notices (audience kind user) are the newest rows, and exclude_personal=true drops them
+    // before the limit is applied, so the five slots are all school announcements.
+    const personal = Array.from({ length: 7 }, (_, i) =>
+      announcement({ id: `p${i}`, subject: `Personal ${i}`, audience: { kind: "user", user_id: `u${i}` }, published_at: `2026-11-30T0${i}:00:00Z` }));
+    const school = Array.from({ length: 6 }, (_, i) =>
+      announcement({ id: `s${i}`, subject: `School ${i}`, audience: { kind: "whole_school" }, published_at: `2026-11-2${i}T09:00:00Z` }));
+    boot({
+      [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+      [`GET ${P}/classes`]: list("classes", [klass()]),
+      [`GET ${P}/communications/announcements`]: (call) => {
+        const rows = [...personal, ...school].filter((a) => call.query.get("exclude_personal") !== "true" || (a.audience as { kind: string }).kind !== "user");
+        const newest = rows.sort((a, b) => String(b.published_at).localeCompare(String(a.published_at))).slice(0, Number(call.query.get("limit")));
+        return list("announcements", newest);
+      },
+    });
+    const d = await fetchAnnouncementsData(T);
+    expect(d.recent.map((r) => r.subject)).toEqual(["School 5", "School 4", "School 3", "School 2", "School 1"]);
   });
 
   it("returns an empty class list without failing when a communication-only user cannot read classes (403)", async () => {

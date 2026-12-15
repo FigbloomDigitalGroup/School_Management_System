@@ -44,6 +44,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "transport_my_children()": { secdef: true, grantees: ["figbloom_app"], why: "guardian_accounts is owner-only: resolves only the calling guardian account's linked, active learners in the current tenant" },
   // Migration 099: family reads (docs/FAMILY-READS.md)
   "family_my_children()": { secdef: true, grantees: ["figbloom_app"], why: "guardian_accounts is owner-only: the calling account's children in the current school (live link, active account, parent membership, active guardian record, live relationship, active learner); no argument, so no other account can be asked about" },
+  // Migration 147: a teacher starts a chat with a parent (docs/CHAT-CONTACTS.md)
+  "teacher_chat_parents()": { secdef: true, grantees: ["figbloom_app"], why: "guardian_accounts is owner-only: the parent accounts may_talk (110) allows the CALLING teacher to chat with (live teacher membership and active staff record; parent with a live membership, active account, live account link, active guardian record, live link, active learner in an active class of the current year the caller teaches); one row per parent with a name and a reason naming only the learners of the caller's own classes; no argument, so nobody else can be asked about; no e-mail, phone or login id; writes nothing" },
   // Migration 117: "Request Figbloom HR" (docs/HR-HANDOFF.md, H1)
   "hr_record_request()": { secdef: true, grantees: ["figbloom_app"], why: "tenants is SELECT-only for figbloom_app: records the school's request for HR (hr_requested_at / hr_requested_by) for the school and person of the request (app.tenant_id / app.user_id, no argument), keeps the first request, and refuses (42501) without them, for a platform super admin, a suspended school, or anyone not an active staff member of the school or a delegated organisation administrator for its Fees area" },
   // Migration 121: the platform incident list (docs/PLATFORM-CONSOLE.md section 3.4, owner decision D5)
@@ -75,6 +77,11 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 110: student accounts (docs/STUDENT-ACCOUNTS.md)
   "student_my_learner()": { secdef: true, grantees: ["figbloom_app"], why: "learner_accounts is owner-only: the calling account's own learner in the current school (live link, active account, student membership, active learner); no argument, so no other account can be asked about" },
   "student_account_actor_may_manage(uuid)": { secdef: true, grantees: [], why: "internal: is the GUC actor the school office of the tenant in context (super administrator, school administrator, or teacher/staff holding the People area)" },
+  // Migration 150 (bulk invitations, docs/BULK-INVITATIONS.md).
+  "account_bulk_invite_staff(uuid,jsonb,boolean,timestamp with time zone)": { secdef: true, grantees: ["figbloom_app"], why: "school administrator only (re-checked): loops over staff records, one subtransaction each, calling account_create_invitation (and account_revoke_invitation for a re-send); account_tokens is owner-only; returns outcomes and, for a new invitation only, the address to e-mail" },
+  "guardian_bulk_invite(uuid,jsonb,boolean,timestamp with time zone)": { secdef: true, grantees: ["figbloom_app"], why: "school administrator only (re-checked): loops over guardian records under the guardian row lock, one subtransaction each, calling guardian_create_invitation by e-mail; guardian_invitations and guardian_accounts are owner-only" },
+  "student_account_create_many(uuid,jsonb)": { secdef: false, grantees: ["figbloom_app"], why: "INVOKER, no privilege of its own: loops over learners calling student_account_create (office check, ST- number, audit) in one subtransaction each" },
+  "invitation_people(uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "who has not signed in yet, per kind (staff, guardians, learners): invitation state and newest session of the linked account from owner-only tables; actor re-checked; no address, phone, token or admission number" },
   "student_account_create(uuid,uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "the school office makes a learner's login (Argon2id hash from the API, must_change_password, ST- number under the per-school login-id lock, one live login per learner); audited" },
   "student_account_reset_password(uuid,uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "the school office sets a new one-time password hash on a live learner login, forces a change and ends every session; audited" },
   "student_account_revoke(uuid,uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "the school office revokes a learner login (final): link closed, student membership archived, sessions ended; audited" },
@@ -83,15 +90,46 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 105: org console (docs/ORG-CONSOLE.md)
   "org_my_audit_events(uuid,timestamp with time zone,uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "security_audit_events has no SELECT grant: the CALLER's own events (actor from app.user_id, no actor argument) about one organisation they administer (re-checked in the database: org_admin of an active organisation); no ip column; at most 201 rows" },
   // Migration 133: the school kind on the organisation school list (docs/ORG-CONSOLE.md, W1.10a)
+  "org_school_admins(uuid,uuid)": { secdef: true, grantees: ["figbloom_app"], why: "school_memberships is tenant-scoped (forced RLS) and an org admin has no school context: the active school administrators of ONE school of an organisation the CALLER (app_current_user_id) administers; name, e-mail, status, since; 42501 for anything else; at most 200 rows" },
   "org_school_kinds(uuid[])": { secdef: true, grantees: ["figbloom_app"], why: "school_profiles is tenant-scoped (forced RLS) and an org admin has no school context: the CALLER's own schools' institution_type only (actor from app.user_id, no actor argument; only active organisations the actor is an org_admin of); no other profile column; at most 500 ids per call" },
+  "org_school_updated_at(uuid[])": { secdef: true, grantees: ["figbloom_app"], why: "school_profiles is tenant-scoped (forced RLS) and an org admin has no school context: the CALLER's own schools' COALESCE(school_profiles.updated_at, tenants.created_at) only (actor from app.user_id, no actor argument; only active organisations the actor is an org_admin of); no other profile column; at most 500 ids per call" },
+  // Migration 167: shared public holidays (Decision #1)
+  "platform_upsert_public_holiday(text,date,text)": { secdef: true, grantees: ["figbloom_app"], why: "public_holidays has SELECT-only for figbloom_app; re-checks super_admin from app_current_user_id() and audits" },
+  "platform_delete_public_holiday(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "public_holidays has SELECT-only for figbloom_app; re-checks super_admin from app_current_user_id() and audits" },
+  // Migration 168: Figbloom console platform-schools & platform-sync (Point 4)
+  "platform_console_list_schools()": { secdef: true, grantees: ["figbloom_app"], why: "aggregate counts and school-admin emails only for server-to-server console.figbloom.org" },
+  "platform_console_set_school_status(uuid,text,text,text)": { secdef: true, grantees: ["figbloom_app"], why: "suspend/reactivate school for console.figbloom.org, preserving previous_status and auditing" },
+  "platform_sync_enqueue(text,uuid,uuid,jsonb)": { secdef: true, grantees: ["figbloom_app"], why: "enqueues item into owner-only platform_sync_queue" },
+  "platform_sync_claim_due(integer)": { secdef: true, grantees: ["figbloom_app", "figbloom_worker"], why: "claims due platform_sync_queue rows under SKIP LOCKED" },
+  "platform_sync_mark_result(uuid,boolean,text,timestamp with time zone)": { secdef: true, grantees: ["figbloom_app", "figbloom_worker"], why: "records delivery or retry backoff on owner-only platform_sync_queue" },
+  "platform_school_link_upsert(uuid,text,boolean,text)": { secdef: true, grantees: ["figbloom_app", "figbloom_worker"], why: "updates platform_school_links from platform-sync" },
+  "platform_org_link_upsert(uuid,text)": { secdef: true, grantees: ["figbloom_app", "figbloom_worker"], why: "updates owner-only platform_organization_links from platform-sync" },
+  "platform_org_decision_apply(uuid,text,text,text,timestamp with time zone,text)": { secdef: true, grantees: ["figbloom_app", "figbloom_worker"], why: "idempotent ordered organization status update from platform" },
+  "platform_webhook_record_delivery(text,text,boolean)": { secdef: true, grantees: ["figbloom_app"], why: "records signed platform webhook delivery id on owner-only table" },
+  "platform_staff_left_apply(uuid,uuid,text,text)": { secdef: true, grantees: ["figbloom_app"], why: "idempotent hr.employee.left archival and session revocation in tenant" },
+  // Migration 169: Figbloom Cognito staff/admin sign-in & PLATFORM_MEMBERS
+  "auth_resolve_figbloom_staff_user(text,text,boolean)": { secdef: true, grantees: ["figbloom_app"], why: "resolves active staff/admin by Figbloom sub or verified email without ever creating users or allowing learners/guardians" },
+  "auth_can_switch_figbloom_account(text)": { secdef: true, grantees: ["figbloom_app"], why: "checks whether portal sub belongs to an active staff/admin before account switch revokes session" },
+  "auth_create_figbloom_exchange(text,uuid,text,text,timestamp with time zone)": { secdef: true, grantees: ["figbloom_app"], why: "stores SHA-256 of 60s single-use SPA exchange code in owner-only figbloom_auth_exchanges" },
+  "auth_consume_figbloom_exchange(text)": { secdef: true, grantees: ["figbloom_app"], why: "atomically consumes a single-use exchange code hash" },
+  "auth_mark_session_cognito(uuid,uuid)": { secdef: true, grantees: ["figbloom_app"], why: "marks a newly minted session as cognito without altering auth_mint_session signature" },
+  "auth_figbloom_session_context(uuid,uuid,uuid)": { secdef: true, grantees: ["figbloom_app"], why: "returns auth_method, active Figbloom sub, and authorized platform_tenant_id for the session" },
+  "auth_link_figbloom_identity(uuid,text,text,text)": { secdef: true, grantees: ["figbloom_app"], why: "idempotently links an active user to a Figbloom Cognito sub and audits link events" },
+  // Migration 170: member sync for a user just linked to Figbloom
+  "platform_member_enqueue_for_user(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "queues one member sync row per linked school for an active staff user, reading the sub from the user's own identity (the identity plane cannot read school_memberships or platform_school_links)" },
   // Migration 106: the school's audit log (docs/SCHOOL-AUDIT.md)
   "school_audit_events(text,timestamp with time zone,text,timestamp with time zone,uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "security_audit_events has no SELECT grant: the business events of the school of the request (tenant from app.tenant_id, no tenant argument; refused without a school and an account); sign-in, session, two-step, refusal, read and unlisted events are never returned, nor the detail and ip columns; at most 201 rows" },
   "transport_fanout_notifications(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "tenant-bound fan-out of a trip event to linked guardian accounts (deduplicated); guardian_accounts is owner-only" },
   "worker_prune_vehicle_locations(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded privacy retention cleanup for expired GPS locations" },
+  "worker_enforce_retention_policies(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded cleanup of departed visitor logs past configured school_retention_policies when auto_archive_enabled is true" },
   "auth_mfa_state(uuid,uuid,text[])": { secdef: true, grantees: ["figbloom_app"], why: "identity-level MFA decision (required / assured / enrolled) for one session; the one enforcement query" },
   "mfa_clear_own_assurance()": { secdef: true, grantees: ["figbloom_app"], why: "drops MFA assurance on the caller's own sessions when the factor is disabled" },
   "mfa_admin_reset(uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "audited lost-device reset by an authorised administrator; never self, never a peer administrator" },
   "auth_stamp_session_mfa(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "stamps sessions.mfa_verified_at for app_current_user_id() only after MFA verification" },
+  // Migration 171: the fixed step code of a DEMO account (docs/MFA-DESIGN.md, "Demo step codes")
+  "auth_demo_step_code_ok(text)": { secdef: true, grantees: ["figbloom_app"], why: "mfa_demo_codes is owner-only: answers for the CALLER only (app.user_id) whether a code is their demo step code (true), is not (false) or they have none (NULL); never takes a user id, so it cannot try codes against somebody else" },
+  // Migration 172: self-service account deletion (docs/DELETE-OWN-ACCOUNT.md)
+  "auth_delete_own_account(uuid,text,inet)": { secdef: true, grantees: ["figbloom_app"], why: "users, sessions, account_tokens and mfa_demo_codes have no direct runtime DELETE/UPDATE grants: derives the caller strictly from p_session_id + app_current_user_id(), refuses the last active platform/org/school admin, scrubs identity PII, revokes links/tokens/MFA/sessions, and audits auth.account.deleted" },
   // Migrations 089-094 (notifications, S3 storage, exports, medication, curriculum catalogue, transport incidents)
   "device_tokens_revoke(uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "revokes own device token (bound to app_current_user_id()) with audit" },
   "device_tokens_mark_invalid(uuid,text)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only auto-revocation of expired/unregistered push tokens" },
@@ -192,6 +230,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 013 (WP-A1 review R-02, R-04).
   "auth_change_own_password(uuid,text,text,inet)": { secdef: true, grantees: ["figbloom_app"], why: "the only write path to users.password_hash; account derived from the session, compare-and-swap, audited" },
   "prune_idempotency_keys(interval,integer)": { secdef: false, grantees: [], why: "owner-run housekeeping; not an API call" },
+  // Migration 162 (restores R-02 after 157 granted UPDATE on users).
+  "auth_update_own_profile(uuid,boolean,text,boolean,text,boolean,text,boolean,uuid,inet)": { secdef: true, grantees: ["figbloom_app"], why: "the only write path to users.full_name, phone, second_phone and avatar_object_id; account derived from the session, audited" },
   // Migration 014 (OD-1 / R-02 session mint containment).
   "auth_hmac_sha256_hex(bytea,bytea)": { secdef: false, grantees: [], why: "internal HMAC helper; not an API call" },
   "auth_hmac_hex_equals(text,text)": { secdef: false, grantees: [], why: "internal constant-time compare; not an API call" },
@@ -218,6 +258,11 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
     secdef: true,
     grantees: ["figbloom_app"],
     why: "session validate + throttled last_seen write",
+  },
+  "auth_touch_session_v2(text,double precision,boolean)": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "session validate + throttled last_seen write with non-activity poll flag (177)",
   },
   "auth_revoke_session(uuid,uuid,timestamp with time zone,text,text)": {
     secdef: true,
@@ -546,6 +591,12 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
     grantees: ["figbloom_app"],
     why: "guardian_accounts is owner-only: the parent accounts to tell about ONE serious entry, and only for the person who recorded it in the last 10 minutes, when the school lets families see that kind of entry; opaque account ids only",
   },
+  // Migration 149 (family notices on class promotion, docs/CLASS-PROMOTION.md).
+  "class_promotion_notice_users(uuid,uuid[])": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "guardian_accounts and learner_accounts are owner-only: the accounts to tell about learners THIS transaction has just promoted out of the class (membership ended now, and either taken off the roll now with a reason, or placed now by the caller in a later year); live guardian and learner logins only; at most 500 learners; opaque (learner, account) ids only; writes nothing",
+  },
   // Migration 055 (leave).
   "leave_requests_guard()": {
     secdef: false,
@@ -567,6 +618,8 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "mfa_clear_own_assurance()",
   "mfa_admin_reset(uuid,text)",
   "auth_stamp_session_mfa(uuid)",
+  "auth_demo_step_code_ok(text)",
+  "auth_delete_own_account(uuid,text,inet)",
   "auth_mark_reauthenticated(uuid)",
   "finance_unmatched_list(text,uuid,boolean,integer,text,integer)",
   "finance_unmatched_get(uuid)",
@@ -621,20 +674,49 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "transport_my_children()",
   "family_my_children()",
   "behaviour_notice_family_users(uuid)",
+  "class_promotion_notice_users(uuid,uuid[])",
   "student_my_learner()",
+  "teacher_chat_parents()",
+  "account_bulk_invite_staff(uuid,jsonb,boolean,timestamp with time zone)",
+  "guardian_bulk_invite(uuid,jsonb,boolean,timestamp with time zone)",
+  "invitation_people(uuid,text)",
   "student_account_create(uuid,uuid,text)",
   "student_account_reset_password(uuid,uuid,text)",
   "student_account_revoke(uuid,uuid,text)",
   "student_account_status(uuid,uuid)",
   "org_my_audit_events(uuid,timestamp with time zone,uuid,integer)",
+  "org_school_admins(uuid,uuid)",
   "org_school_kinds(uuid[])",
+  "org_school_updated_at(uuid[])",
+  "platform_upsert_public_holiday(text,date,text)",
+  "platform_delete_public_holiday(uuid)",
+  "platform_console_list_schools()",
+  "platform_console_set_school_status(uuid,text,text,text)",
+  "platform_sync_enqueue(text,uuid,uuid,jsonb)",
+  "platform_sync_claim_due(integer)",
+  "platform_sync_mark_result(uuid,boolean,text,timestamp with time zone)",
+  "platform_school_link_upsert(uuid,text,boolean,text)",
+  "platform_org_link_upsert(uuid,text)",
+  "platform_org_decision_apply(uuid,text,text,text,timestamp with time zone,text)",
+  "platform_webhook_record_delivery(text,text,boolean)",
+  "platform_staff_left_apply(uuid,uuid,text,text)",
+  "auth_resolve_figbloom_staff_user(text,text,boolean)",
+  "auth_can_switch_figbloom_account(text)",
+  "auth_create_figbloom_exchange(text,uuid,text,text,timestamp with time zone)",
+  "auth_consume_figbloom_exchange(text)",
+  "auth_mark_session_cognito(uuid,uuid)",
+  "auth_figbloom_session_context(uuid,uuid,uuid)",
+  "auth_link_figbloom_identity(uuid,text,text,text)",
+  "platform_member_enqueue_for_user(uuid)",
   "school_audit_events(text,timestamp with time zone,text,timestamp with time zone,uuid,integer)",
   "auth_credential_by_email(text)",
   "auth_credential_by_login_id(uuid,text)",
   "auth_password_credential(uuid)",
   "auth_change_own_password(uuid,text,text,inet)",
+  "auth_update_own_profile(uuid,boolean,text,boolean,text,boolean,text,boolean,uuid,inet)",
   "auth_mint_session(uuid,text,timestamp with time zone,uuid,uuid,text,inet,text,uuid,timestamp with time zone,text,text)",
   "auth_touch_session(text,double precision)",
+  "auth_touch_session_v2(text,double precision,boolean)",
   "auth_revoke_session(uuid,uuid,timestamp with time zone,text,text)",
   "auth_revoke_all_user_sessions(uuid,uuid,uuid,timestamp with time zone,text,text)",
   "auth_set_session_tenant(uuid,uuid,uuid,uuid,timestamp with time zone,text,text)",

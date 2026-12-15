@@ -190,6 +190,9 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
   };
 }
 
+/** Invoices written per INSERT by billTerm (their lines follow in one INSERT): bounds the size of one statement, not the transaction. */
+const BILLING_BATCH = 500;
+
 /**
  * Bill a term (legacy bill_term + planTermBilling, now computed by the SERVER): for every active
  * learner, total = sum of the term's active fee items that apply to the learner (all / boarders / day /
@@ -199,7 +202,7 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
  */
 export async function billTerm(
   tx: Tx,
-  input: { tenantId: string; actorUserId: string; term_id: string; due_on: string; ip?: string | null },
+  input: { tenantId: string; actorUserId: string; term_id: string; due_on: string; ip?: string | null; /** Invoices per INSERT; tests only (default BILLING_BATCH). */ batchSize?: number },
 ): Promise<{ billing_run_id: string; created: number; already_billed: number; nothing_to_bill: number; total_minor: number }> {
   const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.term_id });
   const items = await tx.query<{ id: string; name: string; amount_minor: string; applies_to: FeeScope; form_level: number | null }>(
@@ -223,10 +226,10 @@ export async function billTerm(
     [input.tenantId, term.academic_year_id, input.term_id],
   );
   const runId = randomUUID();
-  let created = 0;
   let already = 0;
   let nothing = 0;
-  let totalMinor = 0;
+  // Plan in memory (no database work): who is already billed, who has nothing to bill, and which fee items apply to the rest.
+  const plan: Array<{ learnerId: string; applicable: typeof items.rows; sum: number }> = [];
   for (const learner of learners.rows) {
     if (learner.billed) {
       already++;
@@ -238,26 +241,51 @@ export async function billTerm(
       nothing++;
       continue;
     }
-    const inv = await tx.query<{ id: string }>(
+    plan.push({ learnerId: learner.id, applicable, sum });
+  }
+  // Write in batches: one INSERT for a batch of invoices and one for their lines, instead of one round trip per invoice and per
+  // line (a school of 1,200 learners took 47 s that way, over the web client's 30 s timeout). Same transaction, same rows, same
+  // triggers (the database still derives every total from the lines). Rows go in learner-id order, the order the one-by-one loop
+  // used, so two concurrent runs queue on each other's unique keys and never deadlock.
+  let created = 0;
+  let totalMinor = 0;
+  const size = Math.max(1, Math.floor(input.batchSize ?? BILLING_BATCH));
+  for (let from = 0; from < plan.length; from += size) {
+    const batch = plan.slice(from, from + size);
+    const inserted = await tx.query<{ id: string; learner_id: string }>(
       `INSERT INTO finance_invoices (tenant_id, learner_id, term_id, due_on, billing_run_id, created_by)
-       VALUES ($1, $2, $3, $4::date, $5, $6)
+       SELECT $1, u.learner_id, $3, $4::date, $5, $6
+         FROM unnest($2::uuid[]) WITH ORDINALITY AS u (learner_id, ord)
+        ORDER BY u.ord
        ON CONFLICT (tenant_id, learner_id, term_id) WHERE voided_at IS NULL DO NOTHING
-       RETURNING id`,
-      [input.tenantId, learner.id, input.term_id, input.due_on, runId, input.actorUserId],
+       RETURNING id, learner_id`,
+      [input.tenantId, batch.map((p) => p.learnerId), input.term_id, input.due_on, runId, input.actorUserId],
     );
-    const invoiceId = inv.rows[0]?.id;
-    if (!invoiceId) {
-      already++;
-      continue;
+    // A learner billed by a run that committed after our read has no row back: counted as already billed, no lines written.
+    const invoiceOf = new Map(inserted.rows.map((r) => [r.learner_id, r.id]));
+    already += batch.length - inserted.rowCount!;
+    const lines: { invoice: string[]; item: string[]; name: string[]; amount: number[] } = { invoice: [], item: [], name: [], amount: [] };
+    for (const p of batch) {
+      const invoiceId = invoiceOf.get(p.learnerId);
+      if (!invoiceId) continue;
+      for (const it of p.applicable) {
+        lines.invoice.push(invoiceId);
+        lines.item.push(it.id);
+        lines.name.push(it.name);
+        lines.amount.push(toMinor(it.amount_minor));
+      }
+      created++;
+      totalMinor += p.sum;
     }
-    for (const it of applicable) {
+    if (lines.invoice.length > 0) {
       await tx.query(
-        `INSERT INTO finance_invoice_lines (tenant_id, invoice_id, fee_item_id, name, amount_minor) VALUES ($1, $2, $3, $4, $5)`,
-        [input.tenantId, invoiceId, it.id, it.name, toMinor(it.amount_minor)],
+        `INSERT INTO finance_invoice_lines (tenant_id, invoice_id, fee_item_id, name, amount_minor)
+         SELECT $1, x.invoice_id, x.fee_item_id, x.name, x.amount_minor
+           FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::bigint[]) WITH ORDINALITY AS x (invoice_id, fee_item_id, name, amount_minor, ord)
+          ORDER BY x.ord`,
+        [input.tenantId, lines.invoice, lines.item, lines.name, lines.amount],
       );
     }
-    created++;
-    totalMinor += sum;
   }
   await recordSecurityEvent(tx, {
     eventType: "finance.term.billed",
@@ -437,4 +465,77 @@ export async function adjustInvoiceTotal(
     ip: input.ip,
   });
   return getInvoice(tx, input);
+}
+
+/**
+ * Cutover Point 1: Create a single-learner opening-balance invoice on a target term (typically a dedicated
+ * non-current prior-year "Opening Balances" term so Term 1 billing runs cleanly without skipping the learner).
+ * Inserts the invoice + an initial charge inside one transaction so triggers compute `charges_minor` and `total_minor`.
+ */
+export async function createOpeningBalanceInvoice(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    actorUserId: string;
+    learnerId: string;
+    termId: string;
+    amountMinor: number;
+    dueOn: string;
+    reason?: string;
+    ip?: string | null;
+  },
+): Promise<PublicInvoice> {
+  assertWholeShillings(input.amountMinor, "amount_minor");
+  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0 || input.amountMinor > 100_000_000_000) {
+    throw validationError("amount_minor must be a positive whole-shilling amount");
+  }
+  const reason = (input.reason ?? "Opening balance carried forward from 2026").trim();
+  if (reason.length < 1 || reason.length > 200) {
+    throw validationError("reason must be 1–200 characters");
+  }
+
+  const learner = await tx.query<{ id: string; active: boolean; archived_at: Date | null }>(
+    `SELECT id, active, archived_at FROM learners WHERE tenant_id = $1 AND id = $2 FOR SHARE`,
+    [input.tenantId, input.learnerId],
+  );
+  const l = learner.rows[0];
+  if (!l) throw notFound("Learner not found");
+  if (!l.active || l.archived_at) throw conflict("Cannot record an opening balance for an archived learner");
+
+  const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });
+  if (!term) throw notFound("Academic term not found");
+
+  const existing = await tx.query<{ id: string }>(
+    `SELECT id FROM finance_invoices
+      WHERE tenant_id = $1 AND learner_id = $2 AND term_id = $3 AND voided_at IS NULL
+      LIMIT 1`,
+    [input.tenantId, input.learnerId, input.termId],
+  );
+  if (existing.rows[0]) {
+    throw conflict("An active invoice already exists for this learner in the target term");
+  }
+
+  const inv = await tx.query<{ id: string }>(
+    `INSERT INTO finance_invoices (tenant_id, learner_id, term_id, currency, due_on, created_by)
+     VALUES ($1, $2, $3, $4, $5::date, $6)
+     RETURNING id`,
+    [input.tenantId, input.learnerId, input.termId, CURRENCY, input.dueOn, input.actorUserId],
+  );
+  const invoiceId = inv.rows[0]!.id;
+
+  await tx.query(
+    `INSERT INTO finance_charges (tenant_id, invoice_id, amount_minor, reason, created_by)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [input.tenantId, invoiceId, input.amountMinor, reason, input.actorUserId],
+  );
+
+  await recordSecurityEvent(tx, {
+    eventType: "finance.opening_balance.created",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { invoiceId, learnerId: input.learnerId, termId: input.termId, amountMinor: input.amountMinor },
+    ip: input.ip,
+  });
+
+  return getInvoice(tx, { tenantId: input.tenantId, invoiceId });
 }

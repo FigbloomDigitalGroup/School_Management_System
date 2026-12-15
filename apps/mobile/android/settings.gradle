@@ -1,8 +1,10 @@
-// npm workspaces monorepo: node_modules is hoisted to the repo root, not
-// apps/mobile/node_modules — ../../../node_modules, not ../node_modules.
-pluginManagement { includeBuild("../../../node_modules/@react-native/gradle-plugin") }
+// npm workspaces monorepo. React Native 0.81 (FIG-1903) needs React 19, which the web app and
+// packages/shared (React 18) do not, so npm keeps react and react-native under apps/mobile/node_modules
+// (../node_modules from here) while an older react-native stays hoisted at the repo root. Always read
+// the React Native Gradle plugin, the codegen and the CLI from the phone's own copy, never the root's.
+pluginManagement { includeBuild("../node_modules/@react-native/gradle-plugin") }
 plugins { id("com.facebook.react.settings") }
 extensions.configure(com.facebook.react.ReactSettingsExtension){ ex -> ex.autolinkLibrariesFromCommand() }
 rootProject.name = 'Figbloom'
 include ':app'
-includeBuild('../../../node_modules/@react-native/gradle-plugin')
+includeBuild('../node_modules/@react-native/gradle-plugin')

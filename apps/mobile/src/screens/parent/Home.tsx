@@ -1,7 +1,7 @@
 import { ScrollView, Text, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import { PencilLine, School, TriangleAlert } from "lucide-react-native";
-import { dueWords, formatMoney, formatShortDate, gradeFor, gradingSchemeFor, newestExamNote, splitHomework } from "@figbloom/shared";
+import { dueWords, formatMoney, formatShortDate, gradeFor, gradingSchemeFor, newestExamNote, parentCapabilities, splitHomework } from "@figbloom/shared";
 import { accentFor } from "../../theme";
 import { useChild, useChildren, useMessages, useParentProfileId, useTenantId, useTermLabel } from "../../data";
 import { ChatsCard } from "../../components/ChatsCard";
@@ -16,6 +16,7 @@ import { leftEarlyLine } from "../../lib/leftEarlyLine";
 import { useChildSignOuts } from "../../lib/useChildSignOuts";
 import { useMedicalUnread } from "../../lib/medicalUnread";
 import { useCbeResults } from "../../lib/useCbeResults";
+import { useMpesaPrompt } from "../../lib/useMpesaPrompt";
 import { useParentHomework } from "../../lib/useParentHomework";
 import { Tap } from "../../ui/Tap";
 import { OpenLabel } from "../../ui/OpenLabel";
@@ -37,6 +38,9 @@ export function ParentHome() {
   // Only needed when there is no exam mean: a CBE learner's results are strand levels, not marks.
   const cbe = useCbeResults(child.mean === null ? child.id : null, country);
   const signOut = useChildSignOuts().get(child.id);
+  const caps = parentCapabilities();
+  // The capability, and on the API build the school's own connection: until the school's answer is in the family sees "How to pay".
+  const prompt = useMpesaPrompt(tenantId, caps.mpesaPrompt);
   const a = accentFor(accent);
   /** First child takes the deep shade, second the accent itself. */
   const tint = index === 0 ? a.deep : a.hex;
@@ -56,21 +60,25 @@ export function ParentHome() {
       <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 0 }}>
         <View style={[s.card, { marginTop: 12 }]}>
           <Text style={s.eyebrow}>FEE BALANCE{termLabel ? ` · ${termLabel.toUpperCase()}` : ""}</Text>
-          <Text style={{ fontSize: 30, fontWeight: "700", marginTop: 6, color: child.balance > 0 ? accentInk(tint) : t.status.okInk }}>
-            {child.balance > 0 ? formatMoney(child.balance, country) : "Cleared"}
+          <Text style={{ fontSize: 30, fontWeight: "700", marginTop: 6, color: child.balance > 0 ? accentInk(tint) : child.billed === 0 ? t.appSurface.inkMuted : t.status.okInk }}>
+            {child.balance > 0 ? formatMoney(child.balance, country) : child.billed === 0 ? "No fees billed yet" : "Cleared"}
           </Text>
           <Text style={[s.small, { marginTop: 6 }]}>
             {child.balance > 0
               ? `Of ${formatMoney(child.billed, country)} billed. Part payment is fine — many families pay across the term.`
-              : `All ${formatMoney(child.billed, country)} paid. Nothing due until the next term.`}
+              : child.billed === 0
+                ? "Term fee invoices appear here once the school has billed."
+                : `All ${formatMoney(child.billed, country)} paid. Nothing due until the next term.`}
           </Text>
           {child.balance > 0 && (
             <Tap
               accessibilityRole="button"
               onPress={() => nav.navigate("Pay", { childId: child.id })}
-              style={[s.primary, { backgroundColor: tint, marginTop: 12 }]}
+              style={[s.primary, { backgroundColor: prompt.offered ? tint : t.appSurface.card, borderWidth: prompt.offered ? 0 : 1, borderColor: t.appSurface.line, marginTop: 12 }]}
             >
-              <Text style={s.primaryLabel}>Pay with M-Pesa</Text>
+              <Text style={prompt.offered ? s.primaryLabel : { fontSize: 15, fontWeight: "600", color: accentInk(tint) }}>
+                {prompt.offered ? "Pay with M-Pesa" : "How to pay"}
+              </Text>
             </Tap>
           )}
         </View>
@@ -147,6 +155,10 @@ export function ParentHome() {
 
         <LinkCard label="Learning materials" blurb={`Notes, worksheets and videos ${child.first}'s teachers have shared with the class.`} tint={tint} to="Materials" />
 
+        {caps.timetablePage && (
+          <LinkCard label="Timetable" blurb={`${child.first}'s weekly class timetable, periods and teachers.`} tint={tint} to="Timetable" />
+        )}
+        <LinkCard label="Behaviour" blurb={`Merits, incidents and points recorded for ${child.first}.`} tint={tint} to="Behaviour" />
         <LinkCard label="Sports & activities" blurb={`Clubs, teams, fixtures and awards for ${child.first}.`} tint={tint} to="Activities" />
         <LinkCard label="Issued items" blurb={`Textbooks and equipment ${child.first} has borrowed, and when they're due back.`} tint={tint} to="Items" />
         <LinkCard label="Health" blurb={`Sick bay visits, the medicine the school gives ${child.first}, and notes from the nurse.`} tint={tint} to="Health" badge={unreadHealth} />

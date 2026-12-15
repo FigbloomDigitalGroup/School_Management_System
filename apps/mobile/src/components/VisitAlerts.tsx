@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { subscribeVisits, visitAlert } from "@figbloom/shared";
+import { PHONE_POLL_MS } from "../lib/pollEnv";
 import { Tap } from "../ui/Tap";
 import { X } from "lucide-react-native";
 import { useTheme } from "../ui/ThemeContext";
@@ -24,7 +25,7 @@ export function VisitAlerts({ tenantId, profileId, onOpen }: { tenantId: string;
     return subscribeVisits(tenantId, (v, isNew) => {
       const a = visitAlert(v, { profileId, role: "teacher" }, isNew);
       if (a) setAlert({ id: v.id, ...a });
-    });
+    }, { intervalMs: PHONE_POLL_MS.list });
   }, [tenantId, profileId]);
 
   useEffect(() => {

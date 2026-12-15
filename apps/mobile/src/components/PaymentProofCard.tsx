@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import {
-  formatFileSize, formatMoney, listPaymentProofs, parsePaymentSms, PAYMENT_PROOF_LABEL, PAYMENT_SMS_MAX, PAYMENT_SMS_SOURCE_LABEL,
+  formatFileSize, formatMoney, listPaymentProofs, onApi, parsePaymentSms, PAYMENT_PROOF_LABEL, PAYMENT_SMS_MAX, PAYMENT_SMS_SOURCE_LABEL,
   paymentSmsFlags, sendPaymentProof, uploadProblem, type PaymentProof, type PaymentSmsFlag,
 } from "@figbloom/shared";
 import { pickFile, readPickedFile, type FileSource, type PickedFile } from "../lib/pickFile";
@@ -121,7 +121,9 @@ export function PaymentProofCard({ tenantId, invoiceId, uploadedBy, balanceCents
               numberOfLines={4}
               editable={!sending}
               placeholder="e.g. SJQ4ABC12D Confirmed. Ksh15,000.00 sent to … for account … on 26/10/26 at 10:15 AM …"
-              hint="The M-Pesa, Airtel Money or bank SMS, copied whole. No screenshot needed; a photo or PDF can go with it or instead."
+              hint={onApi()
+                ? "The M-Pesa, Airtel Money or bank SMS, copied whole."
+                : "The M-Pesa, Airtel Money or bank SMS, copied whole. No screenshot needed; a photo or PDF can go with it or instead."}
             />
 
             {parsed && (
@@ -144,18 +146,20 @@ export function PaymentProofCard({ tenantId, invoiceId, uploadedBy, balanceCents
               </View>
             )}
 
-            {file ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <Text numberOfLines={1} style={[s.small, { flex: 1, color: t.appSurface.ink }]}>📎 {file.name}{file.sizeBytes ? ` · ${formatFileSize(file.sizeBytes)}` : ""}</Text>
-                <Tap accessibilityRole="button" disabled={sending} onPress={() => setFile(null)} style={{ minHeight: 40, justifyContent: "center" }}>
-                  <Text style={{ fontSize: 13, fontWeight: "600", color: t.status.warnInk }}>Remove</Text>
-                </Tap>
-              </View>
-            ) : (
-              <View style={{ gap: 6 }}>
-                <Text style={{ color: t.appSurface.ink, fontSize: 12, fontWeight: "600" }}>Add a photo or PDF of the slip (optional)</Text>
-                <AttachChoices disabled={sending} onChoose={(source) => void chooseFile(source)} />
-              </View>
+            {!onApi() && (
+              file ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text numberOfLines={1} style={[s.small, { flex: 1, color: t.appSurface.ink }]}>📎 {file.name}{file.sizeBytes ? ` · ${formatFileSize(file.sizeBytes)}` : ""}</Text>
+                  <Tap accessibilityRole="button" disabled={sending} onPress={() => setFile(null)} style={{ minHeight: 40, justifyContent: "center" }}>
+                    <Text style={{ fontSize: 13, fontWeight: "600", color: t.status.warnInk }}>Remove</Text>
+                  </Tap>
+                </View>
+              ) : (
+                <View style={{ gap: 6 }}>
+                  <Text style={{ color: t.appSurface.ink, fontSize: 12, fontWeight: "600" }}>Add a photo or PDF of the slip (optional)</Text>
+                  <AttachChoices disabled={sending} onChoose={(source) => void chooseFile(source)} />
+                </View>
+              )
             )}
 
             <Field label="Note (optional)" value={note} onChangeText={setNote} editable={!sending} placeholder="e.g. paid at the school office" />

@@ -26,7 +26,7 @@ import { teacherClassIds } from "../../modules/academics/structure.js";
 import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/idempotency.js";
 import { hasPermission, requirePermission } from "../../modules/rbac/authorize.js";
 import { validationError } from "../errors.js";
-import { assertUuid, classReadScope, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
+import { assertUuid, authoriseAttendanceSettingsRead, classReadScope, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
 const DateString = calendarDateString;
@@ -47,6 +47,23 @@ const RegisterBody = z.strictObject({
     .nullable()
     .optional(),
   session: z.enum(["morning", "afternoon"]).nullable().optional(),
+});
+const BulkRegisterEntry = z.strictObject({
+  learner_id: z.guid(),
+  mark: z.enum(["present", "absent", "late", "excused"]),
+  note: z.string().max(500).nullable().optional(),
+});
+const BulkRegisterBody = z.strictObject({
+  class_id: z.guid(),
+  term_id: z.guid(),
+  taken_on: DateString,
+  marked_at: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/)
+    .nullable()
+    .optional(),
+  session: z.enum(["morning", "afternoon"]).nullable().optional(),
+  entries: z.array(BulkRegisterEntry).min(1).max(200),
 });
 const SignOutBody = z.strictObject({
   learner_id: z.guid(),
@@ -73,6 +90,7 @@ const CoverageBody = z.strictObject({
 export const ATTENDANCE_REQUEST_SCHEMAS = {
   "PUT /v1/tenants/{tenantId}/attendance-settings": SettingsBody,
   "POST /v1/tenants/{tenantId}/attendance-registers": RegisterBody,
+  "POST /v1/tenants/{tenantId}/attendance-registers/bulk": BulkRegisterBody,
   "POST /v1/tenants/{tenantId}/early-sign-outs": SignOutBody,
   "POST /v1/tenants/{tenantId}/early-sign-outs/{signOutId}/void": VoidBody,
   "POST /v1/tenants/{tenantId}/attendance-coverage": CoverageBody,
@@ -82,7 +100,8 @@ export async function registerAttendanceRoutes(app: FastifyInstance, pool: AppPo
   app.get("/v1/tenants/:tenantId/attendance-settings", async (request) => {
     const params = request.params as { tenantId: string };
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await requirePermission(tx, auth.authz, "resource.attendance.read", { ip, deferAudit: true });
+      // A plain teacher who teaches a class reads them too (they take that class's register); the write below stays admin-only.
+      await authoriseAttendanceSettingsRead(tx, auth, ip);
       return { settings: await getAttendanceSettings(tx, { tenantId: params.tenantId }) };
     });
   });
@@ -131,6 +150,58 @@ export async function registerAttendanceRoutes(app: FastifyInstance, pool: AppPo
     });
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
+  });
+
+  app.post("/v1/tenants/:tenantId/attendance-registers/bulk", async (request, reply) => {
+    const params = request.params as { tenantId: string };
+    const parsed = parseOrThrow(BulkRegisterBody, request.body, "class_id, term_id, taken_on and entries are required");
+    const seen = new Set<string>();
+    for (const entry of parsed.entries) {
+      if (seen.has(entry.learner_id)) throw validationError("Duplicate learner_id in entries");
+      seen.add(entry.learner_id);
+    }
+    const session = resolveSession(parsed.session);
+    const value = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await assertCanTakeRegister(tx, auth.authz, parsed.class_id, ip, parsed.taken_on, session);
+      const results: Array<{ register: Awaited<ReturnType<typeof upsertMorningRegister>>["register"]; outcome: RegisterOutcome }> = [];
+      let applied = 0;
+      let unchanged = 0;
+      let stale_ignored = 0;
+      for (const entry of parsed.entries) {
+        const done =
+          session === "morning"
+            ? await upsertMorningRegister(tx, {
+                tenantId: params.tenantId,
+                actorUserId: auth.user.id,
+                learner_id: entry.learner_id,
+                class_id: parsed.class_id,
+                term_id: parsed.term_id,
+                taken_on: parsed.taken_on,
+                mark: entry.mark,
+                note: entry.note,
+                marked_at: parsed.marked_at,
+                ip,
+              })
+            : await upsertAfternoonRegister(tx, {
+                tenantId: params.tenantId,
+                actorUserId: auth.user.id,
+                learner_id: entry.learner_id,
+                class_id: parsed.class_id,
+                term_id: parsed.term_id,
+                taken_on: parsed.taken_on,
+                mark: entry.mark,
+                note: entry.note,
+                marked_at: parsed.marked_at,
+                ip,
+              });
+        results.push(done);
+        if (done.outcome === "applied") applied++;
+        else if (done.outcome === "unchanged") unchanged++;
+        else stale_ignored++;
+      }
+      return { results, applied, unchanged, stale_ignored };
+    });
+    return reply.status(200).send(value);
   });
 
   app.get("/v1/tenants/:tenantId/attendance-registers", async (request) => {

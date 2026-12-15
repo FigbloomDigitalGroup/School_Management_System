@@ -1,10 +1,14 @@
-import { LEVELS, subjectOffered, yearSortKey } from "../levels";
-import type { ClassGroup, ClassLevel, Subject, Term } from "../types";
-import { NotOnApiError } from "../capabilities";
+import { LEVELS, parseSchoolLevel, subjectOffered, yearSortKey } from "../levels";
+import type { ClassGroup, ClassLevel, Subject, Tenant, Term } from "../types";
+import { planNextYear, type NewClassProposal, type NextYearRow } from "../nextYearPlan";
+import { PROMOTION_MAX_CLASSES, PROMOTION_MAX_LEARNERS, promotionWindowFromRoster, type PromotionTargetYear, type PromotionWindowData } from "../promotion";
+import type { PromotionRosterRow } from "../schoolSetup";
 import { apiClient } from "./client";
 import { isApiError, userMessage } from "./errors";
+import { apiSetSubjectLearningArea } from "./modulesApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
+import { permissionCodes } from "./sessionApi";
 
 /**
  * Setting a school up on the API (FIG-1890): the API side of schoolSetup.ts. The screens call the same functions; on an API
@@ -148,8 +152,8 @@ export function subjectFromApi(s: ApiSubject, tenantId: string): Subject {
   return {
     id: s.id, tenant_id: tenantId, name: s.name, code: s.code, is_core: s.is_core ?? true,
     level: s.education_level ?? null, min_form_level: s.min_form_level ?? null, max_form_level: s.max_form_level ?? null,
-    // The API's subject has no link to a KICD learning area.
-    learning_area_id: null,
+    // The KICD learning area the subject is linked to; null when it is not linked (or the API is older than the field).
+    learning_area_id: s.learning_area_id ?? null,
   };
 }
 
@@ -320,10 +324,7 @@ export async function apiStartTerm(input: { tenantId: string; year: number; inde
   const years = await listAcademicYears(tenantId);
   let year = years.find((y) => yearNumberOf(y) === input.year);
   if (!year) {
-    const made = await c.post("/v1/tenants/{tenantId}/academic-years", {
-      path: { tenantId }, tenantId,
-      body: { label: String(input.year), starts_on: `${input.year}-01-01`, ends_on: `${input.year}-12-31` },
-    });
+    const made = await c.post("/v1/tenants/{tenantId}/academic-years", { path: { tenantId }, tenantId, body: yearBody(input.year) });
     year = made.academic_year;
   }
   if (!year.is_current) await c.post("/v1/tenants/{tenantId}/academic-years/{academicYearId}/set-current", { path: { tenantId, academicYearId: year.id }, tenantId });
@@ -336,6 +337,244 @@ export async function apiStartTerm(input: { tenantId: string; year: number; inde
   if (!term.is_current) await c.post("/v1/tenants/{tenantId}/academic-terms/{termId}/set-current", { path: { tenantId, termId: term.id }, tenantId });
 }
 
+/** Updates an existing academic term's label and/or dates (`PATCH /v1/tenants/{tenantId}/academic-terms/{termId}`). */
+export async function apiUpdateTerm(input: {
+  tenantId: string;
+  termId: string;
+  label?: string;
+  startsOn?: string;
+  endsOn?: string;
+}): Promise<Term> {
+  const { tenantId, termId } = input;
+  const body: { label?: string; starts_on?: string; ends_on?: string } = {};
+  if (input.label !== undefined) body.label = input.label.trim();
+  if (input.startsOn !== undefined) body.starts_on = input.startsOn;
+  if (input.endsOn !== undefined) body.ends_on = input.endsOn;
+  const { term } = await apiClient().patch("/v1/tenants/{tenantId}/academic-terms/{termId}", {
+    path: { tenantId, termId },
+    body,
+    tenantId,
+  });
+  return termFromApi(term, undefined, tenantId);
+}
+
+// ---------------------------------------------------------------- setting up next year (classes in a later academic year)
+
+/** The body for a calendar year's academic year: labelled with the number, 1 January to 31 December. Not current (`is_current` is left out: the API's default is false). */
+function yearBody(year: number) {
+  return { label: String(year), starts_on: `${year}-01-01`, ends_on: `${year}-12-31` };
+}
+
+/**
+ * The academic year of a calendar year number, made when the school has none, and NEVER made current (the one difference from `apiStartTerm`,
+ * which makes its year current). Idempotent: a second call finds the year the first made. When the API says 409 to the write (another tab made
+ * it a moment ago) the year is read again and reused. Any other refusal reaches the person in the API's own words.
+ */
+export async function apiEnsureAcademicYear(tenantId: string, yearNumber: number): Promise<{ year: AcademicYear; created: boolean }> {
+  const find = async () => (await listAcademicYears(tenantId)).find((y) => yearNumberOf(y) === yearNumber);
+  const existing = await find();
+  if (existing) return { year: existing, created: false };
+  try {
+    const made = await apiClient().post("/v1/tenants/{tenantId}/academic-years", { path: { tenantId }, tenantId, body: yearBody(yearNumber) });
+    return { year: made.academic_year, created: true };
+  } catch (err) {
+    if (isApiError(err) && err.status === 409) {
+      const again = await find();
+      if (again) return { year: again, created: false };
+    }
+    throw err;
+  }
+}
+
+/**
+ * Makes classes in a CHOSEN academic year (the current year is not required, and nothing is made current). The API has no batch, so they go one
+ * at a time and stop at the first the API refuses; the error then says how many were made (`partialFailure`). Running it again with the rest
+ * is safe: a name already used in the year is refused, not duplicated. `onProgress` is told after each class is made. Returns how many were made.
+ */
+export async function apiCreateClassesInYear(
+  tenantId: string, academicYearId: string, classes: ApiNewClass[], onProgress?: (made: number, total: number) => void,
+): Promise<number> {
+  let made = 0;
+  for (const c of classes) {
+    try {
+      await apiClient().post("/v1/tenants/{tenantId}/classes", { path: { tenantId }, body: classBody(academicYearId, c), tenantId });
+      made++;
+      onProgress?.(made, classes.length);
+    } catch (err) {
+      throw partialFailure("classes", made, classes.length, c.name, err);
+    }
+  }
+  return made;
+}
+
+/** The year next year's classes go in: always the calendar year after the current year's. `yearId` is null while the school has no such year (it is made on Apply). */
+export interface NextYearTarget { number: number; label: string; startsOn: string; endsOn: string; yearId: string | null }
+
+export interface ApiNextYearSetup {
+  /** The current academic year, or null: with none there is no "next" year and nothing to propose (start a term first). */
+  currentYear: { id: string; label: string; number: number } | null;
+  target: NextYearTarget | null;
+  /** One row per active class of the current year (`planNextYear`). */
+  rows: NextYearRow[];
+  /** The names of every active class the target year already has (a name used twice in a year is refused). */
+  madeNames: string[];
+  /** How many active classes the target year already has (0 when the year does not exist yet). */
+  madeCount: number;
+}
+
+/**
+ * What the "Set up next year" window shows. Reads the academic years, then the active classes of the current year and of the target year (the
+ * calendar year after the current one, when the school already has it): the plan is made from what the API answers, never from a guess.
+ * `schoolLevels` are the levels the school teaches (`levelsForTenant`): a class whose next year-group is outside them gets no proposal.
+ */
+export async function apiFetchNextYearSetup(tenantId: string, schoolLevels: ClassLevel[]): Promise<ApiNextYearSetup> {
+  const years = await listAcademicYears(tenantId);
+  const current = years.find((y) => y.is_current);
+  if (!current) return { currentYear: null, target: null, rows: [], madeNames: [], madeCount: 0 };
+  const number = yearNumberOf(current) + 1;
+  const existing = years.find((y) => yearNumberOf(y) === number);
+  const [sources, made] = await Promise.all([listClasses(tenantId, current.id), existing ? listClasses(tenantId, existing.id) : Promise.resolve([])]);
+  const body = yearBody(number);
+  return {
+    currentYear: { id: current.id, label: current.label, number: yearNumberOf(current) },
+    target: { number, label: existing?.label ?? body.label, startsOn: existing?.starts_on ?? body.starts_on, endsOn: existing?.ends_on ?? body.ends_on, yearId: existing?.id ?? null },
+    rows: planNextYear(sources.map((c) => classGroupFromApi(c, tenantId)), made.map((c) => classGroupFromApi(c, tenantId)), schoolLevels),
+    madeNames: made.map((c) => c.name),
+    madeCount: made.length,
+  };
+}
+
+export interface NextYearResult { year: AcademicYear; yearMade: boolean; classesMade: number }
+
+/**
+ * What `apiSetUpNextYear` is given for the ticked proposals (`classesToMake`): the name as edited, the level, year-group, pathway, stream and room,
+ * and NEVER a class teacher, whichever way the class was proposed (the year-group above, new intake, or for learners who repeat).
+ */
+export function newClassesFromProposals(proposals: NewClassProposal[]): ApiNewClass[] {
+  return proposals.map((c) => ({ name: c.name, level: c.level, formLevel: c.formLevel, pathway: c.pathway, stream: c.stream, room: c.room, classTeacherId: null }));
+}
+
+/**
+ * Applies "Set up next year": finds or makes the year (not current), then makes the classes one by one. A refusal of the year stops it before any
+ * class; a refusal of a class says how many were made (the year and those classes stay, and running it again proposes only the rest).
+ * No learner, teacher, subject or timetable is touched, and the current year is not changed.
+ */
+export async function apiSetUpNextYear(
+  tenantId: string, yearNumber: number, classes: ApiNewClass[], onProgress?: (made: number, total: number) => void,
+): Promise<NextYearResult> {
+  const { year, created } = await apiEnsureAcademicYear(tenantId, yearNumber);
+  const classesMade = await apiCreateClassesInYear(tenantId, year.id, classes, onProgress);
+  return { year, yearMade: created, classesMade };
+}
+
+// ---------------------------------------------------------------- promoting a class (W2.15)
+
+export type ApiPromotion = components["schemas"]["ClassPromotion"];
+export interface ApiPromotionInput {
+  moves?: { to_class_id: string; learner_ids: string[] }[]; leavers?: string[]; graduates?: string[];
+  /** Tell the families (each guardian account and the learner's own login) in the app, in the same transaction (`notify_families`, migration 149). Sent only when true. */
+  notifyFamilies?: boolean;
+}
+
+/**
+ * Promotes a class in ONE call (`POST .../classes/{classId}/promotion`, apps/api/docs/CLASS-PROMOTION.md): the learners named in
+ * `moves` get a place in a class of a LATER academic year, `leavers` (withdrawn from the school, stored as reason `left`) and `graduates`
+ * (completed the last class, stored as `graduated`) are taken off the roll (archived), everyone else stays in the class. All or nothing. `idempotencyKey` is made per click of Apply and sent again, with the same body, on a retry after an answer
+ * that never came: the API then answers the first result again instead of refusing because the learners have already moved.
+ * An empty list is left out of the body, so a call that names no graduates is the call an API from before `graduates` accepts; likewise `notify_families` is in the
+ * body ONLY when `notifyFamilies` is true, so a call without it is byte for byte the call it was and an API from before the notices (migration 149) still accepts it.
+ * The answer carries `notices: { sent }` only when the families were asked for (and an API from before the notices never sends it). The limits the API enforces (500 learners, 50 classes, something named) are said in words here
+ * before a request is made. The API's own sentence reaches the person for everything else (400 a target it will not take, 403, 409).
+ */
+export async function apiPromoteClass(tenantId: string, classId: string, input: ApiPromotionInput, idempotencyKey: string): Promise<ApiPromotion> {
+  const moves = (input.moves ?? []).filter((m) => m.learner_ids.length > 0);
+  const leavers = input.leavers ?? [];
+  const graduates = input.graduates ?? [];
+  const total = leavers.length + graduates.length + moves.reduce((n, m) => n + m.learner_ids.length, 0);
+  if (total === 0) throw new Error("Choose at least one learner to move up or take off the roll.");
+  if (total > PROMOTION_MAX_LEARNERS) throw new Error(`At most ${PROMOTION_MAX_LEARNERS} learners can be promoted at a time. Leave some at Stay and promote them next.`);
+  if (moves.length > PROMOTION_MAX_CLASSES) throw new Error(`Learners can be moved into at most ${PROMOTION_MAX_CLASSES} classes at a time.`);
+  const r = await apiClient().post("/v1/tenants/{tenantId}/classes/{classId}/promotion", {
+    path: { tenantId, classId }, tenantId, idempotencyKey,
+    body: {
+      ...(moves.length ? { moves } : {}), ...(leavers.length ? { leavers } : {}), ...(graduates.length ? { graduates } : {}),
+      ...(input.notifyFamilies === true ? { notify_families: true } : {}),
+    },
+  });
+  return r.promotion;
+}
+
+/**
+ * Everything the Promote window needs about ONE class, in ONE call (`GET .../classes/{classId}/promotion-roster`, "The roster read" in
+ * apps/api/docs/CLASS-PROMOTION.md): the class, its active learners, the later academic years and the active classes in them. It answers the
+ * people who may promote the class (a holder of the Academics right, and the class teacher of THIS class) and nobody else, so it works for an
+ * Academics-only administrator (no People right) and for a class teacher (who sees no other teacher's class in `GET /classes`). The API's own
+ * refusal (403, 404, 400) is raised and shown, never an empty window. `truncated` says the lists were cut short: the window then offers no Apply.
+ */
+export async function apiFetchPromotionRosterRead(tenantId: string, classId: string): Promise<PromotionWindowData> {
+  const r = await apiClient().get("/v1/tenants/{tenantId}/classes/{classId}/promotion-roster", { path: { tenantId, classId }, tenantId });
+  return promotionWindowFromRoster(r.promotion_roster, tenantId);
+}
+
+/**
+ * Whether the signed-in person may take learners off the roll (`resource.learner.write`, the People right: archiving a learner needs it, and so
+ * does naming leavers or graduates in a promotion, a class teacher included, until the owner decides otherwise). Read from the person's own
+ * permission list (`GET /v1/rbac/permissions`); when it cannot be read the answer is NO, so Graduating and Leaving stay hidden rather than
+ * offered and refused. Only what the screen shows: the API decides.
+ */
+export async function apiMayTakeLearnersOffRoll(tenantId: string): Promise<boolean> {
+  try {
+    return (await permissionCodes(tenantId)).includes("resource.learner.write");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Not used by the Promote window any more (it reads `apiFetchPromotionRosterRead`). The class's active learners, by name: the API side of `fetchPromotionRoster`. A learner who was archived keeps an ACTIVE membership
+ * (archiving does not end it), and the promotion refuses such a learner, so only learners who are active themselves are listed.
+ * Reading the names needs `resource.learner.read` (the People area): without it the API's own refusal is raised and shown, never an
+ * empty roster. `profile_id` is null here: it only served the notices, which the API call does not send.
+ */
+export async function apiFetchPromotionRoster(classId: string): Promise<PromotionRosterRow[]> {
+  const tenantId = activeTenantId();
+  const [memberships, learners] = await Promise.all([
+    listAllPages(async (cursor) => {
+      const r = await apiClient().get("/v1/tenants/{tenantId}/class-memberships", { path: { tenantId }, query: { classId, active: true, limit: API_PAGE_LIMIT, cursor }, tenantId });
+      return { items: r.memberships, page: r.page };
+    }),
+    listAllPages(async (cursor) => {
+      const r = await apiClient().get("/v1/tenants/{tenantId}/learners", { path: { tenantId }, query: { active: true, limit: API_PAGE_LIMIT, cursor }, tenantId });
+      return { items: r.learners, page: r.page };
+    }),
+  ]);
+  const members = new Set(memberships.map((m) => m.learner_id));
+  return learners
+    .filter((l) => l.active && members.has(l.id))
+    .map((l): PromotionRosterRow => ({ id: l.id, full_name: l.full_name, admission_no: l.admission_no, profile_id: null }))
+    .sort((a, b) => a.full_name.localeCompare(b.full_name));
+}
+
+/**
+ * Not used by the Promote window any more (it reads `apiFetchPromotionRosterRead`). Where a class's learners may go: the school's active classes in academic years that START AFTER the class's own year (the API's rule),
+ * grouped by year, earliest year first, a year with no active class left out. Empty when the school has no later year or no class in
+ * one: the screen then says so. The class must be one of the school's active classes (an archived class has nobody to promote).
+ */
+export async function apiFetchPromotionTargets(tenantId: string, classId: string): Promise<PromotionTargetYear[]> {
+  const [classes, years] = await Promise.all([listClasses(tenantId), listAcademicYears(tenantId)]);
+  const own = classes.find((c) => c.id === classId);
+  const ownYear = own ? years.find((y) => y.id === own.academic_year_id) : undefined;
+  if (!own || !ownYear) throw new Error("This class is not on the school's list of classes any more. Close this window and reload the page.");
+  return years
+    .filter((y) => y.starts_on > ownYear.starts_on)
+    .sort((a, b) => a.starts_on.localeCompare(b.starts_on))
+    .map((y) => ({
+      id: y.id, label: y.label, starts_on: y.starts_on,
+      classes: classes.filter((c) => c.academic_year_id === y.id).map((c) => classGroupFromApi(c, tenantId)).sort(byYear),
+    }))
+    .filter((y) => y.classes.length > 0);
+}
+
 const blankToNull = (s: string | null): string | null => (s === null || s.trim() === "" ? null : s.trim());
 
 export async function apiSaveSchoolDetails(tenantId: string, d: { name: string; county: string; moeRegistration: string }): Promise<void> {
@@ -346,6 +585,15 @@ export async function apiSaveSchoolDetails(tenantId: string, d: { name: string; 
 
 export async function apiSaveSchoolAccent(tenantId: string, accent: string): Promise<void> {
   await apiClient().patch("/v1/tenants/{tenantId}/school-profile", { path: { tenantId }, tenantId, body: { accent } });
+}
+
+/**
+ * Saves the school's kind (`level` on the profile): "primary", "secondary" or "combined". The API stores any short word, so the check is made here:
+ * a stray value saved would read back as "not set". Only a school administrator may write the profile (the API says 403 to anyone else).
+ */
+export async function apiSaveSchoolLevel(tenantId: string, level: Tenant["level"]): Promise<void> {
+  if (parseSchoolLevel(level) !== level) throw new Error("Choose primary, secondary or combined.");
+  await apiClient().patch("/v1/tenants/{tenantId}/school-profile", { path: { tenantId }, tenantId, body: { level } });
 }
 
 /** The same limits the API enforces (W2.20, apps/api/docs/SCHOOL-PAYMENT-DETAILS.md), so a slip is said in words before anything is sent. */
@@ -383,12 +631,11 @@ export async function apiFetchSubjects(tenantId: string): Promise<Subject[]> {
 /** A subject to make. `level` is left out of the request when it is undefined, so the API's own default applies; null means any level. */
 export interface ApiNewSubject {
   name: string; code: string; isCore: boolean; level?: ClassLevel | null; minFormLevel: number | null; maxFormLevel: number | null;
-  /** The KICD learning area it was added from: the API's subject has no such link, so a call that gives one is refused. */
+  /** The school's own learning area (its id on the API) the subject is linked to once it is made, with a second call: the create route takes no link. */
   learningAreaId?: string;
 }
 
 function subjectBody(s: ApiNewSubject) {
-  if (s.learningAreaId !== undefined) throw new NotOnApiError("Adding a subject from the KICD catalogue");
   return {
     code: s.code, name: s.name, is_core: s.isCore,
     ...(s.level !== undefined ? { education_level: s.level } : {}),
@@ -396,19 +643,33 @@ function subjectBody(s: ApiNewSubject) {
   };
 }
 
+/** The subject was made but linking it to its learning area was refused: the subject exists, so it counts as made. */
+export class SubjectLinkError extends Error {}
+
+/** Makes one subject and, when it came from a learning area, links it to that area. */
+async function createOneSubject(tenantId: string, s: ApiNewSubject): Promise<void> {
+  const made = await apiClient().post("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, tenantId, body: subjectBody(s) });
+  if (s.learningAreaId === undefined) return;
+  try {
+    await apiSetSubjectLearningArea(made.subject.id, s.learningAreaId, tenantId);
+  } catch (err) {
+    throw new SubjectLinkError(`${s.name} was added, but linking it to its learning area did not work (${userMessage(err)}). Choose its learning area on the Subjects page to link it.`);
+  }
+}
+
 export async function apiCreateSubject(tenantId: string, s: ApiNewSubject): Promise<void> {
-  await apiClient().post("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, tenantId, body: subjectBody(s) });
+  await createOneSubject(tenantId, s);
 }
 
 /** One at a time (the API has no batch): see apiCreateClasses for what a refusal part-way leaves. */
 export async function apiCreateSubjects(tenantId: string, subjects: ApiNewSubject[]): Promise<void> {
-  const bodies = subjects.map(subjectBody);
   let made = 0;
-  for (const [i, s] of subjects.entries()) {
+  for (const s of subjects) {
     try {
-      await apiClient().post("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, tenantId, body: bodies[i]! });
+      await createOneSubject(tenantId, s);
       made++;
     } catch (err) {
+      if (err instanceof SubjectLinkError) throw new Error(`${made + 1} of ${subjects.length} subjects were added. ${err.message}`);
       throw partialFailure("subjects", made, subjects.length, s.name, err);
     }
   }

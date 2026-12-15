@@ -3,7 +3,7 @@ import { initBackend } from "../backend";
 import { BASE, createFakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiTokenStore } from "./client";
 import { forgetApiSchools } from "./sessionApi";
-import { consoleOnApi, continueSignIn, stepAfterSignIn } from "./signInFlow";
+import { consoleOnApi, continueSignIn, signedInRole, stepAfterSignIn } from "./signInFlow";
 import { createMemoryTokenStore, type TokenStore } from "./tokenStore";
 
 const SCHOOL = "11111111-1111-4111-8111-111111111111";
@@ -147,5 +147,32 @@ describe("continueSignIn", () => {
     boot({ "GET /v1/auth/me": { status: 401, body: { error: { code: "unauthorized", message: "no" } } } });
     await expect(continueSignIn()).rejects.toMatchObject({ code: "unauthorized" });
     expect(store.get()).toBeNull();
+  });
+});
+
+describe("signedInRole", () => {
+  it("says the role of the school account that just signed in, from the person's own record alone", async () => {
+    const api = boot({
+      "GET /v1/auth/me": me({
+        memberships: [{ tenantId: SCHOOL, role: "teacher", loginId: "TC-0001", tenantStatus: "active" }],
+        authz: { role: "teacher", tenantId: SCHOOL, isSuperAdmin: false },
+      }),
+    });
+    expect(await signedInRole()).toBe("teacher");
+    // Nothing else is asked: the two-step status and the school are not readable yet on a handed-out password.
+    expect(api.callsTo("GET /v1/auth/mfa/status")).toHaveLength(0);
+    expect(api.callsTo(`GET /v1/tenants/${SCHOOL}`)).toHaveLength(0);
+  });
+
+  it("knows an org admin and a super admin, who belong to no school", async () => {
+    boot({ "GET /v1/auth/me": me({ memberships: [], authz: { role: "org_admin", tenantId: null, isSuperAdmin: false } }) });
+    expect(await signedInRole()).toBe("org_admin");
+    boot({ "GET /v1/auth/me": me({ user: user({ platform_role: "super_admin" }), memberships: [], authz: { role: "super_admin", tenantId: null, isSuperAdmin: true } }) });
+    expect(await signedInRole()).toBe("super_admin");
+  });
+
+  it("is null for an account with no role yet", async () => {
+    boot({ "GET /v1/auth/me": me({ memberships: [], authz: null }) });
+    expect(await signedInRole()).toBeNull();
   });
 });

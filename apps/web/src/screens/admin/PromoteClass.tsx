@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  fetchGuardianProfileIds, fetchLatestExamMeans, fetchPromotionRoster, markLearnersLeft, moveLearnersToClass, nextYear, sendInAppNotices, yearSortKey,
+  fetchGuardianProfileIds, fetchLatestExamMeans, fetchPromotionRoster, markLearnersLeft, moveLearnersToClass, nextYear, onApi, sendInAppNotices, yearSortKey,
   type ClassGroup, type PromotionRosterRow,
 } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
@@ -8,6 +8,7 @@ import { Modal } from "../../components/ui/Modal";
 import { Skeleton, TableSkeleton } from "../../components/ui/Skeleton";
 import { useToast } from "../../components/ui/Toast";
 import { confirmDialog } from "../../components/ui/Confirm";
+import { PromoteClassOnApi } from "./PromoteClassOnApi";
 
 const GRADUATE = "GRADUATE";
 const WITHDRAWN = "WITHDRAWN";
@@ -58,6 +59,25 @@ function messageFor(r: PromoteRow, sourceClass: ClassGroup, classById: Map<strin
   };
 }
 
+type PromoteClassProps = {
+  sourceClass: ClassGroup;
+  allClasses: ClassGroup[];
+  tenantId: string;
+  authorId: string;
+  onClose: () => void;
+  onDone: () => void;
+};
+
+/**
+ * The Promote window. On the API build a class is promoted by one call into classes of a later academic year (PromoteClassOnApi.tsx); on
+ * Supabase it is the window below, exactly as it was.
+ */
+export function PromoteClass(props: PromoteClassProps) {
+  return onApi()
+    ? <PromoteClassOnApi sourceClass={props.sourceClass} tenantId={props.tenantId} onClose={props.onClose} onDone={props.onDone} />
+    : <PromoteClassOnSupabase {...props} />;
+}
+
 /**
  * There's no automatic year-end promotion — a form teacher reviews their own
  * roster and decides, student by student, who moves up and who repeats.
@@ -66,14 +86,7 @@ function messageFor(r: PromoteRow, sourceClass: ClassGroup, classById: Map<strin
  * Every outcome sends an in-app notice to the student (if they have a login)
  * and every guardian on file — promoted or not, nobody finds out by surprise.
  */
-export function PromoteClass({ sourceClass, allClasses, tenantId, authorId, onClose, onDone }: {
-  sourceClass: ClassGroup;
-  allClasses: ClassGroup[];
-  tenantId: string;
-  authorId: string;
-  onClose: () => void;
-  onDone: () => void;
-}) {
+function PromoteClassOnSupabase({ sourceClass, allClasses, tenantId, authorId, onClose, onDone }: PromoteClassProps) {
   const toast = useToast();
   const [rows, setRows] = useState<PromoteRow[] | null>(null);
   // null until the means land — the roster shows first, and "no marks on record" mustn't be the answer meanwhile.

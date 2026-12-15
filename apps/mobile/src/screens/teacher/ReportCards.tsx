@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import {
-  CAPACITY_LABEL, fetchClassReportCards, fetchDocumentSignatures, fetchReportCardSetup, signatureFor, signDocuments,
+  CAPACITY_LABEL, fetchClassReportCards, fetchDocumentSignatures, fetchReportCardSetup, reportCardsCapabilities, signatureFor, signDocuments,
   type ReportCardSetup, type SignatureMark, type StoredReportCard, type StoredSignature,
 } from "@figbloom/shared";
 import { accentFor } from "../../theme";
@@ -20,12 +20,14 @@ import { useTheme } from "../../ui/ThemeContext";
  * teacher is class teacher of are listed, as on the web's Report cards page;
  * preparing the cards, the comments and sending them to families stay there.
  * A signature counts while the card is unchanged since signing, so a card the
- * office changes afterwards comes back as unsigned.
+ * office changes afterwards comes back as unsigned. Where the build cannot sign yet (the API build, C12) the cards are only read: no
+ * count, no "Sign" button and no Signed / Not signed label.
  */
 export function TeacherReportCards({ session }: { session: TeacherSession }) {
   const { t, s, accentInk } = useTheme();
   const a = accentFor(session.accent);
   const name = useMyName();
+  const canSign = reportCardsCapabilities().signatures;
   const [setup, setSetup] = useState<ReportCardSetup | null>(null);
   const [termId, setTermId] = useState<string | null>(null);
   const [classId, setClassId] = useState<string | null>(null);
@@ -76,7 +78,7 @@ export function TeacherReportCards({ session }: { session: TeacherSession }) {
 
   return (
     <View style={s.screen}>
-      <ScreenHeader title="Report cards" sub="Read and sign your class's cards" color={a.deep} back />
+      <ScreenHeader title="Report cards" sub={canSign ? "Read and sign your class's cards" : "Read your class's cards"} color={a.deep} back />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
         {setup && setup.classes.length > 0 && setup.terms.length > 0 && (
           <>
@@ -116,15 +118,19 @@ export function TeacherReportCards({ session }: { session: TeacherSession }) {
         ) : (
           <>
             <View style={[s.card, { gap: 10 }]}>
-              <Text style={{ fontSize: 14, fontWeight: "600", color: t.appSurface.ink }}>
-                {cards.length - unsigned.length} of {cards.length} signed by you
-              </Text>
-              {unsigned.length > 0 && (
+              {canSign && (
+                <Text style={{ fontSize: 14, fontWeight: "600", color: t.appSurface.ink }}>
+                  {cards.length - unsigned.length} of {cards.length} signed by you
+                </Text>
+              )}
+              {canSign && unsigned.length > 0 && (
                 <Tap accessibilityRole="button" onPress={() => { setNote(null); setSigning(true); }} style={[s.primary, { backgroundColor: a.deep }]}>
                   <Text style={s.primaryLabel}>Sign {unsigned.length} report card{unsigned.length === 1 ? "" : "s"}</Text>
                 </Tap>
               )}
-              <Text style={s.faint}>Open a card to read it first. Preparing the cards, writing comments and sending them to families are done on the website.</Text>
+              <Text style={s.faint}>
+                {canSign ? "Open a card to read it first. " : "Open a card to read it. "}Preparing the cards, writing comments and sending them to families are done on the website.
+              </Text>
             </View>
 
             {cards.map((c) => {
@@ -148,7 +154,7 @@ export function TeacherReportCards({ session }: { session: TeacherSession }) {
                       <Text numberOfLines={1} style={{ fontSize: 14.5, fontWeight: "600", color: t.appSurface.ink }}>{c.data.learner.name}</Text>
                       <Text numberOfLines={1} style={s.faint}>{detail}</Text>
                     </View>
-                    <Text style={{ fontSize: 12.5, fontWeight: "700", color: sig ? t.status.okInk : t.appSurface.inkMuted }}>{sig ? "Signed" : "Not signed"}</Text>
+                    {canSign && <Text style={{ fontSize: 12.5, fontWeight: "700", color: sig ? t.status.okInk : t.appSurface.inkMuted }}>{sig ? "Signed" : "Not signed"}</Text>}
                   </Tap>
                   {open && (
                     <View style={{ paddingHorizontal: 14, paddingBottom: 14, borderTopWidth: 1, borderTopColor: t.appSurface.lineSoft }}>

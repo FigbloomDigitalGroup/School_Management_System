@@ -18,6 +18,14 @@ export interface SchoolLookup {
   name: string | null;
 }
 
+export interface PublicSchoolHit {
+  tenantId: string;
+  slug: string;
+  name: string;
+}
+
+export const PUBLIC_SCHOOL_SEARCH_MIN_CHARS = 2;
+
 /** The school could not be found from what was typed: no such address, or not a usable one. Its message is for the person. */
 export class SchoolNotFoundError extends Error {
   constructor() {
@@ -47,6 +55,28 @@ export function parseSchoolLookup(v: unknown): SchoolLookup {
   const o = typeof v === "object" && v !== null ? (v as Record<string, unknown>) : null;
   if (!o || typeof o.tenant_id !== "string" || !UUID_RE.test(o.tenant_id)) throw new Error("The server's answer about that school was not understood.");
   return { tenantId: o.tenant_id.toLowerCase(), name: typeof o.name === "string" && o.name ? o.name : null };
+}
+
+/** Validates and normalises `GET /v1/public/schools?q=...` results. Throws on malformed payloads. */
+export function parseSchoolSearch(v: unknown): PublicSchoolHit[] {
+  const o = typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  if (!o || !Array.isArray(o.schools)) throw new Error("The server's school search answer was not understood.");
+  return o.schools.map((item) => {
+    const row = typeof item === "object" && item !== null && !Array.isArray(item) ? (item as Record<string, unknown>) : null;
+    if (
+      !row ||
+      typeof row.tenant_id !== "string" || !UUID_RE.test(row.tenant_id) ||
+      typeof row.slug !== "string" || !SLUG_RE.test(row.slug) ||
+      typeof row.name !== "string" || !row.name.trim()
+    ) {
+      throw new Error("The server's school search answer was not understood.");
+    }
+    return {
+      tenantId: row.tenant_id.toLowerCase(),
+      slug: row.slug.toLowerCase(),
+      name: row.name,
+    };
+  });
 }
 
 // ---------------------------------------------------------------- what this device has already found
@@ -121,6 +151,20 @@ export async function apiLookupSchool(input: string): Promise<SchoolLookup> {
     if (isApiError(err) && err.code === "not_found") throw new SchoolNotFoundError();
     throw err;
   }
+}
+
+/**
+ * Searches open schools by name or address fragment (`GET /v1/public/schools?q=...`). Queries shorter than
+ * PUBLIC_SCHOOL_SEARCH_MIN_CHARS return `[]` without contacting the server. Each hit is remembered on the device via
+ * `keepSchool` so immediately signing in needs no second lookup.
+ */
+export async function apiSearchSchools(query: string): Promise<PublicSchoolHit[]> {
+  const q = query.trim().replace(/\s+/g, " ");
+  if (q.length < PUBLIC_SCHOOL_SEARCH_MIN_CHARS) return [];
+  const res = await apiClient().get("/v1/public/schools", { query: { q }, auth: false, tenantId: null });
+  const hits = parseSchoolSearch(res);
+  for (const hit of hits) keepSchool(hit.slug, { tenantId: hit.tenantId, name: hit.name });
+  return hits;
 }
 
 /**

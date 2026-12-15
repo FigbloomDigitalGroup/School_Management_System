@@ -2,8 +2,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, Alert, Text, View } from "react-native";
 import { useRoute } from "@react-navigation/native";
 import {
-  DOSE_STATUS_LABEL, fetchChildMedical, formatFileSize, localDay, markMedicalNoticesRead, REQUEST_STATUS_LABEL, removeUnsentPrescription,
-  requestDraftProblem, requestMedication, uploadPrescriptionFile, uploadProblem, VISIT_OUTCOME_LABEL, withdrawMedicationRequest,
+  DOSE_STATUS_LABEL, apiAnswerMedicationConsent, fetchChildMedical, formatFileSize, localDay, markMedicalNoticesRead,
+  parentCapabilities, REQUEST_STATUS_LABEL, removeUnsentPrescription, requestDraftProblem, requestMedication,
+  uploadPrescriptionFile, uploadProblem, VISIT_OUTCOME_LABEL, withdrawMedicationRequest,
   type ChildMedical, type MedicationRequestDraft, type VisitOutcome,
 } from "@figbloom/shared";
 import { accentFor, perScheme } from "../../theme";
@@ -65,6 +66,8 @@ export function ParentHealth() {
   const [reloadKey, setReloadKey] = useState(0);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [consentBusyId, setConsentBusyId] = useState<string | null>(null);
+  const caps = parentCapabilities();
 
   useEffect(() => {
     let alive = true;
@@ -97,6 +100,18 @@ export function ParentHealth() {
     ]);
   }
 
+  function answerConsent(authorizationId: string, decision: "granted" | "declined") {
+    setConsentBusyId(authorizationId);
+    setNote(null);
+    apiAnswerMedicationConsent(authorizationId, decision)
+      .then(() => {
+        setNote(decision === "granted" ? "Consent granted." : "Medication declined.");
+        setReloadKey((k) => k + 1);
+      })
+      .catch((err: unknown) => setNote(err instanceof Error ? err.message : "Could not record your answer."))
+      .finally(() => setConsentBusyId(null));
+  }
+
   const today = localDay(new Date());
 
   return (
@@ -114,30 +129,74 @@ export function ParentHealth() {
         <View style={{ gap: 16 }}>
           {!!note && <Text style={[s.small, { color: t.status.okInk }]}>{note}</Text>}
 
-          {asking ? (
-            <RequestForm
-              first={child.first}
-              tint={tint}
-              onCancel={() => setAsking(false)}
-              onSend={async (draft, file) => {
-                let path: string | null = null;
-                try {
-                  path = file ? await uploadPrescriptionFile(tenantId, child.id, await readPickedFile(file)) : null;
-                  await requestMedication(tenantId, child.id, draft, path);
-                } catch (err) {
-                  // Nothing half-sent: a file that went up without its request comes back out.
-                  if (path) await removeUnsentPrescription(path);
-                  throw err;
-                }
-                setAsking(false);
-                setNote("Sent to the school nurse.");
-                setReloadKey((k) => k + 1);
-              }}
-            />
-          ) : (
-            <Tap accessibilityRole="button" onPress={() => { setNote(null); setAsking(true); }} style={[s.primary, { backgroundColor: tint }]}>
-              <Text style={s.primaryLabel}>Ask the nurse to give a medicine</Text>
-            </Tap>
+          {caps.medicationRequests && (
+            asking ? (
+              <RequestForm
+                first={child.first}
+                tint={tint}
+                onCancel={() => setAsking(false)}
+                onSend={async (draft, file) => {
+                  let path: string | null = null;
+                  try {
+                    path = file ? await uploadPrescriptionFile(tenantId, child.id, await readPickedFile(file)) : null;
+                    await requestMedication(tenantId, child.id, draft, path);
+                  } catch (err) {
+                    // Nothing half-sent: a file that went up without its request comes back out.
+                    if (path) await removeUnsentPrescription(path);
+                    throw err;
+                  }
+                  setAsking(false);
+                  setNote("Sent to the school nurse.");
+                  setReloadKey((k) => k + 1);
+                }}
+              />
+            ) : (
+              <Tap accessibilityRole="button" onPress={() => { setNote(null); setAsking(true); }} style={[s.primary, { backgroundColor: tint }]}>
+                <Text style={s.primaryLabel}>Ask the nurse to give a medicine</Text>
+              </Tap>
+            )
+          )}
+
+          {caps.medicationConsent && !!data.family?.authorizations.length && (
+            <Block title="Medication consent">
+              {data.family.authorizations.map((a, i) => {
+                const pendingConsent = a.consent === "pending";
+                const tone = a.consent === "granted"
+                  ? { bg: t.status.okBg, ink: t.status.okInk }
+                  : a.consent === "declined" || a.consent === "revoked"
+                    ? { bg: t.status.warnBg, ink: t.status.warnInk }
+                    : { bg: t.status.infoBg, ink: t.status.infoInk };
+                return (
+                  <Row key={a.id} first={i === 0}>
+                    <View style={[s.row, { alignItems: "flex-start", justifyContent: "space-between", gap: 8 }]}>
+                      <Text style={{ color: t.appSurface.ink, flex: 1, fontSize: 13.5, fontWeight: "600" }}>{a.medication} {a.dosage}</Text>
+                      <Pill bg={tone.bg} ink={tone.ink} label={a.consent} />
+                    </View>
+                    <Text style={s.small}>{a.frequency} · {a.route} · {a.startDate} to {a.endDate}</Text>
+                    {!!a.rejectionReason && <Text style={[s.small, { color: t.status.warnInk, marginTop: 2 }]}>{a.rejectionReason}</Text>}
+                    {pendingConsent && (
+                      <View style={[s.row, { gap: 10, marginTop: 8 }]}>
+                        <Button
+                          label="Approve"
+                          tint={tint}
+                          loading={consentBusyId === a.id}
+                          disabled={consentBusyId !== null}
+                          onPress={() => answerConsent(a.id, "granted")}
+                          style={{ flex: 1 }}
+                        />
+                        <Button
+                          variant="secondary"
+                          label="Decline"
+                          disabled={consentBusyId !== null}
+                          onPress={() => answerConsent(a.id, "declined")}
+                          style={{ flex: 1 }}
+                        />
+                      </View>
+                    )}
+                  </Row>
+                );
+              })}
+            </Block>
           )}
 
           {data.notices.length > 0 && (

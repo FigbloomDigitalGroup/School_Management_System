@@ -2,6 +2,7 @@ import { accountCapabilities } from "@figbloom/shared";
 import { useTenantSession } from "../../lib/sessionContext";
 import { MyAccountFields } from "../MyAccountFields";
 import { ChangePasswordCard } from "./ChangePasswordCard";
+import { DeleteAccountCard } from "./DeleteAccountCard";
 import { NotificationChoices } from "./NotificationChoices";
 import { TwoStepCard } from "./TwoStepCard";
 
@@ -27,6 +28,7 @@ export function AccountSections({ nameLocked }: { nameLocked?: boolean } = {}) {
       {caps.security && <ChangePasswordCard />}
       {caps.security && <TwoStepCard />}
       {caps.notificationChoices && <NotificationChoices role={profile.role} profileId={profile.id} />}
+      {caps.deleteOwnAccount && <DeleteAccountCard />}
     </div>
   );
 }

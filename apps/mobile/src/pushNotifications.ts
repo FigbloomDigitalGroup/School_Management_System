@@ -1,6 +1,13 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { PermissionsAndroid, Platform } from "react-native";
 import { AuthorizationStatus, getMessaging, getToken, onTokenRefresh, requestPermission } from "@react-native-firebase/messaging";
-import { supabase } from "@figbloom/shared";
+import { deleteDeviceToken, initDeviceTokenStore, registerDeviceToken } from "@figbloom/shared";
+
+// On the API build the server answers an id for this phone's token and a sign-out needs it, so the shared code keeps
+// "token -> id" in the phone's own storage (it survives the app being closed). The Supabase build never reads it.
+initDeviceTokenStore(AsyncStorage);
+
+let stopListening: (() => void) | undefined;
 
 /**
  * Registers this device for push and keeps device_tokens current. Android
@@ -24,8 +31,13 @@ export async function registerPushToken(): Promise<void> {
     if (!enabled) return;
 
     const token = await getToken(messaging);
+    // Firebase hands out a new token now and then. Saving it can fail (offline, the API refusing): that must not become an
+    // unhandled rejection. On the API build saving it also takes the old token's row off the account. Listening starts
+    // before the first save, so a save that fails (no signal) does not leave this session deaf to a new token, and only one
+    // listener is ever on (this runs at every sign-in).
+    stopListening?.();
+    stopListening = onTokenRefresh(messaging, (next: string) => { saveToken(next).catch(() => {}); });
     await saveToken(token);
-    onTokenRefresh(messaging, (next: string) => { void saveToken(next); });
   } catch {
     // No FCM Play Services on this device/emulator, permission dialog
     // dismissed some other way, offline — push just doesn't register.
@@ -40,15 +52,9 @@ export async function registerPushToken(): Promise<void> {
 export async function forgetPushToken(): Promise<void> {
   if (Platform.OS !== "android") return;
   const token = await getToken(getMessaging());
-  const { error } = await supabase().from("device_tokens").delete().eq("token", token);
-  if (error) throw new Error(error.message);
+  await deleteDeviceToken(token);
 }
 
 async function saveToken(token: string): Promise<void> {
-  const { data: { user } } = await supabase().auth.getUser();
-  if (!user) return;
-  await supabase().from("device_tokens").upsert(
-    { profile_id: user.id, token, platform: "android" },
-    { onConflict: "token" },
-  );
+  await registerDeviceToken(token, "android");
 }

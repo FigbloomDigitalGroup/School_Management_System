@@ -308,13 +308,13 @@ export async function registerDocumentRoutes(app: FastifyInstance, pool: AppPool
       body.operation === "put"
         ? await getStorageProvider().createPresignedUpload({
             tenantId: params.tenantId,
-            objectKey: `${params.tenantId}/${doc.id}`,
+            objectKey: `tenants/${params.tenantId}/documents/${doc.id}`,
             contentType: doc.content_type ?? "application/octet-stream",
             maxBytes: doc.byte_size ?? 10 * 1024 * 1024,
           })
         : await getStorageProvider().createPresignedDownload({
             tenantId: params.tenantId,
-            objectKey: `${params.tenantId}/${doc.id}`,
+            objectKey: `tenants/${params.tenantId}/documents/${doc.id}`,
           });
     if (out.status === "error") throw serviceUnavailable("File storage is temporarily unavailable", 5);
     if (out.status === "not_configured") return reply.status(503).send(out);

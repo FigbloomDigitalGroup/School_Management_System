@@ -3,14 +3,17 @@ import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import { CircleAlert, FileText } from "lucide-react-native";
 import {
-  MATERIAL_KIND_LABEL, PHONE_UPLOAD_LIMIT_BYTES, createFileMaterial, createMaterial, fetchTeacherClasses, fetchTeacherSubjectsForClass, fileProblem,
-  formatFileSize, kindForLink, kindForMime, mediaSummary, mimeForFile, setMaterialPublished, updateMaterial, validateLink, validateMaterial,
+  MATERIAL_KIND_LABEL, PHONE_UPLOAD_LIMIT_BYTES, apiArchiveLearningMaterial, apiCreateLearningMaterial,
+  createFileMaterial, createMaterial, fetchTeacherClasses, fetchTeacherSubjectsForClass, fileProblem,
+  formatFileSize, kindForLink, kindForMime, mediaSummary, mimeForFile, onApi, setMaterialPublished,
+  storageUploadProblem, updateMaterial, validateLink, validateMaterial,
   type ClassGroup, type MaterialRow, type Subject,
 } from "@figbloom/shared";
 import { accentFor, HIT } from "../../theme";
 import { PillPicker } from "../../components/PillPicker";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import { ANY_FILE, pickFile, readPickedFile, type PickedFile } from "../../lib/pickFile";
+import { uploadLearningMaterialFile } from "../../lib/uploads";
 import type { TeacherSession } from "../../teacherNavigation";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
@@ -36,6 +39,7 @@ export function TeacherMaterialEditor({ session, route }: { session: TeacherSess
   const [classId, setClassId] = useState<string | null>(material?.classId ?? null);
   const [subjects, setSubjects] = useState<Subject[] | null>(null);
   const [subjectId, setSubjectId] = useState<string | null>(material?.subjectId ?? null);
+  const apiMode = onApi();
   const [source, setSource] = useState<Source>("file");
   const [picked, setPicked] = useState<PickedFile | null>(null);
   const [link, setLink] = useState("");
@@ -86,7 +90,9 @@ export function TeacherMaterialEditor({ session, route }: { session: TeacherSess
       const f = await pickFile("document", ANY_FILE);
       if (!f) return;
       // The phone sometimes doesn't know the size; it is measured again once the file is read.
-      const problem = fileProblem({ name: f.name, size: f.sizeBytes ?? 1, type: f.mimeType }, PHONE_UPLOAD_LIMIT_BYTES);
+      const problem = apiMode
+        ? storageUploadProblem({ ownerType: "learning_material", contentType: f.mimeType, byteSize: f.sizeBytes ?? 1 })
+        : fileProblem({ name: f.name, size: f.sizeBytes ?? 1, type: f.mimeType }, PHONE_UPLOAD_LIMIT_BYTES);
       if (problem) { setError(problem); return; }
       setPicked(f);
       // A file named "Photosynthesis notes.pdf" is usually titled just that.
@@ -116,6 +122,15 @@ export function TeacherMaterialEditor({ session, route }: { session: TeacherSess
         if (publish && !material.publishedAt) await setMaterialPublished(material.id, true);
       } else if (source === "link") {
         const id = await createMaterial(session.tenantId, checked.value, { kind: kindForLink(linkUrl), url: linkUrl });
+        if (publish) await setMaterialPublished(id, true);
+      } else if (apiMode) {
+        const id = await apiCreateLearningMaterial(session.tenantId, checked.value);
+        try {
+          await uploadLearningMaterialFile(session.tenantId, id, picked!);
+        } catch (uploadErr) {
+          await apiArchiveLearningMaterial(session.tenantId, id).catch(() => {});
+          throw uploadErr;
+        }
         if (publish) await setMaterialPublished(id, true);
       } else {
         await createFileMaterial(session.tenantId, checked.value, await readPickedFile(picked!), publish);

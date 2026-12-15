@@ -1,5 +1,7 @@
+import { useContext, useMemo } from "react";
 import { DarkTheme, DefaultTheme } from "@react-navigation/native";
 import type { LucideIcon } from "lucide-react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { themes } from "./theme";
 
 /**
@@ -21,6 +23,17 @@ export const NAV_THEME = {
     },
   },
 };
+
+/**
+ * The tab bar's style, shared by every navigator. The bar is a fixed height (labels stay put under large system text), and
+ * setting a height replaces the room React Navigation would otherwise leave for the navigation bar or gesture line, so that
+ * room is added here: without it Android 15 and later draw the gesture line over the labels. Where the system keeps the app
+ * clear of that bar the inset is 0 and this is the bar it always was.
+ */
+export function useTabBarStyle() {
+  const bottom = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
+  return useMemo(() => ({ height: 62 + bottom, paddingBottom: 8 + bottom, paddingTop: 6 }), [bottom]);
+}
 
 export const tabIcon = (Icon: LucideIcon) => ({
   tabBarIcon: ({ color, size }: { color: string; size: number }) => <Icon color={color} size={size} />,

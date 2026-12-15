@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { today, type Register } from "../attendance";
 import {
-  DEFAULT_ATTENDANCE_SETTINGS, fetchAttendanceSettings, fetchMyAttendanceSettings, fetchSessionEntries, fetchSignOutDays, saveAttendanceSettings,
+  DEFAULT_ATTENDANCE_SETTINGS, fetchAttendanceSettings, fetchMyAttendanceSettings, fetchSessionEntries, fetchSignOutDays, saveAttendanceSettings, sessionsOffered,
 } from "../attendanceSession";
 import { initBackend } from "../backend";
 import {
@@ -15,6 +15,7 @@ import {
 } from "../teacherData";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
+import { clearTeachingLookups } from "./teachingLookups";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -64,6 +65,7 @@ function boot(routes: Record<string, FakeRoute>) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  clearTeachingLookups(); // "does the person teach a class" is kept for a few seconds
   resetApiClient();
   initBackend({ kind: "supabase" });
 });
@@ -85,10 +87,64 @@ describe("attendance settings on API", () => {
     expect(await fetchAttendanceSettings(T)).toEqual(DEFAULT_ATTENDANCE_SETTINGS);
   });
 
-  it("is not asked for by someone without the attendance permission (a plain teacher): the defaults, and no refused read", async () => {
-    const server = boot({ "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]) });
+  // Apps/api gives the settings to a holder of `resource.attendance.read` and to a teacher (`resource.teaching.read`) who teaches a class
+  // (apps/api/docs/TEACHER-READS.md part 5). Everyone else is refused and audited, so the read is not made for them.
+  const SETTINGS_ON: FakeRoute = { body: { settings: { tenantId: T, afternoon_enabled: true, percentage_mode: "day", updated_at: null } } };
+  const colleague = { staff_member_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", full_name: "Teacher A" };
+
+  it("a plain teacher who teaches a class reads the settings, so the afternoon register is offered", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]),
+      [`GET ${P}/me/teaching/colleagues`]: list("colleagues", [colleague]),
+      [`GET ${P}/attendance-settings`]: SETTINGS_ON,
+    });
+    const settings = await fetchAttendanceSettings(T);
+    expect(settings).toEqual({ afternoon_enabled: true, percentage_mode: "day" });
+    expect(sessionsOffered(settings)).toEqual(["morning", "afternoon"]);
+    expect(server.callsTo(`GET ${P}/attendance-settings`)).toHaveLength(1);
+    // The look is kept for a few seconds: a second read asks the settings again, not whether the person teaches.
+    await fetchAttendanceSettings(T);
+    expect(server.callsTo(`GET ${P}/me/teaching/colleagues`)).toHaveLength(1);
+    expect(server.callsTo(`GET ${P}/attendance-settings`)).toHaveLength(2);
+  });
+
+  it("a plain teacher at a school with no afternoon register is offered the morning register only", async () => {
+    boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]),
+      [`GET ${P}/me/teaching/colleagues`]: list("colleagues", [colleague]),
+      [`GET ${P}/attendance-settings`]: { body: { settings: { tenantId: T, afternoon_enabled: false, percentage_mode: "session", updated_at: null } } },
+    });
+    expect(sessionsOffered(await fetchAttendanceSettings(T))).toEqual(["morning"]);
+  });
+
+  it("a teacher who teaches nothing is not asked for the settings (the API would refuse and audit it): the defaults", async () => {
+    const server = boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]),
+      [`GET ${P}/me/teaching/colleagues`]: list("colleagues", []),
+      [`GET ${P}/attendance-settings`]: SETTINGS_ON,
+    });
     expect(await fetchAttendanceSettings(T)).toEqual(DEFAULT_ATTENDANCE_SETTINGS);
     expect(server.callsTo(`GET ${P}/attendance-settings`)).toHaveLength(0);
+  });
+
+  it("someone with neither permission (a parent) makes neither read; a holder of the Attendance area does not ask whether they teach", async () => {
+    const parent = boot({ "GET /v1/rbac/permissions": list("items", ["resource.family.read", "tenant.read"]), [`GET ${P}/attendance-settings`]: SETTINGS_ON });
+    expect(await fetchAttendanceSettings(T)).toEqual(DEFAULT_ATTENDANCE_SETTINGS);
+    expect(parent.callsTo(`GET ${P}/attendance-settings`)).toHaveLength(0);
+    expect(parent.callsTo(`GET ${P}/me/teaching/colleagues`)).toHaveLength(0);
+
+    const admin = boot({ [`GET ${P}/attendance-settings`]: SETTINGS_ON });
+    expect(await fetchAttendanceSettings(T)).toEqual({ afternoon_enabled: true, percentage_mode: "day" });
+    expect(admin.callsTo(`GET ${P}/me/teaching/colleagues`)).toHaveLength(0);
+  });
+
+  it("falls back to the defaults, and never fails the page, when the teaching look cannot be made", async () => {
+    boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.teaching.read", "tenant.read"]),
+      [`GET ${P}/me/teaching/colleagues`]: refused("internal_error", 500),
+      [`GET ${P}/attendance-settings`]: SETTINGS_ON,
+    });
+    expect(await fetchAttendanceSettings(T)).toEqual(DEFAULT_ATTENDANCE_SETTINGS);
   });
 });
 
@@ -111,9 +167,9 @@ describe("registers on API", () => {
     expect(api.calls.at(-1)?.query.get("takenOn")).toBe(d);
   });
 
-  it("writes a class register one learner per request and surfaces partial/retryable failures as WriteError", async () => {
+  it("writes a class register in bulk when supported and falls back to per-learner requests on 404", async () => {
     boot({
-      [`POST ${P}/attendance-registers`]: { status: 200, body: { register: regRow(), outcome: "applied" } },
+      [`POST ${P}/attendance-registers/bulk`]: { status: 200, body: { results: [], applied: 2, unchanged: 0, stale_ignored: 0 } },
     });
 
     const reg: Register = {
@@ -122,8 +178,17 @@ describe("registers on API", () => {
       notes: { [L2]: "Bus delay" },
     };
     await writeAttendance(reg, T, "u1", "morning");
-    expect(api.calls).toHaveLength(2);
-    expect(api.calls.map((c) => (c.body as { learner_id: string }).learner_id).sort()).toEqual([L1, L2]);
+    expect(api.calls).toHaveLength(1);
+    expect(api.calls[0]!.path).toBe(`${P}/attendance-registers/bulk`);
+    expect((api.calls[0]!.body as { entries: Array<{ learner_id: string }> }).entries.map((e) => e.learner_id).sort()).toEqual([L1, L2]);
+
+    // Older servers without /bulk answer 404 and fall back cleanly to single-row POSTs
+    boot({
+      [`POST ${P}/attendance-registers`]: { status: 200, body: { register: regRow(), outcome: "applied" } },
+    });
+    await writeAttendance(reg, T, "u1", "morning");
+    expect(api.callsTo(`POST ${P}/attendance-registers`)).toHaveLength(2);
+    expect(api.callsTo(`POST ${P}/attendance-registers`).map((c) => (c.body as { learner_id: string }).learner_id).sort()).toEqual([L1, L2]);
 
     // 503 failure marks the WriteError as retryable so offline queues hold it
     boot({

@@ -1,22 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
 import { isNotOnApiError, setupCapabilities } from "../capabilities";
+import { PROMOTION_GRADUATE, PROMOTION_WITHDRAWN, describePromotionError, planPromotion, promotionCallInput } from "../promotion";
 import {
   createClass, createClasses, createSubject, createSubjects, deleteClass, fetchClassSubjects, fetchClassesOverview, fetchLatestExamMeans, fetchSubjects, fetchTermSetup,
-  markLearnersLeft, moveLearnersToClass, fetchPromotionRoster, saveSchoolAccent, saveSchoolDetails, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
-  updateSubject,
+  fetchGuardianProfileIds, sendInAppNotices, markLearnersLeft, moveLearnersToClass, fetchPromotionRoster, pickableLevels, saveSchoolAccent, saveSchoolDetails, saveSchoolLevel, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
+  updateSubject, updateTerm,
 } from "../schoolSetup";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { userMessage } from "./errors";
 import { forgetApiSchools } from "./sessionApi";
-import { classGroupFromApi, subjectFromApi, termFromApi, yearNumberOf } from "./setupApi";
+import { apiFetchPromotionRosterRead, apiFetchPromotionTargets, apiMayTakeLearnersOffRoll, apiPromoteClass, classGroupFromApi, subjectFromApi, termFromApi, yearNumberOf } from "./setupApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
 const CURRENT_TERM = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const YEAR = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OLD_YEAR = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const NEXT_YEAR = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const C3 = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3";
+const C4 = "c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4";
 const C1 = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
 const C2 = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
 const S1 = "51515151-5151-4515-8515-515151515151";
@@ -89,6 +93,14 @@ describe("mapping", () => {
     expect(subjectFromApi(subject({ education_level: "junior_secondary", min_form_level: 7, max_form_level: 9, is_core: false }) as never, T)).toMatchObject({
       level: "junior_secondary", min_form_level: 7, max_form_level: 9, is_core: false, learning_area_id: null,
     });
+  });
+
+  it("carries the KICD learning area a subject is linked to, and null when it is not linked or the API does not say", () => {
+    const area = "0a0a0a0a-1111-4111-8111-0a0a0a0a0a0a";
+    expect(subjectFromApi(subject({ learning_area_id: area }) as never, T).learning_area_id).toBe(area);
+    expect(subjectFromApi(subject({ learning_area_id: null }) as never, T).learning_area_id).toBeNull();
+    // An API from before the field sends no key at all.
+    expect(subjectFromApi(subject() as never, T).learning_area_id).toBeNull();
   });
 });
 
@@ -399,6 +411,21 @@ describe("the term and the school's details", () => {
     await expect(startTerm({ tenantId: T, year: 2026, index: 3, startsOn: "2026-12-20", endsOn: "2027-01-20" })).rejects.toMatchObject({ message: "The term must fall inside its year" });
   });
 
+  it("updates a term's label and dates via PATCH", async () => {
+    boot({
+      [`PATCH ${P}/academic-terms/${CURRENT_TERM}`]: {
+        body: { term: term({ label: "Term 2 (Revised)", starts_on: "2026-05-04", ends_on: "2026-08-07" }) },
+      },
+    });
+    const updated = await updateTerm({ tenantId: T, termId: CURRENT_TERM, label: "  Term 2 (Revised) ", startsOn: "2026-05-04", endsOn: "2026-08-07" });
+    expect(api.callsTo(`PATCH ${P}/academic-terms/${CURRENT_TERM}`)[0]!.body).toEqual({
+      label: "Term 2 (Revised)",
+      starts_on: "2026-05-04",
+      ends_on: "2026-08-07",
+    });
+    expect(updated).toMatchObject({ id: CURRENT_TERM, name: "Term 2 (Revised)", starts_on: "2026-05-04", ends_on: "2026-08-07" });
+  });
+
   it("saves the school's details, sending a blank county or registration as none", async () => {
     boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
     await saveSchoolDetails(T, { name: "  Alliance High ", county: " ", moeRegistration: "" });
@@ -412,6 +439,36 @@ describe("the term and the school's details", () => {
     boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
     await saveSchoolAccent(T, "#112233");
     expect(api.callsTo(`PATCH ${P}/school-profile`)[0]!.body).toEqual({ accent: "#112233" });
+  });
+
+  describe("the school's type", () => {
+    it("saves primary, secondary or combined as the profile's level, and nothing else with it", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      await saveSchoolLevel(T, "primary");
+      await saveSchoolLevel(T, "combined");
+      const [a, b] = api.callsTo(`PATCH ${P}/school-profile`);
+      expect(a!.body).toEqual({ level: "primary" });
+      expect(b!.body).toEqual({ level: "combined" });
+    });
+
+    it("refuses any other word before sending anything (the API would store it, and it would read back as not set)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      await expect(saveSchoolLevel(T, "Primary" as never)).rejects.toThrow("Choose primary, secondary or combined.");
+      await expect(saveSchoolLevel(T, "" as never)).rejects.toThrow("Choose primary, secondary or combined.");
+      expect(api.calls).toHaveLength(0);
+    });
+
+    it("passes the API's refusal on (only someone who may write the school profile can)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { status: 403, body: { error: { code: "forbidden", message: "Forbidden" } } } });
+      await expect(saveSchoolLevel(T, "primary")).rejects.toMatchObject({ code: "forbidden" });
+    });
+
+    it("is offered on the API build only", () => {
+      boot({});
+      expect(setupCapabilities().schoolLevel).toBe(true);
+      initBackend({ kind: "supabase" });
+      expect(setupCapabilities().schoolLevel).toBe(false);
+    });
   });
 
   describe("how the school asks to be paid (W2.20)", () => {
@@ -476,11 +533,34 @@ describe("subjects and who teaches them", () => {
     expect(b!.body).toEqual({ code: "ART", name: "Art", is_core: true, education_level: null, min_form_level: null, max_form_level: 4 });
   });
 
-  it("refuses to add a subject from the KICD catalogue instead of dropping the link", async () => {
-    boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } } });
-    const err = await createSubject(T, { name: "Maths", code: "MAT", isCore: true, minFormLevel: null, maxFormLevel: null, learningAreaId: "la1" }).then(() => null, (e: unknown) => e);
-    expect(isNotOnApiError(err)).toBe(true);
-    expect(api.calls).toHaveLength(0);
+  describe("a subject added from a learning area", () => {
+    const AREA = "a0000001-1111-4111-8111-111111111111";
+    const link = `PUT ${P}/subjects/${S1}/learning-area`;
+    const maths = { name: "Maths", code: "MAT", isCore: true, minFormLevel: null, maxFormLevel: null, learningAreaId: AREA };
+
+    it("makes the subject, without the link in its body, then links it to the learning area", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } }, [link]: { body: { subject: { id: S1, learning_area_id: AREA } } } });
+      await createSubject(T, maths);
+      expect(api.callsTo(`POST ${P}/subjects`)[0]!.body).toEqual({ code: "MAT", name: "Maths", is_core: true, min_form_level: null, max_form_level: null });
+      expect(api.callsTo(link).map((c) => c.body)).toEqual([{ learning_area_id: AREA }]);
+    });
+
+    it("does not call the link route for a subject made without a learning area", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } } });
+      await createSubject(T, { ...maths, learningAreaId: undefined });
+      expect(api.callsTo(link)).toHaveLength(0);
+    });
+
+    it("says the subject was made when only its link is refused, so the person links it on the Subjects page", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } }, [link]: refused("not_found", 404, "Learning area not found in this school") });
+      await expect(createSubject(T, maths)).rejects.toThrow(/Maths was added, but linking it to its learning area did not work \(Learning area not found in this school\)\. Choose its learning area on the Subjects page/);
+    });
+
+    it("counts a subject whose link was refused as made when several are added", async () => {
+      boot({ [`POST ${P}/subjects`]: { status: 201, body: { subject: subject() } }, [link]: refused("not_found", 404, "gone") });
+      await expect(createSubjects(T, [maths, { ...maths, name: "Eng", code: "ENG" }])).rejects.toThrow(/^1 of 2 subjects were added\. Maths was added, but linking/);
+      expect(api.callsTo(`POST ${P}/subjects`)).toHaveLength(1);
+    });
   });
 
   it("adds several one by one and says how far it got", async () => {
@@ -627,12 +707,272 @@ describe("subjects and who teaches them", () => {
   });
 });
 
+describe("promoting a class (W2.15)", () => {
+  const PROMOTION = `POST ${P}/classes/${C1}/promotion`;
+  const KEY = "promote-key-0001";
+  const L = (n: number) => `l-${n}`;
+  const done = { promotion: { promotion_id: "p1", class_id: C1, moved: 2, left: 1, departures: { graduated: 0, left: 1 }, destinations: [{ class_id: C2, count: 2 }] } };
+  const body = { moves: [{ to_class_id: C2, learner_ids: [L(1), L(2)] }], leavers: [L(3)] };
+
+  describe("apiPromoteClass", () => {
+    it("sends one call with the moves and the leavers, the key as a header, and gives back what the API says", async () => {
+      boot({ [PROMOTION]: { body: done } });
+      const result = await apiPromoteClass(T, C1, body, KEY);
+      expect(result).toEqual(done.promotion);
+      expect(api.calls).toHaveLength(1);
+      const call = api.callsTo(PROMOTION)[0]!;
+      expect(call.body).toEqual(body);
+      expect(call.headers["idempotency-key"]).toBe(KEY);
+      expect(call.headers["x-tenant-id"]).toBe(T);
+    });
+
+    it("leaves an empty list out of the body (leavers only is a legal call)", async () => {
+      boot({ [PROMOTION]: { body: { promotion: { ...done.promotion, moved: 0, destinations: [] } } } });
+      await apiPromoteClass(T, C1, { moves: [], leavers: [L(3)] }, KEY);
+      await apiPromoteClass(T, C1, { moves: [{ to_class_id: C2, learner_ids: [L(1)] }], leavers: [] }, KEY);
+      expect(api.callsTo(PROMOTION).map((c) => c.body)).toEqual([{ leavers: [L(3)] }, { moves: [{ to_class_id: C2, learner_ids: [L(1)] }] }]);
+    });
+
+    it("sends Graduating rows as `graduates` and Leaving rows as `leavers`, each its own list, and gives back the API's departures", async () => {
+      const answer = { promotion: { ...done.promotion, moved: 2, left: 2, departures: { graduated: 1, left: 1 } } };
+      boot({ [PROMOTION]: { body: answer } });
+      const result = await apiPromoteClass(T, C1, { moves: body.moves, leavers: [L(3)], graduates: [L(4)] }, KEY);
+      expect(api.callsTo(PROMOTION)[0]!.body).toEqual({ moves: body.moves, leavers: [L(3)], graduates: [L(4)] });
+      expect(result.departures).toEqual({ graduated: 1, left: 1 });
+    });
+
+    it("leaves `graduates` out of the body when nobody graduates, so an API from before it still accepts the call, and sends graduates alone when only they leave", async () => {
+      boot({ [PROMOTION]: { body: done } });
+      await apiPromoteClass(T, C1, { moves: body.moves, leavers: [L(3)], graduates: [] }, KEY);
+      await apiPromoteClass(T, C1, { graduates: [L(4)] }, KEY);
+      const [first, second] = api.callsTo(PROMOTION).map((c) => c.body as Record<string, unknown>);
+      expect(first).toEqual(body);
+      expect(first).not.toHaveProperty("graduates");
+      expect(second).toEqual({ graduates: [L(4)] });
+      expect(second).not.toHaveProperty("leavers");
+    });
+
+    it("sends `notify_families: true` only when asked, and a call without it is exactly the call it was (an API from before migration 149 accepts it)", async () => {
+      boot({ [PROMOTION]: { body: done } });
+      await apiPromoteClass(T, C1, body, KEY);
+      await apiPromoteClass(T, C1, { ...body, notifyFamilies: false }, KEY);
+      await apiPromoteClass(T, C1, { ...body, notifyFamilies: true }, KEY);
+      const [plain, off, on] = api.callsTo(PROMOTION).map((c) => c.body as Record<string, unknown>);
+      expect(plain).toEqual(body);
+      expect(plain).not.toHaveProperty("notify_families");
+      expect(off).toEqual(body);
+      expect(off).not.toHaveProperty("notify_families");
+      expect(on).toEqual({ ...body, notify_families: true });
+      expect(on).not.toHaveProperty("notifyFamilies");
+    });
+
+    it("gives back `notices.sent` when the API answers it, and nothing when it does not (an API from before the notices)", async () => {
+      boot({ [PROMOTION]: (call) => ({ body: { promotion: { ...done.promotion, ...((call.body as { notify_families?: boolean }).notify_families ? { notices: { sent: 7 } } : {}) } } }) });
+      const told = await apiPromoteClass(T, C1, { ...body, notifyFamilies: true }, KEY);
+      const plain = await apiPromoteClass(T, C1, body, KEY);
+      expect(told.notices).toEqual({ sent: 7 });
+      expect(plain.notices).toBeUndefined();
+      expect(plain).toEqual(done.promotion);
+    });
+
+    it("sends what a Promote window call is made of: lists and `notify_families: true`, and a class teacher's window only moves plus the notices", async () => {
+      boot({ [PROMOTION]: { body: done } });
+      const rows = [{ id: L(1), target: C2 }, { id: L(2), target: PROMOTION_GRADUATE }, { id: L(3), target: PROMOTION_WITHDRAWN }];
+      await apiPromoteClass(T, C1, promotionCallInput(planPromotion(C1, rows)), KEY);
+      await apiPromoteClass(T, C1, promotionCallInput(planPromotion(C1, rows, { mayTakeOffRoll: false })), KEY);
+      const [office, teacher] = api.callsTo(PROMOTION).map((c) => c.body);
+      expect(office).toEqual({ moves: [{ to_class_id: C2, learner_ids: [L(1)] }], leavers: [L(3)], graduates: [L(2)], notify_families: true });
+      expect(teacher).toEqual({ moves: [{ to_class_id: C2, learner_ids: [L(1)] }], notify_families: true });
+    });
+
+    it("sends the same key and the same body again on a retry, and the API answers the first result", async () => {
+      const seen = new Set<string>();
+      boot({
+        [PROMOTION]: (call) => {
+          const key = call.headers["idempotency-key"]!;
+          const headers: Record<string, string> = seen.has(key) ? { "Idempotent-Replayed": "true" } : {};
+          seen.add(key);
+          return { body: done, headers };
+        },
+      });
+      const first = await apiPromoteClass(T, C1, body, KEY);
+      const again = await apiPromoteClass(T, C1, body, KEY);
+      expect(again).toEqual(first);
+      const [a, b] = api.callsTo(PROMOTION);
+      expect(b!.body).toEqual(a!.body);
+      expect(b!.headers["idempotency-key"]).toBe(a!.headers["idempotency-key"]);
+    });
+
+    it("says the limits in words and makes no request: nothing named, over 500 learners, over 50 classes", async () => {
+      boot({ [PROMOTION]: { body: done } });
+      const ids = (n: number) => Array.from({ length: n }, (_, i) => `x-${i}`);
+      const nothing = await apiPromoteClass(T, C1, { moves: [{ to_class_id: C2, learner_ids: [] }], leavers: [] }, KEY).then(() => null, (e: unknown) => e);
+      expect(userMessage(nothing)).toBe("Choose at least one learner to move up or take off the roll.");
+      const tooMany = await apiPromoteClass(T, C1, { moves: [{ to_class_id: C2, learner_ids: ids(300) }], leavers: ids(201) }, KEY).then(() => null, (e: unknown) => e);
+      expect(userMessage(tooMany)).toContain("At most 500 learners");
+      const exactly = await apiPromoteClass(T, C1, { moves: [{ to_class_id: C2, learner_ids: ids(300) }], leavers: ids(200) }, KEY);
+      expect(exactly.promotion_id).toBe("p1");
+      // Graduates count towards the 500 as leavers do.
+      const gradsTooMany = await apiPromoteClass(T, C1, { moves: [{ to_class_id: C2, learner_ids: ids(300) }], leavers: ids(100), graduates: ids(101) }, KEY).then(() => null, (e: unknown) => e);
+      expect(userMessage(gradsTooMany)).toContain("At most 500 learners");
+      const graduatesOnlyNothing = await apiPromoteClass(T, C1, { graduates: [] }, KEY).then(() => null, (e: unknown) => e);
+      expect(userMessage(graduatesOnlyNothing)).toBe("Choose at least one learner to move up or take off the roll.");
+      const manyClasses = Array.from({ length: 51 }, (_, i) => ({ to_class_id: `class-${i}`, learner_ids: [`x-${i}`] }));
+      const classes = await apiPromoteClass(T, C1, { moves: manyClasses }, KEY).then(() => null, (e: unknown) => e);
+      expect(userMessage(classes)).toContain("at most 50 classes");
+      expect(api.callsTo(PROMOTION)).toHaveLength(1); // only the one at exactly 500 went out
+    });
+
+    it("keeps the API's own sentence for a refusal: 400, 403, 409 and 422", async () => {
+      const cases: [number, string, string][] = [
+        [400, "validation_error", "Learners can only be promoted into a class of a later academic year than the class they are in"],
+        [403, "forbidden", "Missing permission: resource.learner.write"],
+        [409, "conflict", "Some of these learners are not active members of this class. Reload the class and try again."],
+        [422, "idempotency_key_reused", "Idempotency-Key was used with a different request"],
+      ];
+      for (const [status, code, message] of cases) {
+        boot({ [PROMOTION]: refused(code, status, message) });
+        const err = await apiPromoteClass(T, C1, body, KEY).then(() => null, (e: unknown) => e);
+        expect(err, String(status)).toMatchObject({ status });
+        expect(userMessage(err), String(status)).toBe(message);
+      }
+    });
+  });
+
+  describe("what the person reads when it fails", () => {
+    const fail = async (status: number, code: string, message: string, sentLeavers: boolean) => {
+      boot({ [PROMOTION]: refused(code, status, message) });
+      const err = await apiPromoteClass(T, C1, body, KEY).then(() => null, (e: unknown) => e);
+      return describePromotionError(err, sentLeavers);
+    };
+
+    it("409: the API's sentence, then close and reopen the class", async () => {
+      const text = await fail(409, "conflict", "Some of these learners are not active members of this class. Reload the class and try again.", false);
+      expect(text).toBe("Some of these learners are not active members of this class. Reload the class and try again. Close this window and open the class again, then check who is still in it.");
+    });
+
+    it("400: the API's sentence, untouched", async () => {
+      expect(await fail(400, "validation_error", "Every class to move learners into must be an active class of this school", true))
+        .toBe("Every class to move learners into must be an active class of this school");
+    });
+
+    it("403: the API's sentence, and the People right when leavers were sent", async () => {
+      expect(await fail(403, "forbidden", "Missing permission: resource.academics.write", false)).toBe("Missing permission: resource.academics.write");
+      expect(await fail(403, "forbidden", "Missing permission: resource.learner.write", true))
+        .toBe("Missing permission: resource.learner.write Taking learners off the roll needs the People right as well as the Academics right.");
+    });
+
+    it("422 is said without the developer's words, and a failure with no answer says nothing is applied twice", async () => {
+      expect(await fail(422, "idempotency_key_reused", "Idempotency-Key was used with a different request", false)).not.toMatch(/Idempotency/i);
+      boot({ [PROMOTION]: { networkError: true } });
+      const err = await apiPromoteClass(T, C1, body, KEY).then(() => null, (e: unknown) => e);
+      expect(describePromotionError(err, false)).toBe("Can't reach the server. Check your connection and try again. Press Apply again to try once more. Nothing is applied twice.");
+    });
+  });
+
+  describe("the roster", () => {
+    const memberships = [membership(C1, 3), membership(C1, 1), membership(C1, 2), membership(C1, 9)];
+    const roster = (extra: Record<string, FakeRoute> = {}) => ({
+      [`GET ${P}/class-memberships`]: list("memberships", memberships),
+      // Learner 2 is archived (their membership is still active); learner 9 is not in this list at all.
+      [`GET ${P}/learners`]: list("learners", [learner(3), learner(1), learner(4), { ...learner(2), active: false }]),
+      ...extra,
+    });
+
+    it("lists the class's active learners by name, with no login id, and asks for this class's active memberships only", async () => {
+      boot(roster());
+      const rows = await fetchPromotionRoster(C1);
+      expect(rows).toEqual([
+        { id: "l-1", full_name: "Learner 1", admission_no: "1001", profile_id: null },
+        { id: "l-3", full_name: "Learner 3", admission_no: "1003", profile_id: null },
+      ]);
+      const q = api.callsTo(`GET ${P}/class-memberships`)[0]!.query;
+      expect(q.get("classId")).toBe(C1);
+      expect(q.get("active")).toBe("true");
+      expect(api.callsTo(`GET ${P}/learners`)[0]!.query.get("active")).toBe("true");
+    });
+
+    it("reads every page of both lists", async () => {
+      boot(roster({
+        [`GET ${P}/class-memberships`]: (call) => (call.query.get("cursor") ? list("memberships", [membership(C1, 3)]) : list("memberships", [membership(C1, 1)], "next")),
+        [`GET ${P}/learners`]: (call) => (call.query.get("cursor") ? list("learners", [learner(3)]) : list("learners", [learner(1)], "next")),
+      }));
+      expect((await fetchPromotionRoster(C1)).map((r) => r.id)).toEqual(["l-1", "l-3"]);
+    });
+
+    it("raises the API's refusal when the person may not read learners, instead of showing an empty class", async () => {
+      boot(roster({ [`GET ${P}/learners`]: refused("forbidden", 403, "Missing permission: resource.learner.read") }));
+      const err = await fetchPromotionRoster(C1).then(() => null, (e: unknown) => e);
+      expect(err).toMatchObject({ status: 403 });
+      expect(userMessage(err)).toBe("Missing permission: resource.learner.read");
+    });
+  });
+
+  describe("the classes learners can go to", () => {
+    const next = (id: string, name: string, form: number, stream: string | null, o: Record<string, unknown> = {}) =>
+      klass({ id, name, form_level: form, stream, academic_year_id: NEXT_YEAR, ...o });
+    const years = [
+      year(),
+      year({ id: OLD_YEAR, label: "2025", starts_on: "2025-01-01", is_current: false }),
+      year({ id: NEXT_YEAR, label: "2027", starts_on: "2027-01-01", is_current: false }),
+      year({ id: "empty-year", label: "2028", starts_on: "2028-01-01", is_current: false }),
+    ];
+    const school = (classes: unknown[]) => ({
+      [`GET ${P}/academic-years`]: list("academic_years", years),
+      [`GET ${P}/classes`]: list("classes", classes),
+    });
+
+    it("gives the active classes of years that start after the class's own year, grouped by year, and nothing else", async () => {
+      boot(school([
+        klass(), // the class being promoted, 2026
+        klass({ id: "old", name: "Form 2 Old", academic_year_id: OLD_YEAR }),
+        klass({ id: "same", name: "Form 3 West", form_level: 3, academic_year_id: YEAR }),
+        next(C3, "Form 3 West", 3, "West"),
+        next(C2, "Form 3 East", 3, "East"),
+      ]));
+      const out = await apiFetchPromotionTargets(T, C1);
+      expect(out.map((y) => [y.label, y.classes.map((c) => c.name)])).toEqual([["2027", ["Form 3 East", "Form 3 West"]]]);
+      expect(out[0]!.id).toBe(NEXT_YEAR);
+      expect(out[0]!.classes[0]).toMatchObject({ id: C2, level: "secondary", form_level: 3, stream: "East" });
+      // Asked for active classes of every year, not only the current one.
+      const q = api.callsTo(`GET ${P}/classes`)[0]!.query;
+      expect(q.get("active")).toBe("true");
+      expect(q.get("academicYearId")).toBeNull();
+    });
+
+    it("is empty when the school has no later year, or no class in one", async () => {
+      // 2027 and 2028 exist, but no active class is in either of them.
+      boot(school([klass(), klass({ id: "same", name: "Form 3 West", form_level: 3 })]));
+      expect(await apiFetchPromotionTargets(T, C1)).toEqual([]);
+      // No later year at all.
+      boot({ ...school([klass()]), [`GET ${P}/academic-years`]: list("academic_years", [year(), year({ id: OLD_YEAR, label: "2025", starts_on: "2025-01-01", is_current: false })]) });
+      expect(await apiFetchPromotionTargets(T, C1)).toEqual([]);
+    });
+
+    it("lists two later years earliest first (2028 is given first by the API)", async () => {
+      boot({
+        ...school([klass(), klass({ id: C4, name: "Form 4 West", form_level: 4, academic_year_id: "empty-year" }), next(C3, "Form 3 West", 3, "West")]),
+        [`GET ${P}/academic-years`]: list("academic_years", [...years].reverse()),
+      });
+      expect((await apiFetchPromotionTargets(T, C1)).map((y) => y.label)).toEqual(["2027", "2028"]);
+    });
+
+    it("refuses a class that is not one of the school's active classes", async () => {
+      boot(school([next(C3, "Form 3 West", 3, "West")]));
+      const err = await apiFetchPromotionTargets(T, C1).then(() => null, (e: unknown) => e);
+      expect(userMessage(err)).toContain("not on the school's list of classes any more");
+    });
+  });
+});
+
 describe("what the API cannot do yet", () => {
   it("throws NotOnApiError rather than doing nothing", async () => {
     boot({});
+    // The promotion is one call now (apiPromoteClass), so these separate steps of the Supabase screen are not on the API.
     const attempts = [
       () => saveSchoolLogo(T, "https://x/logo.png"),
-      () => fetchLatestExamMeans(T, ["a"]), () => markLearnersLeft(["a"]), () => moveLearnersToClass(C2, ["a"]), () => fetchPromotionRoster(C1),
+      () => fetchLatestExamMeans(T, ["a"]), () => markLearnersLeft(["a"]), () => moveLearnersToClass(C2, ["a"]), () => fetchGuardianProfileIds(["a"]),
+      () => sendInAppNotices({ tenantId: T, authorId: "u", notices: [{ userId: "g", subject: "s", body: "b" }] }),
     ];
     for (const attempt of attempts) {
       const err = await attempt().then(() => null, (e: unknown) => e);
@@ -643,10 +983,10 @@ describe("what the API cannot do yet", () => {
 });
 
 describe("setupCapabilities", () => {
-  it("offers every control on Supabase except the two that only the API has", () => {
+  it("offers every control on Supabase except the six that only the API has", () => {
     initBackend({ kind: "supabase" });
     const caps = setupCapabilities();
-    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore"]);
+    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore", "nextYearClasses", "playgroupLevel", "schoolLevel", "subjectLearningArea"]);
     // The Supabase screens keep the KICD catalogue and every wording they had, and both fee steps.
     expect(caps.kicdCatalogue).toBe(true);
     expect(caps.feeSetup).toBe(true);
@@ -661,12 +1001,103 @@ describe("setupCapabilities", () => {
     for (const name of ["changeClassTeacher", "classRoom", "editClassRoom", "deleteClass", "classTimetable", "editSubject", "subjectDetails", "editSubjectLevelAndCore", "changeSubjectTeacher"] as const) {
       expect(caps[name], name).toBe(true);
     }
-    // Not backed, each for its own slice: the KICD catalogue needs a subject-to-learning-area link; the rest are other slices.
-    for (const name of ["kicdCatalogue", "promoteClass", "schoolCrest", "aiSettings"] as const) {
-      expect(caps[name], name).toBe(false);
+    // W2.15: promoting a class is one call into a class of a later academic year.
+    expect(caps.promoteClass).toBe(true);
+    // "Set up next year" makes next year's classes so promotion has somewhere to go: only where a class belongs to an academic year.
+    expect(caps.nextYearClasses).toBe(true);
+    // The KICD catalogue (subject-to-learning-area link), the school crest (storage) and the AI settings panel are all backed now.
+    // `subjectLearningArea` is the API-only "Learning area" choice on a subject (it links, or makes, the school's own learning area).
+    for (const name of ["kicdCatalogue", "subjectLearningArea", "schoolCrest", "aiSettings"] as const) {
+      expect(caps[name], name).toBe(true);
     }
     // W2.20: the fee structure step counts the term's fee items from the finance list, and the payment methods form saves to the school profile.
     expect(caps.feeSetup).toBe(true);
     expect(caps.paymentMethods).toBe(true);
+    // Playgroup: the API database accepts it (migration 180).
+    expect(caps.playgroupLevel).toBe(true);
+  });
+});
+
+describe("pickableLevels (what a person may pick when adding a class or a subject)", () => {
+  const primary = { level: "primary" as const, level_known: true };
+
+  it("offers Playgroup, Pre-primary, Primary and Junior school to a primary school on the API build", () => {
+    initBackend({ kind: "api", apiUrl: BASE });
+    expect(pickableLevels(primary)).toEqual(["playgroup", "pre_primary", "primary", "junior_secondary"]);
+  });
+
+  it("never offers Playgroup on the Supabase build, whose database has no such level, and changes nothing else", () => {
+    initBackend({ kind: "supabase" });
+    expect(pickableLevels(primary)).toEqual(["pre_primary", "primary", "junior_secondary"]);
+    expect(pickableLevels({ level: "combined" })).toEqual(["pre_primary", "primary", "junior_secondary", "senior_school", "secondary"]);
+  });
+
+  it("never offers a known secondary school Playgroup, and lists every level for a school whose kind is not on record", () => {
+    initBackend({ kind: "api", apiUrl: BASE });
+    expect(pickableLevels({ level: "secondary", level_known: true })).toEqual(["junior_secondary", "senior_school", "secondary"]);
+    expect(pickableLevels({ level: "secondary", level_known: false })).toEqual(["playgroup", "pre_primary", "primary", "junior_secondary", "senior_school", "secondary"]);
+  });
+});
+
+describe("the Promote window's one read (the promotion roster)", () => {
+  const rosterClass = (id: string, name: string, yearId: string, form: number, stream: string | null) =>
+    ({ id, name, academic_year_id: yearId, education_level: "secondary", form_level: form, pathway: null, stream, room: null });
+  const rosterBody = (o: Record<string, unknown> = {}) => ({
+    promotion_roster: {
+      class: rosterClass(C1, "Form 2 West", YEAR, 2, "West"),
+      current_academic_year_id: YEAR,
+      years: [{ id: NEXT_YEAR, label: "2027", starts_on: "2027-01-01", ends_on: "2027-12-31", is_current: false }],
+      targets: [rosterClass(C3, "Form 3 West", NEXT_YEAR, 3, "West")],
+      learners: [{ id: "l-1", full_name: "Learner 1", admission_no: "1001" }, { id: "l-3", full_name: "Learner 3", admission_no: "1003" }],
+      truncated: false,
+      ...o,
+    },
+  });
+  const READ = `GET ${P}/classes/${C1}/promotion-roster`;
+  const OTHER_READS = [`GET ${P}/classes`, `GET ${P}/academic-years`, `GET ${P}/class-memberships`, `GET ${P}/learners`];
+
+  it("builds the whole window from ONE request: none of the lists the window used to read is asked for", async () => {
+    boot({ [READ]: { body: rosterBody() } });
+    const w = await apiFetchPromotionRosterRead(T, C1);
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([READ]);
+    for (const r of OTHER_READS) expect(api.callsTo(r)).toHaveLength(0);
+    expect(w.sourceClass).toMatchObject({ id: C1, name: "Form 2 West", form_level: 2, stream: "West" });
+    expect(w.years.map((y) => [y.label, y.classes.map((c) => c.id)])).toEqual([["2027", [C3]]]);
+    expect(w.learners.map((l) => l.id)).toEqual(["l-1", "l-3"]);
+    expect(w.currentAcademicYearId).toBe(YEAR);
+    expect(w.truncated).toBe(false);
+    expect(api.callsTo(READ)[0]!.headers["x-tenant-id"]).toBe(T);
+  });
+
+  it("says when the answer was cut short", async () => {
+    boot({ [READ]: { body: rosterBody({ truncated: true }) } });
+    expect((await apiFetchPromotionRosterRead(T, C1)).truncated).toBe(true);
+  });
+
+  it("raises the API's refusal (a teacher of another class, an unknown class) instead of showing an empty window", async () => {
+    boot({ [READ]: refused("forbidden", 403, "Missing permission: resource.academics.write") });
+    const err = await apiFetchPromotionRosterRead(T, C1).then(() => null, (e: unknown) => e);
+    expect(err).toMatchObject({ status: 403 });
+    expect(userMessage(err)).toBe("Missing permission: resource.academics.write");
+    boot({ [READ]: refused("not_found", 404, "Class not found") });
+    expect(await apiFetchPromotionRosterRead(T, C1).then(() => null, (e: unknown) => e)).toMatchObject({ status: 404 });
+  });
+
+  describe("whether the person may take learners off the roll", () => {
+    const perms = (codes: string[]) => ({ "GET /v1/rbac/permissions": list("items", codes) });
+
+    it("is yes for someone who holds the People right (resource.learner.write), no for a class teacher or an Academics-only administrator", async () => {
+      boot(perms(["resource.academics.write", "resource.learner.write"]));
+      expect(await apiMayTakeLearnersOffRoll(T)).toBe(true);
+      boot(perms(["resource.academics.write", "resource.teaching.read"]));
+      expect(await apiMayTakeLearnersOffRoll(T)).toBe(false);
+      boot(perms(["resource.learner.read"]));
+      expect(await apiMayTakeLearnersOffRoll(T)).toBe(false);
+    });
+
+    it("is NO when the permission list cannot be read (the choices stay hidden rather than offered and refused)", async () => {
+      boot({ "GET /v1/rbac/permissions": refused("internal_error", 500, "boom") });
+      expect(await apiMayTakeLearnersOffRoll(T)).toBe(false);
+    });
   });
 });

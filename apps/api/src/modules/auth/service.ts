@@ -1,13 +1,16 @@
 import type { AppPool, Db } from "../../db/pool.js";
+import type { IdentityDb } from "../../db/sql.js";
 import { withIdentityAccess, withIdentityUserScope } from "../../db/identityAccess.js";
 import type { AppConfig } from "../../config.js";
-import { unauthorized, validationError, forbidden, notFound } from "../../http/errors.js";
+import { conflict, forbidden, notFound, unauthorized, validationError } from "../../http/errors.js";
 import { hashPassword, passwordNeedsRehash, verifyPassword } from "../identity/password.js";
 import { assertPasswordPolicy } from "../identity/passwordPolicy.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { normalizeIp } from "../../http/ip.js";
+import { loadMfaState, mfaRequired } from "./mfaPolicy.js";
 import { consumeAuthToken } from "./rateLimit.js";
 import { rateLimitBucketForIp } from "./rateLimitBuckets.js";
+import { assertRecentAuth } from "./reauth.js";
 import {
   createSession,
   revokeSession,
@@ -20,6 +23,9 @@ export interface PublicUser {
   id: string;
   full_name: string;
   email: string | null;
+  phone: string | null;
+  second_phone: string | null;
+  avatar_object_id: string | null;
   must_change_password: boolean;
   platform_role: string | null;
 }
@@ -29,11 +35,15 @@ async function loadUser(db: Db, userId: string): Promise<PublicUser> {
     id: string;
     full_name: string;
     email: string | null;
+    phone: string | null;
+    second_phone: string | null;
+    avatar_object_id: string | null;
     must_change_password: boolean;
     status: string;
     platform_role: string | null;
   }>(
-    `SELECT u.id, u.full_name, u.email, u.must_change_password, u.status,
+    `SELECT u.id, u.full_name, u.email, u.phone, u.second_phone, u.avatar_object_id,
+            u.must_change_password, u.status,
             pr.role AS platform_role
      FROM users u
      LEFT JOIN platform_roles pr ON pr.user_id = u.id
@@ -46,6 +56,9 @@ async function loadUser(db: Db, userId: string): Promise<PublicUser> {
     id: user.id,
     full_name: user.full_name,
     email: user.email,
+    phone: user.phone ?? null,
+    second_phone: user.second_phone ?? null,
+    avatar_object_id: user.avatar_object_id ?? null,
     must_change_password: user.must_change_password,
     platform_role: user.platform_role,
   };
@@ -88,6 +101,68 @@ async function failLogin(
     ip: ip ?? null,
   });
   throw unauthorized("Invalid credentials");
+}
+
+export async function updateOwnProfile(
+  // An identity handle opened by withIdentityUserScope (app.user_id set): the driver check below reads the caller's own
+  // school_memberships row through the user-scoped self-read policy (AD-4), which the tenant-boundary test accepts only
+  // on an identity handle.
+  db: IdentityDb,
+  input: {
+    userId: string;
+    /** The caller's session. The write names the account through it, never through a user id (migration 162). */
+    sessionId: string;
+    activeTenantId: string | null;
+    fullName?: string;
+    phone?: string | null;
+    secondPhone?: string | null;
+    avatarObjectId?: string | null;
+    ip?: string | null;
+  },
+): Promise<PublicUser> {
+  if (input.fullName !== undefined && input.activeTenantId) {
+    const roleCheck = await db.query<{ role: string }>(
+      `SELECT role FROM school_memberships WHERE user_id = $1 AND tenant_id = $2 AND archived_at IS NULL`,
+      [input.userId, input.activeTenantId],
+    );
+    if (roleCheck.rows[0]?.role === "driver") {
+      throw forbidden("Drivers cannot change their own display name; ask the school office.");
+    }
+  }
+
+  // The only write path to users.full_name / phone / second_phone / avatar_object_id (migration 162): the runtime role
+  // holds no UPDATE on users (R-02). One atomic database call that reads the account from the session, checks the values,
+  // changes only the fields marked as set and writes the auth.profile.updated audit row (field names, never values).
+  const setFullName = input.fullName !== undefined;
+  const setPhone = input.phone !== undefined;
+  const setSecondPhone = input.secondPhone !== undefined;
+  const setAvatar = input.avatarObjectId !== undefined;
+
+  if (setFullName || setPhone || setSecondPhone || setAvatar) {
+    const changed = await db.query<{ changed: boolean }>(
+      `SELECT public.auth_update_own_profile(
+         $1::uuid, $2::boolean, $3::text, $4::boolean, $5::text, $6::boolean, $7::text, $8::boolean, $9::uuid, $10::inet
+       ) AS changed`,
+      [
+        input.sessionId,
+        setFullName,
+        setFullName ? input.fullName!.trim() : null,
+        setPhone,
+        setPhone ? (input.phone?.trim() || null) : null,
+        setSecondPhone,
+        setSecondPhone ? (input.secondPhone?.trim() || null) : null,
+        setAvatar,
+        setAvatar ? input.avatarObjectId : null,
+        normalizeIp(input.ip),
+      ],
+    );
+    if (changed.rows[0]?.changed !== true) {
+      // The session ended or the account was disabled in the meantime: nothing was written.
+      throw unauthorized("Invalid session");
+    }
+  }
+
+  return loadUser(db, input.userId);
 }
 
 export async function loginWithEmail(
@@ -145,6 +220,55 @@ export async function loginWithEmail(
       actorUserId: user.id,
       tenantId: activeTenantId,
       detail: { method: "email" },
+      ip: input.ip ?? null,
+    });
+    return { token, user, session };
+  });
+}
+
+export async function completeCognitoLogin(
+  pool: AppPool,
+  config: AppConfig,
+  input: {
+    userId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+  },
+): Promise<{ token: string; user: PublicUser; session: SessionRow }> {
+  const memberships = await withIdentityUserScope(pool, input.userId, (db) =>
+    listMembershipsForUser(db, input.userId),
+  );
+  const activeTenantId = memberships.length === 1 ? memberships[0]!.tenant_id : null;
+
+  return withIdentityAccess(pool, async (db) => {
+    const org = await db.query<{ organization_id: string }>(
+      `SELECT organization_id FROM organization_memberships WHERE user_id = $1 LIMIT 1`,
+      [input.userId],
+    );
+    const { token, session } = await createSession(db, config, {
+      userId: input.userId,
+      activeTenantId,
+      activeOrganizationId: org.rows[0]?.organization_id ?? null,
+      userAgent: input.userAgent,
+      ip: input.ip,
+    });
+    await db.query(`SELECT public.auth_mark_session_cognito($1::uuid, $2::uuid)`, [
+      session.id,
+      input.userId,
+    ]);
+    const user = await loadUser(db, input.userId);
+    await recordSecurityEvent(db, {
+      eventType: "auth.cognito.sign_in",
+      actorUserId: user.id,
+      tenantId: activeTenantId,
+      detail: { method: "cognito" },
+      ip: input.ip ?? null,
+    });
+    await recordSecurityEvent(db, {
+      eventType: "auth.login.success",
+      actorUserId: user.id,
+      tenantId: activeTenantId,
+      detail: { method: "cognito" },
       ip: input.ip ?? null,
     });
     return { token, user, session };
@@ -391,4 +515,39 @@ export async function verifyReauthPassword(db: Db, config: AppConfig, input: { u
     await recordSecurityEvent(db, { eventType: "auth.login.failure", actorUserId: input.userId, detail: { method: "reauth", reason: "bad_password" }, ip: input.ip ?? null });
     throw unauthorized("Invalid credentials");
   }
+}
+
+/**
+ * Self-service account deletion/deactivation (FIG-1877, docs/DELETE-OWN-ACCOUNT.md).
+ * Enforces recent password confirmation + MFA assurance (when enrolled or required), blocks the last active
+ * administrator of a school, organization, or platform, scrubs login PII and revokes all access tokens/sessions,
+ * while preserving historical school records.
+ */
+export async function deleteOwnAccount(
+  db: IdentityDb,
+  config: AppConfig,
+  input: { sessionId: string; userId: string; reason?: string | null; ip?: string | null },
+): Promise<{ deleted: true }> {
+  await assertRecentAuth(db as unknown as Db, config, input.sessionId);
+  const mfa = await loadMfaState(db, config, input.sessionId, input.userId);
+  if ((mfa.enrolled || mfa.required) && !mfa.assured) {
+    throw mfaRequired(mfa.enrolled);
+  }
+
+  const r = await db.query<{ outcome: string }>(
+    `SELECT public.auth_delete_own_account($1::uuid, $2::text, $3::inet) AS outcome`,
+    [input.sessionId, input.reason?.trim() || null, normalizeIp(input.ip)],
+  );
+  const outcome = r.rows[0]?.outcome;
+  if (outcome === "deleted") return { deleted: true };
+  if (outcome === "last_school_admin") {
+    throw conflict("You are the only active administrator of a school. Add another school administrator before deleting your account.");
+  }
+  if (outcome === "last_org_admin") {
+    throw conflict("You are the only active administrator of an organization. Add another organization administrator before deleting your account.");
+  }
+  if (outcome === "last_platform_admin") {
+    throw conflict("You are the only active platform administrator. Add another platform administrator before deleting your account.");
+  }
+  throw unauthorized("Invalid session");
 }

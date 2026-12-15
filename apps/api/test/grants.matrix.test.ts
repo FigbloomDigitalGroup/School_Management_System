@@ -52,6 +52,8 @@ const EXPECTED: Record<string, string[]> = {
   homework_submissions: ["INSERT", "SELECT"],
   learning_materials: ["INSERT", "SELECT"],
   report_card_publications: ["INSERT", "SELECT"],
+  // Migration 153 (W2.9): the class teacher's and principal's comment per learner; cleared by setting the text to NULL, never deleted.
+  report_card_comments: ["INSERT", "SELECT"],
   grading_schemes: ["INSERT", "SELECT"],
   curriculum_provenance: ["INSERT", "SELECT"],
   learning_areas: ["INSERT", "SELECT"],
@@ -96,6 +98,8 @@ const EXPECTED: Record<string, string[]> = {
   finance_invoice_adjustments: ["INSERT", "SELECT"],
   finance_payments: ["INSERT", "SELECT"],
   finance_mpesa_events: ["INSERT", "SELECT"],
+  // Migration 176: a school's own M-Pesa connection: connected (INSERT), changed, tested and disconnected (column-level UPDATE); never deleted.
+  finance_mpesa_connections: ["INSERT", "SELECT"],
   finance_payment_proofs: ["INSERT", "SELECT"],
   finance_reconciliation_runs: ["INSERT", "SELECT"],
   finance_reconciliation_findings: ["INSERT", "SELECT"],
@@ -162,6 +166,32 @@ const EXPECTED: Record<string, string[]> = {
   // Migration 108 (My HR): the platform link is written by an operator as the migrator; the API reads it. Migration 117 adds a
   // column-level UPDATE of the three HR-answer columns (asserted below), so no table-level UPDATE appears here.
   platform_school_links: ["SELECT"],
+  // Migration 158 (W2.7c): bio-data change requests; decided or withdrawn by a column-level UPDATE (status, decided_by, decided_at, note),
+  // never deleted.
+  learner_bio_requests: ["INSERT", "SELECT"],
+  // Migration 161 (F2-F5): attachments are archived (column-level UPDATE (archived_at)), never deleted.
+  file_attachments: ["INSERT", "SELECT"],
+  // Migrations 158 and 160 (narrowed by 165): the tables below carry no table-level UPDATE or DELETE. The few updates the modules make
+  // are column-level (ai_chats title/messages/archived_at/updated_at, timetable_coverage status, he_section_marks score/entered_by/
+  // updated_at, staff_subjects archived_at); the rest are INSERT and SELECT only.
+  he_section_assessments: ["INSERT", "SELECT"],
+  he_section_marks: ["INSERT", "SELECT"],
+  ai_chats: ["INSERT", "SELECT"],
+  ai_usage_monthly: ["INSERT", "SELECT"],
+  timetable_coverage: ["INSERT", "SELECT"],
+  activity_events: ["INSERT", "SELECT"],
+  staff_subjects: ["INSERT", "SELECT"],
+  // Migration 167: shared public holidays (SELECT-only) and per-school days off (column-level UPDATE, no DELETE).
+  public_holidays: ["SELECT"],
+  school_days_off: ["INSERT", "SELECT"],
+  // Migrations 173-174 (FIG-1883): added, then changed only through column-level UPDATE (no table-level UPDATE, never deleted).
+  finance_arrears_carry_forwards: ["INSERT", "SELECT"],
+  learner_exeats: ["INSERT", "SELECT"],
+  library_books: ["INSERT", "SELECT"],
+  library_loans: ["INSERT", "SELECT"],
+  boarding_houses: ["INSERT", "SELECT"],
+  boarding_allocations: ["INSERT", "SELECT"],
+  school_retention_policies: ["INSERT", "SELECT"],
 };
 
 /** Stage 12: columns figbloom_app may UPDATE on announcements (identity/provenance never listed). */
@@ -222,11 +252,30 @@ const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker"
     finance_invoices: ["due_on", "updated_at", "void_reason", "voided_at", "voided_by"],
     finance_charges: ["void_reason", "voided_at", "voided_by"],
     finance_payments: ["checkout_request_id", "completed_at", "failure_reason", "merchant_request_id", "mpesa_receipt", "status", "updated_at"],
+    // Migration 161 also grants UPDATE (storage_object_id) here. NOT BLESSED: no code writes it, INSERT already covers a link at creation,
+    // and finance_payment_proofs_guard refuses any change outside these five columns, so the grant can only ever be refused. This test is
+    // red on that one column until 161 drops the grant (or the guard and a writer are added on purpose).
     finance_payment_proofs: ["payment_id", "rejection_reason", "reviewed_at", "reviewed_by", "status"],
     finance_reconciliation_runs: ["findings_count"],
     finance_reconciliation_findings: ["assigned_at", "owner_user_id", "resolution_evidence", "resolution_note", "resolved_at", "resolved_by", "status"],
-    finance_ai_helper_settings: ["access_mode", "cancel_days", "price_minor", "updated_at", "updated_by"],
+    // Migration 160 (W2.19): ai_enabled, the school's switch for the study helper (PUT /ai/settings).
+    finance_ai_helper_settings: ["access_mode", "ai_enabled", "cancel_days", "price_minor", "updated_at", "updated_by"],
     finance_ai_helper_optins: ["changed_at", "changed_by", "opted_in"],
+    // Migration 176: no identity, provenance (created_*) or kind column; the three secrets are replaced or wiped, never read back by a UPDATE.
+    finance_mpesa_connections: [
+      "consumer_key_enc",
+      "consumer_secret_enc",
+      "disconnected_at",
+      "disconnected_by",
+      "environment",
+      "last_test_outcome",
+      "last_tested_at",
+      "passkey_enc",
+      "shortcode",
+      "updated_at",
+      "updated_by",
+      "verified_at",
+    ],
     finance_bank_statements: ["matched_count", "status", "unmatched_count"],
     finance_bank_statement_lines: ["match_note", "match_status", "matched_at", "matched_by", "matched_invoice_id", "matched_payment_id"],
   },
@@ -248,23 +297,46 @@ const FINANCE_NEVER_UPDATABLE: Array<[string, string[]]> = [
  * `logo_object_key`) are absent from every list: no application path updates them, and the
  * privilege is now gone as well as the code. Widening any of these lists is a security change.
  * Migration 142 adds the four `payment_*` columns of `school_profiles` (how the school asks to be paid).
+ * Migration 148 adds `learners.departure_reason` (why a learner left the roll: set by class promotion, cleared by restore).
+ * Migration 158 adds the learner home and bio-data columns (home_address, home_landmark, home_lat, home_lng, birth_cert_no, upi_no,
+ * nationality, religion, previous_school), who and when the bio data was last changed (bio_updated_by, bio_updated_at: the last editor, not
+ * the creator), and the object link `avatar_object_id` on learners and staff_members and `logo_object_id` on school_profiles (plain uuid
+ * links with no foreign key; the staff and logo routes check the object is in the school, the learner update does not: reviewer finding).
+ * 162 revokes the `users` UPDATE that 157 granted: no users row here.
+ * Migration 173 adds `learners.nemis_synced_at` (when the learner's NEMIS identifiers were last marked as synced; `upi_no` and
+ * `birth_cert_no` were already writable from 158).
  */
 const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
   learners: [
     "active",
     "admission_no",
     "archived_at",
+    "avatar_object_id",
+    "bio_updated_at",
+    "bio_updated_by",
+    "birth_cert_no",
     "boarding",
     "date_of_birth",
+    "departure_reason",
     "full_name",
     "gender",
+    "home_address",
+    "home_landmark",
+    "home_lat",
+    "home_lng",
+    "nationality",
+    "nemis_synced_at",
+    "previous_school",
+    "religion",
     "updated_at",
+    "upi_no",
   ],
   guardians: ["active", "alt_phone", "archived_at", "email", "full_name", "phone", "updated_at"],
   guardian_links: ["archived_at", "archived_reason"],
   staff_members: [
     "active",
     "archived_at",
+    "avatar_object_id",
     "classification",
     "email",
     "full_name",
@@ -281,6 +353,7 @@ const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
     "county",
     "institution_type",
     "level",
+    "logo_object_id",
     "moe_registration",
     "payment_bank_details",
     "payment_notes",
@@ -317,6 +390,7 @@ const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
     "code",
     "education_level",
     "is_core",
+    "learning_area_id", // 160 (W2.16a): the subject's CBE learning-area link (PATCH subject learning area), composite key to the same school
     "max_form_level",
     "min_form_level",
     "name",
@@ -354,6 +428,8 @@ const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
   ],
   // Migration 134 adds cleared_at / cleared_by: a rating is cleared, never deleted (W1.10c).
   learner_competency_ratings: ["cleared_at", "cleared_by", "level_code", "rated_at", "rated_by", "row_version"],
+  // Migration 153 (W2.9): the two comment texts and who and when; the cell (school, term, class, learner) never changes.
+  report_card_comments: ["principal_comment", "teacher_comment", "updated_at", "updated_by"],
   // Migration 107: a higher-education section's instructor. Migration 132 (W1.8): its room and capacity, and nothing else about the
   // section; a course's title and department (never the code or the credit hours); an enrolment's withdrawal (status, who, when);
   // a section meeting's weekday, times, label, room and archive state.
@@ -365,8 +441,12 @@ const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
   // Migration 135 (W2.1): the marking columns only. The item, the learner and the school never change on a row.
   homework_submissions: ["cleared_at", "cleared_by", "marked_at", "marked_by", "marked_by_role", "updated_at"],
   assessments: ["archived_at", "published_at", "status", "title", "updated_at", "version"],
-  online_exam_papers: ["archived_at", "max_score", "published_at", "questions", "title"],
-  learning_materials: ["archived_at", "class_id", "description", "published_at", "subject_id", "title", "url"],
+  // Migration 156 (W2.12) adds the paper fields: kind, mode, instructions, body, the window, the time allowed and the assessment link.
+  // Migration 159 (W2.13, N17) adds results_released_at and results_released_by (when and by whom a paper's results were released: the
+  // releaser, not the creator); 161 adds the object link storage_object_id (a plain uuid, no foreign key; no code writes it yet).
+  online_exam_papers: ["archived_at", "assessment_id", "body", "closes_at", "duration_minutes", "instructions", "kind", "max_score", "mode", "opens_at", "published_at", "questions", "results_released_at", "results_released_by", "storage_object_id", "title"],
+  // Migration 161 adds the object link storage_object_id (a plain uuid, no foreign key; no code writes it yet).
+  learning_materials: ["archived_at", "class_id", "description", "published_at", "storage_object_id", "subject_id", "title", "url"],
 };
 
 const EXPECTED_ACTIVITIES_UPDATE_COLUMNS: Record<string, string[]> = {
@@ -383,6 +463,7 @@ const ACADEMICS_079_NEVER_UPDATABLE: Record<string, string[]> = {
   cbe_assessments: ["id", "tenant_id", "class_id", "learning_area_id", "term_id", "created_at", "created_by"],
   cbe_results: ["id", "tenant_id", "cbe_assessment_id", "learner_id", "strand_id", "learning_outcome_id", "created_at"],
   learner_competency_ratings: ["id", "tenant_id", "term_id", "learner_id", "kind", "item", "created_at"],
+  report_card_comments: ["id", "tenant_id", "term_id", "class_id", "learner_id", "created_at"],
   he_courses: ["id", "tenant_id", "code", "credit_hours", "created_at", "created_by"],
   he_sections: ["id", "tenant_id", "course_id", "term_id", "label", "created_at", "created_by"],
   he_enrolments: ["id", "tenant_id", "section_id", "learner_id", "created_at", "created_by"],
@@ -681,7 +762,9 @@ describe("migration 009 grants and policies", () => {
     );
     const sel = cols.rows.filter((r) => r.privilege_type === "SELECT").map((r) => r.column_name).sort();
     const upd = cols.rows.filter((r) => r.privilege_type === "UPDATE").map((r) => r.column_name).sort();
-    expect(sel).toEqual(["created_at", "email", "full_name", "id", "must_change_password", "phone", "status", "updated_at"]);
+    // Migration 157 adds SELECT on second_phone and avatar_object_id (same exposure as phone: users has no RLS, the API filters by school).
+    // Its UPDATE grant on users was revoked again by 162 (R-02 restored): the only write path is auth_update_own_profile(), so upd stays empty.
+    expect(sel).toEqual(["avatar_object_id", "created_at", "email", "full_name", "id", "must_change_password", "phone", "second_phone", "status", "updated_at"]);
     expect(sel).not.toContain("password_hash");
     expect(upd).toEqual([]);
     expect(cols.rows.filter((r) => !["SELECT", "UPDATE"].includes(r.privilege_type))).toEqual([]);

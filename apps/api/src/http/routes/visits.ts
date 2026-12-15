@@ -15,7 +15,7 @@ import {
   type VisitStatus,
 } from "../../modules/communications/visits.js";
 import { notFound } from "../errors.js";
-import { assertUuid, inTenant, pageFrom } from "../routeKit.js";
+import { assertUuid, inTenant, pageFrom, parseSince } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
 const CreateBody = z.strictObject({
@@ -84,6 +84,7 @@ export async function registerVisitRoutes(app: FastifyInstance, pool: AppPool): 
         limit: page.limit,
         rawCursor: page.rawCursor,
         canReadAllVisitorPii: canReadAll,
+        since: parseSince(request.query),
       });
       await recordSecurityEvent(tx, {
         eventType: "communications.visit.list_viewed",

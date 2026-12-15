@@ -7,16 +7,16 @@ import { SignIn } from "./SignIn";
 
 // lucide-react-native ships ES modules, which Jest does not transform; the icons are not what this test is about.
 jest.mock("lucide-react-native", () => new Proxy({}, { get: (_target, name) => (name === "__esModule" ? true : () => null) }));
-jest.mock("@figbloom/shared", () => ({ ...jest.requireActual("@figbloom/shared"), supabase: jest.fn() }));
+jest.mock("@figbloom/shared", () => ({ ...jest.requireActual("@figbloom/shared"), signInWithEmail: jest.fn(), sendPasswordResetEmail: jest.fn() }));
 
-const supabase = shared.supabase as unknown as jest.Mock;
-const signInWithPassword = jest.fn();
-const resetPasswordForEmail = jest.fn();
+// The screen no longer talks to the login service itself: it calls these two shared functions (packages/shared/src/session.ts),
+// which throw the service's answer when it refuses.
+const signInWithEmail = shared.signInWithEmail as unknown as jest.Mock;
+const sendPasswordResetEmail = shared.sendPasswordResetEmail as unknown as jest.Mock;
 
 beforeEach(() => {
-  signInWithPassword.mockReset().mockResolvedValue({ error: null });
-  resetPasswordForEmail.mockReset().mockResolvedValue({ error: null });
-  supabase.mockReset().mockReturnValue({ auth: { signInWithPassword, resetPasswordForEmail } });
+  signInWithEmail.mockReset().mockResolvedValue("user-1");
+  sendPasswordResetEmail.mockReset().mockResolvedValue(undefined);
 });
 
 async function openEmailMode(props: { unsupportedAtStart?: boolean } = {}) {
@@ -39,20 +39,20 @@ describe("signing in with an email", () => {
     fireEvent.changeText(screen.getByPlaceholderText("you@school.sc.ke"), "  grace@kijani.sc.ke ");
     fireEvent.changeText(screen.getByPlaceholderText("••••••••"), "s3cret-pass");
     await act(async () => { fireEvent.press(screen.getByText("Sign in")); });
-    expect(signInWithPassword).toHaveBeenCalledWith({ email: "grace@kijani.sc.ke", password: "s3cret-pass" });
+    expect(signInWithEmail).toHaveBeenCalledWith("grace@kijani.sc.ke", "s3cret-pass");
   });
 
   it("does not offer Sign in until there is an email and a password", async () => {
     await openEmailMode();
     await act(async () => { fireEvent.press(screen.getByText("Sign in")); });
-    expect(signInWithPassword).not.toHaveBeenCalled();
+    expect(signInWithEmail).not.toHaveBeenCalled();
     fireEvent.changeText(screen.getByPlaceholderText("you@school.sc.ke"), "grace@kijani.sc.ke");
     await act(async () => { fireEvent.press(screen.getByText("Sign in")); });
-    expect(signInWithPassword).not.toHaveBeenCalled();
+    expect(signInWithEmail).not.toHaveBeenCalled();
   });
 
   it("says the email or password is wrong, without saying which", async () => {
-    signInWithPassword.mockResolvedValue({ error: { name: "AuthApiError", message: "Invalid login credentials", status: 400 } });
+    signInWithEmail.mockRejectedValue({ name: "AuthApiError", message: "Invalid login credentials", status: 400 });
     await openEmailMode();
     fireEvent.changeText(screen.getByPlaceholderText("you@school.sc.ke"), "grace@kijani.sc.ke");
     fireEvent.changeText(screen.getByPlaceholderText("••••••••"), "wrong");
@@ -65,7 +65,7 @@ describe("signing in with an email", () => {
     fireEvent.press(screen.getByText("Forgot password?"));
     fireEvent.changeText(screen.getByPlaceholderText("you@school.sc.ke"), "grace@kijani.sc.ke");
     await act(async () => { fireEvent.press(screen.getByText("Email me a link")); });
-    expect(resetPasswordForEmail).toHaveBeenCalledWith("grace@kijani.sc.ke", { redirectTo: "https://schoolmanagement.figbloom.org/reset-password" });
+    expect(sendPasswordResetEmail).toHaveBeenCalledWith("grace@kijani.sc.ke", "https://schoolmanagement.figbloom.org/reset-password");
     expect(await screen.findByText("If that email has an account, a link to choose a new password is on its way.")).toBeTruthy();
   });
 

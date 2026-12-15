@@ -142,6 +142,8 @@ export async function listGateVisits(
     limit: number;
     rawCursor?: unknown;
     canReadAllVisitorPii?: boolean;
+    /** Poll filter (FIG-1875): only visits touched at or after this time (`updated_at`, stamped by the table's trigger on every change). */
+    since?: string | null;
   },
 ): Promise<{ visits: GateVisit[]; page: PageInfo }> {
   const page: PageInput = { limit: input.limit, rawCursor: input.rawCursor };
@@ -165,6 +167,10 @@ export async function listGateVisits(
     inner = `SELECT ${COLS} FROM gate_visits WHERE tenant_id = $1`;
     params = [input.tenantId];
     sortName = "gate_visits_all_arrived_asc";
+  }
+  if (input.since) {
+    params.push(input.since);
+    inner += ` AND updated_at >= $${params.length}::timestamptz`;
   }
   const res = await pageQuery<GateVisit>(
     tx,

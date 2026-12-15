@@ -56,6 +56,8 @@ There is one tenant transaction primitive, `withTenantTransaction`:
 6. Run permission checks and the business write on a query-only handle. `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, and `set_config` of `app.tenant_id` or `app.user_id` are refused.
 7. `COMMIT`. On any error, roll back. A failed rollback is reported with the original error; it does not replace it.
 
+Steps 2 to 7 are one guarded region: an error in ANY of them, including the limit and scope statements of steps 2, 3 and 5 that run before the caller's work, rolls the transaction back before the connection is released. This matters most for a client abort: its cancel lands on whichever statement runs next, and a clean database error (57014) leaves the transaction open and aborted. A connection released in that state fails its next user, and every user after that, with SQLSTATE 25P02 until PostgreSQL ends the backend for being idle in a transaction. `withIdentityUserScope` has the same rule. `test/abortedTransaction.pool.test.ts` fails each of these statements with a real cancel on a pool of one and checks the next request.
+
 The HTTP reply is sent only after that commit. Sending inside the callback races the commit.
 
 Denial audits (`rbac.permission.denied`) are written after the client is released, on the identity autocommit path, so they survive the rollback and do not deadlock a pool of one. A failed audit write is logged and still returns 403. It does not turn a denial into a success. Business audit rows (`directory.learner.created`, `rbac.staff_areas.changed`, and the other directory and delegation events) stay inside the tenant transaction and roll back with the effect.

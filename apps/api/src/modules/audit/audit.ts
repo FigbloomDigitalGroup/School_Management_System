@@ -11,6 +11,11 @@ export type SecurityEventType =
   | "auth.tenant.selected"
   | "auth.password.changed"
   | "auth.password_change.required"
+  | "auth.profile.updated"
+  | "auth.account.deleted"
+  | "auth.cognito.sign_in"
+  | "auth.cognito.switch_account"
+  | "auth.cognito.link"
   | "rbac.staff_areas.changed"
   | "rbac.school_role.changed"
   | "rbac.org_delegation.granted"
@@ -44,12 +49,14 @@ export type SecurityEventType =
   | "academics.year.created"
   | "academics.year.current_set"
   | "academics.term.created"
+  | "academics.term.updated"
   | "academics.term.current_set"
   | "academics.subject.created"
   | "academics.subject.updated"
   | "academics.class.created"
   | "academics.class.updated"
   | "academics.class.archived"
+  | "academics.class.promoted"
   | "academics.membership.assigned"
   | "academics.membership.archived"
   | "academics.teaching_assignment.created"
@@ -76,6 +83,8 @@ export type SecurityEventType =
   | "academics.material.unpublished"
   | "academics.material.archived"
   | "academics.report_card.published"
+  | "academics.report_card_comments.saved"
+  | "academics.report_card_comments.cleared"
   | "academics.cbe.provenance.created"
   | "academics.cbe.learning_area.created"
   | "academics.cbe.strand.created"
@@ -138,6 +147,8 @@ export type SecurityEventType =
   | "account.invitation.created"
   | "account.invitation.revoked"
   | "account.invitation.accepted"
+  // Bulk invitations (docs/BULK-INVITATIONS.md): ONE event per batch with the kind, the mode and counts only.
+  | "account.invitations.bulk"
   | "account.membership.deactivated"
   | "auth.password.reset_requested"
   | "auth.password.reset_issued"
@@ -153,6 +164,9 @@ export type SecurityEventType =
   | "finance.unmatched.resolved"
   | "finance.unmatched.reopened"
   | "finance.mpesa.prompt_withdrawn"
+  | "finance.mpesa.connection_saved" // a school connected or replaced its own M-Pesa paybill and Daraja keys (migration 176); never carries a secret
+  | "finance.mpesa.connection_tested" // "Test connection": the outcome only
+  | "finance.mpesa.connection_removed" // a school disconnected; the secrets were wiped
   | "finance.reconciliation.resolved"
   | "finance.ai_helper.settings_updated"
   | "job.succeeded"
@@ -232,6 +246,10 @@ export type SecurityEventType =
   | "transport.assignment.created"
   | "ai.bloom.queried"
   | "ai.bloom.denied"
+  | "ai.stock_insights.requested"
+  | "academics.school_day_off.created"
+  | "academics.school_day_off.archived"
+  | "finance.opening_balance.created"
   | "family.child.denied"
   // Student accounts (migration 110, docs/STUDENT-ACCOUNTS.md): written by the definer functions, and the per-learner denial.
   | "student.learner.denied"
@@ -298,7 +316,20 @@ export type SecurityEventType =
   | "platform.school.admins_read"
   | "platform.audit.read"
   // Organisation sign-up (docs/ORG-SIGNUP.md): a super administrator read the request list (names, addresses, phones). Count only.
-  | "platform.org_signup.listed";
+  | "platform.org_signup.listed"
+  | "finance.arrears.carried_forward"
+  | "finance.arrears.imported"
+  | "learner.nemis.updated"
+  | "learner.exeat.requested"
+  | "learner.exeat.decided"
+  | "learner.exeat.status_changed"
+  | "library.book.created"
+  | "library.loan.issued"
+  | "library.loan.returned"
+  | "boarding.house.created"
+  | "boarding.allocation.created"
+  | "boarding.allocation.vacated"
+  | "school.retention_policy.updated";
 
 export async function recordSecurityEvent(
   db: Db,

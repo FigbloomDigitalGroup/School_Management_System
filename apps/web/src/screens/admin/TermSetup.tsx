@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  accentFor, fetchTermSetup, gradingSchemeFor, saveSchoolAccent, saveSchoolDetails, saveSchoolLogo, saveSchoolPaymentMethods, schoolAccents, setClassTeacher,
-  setupCapabilities, startTerm, yearGroupsOf, yearLabel,
+  LEVELS, SCHOOL_LEVEL_OPTIONS, accentFor, fetchTermSetup, gradingSchemeFor, levelsForTenant, onApi, parseSchoolLevel, saveSchoolAccent, saveSchoolDetails, saveSchoolLevel, saveSchoolLogo,
+  saveSchoolPaymentMethods, schoolAccents, setClassTeacher, setupCapabilities, startTerm, yearGroupsOf, yearLabel,
 } from "@figbloom/shared";
-import type { Profile } from "@figbloom/shared";
+import type { Profile, Tenant } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { AiSettings } from "../../components/AiSettings";
 import { applyAccent } from "../../components/TenantTheme";
@@ -14,6 +14,8 @@ import { useToast, type ToastFn } from "../../components/ui/Toast";
 import { useAsync } from "../../lib/useAsync";
 import { useTenantSession } from "../../lib/sessionContext";
 import { uploadTenantLogo } from "../../lib/uploads";
+import { DataRetentionCard } from "./SchoolOperations";
+import { ROLL_FORWARD_NOTE_API } from "./SetUpNextYearView";
 
 const fmtDay = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
 
@@ -95,6 +97,32 @@ export function TermSetup() {
     } finally {
       setSavingDetails(false);
     }
+  }
+
+  // The school's type decides which levels the class and subject pickers offer. "" = not set yet (nothing saved, or this account cannot read it).
+  const [schoolLevel, setSchoolLevel] = useState<Tenant["level"] | "">(tenant.level_known === false ? "" : tenant.level);
+  const [savingLevel, setSavingLevel] = useState(false);
+  useEffect(() => {
+    setSchoolLevel(tenant.level_known === false ? "" : tenant.level);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenant.id]);
+
+  async function handleSaveLevel(e: FormEvent) {
+    e.preventDefault();
+    const level = parseSchoolLevel(schoolLevel);
+    if (!level) { toast("Choose the school type first.", "error"); return; }
+    setSavingLevel(true);
+    try {
+      await saveSchoolLevel(tenant.id, level);
+    } catch (err) {
+      toast(err instanceof Error ? `Could not save the school type: ${err.message}` : "Could not save the school type.", "error");
+      setSavingLevel(false);
+      return;
+    }
+    // The signed-in session holds the school as it was when the page opened, and the class and subject lists read it from there:
+    // start over so every screen uses the new type. The button stays busy until the page goes.
+    toast("School type saved. Reloading so every screen uses it…");
+    window.setTimeout(() => window.location.reload(), 1200);
   }
 
   const [paybill, setPaybill] = useState(tenant.payment_paybill ?? "");
@@ -298,6 +326,43 @@ export function TermSetup() {
           </form>
         </div>
 
+        {caps.schoolLevel && (
+          <div className="mb-5 overflow-hidden rounded-xl border border-line">
+            <header className="border-b border-line-soft px-4 py-3">
+              <h2 className="text-[13px] font-semibold">School type</h2>
+            </header>
+            <form onSubmit={handleSaveLevel} className="grid gap-3 px-4 py-3.5">
+              {tenant.level_known === false && (
+                <p className="flex items-start gap-1.5 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">
+                  <span aria-hidden>!</span>
+                  <span>This school's type isn't set (or your account can't read it), so every level is listed when classes and subjects are added. Choose the type below to list only the levels this school runs.</span>
+                </p>
+              )}
+              <label className="block">
+                <span className="mb-1.5 block text-[12px] font-semibold">What kind of school is this?</span>
+                <select
+                  value={schoolLevel}
+                  onChange={(e) => setSchoolLevel(e.target.value as Tenant["level"] | "")}
+                  className="w-full max-w-[420px] rounded-md border border-[#D3DAD5] bg-white px-3 py-2 text-[13px]"
+                >
+                  {schoolLevel === "" && <option value="">Not set — choose one</option>}
+                  {SCHOOL_LEVEL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+              {schoolLevel !== "" && (
+                <p className="text-[12.5px] leading-relaxed text-ink-muted">
+                  Classes and subjects can be added at: {levelsForTenant(schoolLevel).map((l) => LEVELS[l].label).join(", ")}.
+                </p>
+              )}
+              <div>
+                <Button type="submit" variant="primary" disabled={savingLevel || schoolLevel === "" || (tenant.level_known !== false && schoolLevel === tenant.level)}>
+                  {savingLevel ? "Saving…" : "Save school type"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {error ? (
           <p className="flex items-center gap-1.5 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">
             <span aria-hidden>✕</span>Could not load term setup: {error.message}
@@ -473,7 +538,9 @@ export function TermSetup() {
                         ) : s.id === "payment" ? (
                           <form onSubmit={handleSavePayment} className="grid gap-3">
                             <p className="text-[12px] leading-relaxed text-ink-muted">
-                              {tenant.country === "KE"
+                              {onApi() && tenant.country === "KE"
+                                ? "These are what parents see under How to pay: they pay to whichever the school uses and send proof for the bursar to confirm. To let parents pay with an M-Pesa prompt on their phone instead, connect your own paybill under Fees, in Connect M-Pesa."
+                                : tenant.country === "KE"
                                 ? "Real-time M-Pesa auto-pay isn't wired up yet — for now, parents pay to whichever of these the school uses and upload proof for the bursar to confirm."
                                 : "Automated payment isn't wired up yet — for now, parents pay to whichever of these the school uses and upload proof for the bursar to confirm."}
                             </p>
@@ -550,8 +617,12 @@ export function TermSetup() {
                         ) : s.id === "roll" ? (
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <p className="max-w-[420px] text-[12.5px] leading-relaxed text-ink-muted">
-                              There's no blanket "bump everyone" — each class teacher reviews their own roster and picks who's
-                              promoted, who repeats, and who's leaving. Under Classes, next to that class's Timetable link.
+                              {caps.nextYearClasses ? ROLL_FORWARD_NOTE_API : (
+                                <>
+                                  There's no blanket "bump everyone" — each class teacher reviews their own roster and picks who's
+                                  promoted, who repeats, and who's leaving. Under Classes, next to that class's Timetable link.
+                                </>
+                              )}
                             </p>
                             <Button variant="primary" onClick={() => navigate("../admin/classes")}>Go to Classes</Button>
                           </div>
@@ -580,6 +651,21 @@ export function TermSetup() {
               invoices created after the change.
             </p>
           </div>
+        )}
+
+        {onApi() && (
+          <>
+            <DataRetentionCard tenantId={tenant.id} />
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white p-5">
+              <div>
+                <h2 className="text-[14px] font-semibold">School operations</h2>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-ink-muted">
+                  Manage learner exeats, library catalogue &amp; loans, boarding houses &amp; bed allocations, and NEMIS records.
+                </p>
+              </div>
+              <Button variant="primary" onClick={() => navigate("../admin/operations")}>Open operations</Button>
+            </div>
+          </>
         )}
 
         {caps.aiSettings && <AiSettings tenantId={tenant.id} />}

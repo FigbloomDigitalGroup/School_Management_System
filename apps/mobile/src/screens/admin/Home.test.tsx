@@ -2,7 +2,7 @@ import { Linking } from "react-native";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import * as shared from "@figbloom/shared";
 import { today, type LatestRegisters, type SchoolOverview, type Term } from "@figbloom/shared";
-import { ConsoleSwitchProvider } from "../../lib/consoleSwitch";
+import { ConsoleSwitchProvider, type Console } from "../../lib/consoleSwitch";
 import type { StaffSession } from "../../lib/staffSession";
 import { ThemeProvider } from "../../ui/ThemeContext";
 import { AdminHome, webConsoleUrl } from "./Home";
@@ -48,10 +48,10 @@ beforeEach(() => {
 });
 
 /** The theme shows nothing until it has read the person's saved choice, so every test waits for the school's name first. */
-async function home(session: StaffSession, canSwitch = false, switchTo = jest.fn(), onOpenRegister = jest.fn()) {
+async function home(session: StaffSession, canSwitch = false, switchTo = jest.fn(), onOpenRegister = jest.fn(), consoles: Console[] = canSwitch ? ["own", "admin"] : ["admin"]) {
   const view = render(
     <ThemeProvider>
-      <ConsoleSwitchProvider value={{ current: "admin", canSwitch, switchTo }}>
+      <ConsoleSwitchProvider value={{ current: "admin", consoles, canSwitch, switchTo }}>
         <AdminHome session={session} onOpenRegister={onOpenRegister} />
       </ConsoleSwitchProvider>
     </ThemeProvider>,
@@ -89,6 +89,14 @@ describe("the admin home", () => {
     await home(base);
     expect(await screen.findByText("Needs you")).toBeTruthy();
     expect(await screen.findByText("Couldn't check who needs cover this week: Network request failed")).toBeTruthy();
+  });
+
+  it("leaves the cover card out, with no error, where cover is not on the API build yet", async () => {
+    fetchCoverageThisWeek.mockRejectedValue(new shared.NotOnApiError("Period coverage"));
+    await home(base);
+    expect(await screen.findByText("Needs you")).toBeTruthy();
+    await act(async () => { await new Promise<void>((resolve) => setTimeout(() => resolve(), 0)); });
+    expect(screen.queryByText(/Couldn't check who needs cover/)).toBeNull();
   });
 
   it("hands a class's register to the navigator when its row is tapped", async () => {
@@ -149,5 +157,19 @@ describe("the admin home", () => {
 
     await home(base);
     expect(screen.queryByText("Back to teacher screens")).toBeNull();
+  });
+
+  it("leads other staff who hold the staff console back to it, in its own words, not to teacher screens", async () => {
+    const switchTo = jest.fn();
+    await home({ ...base, role: "staff", adminAreas: ["fees"] }, true, switchTo, jest.fn(), ["admin", "staff"]);
+    expect(screen.queryByText("Back to teacher screens")).toBeNull();
+    fireEvent.press(screen.getByText("Back to staff screens"));
+    expect(switchTo).toHaveBeenCalledWith("staff");
+  });
+
+  it("offers the switcher, not one button, to someone who holds several other consoles", async () => {
+    await home({ ...base, role: "staff", adminAreas: ["fees"] }, true, jest.fn(), jest.fn(), ["admin", "staff", "org"]);
+    expect(screen.getByText("Switch console")).toBeTruthy();
+    expect(screen.queryByText("Back to staff screens")).toBeNull();
   });
 });

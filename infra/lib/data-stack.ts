@@ -30,6 +30,10 @@ export class DataStack extends Stack {
   readonly mfaEncryptionKey: secretsmanager.Secret;
   /** Resend API key. Created with a random placeholder (e-mail stays off) until someone stores the real "re_..." key. */
   readonly resendApiKey: secretsmanager.Secret;
+  /** Seals each school's own Daraja credentials (API + worker). Losing or changing it makes saved connections unreadable. */
+  readonly mpesaCredentialsKey: secretsmanager.Secret;
+  /** Shared secret in MPESA_CALLBACK_URL?token=... authenticating Daraja STK callbacks (API only). */
+  readonly mpesaCallbackSecret: secretsmanager.Secret;
   /** Uploaded files and generated exports. Private; only the API and worker task roles are given access (service stack). */
   readonly filesBucket: s3.Bucket;
   /** One security group per kind of task, so the database lets in exactly these. */
@@ -142,6 +146,18 @@ export class DataStack extends Stack {
       "resend-api-key",
       "RESEND_API_KEY for account and invoice e-mail. Placeholder until the real re_... key is stored; then redeploy the api service",
       32,
+    );
+    this.mpesaCredentialsKey = generated(
+      "MpesaCredentialsKey",
+      "mpesa-credentials-key",
+      "MPESA_CREDENTIALS_KEY. Encrypts each school's own Daraja keys: losing or changing it makes saved connections unreadable",
+      64,
+    );
+    this.mpesaCallbackSecret = generated(
+      "MpesaCallbackSecret",
+      "mpesa-callback-secret",
+      "MPESA_CALLBACK_SECRET. Authenticates Safaricom Daraja callbacks on /v1/mpesa/callback",
+      64,
     );
 
     // Files the API stores for schools (apps/api/docs/STORAGE-OWNER-TYPES.md). Nothing here is ever public: every

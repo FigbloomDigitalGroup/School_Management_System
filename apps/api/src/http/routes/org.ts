@@ -126,6 +126,8 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
           params,
         );
 
+        // `updatedAt` and `institutionType` are attached below via the narrow definer readers (`org_school_kinds`,
+        // `org_school_updated_at`) for the page's ids.
         const rows = result.rows.map((r) => ({
           id: r.id,
           name: r.name,
@@ -149,27 +151,45 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
       { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
     );
 
-    // The school's kind (K-12 or higher-ed) lives in school_profiles, which an organisation administrator cannot read
-    // (tenant-scoped, forced RLS). One narrow definer read for this page's ids (migration 133), not one query per school.
-    // The caller's id comes from the verified session above; the function re-checks the organisation membership.
+    // The school's kind (K-12 or higher-ed) and last-updated timestamp live in school_profiles, which an organisation
+    // administrator cannot read directly (tenant-scoped, forced RLS). Two narrow definer reads for this page's ids
+    // (migrations 133 and 166), not one query per school. The caller's id comes from the verified session above; both
+    // functions re-check the organisation membership.
     const kinds = new Map<string, string | null>();
+    const updatedAts = new Map<string, string>();
     if (listed.paged.items.length > 0) {
+      const ids = listed.paged.items.map((s) => s.id);
       const found = await withIdentityUserScope(
         pool,
         listed.userId,
-        async (db) =>
-          (
-            await db.query<{ tenant_id: string; institution_type: string | null }>(
+        async (db) => {
+          const [kindRows, updatedRows] = await Promise.all([
+            db.query<{ tenant_id: string; institution_type: string | null }>(
               `SELECT tenant_id, institution_type FROM public.org_school_kinds($1::uuid[])`,
-              [listed.paged.items.map((s) => s.id)],
-            )
-          ).rows,
+              [ids],
+            ),
+            db.query<{ tenant_id: string; updated_at: Date | string | null }>(
+              `SELECT tenant_id, updated_at FROM public.org_school_updated_at($1::uuid[])`,
+              [ids],
+            ),
+          ]);
+          return { kindRows: kindRows.rows, updatedRows: updatedRows.rows };
+        },
         { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
       );
-      for (const r of found) kinds.set(r.tenant_id, r.institution_type);
+      for (const r of found.kindRows) kinds.set(r.tenant_id, r.institution_type);
+      for (const r of found.updatedRows) {
+        if (r.updated_at) {
+          updatedAts.set(r.tenant_id, r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at));
+        }
+      }
     }
     return {
-      items: listed.paged.items.map((s) => ({ ...s, institutionType: kinds.get(s.id) ?? null })),
+      items: listed.paged.items.map((s) => ({
+        ...s,
+        institutionType: kinds.get(s.id) ?? null,
+        ...(updatedAts.has(s.id) ? { updatedAt: updatedAts.get(s.id) } : {}),
+      })),
       page: listed.paged.page,
     };
   });
@@ -361,6 +381,71 @@ export async function registerOrgRoutes(app: FastifyInstance, pool: AppPool): Pr
         detail: r.detail,
       })),
       page: page.page,
+    };
+  });
+
+  /**
+   * School administrators of one school belonging to an organisation the caller administers (W2.23a).
+   * Identity path only: returns name, email, status and since timestamp; school must belong to organizationId.
+   */
+  app.get("/v1/org/organizations/:organizationId/schools/:schoolId/admins", async (request) => {
+    const { organizationId, schoolId } = request.params as { organizationId: string; schoolId: string };
+    assertUuid(organizationId, "organizationId");
+    assertUuid(schoolId, "schoolId");
+    // Who may read, and that the school is the organisation's, are checked before anything is read.
+    const actorUserId = await withIdentityAccess(
+      pool,
+      async (db) => {
+        const { user } = await requireSessionAuth(db, request);
+        const authz = await buildAuthzContext(db, { userId: user.id, tenantId: null });
+        await requirePermission(db, authz, "org.admins.read", { ip: clientIp(request) });
+        await assertOrgAdminOfActiveOrg(db, request, { userId: user.id, organizationId, permission: "org.admins.read" });
+
+        const belongs = await db.query(
+          `SELECT 1 FROM tenants WHERE id = $1::uuid AND organization_id = $2::uuid`,
+          [schoolId, organizationId],
+        );
+        if (belongs.rowCount !== 1) throw forbidden("School does not belong to this organization");
+        return user.id;
+      },
+      { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
+    );
+
+    // school_memberships is tenant-scoped (forced RLS) and this request carries no school, so a direct read sees no rows.
+    // The rows come from org_school_admins() (migration 164), which re-checks the organisation administrator from the
+    // acting user that withIdentityUserScope sets, as platform_school_admins() (114) does for the platform console.
+    const rows = await withIdentityUserScope(
+      pool,
+      actorUserId,
+      async (db) =>
+        (
+          await db.query<{
+            user_id: string;
+            full_name: string;
+            email: string | null;
+            status: string;
+            since: string;
+          }>(
+            `SELECT a.user_id, a.full_name, a.email, a.status,
+                    to_char(a.since AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS since
+               FROM public.org_school_admins($1::uuid, $2::uuid) a
+              ORDER BY a.since, a.membership_id`,
+            [organizationId, schoolId],
+          )
+        ).rows,
+      { acquireTimeoutMs: app.appConfig.poolAcquireTimeoutMs },
+    );
+
+    return {
+      organizationId,
+      schoolId,
+      items: rows.map((r) => ({
+        userId: r.user_id,
+        fullName: r.full_name,
+        email: r.email,
+        status: r.status,
+        since: r.since,
+      })),
     };
   });
 }

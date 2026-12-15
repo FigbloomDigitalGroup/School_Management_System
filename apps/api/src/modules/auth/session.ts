@@ -28,6 +28,7 @@ export interface SessionRow {
   active_organization_id: string | null;
   expires_at: Date;
   revoked_at: Date | null;
+  last_seen_at?: Date | string;
 }
 
 export async function createSession(
@@ -108,12 +109,13 @@ export async function findValidSession(
   db: Db,
   token: string,
   lastSeenIntervalSeconds = 0,
+  isPoll = false,
 ): Promise<SessionRow | null> {
   const tokenHash = hashSessionToken(token);
   const result = await db.query<SessionRow>(
-    `SELECT id, user_id, active_tenant_id, active_organization_id, expires_at, revoked_at
-       FROM public.auth_touch_session($1::text, $2::double precision)`,
-    [tokenHash, lastSeenIntervalSeconds],
+    `SELECT id, user_id, active_tenant_id, active_organization_id, expires_at, revoked_at, last_seen_at
+       FROM public.auth_touch_session_v2($1::text, $2::double precision, $3::boolean)`,
+    [tokenHash, lastSeenIntervalSeconds, isPoll],
   );
   return result.rows[0] ?? null;
 }
@@ -122,9 +124,10 @@ export async function requireSession(
   db: Db,
   token: string | undefined | null,
   lastSeenIntervalSeconds = 0,
+  isPoll = false,
 ): Promise<SessionRow> {
   if (!token) throw unauthorized();
-  const session = await findValidSession(db, token, lastSeenIntervalSeconds);
+  const session = await findValidSession(db, token, lastSeenIntervalSeconds, isPoll);
   if (!session) throw unauthorized("Invalid or expired session");
   return session;
 }

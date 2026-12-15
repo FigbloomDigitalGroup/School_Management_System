@@ -3,7 +3,7 @@ import {
   apiFetchTodayAttendanceMarks, apiWriteAttendance,
 } from "./api/attendanceApi";
 import { apiFetchTeacherClassTimetable } from "./api/timetableApi";
-import { apiFetchMyClasses } from "./api/teachingApi";
+import { apiFetchMyClasses, apiFetchMyTeachingAssignments } from "./api/teachingApi";
 import { apiFetchSchoolClassOptions, apiFetchSchoolSubjectOptions } from "./api/examPapersApi";
 import { apiFetchNotices, apiFetchSentByMe, apiMarkNoticeRead, apiSendClassMessage } from "./api/noticesApi";
 import { onApi } from "./backend";
@@ -368,6 +368,8 @@ export interface TeacherSubjectAssignment {
 
 /** Every (class, subject) pair a teacher is assigned to, with the subject's name. */
 export async function fetchTeacherSubjectAssignments(teacherId: string): Promise<TeacherSubjectAssignment[]> {
+  // The API lists teaching assignments by staff member and names subjects separately: the signed-in teacher's own are joined here.
+  if (onApi()) return apiFetchMyTeachingAssignments(teacherId);
   const { data, error } = await supabase()
     .from("teaching_assignments")
     .select("class_id, subject_id, subjects(name)")

@@ -4,8 +4,7 @@ import { Modal } from "../../components/ui/Modal";
 import { TextField } from "../../components/ui/Field";
 import { useToast } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
-
-type DeliveryChannel = "in_app" | "push" | "email" | "sms" | "whatsapp";
+import { apiDownloadInvoicePdf, apiSendInvoice, apiSendTermInvoices, userMessage, type DeliveryChannel } from "@figbloom/shared";
 
 const ALL_CHANNELS: Array<{ id: DeliveryChannel; label: string }> = [
   { id: "email", label: "Email (with PDF invoice)" },
@@ -15,24 +14,8 @@ const ALL_CHANNELS: Array<{ id: DeliveryChannel; label: string }> = [
   { id: "in_app", label: "In-app notification" },
 ];
 
-function apiBaseUrl(): string {
-  return (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
-}
-
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem("figbloom_api_token") ?? localStorage.getItem("api_token");
-  return {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
-
 export async function downloadInvoicePdf(tenantId: string, invoiceId: string): Promise<void> {
-  const res = await fetch(`${apiBaseUrl()}/v1/tenants/${tenantId}/finance/invoices/${invoiceId}/pdf`, {
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error("Could not download invoice PDF.");
-  const blob = await res.blob();
+  const blob = await apiDownloadInvoicePdf(tenantId, invoiceId);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -76,35 +59,17 @@ export function SendInvoicesModal({
       toast("Select at least one delivery channel.", "error");
       return;
     }
-    const base = apiBaseUrl();
-    if (!base) {
-      toast("API URL is not configured.", "error");
-      return;
-    }
-    const endpoint = invoiceId
-      ? `${base}/v1/tenants/${tenant.id}/finance/invoices/${invoiceId}/send`
-      : termId
-        ? `${base}/v1/tenants/${tenant.id}/finance/terms/${termId}/invoices/send`
-        : null;
-    if (!endpoint) return;
+    if (!invoiceId && !termId) return;
 
     setBusy(true);
     try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({
-          channels: [...channels],
-          ...(customMessage.trim() ? { custom_message: customMessage.trim() } : {}),
-        }),
-      });
-      const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      if (!res.ok) {
-        toast(json.error?.message ?? "Could not send invoices.", "error");
-        return;
-      }
+      const input = { channels: [...channels], customMessage };
+      if (invoiceId) await apiSendInvoice(tenant.id, invoiceId, input);
+      else if (termId) await apiSendTermInvoices(tenant.id, termId, input);
       toast(invoiceId ? "Invoice sent to parent(s)." : "Term invoices queued & dispatched to parents.");
       onClose();
+    } catch (err) {
+      toast(userMessage(err), "error");
     } finally {
       setBusy(false);
     }

@@ -13,7 +13,7 @@ import {
   type NotificationCategory,
 } from "../../modules/notifications/service.js";
 import { validationError } from "../errors.js";
-import { assertUuid, inTenant, pageFrom } from "../routeKit.js";
+import { assertUuid, inTenant, pageFrom, parseSince } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
 const CATEGORIES = ["transport", "medication", "finance", "attendance", "academics", "announcement", "general"] as const;
@@ -60,6 +60,7 @@ export async function registerNotificationRoutes(app: FastifyInstance, pool: App
         category,
         limit: page.limit,
         rawCursor: page.rawCursor,
+        since: parseSince(request.query),
       });
     });
   });

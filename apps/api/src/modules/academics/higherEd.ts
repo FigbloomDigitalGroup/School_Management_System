@@ -4,6 +4,7 @@ import { recordSecurityEvent } from "../audit/audit.js";
 import { getClassById, getSubjectById, getTermById } from "./structure.js";
 import { pgCode } from "./pgError.js";
 import { ONE_ROW, pageQuery, type Page, type PageInput } from "./pagination.js";
+import { examRefusal, type PaperMode } from "./examWindow.js";
 
 function isoStamp(value: Date | string | null): string | null {
   if (value === null) return null;
@@ -1134,10 +1135,25 @@ export async function getHeGradeVersion(
 export interface OnlineExamQuestion {
   id: string;
   prompt: string;
-  kind: "mcq" | "true_false";
+  kind: "mcq" | "true_false" | "short_answer" | "long_answer";
   options?: string[];
-  correct_answer: string;
+  correct_answer?: string;
+  model_answer?: string | null;
   points: number;
+}
+
+export type PaperKind = "exam" | "assessment";
+
+/** The W2.12 fields of a paper, as the create and PATCH bodies carry them (absent = not given; `null` clears where allowed). */
+export interface PaperFieldsInput {
+  kind?: PaperKind;
+  mode?: PaperMode;
+  instructions?: string;
+  body?: string | null;
+  opens_at?: string | null;
+  closes_at?: string | null;
+  duration_minutes?: number | null;
+  assessment_id?: string | null;
 }
 
 function validatePaperContent(input: { max_score?: number; questions?: OnlineExamQuestion[] | null }): void {
@@ -1154,6 +1170,112 @@ function validatePaperContent(input: { max_score?: number; questions?: OnlineExa
   }
 }
 
+/**
+ * The rules that tie the W2.12 fields together, checked on what the paper WILL be (the stored paper with the change laid
+ * over it). Migration 156 has the same shape as CHECK constraints, so a bug here cannot store an impossible paper; this
+ * gives the clear sentence. A read-only paper needs its text (a file may stand in for it once F3 exists); an online paper
+ * has no typed body; the time allowed belongs to an online paper; the window must close after it opens.
+ */
+function checkPaperShape(p: {
+  mode: PaperMode;
+  body: string | null;
+  duration_minutes: number | null;
+  opens_at: Date | string | null;
+  closes_at: Date | string | null;
+  questions: OnlineExamQuestion[] | null;
+}): void {
+  if (p.mode === "read") {
+    if (p.body === null) throw validationError("A read-only paper needs its text: type the paper in");
+    if (p.questions && p.questions.length > 0) throw validationError("A read-only paper has no online questions: remove them or sit the paper online");
+    if (p.duration_minutes !== null) throw validationError("duration_minutes only applies to a paper sat online");
+  } else if (p.body !== null) {
+    throw validationError("body is only for a read-only paper (mode \"read\")");
+  }
+  if (p.opens_at !== null && p.closes_at !== null && new Date(p.closes_at).getTime() <= new Date(p.opens_at).getTime()) {
+    throw validationError("closes_at must be after opens_at");
+  }
+}
+
+/** Instructions and the typed body are trimmed; a blank body is no body. */
+function tidyText(value: string | null | undefined, max: number, field: string): string | null | undefined {
+  if (value === undefined || value === null) return value;
+  const t = value.trim();
+  if (t.length > max) throw validationError(`${field} must be at most ${max} characters`);
+  return t;
+}
+
+/**
+ * The link from a paper to an assessment (the exam its scores will go into; the sending is W2.13). The assessment must be
+ * of this school (the composite foreign key of migration 156 also says so), for the SAME class and subject as the paper, of
+ * kind `exam`, not archived, still a draft (a published or closed exam takes no new marks, so a link to one could never be
+ * used) and of the school's CURRENT term. Another school's assessment and an unknown id give the same 400.
+ */
+async function assertLinkable(tx: Tx, input: { tenantId: string; assessmentId: string; classId: string; subjectId: string }): Promise<void> {
+  const res = await tx.query<{ class_id: string; subject_id: string; kind: string; status: string; archived_at: Date | null; term_current: boolean }>(
+    `SELECT a.class_id, a.subject_id, a.kind, a.status, a.archived_at, t.is_current AS term_current
+       FROM assessments a
+       JOIN academic_terms t ON t.tenant_id = a.tenant_id AND t.id = a.term_id
+      WHERE a.tenant_id = $1 AND a.id = $2
+        FOR SHARE OF a`,
+    [input.tenantId, input.assessmentId],
+  );
+  const a = res.rows[0];
+  if (!a) throw validationError("assessment_id must be an exam of this school");
+  if (a.kind !== "exam") throw validationError("assessment_id must be an exam");
+  if (a.class_id !== input.classId || a.subject_id !== input.subjectId) throw validationError("assessment_id must be the exam of this paper's class and subject");
+  if (a.archived_at !== null) throw conflict("That exam is archived, so a paper cannot count towards it");
+  if (a.status !== "draft") throw conflict("That exam's marks are already published, so a paper cannot count towards it");
+  if (!a.term_current) throw conflict("That exam is not of the current term, so a paper cannot count towards it");
+}
+
+/** What every paper read returns (never the questions, never the body: `has_body` says one exists). */
+const PAPER_COLUMNS = `id, tenant_id, class_id, subject_id, title, max_score::text AS max_score, created_at, published_at, archived_at,
+       kind, mode, instructions, (body IS NOT NULL) AS has_body, opens_at, closes_at, duration_minutes, assessment_id`;
+
+interface PaperRow {
+  id: string;
+  tenant_id: string;
+  class_id: string;
+  subject_id: string;
+  title: string;
+  max_score: string;
+  created_at: Date | string;
+  published_at: Date | string | null;
+  archived_at: Date | string | null;
+  kind: PaperKind;
+  mode: PaperMode;
+  instructions: string;
+  has_body: boolean;
+  opens_at: Date | string | null;
+  closes_at: Date | string | null;
+  duration_minutes: number | null;
+  assessment_id: string | null;
+}
+
+function mapPaper(row: PaperRow) {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    class_id: row.class_id,
+    subject_id: row.subject_id,
+    title: row.title,
+    max_score: row.max_score,
+    created_at: isoStamp(row.created_at),
+    // migration 110: learners see a paper only once it is published (docs/STUDENT-ACCOUNTS.md)
+    published_at: isoStamp(row.published_at),
+    archived_at: isoStamp(row.archived_at),
+    // migration 156 (W2.12)
+    kind: row.kind,
+    mode: row.mode,
+    instructions: row.instructions,
+    has_body: row.has_body,
+    opens_at: isoStamp(row.opens_at),
+    closes_at: isoStamp(row.closes_at),
+    duration_minutes: row.duration_minutes,
+    assessment_id: row.assessment_id,
+  };
+}
+
 export async function createOnlinePaper(
   tx: Tx,
   input: {
@@ -1165,25 +1287,28 @@ export async function createOnlinePaper(
     max_score: number;
     questions?: OnlineExamQuestion[] | null;
     ip?: string | null;
-  },
+  } & PaperFieldsInput,
 ) {
   await getClassById(tx, { tenantId: input.tenantId, classId: input.class_id });
   await getSubjectById(tx, { tenantId: input.tenantId, subjectId: input.subject_id });
   const title = trim(input.title, "title", 160);
   validatePaperContent(input);
-  const res = await tx.query<{
-    id: string;
-    tenant_id: string;
-    class_id: string;
-    subject_id: string;
-    title: string;
-    max_score: string;
-    questions: OnlineExamQuestion[] | null;
-    created_at: Date | string;
-  }>(
-    `INSERT INTO online_exam_papers (tenant_id, class_id, subject_id, title, max_score, questions, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
-     RETURNING id, tenant_id, class_id, subject_id, title, max_score::text AS max_score, questions, created_at`,
+  const mode: PaperMode = input.mode ?? "online";
+  const instructions = tidyText(input.instructions, 4000, "instructions") ?? "";
+  const bodyText = tidyText(input.body, 50000, "body");
+  const body = bodyText === undefined || bodyText === "" ? null : bodyText;
+  const opensAt = input.opens_at ?? null;
+  const closesAt = input.closes_at ?? null;
+  const duration = input.duration_minutes ?? null;
+  checkPaperShape({ mode, body, duration_minutes: duration, opens_at: opensAt, closes_at: closesAt, questions: input.questions ?? null });
+  if (input.assessment_id) {
+    await assertLinkable(tx, { tenantId: input.tenantId, assessmentId: input.assessment_id, classId: input.class_id, subjectId: input.subject_id });
+  }
+  const res = await tx.query<PaperRow & { questions: OnlineExamQuestion[] | null }>(
+    `INSERT INTO online_exam_papers (tenant_id, class_id, subject_id, title, max_score, questions, created_by,
+                                     kind, mode, instructions, body, opens_at, closes_at, duration_minutes, assessment_id)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+     RETURNING ${PAPER_COLUMNS}, questions`,
     [
       input.tenantId,
       input.class_id,
@@ -1192,6 +1317,14 @@ export async function createOnlinePaper(
       input.max_score,
       input.questions ? JSON.stringify(input.questions) : null,
       input.actorUserId,
+      input.kind ?? "exam",
+      mode,
+      instructions,
+      body,
+      opensAt,
+      closesAt,
+      duration,
+      input.assessment_id ?? null,
     ],
   );
   const row = res.rows[0]!;
@@ -1202,18 +1335,7 @@ export async function createOnlinePaper(
     detail: { paperId: row.id },
     ip: input.ip,
   });
-  return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    class_id: row.class_id,
-    subject_id: row.subject_id,
-    title: row.title,
-    max_score: row.max_score,
-    questions: row.questions,
-    created_at: isoStamp(row.created_at),
-    published_at: null as string | null, // a new paper is unpublished until POST .../publish (migration 110)
-    archived_at: null as string | null,
-  };
+  return { ...mapPaper(row), questions: row.questions };
 }
 
 /**
@@ -1229,36 +1351,37 @@ export async function listOnlinePapers(tx: Tx, input: { tenantId: string; page: 
   }
   const res = await pageQuery<{ id: string }>(
     tx,
-    `SELECT id, tenant_id, class_id, subject_id, title, max_score::text AS max_score, created_at, published_at, archived_at
+    `SELECT ${PAPER_COLUMNS}
        FROM online_exam_papers WHERE tenant_id = $1 AND archived_at IS NULL${classClause}`,
     params,
     { name: "online_exam_papers", expr: "q.created_at", type: "timestamptz", dir: "desc" },
     input.page,
     input.id,
   );
-  const items = (res.rows as unknown as Array<{ id: string; tenant_id: string; class_id: string; subject_id: string; title: string; max_score: string; created_at: Date | string; published_at: Date | string | null; archived_at: Date | string | null }>).map((row) => ({
-    id: row.id, tenantId: row.tenant_id, class_id: row.class_id, subject_id: row.subject_id, title: row.title, max_score: row.max_score, created_at: isoStamp(row.created_at),
-    // migration 110: learners see a paper only once it is published (docs/STUDENT-ACCOUNTS.md)
-    published_at: isoStamp(row.published_at),
-    archived_at: isoStamp(row.archived_at),
-  }));
-  return { items, page: res.page };
+  return { items: (res.rows as unknown as PaperRow[]).map(mapPaper), page: res.page };
 }
 
 /** A9-6: by-id lookup through the same query and scope as the list. */
 export async function getOnlinePaperById(tx: Tx, input: { tenantId: string; id: string }) {
-  const res = await tx.query<{ id: string; tenant_id: string; class_id: string; subject_id: string; title: string; max_score: string; created_at: Date | string; published_at: Date | string | null; archived_at: Date | string | null }>(
-    `SELECT id, tenant_id, class_id, subject_id, title, max_score::text AS max_score, created_at, published_at, archived_at
-       FROM online_exam_papers WHERE tenant_id = $1 AND id = $2`,
+  const res = await tx.query<PaperRow>(`SELECT ${PAPER_COLUMNS} FROM online_exam_papers WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.id]);
+  const row = res.rows[0];
+  return row ? mapPaper(row) : null;
+}
+
+/** The staff read of one paper: the list row plus the typed body of a read-only paper (null for an online paper). No questions. */
+export async function readOnlinePaper(tx: Tx, input: { tenantId: string; id: string }) {
+  const res = await tx.query<PaperRow & { body: string | null }>(
+    `SELECT ${PAPER_COLUMNS}, body FROM online_exam_papers WHERE tenant_id = $1 AND id = $2`,
     [input.tenantId, input.id],
   );
   const row = res.rows[0];
-  return row ? { id: row.id, tenantId: row.tenant_id, class_id: row.class_id, subject_id: row.subject_id, title: row.title, max_score: row.max_score, created_at: isoStamp(row.created_at), published_at: isoStamp(row.published_at), archived_at: isoStamp(row.archived_at) } : null;
+  if (!row) throw notFound("Exam paper not found");
+  return { ...mapPaper(row), body: row.body };
 }
 
 export async function updateOnlinePaper(
   tx: Tx,
-  input: { tenantId: string; actorUserId: string; paperId: string; title?: string; max_score?: number; questions?: OnlineExamQuestion[] | null; ip?: string | null },
+  input: { tenantId: string; actorUserId: string; paperId: string; title?: string; max_score?: number; questions?: OnlineExamQuestion[] | null; ip?: string | null } & PaperFieldsInput,
 ) {
   validatePaperContent(input);
   const fields: string[] = [];
@@ -1270,20 +1393,50 @@ export async function updateOnlinePaper(
   if (input.title !== undefined) set("title", trim(input.title, "title", 160));
   if (input.max_score !== undefined) set("max_score", input.max_score);
   if (input.questions !== undefined) set("questions", input.questions === null ? null : JSON.stringify(input.questions));
-  const found = await tx.query<{ archived_at: Date | string | null }>(
-    `SELECT archived_at FROM online_exam_papers WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+  const found = await tx.query<PaperRow & { body: string | null; questions: OnlineExamQuestion[] | null }>(
+    `SELECT ${PAPER_COLUMNS}, body, questions FROM online_exam_papers WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
     [input.tenantId, input.paperId],
   );
   const current = found.rows[0];
   if (!current) throw notFound("Exam paper not found");
   if (current.archived_at !== null) throw conflict("Archived exam papers cannot be changed");
+
+  // W2.12 fields. What the paper will be: the stored paper with the given changes laid over it.
+  const instructions = tidyText(input.instructions, 4000, "instructions");
+  const bodyText = tidyText(input.body, 50000, "body");
+  const next = {
+    mode: input.mode ?? current.mode,
+    body: bodyText === undefined ? current.body : bodyText === "" ? null : bodyText,
+    duration_minutes: input.duration_minutes === undefined ? current.duration_minutes : input.duration_minutes,
+    opens_at: input.opens_at === undefined ? current.opens_at : input.opens_at,
+    closes_at: input.closes_at === undefined ? current.closes_at : input.closes_at,
+    questions: input.questions === undefined ? current.questions : input.questions,
+  };
+  const fieldsGiven = [input.kind, input.mode, instructions, bodyText, input.opens_at, input.closes_at, input.duration_minutes, input.assessment_id].some((v) => v !== undefined);
+  if (fieldsGiven) checkPaperShape(next);
+  if (input.kind !== undefined) set("kind", input.kind);
+  if (input.mode !== undefined) set("mode", input.mode);
+  if (instructions !== undefined) set("instructions", instructions ?? "");
+  if (bodyText !== undefined) set("body", next.body);
+  if (input.opens_at !== undefined) set("opens_at", input.opens_at);
+  if (input.closes_at !== undefined) set("closes_at", input.closes_at);
+  if (input.duration_minutes !== undefined) set("duration_minutes", input.duration_minutes);
+  if (input.assessment_id !== undefined) {
+    if (input.assessment_id !== null && input.assessment_id !== current.assessment_id) {
+      await assertLinkable(tx, { tenantId: input.tenantId, assessmentId: input.assessment_id, classId: current.class_id, subjectId: current.subject_id });
+    }
+    set("assessment_id", input.assessment_id);
+  }
+
   if (fields.length === 0) return (await getOnlinePaperById(tx, { tenantId: input.tenantId, id: input.paperId }))!;
+  const hasAttempts = async () =>
+    (await tx.query<{ exists: boolean }>(`SELECT EXISTS (SELECT 1 FROM online_exam_attempts WHERE tenant_id = $1 AND paper_id = $2) AS exists`, [input.tenantId, input.paperId])).rows[0]?.exists === true;
   if (input.max_score !== undefined || input.questions !== undefined) {
-    const attempts = await tx.query<{ exists: boolean }>(
-      `SELECT EXISTS (SELECT 1 FROM online_exam_attempts WHERE tenant_id = $1 AND paper_id = $2) AS exists`,
-      [input.tenantId, input.paperId],
-    );
-    if (attempts.rows[0]?.exists) throw conflict("Exam content cannot be changed after an attempt has started");
+    if (await hasAttempts()) throw conflict("Exam content cannot be changed after an attempt has started");
+  }
+  // How a paper is taken cannot change once a learner has started it (Supabase: "its class, subject and type can't change").
+  if (input.mode !== undefined && input.mode !== current.mode) {
+    if (await hasAttempts()) throw conflict("Exam content cannot be changed after an attempt has started");
   }
   await tx.query(`UPDATE online_exam_papers SET ${fields.join(", ")} WHERE tenant_id = $1 AND id = $2`, values);
   await recordSecurityEvent(tx, {
@@ -1354,12 +1507,15 @@ export async function startOnlineAttempt(
   tx: Tx,
   input: { tenantId: string; actorUserId: string; paperId: string; learner_id: string; ip?: string | null },
 ) {
-  const paper = await tx.query<{ class_id: string; archived_at: Date | string | null }>(
-    `SELECT class_id, archived_at FROM online_exam_papers WHERE tenant_id = $1 AND id = $2 FOR SHARE`,
+  const paper = await tx.query<{ class_id: string; archived_at: Date | string | null; mode: PaperMode }>(
+    `SELECT class_id, archived_at, mode FROM online_exam_papers WHERE tenant_id = $1 AND id = $2 FOR SHARE`,
     [input.tenantId, input.paperId],
   );
   if (paper.rowCount === 0) throw notFound("Exam paper not found");
   if (paper.rows[0]!.archived_at !== null) throw notFound("Exam paper not found");
+  // W2.12: a read-only paper is read on screen; there is nothing to sit (the window is for the learner's own start only,
+  // so an office start on a learner's behalf is not held to it).
+  if (paper.rows[0]!.mode === "read") throw examRefusal("exam_read_only", "This paper is read on screen, not sat online");
   const learner = await tx.query(`SELECT id FROM learners WHERE tenant_id = $1 AND id = $2 AND active = true`, [input.tenantId, input.learner_id]);
   if (learner.rowCount === 0) throw validationError("learner_id must be an active learner in this school");
   // Review A9-4: only a learner of the paper's class may sit it; one in-progress attempt (migration 034).
@@ -1430,6 +1586,9 @@ export async function submitOnlineAttempt(
     ip?: string | null;
     /** Who the mark row names (default: the actor). A learner's own submission is auto-marked by nobody: null. */
     markedBy?: string | null;
+    /** When auto-submitting an overdue attempt from previously saved answers, stamp submitted_at as of the deadline. */
+    submittedAtOverride?: Date;
+    autoSubmitted?: boolean;
   },
 ) {
   const attempt = await tx.query<{
@@ -1455,7 +1614,7 @@ export async function submitOnlineAttempt(
     let earned = 0;
     for (const q of row.questions) {
       const ans = input.answers[q.id];
-      if (ans !== undefined && ans.trim().toLowerCase() === q.correct_answer.trim().toLowerCase()) {
+      if (ans !== undefined && q.correct_answer !== undefined && ans.trim().toLowerCase() === q.correct_answer.trim().toLowerCase()) {
         earned += q.points;
       }
     }
@@ -1463,6 +1622,8 @@ export async function submitOnlineAttempt(
     autoMarked = true;
   } else if (input.score !== undefined) {
     finalScore = input.score;
+  } else if (input.autoSubmitted) {
+    finalScore = 0;
   } else {
     throw validationError("Provide score, or answers for a paper with objective questions");
   }
@@ -1474,10 +1635,15 @@ export async function submitOnlineAttempt(
   if (!ok.rows[0]?.ok) throw validationError("score must be between 0 and the paper max_score");
   const updated = await tx.query<{ id: string; status: string; submitted_at: Date | string; auto_marked: boolean }>(
     `UPDATE online_exam_attempts
-        SET status = 'submitted', submitted_at = now(), answers = $2::jsonb, auto_marked = $3
+        SET status = 'submitted', submitted_at = COALESCE($4::timestamptz, now()), answers = $2::jsonb, auto_marked = $3
       WHERE id = $1 AND status = 'in_progress'
       RETURNING id, status, submitted_at, auto_marked`,
-    [input.attemptId, input.answers ? JSON.stringify(input.answers) : null, autoMarked],
+    [
+      input.attemptId,
+      input.answers ? JSON.stringify(input.answers) : null,
+      autoMarked,
+      input.submittedAtOverride ? input.submittedAtOverride.toISOString() : null,
+    ],
   );
   if (updated.rowCount === 0) throw conflict("This attempt is already submitted");
   const mark = await tx.query<{ id: string; score: string }>(
@@ -1490,7 +1656,7 @@ export async function submitOnlineAttempt(
     eventType: "academics.online_exam.attempt_submitted",
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
-    detail: { attemptId: input.attemptId, paperId: row.paper_id, autoMarked },
+    detail: { attemptId: input.attemptId, paperId: row.paper_id, autoMarked, ...(input.autoSubmitted ? { autoSubmitted: true } : {}) },
     ip: input.ip,
   });
   return {

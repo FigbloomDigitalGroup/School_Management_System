@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { CALL_RING_SECONDS, callDuration, callOutcome, filterCallsByName, isRingExpired, liveClassNotice, liveClassSubtitle, liveClassTitle, otherParty, ringLeftMs } from "./calls";
+import { afterEach, describe, expect, it } from "vitest";
+import { initBackend } from "./backend";
+import { NotOnApiError } from "./capabilities";
+import { CALL_RING_SECONDS, callDuration, callOutcome, fetchSchoolCallLog, filterCallsByName, isRingExpired, liveClassNotice, liveClassSubtitle, liveClassTitle, otherParty, ringLeftMs } from "./calls";
 
 const at = (iso: string) => new Date(iso);
 
@@ -96,5 +98,14 @@ describe("names", () => {
   it("titles a live class by class and subject", () => {
     expect(liveClassTitle("Form 2 East", "Mathematics")).toBe("Form 2 East · Mathematics");
     expect(liveClassTitle("Form 2 East", null)).toBe("Form 2 East");
+  });
+});
+
+describe("the school's call log on the API build", () => {
+  afterEach(() => initBackend({ kind: "supabase" }));
+
+  it("is not on the API yet: it says so instead of reaching for Supabase", async () => {
+    initBackend({ kind: "api", apiUrl: "https://api.test" });
+    await expect(fetchSchoolCallLog("tenant-1")).rejects.toBeInstanceOf(NotOnApiError);
   });
 });

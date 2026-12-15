@@ -27,6 +27,21 @@ if (localPropertiesFile.exists()) {
     localProperties.load(new FileInputStream(localPropertiesFile))
 }
 
+// Version (FIG-1895). Google Play refuses an upload whose versionCode is not
+// higher than every earlier one, and a phone will not install an APK over a
+// build with an equal or higher code, so the code cannot be a constant. The
+// release workflow passes -PversionCode (its run number plus an offset). A
+// build on a laptop passes nothing and gets 1, as before. versionName is the
+// "version" in apps/mobile/package.json, so there is one place to change it.
+def packageJson = new groovy.json.JsonSlurper().parse(file("../../package.json"))
+def ciVersionCode = 1
+if (project.hasProperty("versionCode")) {
+    ciVersionCode = project.property("versionCode").toString().toInteger()
+    if (ciVersionCode < 1) {
+        throw new GradleException("-PversionCode must be 1 or more, got " + ciVersionCode)
+    }
+}
+
 /**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
@@ -35,21 +50,22 @@ react {
     /* Folders */
     //   The root of your project, i.e. where "package.json" lives. Default is '../..'
     // root = file("../../")
-    //   npm workspaces monorepo: node_modules is hoisted to the repo root
-    //   (2 levels above apps/mobile), not apps/mobile/node_modules, so the
-    //   defaults below are wrong here and need the explicit overrides.
-    reactNativeDir = file("../../../../node_modules/react-native")
-    codegenDir = file("../../../../node_modules/@react-native/codegen")
-    cliFile = file("../../../../node_modules/react-native/cli.js")
-    //   Same hoisting problem breaks the Gradle plugin's own hermesc
-    //   auto-detection (it fails to substitute %OS-BIN% and errors with
-    //   "Couldn't determine Hermesc location") — point it at the real
-    //   per-OS binary under the hoisted react-native package directly.
+    //   npm workspaces monorepo: react-native 0.81 sits in apps/mobile/node_modules
+    //   (the web app is on React 18, so npm keeps the phone's React 19 and React
+    //   Native there) while an older react-native stays hoisted at the repo root.
+    //   The overrides below make sure the build always uses the phone's own copy,
+    //   never the root's (FIG-1903).
+    reactNativeDir = file("../../node_modules/react-native")
+    codegenDir = file("../../node_modules/@react-native/codegen")
+    cliFile = file("../../node_modules/react-native/cli.js")
+    //   The Gradle plugin's own hermesc auto-detection failed to substitute
+    //   %OS-BIN% in this layout and errors with "Couldn't determine Hermesc
+    //   location" — point it at the real per-OS binary directly.
     hermesCommand = Os.isFamily(Os.FAMILY_WINDOWS)
-        ? file("../../../../node_modules/react-native/sdks/hermesc/win64-bin/hermesc.exe").absolutePath
+        ? file("../../node_modules/react-native/sdks/hermesc/win64-bin/hermesc.exe").absolutePath
         : Os.isFamily(Os.FAMILY_MAC)
-            ? file("../../../../node_modules/react-native/sdks/hermesc/osx-bin/hermesc").absolutePath
-            : file("../../../../node_modules/react-native/sdks/hermesc/linux64-bin/hermesc").absolutePath
+            ? file("../../node_modules/react-native/sdks/hermesc/osx-bin/hermesc").absolutePath
+            : file("../../node_modules/react-native/sdks/hermesc/linux64-bin/hermesc").absolutePath
 
     /* Variants */
     //   The list of variants to that are debuggable. For those we're going to
@@ -116,8 +132,8 @@ android {
         applicationId "com.figbloom.schools"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode ciVersionCode
+        versionName packageJson.version
         manifestPlaceholders = [MAPS_API_KEY: localProperties.getProperty("MAPS_API_KEY", "")]
     }
     // A small APK for sending to phones directly. The release workflow passes

@@ -2,9 +2,9 @@
 
 Part of [the web app on the new API](../WEB_ON_THE_NEW_API.md), which explains why each area has its own file.
 
-Opened from the menu on an API build for a person with a `parent` membership: **Home**, **Fees**, **Results**, **Homework**,
+Opened from the menu on an API build for a person with a `parent` membership: **Home**, **Fees**, **Timetable**, **Results**, **Homework**,
 **Learning materials**, **Sports & activities**, **Bus**, **Health**, **Issued items**, **Inbox**, **Chats**, **Account** and
-**Bloom study helper** (all 13 parent pages). The pages are registered in `apps/web/src/api/pages/parent.pages.tsx`, under the
+**Bloom study helper** (these 14 pages; **Behaviour** is in [behaviour.md](behaviour.md)). The pages are registered in `apps/web/src/api/pages/parent.pages.tsx`, under the
 `parent` kind (`ParentPageDef` in `pages/types.ts`, `parentPageDefs` and `API_PARENT_PAGES` in `pages/index.ts`). The shell is the
 parent's own console, `ApiParent.tsx` (it also holds the Home route), picked by role in `ApiConsole.tsx`. Every per-child read is
 `GET /v1/tenants/{id}/me/children...` (`resource.family.read`); the server decides which learners are the caller's own on every call
@@ -18,7 +18,12 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
 - **Children and the switcher:** the parent's children, the chosen one in the address (`?child=`), a parent with two children, and a
   child with no class (pages open with their empty states).
 - **Home:** fee balance and "Pay with M-Pesa", attendance this term, the mean grade (or the CBE learning-area level), the absence
-  notice, and today's early sign-out (never the collector's ID or phone).
+  notice, and today's early sign-out (never the collector's ID or phone). The fee card's words come from `feeCardWording`
+  (`packages/shared/src/feeCardWording.ts`, both builds): "Not billed yet" when the school has billed nothing for the term (it used to
+  say "Cleared ... All KSh 0 paid"), the amount owed, "Cleared" for a billed invoice that is paid up, and "KSh N credit" when more was
+  paid than was billed (`ChildInfo.credit`; on the API the family invoice read has `paid_minor` and `total_minor`, so the credit is
+  their difference, which the API's own overpayment policy makes rare there).
+- **Timetable (`parent/timetable`):** see the section below.
 - **Fees (reads):** balance, billed, paid, what the invoice is made of, charges, receipts, and the proofs already sent with their
   status and reason. **Pay with M-Pesa** asks `POST /finance/mpesa/prompts` (allowed for a linked parent) and reads the payment back from
   the child's own fees until the provider says it settled; if M-Pesa is not set up for the school the dialog says so. **Payment proof**
@@ -50,6 +55,29 @@ activities, items, report cards, early sign-outs), `parentHealthApi.ts`, `parent
 - **Bloom study helper (`parent/study-helper`):** reads the school's study-helper state, access mode, current term and the selected
   child's opt-in choice from `GET /v1/tenants/{tenantId}/me/children/{learnerId}/ai-helper`, and turns the study helper on or off for
   the current term via `PUT /v1/tenants/{tenantId}/finance/ai-helper/optins`.
+
+## Timetable (`parent/timetable`)
+
+Reads `GET /v1/tenants/{tenantId}/me/children/{learnerId}/timetable` for the chosen child (`apiFetchChildTimetable`,
+`packages/shared/src/api/familyTimetableApi.ts`; the child chooser and `?child=` work as on the other parent pages) and draws the same
+Monday-to-Friday grid as the learner's own Timetable page (`components/WeeklyTimetable.tsx`: the time of each period down the side, the
+subject, room and teacher in each box, and the period on now marked NOW). The page says, in plain words, which of these it is:
+nothing published yet, a published timetable with no Monday-to-Friday periods, the week, or, when the read is refused or fails, the
+server's own words (`components/ChildTimetable.tsx`; a parent with two children sees one child's week at a time, with a skeleton while
+the other loads).
+
+What it does not show:
+
+- **A draft, or a period the office has added since it last published.** The API gives a family only the newest PUBLISHED snapshot of the
+  class's periods (see "Publishing a class timetable" in [timetable-classes-courses.md](timetable-classes-courses.md)); the page says
+  when the school published it and that a change not yet published is not shown. Older versions are not listed.
+- **Saturday and Sunday periods** (the grid is Monday to Friday, as everywhere), the term, and a period's own name: a period has no
+  free-text label on the API, so it is named by its subject ("Lesson" if the subject has no name).
+- **Why there is nothing**: a class that was never published and a child with no class this academic year both come back as
+  `{ "timetable": null }`, so the empty state names both.
+
+The Supabase build has no parent Timetable page and keeps none: `parentCapabilities().timetablePage` is false there, so
+`ConsoleShell` leaves the menu entry out, and its router has no such route.
 
 ## What is hidden on the API build, and why (`parentCapabilities()` in `capabilities.ts`)
 

@@ -2,9 +2,11 @@ import { apiLoginWithEmail, apiLogout, apiMe } from "./api/authApi";
 import { apiClient } from "./api/client";
 import { apiLoadMyWorkspaces, apiLoadOrgSession } from "./api/orgApi";
 import { apiOnSessionChange } from "./api/sessionEvents";
+import { apiPhoneProfile, apiPhoneSchool } from "./api/phoneOpenApi";
 import { apiHomeDestination, apiLoadSchoolSession, apiSignInProfile, forgetApiSchools } from "./api/sessionApi";
 import { fetchMyAdminAreas, mayHoldAdminAreas, type AdminArea } from "./adminAreas";
 import { onApi } from "./backend";
+import { isNoSignalError, type WhoIsSignedIn } from "./openSession";
 import { fetchAllMyOrganizationTenantSummaries, fetchMyOrganizations } from "./organizations";
 import { sessionSchoolSuspended } from "./suspended";
 import { supabase } from "./supabase";
@@ -35,6 +37,22 @@ export async function currentUserId(): Promise<string | null> {
   }
   const { data: { user } } = await supabase().auth.getUser();
   return user?.id ?? null;
+}
+
+/**
+ * Who is signed in, checked with the server, for a screen that cannot go on without it. Unlike currentUserId, a refusal
+ * from the login service is thrown with its own message, and nobody being signed in is thrown too.
+ */
+export async function requireMyUserId(): Promise<string> {
+  if (onApi()) {
+    const id = await currentUserId();
+    if (!id) throw new Error("You are not signed in.");
+    return id;
+  }
+  const { data: { user }, error } = await supabase().auth.getUser();
+  if (error) throw new Error(error.message);
+  if (!user) throw new Error("You are not signed in.");
+  return user.id;
 }
 
 /** Who the login kept in this browser belongs to, without asking the server. Null when there is none. */
@@ -114,8 +132,18 @@ export async function signInWithEmail(email: string, password: string): Promise<
  * everywhere unless told otherwise). The answer is not checked, as before: the screen goes to sign-in either way.
  */
 export async function signOutHere(): Promise<void> {
-  if (onApi()) { await apiLogout(); forgetApiSchools(); return; }
-  await supabase().auth.signOut({ scope: "local" });
+  await signOutThisDevice();
+}
+
+/**
+ * The same sign-out as signOutHere, but it says how the login service answered, for the phone: with no signal the service
+ * answers with an error and keeps the login, and the phone then deletes the stored login by hand (endLoginEvenOffline).
+ * On the API the login is always forgotten here, so the answer is never an error.
+ */
+export async function signOutThisDevice(): Promise<{ error: unknown }> {
+  if (onApi()) { await apiLogout(); forgetApiSchools(); return { error: null }; }
+  const { error } = await supabase().auth.signOut({ scope: "local" });
+  return { error };
 }
 
 /** Emails a link for choosing a new password; the link opens `redirectTo`. Throws when the service refuses. */
@@ -254,6 +282,75 @@ export async function fetchSignInProfile(userId: string): Promise<SignInProfile 
   if (onApi()) return apiSignInProfile();
   const { data } = await supabase()
     .from("profiles").select("role, tenant_id").eq("id", userId).maybeSingle<SignInProfile>();
+  return data ?? null;
+}
+
+// ---------------------------------------------------------------- opening the phone app (FIG-1487, FIG-1904)
+
+/**
+ * Who is signed in, for the phone as it opens: like currentUserId, but it tells "the server cannot be reached" (no signal,
+ * where the phone opens from what it saved) apart from "nobody is signed in" (the sign-in screen). Only the login
+ * service's own answer means signed out; openSession (openSession.ts) decides what to do with each.
+ */
+export async function askWhoIsSignedIn(): Promise<WhoIsSignedIn> {
+  if (onApi()) {
+    if (!apiClient().session()) return "signed-out";
+    try { return { id: (await apiMe()).user.id }; } catch (err) { return isUnauthorized(err) ? "signed-out" : "no-signal"; }
+  }
+  const { data: { user }, error } = await supabase().auth.getUser();
+  if (user) return { id: user.id };
+  return isNoSignalError(error) ? "no-signal" : "signed-out";
+}
+
+/** What the phone's opening reads about the signed-in person from their profile row. */
+export interface PhoneProfile {
+  role: Role;
+  tenant_id: string | null;
+  full_name: string;
+  login_id: string | null;
+  /** The school-issued password is still in use, so the phone asks for one of their own first. */
+  must_change_password: boolean;
+  staff_title: string | null;
+}
+
+/**
+ * The profile the phone opens from. Null when the account has no profile row. Throws the service's message when the read
+ * fails, which the phone treats as "cannot reach the server", never as signed out.
+ *
+ * On the API (FIG-1907) it is the signed-in session's own answer (`GET /v1/auth/me`), so `userId` is not used; a 401 is thrown as the
+ * client's `unauthorized` error, which the phone's open path (lib/apiOpen.ts) reads as signed out. `staff_title` is null there.
+ */
+export async function fetchPhoneProfile(userId: string): Promise<PhoneProfile | null> {
+  if (onApi()) return apiPhoneProfile();
+  const { data, error } = await supabase()
+    .from("profiles").select("role, tenant_id, full_name, login_id, must_change_password, staff_title").eq("id", userId)
+    .maybeSingle<PhoneProfile>();
+  if (error) throw new Error(error.message);
+  return data ?? null;
+}
+
+/** The school's own look and place, which the phone applies as it opens. Any field can be null. */
+export interface PhoneSchool {
+  accent: string | null;
+  country: string | null;
+  name: string | null;
+  slug: string | null;
+  timezone: string | null;
+}
+
+/**
+ * The school row of `tenantId`. Null when it cannot be read, for any reason (the phone then asks whether the school was
+ * suspended, which hides its row, and otherwise carries on with the defaults), so this never throws on a failed read.
+ *
+ * On the API (FIG-1907) a refusal or a missing school is null, but a read that failed for another reason (no signal, a server
+ * fault, a 401) is thrown, so the open path can tell it from a hidden school. `role` (the person's role in that school) says whether
+ * they may read the school's profile, which holds its colour and country; the Supabase path ignores it.
+ */
+export async function fetchPhoneSchool(tenantId: string, role?: string): Promise<PhoneSchool | null> {
+  if (onApi()) return apiPhoneSchool(tenantId, role);
+  const { data } = await supabase()
+    .from("tenants").select("accent, country, name, slug, timezone").eq("id", tenantId)
+    .maybeSingle<PhoneSchool>();
   return data ?? null;
 }
 

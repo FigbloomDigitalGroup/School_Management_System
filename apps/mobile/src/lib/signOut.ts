@@ -1,9 +1,12 @@
 import { Alert } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { endLoginEvenOffline, signOutCleanly, supabase, unsentWarning, type SignOutParts } from "@figbloom/shared";
+import { endLoginEvenOffline, onApi, signOutCleanly, signOutThisDevice, unsentWarning, type SignOutParts } from "@figbloom/shared";
 import { queue } from "../storage";
 import { forgetPushToken } from "../pushNotifications";
+import { clearSessionEnded, forgetSavedSessions } from "./apiSessionEnd";
 import { CACHE_KEYS } from "./cacheKeys";
+import { phoneTokenStore } from "./keychainTokenStore";
+import { forgetLastLogin } from "./lastLogin";
 import { storedLoginKeys, storedUserId } from "./storedLogin";
 
 /**
@@ -15,13 +18,29 @@ export async function forgetCachedData(): Promise<void> {
   await AsyncStorage.multiRemove(keys.filter((key) => CACHE_KEYS.some((prefix) => key.startsWith(`${prefix}.`))));
 }
 
+/**
+ * Ends the login on an API build, after signOutCleanly has taken the notification token off the account (it needs the login,
+ * so it comes first). The server is told and the shared client forgets the schools (signOutThisDevice); then the keychain
+ * entry is removed and waited for, whatever happened before it, and the saved identities and the sign-in prefill go.
+ * No signal must not trap anyone signed in, so nothing here throws.
+ */
+async function endApiSession(): Promise<void> {
+  try { await signOutThisDevice(); } catch { /* the server could not be told: the login is forgotten here all the same */ }
+  const store = phoneTokenStore();
+  store.clear();
+  await store.flush();
+  await forgetSavedSessions().catch(() => {});
+  await forgetLastLogin().catch(() => {});
+  clearSessionEnded();
+}
+
 const parts: SignOutParts = {
   userId: storedUserId,
   queue,
   forgetDevice: forgetPushToken,
   forgetCachedData,
-  endSession: () => endLoginEvenOffline({
-    signOut: () => supabase().auth.signOut({ scope: "local" }),
+  endSession: () => onApi() ? endApiSession() : endLoginEvenOffline({
+    signOut: signOutThisDevice,
     removeStoredLogin: async () => { await AsyncStorage.multiRemove(await storedLoginKeys()); },
   }),
 };

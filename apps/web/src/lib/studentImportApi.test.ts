@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryTokenStore, initBackend, resetApiClient, setApiActiveTenant, setApiTokenStore } from "@figbloom/shared";
-import { csvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ParseContext } from "./studentImport";
+import { buildClassIndex, csvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ParseContext } from "./studentImport";
 
 /**
- * The learner CSV import on a build for the new API. The screen parses and checks the file as it always did; what changes is that home and
- * health columns are left alone (the API keeps neither), the template has only the columns the API keeps, and importing goes through the
- * API's own check and then places each learner in their class (shared/api/peopleApi.ts apiImportLearners, tested there).
+ * The learner CSV import on a build for the new API. The screen parses and checks the file as it always did; what changes is that importing
+ * goes through the API's own check and then places each learner in their class (shared/api/peopleApi.ts apiImportLearners, tested there).
+ * Home and health columns are left alone (`skipExtras`) only on a backend that keeps neither; the API keeps them now, so its template has them.
  */
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -42,16 +42,18 @@ describe("a file with home and health columns, on a backend that keeps neither",
 });
 
 describe("the template", () => {
-  it("has the home and health columns on Supabase, and only the columns the API keeps on the API", () => {
+  it("has the home and health columns on both backends now that the API keeps them (peopleCapabilities().learnerHome)", () => {
     initBackend({ kind: "supabase" });
     expect(csvTemplate().split("\n")[0]).toContain("home_address");
     initBackend({ kind: "api", apiUrl: "https://api.test" });
     const t = csvTemplate();
-    expect(t.split("\n")[0]).toBe("admission_no,full_name,gender,class,boarding,date_of_birth");
-    // and it imports clean, once its classes exist
-    const rows = parseStudentCsv(t, ctx({ skipExtras: true, classIdByName: new Map([["form 2 east", "c2"]]) }));
+    expect(t.split("\n")[0]).toBe("admission_no,full_name,gender,class,boarding,date_of_birth,home_address,home_landmark,allergies,medical_conditions,health_consent_signed_by,health_consent_date");
+    // and it imports clean, once its classes exist (the screen no longer skips the extra columns when the backend keeps them)
+    const rows = parseStudentCsv(t, ctx({ classIdByName: new Map([["form 2 east", "c2"]]) }));
     expect(rows).toHaveLength(2);
     expect(rows.map((r) => r.errors)).toEqual([[], []]);
+    // it still imports clean when the extras are skipped (a backend that keeps neither)
+    expect(parseStudentCsv(t, ctx({ skipExtras: true, classIdByName: new Map([["form 2 east", "c2"]]) })).map((r) => r.errors)).toEqual([[], []]);
   });
 });
 
@@ -93,6 +95,20 @@ describe("importing on the API", () => {
     const placed = sent.filter((s) => s.key === `POST ${P}/class-memberships`).map((s) => s.body).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     expect(placed).toEqual([{ learner_id: "new-1", class_id: C1 }, { learner_id: "new-2", class_id: C1 }]);
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("places a learner whose class was written with a stray ' .' in the class the school has", async () => {
+    const sent = fakeApi({
+      [`POST ${P}/imports/learners/preview`]: () => ({ body: { preview: { import_id: "imp", row_count: 1, valid_count: 1, error_count: 0, errors_truncated: false, errors: [], sample_valid: [] } } }),
+      [`POST ${P}/imports/learners/apply`]: () => ({ body: { result: { created_count: 1, import_id: "imp" } } }),
+      [`GET ${P}/learners`]: () => ({ body: { learners: [learnerRow(1)], page: { limit: 200, next_cursor: null } } }),
+      [`POST ${P}/class-memberships`]: () => ({ status: 201, body: { membership: {} } }),
+    });
+    const index = buildClassIndex([{ id: C1, name: "Form 1 East" }]);
+    const parsed = parseStudentCsv("admission_no,full_name,gender,class\n4501,One,female,Form 1 East .", ctx({ skipExtras: true, classIdByName: index }));
+    expect(parsed[0]!.errors).toEqual([]);
+    expect(await importStudents(T, index, parsed)).toBe(1);
+    expect(sent.filter((s) => s.key === `POST ${P}/class-memberships`).map((s) => s.body)).toEqual([{ learner_id: "new-1", class_id: C1 }]);
   });
 
   it("tells the person when some could not be placed, and still reports the learners that were made", async () => {

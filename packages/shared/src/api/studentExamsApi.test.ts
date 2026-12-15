@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend } from "../backend";
-import { NotOnApiError } from "../capabilities";
 import { fetchSittingQuestions, saveExamAttempt, startExamAttempt } from "../examPapers";
 import { canStartPaper, loadStudentPapers, paperStanding } from "../studentExams";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -90,10 +89,21 @@ describe("a published paper as the Exams screen reads it", () => {
     expect(papers.every((p) => p.result === undefined && p.total === undefined)).toBe(true);
   });
 
-  it("is refused for a parent (a child's papers are not in the API), without asking", async () => {
-    boot({}, "parent");
-    await expect(loadStudentPapers(CLS, L)).rejects.toBeInstanceOf(NotOnApiError);
-    expect(api.calls).toHaveLength(0);
+  it("loads a parent child's published online exams and released score via /me/children/{learnerId}/online-exams", async () => {
+    boot({
+      [`GET ${P}/me/children/${L}/online-exams`]: ok({
+        exams: [
+          exam({
+            results_released: true,
+            attempts: [{ id: ATT, status: "submitted", started_at: "2026-11-24T09:00:00Z", submitted_at: "2026-11-24T09:20:00Z", deadline: null, score: 2.5 }],
+          }),
+        ],
+      }),
+    }, "parent");
+    const papers = await loadStudentPapers(CLS, L);
+    expect(papers).toHaveLength(1);
+    expect(papers[0]!.result?.finalScore).toBe(2.5);
+    expect(papers[0]!.total).toBe(3);
   });
 });
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { AppState } from "react-native";
-import { fetchUnreadMedicalNotices } from "@figbloom/shared";
+import { fetchUnreadMedicalNotices, startPolling } from "@figbloom/shared";
+import { PHONE_POLL_MS, recheckMs } from "./pollEnv";
 
 const POLL_MS = 60_000;
 
@@ -13,8 +13,9 @@ export function notifyMedicalRead(): void {
 
 /**
  * A guardian's unread sick bay notices across their children: the Health
- * card's badge. Polled, and refreshed when the app comes back to the
- * foreground and when a Health screen has read some.
+ * card's badge. Polled (paused while the app is in the background, and asked once
+ * more when it comes back to the foreground: src/lib/pollEnv.ts) and refreshed
+ * when a Health screen has read some.
  */
 export function useMedicalUnread(profileId: string): number {
   const [count, setCount] = useState(0);
@@ -26,10 +27,9 @@ export function useMedicalUnread(profileId: string): number {
         .catch(() => {});
     };
     load();
-    const poll = setInterval(load, POLL_MS);
-    const appState = AppState.addEventListener("change", (state) => { if (state === "active") load(); });
+    const stopPolling = startPolling(load, { intervalMs: recheckMs(POLL_MS, PHONE_POLL_MS.badge) });
     readListeners.add(load);
-    return () => { alive = false; clearInterval(poll); appState.remove(); readListeners.delete(load); };
+    return () => { alive = false; stopPolling(); readListeners.delete(load); };
   }, [profileId]);
   return count;
 }

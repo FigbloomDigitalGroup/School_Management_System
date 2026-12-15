@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchRunningLiveClasses, subscribeLiveClasses, type LiveClass } from "@figbloom/shared";
+import { subscribeSafely } from "../lib/subscribeSafely";
 
 /**
  * Live classes running now in these classes (all of the school's when omitted),
@@ -14,7 +15,7 @@ export function useRunningLiveClasses(tenantId: string, classIds?: string[]): Li
     const ids = key === "*" ? undefined : key ? key.split(",") : [];
     const load = () => { fetchRunningLiveClasses(ids).then((r) => { if (alive) setRunning(r); }).catch(() => {}); };
     load();
-    const unsubscribe = subscribeLiveClasses(tenantId, load);
+    const unsubscribe = subscribeSafely(() => subscribeLiveClasses(tenantId, load));
     return () => { alive = false; unsubscribe(); };
   }, [key, tenantId]);
   return running;

@@ -19,12 +19,13 @@ export const OLDER_LEARNER_MESSAGE = "Homework for older learners is marked by t
 const HOMEWORK_NOT_FOUND = "Homework not found";
 
 /**
- * True when the class is a young one: the live `is_young_class(level, year)` and the web's `isYoungLearner`. The API stores the
- * level in `classes.education_level` and the year in `classes.form_level`. An unset level, or a primary class with no year, is not
- * young (a SQL NULL comparison is not true, as on Supabase). `c` is the classes alias.
+ * True when the class is a young one: Playgroup, pre-primary, or primary year 3 and below. For the levels they share this is the live
+ * `is_young_class(level, year)` and the web's `isYoungLearner`; Playgroup (migration 180, the year before PP1) is added and is as young
+ * as pre-primary. The API stores the level in `classes.education_level` and the year in `classes.form_level`. An unset level, or a
+ * primary class with no year, is not young (a SQL NULL comparison is not true, as on Supabase). `c` is the classes alias.
  */
 export const YOUNG_CLASS_SQL = (c: string): string =>
-  `(${c}.education_level = 'pre_primary' OR (${c}.education_level = 'primary' AND ${c}.form_level <= 3))`;
+  `(${c}.education_level IN ('playgroup', 'pre_primary') OR (${c}.education_level = 'primary' AND ${c}.form_level <= 3))`;
 
 /** What the caller reads of a mark: `done_by` is worded from the caller's side. */
 export function doneByFor(

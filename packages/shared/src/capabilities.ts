@@ -39,8 +39,19 @@ export interface SetupCapabilities {
   classRoom: boolean;
   /** API only: change a class's room after it was made, in the Classes list. Supabase never offered it. */
   editClassRoom: boolean;
-  /** Promote a class's learners at the year's end. Not on the API: it has no bulk move that ends memberships and places learners in the next year's class. */
+  /**
+   * Promote a class's learners at the year's end. On the API (W2.15, `POST .../classes/{classId}/promotion`) it is ONE call that places learners in a class
+   * of a LATER academic year and takes the graduates and leavers off the roll (the reason is stored); "Repeat" is a move into next year's class of the same year-group (a learner
+   * who stays is simply not moved), the exam-mean button is not offered, and the families are told by the call itself (`notify_families: true`, migration 149: each
+   * guardian account and the learner's own login gets an in-app notice, as Supabase's window sends them; the window always asks for them).
+   */
   promoteClass: boolean;
+  /**
+   * API only: "Set up next year" on the Classes page. A class belongs to one academic year there, and promotion moves learners into a class of a LATER
+   * year, so this makes next year's classes (and the year itself, not current) from this year's, before anyone is promoted. Supabase classes have no
+   * year, so there is nothing to set up: a class made there already serves any year.
+   */
+  nextYearClasses: boolean;
   /** Editing a class's timetable: whole-week grid on Supabase, per-period add/edit/archive (`ClassPeriods`) on the API (W1.9). */
   classTimetable: boolean;
   /** Edit a subject once made: its name, code and, where `subjectDetails` is on, its years. The API refuses a code another subject has (409) and changes nothing on an archived subject. */
@@ -49,8 +60,16 @@ export interface SetupCapabilities {
   subjectDetails: boolean;
   /** API only: change a subject's level and its core flag once made, in the Subjects list. Supabase never offered either on a subject that was made. */
   editSubjectLevelAndCore: boolean;
-  /** "Add from KICD": subjects made from the KICD catalogue, linked to a learning area. Not on the API: a subject there has no link to a learning area. */
+  /**
+   * "Add from KICD": subjects made from KICD learning areas, linked to a learning area. Supabase picks from its KICD catalogue; the API picks from the short
+   * KICD reference list it serves and makes the school's OWN learning area from each choice before the subject (`kicdChoices.ts`).
+   */
   kicdCatalogue: boolean;
+  /**
+   * API only: a "Learning area" choice on each subject in the Subjects list, to link a subject to one of the school's learning areas (or make one from the
+   * subject), so the CBE gradebook can find its strands. Supabase links a subject when it is made from the KICD catalogue, so it has no such choice.
+   */
+  subjectLearningArea: boolean;
   /** Change or clear who teaches a subject in a class once one is set. The new teacher must be an active member of staff (400 otherwise). */
   changeSubjectTeacher: boolean;
   /** The fee structure step of the setup checklist (counts the term's fee items; on the API, reading them needs the Fees area, and a refused read is said, not shown as 0). */
@@ -59,20 +78,30 @@ export interface SetupCapabilities {
   paymentMethods: boolean;
   /** Upload the school's crest. */
   schoolCrest: boolean;
+  /**
+   * API only: the "School type" card in School settings (primary, secondary or combined), which decides the levels offered for a class or subject. It is
+   * `PATCH .../school-profile` with `level`; a school administrator may save it. Supabase fixes the kind when the school is made and has no way to change it.
+   */
+  schoolLevel: boolean;
+  /**
+   * API only: Playgroup, the year before PP1, can be picked when a class or subject is made (`pickableLevels`). The API database accepts it (migration 180);
+   * the old Supabase database keeps its levels in an enum with no such value, so that build never offers it.
+   */
+  playgroupLevel: boolean;
   /** The AI settings panel. */
   aiSettings: boolean;
 }
 
 const SETUP_ON_SUPABASE: SetupCapabilities = {
-  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: false, promoteClass: true, classTimetable: true,
-  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: false, kicdCatalogue: true, changeSubjectTeacher: true,
-  feeSetup: true, paymentMethods: true, schoolCrest: true, aiSettings: true,
+  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: false, promoteClass: true, nextYearClasses: false, classTimetable: true,
+  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: false, kicdCatalogue: true, subjectLearningArea: false, changeSubjectTeacher: true,
+  feeSetup: true, paymentMethods: true, schoolCrest: true, schoolLevel: false, playgroupLevel: false, aiSettings: true,
 };
 
 const SETUP_ON_API: SetupCapabilities = {
-  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: false, classTimetable: true,
-  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: false, changeSubjectTeacher: true,
-  feeSetup: true, paymentMethods: true, schoolCrest: false, aiSettings: false,
+  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, nextYearClasses: true, classTimetable: true,
+  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: true, subjectLearningArea: true, changeSubjectTeacher: true,
+  feeSetup: true, paymentMethods: true, schoolCrest: true, schoolLevel: true, playgroupLevel: true, aiSettings: true,
 };
 
 export function setupCapabilities(): SetupCapabilities {
@@ -91,6 +120,12 @@ export interface PeopleCapabilities {
   guardianInvitations: boolean;
   /** API only: invite a staff member to sign in by e-mail, and issue a one-time password-reset link for a staff member who has a sign-in. */
   staffSignIn: boolean;
+  /**
+   * API only: the "Sign-in invitations" page (admin/sign-in-invitations, a school administrator): who has not been invited or has not signed in, and
+   * invitations or learner logins for everyone not yet invited, a batch at a time. It exists for the move from Supabase, whose passwords cannot
+   * be carried over, so every person is invited again. The page itself still asks the API what the person may do.
+   */
+  signInInvitations: boolean;
   /** The Guardian column (a placeholder on Supabase; guardians are read from a learner's own card on the API). */
   guardianColumn: boolean;
   /** Each learner's current-term fee status (Finance and Academics reads are required on the API). */
@@ -129,16 +164,16 @@ export interface PeopleCapabilities {
 }
 
 const PEOPLE_ON_SUPABASE: PeopleCapabilities = {
-  deleteLearner: true, learnerLogins: true, inviteGuardians: true, guardianInvitations: false, staffSignIn: false, guardianColumn: true, learnerFees: true,
+  deleteLearner: true, learnerLogins: true, inviteGuardians: true, guardianInvitations: false, staffSignIn: false, signInInvitations: false, guardianColumn: true, learnerFees: true,
   learnerHome: true, learnerHealth: true, bioData: true, learnerDocuments: true, learnerEarlySignOuts: true, learnerActivities: true, learnerBehaviour: true,
   photos: true, passwordResets: true, staffAccounts: true, staffSubjects: true, staffCalls: true, staffArchive: false, guardianContactForm: false,
   importByAreaHolders: true, learnerWithoutClass: false, unassignClass: true,
 };
 
 const PEOPLE_ON_API: PeopleCapabilities = {
-  deleteLearner: false, learnerLogins: true, inviteGuardians: false, guardianInvitations: true, staffSignIn: true, guardianColumn: false, learnerFees: true,
-  learnerHome: false, learnerHealth: false, bioData: false, learnerDocuments: false, learnerEarlySignOuts: true, learnerActivities: true, learnerBehaviour: true,
-  photos: false, passwordResets: false, staffAccounts: false, staffSubjects: false, staffCalls: false, staffArchive: true, guardianContactForm: true,
+  deleteLearner: false, learnerLogins: true, inviteGuardians: false, guardianInvitations: true, staffSignIn: true, signInInvitations: true, guardianColumn: false, learnerFees: true,
+  learnerHome: true, learnerHealth: true, bioData: true, learnerDocuments: true, learnerEarlySignOuts: true, learnerActivities: true, learnerBehaviour: true,
+  photos: true, passwordResets: false, staffAccounts: false, staffSubjects: true, staffCalls: false, staffArchive: true, guardianContactForm: true,
   importByAreaHolders: false, learnerWithoutClass: true, unassignClass: true,
 };
 
@@ -174,7 +209,7 @@ const ALL_ANNOUNCEMENTS: AnnouncementsCapabilities = {
 };
 
 const API_ANNOUNCEMENTS: AnnouncementsCapabilities = {
-  reachCounts: true, recipientsChoice: false, attachments: false, signatures: false, aiHelper: false, smsAndEmail: false,
+  reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, smsAndEmail: false,
 };
 
 export function announcementsCapabilities(): AnnouncementsCapabilities {
@@ -187,10 +222,15 @@ export interface FeesCapabilities {
   invoiceSignatures: boolean;
   /** Opening uploaded proof files from object storage (API proofs carry file metadata only until A5 / FIG-1873). */
   proofFiles: boolean;
+  /**
+   * API only: the "Connect M-Pesa" screen (admin/mpesa), where the school's finance administrator enters the school's OWN paybill and Daraja keys
+   * (apps/api migration 176). Supabase has one platform-wide Daraja setup and no such screen.
+   */
+  mpesaConnection: boolean;
 }
 
-const FEES_ON_SUPABASE: FeesCapabilities = { invoiceSignatures: true, proofFiles: true };
-const FEES_ON_API: FeesCapabilities = { invoiceSignatures: false, proofFiles: false };
+const FEES_ON_SUPABASE: FeesCapabilities = { invoiceSignatures: true, proofFiles: true, mpesaConnection: false };
+const FEES_ON_API: FeesCapabilities = { invoiceSignatures: false, proofFiles: true, mpesaConnection: true };
 
 export function feesCapabilities(): FeesCapabilities {
   return onApi() ? FEES_ON_API : FEES_ON_SUPABASE;
@@ -208,10 +248,12 @@ export interface AccountCapabilities {
   security: boolean;
   /** API only: real choices for how the school reaches you, saved on the server. */
   notificationChoices: boolean;
+  /** API only: permanently deactivate and scrub your own login identity (`POST /v1/auth/me/delete`, FIG-1877). */
+  deleteOwnAccount: boolean;
 }
 
-const ACCOUNT_ON_SUPABASE: AccountCapabilities = { editProfile: true, photo: true, calls: true, security: false, notificationChoices: false };
-const ACCOUNT_ON_API: AccountCapabilities = { editProfile: false, photo: false, calls: false, security: true, notificationChoices: true };
+const ACCOUNT_ON_SUPABASE: AccountCapabilities = { editProfile: true, photo: true, calls: true, security: false, notificationChoices: false, deleteOwnAccount: false };
+const ACCOUNT_ON_API: AccountCapabilities = { editProfile: true, photo: true, calls: false, security: true, notificationChoices: true, deleteOwnAccount: true };
 
 export function accountCapabilities(): AccountCapabilities {
   return onApi() ? ACCOUNT_ON_API : ACCOUNT_ON_SUPABASE;
@@ -249,11 +291,20 @@ export function leaveCapabilities(): LeaveCapabilities {
 
 /** The Report cards screens (admin/report-cards, teacher/report-cards). */
 export interface ReportCardsCapabilities {
-  /** Choose which exams count and configure optional sections (attendance, fees, activities, position, next term date). On the API, publishing always uses every published assessment for the class and term. */
+  /**
+   * Choose which exams count and set the optional sections: position, attendance, fees and the next-term date. On the API build
+   * (W2.9, apps/api/docs/REPORT-CARDS-OPTIONS.md) `POST /report-cards` takes `assessment_ids` and `options`; an exam there is every
+   * published assessment of the class that shares a title.
+   */
   selectExamsAndOptions: boolean;
-  /** Draft, send-to-families, and withdraw workflow (POST /report-cards publishes immediately with no draft or withdraw endpoint). */
+  /** The "Clubs and achievements" option. Not on the API build: `POST /report-cards` refuses `show_activities` until the API has events and achievements (W2.22). */
+  activitiesOption: boolean;
+  /** Draft, send-to-families, and withdraw workflow (POST /report-cards publishes immediately with no draft or withdraw endpoint; W2.10 is the draft design). */
   draftWorkflow: boolean;
-  /** Per-learner class teacher and principal comments (not stored on the API's report_card_publications yet). */
+  /**
+   * Per-learner class teacher and principal comments. On the API build (W2.9) they are kept per school, term, class and learner
+   * (`GET`/`PUT /report-card-comments`) and copied onto the card when it is published; the class teacher writes the class teacher's text only.
+   */
   comments: boolean;
   /** Signing report cards and printing signatures on PDFs (waits on C12 / FIG-1880). */
   signatures: boolean;
@@ -264,11 +315,11 @@ export interface ReportCardsCapabilities {
 }
 
 const REPORT_CARDS_ON_SUPABASE: ReportCardsCapabilities = {
-  selectExamsAndOptions: true, draftWorkflow: true, comments: true, signatures: true, aiComments: true, clearCompetencyRating: true,
+  selectExamsAndOptions: true, activitiesOption: true, draftWorkflow: true, comments: true, signatures: true, aiComments: true, clearCompetencyRating: true,
 };
 
 const REPORT_CARDS_ON_API: ReportCardsCapabilities = {
-  selectExamsAndOptions: false, draftWorkflow: false, comments: false, signatures: false, aiComments: false, clearCompetencyRating: true,
+  selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: true, comments: true, signatures: false, aiComments: false, clearCompetencyRating: true,
 };
 
 export function reportCardsCapabilities(): ReportCardsCapabilities {
@@ -286,7 +337,7 @@ export interface TimetableCapabilities {
 }
 
 const TIMETABLE_ON_SUPABASE: TimetableCapabilities = { classPeriods: false, liveClasses: true, coverageFlags: true };
-const TIMETABLE_ON_API: TimetableCapabilities = { classPeriods: true, liveClasses: false, coverageFlags: false };
+const TIMETABLE_ON_API: TimetableCapabilities = { classPeriods: true, liveClasses: false, coverageFlags: true };
 
 export function timetableCapabilities(): TimetableCapabilities {
   return onApi() ? TIMETABLE_ON_API : TIMETABLE_ON_SUPABASE;
@@ -438,7 +489,7 @@ export interface ChatCapabilities {
 }
 
 const CHAT_ON_SUPABASE: ChatCapabilities = { attachments: true, calls: true, oversight: true, unreadCounts: true };
-const CHAT_ON_API: ChatCapabilities = { attachments: false, calls: false, oversight: false, unreadCounts: true };
+const CHAT_ON_API: ChatCapabilities = { attachments: true, calls: false, oversight: false, unreadCounts: true };
 
 export function chatCapabilities(): ChatCapabilities {
   return onApi() ? CHAT_ON_API : CHAT_ON_SUPABASE;
@@ -481,7 +532,7 @@ export interface GradesCapabilities {
   editPublishedMarks: boolean;
   /** API only: replace a published mark through the append-only correction endpoint, with a reason and Academics write access. */
   recordPublishedMarkCorrections: boolean;
-  /** The CBE strand gradebook (a subject has no learning area on the API, so its strands cannot be found). */
+  /** The CBE strand gradebook (on the API a subject's learning area is its `learning_area_id`; no screen links a subject to one yet, so until one does the gradebook says "not linked"). */
   cbeGradebook: boolean;
   /** The higher-education gradebook (a section's assessments and marks; the API has one final grade per enrolment). */
   gpaGradebook: boolean;
@@ -502,7 +553,7 @@ const GRADES_ON_SUPABASE: GradesCapabilities = {
 const GRADES_ON_API: GradesCapabilities = {
   renameExam: true, deleteExam: true, examMarkCounts: true, withdrawResults: false, editPublishedMarks: true,
   recordPublishedMarkCorrections: true,
-  cbeGradebook: false, gpaGradebook: false, cbeReports: true, examPapers: true, fractionalMarks: true,
+  cbeGradebook: true, gpaGradebook: true, cbeReports: true, examPapers: true, fractionalMarks: true,
 };
 
 export function gradesCapabilities(): GradesCapabilities {
@@ -569,26 +620,32 @@ export interface ParentCapabilities {
   paymentProofSubmit: boolean;
   /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
   paymentProofFiles: boolean;
-  /** Online M-Pesa: a prompt sent to the family's phone. Off on the API build until Daraja is connected (FIG-1874): the "Pay with M-Pesa" button then reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details. */
+  /**
+   * Online M-Pesa: a prompt sent to the family's phone. True where the backend can send one. On the API build it is decided PER SCHOOL as well: the school must have
+   * connected its own paybill and tested it (apps/api migration 176), which a screen reads with `fetchMpesaPromptAvailable`; until that says yes the "Pay with M-Pesa"
+   * button reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details (`mpesaPromptStart` is the starting answer).
+   */
   mpesaPrompt: boolean;
   /** The school's own paybill, till and bank details under "How to pay" (W2.20: read from the school record, GET /v1/tenants/{tenantId}, which every member of the school may read). */
   schoolPaymentDetails: boolean;
   /** Reset a child's learner login password from the parent's account page (learners have no sign-in accounts on the API yet: A4). */
   childLogins: boolean;
+  /** API only: the Timetable page (`parent/timetable`, the child's newest published timetable). The Supabase build has no such page, so its menu leaves the entry out. */
+  timetablePage: boolean;
 }
 
 const PARENT_ON_SUPABASE: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: true, signatures: true, calls: true, childProfile: true,
   progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: false, activityEvents: true,
   medicationRequests: true, sickBayNotices: true, medicationConsent: false, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true,
-  childLogins: true,
+  childLogins: true, timetablePage: false,
 };
 
 const PARENT_ON_API: ParentCapabilities = {
-  inbox: true, homeworkDone: true, homeworkFiles: false, materialFiles: false, liveClasses: false, signatures: false, calls: false, childProfile: false,
-  progressOverTime: true, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, activityEvents: false,
-  medicationRequests: false, sickBayNotices: false, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true,
-  childLogins: false,
+  inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: false, signatures: false, calls: false, childProfile: true,
+  progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: true, activityEvents: true,
+  medicationRequests: false, sickBayNotices: true, medicationConsent: true, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true,
+  childLogins: false, timetablePage: true,
 };
 
 export function parentCapabilities(): ParentCapabilities {
@@ -616,7 +673,7 @@ const ACTIVITIES_ON_SUPABASE: ActivitiesCapabilities = {
 };
 
 const ACTIVITIES_ON_API: ActivitiesCapabilities = {
-  editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: false,
+  editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true,
 };
 
 export function activitiesCapabilities(): ActivitiesCapabilities {
@@ -685,7 +742,7 @@ const MEDICAL_ON_SUPABASE: MedicalCapabilities = {
 
 const MEDICAL_ON_API: MedicalCapabilities = {
   visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-  medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: true, recordOpenAudited: true,
+  medicationRound: true, medicationRequests: false, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
   recordOpenAuditVisibleToSchool: false,
 };
 
@@ -755,15 +812,15 @@ const AI_ON_SUPABASE: AiCapabilities = {
 };
 
 const AI_ON_API: AiCapabilities = {
-  savedChats: false,
+  savedChats: true,
   webSearch: false,
   chatAttachments: false,
   promptMaxChars: 4_000,
   guideSetupPlans: false,
   aiDrafting: false,
-  studyHelperUsage: false,
+  studyHelperUsage: true,
   chatInOnePrompt: true,
-  schoolSwitch: false,
+  schoolSwitch: true,
 };
 
 export function aiCapabilities(): AiCapabilities {
@@ -813,8 +870,8 @@ const FLEET_ON_SUPABASE: FleetCapabilities = {
 };
 
 const FLEET_ON_API: FleetCapabilities = {
-  routeStops: true, routeStopEditor: false, routeRiders: false, assignments: true, speedAlerts: false, tripIncidents: true, undoRiderMark: true,
-  breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: false,
+  routeStops: true, routeStopEditor: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: true, undoRiderMark: true,
+  breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: true,
 };
 
 export function fleetCapabilities(): FleetCapabilities {
@@ -860,8 +917,8 @@ const ORG_ON_SUPABASE: OrgCapabilities = {
 };
 
 const ORG_ON_API: OrgCapabilities = {
-  schoolFigures: false, schoolKind: true, schoolUpdated: false, addSchool: false, openForSignIn: false, schoolAdmins: false, openSchoolConsole: true,
-  inviteOrgAdmin: false, createOrganization: false, pageViewLog: false, schoolAccess: true,
+  schoolFigures: false, schoolKind: true, schoolUpdated: true, addSchool: false, openForSignIn: false, schoolAdmins: true, openSchoolConsole: true,
+  inviteOrgAdmin: false, createOrganization: true, pageViewLog: false, schoolAccess: true,
 };
 
 export function orgCapabilities(): OrgCapabilities {
@@ -877,7 +934,7 @@ export interface DashboardCapabilities {
 }
 
 const DASHBOARD_ON_SUPABASE: DashboardCapabilities = { pendingSignatures: true, periodCoverage: true };
-const DASHBOARD_ON_API: DashboardCapabilities = { pendingSignatures: false, periodCoverage: false };
+const DASHBOARD_ON_API: DashboardCapabilities = { pendingSignatures: false, periodCoverage: true };
 
 export function dashboardCapabilities(): DashboardCapabilities {
   return onApi() ? DASHBOARD_ON_API : DASHBOARD_ON_SUPABASE;
@@ -885,13 +942,24 @@ export function dashboardCapabilities(): DashboardCapabilities {
 
 /** Online exam papers & tests (admin/papers, later teacher/exams). */
 export interface ExamPapersCapabilities {
-  /** Read-only PDF/typed papers alongside online MCQ papers (API only has /online-exam-papers). */
+  /**
+   * Read-only papers alongside online ones: the learner reads the paper and answers on paper. On the API build the paper is TYPED in
+   * (`mode: "read"` with a `body`, migration 156, W2.12); a PDF needs file storage and stays off (`fileAttachments`). `mode` can be
+   * switched until a learner starts the paper (409 after).
+   */
   readMode: boolean;
-  /** Paper instructions, open/close window, duration timer, and paper kind (exam vs assessment). */
+  /**
+   * Paper instructions, the open/close window, the time allowed and the paper kind (exam vs assessment). On the API build these are the
+   * `instructions`, `opens_at`, `closes_at`, `duration_minutes` and `kind` fields of migration 156; the API enforces the window and the
+   * time allowed on a learner's attempt (409 with a reason in `error.details[0].code`).
+   */
   scheduling: boolean;
-  /** Reference sheet / PDF file uploads on papers (not part of /online-exam-papers). */
+  /** Reference sheet / PDF file uploads on papers. Off on the API build: the API stores no file bytes (roadmap F3). */
   fileAttachments: boolean;
-  /** Linking a paper to a term exam so scores flow to the Gradebook. */
+  /**
+   * Linking a paper to a term exam ("Counts towards"). On the API build it is `assessment_id` (migration 156): a DRAFT exam of the paper's
+   * class and subject in the current term.
+   */
   examLink: boolean;
   /**
    * A new paper is a draft that learners cannot see until the office publishes it: the Status column and the Publish button
@@ -940,8 +1008,8 @@ const EXAM_PAPERS_ON_SUPABASE: ExamPapersCapabilities = {
 };
 
 const EXAM_PAPERS_ON_API: ExamPapersCapabilities = {
-  readMode: false, scheduling: false, fileAttachments: false, examLink: false, draftWorkflow: true, unpublishPaper: false,
-  editPaper: true, deletePaper: true, writtenQuestions: false, scripts: false, promptMaxChars: 1000, oneStepCreate: true,
+  readMode: true, scheduling: true, fileAttachments: true, examLink: true, draftWorkflow: true, unpublishPaper: false,
+  editPaper: true, deletePaper: true, writtenQuestions: true, scripts: true, promptMaxChars: 1000, oneStepCreate: true,
 };
 
 export function examPapersCapabilities(): ExamPapersCapabilities {
@@ -960,11 +1028,11 @@ export function canManageExamPapers(adminAreas: readonly string[], role?: string
 /** Learning materials (admin/materials and teacher/materials). */
 export interface MaterialsCapabilities {
   /**
-   * Uploading files to object storage or attaching external links. Off on the API build: the API stores no file bytes (no bucket yet,
-   * roadmap F3). Migration 127 did add an optional HTTPS `url` column, but the web has no link field for it yet (a possible
-   * follow-up that would split a `links` flag from this one).
+   * Uploading files to object storage or attaching external links.
    */
   filesAndLinks: boolean;
+  /** Attaching external HTTPS links (YouTube, Vimeo, Google Drive, web pages) to learning materials. */
+  links: boolean;
   /**
    * Draft / publish / unpublish workflow. On the API build a new material is a draft (migration 127) and families read only
    * published rows, so the screens offer Save draft, Save and publish, and Publish / Unpublish
@@ -981,11 +1049,11 @@ export interface MaterialsCapabilities {
 }
 
 const MATERIALS_ON_SUPABASE: MaterialsCapabilities = {
-  filesAndLinks: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+  filesAndLinks: true, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
 };
 
 const MATERIALS_ON_API: MaterialsCapabilities = {
-  filesAndLinks: false, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
+  filesAndLinks: true, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
 };
 
 export function materialsCapabilities(): MaterialsCapabilities {
@@ -1049,7 +1117,7 @@ const HOMEWORK_ON_API: HomeworkCapabilities = {
   handInMethod: true,
   parentGuide: true,
   submissions: true,
-  attachments: false,
+  attachments: true,
   optionalInstructions: true,
 };
 
@@ -1203,7 +1271,11 @@ export interface StudentCapabilities {
   paymentProofSubmit: boolean;
   /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
   paymentProofFiles: boolean;
-  /** Online M-Pesa: a prompt sent to the family's phone. Off on the API build until Daraja is connected (FIG-1874): the "Pay with M-Pesa" button then reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details. */
+  /**
+   * Online M-Pesa: a prompt sent to the family's phone. True where the backend can send one. On the API build it is decided PER SCHOOL as well: the school must have
+   * connected its own paybill and tested it (apps/api migration 176), which a screen reads with `fetchMpesaPromptAvailable`; until that says yes the "Pay with M-Pesa"
+   * button reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details (`mpesaPromptStart` is the starting answer).
+   */
   mpesaPrompt: boolean;
   /** "Your score", released results and a review of a marked paper under Exams & tests (the API marks a learner's attempt but tells them no score). */
   examScores: boolean;
@@ -1218,9 +1290,9 @@ const STUDENT_ON_SUPABASE: StudentCapabilities = {
 };
 
 const STUDENT_ON_API: StudentCapabilities = {
-  homeworkDone: true, homeworkFiles: false, homeworkDetails: true, materialFiles: false, liveClasses: false, higherEdPages: false,
-  progressOverTime: true, examAbsences: true, reportCardPdf: false, familyReportCards: true,
-  signatures: false, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, examScores: false, studyHelperChecks: false,
+  homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: false, higherEdPages: true,
+  progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: true,
+  signatures: false, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, examScores: true, studyHelperChecks: true,
 };
 
 export function studentCapabilities(): StudentCapabilities {

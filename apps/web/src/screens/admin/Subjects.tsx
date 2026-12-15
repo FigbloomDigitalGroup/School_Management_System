@@ -1,8 +1,9 @@
 import { useState } from "react";
 import {
-  LEVELS, PATHWAY_LABEL, createSubject, createSubjects, fetchLearningAreas, fetchSubjects, isValidYear, levelsForTenant, setupCapabilities, updateSubject, yearLabel,
+  LEVELS, PATHWAY_LABEL, addSubjectsFromKicd, apiCreateLearningAreaForSubject, apiLinkSubjectToLearningArea, apiListSchoolLearningAreas, createSubject, createSubjects,
+  fetchKicdChoices, fetchSubjects, isValidYear, pickableLevels, setupCapabilities, updateSubject, yearLabel,
   yearRangeLabel, yearsBackwards,
-  type ClassLevel, type LearningArea, type Pathway, type Subject,
+  type ClassLevel, type KicdChoice, type Pathway, type SchoolLearningArea, type Subject,
 } from "@figbloom/shared";
 import { Modal } from "../../components/ui/Modal";
 import { PageHead } from "../../components/ConsoleShell";
@@ -11,6 +12,7 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useToast, type ToastFn } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
+import { MAKE_AREA_FROM_SUBJECT, SubjectLearningAreaView } from "./SubjectLearningAreaView";
 
 /** Quotes a field only if it needs it — a plain "History" or "CRE" stays bare. */
 function csvField(value: string): string {
@@ -40,10 +42,20 @@ function downloadSubjectsCsv(subjects: Subject[], unit: string): void {
   URL.revokeObjectURL(url);
 }
 
+/** What is wrong with a year a person typed for a subject at this level, in words: a level with one year (Playgroup) has nothing to choose. */
+function yearRangeProblem(level: ClassLevel): string {
+  const { min, max, label } = LEVELS[level];
+  return min === max
+    ? `${label} has just one year, so leave From and To blank.`
+    : `${label} runs ${yearLabel(level, min)} to ${yearLabel(level, max)} — pick years in that range.`;
+}
+
 function rangeLabel(s: Subject, unit: string): string {
   if (s.level) {
     const lvl = s.level;
     const label = (n: number) => yearLabel(lvl, n);
+    // One year only (Playgroup): "Playgroup and up" or "Up to Playgroup" would be nonsense, and any bound can only mean the whole level.
+    if (LEVELS[lvl].min === LEVELS[lvl].max) return `All of ${LEVELS[lvl].label.toLowerCase()}`;
     if (s.min_form_level == null && s.max_form_level == null) return `All of ${LEVELS[lvl].label.toLowerCase()}`;
     if (s.min_form_level != null && s.max_form_level != null) {
       return s.min_form_level === s.max_form_level ? `${label(s.min_form_level)} only` : yearRangeLabel(lvl, s.min_form_level, s.max_form_level);
@@ -70,7 +82,7 @@ export function AdminSubjects() {
   const toast = useToast();
   const { tenant } = useTenantSession();
   // What the backend can do (capabilities.ts). On the new API a subject has a code, a name, a level, a year range and a core flag, and
-  // can be changed; it has no link to a KICD learning area, so "Add from KICD" is not offered there.
+  // can be changed and linked to one of the school's own learning areas (`subjectLearningArea`); Supabase links a subject when it is made from the KICD catalogue.
   const caps = setupCapabilities();
   const unit = tenant.level === "primary" ? "Grade" : "Form";
   const [reloadKey, setReloadKey] = useState(0);
@@ -81,6 +93,12 @@ export function AdminSubjects() {
   if (!loading && loadedFor !== tenant.id) setLoadedFor(tenant.id);
   const pending = loading && (!subjects || loadedFor !== tenant.id);
   const reload = () => setReloadKey((k) => k + 1);
+  // API build: the school's learning areas, for the "Learning area" choice on each subject. A school with none still gets the choice to make one from
+  // a subject. If the read is refused (it needs Academics read) the choice is left out and the list is as it was.
+  const { data: areas } = useAsync<SchoolLearningArea[] | null>(
+    () => (caps.subjectLearningArea ? apiListSchoolLearningAreas(tenant.id).catch(() => null) : Promise.resolve(null)),
+    [tenant.id, reloadKey, caps.subjectLearningArea],
+  );
 
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
@@ -103,8 +121,7 @@ export function AdminSubjects() {
     if (!name.trim() || !code.trim()) { toast("Give the subject a name and a short code.", "error"); return; }
     const lo = parseFormBound(minForm), hi = parseFormBound(maxForm);
     if (level && [lo, hi].some((n) => n != null && !isValidYear(level, n))) {
-      const { min, max } = LEVELS[level];
-      toast(`${LEVELS[level].label} runs ${yearLabel(level, min)} to ${yearLabel(level, max)} — pick years in that range.`, "error");
+      toast(yearRangeProblem(level), "error");
       return;
     }
     if (yearsBackwards(lo, hi)) {
@@ -213,9 +230,16 @@ export function AdminSubjects() {
             {subjects.length === 0 ? (
               <p className="text-[12.5px] text-ink-muted">No subjects yet — add the school's first one below.</p>
             ) : (
+              <>
+              {areas && (
+                <p className="text-[12px] text-ink-muted">
+                  Link each subject to a learning area. The CBE gradebook on the phone and the web finds a subject's strands through it.
+                  {areas.length === 0 && " This school has no learning areas yet: choose “Make … a learning area” on a subject to start with it."}
+                </p>
+              )}
               <ul className="grid gap-1.5">
                 {subjects.map((s) => caps.editSubject ? (
-                  <SubjectRow key={s.id} subject={s} unit={unit} editLevelAndCore={caps.editSubjectLevelAndCore} onSaved={reload} toast={toast} />
+                  <SubjectRow key={s.id} subject={s} unit={unit} editLevelAndCore={caps.editSubjectLevelAndCore} areas={areas ?? null} onSaved={reload} toast={toast} />
                 ) : (
                   <li key={s.id} className="flex items-center gap-2.5 rounded-lg border border-line-soft px-3 py-2">
                     <span className="min-w-0 flex-1 text-[13px] font-medium">{s.name}</span>
@@ -223,6 +247,7 @@ export function AdminSubjects() {
                   </li>
                 ))}
               </ul>
+              </>
             )}
 
             <div className="grid gap-2.5 rounded-lg border border-line-soft bg-white p-3.5">
@@ -244,7 +269,7 @@ export function AdminSubjects() {
                   <select value={level} onChange={(e) => setLevel(e.target.value as ClassLevel | "")}
                     className="w-full rounded-md border border-[#D3DAD5] bg-white px-2 py-1.5 text-[13px]">
                     <option value="">Any level</option>
-                    {levelsForTenant(tenant.level).map((l) => <option key={l} value={l}>{LEVELS[l].label}</option>)}
+                    {pickableLevels(tenant).map((l) => <option key={l} value={l}>{LEVELS[l].label}</option>)}
                   </select>
                 </label>
                 <label className="block">
@@ -262,7 +287,9 @@ export function AdminSubjects() {
               {caps.subjectDetails && (
               <p className="text-[11px] text-ink-faint">
                 {level
-                  ? `Years are numbered as ${LEVELS[level].label.toLowerCase()} numbers them (${yearLabel(level, LEVELS[level].min)} is ${LEVELS[level].min}). Leave blank for all of ${LEVELS[level].label.toLowerCase()}.`
+                  ? (LEVELS[level].min === LEVELS[level].max
+                    ? `${LEVELS[level].label} has just one year, so there is nothing to choose: leave "From"/"To" blank.`
+                    : `Years are numbered as ${LEVELS[level].label.toLowerCase()} numbers them (${yearLabel(level, LEVELS[level].min)} is ${LEVELS[level].min}). Leave blank for all of ${LEVELS[level].label.toLowerCase()}.`)
                   : `Leave "From"/"To" blank for a subject every class offers, regardless of ${unit.toLowerCase()}.`}
               </p>
               )}
@@ -327,11 +354,15 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
   existing: Subject[]; onClose: () => void; onAdded: (count: number) => void; toast: ToastFn;
 }) {
   const { tenant } = useTenantSession();
-  const levels = levelsForTenant(tenant.level).filter((l) => LEVELS[l].track === "cbe");
-  const { data: areas, loading, error } = useAsync(() => fetchLearningAreas(), []);
+  const levels = pickableLevels(tenant).filter((l) => LEVELS[l].track === "cbe");
+  const caps = setupCapabilities();
+  // Never from the cache: on the API a choice says whether the school already has its learning area, which changes each time one is added.
+  const { data: areas, loading, error } = useAsync(() => fetchKicdChoices(), [], { cache: false });
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const linked = new Set(existing.map((s) => s.learning_area_id).filter(Boolean));
+  /** A choice is added once a subject links to the learning area it makes (API: the school's own area, which it may not have yet). */
+  const isAdded = (a: KicdChoice) => a.schoolAreaId !== null && linked.has(a.schoolAreaId);
   const offered = (areas ?? []).filter((a) => levels.includes(a.level));
 
   function toggle(id: string) {
@@ -345,9 +376,9 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
     const codeFor = (base: string) => { let c = base, n = 2; while (taken.has(c)) c = `${base}-${n++}`; taken.add(c); return c; };
     setSaving(true);
     try {
-      await createSubjects(tenant.id, chosen.map((a) => ({
-        name: a.name, code: codeFor(a.code), isCore: a.is_core,
-        level: a.level, minFormLevel: a.min_grade, maxFormLevel: a.max_grade, learningAreaId: a.id,
+      await addSubjectsFromKicd(tenant.id, chosen.map((a) => ({
+        choice: a,
+        subject: { name: a.name, code: codeFor(a.code), isCore: a.is_core, level: a.level, minFormLevel: a.min_grade, maxFormLevel: a.max_grade },
       })));
       onAdded(chosen.length);
     } catch (err) {
@@ -357,7 +388,7 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
     }
   }
 
-  const groups: { key: string; title: string; items: LearningArea[] }[] = [];
+  const groups: { key: string; title: string; items: KicdChoice[] }[] = [];
   for (const level of levels) {
     const inLevel = offered.filter((a) => a.level === level);
     const bands = [...new Set(inLevel.map((a) => `${a.min_grade}-${a.max_grade}`))];
@@ -380,7 +411,9 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
       onClose={onClose}
       eyebrow="Subjects"
       title="Add from the KICD curriculum"
-      blurb="Tick the learning areas your school teaches. Each becomes a subject for the right grades, linked to KICD's strands for CBE assessment."
+      blurb={caps.subjectLearningArea
+        ? "Tick the learning areas your school teaches. Each becomes a subject for the right grades and a learning area of your school's own, linked so the CBE gradebook can find its strands."
+        : "Tick the learning areas your school teaches. Each becomes a subject for the right grades, linked to KICD's strands for CBE assessment."}
       width={680}
       actions={
         <>
@@ -401,7 +434,9 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
         <div className="grid gap-4">
           {unverified && (
             <p className="rounded-md bg-sunken px-3 py-2 text-[12px] text-ink-muted">
-              Parts of this list are still being checked against KICD's official curriculum designs, so a name may change. Anything you add stays linked and picks up corrections.
+              {caps.subjectLearningArea
+                ? "This is a short list of KICD's learning-area titles, not yet checked against KICD's official curriculum designs. What you add becomes your school's own learning area: check its name and years, and add the strands it needs."
+                : "Parts of this list are still being checked against KICD's official curriculum designs, so a name may change. Anything you add stays linked and picks up corrections."}
             </p>
           )}
           {groups.map((g) => (
@@ -409,7 +444,7 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
               <h3 className="mb-1.5 text-[12.5px] font-semibold">{g.title}</h3>
               <div className="grid gap-1" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}>
                 {g.items.map((a) => {
-                  const done = linked.has(a.id);
+                  const done = isAdded(a);
                   return (
                     <label key={a.id} className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] ${done ? "text-ink-faint" : "hover:bg-page"}`}>
                       <input type="checkbox" checked={done || picked.has(a.id)} disabled={done} onChange={() => toggle(a.id)} style={{ accentColor: "#17402A" }} />
@@ -427,12 +462,38 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
   );
 }
 
-function SubjectRow({ subject, unit, editLevelAndCore, onSaved, toast }: {
+function SubjectRow({ subject, unit, editLevelAndCore, areas, onSaved, toast }: {
   subject: Subject; unit: string;
   /** API build: the row also changes the subject's level and core flag (`setupCapabilities().editSubjectLevelAndCore`). */
-  editLevelAndCore: boolean; onSaved: () => void; toast: ToastFn;
+  editLevelAndCore: boolean;
+  /** API build: the school's learning areas, for the "Learning area" choice; null = no such choice (Supabase, or the areas could not be read). */
+  areas: SchoolLearningArea[] | null;
+  onSaved: () => void; toast: ToastFn;
 }) {
   const { tenant } = useTenantSession();
+  const [linking, setLinking] = useState(false);
+
+  /** Saves at once (not with the row's Save): "" unlinks, an area's id links, MAKE_AREA_FROM_SUBJECT makes an area from this subject and links it. */
+  async function chooseArea(value: string) {
+    setLinking(true);
+    try {
+      if (value === MAKE_AREA_FROM_SUBJECT) {
+        await apiCreateLearningAreaForSubject({ id: subject.id, code: subject.code, name: subject.name, level: subject.level, is_core: subject.is_core });
+        toast(`${subject.name} is now a learning area, and the subject is linked to it.`);
+      } else {
+        await apiLinkSubjectToLearningArea(subject.id, value || null);
+        const area = areas?.find((a) => a.id === value);
+        toast(value ? `${subject.name} is linked to ${area?.name ?? "that learning area"}.` : `${subject.name} is no longer linked to a learning area.`);
+      }
+      onSaved();
+    } catch (err) {
+      toast(err instanceof Error ? `Could not change the learning area: ${err.message}` : "Could not change the learning area.", "error");
+      // A made-but-not-linked area is in the list now.
+      onSaved();
+    } finally {
+      setLinking(false);
+    }
+  }
   const [name, setName] = useState(subject.name);
   const [code, setCode] = useState(subject.code);
   const [minForm, setMinForm] = useState(subject.min_form_level != null ? String(subject.min_form_level) : "");
@@ -442,7 +503,7 @@ function SubjectRow({ subject, unit, editLevelAndCore, onSaved, toast }: {
   const [isCore, setIsCore] = useState(subject.is_core);
   const [saving, setSaving] = useState(false);
   // A subject keeps its own level in the list even when this kind of school does not usually run it.
-  const levelChoices = [...new Set<ClassLevel>([...levelsForTenant(tenant.level), ...(subject.level ? [subject.level] : [])])];
+  const levelChoices = [...new Set<ClassLevel>([...pickableLevels(tenant), ...(subject.level ? [subject.level] : [])])];
 
   const dirty = name.trim() !== subject.name
     || code.trim().toUpperCase() !== subject.code
@@ -457,8 +518,7 @@ function SubjectRow({ subject, unit, editLevelAndCore, onSaved, toast }: {
       const parse = (raw: string) => { const n = parseInt(raw.trim(), 10); return Number.isFinite(n) ? n : null; };
       const lo = parse(minForm), hi = parse(maxForm);
       if (editLevelAndCore && level && [lo, hi].some((n) => n != null && !isValidYear(level, n))) {
-        const { min, max } = LEVELS[level];
-        toast(`${LEVELS[level].label} runs ${yearLabel(level, min)} to ${yearLabel(level, max)} — pick years in that range.`, "error");
+        toast(yearRangeProblem(level), "error");
         return;
       }
       if (yearsBackwards(lo, hi)) {
@@ -508,6 +568,7 @@ function SubjectRow({ subject, unit, editLevelAndCore, onSaved, toast }: {
           {saving ? "Saving…" : "Save"}
         </button>
       )}
+      {areas && <SubjectLearningAreaView subject={subject} areas={areas} busy={linking} onChoose={(v) => void chooseArea(v)} />}
     </li>
   );
 }

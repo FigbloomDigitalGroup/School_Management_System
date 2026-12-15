@@ -10,7 +10,9 @@ import { ScreenHeader } from "../../components/ScreenHeader";
 import { useHrLeaveAccess } from "../../lib/useHrLeaveAccess";
 import type { TeacherSession } from "../../teacherNavigation";
 import { Button } from "../../ui/Button";
+import { DateTimeField } from "../../ui/DateTimeField";
 import { Field } from "../../ui/Field";
+import { splitDateTime } from "../../lib/dateInput";
 import { EmptyState, ErrorState } from "../../ui/StateView";
 import { useTheme } from "../../ui/ThemeContext";
 
@@ -42,9 +44,7 @@ export function TeacherLeave({ session }: { session: TeacherSession }) {
   );
 }
 
-/** Request time off, see the school's decision. Dates are plain YYYY-MM-DD
- *  text fields — no native date picker yet, to avoid a second new native
- *  dependency alongside FIG-492's image picker in the same pass. */
+/** Request time off and see the school's decision, picking dates natively via DateTimeField. */
 function SchoolsLeave({ session }: { session: TeacherSession }) {
   const { t, s, accentInk, scheme } = useTheme();
   const a = accentFor(session.accent);
@@ -52,8 +52,8 @@ function SchoolsLeave({ session }: { session: TeacherSession }) {
   /** The list failed to load: not the same as "nothing requested", and it can be retried. */
   const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [startsOn, setStartsOn] = useState("");
-  const [endsOn, setEndsOn] = useState("");
+  const [startsOn, setStartsOn] = useState<string | null>(null);
+  const [endsOn, setEndsOn] = useState<string | null>(null);
   const [dateError, setDateError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
@@ -69,14 +69,16 @@ function SchoolsLeave({ session }: { session: TeacherSession }) {
   }, [session.profileId, reloadKey]);
 
   async function submit() {
-    if (!startsOn || !endsOn) { setStatus("Pick a start and end date."); return; }
-    if (endsOn < startsOn) { setDateError("The end date is before the start date."); return; }
+    const startsDate = startsOn ? splitDateTime(startsOn).date : "";
+    const endsDate = endsOn ? splitDateTime(endsOn).date : "";
+    if (!startsDate || !endsDate) { setStatus("Pick a start and end date."); return; }
+    if (endsDate < startsDate) { setDateError("The end date is before the start date."); return; }
     setSaving(true);
     setStatus(null);
     try {
-      await requestLeave({ tenantId: session.tenantId, teacherId: session.profileId, startsOn, endsOn, reason });
-      setStartsOn("");
-      setEndsOn("");
+      await requestLeave({ tenantId: session.tenantId, teacherId: session.profileId, startsOn: startsDate, endsOn: endsDate, reason });
+      setStartsOn(null);
+      setEndsOn(null);
       setReason("");
       setReloadKey((k) => k + 1);
       setStatus("Leave requested — the principal will review it.");
@@ -103,18 +105,19 @@ function SchoolsLeave({ session }: { session: TeacherSession }) {
       <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
         <View style={[s.card, { gap: 10 }]}>
           <View style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}>
-            <Field
+            <DateTimeField
               label="From"
+              mode="date"
               value={startsOn}
-              onChangeText={(v) => { setStartsOn(v); setDateError(null); }}
-              placeholder="YYYY-MM-DD"
+              onChange={(v) => { setStartsOn(v); setDateError(null); }}
               style={{ flex: 1 }}
             />
-            <Field
+            <DateTimeField
               label="To"
+              mode="date"
               value={endsOn}
-              onChangeText={(v) => { setEndsOn(v); setDateError(null); }}
-              placeholder="YYYY-MM-DD"
+              min={startsOn}
+              onChange={(v) => { setEndsOn(v); setDateError(null); }}
               error={dateError ?? undefined}
               style={{ flex: 1 }}
             />

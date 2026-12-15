@@ -71,6 +71,28 @@ export function parseLimit(raw: unknown): number {
   return n;
 }
 
+const SINCE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const SINCE_FLOOR_MS = Date.UTC(1970, 0, 1);
+
+/**
+ * The `since` query parameter of a poll (FIG-1875): "only what changed at or after this time". An ISO-8601 timestamp WITH an offset
+ * (`Z` or `+03:00`; a time with no offset would be read in the server's time zone), 1970 or later. Returns it normalised to UTC
+ * (millisecond precision, rounded down, so the answer can only be wider), or `null` when the parameter is absent or empty.
+ * The bound is inclusive (`>=`), like the platform audit read, so a client that passes the newest time it has seen gets that row again
+ * and drops it by id. A repeated parameter, a date with no time and any other text are a 400.
+ */
+export function parseSince(query: unknown): string | null {
+  const raw = (query as Record<string, unknown> | null | undefined)?.since;
+  if (raw === undefined || raw === null || raw === "") return null;
+  const ms = typeof raw === "string" && SINCE_RE.test(raw) ? Date.parse(raw) : Number.NaN;
+  if (!Number.isFinite(ms) || ms < SINCE_FLOOR_MS) {
+    throw validationError("since must be an ISO-8601 timestamp with a time zone offset, such as 2026-12-05T09:30:00Z", [
+      { field: "since", code: "invalid_format", message: "Invalid format" },
+    ]);
+  }
+  return new Date(ms).toISOString();
+}
+
 /** Stable fingerprint of filter+sort (+ scope) so a cursor cannot be reused across queries/tenants. */
 export function pageFingerprint(sort: string, filter: Record<string, unknown>): string {
   const payload = JSON.stringify({ sort, filter });

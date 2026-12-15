@@ -1,4 +1,6 @@
+import { useContext, useMemo, type ReactNode } from "react";
 import { Text, View } from "react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { Button } from "../ui/Button";
 import { useTheme } from "../ui/ThemeContext";
 
@@ -21,6 +23,30 @@ export function SavedCopyNotice({ onRetry, retrying }: { onRetry: () => void; re
       <Text style={{ flex: 1, fontSize: 12.5, lineHeight: 17, paddingVertical: 8, color: t.status.warnInk }}>{SAVED_COPY_MESSAGE}</Text>
       <Button variant="quiet" label={TRY_AGAIN} loading={retrying} onPress={onRetry} />
     </View>
+  );
+}
+
+/**
+ * The app, with the saved-copy notice above it while `saved` is true. The notice is the very top of the window, so it
+ * takes the room under the status bar (a strip in `statusColor`, so the clock stays readable) and the screens below it get
+ * an inset of 0: their headers would otherwise leave the same room again, between the notice and their own title.
+ * The app's own tree is the same whether or not the notice is showing, so nothing below it is remounted when it comes and goes.
+ */
+export function SavedCopyFrame({ saved, statusColor, onRetry, retrying, children }: {
+  saved: boolean;
+  statusColor: string;
+  onRetry: () => void;
+  retrying: boolean;
+  children: ReactNode;
+}) {
+  const insets = useContext(SafeAreaInsetsContext);
+  const belowNotice = useMemo(() => (saved && insets ? { ...insets, top: 0 } : insets), [saved, insets]);
+  return (
+    <>
+      {saved && <View style={{ height: insets?.top ?? 0, backgroundColor: statusColor }} />}
+      {saved && <SavedCopyNotice onRetry={onRetry} retrying={retrying} />}
+      <SafeAreaInsetsContext.Provider value={belowNotice}>{children}</SafeAreaInsetsContext.Provider>
+    </>
   );
 }
 

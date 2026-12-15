@@ -1,6 +1,6 @@
 import type { Tx } from "../../db/sql.js";
 import { notFound } from "../../http/errors.js";
-import type { PageInfo } from "../../http/pagination.js";
+import { parseSince, type PageInfo } from "../../http/pagination.js";
 import { assertKnownQuery } from "../health/listQuery.js";
 import { pageQuery, parsePage, type PageInput } from "../academics/pagination.js";
 import type { LearnerTransport, RouteStop } from "./transport.js";
@@ -16,6 +16,12 @@ import type { LearnerTransport, RouteStop } from "./transport.js";
 export function parseFleetListQuery(query: unknown): PageInput {
   assertKnownQuery(query, []);
   return parsePage(query);
+}
+
+/** `limit`, `cursor` and `since` only: the latest-positions read (FIG-1875). */
+export function parseLatestLocationsQuery(query: unknown): { page: PageInput; since: string | null } {
+  assertKnownQuery(query, ["since"]);
+  return { page: parsePage(query), since: parseSince(query) };
 }
 
 /** Who is asking: the office (`resource.transport.read`) or a driver (`resource.transport.drive`, their own route only). */
@@ -119,6 +125,91 @@ export async function listVehicleAssignments(
   );
   return {
     assignments: res.rows.map(({ page_key: _pk, since, ...rest }) => ({ ...rest, since: new Date(since).toISOString() })),
+    page: res.page,
+  };
+}
+
+export interface VehicleLatestPosition {
+  id: string;
+  trip_id: string | null;
+  lat: number;
+  lng: number;
+  speed_kmh: number | null;
+  heading: number | null;
+  recorded_at: string;
+  expires_at: string;
+}
+
+export interface VehicleLatestLocationRow {
+  vehicle_id: string;
+  plate_number: string;
+  /** The newest fix by `recorded_at`; `null` while the vehicle has never reported (only without `since`). */
+  location: VehicleLatestPosition | null;
+}
+
+/**
+ * The latest known position of every active vehicle in the school, in one read (FIG-1875: a poll instead of one request per vehicle).
+ * Exactly what `GET /vehicles/{vehicleId}/locations` shows for the newest row of each vehicle, to the same holders
+ * (`resource.transport.read`, so never a driver or a family), for the same vehicles `GET /vehicles` lists. Paged by plate.
+ * `since` keeps the vehicles whose newest fix was recorded at or after it, so a poll gets back only the buses that have moved.
+ * `recorded_at` is the time the device gave (the table has no server receive time), so a fix uploaded late with an old time
+ * does not show as new and never replaces a newer one.
+ */
+export async function listLatestVehicleLocations(
+  tx: Tx,
+  input: { tenantId: string; since: string | null; page: PageInput },
+): Promise<{ vehicles: VehicleLatestLocationRow[]; page: PageInfo }> {
+  const params: unknown[] = [input.tenantId];
+  let sinceSql = "";
+  if (input.since) {
+    params.push(input.since);
+    sinceSql = ` AND l.recorded_at >= $2::timestamptz`;
+  }
+  const res = await pageQuery<{
+    id: string;
+    plate_number: string;
+    location_id: string | null;
+    trip_id: string | null;
+    lat: number | null;
+    lng: number | null;
+    speed_kmh: number | null;
+    heading: number | null;
+    recorded_at: Date | null;
+    expires_at: Date | null;
+  }>(
+    tx,
+    `SELECT v.id, v.plate_number, l.id AS location_id, l.trip_id, l.lat, l.lng, l.speed_kmh, l.heading, l.recorded_at, l.expires_at
+       FROM vehicles v
+       LEFT JOIN LATERAL (
+         SELECT vl.id, vl.trip_id, vl.lat, vl.lng, vl.speed_kmh, vl.heading, vl.recorded_at, vl.expires_at
+           FROM vehicle_locations vl
+          WHERE vl.tenant_id = v.tenant_id AND vl.vehicle_id = v.id
+          ORDER BY vl.recorded_at DESC, vl.id DESC
+          LIMIT 1
+       ) l ON true
+      WHERE v.tenant_id = $1 AND v.active = true${sinceSql}`,
+    params,
+    { name: "vehicle_latest_locations_plate_asc", expr: "q.plate_number", type: "text", dir: "asc" },
+    input.page,
+  );
+  return {
+    vehicles: res.rows.map((r) => ({
+      vehicle_id: r.id,
+      plate_number: r.plate_number,
+      location:
+        r.location_id && r.lat !== null && r.lng !== null && r.recorded_at && r.expires_at
+          ? {
+              id: r.location_id,
+              trip_id: r.trip_id,
+              lat: r.lat,
+              lng: r.lng,
+              speed_kmh: r.speed_kmh,
+              heading: r.heading,
+              recorded_at: new Date(r.recorded_at).toISOString(),
+              expires_at: new Date(r.expires_at).toISOString(),
+            }
+          : null,
+    })),
     page: res.page,
   };
 }

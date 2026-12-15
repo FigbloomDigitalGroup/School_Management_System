@@ -4,6 +4,8 @@ import {
   apiMarkRider, apiMyActiveTrip, apiMyAssignment, apiPingLocation, apiPollAlerts, apiPollVehiclePositions, apiReportBreakdown, apiStartTrip, apiUndoRiderMark,
   locationBody, riderMarkEventBody,
 } from "./api/fleetApi";
+import { apiListBusUpdates, apiMyChildBus, apiPollBusUpdates } from "./api/parentBusApi";
+import { apiReplaceRouteStops } from "./api/modulesApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { writeErrorFrom, type WriteQueue } from "./queue";
@@ -101,11 +103,19 @@ export async function listRouteStops(routeId: string): Promise<RouteStop[]> {
  * used to delete and re-insert every stop, which took every child off theirs.
  */
 export async function replaceRouteStops(
-  _tenantId: string,
+  tenantId: string,
   routeId: string,
   stops: { id?: string | null; name: string; lat: number; lng: number }[],
 ): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Saving a route's stops");
+  if (onApi()) {
+    await apiReplaceRouteStops(
+      routeId,
+      stops.map((s) => ({ ...(s.id ? { id: s.id } : {}), name: s.name, lat: s.lat, lng: s.lng })),
+      undefined,
+      tenantId,
+    );
+    return;
+  }
   const { error } = await supabase().rpc("save_route_stops", {
     p_route_id: routeId,
     p_stops: stops.map((s) => ({ ...(s.id ? { id: s.id } : {}), name: s.name, lat: s.lat, lng: s.lng })),
@@ -200,6 +210,11 @@ export interface LocationPingInput {
    *  corrupts trip replay's timeline. Omit it for an always-live ping; the column then defaults
    *  to insert time, which is the fix time anyway. */
   recordedAt?: string;
+  /**
+   * API build only: made once per fix by the caller, sent with the live attempt and kept with the held copy (`enqueueLocationPing`), so
+   * a live attempt that got no answer and the held retry of it are the same request. Left out, a held copy gets a key of its own.
+   */
+  idempotencyKey?: string;
 }
 
 /** The exact `vehicle_locations` row shape — shared with the offline queue (lib/queue.ts) so a
@@ -233,7 +248,8 @@ export async function pingLocation(input: LocationPingInput): Promise<void> {
 export interface BusUpdate {
   id: string;
   trip_id: string;
-  vehicle_id: string;
+  /** null on the API build: the family's notification read does not say which vehicle. */
+  vehicle_id: string | null;
   /** null for a rider update about a child with no stop (see 20261025020000_bus_riders_and_homes.sql) */
   stop_id: string | null;
   student_ids: string[];
@@ -250,6 +266,7 @@ export interface BusUpdate {
 
 /** Today's updates for these children, newest first. RLS limits a family to their own. */
 export async function listBusUpdates(studentIds: string[], since: Date): Promise<BusUpdate[]> {
+  if (onApi()) return apiListBusUpdates(studentIds, since);
   if (!studentIds.length) return [];
   const { data, error } = await supabase().from("bus_updates").select("*")
     .overlaps("student_ids", studentIds).gte("created_at", since.toISOString())
@@ -260,6 +277,8 @@ export async function listBusUpdates(studentIds: string[], since: Date): Promise
 
 /** New updates as they're written. Realtime applies the same RLS, so only the family's own arrive. */
 export function subscribeBusUpdates(tenantId: string, onInsert: (u: BusUpdate) => void): () => void {
+  // No realtime on the API: the family's newest notifications every 10 s (api/parentBusApi.ts, api/poll.ts).
+  if (onApi()) return apiPollBusUpdates(onInsert);
   const channel = supabase()
     .channel(`bus-updates-${tenantId}-${Date.now()}-${Math.random().toString(36).slice(2)}`)
     .on(
@@ -370,6 +389,8 @@ export interface RiderMarkInput {
   tenantId: string; tripId: string; studentId: string; stopId: string | null; status: RiderStatus;
   /** When the driver tapped it, so a mark queued in a dead zone keeps its real time. */
   markedAt: string;
+  /** API build only: made once per tap by the caller; the same use as `LocationPingInput.idempotencyKey`. */
+  idempotencyKey?: string;
 }
 
 /** The `trip_riders` row a mark upserts, live or from the offline queue (keyed trip_id,student_id). */
@@ -581,12 +602,17 @@ export function isLive(lastPingAt: string | null, now = Date.now()): boolean {
 
 // ---------------------------------------------------------------- family view
 
-/** The child's bus (as a BusOnRoute) and their own stop, via student_transport — null if not on a route. */
-export async function myChildBus(studentId: string): Promise<{
+/** What `myChildBus` answers. */
+export interface ChildBus {
   routeName: string; driverName: string | null; vehicle: Vehicle | null;
-  stop: { id: string; name: string; lat: number; lng: number } | null;
+  /** lat and lng are null on the API build: the family's read gives the stop's name, not where it is. */
+  stop: { id: string; name: string; lat: number | null; lng: number | null } | null;
   bus: BusOnRoute | null;
-} | null> {
+}
+
+/** The child's bus (as a BusOnRoute) and their own stop, via student_transport — null if not on a route. */
+export async function myChildBus(studentId: string): Promise<ChildBus | null> {
+  if (onApi()) return apiMyChildBus(studentId);
   const { data: link, error: linkErr } = await supabase()
     .from("student_transport")
     .select("route_id, stop_id, routes(name), route_stops(id, name, lat, lng)")
@@ -708,7 +734,7 @@ export async function fetchTripPath(tripId: string): Promise<TripPoint[]> {
 export async function enqueueLocationPing(queue: Pick<WriteQueue, "enqueue" | "enqueueApi">, input: LocationPingInput): Promise<unknown> {
   if (!onApi()) return queue.enqueue("vehicle_locations", [locationPingRow(input)]);
   return queue.enqueueApi("vehicle_locations", {
-    op: "driver-location", params: { tenantId: input.tenantId, tripId: input.tripId }, body: locationBody(input),
+    op: "driver-location", params: { tenantId: input.tenantId, tripId: input.tripId }, body: locationBody(input), idempotencyKey: input.idempotencyKey,
   });
 }
 
@@ -716,7 +742,7 @@ export async function enqueueLocationPing(queue: Pick<WriteQueue, "enqueue" | "e
 export async function enqueueRiderMark(queue: Pick<WriteQueue, "enqueue" | "enqueueApi">, input: RiderMarkInput): Promise<unknown> {
   if (!onApi()) return queue.enqueue("trip_riders", [riderMarkRow(input)]);
   return queue.enqueueApi("trip_riders", {
-    op: "trip-event", params: { tenantId: input.tenantId, tripId: input.tripId }, body: riderMarkEventBody(input),
+    op: "trip-event", params: { tenantId: input.tenantId, tripId: input.tripId }, body: riderMarkEventBody(input), idempotencyKey: input.idempotencyKey,
   });
 }
 

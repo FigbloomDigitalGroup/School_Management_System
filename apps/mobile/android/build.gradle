@@ -1,12 +1,14 @@
 buildscript {
     ext {
-        buildToolsVersion = "35.0.0"
+        // React Native 0.81 (FIG-1903) builds with these (its own template): build tools 36, compile
+        // and target SDK 36 (Google Play requires the target to be recent), NDK 27.1, Kotlin 2.1.20.
+        buildToolsVersion = "36.0.0"
         // Android 8.0 — the floor the product targets (see apps/mobile/README.md).
         minSdkVersion = 26
-        compileSdkVersion = 35
-        targetSdkVersion = 34
-        ndkVersion = "26.1.10909125"
-        kotlinVersion = "1.9.25"
+        compileSdkVersion = 36
+        targetSdkVersion = 36
+        ndkVersion = "27.1.12297006"
+        kotlinVersion = "2.1.20"
         // react-native-maps needs play-services-location 21.3.0; react-native-geolocation-service
         // defaults to 18.0.0. The app can only ship one copy (the newer), so the GPS library has to
         // be compiled against it too: FusedLocationProviderClient is a class in 18 and an interface

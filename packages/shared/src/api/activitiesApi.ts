@@ -7,6 +7,7 @@ import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import { activeTenantId, listLearners, listStaffMembers } from "./peopleApi";
 import { settlePool } from "./pool";
 import type { components } from "./schema";
+import { assertMayRead } from "./sessionApi";
 
 /**
  * Sports and co-curricular activities on apps/api: the API side of activities.ts.
@@ -59,7 +60,9 @@ export function activityFromApi(a: ApiActivity, patrons: ApiActivityPatron[] = [
   };
 }
 
-function listApiActivities(tenantId: string): Promise<ApiActivity[]> {
+async function listApiActivities(tenantId: string): Promise<ApiActivity[]> {
+  // A plain teacher holds no Activities area, so the API would answer 403 (and audit it): the page shows "not open to teachers" instead.
+  await assertMayRead(tenantId, "resource.activity.read", "Activities need the Activities area.");
   return listAllPages(async (cursor) => {
     const r = await apiClient().get("/v1/tenants/{tenantId}/activities", {
       path: { tenantId },

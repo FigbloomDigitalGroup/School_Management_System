@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Platform, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import {
-  askBloomChat, attachmentLabel, CHAT_MAX_ATTACHMENTS, CHAT_MESSAGE_MAX, chatTitleFrom, createAiChat, deleteAiChat, EdgeError,
+  aiCapabilities, askBloomChat, attachmentLabel, CHAT_MAX_ATTACHMENTS, CHAT_MESSAGE_MAX, chatTitleFrom, createAiChat, deleteAiChat, EdgeError,
   fetchAiChatMessages, fetchAiChats, fetchAiStatus, formatFileSize, saveAiChatTurns, setAiChatWebSearch, sourceHost,
   type AiChat, type AiChatSource, type AiChatTurn, type AiStatus, type ChatAttachment,
 } from "@figbloom/shared";
@@ -51,6 +51,8 @@ export function TeacherBloom({ session }: { session: TeacherSession }) {
     return () => { alive = false; };
   }, [session.tenantId, reloadKey]);
 
+  const caps = aiCapabilities();
+  const maxPromptChars = Math.min(CHAT_MESSAGE_MAX, caps.promptMaxChars);
   if (open) {
     return (
       <BloomThread
@@ -58,7 +60,9 @@ export function TeacherBloom({ session }: { session: TeacherSession }) {
         chat={open}
         session={session}
         tint={a.deep}
-        webSearchAllowed={status?.webSearchEnabled !== false}
+        webSearchAllowed={status?.webSearchEnabled !== false && caps.webSearch}
+        attachmentsAllowed={caps.chatAttachments}
+        maxPromptChars={maxPromptChars}
         onBack={() => { setOpen(null); setReloadKey((k) => k + 1); }}
       />
     );
@@ -128,11 +132,13 @@ export function TeacherBloom({ session }: { session: TeacherSession }) {
  */
 interface Turn extends AiChatTurn { id?: string; sources?: AiChatSource[]; attachments?: string[]; files?: ChatAttachment[] }
 
-function BloomThread({ chat: initial, session, tint, webSearchAllowed, onBack }: {
+function BloomThread({ chat: initial, session, tint, webSearchAllowed, attachmentsAllowed, maxPromptChars, onBack }: {
   chat: AiChat | "new";
   session: TeacherSession;
   tint: string;
   webSearchAllowed: boolean;
+  attachmentsAllowed: boolean;
+  maxPromptChars: number;
   onBack: () => void;
 }) {
   const { t, s, accentInk } = useTheme();
@@ -218,7 +224,7 @@ function BloomThread({ chat: initial, session, tint, webSearchAllowed, onBack }:
     const content = draft.trim();
     if (!content || busy) return;
     const question: Turn = {
-      role: "user", content: content.slice(0, CHAT_MESSAGE_MAX),
+      role: "user", content: content.slice(0, maxPromptChars),
       ...(attachments.length ? { attachments: attachments.map((x) => x.name), files: attachments } : {}),
     };
     setDraft("");
@@ -326,20 +332,22 @@ function BloomThread({ chat: initial, session, tint, webSearchAllowed, onBack }:
           </View>
         ))}
         <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
-          <Tap
-            accessibilityRole="button"
-            accessibilityLabel="Add a PDF, Word or text file for Bloom to read"
-            disabled={busy || attaching}
-            onPress={() => void attach()}
-            style={{ width: 44, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: t.appSurface.line, alignItems: "center", justifyContent: "center", opacity: busy || attaching ? 0.5 : 1 }}
-          >
-            {attaching ? <ActivityIndicator color={accentInk(tint)} /> : <Text style={{ color: t.appSurface.ink, fontSize: 18 }}>📎</Text>}
-          </Tap>
+          {attachmentsAllowed && (
+            <Tap
+              accessibilityRole="button"
+              accessibilityLabel="Add a PDF, Word or text file for Bloom to read"
+              disabled={busy || attaching}
+              onPress={() => void attach()}
+              style={{ width: 44, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: t.appSurface.line, alignItems: "center", justifyContent: "center", opacity: busy || attaching ? 0.5 : 1 }}
+            >
+              {attaching ? <ActivityIndicator color={accentInk(tint)} /> : <Text style={{ color: t.appSurface.ink, fontSize: 18 }}>📎</Text>}
+            </Tap>
+          )}
           <TextInput
             value={draft}
             onChangeText={setDraft}
             multiline
-            maxLength={CHAT_MESSAGE_MAX}
+            maxLength={maxPromptChars}
             editable={!busy}
             placeholder="Ask Bloom"
             placeholderTextColor={t.appSurface.inkFaint}

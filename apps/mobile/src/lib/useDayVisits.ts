@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AppState } from "react-native";
 import { listVisits, subscribeVisits, type Visit } from "@figbloom/shared";
+import { PHONE_POLL_MS } from "./pollEnv";
 
 /** Midnight at the start of today, local time. */
 function startOfToday(): Date {
@@ -35,7 +36,7 @@ export function useDayVisits(tenantId: string): { visits: Visit[] | null; error:
       const at = new Date(v.arrived_at).getTime();
       if (!alive || at < from.getTime() || at >= until.getTime()) return;
       setVisits((prev) => [v, ...(prev ?? []).filter((p) => p.id !== v.id)].sort((a, b) => b.arrived_at.localeCompare(a.arrived_at)));
-    });
+    }, { intervalMs: PHONE_POLL_MS.list });
     return () => { alive = false; off(); };
   }, [tenantId, reloadKey]);
 

@@ -40,8 +40,22 @@ import {
   updateClass,
   updateSubject,
   updateTeachingAssignment,
+  updateTerm,
   updateTimetableSlot,
 } from "../../modules/academics/structure.js";
+import {
+  PROMOTION_MAX_DESTINATIONS,
+  PROMOTION_MAX_LEARNERS,
+  authorisePromotion,
+  authoriseTakingOffRoll,
+  getPromotionRoster,
+  normalisePromotionRequest,
+  promoteClass,
+  noticesSentFromResourceType,
+  promotionFingerprintBody,
+  promotionResourceType,
+  promotionView,
+} from "../../modules/academics/promotion.js";
 import { AppError, notFound, validationError } from "../errors.js";
 import { assertUuid, calendarReadScope, classReadScope, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
@@ -63,7 +77,16 @@ const TermBody = z.strictObject({
   ends_on: DateString,
   is_current: z.boolean().optional(),
 });
+const atLeastOneField = (v: object) => Object.keys(v).length > 0;
+const TermPatch = z
+  .strictObject({
+    label: z.string().min(1).max(64).optional(),
+    starts_on: DateString.optional(),
+    ends_on: DateString.optional(),
+  })
+  .refine(atLeastOneField, { message: "at least one field" });
 const EducationLevel = z.enum([
+  "playgroup",
   "pre_primary",
   "primary",
   "junior_secondary",
@@ -72,7 +95,6 @@ const EducationLevel = z.enum([
 ]);
 const Pathway = z.enum(["stem", "social_sciences", "arts_sports"]);
 const FormLevel = z.number().int().min(1).max(12);
-const atLeastOneField = (v: object) => Object.keys(v).length > 0;
 const SubjectBody = z.strictObject({
   code: z.string().min(1).max(32),
   name: z.string().min(1).max(120),
@@ -113,6 +135,21 @@ const ClassPatch = z
   })
   .refine(atLeastOneField, { message: "at least one field" });
 const MembershipBody = z.strictObject({ learner_id: z.guid(), class_id: z.guid() });
+// Class promotion (W2.15, docs/CLASS-PROMOTION.md). The total number of learners (at most PROMOTION_MAX_LEARNERS) and
+// "at least one" are checked in promoteClass: a sum over two lists has no JSON Schema form.
+const PromotionBody = z.strictObject({
+  moves: z
+    .array(z.strictObject({ to_class_id: z.guid(), learner_ids: z.array(z.guid()).min(1).max(PROMOTION_MAX_LEARNERS) }))
+    .max(PROMOTION_MAX_DESTINATIONS)
+    .optional(),
+  leavers: z.array(z.guid()).max(PROMOTION_MAX_LEARNERS).optional(),
+  graduates: z.array(z.guid()).max(PROMOTION_MAX_LEARNERS).optional(),
+  // Migration 149: tell each learner's guardians and the learner's own login. Absent or false: nobody is told.
+  notify_families: z
+    .boolean()
+    .describe("When true, in the same transaction each learner named is announced to the family, in the Supabase words: every live guardian account of the learner and the learner's own login (if they have one) gets one in-app notice (promoted, repeating, graduated or left), published now and written by the caller. A move into a class of the same form level as this class (or, where a class has no form level, of the same education level and name) is announced as repeating. A learner not named gets none. Absent or false: nobody is told. It is part of the Idempotency-Key fingerprint when true.")
+    .optional(),
+});
 const AssignmentBody = z.strictObject({
   staff_member_id: z.guid(),
   class_id: z.guid(),
@@ -143,11 +180,13 @@ const SlotPatch = z
 export const STRUCTURE_REQUEST_SCHEMAS = {
   "POST /v1/tenants/{tenantId}/academic-years": YearBody,
   "POST /v1/tenants/{tenantId}/academic-terms": TermBody,
+  "PATCH /v1/tenants/{tenantId}/academic-terms/{termId}": TermPatch,
   "POST /v1/tenants/{tenantId}/subjects": SubjectBody,
   "PATCH /v1/tenants/{tenantId}/subjects/{subjectId}": SubjectPatch,
   "POST /v1/tenants/{tenantId}/classes": ClassBody,
   "PATCH /v1/tenants/{tenantId}/classes/{classId}": ClassPatch,
   "POST /v1/tenants/{tenantId}/class-memberships": MembershipBody,
+  "POST /v1/tenants/{tenantId}/classes/{classId}/promotion": PromotionBody,
   "POST /v1/tenants/{tenantId}/teaching-assignments": AssignmentBody,
   "PATCH /v1/tenants/{tenantId}/teaching-assignments/{assignmentId}": AssignmentPatch,
   "POST /v1/tenants/{tenantId}/timetable-slots": SlotBody,
@@ -283,6 +322,23 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
       const term = await getTermById(tx, { tenantId: params.tenantId, termId: params.termId });
       // Outside the teacher's years: the same 404 as a term that does not exist.
       if (scope !== null && !scope.includes(term.academic_year_id)) throw notFound("Term not found");
+      return { term };
+    });
+  });
+
+  app.patch("/v1/tenants/:tenantId/academic-terms/:termId", async (request) => {
+    const params = request.params as { tenantId: string; termId: string };
+    assertUuid(params.termId, "termId");
+    const parsed = parseOrThrow(TermPatch, request.body, "at least one term field is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      const term = await updateTerm(tx, {
+        tenantId: params.tenantId,
+        termId: params.termId,
+        actorUserId: auth.user.id,
+        ...parsed,
+        ip,
+      });
       return { term };
     });
   });
@@ -481,6 +537,56 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
     });
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
+  });
+
+  app.post("/v1/tenants/:tenantId/classes/:classId/promotion", async (request, reply) => {
+    const params = request.params as { tenantId: string; classId: string };
+    assertUuid(params.classId, "classId");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      // The Academics right, or the class teacher of THIS class (moves only unless they also hold the People right): decided before the body is read.
+      const authority = await authorisePromotion(tx, auth.authz, params.classId, ip);
+      const parsed = parseOrThrow(PromotionBody, request.body, "moves, leavers and graduates must be lists of learner and class ids");
+      const promotion = normalisePromotionRequest({
+        moves: parsed.moves ?? [],
+        leavers: parsed.leavers ?? [],
+        graduates: parsed.graduates ?? [],
+        notify_families: parsed.notify_families === true,
+      });
+      // Taking a learner off the roll (leaving or graduating) is the archive of a learner, which needs the learner right as well.
+      if (promotion.leavers.length + promotion.graduates.length > 0) await authoriseTakingOffRoll(tx, auth.authz, authority, ip);
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: "POST /v1/tenants/:tenantId/classes/:classId/promotion",
+        fingerprintInput: { params, body: promotionFingerprintBody(promotion) },
+        status: 200,
+        execute: async () => {
+          const view = await promoteClass(tx, { tenantId: params.tenantId, classId: params.classId, actorUserId: auth.user.id, request: promotion, ip });
+          // The count of notices is kept with the key (a promotion has no row), so a replay can answer it and write nothing.
+          return { value: { promotion: view }, resourceType: promotionResourceType(view.notices?.sent), resourceId: view.promotion_id };
+        },
+        // The outcome of an all-or-nothing call is fixed by its request, so a replay is answered from the request.
+        replay: async (resourceType, id) => {
+          const school_class = await findClassInScope(tx, { tenantId: params.tenantId, classId: params.classId, scopeClassIds: null });
+          return school_class ? { promotion: promotionView(id, params.classId, promotion, noticesSentFromResourceType(resourceType)) } : null;
+        },
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
+  });
+
+  // Everything the Promote window needs about ONE class, in one read (docs/CLASS-PROMOTION.md, "The roster read"). Who may read it is exactly who
+  // may promote the class: `authorisePromotion` (the Academics right, or the class teacher of THIS class), decided before anything else is read, with
+  // the same audited 403 for everyone else whether the class exists or not. Like the other roster reads it writes no audit event when it answers.
+  app.get("/v1/tenants/:tenantId/classes/:classId/promotion-roster", async (request) => {
+    const params = request.params as { tenantId: string; classId: string };
+    assertUuid(params.classId, "classId");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await authorisePromotion(tx, auth.authz, params.classId, ip);
+      const promotion_roster = await getPromotionRoster(tx, { tenantId: params.tenantId, classId: params.classId });
+      return { promotion_roster };
+    });
   });
 
   app.post("/v1/tenants/:tenantId/class-memberships", async (request, reply) => {

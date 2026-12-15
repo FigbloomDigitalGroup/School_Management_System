@@ -37,6 +37,33 @@ export interface PublicAcademicYear {
   updated_at: string;
 }
 
+/**
+ * Refuses (409) a year that shares a day with another academic year of the school. Both ends are inclusive days: 1 Jan to 31 Dec
+ * and then 1 Jan to 31 Dec of the next year is fine, 1 Jan to 31 Dec and then 31 Dec to 30 Nov of the next is not. A year with
+ * the same label stays the label's 409 (what the unique index has always answered), whatever its dates. Years already in the
+ * table are never examined: reads of a school that already holds overlapping years are unchanged, only a NEW year is checked.
+ * The advisory lock is per school and held to the end of the transaction. A row lock cannot do this job: an insert the other
+ * transaction has not made yet leaves nothing to lock.
+ */
+async function assertNoOverlappingAcademicYear(
+  tx: Tx,
+  input: { tenantId: string; label: string; starts_on: string; ends_on: string },
+): Promise<void> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`academic-years:${input.tenantId}`]);
+  const sameLabel = await tx.query(
+    `SELECT 1 FROM academic_years WHERE tenant_id = $1 AND lower(trim(label)) = lower(trim($2)) LIMIT 1`,
+    [input.tenantId, input.label],
+  );
+  if (sameLabel.rows.length > 0) throw conflict("An academic year with this label already exists");
+  const overlapping = await tx.query(
+    `SELECT 1 FROM academic_years WHERE tenant_id = $1 AND starts_on <= $3::date AND ends_on >= $2::date LIMIT 1`,
+    [input.tenantId, input.starts_on, input.ends_on],
+  );
+  if (overlapping.rows.length > 0) {
+    throw conflict("The dates overlap another academic year of this school. Two academic years cannot share a day.");
+  }
+}
+
 export async function createAcademicYear(
   tx: Tx,
   input: {
@@ -53,6 +80,9 @@ export async function createAcademicYear(
   if (input.ends_on < input.starts_on) {
     throw validationError("ends_on must be on or after starts_on");
   }
+  // docs/ACADEMIC-YEARS.md: a school's academic years do not overlap. The check and the insert run in this one
+  // transaction, behind a lock that every create of this school takes, so two simultaneous creates cannot both pass.
+  await assertNoOverlappingAcademicYear(tx, { tenantId: input.tenantId, label, starts_on: input.starts_on, ends_on: input.ends_on });
   const isCurrent = input.is_current === true;
   if (isCurrent) {
     await tx.query(
@@ -414,6 +444,48 @@ export async function setCurrentTerm(
   return mapTerm(row);
 }
 
+export async function updateTerm(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    termId: string;
+    actorUserId: string;
+    label?: string;
+    starts_on?: string;
+    ends_on?: string;
+    ip?: string | null;
+  },
+): Promise<PublicTerm> {
+  const existing = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });
+  const label = input.label !== undefined ? trimRequired(input.label, "label", 64) : existing.label;
+  const startsOn = input.starts_on ?? existing.starts_on;
+  const endsOn = input.ends_on ?? existing.ends_on;
+  if (endsOn < startsOn) {
+    throw validationError("ends_on must be on or after starts_on");
+  }
+  const res = await tx.query(
+    `UPDATE academic_terms
+        SET label = $3,
+            starts_on = $4::date,
+            ends_on = $5::date,
+            updated_at = now()
+      WHERE tenant_id = $1 AND id = $2
+      RETURNING id, tenant_id, academic_year_id, index, label, starts_on, ends_on, is_current,
+                created_at, updated_at`,
+    [input.tenantId, input.termId, label, startsOn, endsOn],
+  );
+  const row = res.rows[0] as Parameters<typeof mapTerm>[0] | undefined;
+  if (!row) throw notFound("Term not found");
+  await recordSecurityEvent(tx, {
+    eventType: "academics.term.updated",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { termId: row.id, academicYearId: row.academic_year_id },
+    ip: input.ip,
+  });
+  return mapTerm(row);
+}
+
 // ── Subjects ────────────────────────────────────────────────────────────────
 
 export interface PublicSubject {
@@ -428,6 +500,11 @@ export interface PublicSubject {
   /** Highest form/grade that takes the subject; null = no upper bound. */
   max_form_level: number | null;
   is_core: boolean;
+  /**
+   * The KICD learning area the subject is linked to (migration 160; set with `PUT .../subjects/{subjectId}/learning-area`);
+   * null = not linked. The CBE gradebook turns a subject into its learning area with this.
+   */
+  learning_area_id: string | null;
   active: boolean;
   archived_at: string | null;
   created_at: string;
@@ -435,7 +512,7 @@ export interface PublicSubject {
 }
 
 const SUBJECT_COLS = `id, tenant_id, code, name, education_level, min_form_level, max_form_level, is_core,
-  active, archived_at, created_at, updated_at`;
+  learning_area_id, active, archived_at, created_at, updated_at`;
 
 type SubjectRow = {
   id: string;
@@ -446,6 +523,7 @@ type SubjectRow = {
   min_form_level: number | null;
   max_form_level: number | null;
   is_core: boolean;
+  learning_area_id: string | null;
   active: boolean;
   archived_at: Date | string | null;
   created_at: Date | string;
@@ -462,6 +540,7 @@ function mapSubject(row: SubjectRow): PublicSubject {
     min_form_level: row.min_form_level,
     max_form_level: row.max_form_level,
     is_core: row.is_core,
+    learning_area_id: row.learning_area_id,
     active: row.active,
     archived_at: row.archived_at ? isoStamp(row.archived_at) : null,
     created_at: isoStamp(row.created_at),
@@ -488,7 +567,7 @@ export function assertSubjectYearRange(
   const band = LEVEL_YEAR[education_level];
   for (const [field, value] of [["min_form_level", min_form_level], ["max_form_level", max_form_level]] as const) {
     if (value != null && (value < band.min || value > band.max)) {
-      throw validationError(`${field} must be between ${band.min} and ${band.max} for ${education_level}`);
+      throw validationError(`${field} must be ${yearsPhrase(band)} for ${education_level}`);
     }
   }
 }
@@ -672,6 +751,7 @@ export async function updateSubject(
 // ── Classes ─────────────────────────────────────────────────────────────────
 
 export type EducationLevel =
+  | "playgroup"
   | "pre_primary"
   | "primary"
   | "junior_secondary"
@@ -680,12 +760,18 @@ export type EducationLevel =
 export type Pathway = "stem" | "social_sciences" | "arts_sports";
 
 const LEVEL_YEAR: Record<EducationLevel, { min: number; max: number }> = {
+  playgroup: { min: 1, max: 1 },
   pre_primary: { min: 1, max: 2 },
   primary: { min: 1, max: 6 },
   junior_secondary: { min: 7, max: 9 },
   senior_school: { min: 10, max: 12 },
   secondary: { min: 1, max: 4 },
 };
+
+/** The years a level takes, worded for an error: "between 1 and 2", or just "1" for a single-year level (Playgroup). */
+function yearsPhrase(band: { min: number; max: number }): string {
+  return band.min === band.max ? String(band.min) : `between ${band.min} and ${band.max}`;
+}
 
 export function assertEducationLevelYear(
   education_level: EducationLevel | null | undefined,
@@ -698,7 +784,7 @@ export function assertEducationLevelYear(
   if (education_level == null || form_level == null) return;
   const band = LEVEL_YEAR[education_level];
   if (form_level < band.min || form_level > band.max) {
-    throw validationError(`form_level must be between ${band.min} and ${band.max} for ${education_level}`);
+    throw validationError(`form_level must be ${yearsPhrase(band)} for ${education_level}`);
   }
 }
 

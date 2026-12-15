@@ -51,8 +51,11 @@ const apiMembership = (learnerId: string) => ({ id: `m-${learnerId}`, tenantId: 
 const P = `/v1/tenants/${T}`;
 let api: FakeApi;
 
+// A school administrator, who holds every code the screens look for, unless a test says otherwise.
+const ADMIN_PERMS: FakeRoute = list("items", ["resource.activity.read", "resource.activity.write", "resource.staff.read", "resource.learner.read", "resource.academics.read"]);
+
 function boot(routes: Record<string, FakeRoute>) {
-  api = createFakeApi(routes);
+  api = createFakeApi({ "GET /v1/rbac/permissions": ADMIN_PERMS, ...routes });
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
   resetApiClient();
@@ -68,11 +71,11 @@ afterEach(() => {
 });
 
 describe("what the activities screen offers", () => {
-  it("offers everything on Supabase, and on the API everything but events (no event endpoints yet)", () => {
+  it("offers everything on Supabase and on the API", () => {
     initBackend({ kind: "supabase" });
     expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true });
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: false });
+    expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true });
   });
 
   it("maps an API activity to the screen's row, with its patrons by sign-in id when they are read", () => {
@@ -100,6 +103,31 @@ describe("reading activities", () => {
     expect(api.callsTo(`GET ${P}/activities`)).toHaveLength(2);
     expect(api.callsTo(`GET ${P}/activities`)[0]!.query.get("limit")).toBe("200");
     expect(api.callsTo(`GET ${P}/activities/${A1}/patrons`)).toHaveLength(1);
+  });
+
+  it("does not ask for activities, members or patrons when the person holds no Activities area (a plain teacher): the page says so without a refused read", async () => {
+    boot({
+      "GET /v1/rbac/permissions": list("items", ["resource.attendance.read"]),
+      [`GET ${P}/activities`]: refused("forbidden", 403, "Missing permission"),
+    });
+    const [rows, mine, counts] = await Promise.allSettled([fetchActivities(T), fetchMyPatronActivityIds(U1), fetchMemberCounts(T)]);
+    for (const r of [rows, mine, counts]) {
+      expect(r.status).toBe("rejected");
+      if (r.status === "rejected") expect(r.reason).toMatchObject({ status: 403, code: "forbidden" });
+    }
+    expect(api.callsTo(`GET ${P}/activities`)).toHaveLength(0);
+    // The permission list is read once for all three asks.
+    expect(api.callsTo("GET /v1/rbac/permissions")).toHaveLength(1);
+  });
+
+  it("lets the API decide when the permission list itself cannot be read", async () => {
+    boot({
+      "GET /v1/rbac/permissions": { networkError: true },
+      [`GET ${P}/activities`]: list("activities", [apiActivity()]),
+      [`GET ${P}/activities/${A1}/patrons`]: patronsOf(),
+    });
+    expect((await fetchActivities(T)).map((r) => r.name)).toEqual(["Football (boys)"]);
+    expect(api.callsTo(`GET ${P}/activities`)).toHaveLength(1);
   });
 
   it("leaves out an activity that was archived between the list and its patron read", async () => {
@@ -471,6 +499,26 @@ describe("a learner's activities, for the office", () => {
   });
 });
 
+describe("activity events on the API", () => {
+  it("lists events for one activity and across all activities via GET /activities/{id}/events", async () => {
+    boot({
+      [`GET /v1/tenants/${T}/activities`]: list("activities", [apiActivity()]),
+      [`GET /v1/tenants/${T}/activities/${A1}/events`]: {
+        body: {
+          events: [{
+            id: "e1", activity_id: A1, title: "Inter-school Final", kind: "fixture", event_date: "2026-12-01",
+            location: "Main Pitch", description: "vs Alliance", results_summary: "Won 2-1", created_at: "2026-11-20T08:00:00Z",
+          }],
+        },
+      },
+    });
+    const one = await fetchActivityEvents(T, A1);
+    expect(one).toMatchObject([{ id: "e1", title: "Inter-school Final", venue: "Main Pitch", score: "Won 2-1", status: "completed" }]);
+    const all = await fetchActivityEvents(T);
+    expect(all).toHaveLength(1);
+  });
+});
+
 describe("what the API cannot do, which throws before any call", () => {
   const event: EventInput = {
     activityId: A1, title: "Final", kind: "fixture", level: null, startsAt: "2026-12-01T10:00:00Z", endsAt: null, venue: "", opponent: "",
@@ -478,7 +526,6 @@ describe("what the API cannot do, which throws before any call", () => {
   };
 
   it.each([
-    ["reading events", () => fetchActivityEvents(T)],
     ["saving an event", () => saveActivityEvent(T, event)],
     ["deleting an event", () => deleteActivityEvent("e1")],
     ["reading participants", () => fetchEventParticipants("e1")],

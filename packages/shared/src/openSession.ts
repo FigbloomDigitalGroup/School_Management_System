@@ -18,8 +18,11 @@ export const OPEN_WAIT_MS = 10_000;
 /** What the server (or the network) answered when asked who is signed in. */
 export type WhoIsSignedIn = { id: string } | "signed-out" | "no-signal";
 
-/** What reading the profile gave. `unsupported`: a role this app has no home for. */
-export type ProfileRead<S, X> = { session: S; extra: X } | "unsupported" | "no-signal";
+/**
+ * What reading the profile gave. `unsupported`: a role this app has no home for. `signed-out`: the server answered that the login
+ * is no longer good, part-way through the read (the API build: a 401 on any of the calls; Supabase learns it from the first one).
+ */
+export type ProfileRead<S, X> = { session: S; extra: X } | "unsupported" | "signed-out" | "no-signal";
 
 export interface OpenParts<S, X> {
   /** Asks the server, which also checks the login is still good. */
@@ -74,7 +77,7 @@ export async function openSession<S, X>(parts: OpenParts<S, X>, options: { waitM
   if (who === "no-signal") return savedCopyFor(await parts.storedUserId().catch(() => null));
 
   const profile = await within(Promise.resolve().then(() => parts.readProfile(who.id)), waitMs, "no-signal" as ProfileRead<S, X>);
-  if (profile === "unsupported") return { status: "signed-out" };
+  if (profile === "unsupported" || profile === "signed-out") return { status: "signed-out" };
   if (profile === "no-signal") return savedCopyFor(who.id);
 
   await parts.save(who.id, profile.session).catch(() => {});

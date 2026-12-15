@@ -9,7 +9,7 @@ import {
   sendMessage,
   startConversation,
 } from "../../modules/communications/chat.js";
-import { assertUuid, inTenant, pageFrom } from "../routeKit.js";
+import { assertUuid, inTenant, pageFrom, parseSince } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
 const StartBody = z.strictObject({
@@ -45,6 +45,7 @@ export async function registerChatRoutes(app: FastifyInstance, pool: AppPool): P
         userId: auth.user.id,
         limit: page.limit,
         rawCursor: page.rawCursor,
+        since: parseSince(request.query),
       }),
     );
   });
@@ -74,6 +75,7 @@ export async function registerChatRoutes(app: FastifyInstance, pool: AppPool): P
         userId: auth.user.id,
         limit: page.limit,
         rawCursor: page.rawCursor,
+        since: parseSince(request.query),
       }),
     );
   });

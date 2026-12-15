@@ -15,6 +15,10 @@ type FamilyChatContact = components["schemas"]["FamilyChatContact"];
  * the screens say so instead of inventing one. Parents and learners are not in this list (guardian contacts carry no
  * account id yet).
  *
+ * Chats no longer depend on it for names: a conversation carries `peer_full_name` and `peer_role`, and a person who may not read
+ * this list picks people from `GET /chat/contacts` (chatApi.ts). The directory stays the admin path (it also has the staff title)
+ * and the notices' "From" line.
+ *
  * The answer, including "not allowed", is kept for a minute per school: a chat list polled every few seconds must not ask
  * for the whole staff list each time.
  */

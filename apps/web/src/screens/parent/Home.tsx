@@ -1,5 +1,5 @@
 import { useNavigate, useParams } from "react-router-dom";
-import { fetchChildrenEarlySignOuts, formatMoney, gradeFor, gradingSchemeFor, leftEarlyText, liveSignOutsByStudent, loadPublishedCbeResults, newestExamNote, parentCapabilities, rubricFor, type CbeLearningAreaResult } from "@figbloom/shared";
+import { feeCardWording, fetchChildrenEarlySignOuts, gradeFor, gradingSchemeFor, leftEarlyText, liveSignOutsByStudent, loadPublishedCbeResults, newestExamNote, parentCapabilities, rubricFor, type CbeLearningAreaResult } from "@figbloom/shared";
 import { collectorLine } from "../../lib/earlySignOutView";
 import { cbeOverall } from "../../components/CbeResults";
 import { PageHead } from "../../components/ConsoleShell";
@@ -10,6 +10,7 @@ import { Button } from "../../components/ui/Button";
 import { fetchChildBehaviourSummary, formatShortDate } from "@figbloom/shared";
 import { useAsync } from "../../lib/useAsync";
 import { useParentData } from "../../lib/parentContext";
+import { useMpesaPrompt } from "../../lib/useMpesaPrompt";
 import { useTenantSession } from "../../lib/sessionContext";
 import { ChildSwitcher } from "./ChildSwitcher";
 import { ParentChildProfile } from "../../components/learners/ParentChildProfile";
@@ -33,6 +34,8 @@ export function ParentHome() {
   const { data, loading, error, child } = useParentData();
   const toast = useToast();
   const can = parentCapabilities();
+  // Whether this school can send a prompt: the capability, and on the API build the school's own connection (its answer arrives a moment after the page).
+  const prompt = useMpesaPrompt(tenant.id, can.mpesaPrompt);
   // A CBE learner with no exam marks is summarised from their published strand
   // assessments instead; exam marks still win for anyone who has them.
   const rubric = child ? rubricFor(tenant.country, child.classLevel) : null;
@@ -54,6 +57,7 @@ export function ParentHome() {
     return { settings, points: points ?? null };
   }, [child?.id, tenant.id]);
 
+  const fee = child ? feeCardWording(child, tenant.country) : null;
   const statCards = child
     ? [
         {
@@ -132,18 +136,14 @@ export function ParentHome() {
               </div>
               <div
                 className="mt-1.5 text-[32px] font-bold tracking-tight"
-                style={{ color: child.balance > 0 ? "var(--accent-deep)" : "#1B4D2E" }}
+                style={{ color: fee?.tone === "owing" ? "var(--accent-deep)" : fee?.tone === "pending" ? "#5F6B62" : "#1B4D2E" }}
               >
-                {child.balance > 0 ? formatMoney(child.balance, tenant.country) : "Cleared"}
+                {fee?.headline}
               </div>
-              <p className="mt-1.5 max-w-[560px] text-[13px] leading-relaxed text-ink-muted">
-                {child.balance > 0
-                  ? `Of ${formatMoney(child.billed, tenant.country)} billed. Part payment is fine — many families pay across the term.`
-                  : `All ${formatMoney(child.billed, tenant.country)} paid. Nothing due until the next term.`}
-              </p>
+              <p className="mt-1.5 max-w-[560px] text-[13px] leading-relaxed text-ink-muted">{fee?.detail}</p>
               {child.balance > 0 && (
-                <Button variant={can.mpesaPrompt ? "accent" : "secondary"} className="mt-3.5" onClick={() => navigate(`/s/${slug}/parent/fees?pay=1`)}>
-                  {can.mpesaPrompt ? "Pay with M-Pesa" : "How to pay"}
+                <Button variant={prompt.offered ? "accent" : "secondary"} className="mt-3.5" onClick={() => navigate(`/s/${slug}/parent/fees?pay=1`)}>
+                  {prompt.offered ? "Pay with M-Pesa" : "How to pay"}
                 </Button>
               )}
             </section>

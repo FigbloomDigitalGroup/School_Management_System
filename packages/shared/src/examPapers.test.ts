@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { initBackend } from "./backend";
 import {
   addOption, attemptDeadline, autoMark, blankQuestion, canAddOption, canRemoveOption, changeQuestionKind, formatTimeLeft, moveQuestion,
   paperStatus, paperWindow, publishProblem, removeOption, scaleToExam, scoreLabel,
-  timeLeftMs, validatePaper, validateQuestions, type PaperInput, type QuestionDraft,
+  timeLeftMs, totalPoints, validatePaper, validateQuestions, type PaperInput, type QuestionDraft,
 } from "./examPapers";
 
 const paper = (over: Partial<PaperInput> = {}): PaperInput => ({
@@ -216,5 +217,23 @@ describe("a paper's status badge", () => {
   });
   it("stays open with no closing time", () => {
     expect(paperStatus(p({ closesAt: null }), at("2030-01-01T00:00:00.000Z"))).toEqual({ label: "Open now", tone: "warn" });
+  });
+});
+
+describe("the paper editor's question changes on the API build", () => {
+  afterEach(() => initBackend({ kind: "supabase" }));
+
+  // The phone's QuestionEditor only uses these. They are plain functions of the question list: no Supabase client is started on an API
+  // build, so one that reached for the backend would throw here.
+  it("work with no backend of their own", () => {
+    initBackend({ kind: "api", apiUrl: "https://api.example.test" });
+    const choice: QuestionDraft = { kind: "choice", prompt: "2 + 2?", options: ["3", "4", "5"], points: 2, correctOption: 1, modelAnswer: "" };
+    const written = changeQuestionKind(choice, "short");
+    expect(written).toEqual({ ...choice, kind: "short", options: [], correctOption: null });
+    expect(changeQuestionKind(written, "choice").options).toEqual(["", ""]);
+    expect(addOption(choice).options).toHaveLength(4);
+    expect(removeOption(choice, 0).correctOption).toBe(0);
+    expect(moveQuestion([choice, written], 0, 1)).toEqual([written, choice]);
+    expect(totalPoints([choice, written])).toBe(4);
   });
 });

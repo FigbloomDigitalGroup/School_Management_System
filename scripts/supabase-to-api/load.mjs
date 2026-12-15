@@ -8,16 +8,18 @@
 // Without --apply it only plans: no request is sent, and it writes <state>/plan-report.json listing what would be
 // created and every record that would be refused, with the reason. With --apply, set API_BASE_URL, API_EMAIL and
 // API_PASSWORD (a platform super administrator), and API_TOTP_SECRET if the API enforces two-step sign-in.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApi } from "./lib/api.mjs";
+import { readJsonl, summariseAttendance } from "./lib/attendance.mjs";
 import { openLedger } from "./lib/ledger.mjs";
 import { buildPlan, summarisePlan } from "./lib/mapping.mjs";
+import { planOpeningBalances } from "./lib/openingBalances.mjs";
 import { applySchool, describe } from "./lib/run.mjs";
 import { assertOutsideRepo, isLoopbackUrl } from "./lib/safety.mjs";
 
 function parseArgs(argv) {
-  const out = { schools: [], adopt: {}, apply: false, allowRemote: false };
+  const out = { schools: [], adopt: {}, apply: false, allowRemote: false, cutoverKeyData: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--snapshot") out.snapshot = argv[(i += 1)];
@@ -30,6 +32,7 @@ function parseArgs(argv) {
       out.adopt[slug] = id;
     } else if (a === "--apply") out.apply = true;
     else if (a === "--allow-remote") out.allowRemote = true;
+    else if (a === "--cutover-key-data") out.cutoverKeyData = true;
     else throw new Error(`Unknown argument: ${a}`);
   }
   return out;
@@ -48,29 +51,109 @@ async function main() {
   for (const name of ["organizations", "tenants", "terms", "classes", "profiles", "students", "guardians"]) {
     snapshot[name] = readJson(join(args.snapshot, `${name}.json`));
   }
+  // Subjects and teaching assignments were added after the first snapshots: an older snapshot has no subjects.json.
+  // The attendance settings, early sign-outs and their collector details came later still.
+  for (const name of ["subjects", "teaching_assignments", "attendance_settings", "early_sign_outs", "early_sign_out_collectors", "fee_invoices"]) {
+    const file = join(args.snapshot, `${name}.json`);
+    if (existsSync(file)) snapshot[name] = readJson(file);
+    else console.log(`snapshot has no ${name}.json (taken by an older extract.mjs): ${name} will not be planned. Run extract.mjs again.`);
+  }
+  if (args.cutoverKeyData) {
+    snapshot.attendance_settings = [];
+    snapshot.early_sign_outs = [];
+    snapshot.early_sign_out_collectors = [];
+  }
   const overrides = args.overrides ? readJson(args.overrides) : {};
   const plan = buildPlan(snapshot, { overrides, only: args.schools });
 
+  const tenantById = new Map((snapshot.tenants ?? []).map((t) => [t.id, t]));
+  const invoicesByTenant = new Map();
+  for (const inv of snapshot.fee_invoices ?? []) {
+    if (!invoicesByTenant.has(inv.tenant_id)) invoicesByTenant.set(inv.tenant_id, []);
+    invoicesByTenant.get(inv.tenant_id).push(inv);
+  }
+  for (const schoolPlan of plan.schools) {
+    schoolPlan.openingBalances = args.cutoverKeyData || (snapshot.fee_invoices ?? []).length > 0
+      ? planOpeningBalances({
+          tenant: tenantById.get(schoolPlan.school.sourceId),
+          feeInvoices: invoicesByTenant.get(schoolPlan.school.sourceId) ?? [],
+          plannedLearners: schoolPlan.learners,
+          blockedLearners: schoolPlan.blocked.filter((b) => b.kind === "learner"),
+          overrides,
+        })
+      : null;
+  }
+
+  // The registers are streamed from their own files (never held whole); skipped in --cutover-key-data mode.
+  const registerFile = (session) => join(args.snapshot, session === "morning" ? "attendance.jsonl" : "attendance_afternoon.jsonl");
+  const readAttendance = args.cutoverKeyData ? () => [] : (session) => readJsonl(registerFile(session));
+  if (!args.cutoverKeyData && !existsSync(registerFile("morning"))) {
+    console.log("snapshot has no attendance.jsonl (taken by an older extract.mjs): attendance registers will not be planned. Run extract.mjs again.");
+  }
+  const blockedFile = join(stateDir, "attendance-blocked.jsonl");
+  writeFileSync(blockedFile, "", { mode: 0o600 });
+  let pendingBlocked = [];
+  const flushBlocked = () => {
+    if (pendingBlocked.length) appendFileSync(blockedFile, `${pendingBlocked.join("\n")}\n`);
+    pendingBlocked = [];
+  };
+
   const summary = summarisePlan(plan);
+  for (const s of summary) {
+    const schoolPlan = plan.schools.find((p) => p.school.slug === s.slug);
+    s.attendanceRegisters = args.cutoverKeyData
+      ? {}
+      : await summariseAttendance(schoolPlan.attendance, {
+          readRows: readAttendance,
+          tenantId: schoolPlan.school.sourceId,
+          onBlockedRow: (b) => {
+            pendingBlocked.push(JSON.stringify({ school: s.slug, ...b }));
+            if (pendingBlocked.length >= 1000) flushBlocked();
+          },
+        });
+    if (schoolPlan.openingBalances) s.openingBalances = schoolPlan.openingBalances.stats;
+    flushBlocked();
+  }
   for (const s of summary) {
     console.log(`\n${s.slug}`);
     console.log("  would create:", JSON.stringify(s.toCreate));
+    if (s.openingBalances) {
+      console.log("  opening balances:", JSON.stringify(s.openingBalances));
+    }
     if (Object.keys(s.blocked).length) {
       console.log("  BLOCKED (will not be copied):", JSON.stringify(s.blocked));
       for (const [reason, n] of Object.entries(s.blockedReasons)) console.log(`    ${n} x ${reason}`);
     }
     if (Object.keys(s.warnings).length) console.log("  warnings (copied, with something left out):", JSON.stringify(s.warnings));
     console.log("  not carried, nowhere to go in the API:", JSON.stringify(s.notCarried));
+    for (const [session, a] of Object.entries(s.attendanceRegisters)) {
+      console.log(`  attendance ${session}: ${a.rows} rows, ${a.toCopy} to copy over ${a.classes} classes and ${a.days} days, ${a.blocked} blocked; marks ${JSON.stringify(a.byMark)}`);
+      for (const [reason, n] of Object.entries(a.blockedReasons)) console.log(`    ${n} x ${reason}`);
+      for (const [reason, n] of Object.entries(a.warnings)) console.log(`    warning, ${n} x ${reason}`);
+    }
   }
   writeFileSync(
     join(stateDir, "plan-report.json"),
     JSON.stringify(
-      { plannedAt: new Date().toISOString(), summary, details: plan.schools.map((s) => ({ slug: s.school.slug, blocked: s.blocked, warnings: s.warnings })) },
+      {
+        plannedAt: new Date().toISOString(),
+        cutoverKeyData: args.cutoverKeyData,
+        summary,
+        details: plan.schools.map((s) => ({
+          slug: s.school.slug,
+          blocked: s.blocked,
+          warnings: s.warnings,
+          ...(s.openingBalances
+            ? { openingBalancesBlocked: s.openingBalances.blocked, openingBalancesCredits: s.openingBalances.credits }
+            : {}),
+        })),
+      },
       null,
       2,
     ),
   );
   console.log(`\nplan report: ${join(stateDir, "plan-report.json")}`);
+  console.log(`blocked attendance rows (source ids and reasons, no names): ${blockedFile}`);
 
   if (!args.apply) {
     console.log("Dry run only: nothing was sent. Add --apply to carry it out.");
@@ -102,7 +185,7 @@ async function main() {
   for (const schoolPlan of plan.schools) {
     console.log(`\napplying ${schoolPlan.school.slug} to ${target}`);
     try {
-      results.push(await applySchool({ api, ledger, adopt: args.adopt, secretsFile, log: console.log }, schoolPlan));
+      results.push(await applySchool({ api, ledger, adopt: args.adopt, secretsFile, log: console.log, readAttendance }, schoolPlan));
     } catch (e) {
       results.push({ school: schoolPlan.school.slug, stopped: describe(e).message, stats: {}, failures: [] });
       console.error(`  stopped: ${describe(e).message}`);
@@ -114,7 +197,7 @@ async function main() {
   for (const r of results) {
     console.log(`\n${r.school}${r.stopped ? `  STOPPED: ${r.stopped}` : ""}`);
     for (const [kind, s] of Object.entries(r.stats)) {
-      console.log(`  ${kind.padEnd(18)} created ${s.created}  adopted ${s.adopted}  already ${s.skipped}  failed ${s.failed}  parent-missing ${s.parentFailed}`);
+      console.log(`  ${kind.padEnd(22)} created ${s.created}  adopted ${s.adopted}  already ${s.skipped}  failed ${s.failed}  parent-missing ${s.parentFailed}`);
       bad += s.failed;
     }
     for (const f of r.failures.slice(0, 10)) console.log(`  FAILED ${f.kind} ${f.key}: ${f.status ?? ""} ${f.code ?? ""}`);

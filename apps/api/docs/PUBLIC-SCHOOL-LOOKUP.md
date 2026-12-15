@@ -1,11 +1,22 @@
-# Public school lookup by address
+# Public school lookup and search
 
-Written 2026-11-25. The one public read that lets a person who was handed a login id (a learner, a parent, a driver) sign
-in on the web: `POST /v1/auth/login/login-id` takes the school's id, and the web only knows the school's address
-(`/s/<slug>`). Code: `src/http/routes/publicSchools.ts`, `src/modules/tenancy/publicSchoolLookup.ts`. Tests:
-`test/public.schoolLookup.test.ts` (negative first). No migration.
+Written 2026-11-25, extended 2026-12-11 with `GET /v1/public/schools?q=...`. The public reads that let a person who was handed a login id (a learner, a parent, a driver) find their school on sign-in: `POST /v1/auth/login/login-id` takes the school's id, and the web/phone can look up by exact address (`/s/<slug>`) or search by school name/slug. Code: `src/http/routes/publicSchools.ts`, `src/modules/tenancy/publicSchoolLookup.ts`. Tests: `test/public.schoolLookup.test.ts`, `test/public.schoolSearch.test.ts` (negative first). No migration.
 
-## Contract
+## Search Contract (`GET /v1/public/schools?q=...`)
+
+No session, no tenant header (both ignored if sent).
+
+| Answer | When | Body |
+|---|---|---|
+| 200 | `q` is 2–80 characters (no control chars) | `{ "schools": [{ "tenant_id": "<uuid>", "slug": "<slug>", "name": "<school name>" }] }` (at most 10 rows; `active`, `trial`, or `overdue` only) |
+| 400 | missing `q`, `< 2` chars after trim, `> 80` chars, control chars, or extra query params | standard `validation_error` before touching the DB or consuming a rate-limit token |
+| 429 | caller's `school_search:ip:<address>` bucket is empty (IPv6 per `/64`) | standard `rate_limited` with `Retry-After` |
+
+- `LIKE`/`ILIKE` metacharacters (`\`, `%`, `_`) are escaped (`escapeLikePattern`) so `%` never dumps the school directory.
+- Exact slug matches rank first, then name/slug prefix matches, then substring matches ordered by `name ASC`.
+- `onboarding`, `setup_stalled`, and `suspended` schools are never returned.
+
+## Exact-Slug Contract (`GET /v1/public/schools/{slug}`)
 
 `GET /v1/public/schools/{slug}`. No session, no tenant header (both are ignored if sent).
 

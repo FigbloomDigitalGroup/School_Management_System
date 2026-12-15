@@ -8,6 +8,7 @@ import {
 } from "@figbloom/shared";
 import { CallRoom } from "./CallRoom";
 import { ensureCallPermissions } from "./callPermissions";
+import { subscribeSafely } from "../lib/subscribeSafely";
 import { Tap } from "../ui/Tap";
 import { useTheme } from "../ui/ThemeContext";
 
@@ -74,7 +75,7 @@ export function CallProvider({ profileId, children }: { profileId: string; child
     }
   }, []);
 
-  useEffect(() => subscribeMyCalls(profileId, (c) => {
+  useEffect(() => subscribeSafely(() => subscribeMyCalls(profileId, (c) => {
     const current = activeRef.current;
     if (current?.kind === "call" && current.call.id === c.id) {
       if (c.status === "accepted") setActive({ ...current, call: c });
@@ -93,7 +94,7 @@ export function CallProvider({ profileId, children }: { profileId: string; child
       // answered on another phone, or the caller gave up: stop ringing here
       setIncoming((prev) => (prev?.id === c.id ? null : prev));
     }
-  }), [profileId, say]);
+  })), [profileId, say]);
 
   // A call already ringing when the app opens or comes forward (the push that opened
   // it arrived while Realtime was asleep).

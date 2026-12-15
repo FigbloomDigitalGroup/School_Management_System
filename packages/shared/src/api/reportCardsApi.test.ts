@@ -4,7 +4,7 @@ import { isNotOnApiError, reportCardsCapabilities } from "../capabilities";
 import { competencyKey, fetchCompetencyRatings, saveCompetencyRating } from "../competencies";
 import {
   defaultReportCardOptions, fetchClassReportCards, fetchMyReportCards, fetchReportCardSetup, fetchTermExams,
-  fetchUnpublishedMarks, prepareClassReportCards, saveReportCardComments, saveReportCards, saveTeacherComment,
+  fetchUnpublishedMarks, prepareClassReportCards, saveReportCards,
   setReportCardsPublished,
 } from "../reportCards";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -100,11 +100,14 @@ describe("capabilities & unsupported writes", () => {
   it("disables API-unsupported report card controls on API and enables all on Supabase", () => {
     initBackend({ kind: "supabase" });
     expect(reportCardsCapabilities()).toEqual({
-      selectExamsAndOptions: true, draftWorkflow: true, comments: true, signatures: true, aiComments: true, clearCompetencyRating: true,
+      selectExamsAndOptions: true, activitiesOption: true, draftWorkflow: true, comments: true, signatures: true, aiComments: true,
+      clearCompetencyRating: true,
     });
     initBackend({ kind: "api", apiUrl: BASE });
+    // W2.9 + W2.10: exam choice, options, draft/send workflow and comments are on; clubs and achievements stay off.
     expect(reportCardsCapabilities()).toEqual({
-      selectExamsAndOptions: false, draftWorkflow: false, comments: false, signatures: false, aiComments: false, clearCompetencyRating: true,
+      selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: true, comments: true, signatures: false, aiComments: false,
+      clearCompetencyRating: true,
     });
   });
 
@@ -119,8 +122,6 @@ describe("capabilities & unsupported writes", () => {
       options: defaultReportCardOptions("kcse"),
     };
     await expect(prepareClassReportCards(dummyInput)).rejects.toSatisfy(isNotOnApiError);
-    await expect(saveReportCardComments(RC1, { teacher: "Well done" })).rejects.toSatisfy(isNotOnApiError);
-    await expect(saveTeacherComment(RC1, "Well done")).rejects.toSatisfy(isNotOnApiError);
     await expect(setReportCardsPublished([RC1], false)).rejects.toSatisfy(isNotOnApiError);
     await expect(fetchMyReportCards([L1])).rejects.toSatisfy(isNotOnApiError);
     expect(api.calls).toHaveLength(0);
@@ -249,6 +250,7 @@ describe("fetchClassReportCards & publish on API", () => {
       [`GET ${P}/assessments/${A1}/marks`]: () => list("marks", [
         { id: "m1", tenantId: T, assessment_id: A1, learner_id: L1, score: "84.00", grade: "A", marked_at: "2026-04-01T10:00:00Z", marked_by: U_ADMIN, row_version: 1 },
       ]),
+      [`GET ${P}/report-card-comments`]: () => list("items", []),
     });
 
     const cards = await fetchClassReportCards(TERM1, CLS1);
@@ -274,6 +276,7 @@ describe("fetchClassReportCards & publish on API", () => {
       [`GET ${P}/learners`]: forbidden,
       [`GET ${P}/assessments`]: () => list("assessments", [apiAssessment()]),
       [`GET ${P}/assessments/${A1}/marks`]: forbidden,
+      [`GET ${P}/report-card-comments`]: forbidden,
     });
 
     const cards = await fetchClassReportCards(TERM1, CLS1);
@@ -430,5 +433,18 @@ describe("competency ratings on API", () => {
       "GET /v1/rbac/permissions": () => list("items", ["resource.attendance.read"]),
     });
     expect(await apiCanWriteCompetencyRatings(T)).toBe(false);
+  });
+
+  it("supports draft creation and deduplicated send via setReportCardsPublished(ids, true)", async () => {
+    boot({
+      [`POST ${P}/report-cards`]: () => ({ status: 201, body: { report_card: apiReportCard({ id: RC1, status: "draft" } as Record<string, unknown>) } }),
+      [`POST ${P}/report-cards/${RC1}/send`]: () => ({ status: 200, body: { report_card: apiReportCard({ id: RC1, status: "published" } as Record<string, unknown>) } }),
+    });
+    const out = await apiPublishClassReportCard(T, TERM1, CLS1, undefined, { draft: true });
+    expect(out.reportCardId).toBe(RC1);
+    expect(api.callsTo(`POST ${P}/report-cards`)[0]?.body).toEqual({ term_id: TERM1, class_id: CLS1, draft: true });
+
+    await setReportCardsPublished([`${RC1}:${L1}`, `${RC1}:${L2}`], true);
+    expect(api.callsTo(`POST ${P}/report-cards/${RC1}/send`)).toHaveLength(1);
   });
 });

@@ -19,7 +19,7 @@ jest.mock("lucide-react-native", () => new Proxy({}, { get: (_target, name) => (
 jest.mock("../lib/signOut", () => ({ signOutOfThisPhone: jest.fn(() => Promise.resolve()) }));
 jest.mock("@figbloom/shared", () => ({
   ...jest.requireActual("@figbloom/shared"),
-  supabase: () => ({ auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }) } }),
+  onSessionChange: () => () => {},
 }));
 
 const m = unlock as unknown as Record<

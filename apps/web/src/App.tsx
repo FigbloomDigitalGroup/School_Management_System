@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
-import { adminAccessFor, fetchMyOrganizations, fetchPlatformNavCounts, showsLeaveToApprove, showsStaffLeave, fetchParentUnreadCount, fetchTeacherUnreadNoticeCount, homeRouteFor, logOrganizationAccess, mayOpenAdminPage, NAV, pageIsNotForInstitution, pageOfPath, roleLabel, showsAdminSwitch, showsMyHr, signOutHere, subscribeAnnouncements, type Role, type Tenant } from "@figbloom/shared";
+import { adminAccessFor, fetchMyOrganizations, fetchPlatformNavCounts, showsLeaveToApprove, showsStaffLeave, fetchParentUnreadCount, fetchTeacherUnreadNoticeCount, homeRouteFor, logOrganizationAccess, mayOpenAdminPage, NAV, pageIsNotForInstitution, pageOfPath, peopleCapabilities, roleLabel, showsAdminSwitch, showsMyHr, signOutHere, subscribeAnnouncements, type Role, type Tenant } from "@figbloom/shared";
 import { TenantTheme } from "./components/TenantTheme";
 import { ConfirmHost } from "./components/ui/Confirm";
 import { ToastHost } from "./components/ui/Toast";
@@ -508,6 +508,8 @@ const AdminShell = ({ page, children }: { page: string; children: ReactNode }) =
         user={{ id: session.profile.id, name: session.profile.full_name, avatarUrl: session.profile.avatar_url, roleLabel: session.actingForTenant ? "Org admin (acting)" : session.profile.staff_title ?? (full ? "Principal" : "Admin") }}
         hiddenNav={[
           ...(full ? [] : NAV.school_admin.map((i) => i.to).filter((to) => !mayOpenAdminPage(access, to))),
+          // the bulk sign-in invitations page exists on the API build only (the Supabase build has no such page)
+          ...(peopleCapabilities().signInInvitations ? [] : ["admin/sign-in-invitations"]),
           ...(myHrShown ? [] : ["admin/my-hr"]),
           ...(approvalsShown ? [] : ["admin/leave-to-approve"]),
         ]}

@@ -110,8 +110,9 @@ describe("Antigravity Phase 4 authorized backend workstreams (WS-4..WS-8)", () =
   it("WS-5 Attendance coverage: assigns, authorizes covering teacher for register, and cancels", async () => {
     const year = await admin("POST", `/v1/tenants/${ids.tenantA}/academic-years`, {
       label: "Cov Year",
-      starts_on: "2020-01-01",
-      ends_on: "2035-12-31",
+      // Years of one school may not overlap (docs/ACADEMIC-YEARS.md): this one and "WS6 Year" are kept apart.
+      starts_on: "2036-01-01",
+      ends_on: "2040-12-31",
     });
     const yearId = year.json().academic_year.id as string;
     const term = await admin("POST", `/v1/tenants/${ids.tenantA}/academic-terms`, {
@@ -345,12 +346,15 @@ describe("Antigravity Phase 4 authorized backend workstreams (WS-4..WS-8)", () =
     expect(upNotConf.statusCode).toBe(503);
     expect(upNotConf.json().status).toBe("not_configured");
 
+    const seenKeys: string[] = [];
     setStorageProviderForTesting({
       configured: true,
-      async createPresignedUpload() {
+      async createPresignedUpload(opts) {
+        seenKeys.push(opts.objectKey);
         return { status: "ready", url: "https://storage.example/upload", expiresInSeconds: 300 };
       },
-      async createPresignedDownload() {
+      async createPresignedDownload(opts) {
+        seenKeys.push(opts.objectKey);
         return { status: "ready", url: "https://storage.example/download", expiresInSeconds: 300 };
       },
     });
@@ -359,6 +363,14 @@ describe("Antigravity Phase 4 authorized backend workstreams (WS-4..WS-8)", () =
     });
     expect(upReady.statusCode).toBe(200);
     expect(upReady.json().status).toBe("ready");
+    const downReady = await admin("POST", `/v1/tenants/${ids.tenantA}/documents/${docId}/storage-presign`, {
+      operation: "get",
+    });
+    expect(downReady.statusCode).toBe(200);
+    expect(seenKeys).toEqual([
+      `tenants/${ids.tenantA}/documents/${docId}`,
+      `tenants/${ids.tenantA}/documents/${docId}`,
+    ]);
 
     const lkNotConf = await admin("POST", `/v1/tenants/${ids.tenantA}/live-classes/token`, {
       room_name: "grade-4-math",

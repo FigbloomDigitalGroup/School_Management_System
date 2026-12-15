@@ -7,6 +7,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as logs from "aws-cdk-lib/aws-logs";
 import type { Construct } from "constructs";
 import type { DataStack } from "./data-stack.js";
+import { addMonitoring } from "./monitoring.js";
 import { addOpsRun, type OpsRun } from "./ops-run.js";
 import { edgeHttpsListener, edgeSecurityGroup, sharedVpc } from "./platform.js";
 import { settings as prodSettings, type Settings } from "./settings.js";
@@ -25,6 +26,10 @@ export interface ServiceStackProps extends StackProps {
   repoRoot: string;
   /** One operator command to run during this deploy (`-c opsRun=...`, lib/ops-run.ts). */
   opsRun?: OpsRun;
+  /** Alarms, the alert topic and the one-minute probe (lib/monitoring.ts). On unless `false`. */
+  monitoring?: boolean;
+  /** Addresses CloudFormation subscribes to the alert topic. Production leaves this empty and subscribes by hand (lib/monitoring.ts). */
+  alertEmails?: readonly string[];
 }
 
 /**
@@ -146,6 +151,7 @@ export class ServiceStack extends Stack {
         ACCOUNT_EMAIL_FROM: settings.email.accountFrom,
         ACCOUNT_LINK_BASE_URL: settings.webOrigins[0],
         EMAIL_FROM: settings.email.billingFrom,
+        MPESA_CALLBACK_URL: `https://${settings.apiDomain}/v1/mpesa/callback`,
         SERVER_KEEP_ALIVE_TIMEOUT_MS: String(keepAliveMs),
         SERVER_HEADERS_TIMEOUT_MS: String(keepAliveMs + 1000),
         // ECS takes the task out of the load balancer (deregistration delay) before it sends SIGTERM,
@@ -159,6 +165,8 @@ export class ServiceStack extends Stack {
         SESSION_MINT_HMAC_KEY: secret(data.sessionMintHmacKey),
         IDEMPOTENCY_FINGERPRINT_KEY: secret(data.idempotencyFingerprintKey),
         MFA_ENCRYPTION_KEY: secret(data.mfaEncryptionKey),
+        MPESA_CREDENTIALS_KEY: secret(data.mpesaCredentialsKey),
+        MPESA_CALLBACK_SECRET: secret(data.mpesaCallbackSecret),
         RESEND_API_KEY: secret(data.resendApiKey),
       },
       portMappings: [{ containerPort: settings.api.port }],
@@ -258,7 +266,10 @@ export class ServiceStack extends Stack {
       command: ["worker"],
       essential: true,
       environment: { ...dbEnv, ...filesEnv },
-      secrets: { WORKER_DB_PASSWORD: secret(data.workerDbPassword) },
+      secrets: {
+        WORKER_DB_PASSWORD: secret(data.workerDbPassword),
+        MPESA_CREDENTIALS_KEY: secret(data.mpesaCredentialsKey),
+      },
       stopTimeout: Duration.seconds(30),
       linuxParameters: linuxParameters("WorkerLinux"),
       logging: ecs.LogDrivers.awsLogs({ logGroup: workerLogs, streamPrefix: "worker" }),
@@ -267,7 +278,7 @@ export class ServiceStack extends Stack {
     // The worker's `export.generate` job (apps/api src/modules/reporting/exportService.ts) writes the finished export
     // file with putObject and nothing else: it never reads, deletes or lists. Download links are made by the API.
     workerTd.addToTaskRolePolicy(new iam.PolicyStatement({ sid: "WriteExportFiles", actions: ["s3:PutObject"], resources: [fileObjects] }));
-    new ecs.FargateService(this, "WorkerService", {
+    const workerService = new ecs.FargateService(this, "WorkerService", {
       cluster,
       serviceName: "worker",
       taskDefinition: workerTd,
@@ -279,6 +290,19 @@ export class ServiceStack extends Stack {
       securityGroups: [immutable("WorkerSgRef", data.workerSg)],
       circuitBreaker: { enable: true, rollback: true },
     });
+
+    // ---- alerts ----------------------------------------------------------------------------------------------
+    if (props.monitoring !== false) {
+      addMonitoring(this, {
+        settings,
+        cluster,
+        apiService,
+        workerService,
+        targetGroup: targets,
+        loadBalancerFullName: targets.firstLoadBalancerFullName,
+        alertEmails: props.alertEmails,
+      });
+    }
 
     // ---- operator task (no service; run with infra/scripts/ops.sh) ---------------------------------------
     const opsTd = taskDefinition("OpsTask", `figbloom-${settings.component}-ops`, 256, 512);

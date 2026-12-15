@@ -1,4 +1,8 @@
-import { NO_FEES, type ClassAttendanceDetail, type ClassAttendanceRow, type FeeTotals, type OverviewBasics, type OverviewClass, type RegisterDays } from "../adminOverview";
+import {
+  NO_FEES, type ClassAttendanceDetail, type ClassAttendanceRow, type FeeTotals, type LatestRegisters, type OverviewBasics, type OverviewClass,
+  type OverviewDay, type RegisterDays, type RosterMark, type SchoolOverview,
+} from "../adminOverview";
+import { today } from "../attendance";
 import type { PmMissingRow } from "../attendanceSession";
 import { signOutList, type EarlySignOut, type EarlySignOutCollector } from "../earlySignOut";
 import {
@@ -209,4 +213,102 @@ export async function apiFetchPmMissingLearners(tenantId: string, ids: string[])
       };
     })
     .sort((a, b) => a.className.localeCompare(b.className) || a.name.localeCompare(b.name));
+}
+
+/** The newest morning register the API holds (it lists the newest day first): its day and its term. Null when no class ever took one. */
+async function newestMorningRegister(tenantId: string): Promise<{ taken_on: string; term_id: string } | null> {
+  const r = await apiClient().get("/v1/tenants/{tenantId}/attendance-registers", {
+    path: { tenantId },
+    query: { session: "morning", limit: 1 },
+    tenantId,
+  });
+  return r.registers[0] ?? null;
+}
+
+/**
+ * What the school overview adds to its basics on the API: the register day and each class's present, late and absent counts, read from the
+ * morning registers (what the Supabase `attendance` table is). Asked for "today" the day is today in the school's time zone, taken or not;
+ * otherwise it is the newest day a class took a register this term, and null when none has.
+ *
+ * `activeLearnerIds` is who is on a roll now. A register row of a learner who has since been archived still marks its class as submitted
+ * but is in no count, as on Supabase. An empty set (the learner list could not be read) leaves the counts unfiltered.
+ */
+export async function apiFetchOverviewRegisters(
+  tenantId: string,
+  termId: string,
+  day: OverviewDay,
+  activeLearnerIds: ReadonlySet<string>,
+): Promise<Pick<SchoolOverview, "attendanceDate" | "presentByClass" | "lateByClass" | "absentByClass" | "submittedClasses">> {
+  const presentByClass = new Map<string, number>();
+  const lateByClass = new Map<string, number>();
+  const absentByClass = new Map<string, number>();
+  const submittedClasses = new Set<string>();
+
+  let attendanceDate: string | null;
+  if (day === "today") {
+    attendanceDate = today();
+  } else {
+    const newest = await newestMorningRegister(tenantId);
+    attendanceDate = newest && newest.term_id === termId ? newest.taken_on : null;
+  }
+
+  if (attendanceDate) {
+    const entries = await apiFetchSessionEntries({ tenantId, termId, from: attendanceDate, to: attendanceDate });
+    for (const e of entries) {
+      const classId = e.class_id;
+      if (e.session !== "morning" || !classId) continue;
+      submittedClasses.add(classId);
+      if (activeLearnerIds.size > 0 && !activeLearnerIds.has(e.student_id)) continue;
+      // A late arrival still attended: only "absent" and "excused" read as not here.
+      if (e.mark === "present" || e.mark === "late") presentByClass.set(classId, (presentByClass.get(classId) ?? 0) + 1);
+      if (e.mark === "late") lateByClass.set(classId, (lateByClass.get(classId) ?? 0) + 1);
+      if (e.mark === "absent") absentByClass.set(classId, (absentByClass.get(classId) ?? 0) + 1);
+    }
+  }
+  return { attendanceDate, presentByClass, lateByClass, absentByClass, submittedClasses };
+}
+
+/**
+ * Every class's newest register for someone who holds the attendance area but is not a full admin. That person may not be allowed to read the
+ * class rolls (the memberships read is refused and reads as empty); a class that took the register then counts the learners it marked,
+ * since a register holds one row per learner on the roll.
+ */
+export async function apiFetchLatestRegisters(tenantId: string): Promise<LatestRegisters> {
+  const [classRows, memberships, newest] = await Promise.all([
+    listClassesOrEmpty(tenantId),
+    listMembershipsOrEmpty(tenantId),
+    newestMorningRegister(tenantId),
+  ]);
+  const classes = classRows.map((c) => ({ id: c.id, name: c.name })).sort((a, b) => a.name.localeCompare(b.name));
+
+  const learners = new Map<string, number>();
+  for (const m of memberships) learners.set(m.class_id, (learners.get(m.class_id) ?? 0) + 1);
+
+  const date = newest?.taken_on ?? null;
+  const present = new Map<string, number>();
+  const taken = new Set<string>();
+  if (date) {
+    const marked = new Map<string, number>();
+    const entries = await apiFetchSessionEntries({ tenantId, from: date, to: date });
+    for (const e of entries) {
+      const classId = e.class_id;
+      if (e.session !== "morning" || !classId) continue;
+      taken.add(classId);
+      marked.set(classId, (marked.get(classId) ?? 0) + 1);
+      // a late arrival still attended
+      if (e.mark === "present" || e.mark === "late") present.set(classId, (present.get(classId) ?? 0) + 1);
+    }
+    for (const [id, n] of marked) if (!learners.has(id)) learners.set(id, n);
+  }
+  return { date, classes, learners, present, taken };
+}
+
+/** One class's morning register for a day on the API: every active learner with their mark (no mark on file reads as present). */
+export async function apiFetchClassRegister(classId: string, date: string): Promise<RosterMark[]> {
+  const [roster, entries] = await Promise.all([
+    apiFetchClassRoster(classId),
+    apiFetchSessionEntries({ classId, from: date, to: date }),
+  ]);
+  const markByLearner = new Map(entries.filter((e) => e.session === "morning").map((e) => [e.student_id, e.mark]));
+  return roster.map((s) => ({ id: s.id, name: s.full_name, admissionNo: s.admission_no, mark: markByLearner.get(s.id) ?? "present" }));
 }

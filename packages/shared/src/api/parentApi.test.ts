@@ -9,10 +9,10 @@ import { fetchExamSubjects } from "../examResults";
 import { loadParentHomework, setHomeworkDone } from "../homework";
 import { fetchLearnerInventory } from "../inventory";
 import { fetchChildMedical } from "../medical";
-import { payWithMpesa } from "../mpesaPay";
+import { fetchMpesaPromptAvailable, fetchPaymentMethods, mpesaPromptState, payWithMpesa } from "../mpesaPay";
 import { fetchParentUnreadCount, loadParentData, markMessageRead } from "../parentData";
 import { fetchChildLogins, fetchOpenPasswordResetRequests } from "../passwordReset";
-import { PAYMENT_PROOF_FILE_NOT_ON_API, sendPaymentProof } from "../paymentProofs";
+import { PAYMENT_PROOF_FILE_NOT_ON_API, listPaymentProofs, sendPaymentProof } from "../paymentProofs";
 import { parsePaymentSms } from "../paymentSms";
 import { fetchSignableAttachmentIds } from "../signatures";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -94,6 +94,10 @@ describe("the class level of a child", () => {
   it("reads the class name first, then an unambiguous year, then what the child has results in", () => {
     expect(levelOfChildClass({ name: "Form 2 West", form_level: 2 })).toBe("secondary");
     expect(levelOfChildClass({ name: "PP1 Blue", form_level: 1 })).toBe("pre_primary");
+    // Year 1 is also Form 1 and Grade 1, so only the name can say Playgroup.
+    expect(levelOfChildClass({ name: "Playgroup", form_level: 1 })).toBe("playgroup");
+    expect(levelOfChildClass({ name: "Play group Bees", form_level: 1 })).toBe("playgroup");
+    expect(levelOfChildClass({ name: "PLAYGROUP red", form_level: 1 })).toBe("playgroup");
     expect(levelOfChildClass({ name: "Grade 4 East", form_level: 4 })).toBe("primary");
     expect(levelOfChildClass({ name: "East", form_level: 8 })).toBe("junior_secondary");
     expect(levelOfChildClass({ name: "East", form_level: 11 })).toBe("senior_school");
@@ -668,16 +672,23 @@ describe("sending a payment proof from a parent's account (the pasted message on
 });
 
 describe("what a parent can do on each backend", () => {
-  it("hides on the API what its family reads do not carry", () => {
+  it("hides on the API only what it still has no endpoint for", () => {
     initBackend({ kind: "supabase" });
     const sb = parentCapabilities();
-    expect(sb).toMatchObject({ homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true, signatures: true, calls: true, childLogins: true, familyReportCards: false, medicationConsent: false });
+    expect(sb).toMatchObject({ homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true, signatures: true, calls: true, childLogins: true, familyReportCards: false, medicationConsent: false, timetablePage: false });
     initBackend({ kind: "api", apiUrl: BASE });
     const on = parentCapabilities();
-    // A pasted proof can be sent on the API; a file with it cannot (no storage). The school's payment details are read from the school record, which every member may read (W2.20).
-    expect(on).toMatchObject({ inbox: true, homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: false, mpesaPrompt: false, schoolPaymentDetails: true, signatures: false, calls: false, childProfile: false, childLogins: false, examPapers: false, examAbsences: true, reportCardPdf: false, familyReportCards: true, medicationConsent: true });
+    // File storage, the child's profile (bio, home, health), exam papers and the report card PDF are on the API now. Signatures, calls, live classes, medicine requests and learner logins are not. M-Pesa prompts are offered by the API, but per school (fetchMpesaPromptAvailable).
+    // The school's payment details are read from the school record, which every member may read (W2.20).
+    expect(on).toMatchObject({
+      inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true, signatures: false, calls: false,
+      liveClasses: false, medicationRequests: false, childProfile: true, childLogins: false, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: true, medicationConsent: true, timetablePage: true,
+    });
     // Every flag the API turns on is supported on the API build.
-    expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["busUpdates", "examAbsences", "familyReportCards", "homeworkDone", "inbox", "medicationConsent", "paymentProofSubmit", "progressOverTime", "schoolPaymentDetails"]);
+    expect(Object.entries(on).filter(([, v]) => v).map(([k]) => k).sort()).toEqual([
+      "activityEvents", "busUpdates", "childProfile", "examAbsences", "examPapers", "familyReportCards", "homeworkDone", "homeworkFiles", "inbox", "materialFiles", "medicationConsent",
+      "mpesaPrompt", "paymentProofFiles", "paymentProofSubmit", "progressOverTime", "reportCardPdf", "schoolPaymentDetails", "sickBayNotices", "timetablePage",
+    ]);
   });
 
   it("refuses Supabase-only learner login and password-reset queries on the API build", async () => {
@@ -699,5 +710,170 @@ describe("what a parent can do on each backend", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     boot({ [`GET ${P}/me/children`]: ok({ children: [] }) });
     expect(await apiFetchChildren()).toEqual([]);
+  });
+});
+
+describe("the school's own ways to pay, on the API", () => {
+  const school = (o: Record<string, unknown> = {}) => ({
+    id: T, name: "Alliance", slug: "alliance", status: "active", timezone: "Africa/Nairobi", organizationId: "o-1",
+    paymentPaybill: "522522", paymentTill: null, paymentBankDetails: "Equity 0123", paymentNotes: "Account = admission number", ...o,
+  });
+
+  it("reads the four details from the school record, as a parent may", async () => {
+    boot({ [`GET ${P}`]: ok(school()) });
+    expect(await fetchPaymentMethods(T)).toEqual({ paybill: "522522", till: null, bank: "Equity 0123", notes: "Account = admission number" });
+    expect(api.callsTo(`GET ${P}`)).toHaveLength(1);
+    // The profile is for administrators: a parent is never asked for it.
+    expect(api.callsTo(`GET ${P}/school-profile`)).toHaveLength(0);
+  });
+
+  it("reads the record again each time, so a changed paybill is never shown stale", async () => {
+    let paybill = "522522";
+    boot({ [`GET ${P}`]: () => ok(school({ paymentPaybill: paybill })) });
+    expect((await fetchPaymentMethods(T))?.paybill).toBe("522522");
+    paybill = "400200";
+    expect((await fetchPaymentMethods(T))?.paybill).toBe("400200");
+  });
+
+  it("is null when the school has set no paybill, till or bank, even with a note, or sends none of the fields", async () => {
+    boot({ [`GET ${P}`]: ok(school({ paymentPaybill: null, paymentBankDetails: null, paymentNotes: "Pay at the office" })) });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+    boot({ [`GET ${P}`]: ok({ id: T, name: "Alliance" }) });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+  });
+
+  it("shows a till on its own", async () => {
+    boot({ [`GET ${P}`]: ok(school({ paymentPaybill: null, paymentBankDetails: null, paymentTill: "123456", paymentNotes: null })) });
+    expect(await fetchPaymentMethods(T)).toEqual({ paybill: null, till: "123456", bank: null, notes: null });
+  });
+
+  it("is null when the school cannot be read by this person, and throws on any other failure", async () => {
+    boot({ [`GET ${P}`]: refused(403, "forbidden") });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+    boot({ [`GET ${P}`]: refused(404, "not_found") });
+    expect(await fetchPaymentMethods(T)).toBeNull();
+    boot({ [`GET ${P}`]: refused(500, "internal_error") });
+    await expect(fetchPaymentMethods(T)).rejects.toMatchObject({ status: 500 });
+  });
+});
+
+describe("whether the school can send this family an M-Pesa prompt", () => {
+  const school = (o: Record<string, unknown> = {}) => ({ id: T, name: "Alliance", slug: "alliance", status: "active", timezone: "Africa/Nairobi", organizationId: "o-1", ...o });
+
+  it("on the API is the school's own flag, read from the school record a parent may read (no profile, no connection details)", async () => {
+    boot({ [`GET ${P}`]: ok(school({ mpesaPromptAvailable: true })) });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(true);
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`GET ${P}`]);
+    expect(api.calls[0]!.headers["x-tenant-id"]).toBe(T);
+  });
+
+  it("is false when the school has not connected and tested its own paybill, and when an older API says nothing", async () => {
+    boot({ [`GET ${P}`]: ok(school({ mpesaPromptAvailable: false })) });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+    boot({ [`GET ${P}`]: ok(school()) });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+    // only a real true counts: a truthy string from a confused server does not turn the button on
+    boot({ [`GET ${P}`]: ok(school({ mpesaPromptAvailable: "true" })) });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+  });
+
+  it("reads the record again each time, so a school that has just connected or disconnected is not shown a stale button", async () => {
+    let on = false;
+    boot({ [`GET ${P}`]: () => ok(school({ mpesaPromptAvailable: on })) });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+    on = true;
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(true);
+    on = false;
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+  });
+
+  it("is false when this person cannot read the school, and throws on any other failure (the screens then show How to pay)", async () => {
+    boot({ [`GET ${P}`]: refused(403, "forbidden") });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+    boot({ [`GET ${P}`]: refused(404, "not_found") });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(false);
+    boot({ [`GET ${P}`]: refused(500, "internal_error") });
+    await expect(fetchMpesaPromptAvailable(T, true)).rejects.toMatchObject({ status: 500 });
+  });
+
+  it("is false without asking when the backend does not offer prompts at all", async () => {
+    boot({ [`GET ${P}`]: ok(school({ mpesaPromptAvailable: true })) });
+    expect(await fetchMpesaPromptAvailable(T, false)).toBe(false);
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("on Supabase is the capability alone, with no call: its one platform-wide setup answers 503 to the attempt where a school is not set up", async () => {
+    initBackend({ kind: "supabase" });
+    expect(await fetchMpesaPromptAvailable(T, true)).toBe(true);
+    expect(await fetchMpesaPromptAvailable(T, false)).toBe(false);
+  });
+
+  it("what the button shows: the capability alone on Supabase (right the first time), and on the API How to pay until the school's own answer is in", () => {
+    initBackend({ kind: "supabase" });
+    expect(mpesaPromptState(true, undefined)).toEqual({ offered: true, known: true });
+    expect(mpesaPromptState(true, false)).toEqual({ offered: true, known: true }); // the answer is not asked for on Supabase
+    expect(mpesaPromptState(false, true)).toEqual({ offered: false, known: true });
+    initBackend({ kind: "api", apiUrl: BASE });
+    expect(mpesaPromptState(true, undefined)).toEqual({ offered: false, known: false });
+    expect(mpesaPromptState(true, null)).toEqual({ offered: false, known: false });
+    expect(mpesaPromptState(true, true)).toEqual({ offered: true, known: true });
+    expect(mpesaPromptState(true, false)).toEqual({ offered: false, known: true });
+    // a backend that offers no prompts is never turned on by an answer
+    expect(mpesaPromptState(false, true)).toEqual({ offered: false, known: true });
+  });
+});
+
+describe("a family's payment proofs for an invoice, on the API", () => {
+  const proof = (id: string, createdAt: string, o: Record<string, unknown> = {}) => ({
+    id, status: "pending", txn_code: `CODE${id}`, txn_amount_minor: 250_000, note: null, file_name: null, rejection_reason: null, created_at: createdAt, ...o,
+  });
+  const fees = (learner: string) => per(learner, "fees");
+
+  it("finds the invoice among the children and lists its proofs newest first, as the card shows them", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina"), kid(K2, "Brian", "ADM-1002")] }),
+      [fees(K1)]: ok({ invoices: [invoice({ id: INV_OLD, proofs: [proof("other", "2026-10-01T08:00:00Z")] })] }),
+      [fees(K2)]: ok({ invoices: [invoice({ id: INV1, proofs: [
+        proof("p-old", "2026-11-01T08:00:00Z", { status: "rejected", rejection_reason: "Wrong amount" }),
+        proof("p-new", "2026-11-20T08:00:00Z", { note: "Paid by my aunt", txn_amount_minor: null }),
+        proof("p-mid", "2026-11-10T08:00:00Z", { status: "confirmed", file_name: "slip.pdf" }),
+      ] })] }),
+    });
+    const proofs = await listPaymentProofs(INV1);
+    expect(proofs.map((p) => p.id)).toEqual(["p-new", "p-mid", "p-old"]);
+    expect(proofs[0]).toEqual({
+      id: "p-new", invoice_id: INV1, file_path: null, file_name: null, note: "Paid by my aunt", status: "pending", uploaded_at: "2026-11-20T08:00:00Z",
+      txn_code: "CODEp-new", txn_amount_cents: null, rejection_reason: null,
+    });
+    expect(proofs[1]).toMatchObject({ status: "confirmed", file_name: "slip.pdf", file_path: null, txn_amount_cents: 250_000 });
+    expect(proofs[2]).toMatchObject({ status: "rejected", rejection_reason: "Wrong amount" });
+  });
+
+  it("is empty for an invoice that is not one of the caller's own children's", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina")] }),
+      [fees(K1)]: ok({ invoices: [invoice({ id: INV_OLD })] }),
+    });
+    expect(await listPaymentProofs(INV1)).toEqual([]);
+  });
+
+  it("reads again each time, so a proof just sent is in the list", async () => {
+    let proofs: unknown[] = [];
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina")] }),
+      [fees(K1)]: () => ok({ invoices: [invoice({ proofs })] }),
+    });
+    expect(await listPaymentProofs(INV1)).toEqual([]);
+    proofs = [proof("p-1", "2026-11-21T08:00:00Z")];
+    expect((await listPaymentProofs(INV1)).map((p) => p.id)).toEqual(["p-1"]);
+    expect(api.callsTo(fees(K1))).toHaveLength(2);
+  });
+
+  it("fails when the fees cannot be read, so the card can say so", async () => {
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid(K1, "Amina")] }),
+      [fees(K1)]: refused(500, "internal_error"),
+    });
+    await expect(listPaymentProofs(INV1)).rejects.toMatchObject({ status: 500 });
   });
 });

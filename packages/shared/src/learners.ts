@@ -1,5 +1,8 @@
+import { apiClient } from "./api/client";
 import { apiFetchActiveLearnerOptions } from "./api/coursesApi";
-import { apiArchiveLearners, apiFetchArchivedLearners, apiRestoreLearners } from "./api/peopleApi";
+import { apiActiveRole } from "./api/ownLearner";
+import { apiFetchChildren } from "./api/parentApi";
+import { activeTenantId, apiArchiveLearners, apiFetchArchivedLearners, apiRestoreLearners } from "./api/peopleApi";
 import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { setHealthConsent } from "./healthConsent";
@@ -86,6 +89,17 @@ export interface LearnerHomeDetails {
 
 /** A learner's saved home address, landmark, and map coordinates. */
 export async function fetchLearnerHome(studentId: string): Promise<LearnerHomeDetails | null> {
+  if (onApi()) {
+    if (apiActiveRole() === "student") return null;
+    const child = (await apiFetchChildren()).find((c) => c.learner_id === studentId);
+    if (!child) return null;
+    return {
+      home_address: child.home_address ?? null,
+      home_landmark: child.home_landmark ?? null,
+      home_lat: child.home_lat ?? null,
+      home_lng: child.home_lng ?? null,
+    };
+  }
   const { data, error } = await supabase()
     .from("students")
     .select("home_address, home_landmark, home_lat, home_lng")
@@ -197,6 +211,23 @@ export interface LearnerHomeAndTransport {
 
 /** A learner's saved home details (with boarding flag) and current bus assignment, for Manage learner. */
 export async function fetchLearnerHomeAndTransport(studentId: string): Promise<LearnerHomeAndTransport> {
+  if (onApi()) {
+    const tenantId = activeTenantId();
+    const { learner } = await apiClient().get("/v1/tenants/{tenantId}/learners/{learnerId}", {
+      path: { tenantId, learnerId: studentId },
+      tenantId,
+    });
+    return {
+      home: {
+        home_address: learner.home_address ?? null,
+        home_landmark: learner.home_landmark ?? null,
+        home_lat: learner.home_lat ?? null,
+        home_lng: learner.home_lng ?? null,
+        boarding: learner.boarding,
+      },
+      transport: null,
+    };
+  }
   const [{ data: home, error: sErr }, { data: transport, error: tErr }] = await Promise.all([
     supabase()
       .from("students")

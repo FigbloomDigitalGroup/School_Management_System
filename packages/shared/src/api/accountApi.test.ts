@@ -45,11 +45,11 @@ afterEach(() => {
 });
 
 describe("account capabilities", () => {
-  it("offers the editable profile, photo and calls on Supabase; the password, two-step and real choices only on the API", () => {
+  it("offers the editable profile, photo and calls on Supabase; the API has the profile and photo too but no calls, and the password, two-step, account deletion and real choices only there", () => {
     initBackend({ kind: "supabase" });
-    expect(accountCapabilities()).toEqual({ editProfile: true, photo: true, calls: true, security: false, notificationChoices: false });
+    expect(accountCapabilities()).toEqual({ editProfile: true, photo: true, calls: true, security: false, notificationChoices: false, deleteOwnAccount: false });
     initBackend({ kind: "api", apiUrl: BASE });
-    expect(accountCapabilities()).toEqual({ editProfile: false, photo: false, calls: false, security: true, notificationChoices: true });
+    expect(accountCapabilities()).toEqual({ editProfile: true, photo: true, calls: false, security: true, notificationChoices: true, deleteOwnAccount: true });
   });
 });
 
@@ -71,15 +71,35 @@ describe("the profile on the API", () => {
     expect((await fetchMyProfile(U)).login_id).toBeNull();
   });
 
-  it("refuses the changes the API has no endpoint for, loudly, and makes no call", async () => {
+  it("changes the name and phones with PATCH /auth/me (no school header), sending only what was given, the second phone under the server's name", async () => {
+    boot({ "PATCH /v1/auth/me": { body: { user: me.user } } });
+    await updateMyProfile(U, { full_name: "New Name", phone: null, alt_phone: "0722000000" });
+    await updateMyProfile(U, { phone: "0711000000" });
+    const calls = api.callsTo("PATCH /v1/auth/me");
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.body).toEqual({ full_name: "New Name", phone: null, second_phone: "0722000000" });
+    expect(calls[1]!.body).toEqual({ phone: "0711000000" });
+    // an identity call: no school header
+    expect(calls[0]!.headers["x-tenant-id"]).toBeUndefined();
+    expect(api.calls).toHaveLength(2);
+  });
+
+  it("passes on a refusal to change the profile", async () => {
+    boot({ "PATCH /v1/auth/me": { status: 400, body: { error: { code: "validation_error", message: "Invalid profile update payload" } } } });
+    await expect(updateMyProfile(U, { phone: "x" })).rejects.toMatchObject({ code: "validation_error" });
+  });
+
+  it("updates the profile's avatar_object_id via PATCH /v1/auth/me", async () => {
+    boot({ "PATCH /v1/auth/me": { body: { user: { ...me.user, avatar_object_id: "obj-1" } } } });
+    await updateMyAvatarUrl(U, "obj-1");
+    const calls = api.callsTo("PATCH /v1/auth/me");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toEqual({ avatar_object_id: "obj-1" });
+  });
+
+  it("refuses password change with NotOnApiError and makes no call", async () => {
     boot({});
-    for (const run of [
-      () => updateMyProfile(U, { full_name: "New Name", phone: null }),
-      () => setMyPassword(U, "a-new-password-1"),
-      () => updateMyAvatarUrl(U, "https://x.test/a.png"),
-    ]) {
-      await expect(run()).rejects.toSatisfy(isNotOnApiError);
-    }
+    await expect(setMyPassword(U, "a-new-password-1")).rejects.toSatisfy(isNotOnApiError);
     expect(api.calls).toHaveLength(0);
   });
 });

@@ -6,7 +6,7 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { Bell, Mail, Menu, SquareCheck, Table2 } from "lucide-react-native";
 import { accentFor, fontSize } from "./theme";
-import { NAV_THEME, tabIcon } from "./navShared";
+import { NAV_THEME, tabIcon, useTabBarStyle } from "./navShared";
 
 import { TeacherAttendance } from "./screens/teacher/Attendance";
 import { TeacherGradebook } from "./screens/teacher/Gradebook";
@@ -33,6 +33,8 @@ import { TeacherVisitors } from "./screens/teacher/Visitors";
 import { TeacherPerformance } from "./screens/teacher/Performance";
 import { TeacherReportCards } from "./screens/teacher/ReportCards";
 import { TeacherBloom } from "./screens/teacher/Bloom";
+import { TeacherBehaviour } from "./screens/teacher/Behaviour";
+import { TeacherActivities } from "./screens/teacher/Activities";
 import { TeacherLiveClass } from "./screens/teacher/LiveClass";
 import { VisitAlerts } from "./components/VisitAlerts";
 import { useTheme } from "./ui/ThemeContext";
@@ -95,6 +97,8 @@ function MoreStack({ session }: { session: TeacherSession }) {
       </Stack.Screen>
       <Stack.Screen name="ChatThread">{() => <ChatThread tint={tint} />}</Stack.Screen>
       <Stack.Screen name="Visitors">{() => <TeacherVisitors session={session} />}</Stack.Screen>
+      <Stack.Screen name="Behaviour">{() => <TeacherBehaviour session={session} />}</Stack.Screen>
+      <Stack.Screen name="Activities">{() => <TeacherActivities session={session} />}</Stack.Screen>
       <Stack.Screen name="Performance">{() => <TeacherPerformance session={session} />}</Stack.Screen>
       <Stack.Screen name="ReportCards">{() => <TeacherReportCards session={session} />}</Stack.Screen>
       <Stack.Screen name="Bloom">{() => <TeacherBloom session={session} />}</Stack.Screen>
@@ -106,6 +110,7 @@ function MoreStack({ session }: { session: TeacherSession }) {
 /** The teacher's whole app: five tabs, with everything else under More. */
 export function TeacherNavigation({ session }: { session: TeacherSession }) {
   const { t, scheme, accentInk } = useTheme();
+  const tabBarStyle = useTabBarStyle();
   const a = accentFor(session.accent);
   // Registers and marks saved on this phone go out as soon as the app opens, not only when a screen asks.
   useQueueSync(session.profileId);
@@ -126,7 +131,7 @@ export function TeacherNavigation({ session }: { session: TeacherSession }) {
           // it also steps aside for the keyboard instead of eating a third of a form.
           tabBarAllowFontScaling: false,
           tabBarHideOnKeyboard: true,
-          tabBarStyle: { height: 62, paddingBottom: 8, paddingTop: 6 },
+          tabBarStyle,
         }}
       >
         <Tab.Screen name="Attendance" options={tabIcon(SquareCheck)}>

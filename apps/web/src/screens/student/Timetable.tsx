@@ -1,26 +1,18 @@
 import { useStudentData } from "../../lib/studentContext";
 import { useTenantSession } from "../../lib/sessionContext";
 import { PageHead } from "../../components/ConsoleShell";
-import { Cell, DataTable, Mono } from "../../components/ui/DataTable";
 import { EmptyState } from "../../components/ui/DataTable";
 import { TableSkeleton } from "../../components/ui/Skeleton";
+import { WeeklyTimetable } from "../../components/WeeklyTimetable";
 import { useAsync } from "../../lib/useAsync";
-import { currentPeriodIndex, fetchClassTimetable, fetchStudentSchedule, onApi, studentCapabilities, todayWeekday } from "@figbloom/shared";
+import { fetchClassTimetable, fetchStudentSchedule, onApi, studentCapabilities } from "@figbloom/shared";
 
 /**
  * The weekly timetable is real per-class data (timetable_slots), fetched
  * once the student's class is known. Desktop gets the whole week as one
- * grid instead of a single scrollable day.
+ * grid instead of a single scrollable day (`WeeklyTimetable`, which a
+ * parent's Timetable page draws too).
  */
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"] as const;
-const DAY_LABEL: Record<(typeof DAYS)[number], string> = {
-  Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday",
-};
-interface PeriodRow {
-  i: number;
-  time: string;
-}
-
 export function StudentTimetable() {
   const { tenant } = useTenantSession();
   const higherEd = tenant.institution_type === "higher_ed";
@@ -82,50 +74,17 @@ export function StudentTimetable() {
   }
 
   const week = timetable ?? { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [] };
-  const periodCount = Math.max(...DAYS.map((d) => week[d].length), 0);
-  const rows: PeriodRow[] = Array.from({ length: periodCount }, (_, i) => ({
-    i,
-    time: DAYS.map((d) => week[d][i]?.[0]).find(Boolean) ?? "",
-  }));
-
-  const nowDay = todayWeekday();
-  const nowIdx = nowDay ? currentPeriodIndex(week[nowDay]) : -1;
 
   return (
     <>
       <PageHead eyebrow="Timetable" title={data.className || "Timetable"} blurb="Your full week, period by period." />
 
       <div className="px-7 py-6">
-        <DataTable
-          title="Weekly timetable"
-          minWidth="920px"
-          columns={[
-            { key: "time", header: "Time", width: "0.55fr", render: (r: PeriodRow) => <Mono>{r.time}</Mono> },
-            ...DAYS.map((d) => ({
-              key: d,
-              header: DAY_LABEL[d],
-              width: "1fr",
-              render: (r: PeriodRow) => {
-                const period = week[d][r.i];
-                const isNow = d === nowDay && r.i === nowIdx;
-                if (!period) return <span className="text-[12px] text-ink-faint">—</span>;
-                return (
-                  <div className={`rounded-md px-2 py-1 ${isNow ? "bg-orange-soft" : ""}`}>
-                    <Cell sub={[period[2], period[3]].filter(Boolean).join(" · ")}>{period[1]}</Cell>
-                    {isNow && <span className="mt-1 inline-block rounded-full bg-orange px-2 py-0.5 text-[10px] font-bold text-white">NOW</span>}
-                  </div>
-                );
-              },
-            })),
-          ]}
-          rows={rows}
-          rowKey={(r) => String(r.i)}
-          empty={{
-            title: "No timetable set",
-            body: onApi()
-              ? "This class's timetable has not been published yet. Ask the school office."
-              : "This class does not have a timetable configured yet.",
-          }}
+        <WeeklyTimetable
+          week={week}
+          emptyBody={onApi()
+            ? "This class's timetable has not been published yet. Ask the school office."
+            : "This class does not have a timetable configured yet."}
         />
       </div>
     </>

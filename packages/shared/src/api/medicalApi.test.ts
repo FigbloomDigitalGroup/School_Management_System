@@ -98,11 +98,11 @@ describe("what the sick bay screen offers", () => {
       recordOpenAuditVisibleToSchool: true,
     });
     // W2.2 and W2.3: the visit history, the visit half of the reports, the time in, the medicine given and the register mark are on;
-    // the round, the requests and the compliance report are not.
+    // the round and the compliance report are on too (the school-wide lists and the stop call exist); the requests are not.
     initBackend({ kind: "api", apiUrl: BASE });
     expect(medicalCapabilities()).toEqual({
       visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-      medicationRound: false, medicationRequests: false, reports: true, medicationCompliance: false, guardianNoticesEmitted: true, recordOpenAudited: true,
+      medicationRound: true, medicationRequests: false, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
       recordOpenAuditVisibleToSchool: false,
     });
   });
@@ -280,13 +280,30 @@ describe("logging and changing a visit", () => {
 });
 
 describe("a learner's health record", () => {
-  it("reads it into the screen's shape: no blood group for 'unknown', blanks as nothing, and nothing for what the API does not hold", async () => {
+  it("reads it into the screen's shape: no blood group for 'unknown', blanks as nothing, and nothing for the details the profile has none of", async () => {
     boot({ [`GET ${H}/learners/${L1}/profile`]: { body: { profile: apiProfile({ blood_group: "unknown", dietary_notes: "  " }) } } });
     expect(await fetchStudentHealth(L1)).toMatchObject({
       student_id: L1, allergies: ["Peanuts"], medical_conditions: ["Asthma"], blood_group: null, dietary_needs: null, notes: "Call the mother first",
       medications: null, special_needs: null, doctor_name: null, emergency_phone: null,
     });
     expect(studentHealthFromApi(apiProfile() as never).blood_group).toBe("O+");
+  });
+
+  it("reads the medicines, support needs, family doctor and emergency contact the profile holds", async () => {
+    boot({
+      [`GET ${H}/learners/${L1}/profile`]: {
+        body: {
+          profile: apiProfile({
+            medications: "Salbutamol", special_needs: "Front seat", doctor_name: "Dr Njeri", doctor_phone: "0711", emergency_name: "Grace Ochieng",
+            emergency_relationship: "Mother", emergency_phone: "0712",
+          }),
+        },
+      },
+    });
+    expect(await fetchStudentHealth(L1)).toMatchObject({
+      medications: "Salbutamol", special_needs: "Front seat", doctor_name: "Dr Njeri", doctor_phone: "0711", emergency_name: "Grace Ochieng",
+      emergency_relationship: "Mother", emergency_phone: "0712",
+    });
   });
 
   it("answers nothing when there is no record or the person may not read it", async () => {
@@ -303,6 +320,7 @@ describe("a learner's health record", () => {
     const saved = await saveStudentHealth(T, L1, { ...emptyHealth(), allergies: [" Peanuts ", "peanuts", "Eggs"], medical_conditions: ["Asthma"] });
     expect(api.callsTo(`PUT ${H}/learners/${L1}/profile`)[0]!.body).toEqual({
       blood_group: "unknown", allergies: ["Peanuts", "Eggs"], chronic_conditions: ["Asthma"], dietary_notes: "", emergency_notes: "",
+      medications: "", special_needs: "", doctor_name: "", doctor_phone: "", emergency_name: "", emergency_relationship: "", emergency_phone: "",
     });
     expect(saved.dietary_needs).toBeNull();
     expect(saved.blood_group).toBeNull();
@@ -314,12 +332,17 @@ describe("a learner's health record", () => {
     expect(api.callsTo(`PUT ${H}/learners/${L1}/profile`)[0]!.body).toMatchObject({ blood_group: "O+", dietary_notes: "No pork", emergency_notes: "Call the mother first" });
   });
 
-  it("refuses a record with details the API cannot hold, before sending anything, and names them", async () => {
-    boot({ [`PUT ${H}/learners/${L1}/profile`]: { body: { profile: apiProfile() } } });
-    const err = await saveStudentHealth(T, L1, { ...emptyHealth(), medications: "Salbutamol", doctor_name: "Dr Njeri", emergency_phone: "0712" }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(NotOnApiError);
-    expect((err as Error).message).toContain("medicines taken, family doctor, emergency contact");
-    expect(api.calls).toHaveLength(0);
+  it("sends the medicines, family doctor and emergency contact too: the API holds them now, so nothing is refused", async () => {
+    boot({
+      [`PUT ${H}/learners/${L1}/profile`]: {
+        body: { profile: apiProfile({ medications: "Salbutamol", doctor_name: "Dr Njeri", emergency_phone: "0712" }) },
+      },
+    });
+    const saved = await saveStudentHealth(T, L1, { ...emptyHealth(), medications: " Salbutamol ", doctor_name: "Dr Njeri", emergency_phone: "0712" });
+    expect(api.callsTo(`PUT ${H}/learners/${L1}/profile`)[0]!.body).toMatchObject({
+      medications: "Salbutamol", doctor_name: "Dr Njeri", doctor_phone: "", emergency_phone: "0712", emergency_name: "", special_needs: "",
+    });
+    expect(saved).toMatchObject({ medications: "Salbutamol", doctor_name: "Dr Njeri", emergency_phone: "0712" });
   });
 
   it("passes a refusal to save on", async () => {
@@ -718,12 +741,85 @@ describe("sick bay notices to guardians (W2.4)", () => {
   });
 });
 
+describe("medication schedules, doses and stopping a schedule", () => {
+  const S1 = "a1111111-1111-4111-8111-111111111111";
+  const AU1 = "b1111111-1111-4111-8111-111111111111";
+  const apiSchedule = (o: Record<string, unknown> = {}) => ({
+    id: S1, tenant_id: T, authorization_id: AU1, learner_id: L1, schedule_times: ["08:00", "20:00"], window_minutes: 30, active: true,
+    cancelled_at: null, cancelled_reason: null, created_at: "2026-11-10T08:00:00Z", ...o,
+  });
+  const apiAuthorization = (o: Record<string, unknown> = {}) => ({
+    id: AU1, tenant_id: T, learner_id: L1, medication_name: "Salbutamol", dosage_instruction: "2 puffs", frequency_instruction: "Twice a day", route: "inhaled",
+    start_date: "2026-11-01", end_date: "2026-11-30", status: "approved", guardian_consent_status: "granted", ...o,
+  });
+
+  it("reads the school's schedules with the medicine from the authorization and the learner's name and class, and keeps the ones running in the range", async () => {
+    boot({
+      [`GET ${H}/medications/schedules`]: list("schedules", [apiSchedule(), apiSchedule({ id: "a2222222-2222-4222-8222-222222222222", authorization_id: "b2222222-2222-4222-8222-222222222222" })]),
+      [`GET ${H}/medications/authorizations`]: list("authorizations", [
+        apiAuthorization(),
+        apiAuthorization({ id: "b2222222-2222-4222-8222-222222222222", medication_name: "Old course", start_date: "2026-01-01", end_date: "2026-01-31" }),
+      ]),
+      [`GET ${P}/learners/${L1}`]: { body: { learner: apiLearner() } },
+      ...classRoutes(L1),
+    });
+    const schedules = await fetchSchedules(T, "2026-11-01", "2026-11-30");
+    expect(schedules).toHaveLength(1);
+    expect(schedules[0]).toMatchObject({
+      id: S1, student_id: L1, drug: "Salbutamol", dose: "2 puffs", times: ["08:00", "20:00"], starts_on: "2026-11-01", ends_on: "2026-11-30",
+      stopped_at: null, notes: "Twice a day", students: { full_name: "Amina Ochieng", admission_no: "ADM-1001", classes: { name: "Form 1 East" } },
+    });
+    expect(api.callsTo(`GET ${H}/medications/schedules`)[0]!.query.get("limit")).toBe("200");
+  });
+
+  it("reads no schedules, and nothing else, for someone who may not read them (school administrators only)", async () => {
+    boot({
+      [`GET ${H}/medications/schedules`]: refused("forbidden", 403),
+      [`GET ${H}/medications/authorizations`]: refused("forbidden", 403),
+    });
+    expect(await fetchSchedules(T, "2026-11-01", "2026-11-30")).toEqual([]);
+    expect(api.calls).toHaveLength(2);
+  });
+
+  it("reads the school's doses for the range, with a correction replacing the outcome it corrects, and leaves out held and exception doses", async () => {
+    const mar = (id: string, outcome: string, scheduledFor: string) => ({
+      id, schedule_id: S1, authorization_id: AU1, learner_id: L1, scheduled_for: scheduledFor, administered_at: outcome === "administered" ? scheduledFor : null,
+      administered_by: U1, outcome, exception_reason: null, notes: null, created_at: scheduledFor,
+    });
+    boot({
+      [`GET ${H}/medications/administrations`]: {
+        body: {
+          records: [mar("m1", "administered", "2026-11-23T08:00:00Z"), mar("m2", "missed", "2026-11-22T08:00:00Z"), mar("m3", "held", "2026-11-21T08:00:00Z")],
+          corrections: [{ id: "c1", mar_id: "m2", corrected_outcome: "refused", correction_reason: "Re-checked", corrected_by: U1, created_at: "2026-11-22T10:00:00Z" }],
+          page: page(),
+        },
+      },
+    });
+    const doses = await fetchDoses(T, "2026-11-01", "2026-11-30");
+    expect(Object.fromEntries(doses.map((d) => [d.id, d.status]))).toEqual({ m1: "given", m2: "refused" });
+    const q = api.callsTo(`GET ${H}/medications/administrations`)[0]!.query;
+    expect([q.get("from"), q.get("to"), q.get("limit")]).toEqual(["2026-11-01", "2026-11-30", "200"]);
+  });
+
+  it("reads no doses for someone who may not read them", async () => {
+    boot({ [`GET ${H}/medications/administrations`]: refused("forbidden", 403) });
+    expect(await fetchDoses(T, "2026-11-01", "2026-11-30")).toEqual([]);
+  });
+
+  it("stops a schedule with one call, and passes a refusal on", async () => {
+    boot({ [`POST ${H}/medications/schedules/${S1}/stop`]: { body: { schedule: { id: S1, active: false, cancelled_at: "2026-11-24T09:00:00Z", cancelled_reason: null } } } });
+    await stopSchedule(S1);
+    const calls = api.callsTo(`POST ${H}/medications/schedules/${S1}/stop`);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toEqual({});
+    api.on(`POST ${H}/medications/schedules/${S1}/stop`, refused("forbidden", 403, "Missing permission"));
+    await expect(stopSchedule(S1)).rejects.toMatchObject({ code: "forbidden" });
+  });
+});
+
 describe("what the API cannot do, which throws before any call", () => {
   it.each([
-    ["medication schedules", () => fetchSchedules(T, "2026-11-01", "2026-11-30")],
-    ["medication doses", () => fetchDoses(T, "2026-11-01", "2026-11-30")],
     ["saving a schedule", () => saveSchedule(T, {} as never)],
-    ["stopping a schedule", () => stopSchedule("s1")],
     ["recording a dose", () => recordDose(T, { schedule: {} as never, day: "2026-11-24", time: "08:00" }, "given")],
     ["pending medication requests", () => fetchPendingRequests(T)],
     ["approving a request", () => approveRequest("r1", { drug: "x", dose: "y", times: ["08:00"], starts_on: "2026-11-24", ends_on: null, notes: "" })],

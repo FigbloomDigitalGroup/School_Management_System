@@ -87,7 +87,7 @@ const shortDate = (dateOnly: string): string => new Date(`${dateOnly}T00:00:00`)
 
 /**
  * The API's class has a year and a name but no education level (finding parent-1, docs/web-on-api/parent-pages.md), and the level picks the grading scheme and whether the
- * child is on the CBE rubric. Read it from the class's own name where it says ("Form 2 West", "Grade 4", "PP1"), then from the year
+ * child is on the CBE rubric. Read it from the class's own name where it says ("Form 2 West", "Grade 4", "PP1", "Playgroup"), then from the year
  * where the year is unambiguous (7 to 12 are CBE junior and senior school; 5 and 6 can only be primary), and for years 1 to 4, which
  * are a Form, a primary Grade or a pre-primary year, from what the child has results in: strand levels and no exam marks is CBE.
  * Anything else is read as the 8-4-4 Form, as the app always read a class with no level.
@@ -96,6 +96,9 @@ export function levelOfChildClass(cls: { name: string; form_level: number | null
   if (!cls) return "secondary";
   const name = cls.name;
   if (/\bform\b/i.test(name)) return "secondary";
+  // Playgroup is year 1 like Form 1, Grade 1 and PP1, so only its name can tell it apart here. A Playgroup class called something else ("Baby class")
+  // is read like any other year-1 class: the API should send the class's education_level so this guess can go.
+  if (/\bplay\s?group\b/i.test(name)) return "playgroup";
   if (/\bpp\s?[12]\b/i.test(name)) return "pre_primary";
   const year = cls.form_level;
   if (year !== null) {
@@ -308,6 +311,7 @@ export async function apiLoadParentData(): Promise<ParentData> {
       invoiceId: inv?.id ?? null,
       balance: inv ? Math.max(inv.balance_minor, 0) : 0,
       billed: inv ? inv.total_minor : 0,
+      credit: inv ? Math.max(inv.paid_minor - inv.total_minor, 0) : 0,
       charges: inv ? chargesFromInvoice(inv, k.learner_id) : [],
       feeLines: inv ? inv.lines.map((l, i) => ({ id: `${inv.id}:line:${i}`, name: l.name, amountCents: l.amount_minor })) : [],
       dueOn: inv?.due_on ?? null,

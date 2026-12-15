@@ -44,7 +44,9 @@ export const CBC_SCALE: GradeBand[] = [
 export const SCHEMES: Record<GradingSchemeId, GradeBand[]> = { kcse: KCSE_SCALE, cbc: CBC_SCALE };
 
 const K12_SCHEME_REGISTRY: Record<string, Partial<Record<ClassLevel, GradingSchemeId>>> = {
-  KE: { pre_primary: "cbc", primary: "cbc", junior_secondary: "cbc", senior_school: "cbc", secondary: "kcse" },
+  // Playgroup is judged like the rest of the early years (the four-level rubric) until the owner says otherwise. If it were left out, gradingSchemeFor
+  // would fall back to "kcse" without any error and a Playgroup class would be graded A to E.
+  KE: { playgroup: "cbc", pre_primary: "cbc", primary: "cbc", junior_secondary: "cbc", senior_school: "cbc", secondary: "kcse" },
 };
 
 // ---------------------------------------------------------------- CBE rubric
@@ -57,7 +59,7 @@ const K12_SCHEME_REGISTRY: Record<string, Partial<Record<ClassLevel, GradingSche
  */
 export interface RubricLevel { code: string; label: string; points: number }
 
-/** Four levels — pre-primary and primary. */
+/** Four levels — playgroup, pre-primary and primary. */
 export const CBC_RUBRIC_4: RubricLevel[] = [
   { code: "EE", label: "Exceeding expectations", points: 4 },
   { code: "ME", label: "Meeting expectations", points: 3 },
@@ -78,7 +80,8 @@ export const CBC_RUBRIC_8: RubricLevel[] = [
 ];
 
 const RUBRIC_REGISTRY: Record<string, Partial<Record<ClassLevel, RubricLevel[]>>> = {
-  KE: { pre_primary: CBC_RUBRIC_4, primary: CBC_RUBRIC_4, junior_secondary: CBC_RUBRIC_8, senior_school: CBC_RUBRIC_8 },
+  // Left out, rubricFor would answer null and a Playgroup class would be read as an 8-4-4 class graded by exam marks.
+  KE: { playgroup: CBC_RUBRIC_4, pre_primary: CBC_RUBRIC_4, primary: CBC_RUBRIC_4, junior_secondary: CBC_RUBRIC_8, senior_school: CBC_RUBRIC_8 },
 };
 
 /** The rubric a class is judged on, or null where it's graded by exam marks instead (8-4-4 Forms). */

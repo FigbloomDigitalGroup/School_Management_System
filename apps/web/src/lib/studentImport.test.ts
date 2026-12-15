@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { csvTemplate, parseStudentCsv, type ParseContext } from "./studentImport";
+import { buildClassIndex, classKey, csvTemplate, parseStudentCsv, type ParseContext } from "./studentImport";
 
 /**
  * QA 11 (FIG-1244): the learner CSV import, as the People screen runs it before anything is written. parseStudentCsv() is the
@@ -117,6 +117,47 @@ describe("required fields and values", () => {
   });
   it.fails("QA11-BOARDING FIG-1423: a boarding value that is neither yes nor no ('yess', 'maybe') is flagged, not quietly read as a day scholar", () => {
     expect(parse([HEADER, "1,A,male,Form 1 East,yess,"])[0]!.errors.length).toBeGreaterThan(0);
+  });
+});
+
+describe("class names written by another system", () => {
+  // The school's own spellings; the file below carries a stray " ." where its old system had no stream ("Grade 3 .").
+  const index = buildClassIndex([{ id: "c-g1", name: "Grade 1" }, { id: "c-g3", name: "Grade 3" }, { id: "c-pp1", name: "PP1 Green" }]);
+  const c = (v: string) => parse([HEADER, `1,A,male,${v},no,`], { classIdByName: index, existingAdmissionNos: new Set() })[0]!;
+  it("a stray full stop or comma at either end, and doubled spaces, still find the class", () => {
+    for (const v of ["Grade 3 .", "Grade 3.", '"grade 3 ,"', "  Grade   3  ", "Grade\u00a03", "-Grade 3-", "PP1  Green ."]) expect(c(v).errors, v).toEqual([]);
+  });
+  it("it is the same class that is found, not just any class", () => {
+    expect(index.get(classKey("Grade 3 ."))).toBe("c-g3");
+    expect(index.get(classKey("Grade 1 ."))).toBe("c-g1");
+    expect(index.get(classKey("pp1 green"))).toBe("c-pp1");
+  });
+  it("a different class is still not found, and the message quotes the file's own words", () => {
+    expect(c("Grade 5 .").errors).toEqual(['"Grade 5 ." is not one of this school\'s classes.']);
+    expect(c("Grade 30").errors).toEqual(['"Grade 30" is not one of this school\'s classes.']);
+    expect(c("Grade 3 Blue").errors).toEqual(['"Grade 3 Blue" is not one of this school\'s classes.']);
+    expect(c("Grade3").errors).toEqual(['"Grade3" is not one of this school\'s classes.']);
+  });
+  it("a class whose name is only punctuation is compared as written: '-' finds it, '.' does not, and nothing is stored under a blank key", () => {
+    const odd = buildClassIndex([{ id: "c-dash", name: "-" }, { id: "c-g3", name: "Grade 3" }]);
+    const row = (v: string) => parse([HEADER, `1,A,male,${v},no,`], { classIdByName: odd, existingAdmissionNos: new Set() })[0]!;
+    expect(odd.has("")).toBe(false);
+    expect(odd.get(classKey("-"))).toBe("c-dash");
+    expect(row("-").errors).toEqual([]);
+    expect(row(".").errors).toEqual(['"." is not one of this school\'s classes.']);
+    expect(row("Grade 3 .").errors).toEqual([]);
+  });
+  it("a school class that is itself written 'Grade 3 .' is found by 'Grade 3' as well", () => {
+    expect(buildClassIndex([{ id: "x", name: "Grade 3 ." }]).get(classKey("Grade 3"))).toBe("x");
+  });
+  it("two school classes that differ only by that punctuation are never guessed between: neither is found", () => {
+    const clash = buildClassIndex([{ id: "a", name: "Grade 3" }, { id: "b", name: "Grade 3." }, { id: "c", name: "Grade 4" }]);
+    expect(clash.get(classKey("Grade 3"))).toBeUndefined();
+    expect(clash.get(classKey("Grade 3 ."))).toBeUndefined();
+    expect(clash.get(classKey("Grade 4"))).toBe("c");
+  });
+  it("the same class listed twice is still found", () => {
+    expect(buildClassIndex([{ id: "a", name: "Grade 3" }, { id: "a", name: "Grade 3" }]).get("grade 3")).toBe("a");
   });
 });
 

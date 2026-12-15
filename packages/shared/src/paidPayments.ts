@@ -1,3 +1,6 @@
+import { apiClient } from "./api/client";
+import { activeTenantId } from "./api/peopleApi";
+import { onApi } from "./backend";
 import { supabase } from "./supabase";
 import type { Payment } from "./types";
 
@@ -45,6 +48,37 @@ export function flattenInvoicePayments(invoices: InvoiceWithPayments[]): PaidPay
 /** In the shape of one query's answer, so it sits among the other reads of a Promise.all. */
 export async function fetchPaidPayments(studentIds: string[]): Promise<{ data: PaidPaymentRow[]; error: { message: string } | null }> {
   if (!studentIds.length) return { data: [], error: null };
+  if (onApi()) {
+    try {
+      const tenantId = activeTenantId();
+      const rows: PaidPaymentRow[] = [];
+      for (const sid of studentIds) {
+        const res = await apiClient().get("/v1/tenants/{tenantId}/me/children/{learnerId}/fees", {
+          path: { tenantId, learnerId: sid },
+          tenantId,
+        });
+        for (const inv of res.invoices) {
+          for (const p of inv.payments ?? []) {
+            rows.push({
+              id: p.id,
+              amount_cents: p.amount_minor,
+              method: (p.method as Payment["method"]) ?? "mpesa",
+              mpesa_receipt: p.mpesa_receipt ?? null,
+              reference: p.reference ?? p.mpesa_receipt ?? null,
+              msisdn: null,
+              completed_at: p.completed_at ?? p.created_at,
+              created_at: p.created_at,
+              fee_invoices: { student_id: sid },
+            });
+          }
+        }
+      }
+      rows.sort((a, b) => (b.completed_at ?? "").localeCompare(a.completed_at ?? ""));
+      return { data: rows, error: null };
+    } catch (err) {
+      return { data: [], error: { message: err instanceof Error ? err.message : "Could not load payments." } };
+    }
+  }
   const { data, error } = await supabase()
     .from("fee_invoices")
     .select("student_id, payments!inner(id, amount_cents, method, mpesa_receipt, reference, msisdn, completed_at, created_at)")

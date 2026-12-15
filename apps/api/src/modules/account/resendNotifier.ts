@@ -1,6 +1,8 @@
 import { logError, logInfo } from "../../log.js";
+import { accountEmail, type AccountEmail } from "./accountEmail.js";
 import type { AccountMessage, AccountNotifier, DeliveryResult } from "./notifier.js";
-import { INVITATION_TTL_HOURS, ORG_SIGNUP_SETUP_TTL_DAYS, ORG_SIGNUP_VERIFY_TTL_HOURS, RESET_TTL_MINUTES } from "./service.js";
+
+export { accountEmail, type AccountEmail };
 
 /**
  * Account e-mail (invitations and password resets) through Resend (https://resend.com).
@@ -19,78 +21,6 @@ export interface ResendNotifierOptions {
   linkBaseUrl: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
-}
-
-export interface AccountEmail {
-  subject: string;
-  text: string;
-  html: string;
-}
-
-const escapeHtml = (s: string) =>
-  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
-function render(subject: string, lead: string, action: string, link: string, after: string): AccountEmail {
-  const text = `${lead}\n\n${action}:\n${link}\n\n${after}\n\nFigBloom School Management`;
-  const html =
-    `<p>${escapeHtml(lead)}</p>` +
-    `<p><a href="${escapeHtml(link)}">${escapeHtml(action)}</a></p>` +
-    `<p>If the button does not work, copy this address into your browser:<br>${escapeHtml(link)}</p>` +
-    `<p>${escapeHtml(after)}</p>` +
-    `<p>FigBloom School Management</p>`;
-  return { subject, text, html };
-}
-
-/** The e-mail for one account message, or null when this kind is not sent by e-mail. */
-export function accountEmail(message: AccountMessage, linkBaseUrl: string): AccountEmail | null {
-  const token = encodeURIComponent(message.token);
-  switch (message.kind) {
-    case "invitation":
-      return render(
-        "You're invited to FigBloom",
-        "You have been invited to FigBloom School Management.",
-        "Accept the invitation and choose your password",
-        `${linkBaseUrl}/accept-invite?token=${token}`,
-        `The link works once and expires in ${INVITATION_TTL_HOURS} hours. If you did not expect this e-mail, you can ignore it.`,
-      );
-    case "password_reset":
-      return render(
-        "Reset your FigBloom password",
-        "We received a request to reset the password for this e-mail address.",
-        "Choose a new password",
-        `${linkBaseUrl}/reset-password?token=${token}`,
-        `The link works once and expires in ${RESET_TTL_MINUTES} minutes. If you did not ask for this, ignore this e-mail: your password stays the same.`,
-      );
-    case "guardian_invitation":
-      // Guardian invitations carry no address (they are handed over as a code or QR by the school).
-      return null;
-    // The three organisation sign-up messages carry no text typed by the person (no name, no organisation): the address alone says who.
-    case "org_signup_verify":
-      return render(
-        "Confirm your e-mail address for FigBloom",
-        "Someone asked to register an organisation on FigBloom School Management with this e-mail address.",
-        "Confirm this e-mail address",
-        `${linkBaseUrl}/signup/verify?token=${token}`,
-        `The link works once and expires in ${ORG_SIGNUP_VERIFY_TTL_HOURS} hours. After you confirm, our team reviews the request and writes to you again. If this was not you, ignore this e-mail: nothing is created until you confirm.`,
-      );
-    case "org_signup_approved":
-      return render(
-        "Your FigBloom organisation is approved",
-        "Your request to register an organisation on FigBloom School Management has been approved.",
-        "Choose your password",
-        `${linkBaseUrl}/reset-password?token=${token}`,
-        `The link works once and expires in ${ORG_SIGNUP_SETUP_TTL_DAYS} days. After you choose a password, sign in with this e-mail address.`,
-      );
-    case "org_signup_rejected": {
-      const lead = "Thank you for asking to register an organisation on FigBloom School Management. We could not approve the request.";
-      const after = "If you think this is a mistake, reply to the e-mail you have from us or write to the FigBloom team.";
-      return {
-        subject: "About your FigBloom organisation request",
-        text: `${lead}\n\n${after}\n\nFigBloom School Management`,
-        html: `<p>${escapeHtml(lead)}</p><p>${escapeHtml(after)}</p><p>FigBloom School Management</p>`,
-      };
-    }
-  }
 }
 
 export function createResendNotifier(opts: ResendNotifierOptions): AccountNotifier {

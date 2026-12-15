@@ -1,13 +1,13 @@
 import {
-  apiArchiveClass, apiCreateClass, apiCreateClasses, apiCreateSubject, apiCreateSubjects, apiFetchClassSubjects, apiFetchClassesOverview, apiFetchSubjects,
-  apiFetchTermSetup, apiSaveSchoolAccent, apiSaveSchoolDetails, apiSaveSchoolPaymentMethods, apiSetClassRoom, apiSetClassSubjectTeacher, apiSetClassTeacher, apiStartTerm,
-  apiUpdateSubject,
+  apiFetchPromotionRoster, apiArchiveClass, apiCreateClass, apiCreateClasses, apiCreateSubject, apiCreateSubjects, apiFetchClassSubjects, apiFetchClassesOverview, apiFetchSubjects,
+  apiFetchTermSetup, apiSaveSchoolAccent, apiSaveSchoolDetails, apiSaveSchoolLevel, apiSaveSchoolPaymentMethods, apiSetClassRoom, apiSetClassSubjectTeacher, apiSetClassTeacher, apiStartTerm,
+  apiUpdateSubject, apiUpdateTerm,
 } from "./api/setupApi";
 import { onApi } from "./backend";
-import { NotOnApiError } from "./capabilities";
-import { subjectOffered, yearSortKey, type Pathway } from "./levels";
+import { NotOnApiError, setupCapabilities } from "./capabilities";
+import { levelsForSchool, subjectOffered, yearSortKey, type Pathway } from "./levels";
 import { supabase } from "./supabase";
-import type { ClassGroup, ClassLevel, Profile, Subject, Term } from "./types";
+import type { ClassGroup, ClassLevel, Profile, Subject, Tenant, Term } from "./types";
 
 /**
  * Setting a school up (FIG-1897): its classes, its term and details, promoting a class at the year's end, its subjects
@@ -24,10 +24,19 @@ import type { ClassGroup, ClassLevel, Profile, Subject, Term } from "./types";
 
 interface TeacherOption { id: string; full_name: string }
 
+/**
+ * The levels a person may pick when adding a class or a subject on THIS backend: the school's (`levelsForSchool`) less the ones the backend cannot
+ * store. Playgroup is API only (`setupCapabilities().playgroupLevel`): the old Supabase database has no such level, so that build never offers it.
+ */
+export function pickableLevels(school: Pick<Tenant, "level" | "level_known">): ClassLevel[] {
+  const caps = setupCapabilities();
+  return levelsForSchool(school).filter((l) => l !== "playgroup" || caps.playgroupLevel);
+}
+
 // ---------------------------------------------------------------- classes
 
 export interface ClassesOverview {
-  /** Youngest year first (PP1 … Grade 12, then Form 1 … 4), then by name. */
+  /** Youngest year first (Playgroup, PP1 … Grade 12, then Form 1 … 4), then by name. */
   classes: ClassGroup[];
   teachers: TeacherOption[];
   subjects: { id: string; name: string }[];
@@ -185,6 +194,23 @@ export async function startTerm(input: { tenantId: string; year: number; index: 
   if (error) throw error;
 }
 
+/** Updates an existing term's label and/or dates. */
+export async function updateTerm(input: {
+  tenantId: string;
+  termId: string;
+  label?: string;
+  startsOn?: string;
+  endsOn?: string;
+}): Promise<Term | void> {
+  if (onApi()) return apiUpdateTerm(input);
+  const patch: Record<string, unknown> = {};
+  if (input.label !== undefined) patch.name = input.label.trim();
+  if (input.startsOn !== undefined) patch.starts_on = input.startsOn;
+  if (input.endsOn !== undefined) patch.ends_on = input.endsOn;
+  const { error } = await supabase().from("terms").update(patch).eq("tenant_id", input.tenantId).eq("id", input.termId);
+  if (error) throw error;
+}
+
 export async function saveSchoolDetails(tenantId: string, details: { name: string; county: string; moeRegistration: string }): Promise<void> {
   if (onApi()) return apiSaveSchoolDetails(tenantId, details);
   const { error } = await supabase().rpc("set_school_details", {
@@ -223,13 +249,23 @@ export async function saveSchoolAccent(tenantId: string, accent: string): Promis
   if (error) throw error;
 }
 
+/** Sets the school's kind (primary, secondary or combined). API only (`setupCapabilities().schoolLevel`): Supabase has no call for it. */
+export async function saveSchoolLevel(tenantId: string, level: Tenant["level"]): Promise<void> {
+  if (!onApi()) throw new Error("Changing the school type is only available on the new system.");
+  return apiSaveSchoolLevel(tenantId, level);
+}
+
 // ---------------------------------------------------------------- promoting a class
 
 export interface PromotionRosterRow { id: string; full_name: string; admission_no: string; profile_id: string | null }
 
-/** The class's active learners, by name. */
+/**
+ * The class's active learners, by name. On the API (W2.15) it is the class's active memberships of active learners; `profile_id` is
+ * null there. The rest of this section is Supabase's three separate writes: on the API a class is promoted by ONE call, `apiPromoteClass`
+ * (api/setupApi.ts), which the screen makes itself, so the functions below say what they cannot do there.
+ */
 export async function fetchPromotionRoster(classId: string): Promise<PromotionRosterRow[]> {
-  if (onApi()) throw new NotOnApiError("Promoting a class");
+  if (onApi()) return apiFetchPromotionRoster(classId);
   const { data, error } = await supabase()
     .from("students").select("id, full_name, admission_no, profile_id").eq("class_id", classId).eq("active", true).order("full_name")
     .returns<PromotionRosterRow[]>();
@@ -242,7 +278,7 @@ export async function fetchPromotionRoster(classId: string): Promise<PromotionRo
  * against. A learner with no marks on record has no entry, so the bulk action leaves them untouched rather than guessing.
  */
 export async function fetchLatestExamMeans(tenantId: string, studentIds: string[]): Promise<Map<string, number>> {
-  if (onApi()) throw new NotOnApiError("Promoting a class");
+  if (onApi()) throw new NotOnApiError("Promoting by exam mean");
   const out = new Map<string, number>();
   if (!studentIds.length) return out;
   const { data: examRows, error: e1 } = await supabase()
@@ -270,21 +306,21 @@ export async function fetchLatestExamMeans(tenantId: string, studentIds: string[
 
 /** Takes learners off the roll (graduated, or withdrawn). A plain update: no archive stamp, as before (FIG-1420). */
 export async function markLearnersLeft(studentIds: string[]): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Promoting a class");
+  if (onApi()) throw new NotOnApiError("Taking learners off the roll in a separate step");
   const { error } = await supabase().from("students").update({ active: false }).in("id", studentIds);
   if (error) throw error;
 }
 
 /** Moves learners to another class. */
 export async function moveLearnersToClass(classId: string, studentIds: string[]): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Promoting a class");
+  if (onApi()) throw new NotOnApiError("Moving learners to another class in a separate step");
   const { error } = await supabase().from("students").update({ class_id: classId }).in("id", studentIds);
   if (error) throw error;
 }
 
 /** Every guardian's profile id, by learner. */
 export async function fetchGuardianProfileIds(studentIds: string[]): Promise<Map<string, string[]>> {
-  if (onApi()) throw new NotOnApiError("Promoting a class");
+  if (onApi()) throw new NotOnApiError("Finding the guardians to notify");
   const { data, error } = await supabase()
     .from("guardians").select("student_id, profile_id")
     .in("student_id", studentIds)
@@ -335,7 +371,7 @@ export interface NewSubject {
   level?: ClassLevel | null;
   minFormLevel: number | null;
   maxFormLevel: number | null;
-  /** The KICD learning area it was added from. Supabase only: the API's subject has no such link, and refuses one (NotOnApiError). */
+  /** The KICD learning area it was added from: a `learning_areas` id on Supabase, the school's own learning area's id on the API (linked once the subject is made). */
   learningAreaId?: string;
 }
 

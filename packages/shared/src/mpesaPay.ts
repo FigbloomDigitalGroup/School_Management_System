@@ -1,4 +1,4 @@
-import { apiPayWithMpesa } from "./api/parentPayApi";
+import { apiFetchMpesaPromptAvailable, apiFetchPaymentMethods, apiPayWithMpesa } from "./api/parentPayApi";
 import { onApi } from "./backend";
 import { supabase } from "./supabase";
 import { EdgeError, invokeEdge } from "./edge";
@@ -139,6 +139,30 @@ export async function payWithMpesa(input: PayInput, options: PayOptions = {}): P
   }
 }
 
+/**
+ * What the pay button should show, from the capability and the school's own answer. `backendOffers` is `parentCapabilities().mpesaPrompt` (or the student's):
+ * whether this backend can send a prompt at all. Supabase decides by that alone, so its button is right the first time it is drawn and never changes. The API
+ * decides per school: until `fetchMpesaPromptAvailable` has answered (`answer` null or undefined) the family is shown "How to pay", the safe default, and
+ * `known` is false so a screen can wait before it opens the pay dialog. A failed answer is passed as false.
+ */
+export function mpesaPromptState(backendOffers: boolean, answer: boolean | null | undefined): { offered: boolean; known: boolean } {
+  if (!backendOffers) return { offered: false, known: true };
+  if (!onApi()) return { offered: true, known: true };
+  if (answer === null || answer === undefined) return { offered: false, known: false };
+  return { offered: answer, known: true };
+}
+
+/**
+ * Whether this school can send its families an M-Pesa prompt: the capability, and on the API build the school's own connection (it must have connected its
+ * own paybill and tested it; `apiFetchMpesaPromptAvailable`). Supabase has one platform-wide setup, so the capability is the whole answer there (a school
+ * that is not set up still answers 503 to the attempt, and the pay dialog says so). A backend that does not offer prompts at all is false without a call.
+ */
+export async function fetchMpesaPromptAvailable(tenantId: string, backendOffers: boolean): Promise<boolean> {
+  if (!backendOffers) return false;
+  if (onApi()) return apiFetchMpesaPromptAvailable(tenantId);
+  return true;
+}
+
 export interface PaymentMethods {
   paybill: string | null;
   till: string | null;
@@ -146,8 +170,9 @@ export interface PaymentMethods {
   notes: string | null;
 }
 
-/** The school's own ways to pay (paybill, till, bank, a note), as set in admin Settings. null when none are set. */
+/** The school's own ways to pay (paybill, till, bank, a note), as set in admin Settings. null when none are set. On the API build they come from the school record (apiFetchPaymentMethods). */
 export async function fetchPaymentMethods(tenantId: string): Promise<PaymentMethods | null> {
+  if (onApi()) return apiFetchPaymentMethods(tenantId);
   const { data } = await supabase()
     .from("tenants")
     .select("payment_paybill, payment_till, payment_bank_details, payment_notes")

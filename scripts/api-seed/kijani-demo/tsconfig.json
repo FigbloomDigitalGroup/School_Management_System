@@ -1,0 +1,6 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "types": ["node"] },
+  "include": ["./**/*.ts", "../totp.ts", "../../../packages/shared/src/api/**/*.ts"],
+  "exclude": ["../../../packages/shared/src/api/**/*.test.ts", "./**/*.test.ts"]
+}

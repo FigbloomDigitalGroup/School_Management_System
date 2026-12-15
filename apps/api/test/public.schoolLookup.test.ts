@@ -137,12 +137,12 @@ describe("public school lookup", () => {
     });
 
     it("a path that is not one address segment is an unknown route (the same 404 as any)", async () => {
-      for (const url of ["/v1/public/schools", "/v1/public/schools/school-a/members", "/v1/public/schools/school-a/", "/v1/public/school/school-a"]) {
+      for (const url of ["/v1/public/schools/school-a/members", "/v1/public/schools/school-a/", "/v1/public/school/school-a"]) {
         const r = await ctx.app.inject({ method: "GET", url });
         expect(r.statusCode, url).toBe(404);
         expect(r.json().error.code, url).toBe("not_found");
       }
-      // there is no list or search: other methods are not routes either
+      // there is no list without a query: /v1/public/schools requires ?q= (400), and POST is not a route
       const post = await ctx.app.inject({ method: "POST", url: "/v1/public/schools/school-a", payload: {} });
       expect(post.statusCode).toBe(404);
     });
@@ -334,8 +334,8 @@ describe("public school lookup", () => {
       expect([...ok.required].sort()).toEqual(["name", "tenant_id"]);
       expect(Object.keys(ok.properties).sort()).toEqual(["name", "tenant_id"]);
       expect(Object.keys(op.responses).sort()).toEqual(["200", "400", "404", "429"]);
-      // no other public operation under /v1/public lists or searches schools
-      expect(Object.keys(spec.paths).filter((p) => p.startsWith("/v1/public/"))).toEqual([PATH]);
+      // only the exact lookup and the bounded name search live under /v1/public/
+      expect(Object.keys(spec.paths).filter((p) => p.startsWith("/v1/public/")).sort()).toEqual(["/v1/public/schools", PATH]);
     });
   });
 });

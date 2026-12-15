@@ -21,6 +21,9 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   "POST /v1/tenants/{tenantId}/learners/{learnerId}/student-account/revoke": { reason: "Fixture reason" },
   "POST /v1/platform/schools": { school_name: "Fixture School", slug: "fixture-school", admin_email: "admin@fixture.example" },
   "POST /v1/tenants/{tenantId}/invitations": { email: "fixture@example.com", role: "staff" },
+  "POST /v1/tenants/{tenantId}/bulk-invitations/staff": { staff_ids: ["00000000-0000-4000-8000-000000000001"] },
+  "POST /v1/tenants/{tenantId}/bulk-invitations/guardians": { guardians: [{ guardian_id: "00000000-0000-4000-8000-000000000001" }] },
+  "POST /v1/tenants/{tenantId}/bulk-student-accounts": { learner_ids: ["00000000-0000-4000-8000-000000000001"] },
   "POST /v1/tenants/{tenantId}/finance/reconciliation-findings/{findingId}/assign": { owner_user_id: null },
   "POST /v1/tenants/{tenantId}/finance/payments/{paymentId}/withdraw-unacknowledged-prompt": { reason: "Fixture reason", evidence: "Fixture evidence" },
   "PATCH /v1/tenants/{tenantId}/guardians/{guardianId}": { full_name: "Fixture Guardian" },
@@ -28,12 +31,22 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   // present), so the schema generator produces {} and the refine would answer 400 first.
   "PATCH /v1/tenants/{tenantId}/learners/{learnerId}": { full_name: "Fixture Learner" },
   "PATCH /v1/tenants/{tenantId}/inventory/items/{itemId}": { name: "Fixture item revised" },
+  // FIG-1883: both bodies carry a cross-field rule the schema generator cannot satisfy (at least one NEMIS field; exactly one borrower)
+  "PATCH /v1/tenants/{tenantId}/learners/{learnerId}/nemis": { upi_no: "FIXTURE-UPI" },
+  "POST /v1/tenants/{tenantId}/finance/arrears/import": {
+    term_id: "00000000-0000-4000-8000-000000000001",
+    due_on: "2035-12-31",
+    items: [{ learner_id: "00000000-0000-4000-8000-000000000002", amount_minor: 100000 }],
+  },
+  "POST /v1/tenants/{tenantId}/library/loans": { book_id: "00000000-0000-4000-8000-000000000001", learner_id: "00000000-0000-4000-8000-000000000002", due_at: "2035-12-31T00:00:00.000Z" },
   "PATCH /v1/tenants/{tenantId}/school-profile": { county: "Nairobi" },
   "POST /v1/tenants/{tenantId}/staff": { full_name: "Fixture Staff" },
   // Stage 11: the patch body requires at least one field, so the empty sample would answer 400 before the gate.
   "PATCH /v1/tenants/{tenantId}/finance/fee-items/{feeItemId}": { name: "Fixture fee" },
   // the phone number is pattern-constrained, so the generic "x" sample would answer 400 before the gate
   "POST /v1/tenants/{tenantId}/finance/mpesa/prompts": { invoice_id: "00000000-0000-4000-8000-000000000001", amount_minor: 100000, msisdn: "254712345678" },
+  // migration 176: the paybill, the environment and the three secrets are pattern- and length-constrained, so the generic "x" sample would answer 400 first
+  "PUT /v1/tenants/{tenantId}/finance/mpesa/connection": { shortcode: "174379", environment: "sandbox", consumer_key: "fixtureConsumerKey1", consumer_secret: "fixtureConsumerSecret1", passkey: "fixturePasskey0123456789" },
   // Remediation batch 1: the cancel reason has a 10-character minimum, so the generic "x" sample would answer 400 first
   "POST /v1/tenants/{tenantId}/finance/payments/{paymentId}/settlement-job/cancel": { reason: "Fixture cancellation reason" },
   "POST /v1/tenants/{tenantId}/finance/payments/{paymentId}/mpesa-reconciliation": { action: "refresh", note: "Fixture reconciliation note" },
@@ -55,6 +68,7 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   // Migration 101: both patch bodies need at least one field, so the empty sample would answer 400 first.
   "PATCH /v1/tenants/{tenantId}/subjects/{subjectId}": { name: "Fixture subject" },
   "PATCH /v1/tenants/{tenantId}/classes/{classId}": { room: "Fixture room" },
+  "PATCH /v1/tenants/{tenantId}/academic-terms/{termId}": { label: "Fixture term" },
   // Homework patch requires at least one field; the generic schema sampler produces an empty object.
   "PATCH /v1/tenants/{tenantId}/homework-items/{homeworkId}": { title: "Fixture homework" },
   // Activity patch (W1.4) also needs at least one field.
@@ -94,6 +108,12 @@ export const BODY_FIXTURES: Record<string, unknown> = {
     taken_on: "2020-01-01",
     mark: "present",
   },
+  "POST /v1/tenants/{tenantId}/attendance-registers/bulk": {
+    class_id: randomUUID(),
+    term_id: randomUUID(),
+    taken_on: "2020-01-01",
+    entries: [{ learner_id: randomUUID(), mark: "present" }],
+  },
   "PUT /v1/tenants/{tenantId}/attendance-settings": {
     afternoon_enabled: false,
     percentage_mode: "session",
@@ -120,6 +140,9 @@ export const BODY_FIXTURES: Record<string, unknown> = {
     learner_id: randomUUID(),
     score: 10,
     row_version: 0,
+  },
+  "POST /v1/tenants/{tenantId}/assessments/{assessmentId}/marks/bulk": {
+    marks: [{ learner_id: randomUUID(), score: 10, row_version: 0 }],
   },
   "POST /v1/tenants/{tenantId}/homework-items": {
     class_id: randomUUID(),
@@ -195,6 +218,8 @@ export const BODY_FIXTURES: Record<string, unknown> = {
     provenance_id: randomUUID(),
   },
   "POST /v1/tenants/{tenantId}/he-courses": { code: "CS101", title: "Intro" },
+  // W2.16a: the learning area is a nullable id (an anyOf in the generated schema), which the sample generator cannot fill.
+  "PUT /v1/tenants/{tenantId}/subjects/{subjectId}/learning-area": { learning_area_id: null },
   // W1.8: the patch needs at least one field, so the empty sample would answer 400 before the gate.
   "PATCH /v1/tenants/{tenantId}/he-courses/{courseId}": { department: "Fixture department" },
   "POST /v1/tenants/{tenantId}/he-sections": {

@@ -11,6 +11,8 @@ export type ErrorCode =
   | "conflict"
   | "idempotency_key_reused"
   | "service_unavailable"
+  // A feature this deployment is not set up for (no key or gateway configured): a 503 the hostile-input sweep treats as an honest state, not a fault.
+  | "not_configured"
   | "internal_error"
   // My HR (docs/MY-HR.md): the same codes the Supabase `my-hr` function answers with.
   | "my_hr_off"
@@ -36,7 +38,12 @@ export type ErrorCode =
   | "already_decided"
   | "not_cancellable"
   | "leave_rules"
-  | "document_too_large";
+  | "document_too_large"
+  | "exam_in_progress"
+  | "ai_feature_disabled"
+  | "ai_provider_not_configured"
+  | "ai_provider_unavailable"
+  | "ai_bad_response";
 
 /** Additive field-level validation detail (OI-4 / FIG-1621). Never carries submitted values. */
 export type ErrorDetail = {
