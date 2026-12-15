@@ -4,7 +4,7 @@ import { addSubjectsFromKicd, fetchKicdChoices } from "./kicdChoices";
 import {
   createClass, createClasses, createSubject, createSubjects, deleteClass, fetchClassSubjects, fetchClassesOverview, fetchGuardianProfileIds,
   fetchLatestExamMeans, fetchPromotionRoster, fetchSubjects, fetchTermSetup, markLearnersLeft, moveLearnersToClass, saveSchoolAccent,
-  saveSchoolDetails, saveSchoolLogo, saveSchoolPaymentMethods, sendInAppNotices, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
+  saveSchoolDetails, saveSchoolLevel, saveSchoolLogo, saveSchoolPaymentMethods, sendInAppNotices, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
   updateSubject,
 } from "./schoolSetup";
 
@@ -207,6 +207,12 @@ describe("the term and the school's details", () => {
       ["set_school_logo", { p_tenant_id: "t1", p_logo_url: "https://x/logo.png" }],
       ["set_school_accent", { p_tenant_id: "t1", p_accent: "#17402A" }],
     ]);
+  });
+
+  it("saveSchoolLevel has no database call to make, so it says so and touches nothing", async () => {
+    const sb = fake();
+    await expect(saveSchoolLevel("t1", "primary")).rejects.toThrow("only available on the new system");
+    expect(sb.calls).toHaveLength(0);
   });
 
   it("each throws the database's own error when it refuses", async () => {
