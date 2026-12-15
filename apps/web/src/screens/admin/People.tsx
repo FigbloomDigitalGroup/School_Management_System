@@ -23,7 +23,7 @@ import { useAsync } from "../../lib/useAsync";
 import { useLearnerLoginStatuses } from "../../lib/useLearnerLoginStatuses";
 import { LearnerDocumentSignatures } from "../../components/signatures/LearnerDocumentSignatures";
 import { listStudentDocuments, privateDocUrl, uploadStudentDocument, type StudentDocument } from "../../lib/uploads";
-import { downloadCsvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ImportRow } from "../../lib/studentImport";
+import { buildClassIndex, downloadCsvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ImportRow } from "../../lib/studentImport";
 import { deleteAccount, inviteStaff, provisionGuardian, provisionStudent, type InviteStaffInput, type InviteStaffResult, type ProvisionGuardianResult, type ProvisionStudentResult } from "@figbloom/shared";
 import { EMPTY_HOME_BUS, HomeAndBusEditor, HomeAndBusFields, planBus, saveBus, useSchoolRoutes, type HomeBusValue } from "../../components/learners/HomeAndBus";
 import { HealthEditor, OptionalHealthSection, type PaperConsent } from "../../components/learners/Health";
@@ -845,10 +845,7 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
   const [ignored, setIgnored] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
 
-  const classIdByName = useMemo(
-    () => new Map(classes.map((c) => [c.name.trim().toLowerCase(), c.id])),
-    [classes],
-  );
+  const classIdByName = useMemo(() => buildClassIndex(classes), [classes]);
 
   function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
