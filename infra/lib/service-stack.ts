@@ -16,8 +16,12 @@ export interface ServiceStackProps extends StackProps {
   data: DataStack;
   /** The stage's settings (lib/settings.ts). Omitted: production. */
   config?: Settings;
-  /** ACM certificate for settings.apiDomain, ISSUED, in settings.region. */
-  certificateArn: string;
+  /**
+   * ACM certificate for settings.apiDomain, ISSUED, in settings.region. Omitted only for the staging rehearsal that has no DNS
+   * record yet (bin/figbloom-api.ts allows that for staging only): the host rule is still created, the certificate is not
+   * attached, and a later deploy with the certificate adds it.
+   */
+  certificateArn?: string;
   /** The repository root (the image's build context). */
   repoRoot: string;
   /** One operator command to run during this deploy (`-c opsRun=...`, lib/ops-run.ts). */
@@ -203,10 +207,12 @@ export class ServiceStack extends Stack {
     // and a rule that sends our host name to our tasks. Every other host is untouched.
     const edgeSg = edgeSecurityGroup(this, settings);
     const listener = edgeHttpsListener(this, edgeSg, settings);
-    new elbv2.ApplicationListenerCertificate(this, "Certificate", {
-      listener,
-      certificates: [elbv2.ListenerCertificate.fromArn(props.certificateArn)],
-    });
+    if (props.certificateArn) {
+      new elbv2.ApplicationListenerCertificate(this, "Certificate", {
+        listener,
+        certificates: [elbv2.ListenerCertificate.fromArn(props.certificateArn)],
+      });
+    }
     const targets = new elbv2.ApplicationTargetGroup(this, "ApiTargets", {
       vpc,
       port: settings.api.port,

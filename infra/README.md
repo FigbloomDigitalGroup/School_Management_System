@@ -411,6 +411,22 @@ secrets are kept if the stacks are deleted (as in production), so a second creat
 stacks imported. Rehearse a release by deploying the same commit to staging first, signing in and walking the school's day-one steps
 (`docs/handoffs/GO-LIVE-RUNBOOK.md`), and only then deploying production.
 
+### Staging without a certificate
+
+Until the certificate's validation record and the `sms-api-staging` address exist at the figbloom.org DNS host, the rehearsal can still run its AWS half:
+
+```sh
+STAGE=staging NO_CERT=1 WEB_ORIGIN=https://<staging web address> sh infra/scripts/cdk.sh deploy
+```
+
+`NO_CERT=1` (`-c skipCertificate=true`) leaves the certificate off the shared load balancer's HTTPS listener; everything else is created, including the host rule. Staging only: production refuses it, and it cannot be combined with a certificate. Because no DNS record points at `sms-api-staging.figbloom.org`, nothing reaches the rule except a request that names the host on purpose:
+
+```sh
+curl -k -H "Host: sms-api-staging.figbloom.org" https://<LoadBalancerDns of Edge-staging>/readyz
+```
+
+(`-k` because the listener then answers with another app's certificate.) That tests the image, the migrations on a fresh database, the secrets, the operator commands and the API itself; it does not test a browser, the web app, the allowed web address or e-mail links. When the certificate is ISSUED and the records exist, run the normal `deploy` (without `NO_CERT`): it attaches the certificate and changes nothing else.
+
 ## Working on this folder
 
 ```sh
