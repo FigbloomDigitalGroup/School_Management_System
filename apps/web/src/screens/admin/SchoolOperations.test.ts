@@ -9,6 +9,7 @@ vi.mock("../../lib/sessionContext", () => ({
 
 import {
   ArrearsCarryForwardModal,
+  ArrearsImportModal,
   DataRetentionCard,
   allowedExeatTransitions,
   nemisCsv,
@@ -52,6 +53,7 @@ describe("FIG-1883 standalone web cards and modals", () => {
   it("renders DataRetentionCard shell", () => {
     const html = stripHtml(renderToStaticMarkup(createElement(DataRetentionCard, { tenantId: "t1" })));
     expect(html).toContain("Data retention policy");
+    expect(html).toContain("Full school data export");
   });
 
   it("renders ArrearsCarryForwardModal only when open", () => {
@@ -80,5 +82,33 @@ describe("FIG-1883 standalone web cards and modals", () => {
       ),
     );
     expect(opened).toContain("Carry forward arrears");
+  });
+
+  it("renders ArrearsImportModal only when open", () => {
+    const closed = renderToStaticMarkup(
+      createElement(ArrearsImportModal, {
+        open: false,
+        onClose: () => {},
+        tenantId: "t1",
+        currentTermId: "term-2",
+        country: "KE",
+        onDone: () => {},
+      }),
+    );
+    expect(closed).toBe("");
+
+    const opened = stripHtml(
+      renderToStaticMarkup(
+        createElement(ArrearsImportModal, {
+          open: true,
+          onClose: () => {},
+          tenantId: "t1",
+          currentTermId: "term-2",
+          country: "KE",
+          onDone: () => {},
+        }),
+      ),
+    );
+    expect(opened).toContain("Import arrears (CSV)");
   });
 });

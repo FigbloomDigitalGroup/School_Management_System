@@ -6,14 +6,19 @@ import {
   apiCreateBoardingHouse,
   apiCreateExeat,
   apiCreateLibraryBook,
+  apiCreateReportExport,
+  apiDownloadFullSchoolExport,
   apiFetchNemisExport,
   apiFetchRetentionPolicy,
+  apiImportArrears,
   apiIssueLibraryLoan,
   apiListBoardingAllocations,
   apiListBoardingHouses,
   apiListExeats,
   apiListLibraryBooks,
   apiListLibraryLoans,
+  apiListReportExports,
+  apiReportExportDownloadUrl,
   apiReturnLibraryLoan,
   apiSaveRetentionPolicy,
   apiTransitionExeat,
@@ -22,6 +27,7 @@ import {
   formatMoney,
   listAcademicTerms,
   listAcademicYears,
+  parseArrearsImportCsv,
   termFromApi,
   today,
   userMessage,
@@ -33,6 +39,8 @@ import {
   type LibraryBook,
   type LibraryLoan,
   type NemisLearnerRow,
+  type ReportExportFormat,
+  type ReportExportJob,
   type SchoolRetentionPolicy,
   type SchoolRetentionPolicyRequest,
   type Tenant,
@@ -133,8 +141,7 @@ export function allowedExeatTransitions(status: ExeatStatus): readonly ExeatTran
   }
 }
 
-function downloadCsvFile(text: string, filename: string): void {
-  const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
+function downloadBlobFile(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -143,6 +150,10 @@ function downloadCsvFile(text: string, filename: string): void {
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+function downloadCsvFile(text: string, filename: string): void {
+  downloadBlobFile(new Blob([text], { type: "text/csv;charset=utf-8" }), filename);
 }
 
 function policyToForm(p: SchoolRetentionPolicy): SchoolRetentionPolicyRequest {
@@ -174,13 +185,20 @@ function shortDateTime(iso: string | null | undefined): string {
   return d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-/** School data retention settings panel (`GET/PUT /v1/tenants/{tenantId}/retention-policy`). */
+/** School data retention settings and full-school data export panel (`FIG-1883`). */
 export function DataRetentionCard({ tenantId }: { tenantId: string }) {
   const toast = useToast();
   const [reloadKey, setReloadKey] = useState(0);
   const { data: policy, loading, error } = useAsync(() => apiFetchRetentionPolicy(tenantId), [tenantId, reloadKey]);
+  const {
+    data: exportJobs,
+    loading: exportsLoading,
+  } = useAsync(() => apiListReportExports(tenantId), [tenantId, reloadKey]);
   const [form, setForm] = useState<SchoolRetentionPolicyRequest>(DEFAULT_RETENTION_FORM);
   const [saving, setSaving] = useState(false);
+  const [exportFormat, setExportFormat] = useState<"csv" | "json" | "xlsx">("csv");
+  const [exporting, setExporting] = useState(false);
+  const [downloadingJobId, setDownloadingJobId] = useState<string | null>(null);
 
   useEffect(() => {
     if (policy) setForm(policyToForm(policy));
@@ -207,6 +225,56 @@ export function DataRetentionCard({ tenantId }: { tenantId: string }) {
       setSaving(false);
     }
   }
+
+  async function handleFullExportDownload() {
+    setExporting(true);
+    try {
+      if (exportFormat === "xlsx") {
+        await apiCreateReportExport(tenantId, { dataset: "full_school", format: "xlsx" as ReportExportFormat });
+        toast("Queued full school XLSX export. Download from the list below when ready.");
+        setReloadKey((k) => k + 1);
+      } else {
+        const blob = await apiDownloadFullSchoolExport(tenantId, exportFormat);
+        downloadBlobFile(blob, `full-school-export-${today()}.${exportFormat}`);
+        toast(`Full school ${exportFormat.toUpperCase()} export downloaded.`);
+      }
+    } catch (err) {
+      toast(userMessage(err), "error");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleQueueExportJob() {
+    setExporting(true);
+    try {
+      await apiCreateReportExport(tenantId, { dataset: "full_school", format: exportFormat });
+      toast(`Queued full school ${exportFormat.toUpperCase()} export.`);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      toast(userMessage(err), "error");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleDownloadJob(job: ReportExportJob) {
+    setDownloadingJobId(job.id);
+    try {
+      const res = await apiReportExportDownloadUrl(tenantId, job.id);
+      if (res.url) {
+        window.open(res.url, "_blank", "noopener,noreferrer");
+      } else {
+        toast("Export file download is not available yet.", "error");
+      }
+    } catch (err) {
+      toast(userMessage(err), "error");
+    } finally {
+      setDownloadingJobId(null);
+    }
+  }
+
+  const fullSchoolJobs = (exportJobs ?? []).filter((j) => j.dataset === "full_school").slice(0, 5);
 
   return (
     <section className="mt-5 rounded-xl border border-line bg-white p-5" aria-label="Data retention policy">
@@ -272,6 +340,58 @@ export function DataRetentionCard({ tenantId }: { tenantId: string }) {
           </div>
         </form>
       )}
+
+      <div className="mt-5 border-t border-line-soft pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-[13.5px] font-semibold">Full school data export</h3>
+            <p className="mt-0.5 text-[12px] text-ink-muted">
+              Download or queue a school-wide archive combining overview, finance, academics, counts, and retention settings.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Full school export format"
+              value={exportFormat}
+              onChange={(e) => setExportFormat(e.target.value as "csv" | "json" | "xlsx")}
+              className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12.5px] text-ink"
+            >
+              <option value="csv">CSV</option>
+              <option value="json">JSON</option>
+              <option value="xlsx">Excel (.xlsx)</option>
+            </select>
+            <Button onClick={() => void handleFullExportDownload()} disabled={exporting} variant="primary">
+              {exporting ? "Working…" : exportFormat === "xlsx" ? "Queue XLSX export" : `Download ${exportFormat.toUpperCase()}`}
+            </Button>
+            {exportFormat !== "xlsx" && (
+              <Button onClick={() => void handleQueueExportJob()} disabled={exporting}>
+                Queue job
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {!exportsLoading && fullSchoolJobs.length > 0 && (
+          <div className="mt-3 space-y-1.5">
+            {fullSchoolJobs.map((job) => (
+              <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-soft px-3 py-2 text-[12px]">
+                <div className="flex items-center gap-2">
+                  <Badge tone={job.status === "completed" ? "ok" : job.status === "failed" || job.status === "expired" ? "warn" : "info"}>
+                    {job.status}
+                  </Badge>
+                  <span className="font-mono text-[11.5px] text-ink">{job.file_name ?? `full_school.${job.format}`}</span>
+                  <span className="text-ink-faint">Requested {shortDateTime(job.created_at)}</span>
+                </div>
+                {job.status === "completed" && (
+                  <Button disabled={downloadingJobId === job.id} onClick={() => void handleDownloadJob(job)}>
+                    {downloadingJobId === job.id ? "Preparing…" : "Download"}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -409,6 +529,184 @@ export function ArrearsCarryForwardModal({
             <Button type="button" onClick={onClose}>Cancel</Button>
             <Button type="submit" variant="primary" disabled={submitting}>
               {submitting ? "Carrying forward…" : "Carry forward arrears"}
+            </Button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
+/** Modal for bulk importing prior arrears from a CSV file or pasted CSV rows (`FIG-1883`). */
+export function ArrearsImportModal({
+  open,
+  onClose,
+  tenantId,
+  currentTermId,
+  country,
+  onDone,
+}: {
+  open: boolean;
+  onClose: () => void;
+  tenantId: string;
+  currentTermId: string;
+  country: Tenant["country"];
+  onDone: () => void;
+}) {
+  const toast = useToast();
+  const { data: terms, loading, error } = useAsync(async () => {
+    if (!open) return [] as Term[];
+    const [years, rawTerms] = await Promise.all([listAcademicYears(tenantId), listAcademicTerms(tenantId)]);
+    const yearById = new Map(years.map((y) => [y.id, y]));
+    return rawTerms
+      .map((t) => termFromApi(t, yearById.get(t.academic_year_id), tenantId))
+      .sort((a, b) => b.starts_on.localeCompare(a.starts_on));
+  }, [open, tenantId]);
+
+  const [targetTermId, setTargetTermId] = useState(currentTermId);
+  const [dueOn, setDueOn] = useState(() => today());
+  const [reason, setReason] = useState("Opening arrears balance");
+  const [csvText, setCsvText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setTargetTermId(currentTermId);
+    setDueOn(today());
+    setReason("Opening arrears balance");
+    setCsvText("");
+  }, [open, currentTermId]);
+
+  const parsed = useMemo(() => parseArrearsImportCsv(csvText), [csvText]);
+  const totalMinor = useMemo(() => parsed.rows.reduce((sum, r) => sum + r.amount_minor, 0), [parsed.rows]);
+
+  async function handleFileSelect(file: File | undefined) {
+    if (!file) return;
+    const text = await file.text();
+    setCsvText(text);
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!targetTermId) {
+      toast("Select a target term for the imported arrears.", "error");
+      return;
+    }
+    if (!dueOn) {
+      toast("Choose a due date.", "error");
+      return;
+    }
+    if (parsed.rows.length === 0) {
+      toast("Add at least one valid CSV arrears row before importing.", "error");
+      return;
+    }
+    if (parsed.errors.length > 0) {
+      toast("Fix the highlighted CSV row errors before importing.", "error");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await apiImportArrears(tenantId, {
+        term_id: targetTermId,
+        due_on: dueOn,
+        reason: reason.trim() || undefined,
+        items: parsed.rows,
+      });
+      toast(`Imported ${res.imported} arrears (${formatMoney(res.total_minor, country)}), skipped ${res.skipped}.`);
+      onDone();
+      onClose();
+    } catch (err) {
+      toast(userMessage(err), "error");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const termOptions = (terms ?? []).map((t) => ({
+    value: t.id,
+    label: `${t.name} (${t.starts_on})`,
+  }));
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      eyebrow="Finance · Arrears"
+      title="Import arrears (CSV)"
+      blurb="Upload or paste learner arrears as admission_no,amount_kes[,reason] (up to 200 learners per batch)."
+    >
+      {error ? (
+        <p className="text-[12.5px] text-warn-ink">Could not load academic terms: {userMessage(error)}</p>
+      ) : loading ? (
+        <TableSkeleton rows={3} />
+      ) : (
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SelectField
+              id="arrears-import-term"
+              label="Target term"
+              value={targetTermId}
+              onChange={(e) => setTargetTermId(e.target.value)}
+              options={termOptions}
+            />
+            <TextField
+              id="arrears-import-due-on"
+              label="Due date"
+              type="date"
+              value={dueOn}
+              onChange={(e) => setDueOn(e.target.value)}
+            />
+          </div>
+          <TextField
+            id="arrears-import-reason"
+            label="Default reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <div className="space-y-1.5">
+            <label htmlFor="arrears-import-file" className="block text-[12px] font-medium text-ink-muted">
+              CSV file (optional)
+            </label>
+            <input
+              id="arrears-import-file"
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => void handleFileSelect(e.target.files?.[0])}
+              className="block w-full text-[12.5px] text-ink-muted"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="arrears-import-csv" className="block text-[12px] font-medium text-ink-muted">
+              CSV rows (admission_no, amount_kes, reason)
+            </label>
+            <textarea
+              id="arrears-import-csv"
+              rows={5}
+              value={csvText}
+              onChange={(e) => setCsvText(e.target.value)}
+              placeholder={"admission_no,amount_kes,reason\nADM-001,1500,Term 2 arrears"}
+              className="w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[12px] text-ink"
+            />
+          </div>
+          {(parsed.rows.length > 0 || parsed.errors.length > 0) && (
+            <div className="rounded-lg border border-line-soft bg-[#FAFBFA] p-3 text-[12px] space-y-1">
+              <div className="font-medium text-ink">
+                Ready: {parsed.rows.length} {parsed.rows.length === 1 ? "learner" : "learners"} · Total{" "}
+                <span className="font-mono">{formatMoney(totalMinor, country)}</span>
+              </div>
+              {parsed.errors.length > 0 && (
+                <ul className="list-disc pl-4 text-warn-ink">
+                  {parsed.errors.slice(0, 5).map((msg, idx) => (
+                    <li key={idx}>{msg}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={submitting || parsed.rows.length === 0 || parsed.errors.length > 0}>
+              {submitting ? "Importing…" : `Import ${parsed.rows.length || ""} arrears`}
             </Button>
           </div>
         </form>

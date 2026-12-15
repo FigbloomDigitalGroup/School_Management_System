@@ -141,4 +141,68 @@ describe("session policy: idle 15 min staff/admin, 30 min guardians, absolute 8 
     const afterPost = await ctx.pool.query<{ idle: number }>(`SELECT extract(epoch FROM now() - last_seen_at)::int AS idle FROM sessions WHERE id = $1`, [s2.id]);
     expect(afterPost.rows[0]!.idle).toBeLessThan(30);
   });
+
+  it("mints long-lived device sessions only for parent/driver accounts, ignores device requests for staff, and supports /v1/me/sessions", async () => {
+    const parentLogin = await ctx.app.inject({
+      method: "POST",
+      url: "/v1/auth/login/login-id",
+      payload: {
+        tenantId: tenant(),
+        loginId: "PT-0001",
+        password: PASSWORD,
+        client: { kind: "device", label: "Android phone" },
+      },
+    });
+    expect(parentLogin.statusCode).toBe(200);
+    expect(parentLogin.json().sessionKind).toBe("device");
+    const parentToken = parentLogin.json().token as string;
+    const parentMe = await me(parentToken);
+    expect(parentMe.statusCode).toBe(200);
+    expect(parentMe.json().session.kind).toBe("device");
+    expect(parentMe.json().session.deviceLabel).toBe("Android phone");
+    expect(parentMe.json().session.idleTimeoutSeconds).toBe(1_209_600);
+
+    // A teacher requesting a device session still receives a standard web session (8h / 900s idle).
+    const staffLogin = await ctx.app.inject({
+      method: "POST",
+      url: "/v1/auth/login/login-id",
+      payload: {
+        tenantId: tenant(),
+        loginId: "TC-0001",
+        password: PASSWORD,
+        client: { kind: "device", label: "Android phone" },
+      },
+    });
+    expect(staffLogin.statusCode).toBe(200);
+    expect(staffLogin.json().sessionKind).toBe("web");
+    const staffMe = await me(staffLogin.json().token as string);
+    expect(staffMe.json().session.kind).toBe("web");
+    expect(staffMe.json().session.idleTimeoutSeconds).toBe(900);
+
+    // Parent creates a second session, lists both, and revokes the second (cross-user revoke returns 404).
+    const secondParent = await loginId("PT-0001");
+    const listRes = await ctx.app.inject({
+      method: "GET",
+      url: "/v1/me/sessions",
+      headers: { authorization: `Bearer ${parentToken}` },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const sessions = listRes.json().sessions as Array<{ id: string; current: boolean; kind: string }>;
+    expect(sessions.some((row) => row.id === secondParent.id && !row.current)).toBe(true);
+
+    const crossRevoke = await ctx.app.inject({
+      method: "DELETE",
+      url: `/v1/me/sessions/${secondParent.id}`,
+      headers: { authorization: `Bearer ${staffLogin.json().token as string}` },
+    });
+    expect(crossRevoke.statusCode).toBe(404);
+
+    const revokeRes = await ctx.app.inject({
+      method: "DELETE",
+      url: `/v1/me/sessions/${secondParent.id}`,
+      headers: { authorization: `Bearer ${parentToken}` },
+    });
+    expect(revokeRes.statusCode).toBe(200);
+    expect((await me(secondParent.token)).statusCode).toBe(401);
+  });
 });

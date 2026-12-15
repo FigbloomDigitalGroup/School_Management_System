@@ -222,9 +222,13 @@ export async function saveSchoolDetails(tenantId: string, details: { name: strin
   if (error) throw error;
 }
 
+/**
+ * `paybillAccount` (the account number to give with the paybill) exists on the API build only (apps/api migration 181): the Supabase function has no
+ * such parameter, so it is not sent there. Leave it out and the API keeps what it holds, unless the paybill itself changes (then it is cleared).
+ */
 export async function saveSchoolPaymentMethods(
   tenantId: string,
-  methods: { paybill: string; till: string; bankDetails: string; notes: string },
+  methods: { paybill: string; till: string; bankDetails: string; notes: string; paybillAccount?: string },
 ): Promise<void> {
   if (onApi()) return apiSaveSchoolPaymentMethods(tenantId, methods);
   const { error } = await supabase().rpc("set_school_payment_methods", {

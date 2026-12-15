@@ -14,8 +14,10 @@ import {
 import {
   getSchoolProfile,
   patchSchoolProfile,
+  PAYMENT_ACCOUNT_MAX_LENGTH,
   PAYMENT_FIELDS,
   PAYMENT_NUMBER_PATTERN,
+  hasControlCharacter,
   hasForbiddenPaymentTextCharacter,
   PAYMENT_TEXT_MAX_LENGTH,
 } from "../../modules/directory/schoolProfile.js";
@@ -34,6 +36,13 @@ const paymentText = z
   .string()
   .transform((v) => v.trim())
   .pipe(z.string().min(1).max(PAYMENT_TEXT_MAX_LENGTH).refine((v) => !hasForbiddenPaymentTextCharacter(v)))
+  .nullable()
+  .optional();
+// The account number that goes with the paybill: trimmed first, then 1 to 40 characters with no control character at all (migration 181).
+const paymentAccount = z
+  .string()
+  .transform((v) => v.trim())
+  .pipe(z.string().min(1).max(PAYMENT_ACCOUNT_MAX_LENGTH).refine((v) => !hasControlCharacter(v)))
   .nullable()
   .optional();
 
@@ -57,6 +66,7 @@ const PatchSchema = z
     moe_registration: z.string().min(1).max(64).nullable().optional(),
     accent: z.string().regex(new RegExp(ACCENT_PATTERN)).nullable().optional(),
     payment_paybill: paymentNumber,
+    payment_paybill_account: paymentAccount,
     payment_till: paymentNumber,
     payment_bank_details: paymentText,
     payment_notes: paymentText,

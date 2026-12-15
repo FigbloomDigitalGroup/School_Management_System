@@ -262,7 +262,33 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "auth_touch_session_v2(text,double precision,boolean)": {
     secdef: true,
     grantees: ["figbloom_app"],
-    why: "session validate + throttled last_seen write with non-activity poll flag (177)",
+    why: "session validate + throttled last_seen write with non-activity poll flag (177) and device idle policy (179)",
+  },
+  // Migration 179 (device sessions, PHONE-SESSIONS.md Option A).
+  "auth_device_session_policy(uuid)": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "pure device-session eligibility and TTL/idle policy for parent/driver accounts only",
+  },
+  "auth_session_idle_seconds_for_kind(uuid,text)": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "idle timeout aware of session kind (web 15/30 min, eligible device 3/14 days)",
+  },
+  "auth_mint_session_v2(uuid,text,timestamp with time zone,uuid,uuid,text,inet,text,uuid,timestamp with time zone,text,text,text,text)": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "HMAC-signed session insert supporting kind ('web' | 'device') and device label with DB-enforced eligibility",
+  },
+  "auth_list_user_sessions(uuid)": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "lists active sessions metadata (kind, label, timestamps, no token/IP) for an authenticated user",
+  },
+  "auth_revoke_own_session(uuid,uuid,timestamp with time zone,text,text)": {
+    secdef: true,
+    grantees: ["figbloom_app"],
+    why: "HMAC-signed own-session revocation with audit trail",
   },
   "auth_revoke_session(uuid,uuid,timestamp with time zone,text,text)": {
     secdef: true,
@@ -715,6 +741,11 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "auth_change_own_password(uuid,text,text,inet)",
   "auth_update_own_profile(uuid,boolean,text,boolean,text,boolean,text,boolean,uuid,inet)",
   "auth_mint_session(uuid,text,timestamp with time zone,uuid,uuid,text,inet,text,uuid,timestamp with time zone,text,text)",
+  "auth_mint_session_v2(uuid,text,timestamp with time zone,uuid,uuid,text,inet,text,uuid,timestamp with time zone,text,text,text,text)",
+  "auth_device_session_policy(uuid)",
+  "auth_session_idle_seconds_for_kind(uuid,text)",
+  "auth_list_user_sessions(uuid)",
+  "auth_revoke_own_session(uuid,uuid,timestamp with time zone,text,text)",
   "auth_touch_session(text,double precision)",
   "auth_touch_session_v2(text,double precision,boolean)",
   "auth_revoke_session(uuid,uuid,timestamp with time zone,text,text)",

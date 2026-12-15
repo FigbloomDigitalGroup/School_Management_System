@@ -60,6 +60,34 @@ export function buildMintPayload(input: {
   ].join("|");
 }
 
+export function buildMintV2Payload(input: {
+  userId: string;
+  tokenHash: string;
+  expiresAt: Date;
+  issuedAt: Date;
+  nonce: string;
+  mintedBy: "login" | "refresh";
+  actorUserId: string;
+  activeTenantId: string | null;
+  activeOrganizationId: string | null;
+  kind: "web" | "device";
+}): string {
+  return [
+    "v2",
+    "mint",
+    input.userId,
+    input.tokenHash,
+    proofTimestampUtc(input.expiresAt),
+    proofTimestampUtc(input.issuedAt),
+    input.nonce,
+    input.mintedBy,
+    input.actorUserId,
+    input.activeTenantId ?? "-",
+    input.activeOrganizationId ?? "-",
+    input.kind,
+  ].join("|");
+}
+
 export function buildRevokePayload(input: {
   sessionId: string;
   issuedAt: Date;

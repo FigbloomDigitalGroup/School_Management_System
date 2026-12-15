@@ -127,6 +127,7 @@
   "auth.reauthenticated": "hidden",
   "auth.school_lookup.missed": "hidden",
   "auth.session.minted": "hidden",
+  "auth.session.revoked": "hidden",
   "auth.tenant.selected": "hidden",
   "boarding.allocation.created": "operations",
   "boarding.allocation.vacated": "operations",

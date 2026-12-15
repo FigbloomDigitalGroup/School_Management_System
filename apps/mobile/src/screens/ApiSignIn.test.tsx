@@ -169,7 +169,7 @@ describe("signing in with a login ID", () => {
     await open();
     await fillIdAndPassword();
     await signIn();
-    expect(apiLoginWithLoginId).toHaveBeenCalledWith(TENANT, "TC-0001", "s3cret-pass");
+    expect(apiLoginWithLoginId).toHaveBeenCalledWith(TENANT, "TC-0001", "s3cret-pass", { kind: "device", label: expect.any(String) });
     expect(m(holdSignIn).mock.invocationCallOrder[0]).toBeLessThan(apiLoginWithLoginId.mock.invocationCallOrder[0]!);
     expect(continueSignIn).toHaveBeenCalledTimes(1);
     expect(commitSignIn).toHaveBeenCalledTimes(1);
@@ -234,7 +234,7 @@ describe("a school admin signing in with an e-mail", () => {
     type("you@school.sc.ke", "  grace@kijani.sc.ke ");
     type("••••••••", "s3cret-pass");
     await signIn();
-    expect(signInWithEmail).toHaveBeenCalledWith("grace@kijani.sc.ke", "s3cret-pass");
+    expect(signInWithEmail).toHaveBeenCalledWith("grace@kijani.sc.ke", "s3cret-pass", { kind: "device", label: expect.any(String) });
     expect(m(holdSignIn).mock.invocationCallOrder[0]).toBeLessThan(signInWithEmail.mock.invocationCallOrder[0]!);
     expect(commitSignIn).toHaveBeenCalledTimes(1);
     const raw = (await AsyncStorage.getItem(LAST_LOGIN_KEY)) ?? "";
@@ -429,7 +429,7 @@ describe("after a session ended by itself", () => {
     // The filled-in school is the one the password goes to.
     type("••••••••", "s3cret-pass");
     await signIn();
-    expect(apiLoginWithLoginId).toHaveBeenCalledWith(TENANT, "PT-0002", "s3cret-pass");
+    expect(apiLoginWithLoginId).toHaveBeenCalledWith(TENANT, "PT-0002", "s3cret-pass", { kind: "device", label: expect.any(String) });
   });
 
   it("fills in a school admin's e-mail on the e-mail form", async () => {

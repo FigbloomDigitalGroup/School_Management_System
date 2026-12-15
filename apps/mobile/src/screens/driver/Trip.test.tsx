@@ -16,6 +16,7 @@ jest.mock("@figbloom/shared", () => ({
   ...jest.requireActual("@figbloom/shared"),
   myAssignment: jest.fn(),
   myActiveTrip: jest.fn(),
+  fetchMyAccountSummary: jest.fn(),
   listRouteStops: jest.fn(),
   startTrip: jest.fn(),
   endTrip: jest.fn(),
@@ -42,12 +43,14 @@ jest.mock("./RefusedPings", () => ({ RefusedPings: () => null }));
 jest.mock("./ReportBreakdown", () => ({ ReportBreakdown: () => null }));
 jest.mock("../../components/FingerprintSetting", () => ({ FingerprintSetting: () => null }));
 jest.mock("../../components/PrivacyLinks", () => ({ PrivacyLinks: () => null }));
+jest.mock("../../components/SignedInDevicesCard", () => ({ SignedInDevicesCard: () => null }));
 jest.mock("../../ui/AppearanceSetting", () => ({ AppearanceSetting: () => null }));
 
 const mocked = (fn: unknown) => fn as jest.Mock;
 const api = {
   myAssignment: mocked(shared.myAssignment),
   myActiveTrip: mocked(shared.myActiveTrip),
+  fetchMyAccountSummary: mocked(shared.fetchMyAccountSummary),
   listRouteStops: mocked(shared.listRouteStops),
   startTrip: mocked(shared.startTrip),
   endTrip: mocked(shared.endTrip),
@@ -67,6 +70,7 @@ beforeEach(() => {
   jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
   api.myAssignment.mockResolvedValue({ vehicle_id: "bus-1", route_id: "route-1", vehicle: { plate_number: "KDA 123A" }, route: { name: "Route 1" } });
   api.myActiveTrip.mockResolvedValue(null);
+  api.fetchMyAccountSummary.mockResolvedValue({ fullName: "Baraka Njoroge", phone: "254712345678", tenantName: "Kijani Ridge" });
   api.listRouteStops.mockResolvedValue([]);
   api.startTrip.mockReset().mockResolvedValue(trip);
   api.pingLocation.mockReset().mockResolvedValue(undefined);
@@ -342,5 +346,12 @@ describe("a live trip when the session ends", () => {
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
     expect(place.stopLocationTracking).not.toHaveBeenCalled();
     expect(screen.queryByText(SIGNED_OUT_MID_TRIP)).toBeNull();
+  });
+
+  it("renders the Your profile card with driver role, vehicle, route, and contact phone", async () => {
+    await openScreen();
+    expect(screen.getByText("Your profile")).toBeTruthy();
+    expect(await screen.findByText("Driver · Kijani Ridge")).toBeTruthy();
+    expect(screen.getByText("Assigned vehicle: KDA 123A · Route 1")).toBeTruthy();
   });
 });

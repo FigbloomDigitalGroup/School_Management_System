@@ -24,11 +24,12 @@ export async function registerTenancyRoutes(app: FastifyInstance, pool: AppPool)
         const profile = await tx.query<{
           institution_type: string | null;
           payment_paybill: string | null;
+          payment_paybill_account: string | null;
           payment_till: string | null;
           payment_bank_details: string | null;
           payment_notes: string | null;
         }>(
-          `SELECT institution_type, payment_paybill, payment_till, payment_bank_details, payment_notes
+          `SELECT institution_type, payment_paybill, payment_paybill_account, payment_till, payment_bank_details, payment_notes
              FROM school_profiles WHERE tenant_id = $1`,
           [tenantId],
         );
@@ -41,6 +42,7 @@ export async function registerTenancyRoutes(app: FastifyInstance, pool: AppPool)
           organizationId: tenant.organization_id,
           institutionType: profile.rows[0]?.institution_type ?? null,
           paymentPaybill: profile.rows[0]?.payment_paybill ?? null,
+          paymentPaybillAccount: profile.rows[0]?.payment_paybill_account ?? null,
           paymentTill: profile.rows[0]?.payment_till ?? null,
           paymentBankDetails: profile.rows[0]?.payment_bank_details ?? null,
           paymentNotes: profile.rows[0]?.payment_notes ?? null,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import {
   apiFetchOrgSchoolAdmins,
+  apiSetActiveSchool,
   fetchOrganizationTenantSummaries,
   onApi,
   orgCapabilities,
@@ -19,11 +20,26 @@ import { ErrorState } from "../../ui/StateView";
 import { useTheme } from "../../ui/ThemeContext";
 import { OrgSwitcherBar, StatusPill, kesFromCents, shortDateTime } from "../console/consoleBadges";
 
+export interface ActingSchoolTarget {
+  orgId: string;
+  orgName: string;
+  schoolId: string;
+  schoolName: string;
+}
+
 /**
  * Organization member schools list (FIG-1904 M4): lists schools under the chosen organization
  * and opens a detail sheet showing status, kind (when allowed), and active school administrators.
  */
-export function OrgSchools({ session }: { session: OrgSession }) {
+export function OrgSchools({
+  session,
+  actingSchoolId = null,
+  onActInsideSchool,
+}: {
+  session: OrgSession;
+  actingSchoolId?: string | null;
+  onActInsideSchool?: (target: ActingSchoolTarget) => void;
+}) {
   const { s, t, accentInk } = useTheme();
   const a = accentFor(session.accent);
   const caps = orgCapabilities();
@@ -70,6 +86,19 @@ export function OrgSchools({ session }: { session: OrgSession }) {
     } finally {
       setAdminsLoading(false);
     }
+  }
+
+  function actInside(school: OrganizationTenantSummary) {
+    if (!onActInsideSchool || !orgId) return;
+    if (onApi()) apiSetActiveSchool(school.tenant_id, "org_admin");
+    const org = session.organizations.find((o) => o.id === orgId);
+    onActInsideSchool({
+      orgId,
+      orgName: org?.name ?? "Organization",
+      schoolId: school.tenant_id,
+      schoolName: school.name,
+    });
+    setSelected(null);
   }
 
   const needle = query.trim().toLowerCase();
@@ -131,6 +160,15 @@ export function OrgSchools({ session }: { session: OrgSession }) {
               <Text style={s.small}>
                 {selected.active_students} learners · {kesFromCents(selected.fees_collected_cents)} / {kesFromCents(selected.fees_billed_cents)}
               </Text>
+            )}
+
+            {selected.status === "active" && onActInsideSchool && (
+              <Button
+                variant="primary"
+                label={actingSchoolId === selected.tenant_id ? "Currently acting in this school" : "Act inside school"}
+                disabled={actingSchoolId === selected.tenant_id}
+                onPress={() => actInside(selected)}
+              />
             )}
 
             {caps.schoolAdmins && onApi() && (

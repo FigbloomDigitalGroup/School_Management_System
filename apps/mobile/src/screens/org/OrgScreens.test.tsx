@@ -34,6 +34,7 @@ jest.mock("@figbloom/shared", () => ({
   apiFetchOrgSchoolAdmins: jest.fn(),
   fetchOrgAdminsForOwnOrg: jest.fn(),
   fetchOrganizationAccessLog: jest.fn(),
+  apiSetActiveSchool: jest.fn(),
 }));
 
 const m = (fn: unknown) => fn as jest.Mock;
@@ -128,6 +129,27 @@ describe("Organization console screens", () => {
 
     expect(apiFetchOrgSchoolAdmins).toHaveBeenCalledWith("org-1", "t-1");
     expect(screen.getByText("David Kimani")).toBeTruthy();
+  });
+
+  it("offers Act inside school for active member schools and selects tenant context", async () => {
+    const onActInsideSchool = jest.fn();
+    await renderIn("light", <OrgSchools session={session} onActInsideSchool={onActInsideSchool} />);
+    await act(async () => {});
+
+    await act(async () => {
+      fireEvent.press(screen.getByText("Kijani Ridge High"));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText("Act inside school"));
+    });
+
+    expect(shared.apiSetActiveSchool).toHaveBeenCalledWith("t-1", "org_admin");
+    expect(onActInsideSchool).toHaveBeenCalledWith({
+      orgId: "org-1",
+      orgName: "Kijani Trust",
+      schoolId: "t-1",
+      schoolName: "Kijani Ridge High",
+    });
   });
 
   it("renders OrgAdmins and OrgAudit", async () => {

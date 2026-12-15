@@ -719,12 +719,22 @@ describe("the school's own ways to pay, on the API", () => {
     paymentPaybill: "522522", paymentTill: null, paymentBankDetails: "Equity 0123", paymentNotes: "Account = admission number", ...o,
   });
 
-  it("reads the four details from the school record, as a parent may", async () => {
+  it("reads the details from the school record, as a parent may (a school with no account number gives null for it)", async () => {
     boot({ [`GET ${P}`]: ok(school()) });
-    expect(await fetchPaymentMethods(T)).toEqual({ paybill: "522522", till: null, bank: "Equity 0123", notes: "Account = admission number" });
+    expect(await fetchPaymentMethods(T)).toEqual({ paybill: "522522", paybillAccount: null, till: null, bank: "Equity 0123", notes: "Account = admission number" });
     expect(api.callsTo(`GET ${P}`)).toHaveLength(1);
     // The profile is for administrators: a parent is never asked for it.
     expect(api.callsTo(`GET ${P}/school-profile`)).toHaveLength(0);
+  });
+
+  it("carries the account number that goes with the paybill, and reads an API that sends none (from before migration 181) as no account number", async () => {
+    boot({ [`GET ${P}`]: ok(school({ paymentPaybillAccount: "SCHOOL-FEES" })) });
+    expect(await fetchPaymentMethods(T)).toMatchObject({ paybill: "522522", paybillAccount: "SCHOOL-FEES" });
+    boot({ [`GET ${P}`]: ok(school({ paymentPaybillAccount: null })) });
+    expect((await fetchPaymentMethods(T))?.paybillAccount).toBeNull();
+    // the key missing altogether (school() has none)
+    boot({ [`GET ${P}`]: ok(school()) });
+    expect((await fetchPaymentMethods(T))?.paybillAccount).toBeNull();
   });
 
   it("reads the record again each time, so a changed paybill is never shown stale", async () => {
@@ -744,7 +754,7 @@ describe("the school's own ways to pay, on the API", () => {
 
   it("shows a till on its own", async () => {
     boot({ [`GET ${P}`]: ok(school({ paymentPaybill: null, paymentBankDetails: null, paymentTill: "123456", paymentNotes: null })) });
-    expect(await fetchPaymentMethods(T)).toEqual({ paybill: null, till: "123456", bank: null, notes: null });
+    expect(await fetchPaymentMethods(T)).toEqual({ paybill: null, paybillAccount: null, till: "123456", bank: null, notes: null });
   });
 
   it("is null when the school cannot be read by this person, and throws on any other failure", async () => {

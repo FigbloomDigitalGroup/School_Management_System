@@ -481,6 +481,36 @@ describe("the term and the school's details", () => {
       expect(b!.body).toEqual({ payment_paybill: null, payment_till: "123456", payment_bank_details: null, payment_notes: "Use the admission number" });
     });
 
+    it("sends the paybill's account number when it is given, trimmed, and a blank as none; leaves it out when the caller does not pass it (so the API keeps it)", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      await saveSchoolPaymentMethods(T, { paybill: "522522", paybillAccount: "  SCHOOL-FEES ", till: "", bankDetails: "", notes: "" });
+      await saveSchoolPaymentMethods(T, { paybill: "522522", paybillAccount: "   ", till: "", bankDetails: "", notes: "" });
+      await saveSchoolPaymentMethods(T, { paybill: "", paybillAccount: "", till: "", bankDetails: "", notes: "" });
+      await saveSchoolPaymentMethods(T, { paybill: "522522", till: "", bankDetails: "", notes: "" });
+      const [given, blank, nothing, left] = api.callsTo(`PATCH ${P}/school-profile`);
+      expect(given!.body).toEqual({ payment_paybill: "522522", payment_paybill_account: "SCHOOL-FEES", payment_till: null, payment_bank_details: null, payment_notes: null });
+      expect(blank!.body).toEqual({ payment_paybill: "522522", payment_paybill_account: null, payment_till: null, payment_bank_details: null, payment_notes: null });
+      expect(nothing!.body).toEqual({ payment_paybill: null, payment_paybill_account: null, payment_till: null, payment_bank_details: null, payment_notes: null });
+      // No `paybillAccount` at all (a caller from before migration 181): the key is not sent, so nothing is cleared by it.
+      expect(left!.body).toEqual({ payment_paybill: "522522", payment_till: null, payment_bank_details: null, payment_notes: null });
+      expect(left!.body).not.toHaveProperty("payment_paybill_account");
+    });
+
+    it("says in words what is wrong with the account number before sending anything: too long, a control character, or no paybill beside it", async () => {
+      boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
+      const withBill = { paybill: "522522", till: "", bankDetails: "", notes: "" };
+      await expect(saveSchoolPaymentMethods(T, { ...withBill, paybillAccount: "a".repeat(41) })).rejects.toThrow("Keep the account number to 40 characters or fewer.");
+      await expect(saveSchoolPaymentMethods(T, { ...withBill, paybillAccount: "ACC\nOUNT" })).rejects.toThrow("The account number cannot have line breaks");
+      await expect(saveSchoolPaymentMethods(T, { ...withBill, paybillAccount: "ACC\tOUNT" })).rejects.toThrow("The account number cannot have line breaks");
+      await expect(saveSchoolPaymentMethods(T, { ...withBill, paybill: "", paybillAccount: "ACCOUNT-1" })).rejects.toThrow("Add the paybill number first");
+      await expect(saveSchoolPaymentMethods(T, { ...withBill, paybill: "   ", paybillAccount: "ACCOUNT-1" })).rejects.toThrow("Add the paybill number first");
+      expect(api.calls).toHaveLength(0);
+      // 40 characters is allowed, and so is letters, digits, spaces and punctuation.
+      await saveSchoolPaymentMethods(T, { ...withBill, paybillAccount: "d".repeat(40) });
+      await saveSchoolPaymentMethods(T, { ...withBill, paybillAccount: "0012-AB/c_9 #2" });
+      expect(api.callsTo(`PATCH ${P}/school-profile`)).toHaveLength(2);
+    });
+
     it("says in words what is wrong with a number or a text before sending anything", async () => {
       boot({ [`PATCH ${P}/school-profile`]: { body: { schoolProfile: {} } } });
       const blank = { paybill: "", till: "", bankDetails: "", notes: "" };

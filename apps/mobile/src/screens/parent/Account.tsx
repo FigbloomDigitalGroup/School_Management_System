@@ -18,6 +18,7 @@ import { accentFor } from "../../theme";
 import { useChild, useChildren } from "../../data";
 import { FingerprintSetting } from "../../components/FingerprintSetting";
 import { PrivacyLinks } from "../../components/PrivacyLinks";
+import { SignedInDevicesCard } from "../../components/SignedInDevicesCard";
 import { Skeleton } from "../../components/Skeleton";
 import { Tap } from "../../ui/Tap";
 import { AppearanceSetting } from "../../ui/AppearanceSetting";
@@ -155,6 +156,7 @@ export function ParentAccount() {
 
         <AppearanceSetting tint={a.deep} />
         <FingerprintSetting tint={a.deep} />
+        <SignedInDevicesCard tint={a.deep} />
 
         <PrivacyLinks tint={a.deep} />
 

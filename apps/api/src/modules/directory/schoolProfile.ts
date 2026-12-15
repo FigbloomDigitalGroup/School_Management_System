@@ -26,7 +26,19 @@ export function hasForbiddenPaymentTextCharacter(value: string): boolean {
   }
   return false;
 }
-export const PAYMENT_FIELDS = ["payment_paybill", "payment_till", "payment_bank_details", "payment_notes"] as const;
+/**
+ * The account number that goes with the paybill (migration 181): 1 to 40 characters once trimmed, no control character at all (a line break or a
+ * tab makes no sense in an account number), and only beside a paybill. Free text, not digits only: a paybill's account is often letters and digits.
+ */
+export const PAYMENT_ACCOUNT_MAX_LENGTH = 40;
+export function hasControlCharacter(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f) return true;
+  }
+  return false;
+}
+export const PAYMENT_FIELDS = ["payment_paybill", "payment_paybill_account", "payment_till", "payment_bank_details", "payment_notes"] as const;
 export type PaymentField = (typeof PAYMENT_FIELDS)[number];
 
 export interface PublicSchoolProfile {
@@ -47,6 +59,7 @@ export interface PublicSchoolProfile {
   // key will be introduced with the storage integration (same contract as directory documents).
   accent: string | null;
   payment_paybill: string | null;
+  payment_paybill_account: string | null;
   payment_till: string | null;
   payment_bank_details: string | null;
   payment_notes: string | null;
@@ -67,6 +80,7 @@ export interface PatchSchoolProfileInput {
   moe_registration?: string | null;
   accent?: string | null;
   payment_paybill?: string | null;
+  payment_paybill_account?: string | null;
   payment_till?: string | null;
   payment_bank_details?: string | null;
   payment_notes?: string | null;
@@ -128,6 +142,13 @@ function validatePaymentFields(next: Record<PaymentField, string | null>): void 
     const v = next[field];
     if (v != null && !new RegExp(PAYMENT_NUMBER_PATTERN).test(v)) throw validationError(`${field} must be 5 to 7 digits`);
   }
+  const account = next.payment_paybill_account;
+  if (account != null) {
+    if (account.length < 1 || account.length > PAYMENT_ACCOUNT_MAX_LENGTH || account !== account.trim() || hasControlCharacter(account)) {
+      throw validationError(`payment_paybill_account must be 1 to ${PAYMENT_ACCOUNT_MAX_LENGTH} characters of text, with no leading or trailing space`);
+    }
+    if (next.payment_paybill == null) throw validationError("payment_paybill_account needs a payment_paybill");
+  }
   for (const field of ["payment_bank_details", "payment_notes"] as const) {
     const v = next[field];
     if (v == null) continue;
@@ -157,6 +178,7 @@ export async function getSchoolProfile(
     moe_registration: string | null;
     accent: string | null;
     payment_paybill: string | null;
+    payment_paybill_account: string | null;
     payment_till: string | null;
     payment_bank_details: string | null;
     payment_notes: string | null;
@@ -165,7 +187,7 @@ export async function getSchoolProfile(
     `SELECT t.id, t.name, t.slug, t.status, t.timezone, t.organization_id,
             p.county, p.country, p.level, p.institution_type,
             p.contact_email, p.contact_phone, p.moe_registration,
-            p.accent, p.payment_paybill, p.payment_till, p.payment_bank_details, p.payment_notes, p.updated_at
+            p.accent, p.payment_paybill, p.payment_paybill_account, p.payment_till, p.payment_bank_details, p.payment_notes, p.updated_at
        FROM tenants t
        LEFT JOIN school_profiles p ON p.tenant_id = t.id
       WHERE t.id = $1`,
@@ -189,6 +211,7 @@ export async function getSchoolProfile(
     moe_registration: row.moe_registration,
     accent: row.accent,
     payment_paybill: row.payment_paybill,
+    payment_paybill_account: row.payment_paybill_account,
     payment_till: row.payment_till,
     payment_bank_details: row.payment_bank_details,
     payment_notes: row.payment_notes,
@@ -276,8 +299,19 @@ export async function patchSchoolProfile(
   const moe_registration =
     input.moe_registration !== undefined ? input.moe_registration : current.moe_registration;
   const accent = input.accent !== undefined ? input.accent : current.accent;
+  const paybill = input.payment_paybill !== undefined ? input.payment_paybill : current.payment_paybill;
+  // The account number belongs to the paybill it was saved with, so a request that changes or clears the paybill and does not name the account takes
+  // the old one away (a client that does not know the field, such as an older web build, cannot clear it itself, and must never leave a parent paying
+  // a new paybill with the old one's account). A request that names the account is checked as sent, below.
+  const paybillAccount =
+    input.payment_paybill_account !== undefined
+      ? input.payment_paybill_account
+      : paybill !== current.payment_paybill
+        ? null
+        : current.payment_paybill_account;
   const payment: Record<PaymentField, string | null> = {
-    payment_paybill: input.payment_paybill !== undefined ? input.payment_paybill : current.payment_paybill,
+    payment_paybill: paybill,
+    payment_paybill_account: paybillAccount,
     payment_till: input.payment_till !== undefined ? input.payment_till : current.payment_till,
     payment_bank_details: input.payment_bank_details !== undefined ? input.payment_bank_details : current.payment_bank_details,
     payment_notes: input.payment_notes !== undefined ? input.payment_notes : current.payment_notes,
@@ -295,8 +329,8 @@ export async function patchSchoolProfile(
     `INSERT INTO school_profiles (
        tenant_id, county, country, level, institution_type,
        contact_email, contact_phone, moe_registration, accent,
-       payment_paybill, payment_till, payment_bank_details, payment_notes, updated_at
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now())
+       payment_paybill, payment_paybill_account, payment_till, payment_bank_details, payment_notes, updated_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now())
      ON CONFLICT (tenant_id) DO UPDATE SET
        county = EXCLUDED.county,
        country = EXCLUDED.country,
@@ -307,6 +341,7 @@ export async function patchSchoolProfile(
        moe_registration = EXCLUDED.moe_registration,
        accent = EXCLUDED.accent,
        payment_paybill = EXCLUDED.payment_paybill,
+       payment_paybill_account = EXCLUDED.payment_paybill_account,
        payment_till = EXCLUDED.payment_till,
        payment_bank_details = EXCLUDED.payment_bank_details,
        payment_notes = EXCLUDED.payment_notes,
@@ -322,6 +357,7 @@ export async function patchSchoolProfile(
       moe_registration,
       accent,
       payment.payment_paybill,
+      payment.payment_paybill_account,
       payment.payment_till,
       payment.payment_bank_details,
       payment.payment_notes,

@@ -5,7 +5,6 @@ import type { AppConfig } from "../../config.js";
 import type { AppPool } from "../../db/pool.js";
 import { withIdentityAccess, withIdentityUserScope } from "../../db/identityAccess.js";
 import { AppError } from "../errors.js";
-import { requireSessionAuth } from "../middleware/authContext.js";
 import { buildAuthzContext } from "../../modules/rbac/authorize.js";
 import { clientIp } from "../clientIp.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
@@ -29,22 +28,31 @@ import {
   AUTH_ME_MEMBERSHIP_HARD_CAP,
   listMembershipsForUser,
 } from "../../modules/tenancy/context.js";
-import { assertPasswordChangeNotRequired } from "../middleware/authContext.js";
+import { assertPasswordChangeNotRequired, requireSessionAuth } from "../middleware/authContext.js";
 import { parseOrThrow } from "../validation.js";
 import { stampReauthenticated } from "../../modules/auth/reauth.js";
 import { verifyReauthPassword } from "../../modules/auth/service.js";
-import { conflict } from "../errors.js";
+import { listUserSessions, revokeOwnSession } from "../../modules/auth/session.js";
+import { assertUuid } from "../routeKit.js";
+import { conflict, notFound } from "../errors.js";
+
+const ClientDescriptorSchema = z.strictObject({
+  kind: z.enum(["web", "device"]),
+  label: z.string().trim().min(1).max(120).optional(),
+});
 
 // Bounded inputs: nothing oversized reaches the rate limiter, the DB or scrypt (AUD-13).
 const EmailLoginSchema = z.object({
   email: loginEmailString,
   password: z.string().min(1).max(256),
+  client: ClientDescriptorSchema.optional(),
 });
 
 const LoginIdSchema = z.object({
   tenantId: uuidString,
   loginId: z.string().min(1).max(32),
   password: z.string().min(1).max(256),
+  client: ClientDescriptorSchema.optional(),
 });
 
 const SelectTenantSchema = z.object({
@@ -105,6 +113,7 @@ export async function registerAuthRoutes(
       expiresAt: result.session.expires_at,
       user: result.user,
       activeTenantId: result.session.active_tenant_id,
+      sessionKind: result.session.kind ?? "web",
     });
   });
 
@@ -120,6 +129,7 @@ export async function registerAuthRoutes(
       expiresAt: result.session.expires_at,
       user: result.user,
       activeTenantId: result.session.active_tenant_id,
+      sessionKind: result.session.kind ?? "web",
     });
   });
 
@@ -150,15 +160,23 @@ export async function registerAuthRoutes(
   });
 
   app.get("/v1/auth/me", async (request) => {
-    const { auth, idleTimeoutSeconds } = await withIdentityAccess(
+    const { auth, idleTimeoutSeconds, sessionKind, deviceLabel } = await withIdentityAccess(
       pool,
       async (db) => {
         const a = await requireSessionAuth(db, request);
+        const sessions = await listUserSessions(db, a.user.id);
+        const current = sessions.find((s) => s.id === a.session.id);
+        const kind = current?.kind === "device" ? "device" : "web";
         const idleRes = await db.query<{ idle_seconds: number }>(
-          `SELECT public.auth_session_idle_seconds($1::uuid) AS idle_seconds`,
-          [a.user.id],
+          `SELECT public.auth_session_idle_seconds_for_kind($1::uuid, $2::text) AS idle_seconds`,
+          [a.user.id, kind],
         );
-        return { auth: a, idleTimeoutSeconds: Number(idleRes.rows[0]?.idle_seconds ?? 900) };
+        return {
+          auth: a,
+          idleTimeoutSeconds: Number(idleRes.rows[0]?.idle_seconds ?? 900),
+          sessionKind: kind,
+          deviceLabel: current?.device_label ?? null,
+        };
       },
       { acquireTimeoutMs: config.poolAcquireTimeoutMs },
     );
@@ -222,6 +240,8 @@ export async function registerAuthRoutes(
         expiresAt: auth.session.expires_at,
         idleTimeoutSeconds,
         lastSeenAt: auth.session.last_seen_at ?? null,
+        kind: sessionKind,
+        deviceLabel,
       },
       memberships: memberships.map((m) => ({
         tenantId: m.tenant_id,
@@ -508,5 +528,43 @@ export async function registerAuthRoutes(
         ip: clientIp(request),
       });
     });
+  });
+
+  app.get("/v1/me/sessions", async (request) => {
+    const { auth, rows } = await withIdentityAccess(
+      pool,
+      async (db) => {
+        const a = await requireSessionAuth(db, request);
+        const sessions = await listUserSessions(db, a.user.id);
+        return { auth: a, rows: sessions };
+      },
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
+    return {
+      sessions: rows.map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        deviceLabel: row.device_label,
+        createdAt: row.created_at,
+        lastSeenAt: row.last_seen_at,
+        expiresAt: row.expires_at,
+        current: row.id === auth.session.id,
+      })),
+    };
+  });
+
+  app.delete("/v1/me/sessions/:sessionId", async (request) => {
+    const { sessionId } = request.params as { sessionId: string };
+    const revoked = await withIdentityAccess(
+      pool,
+      async (db) => {
+        const a = await requireSessionAuth(db, request);
+        assertUuid(sessionId, "sessionId");
+        return revokeOwnSession(db, config, sessionId, a.user.id);
+      },
+      { acquireTimeoutMs: config.poolAcquireTimeoutMs },
+    );
+    if (!revoked) throw notFound("Session not found");
+    return { ok: true };
   });
 }

@@ -5,6 +5,7 @@ import { forbidden, unauthorized } from "../../http/errors.js";
 import { normalizeIp } from "../../http/ip.js";
 import {
   buildMintPayload,
+  buildMintV2Payload,
   buildRevokeAllPayload,
   buildRevokePayload,
   buildSetTenantPayload,
@@ -29,6 +30,22 @@ export interface SessionRow {
   expires_at: Date;
   revoked_at: Date | null;
   last_seen_at?: Date | string;
+  kind?: "web" | "device";
+  device_label?: string | null;
+}
+
+export interface SessionClientDescriptor {
+  kind: "web" | "device";
+  label?: string | null;
+}
+
+export interface UserSessionSummary {
+  id: string;
+  kind: "web" | "device";
+  device_label: string | null;
+  created_at: Date | string;
+  last_seen_at: Date | string;
+  expires_at: Date | string;
 }
 
 export async function createSession(
@@ -41,21 +58,86 @@ export async function createSession(
     userAgent?: string | null;
     ip?: string | null;
     mintedBy?: "login" | "refresh";
+    client?: SessionClientDescriptor;
   },
 ): Promise<{ token: string; session: SessionRow }> {
   const token = mintSessionToken();
   const tokenHash = hashSessionToken(token);
-  const expiresAt = new Date(Date.now() + config.sessionTtlSeconds * 1000);
+  const activeTenantId = input.activeTenantId ?? null;
+  const activeOrganizationId = input.activeOrganizationId ?? null;
+  const mintedBy = input.mintedBy ?? "login";
+  const secret = sessionMintHmacKey(config);
+
+  let ttlSeconds = config.sessionTtlSeconds;
+  let sessionKind: "web" | "device" = "web";
+  let deviceLabel: string | null = null;
+
+  if (input.client?.kind === "device") {
+    const policyRes = await db.query<{ eligible: boolean; max_ttl_seconds: number }>(
+      `SELECT eligible, max_ttl_seconds FROM public.auth_device_session_policy($1::uuid)`,
+      [input.userId],
+    );
+    const policy = policyRes.rows[0];
+    if (policy?.eligible) {
+      sessionKind = "device";
+      ttlSeconds = Number(policy.max_ttl_seconds);
+      deviceLabel = input.client.label?.trim().slice(0, 120) || null;
+    }
+  }
+
+  const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
   const issuedAt = new Date();
   // Align microseconds with PostgreSQL to_char used in the mint payload.
   const expiresAtAligned = new Date(Math.floor(expiresAt.getTime() / 1000) * 1000);
   const issuedAtAligned = new Date(Math.floor(issuedAt.getTime() / 1000) * 1000);
   // Prefer microsecond-stable instants: use the ISO-expanded forms in the SQL args too.
   const nonce = newProofNonce();
-  const mintedBy = input.mintedBy ?? "login";
-  const activeTenantId = input.activeTenantId ?? null;
-  const activeOrganizationId = input.activeOrganizationId ?? null;
-  const secret = sessionMintHmacKey(config);
+
+  if (sessionKind === "device") {
+    const payload = buildMintV2Payload({
+      userId: input.userId,
+      tokenHash,
+      expiresAt: expiresAtAligned,
+      issuedAt: issuedAtAligned,
+      nonce,
+      mintedBy,
+      actorUserId: input.userId,
+      activeTenantId,
+      activeOrganizationId,
+      kind: "device",
+    });
+    const mac = signSessionProof(secret, payload);
+    const parts = payload.split("|");
+    const result = await db.query<SessionRow>(
+      `SELECT id, user_id, active_tenant_id, active_organization_id, expires_at, revoked_at, kind, device_label
+         FROM public.auth_mint_session_v2(
+           $1::uuid, $2::text, $3::timestamptz, $4::uuid, $5::uuid, $6::text, $7::inet,
+           $8::text, $9::uuid, $10::timestamptz, $11::text, $12::text, $13::text, $14::text
+         )`,
+      [
+        input.userId,
+        tokenHash,
+        parts[4],
+        activeTenantId,
+        activeOrganizationId,
+        input.userAgent ?? null,
+        normalizeIp(input.ip),
+        mintedBy,
+        input.userId,
+        parts[5],
+        nonce,
+        mac,
+        "device",
+        deviceLabel,
+      ],
+    );
+    const session = result.rows[0];
+    if (!session) {
+      throw unauthorized("Unable to create session");
+    }
+    return { token, session };
+  }
+
   const payload = buildMintPayload({
     userId: input.userId,
     tokenHash,
@@ -95,7 +177,7 @@ export async function createSession(
   if (!session) {
     throw unauthorized("Unable to create session");
   }
-  return { token, session };
+  return { token, session: { ...session, kind: "web", device_label: null } };
 }
 
 /**
@@ -151,6 +233,40 @@ export async function revokeSession(
     `SELECT public.auth_revoke_session($1::uuid, $2::uuid, $3::timestamptz, $4::text, $5::text)`,
     [sessionId, actorUserId, payload.split("|")[3], nonce, mac],
   );
+}
+
+export async function listUserSessions(
+  db: Db,
+  userId: string,
+): Promise<UserSessionSummary[]> {
+  const result = await db.query<UserSessionSummary>(
+    `SELECT id, kind, device_label, created_at, last_seen_at, expires_at
+       FROM public.auth_list_user_sessions($1::uuid)`,
+    [userId],
+  );
+  return result.rows;
+}
+
+export async function revokeOwnSession(
+  db: Db,
+  config: AppConfig,
+  sessionId: string,
+  actorUserId: string,
+): Promise<boolean> {
+  const issuedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+  const nonce = newProofNonce();
+  const payload = buildRevokePayload({
+    sessionId,
+    issuedAt,
+    nonce,
+    actorUserId,
+  });
+  const mac = signSessionProof(sessionMintHmacKey(config), payload);
+  const result = await db.query<{ revoked: boolean }>(
+    `SELECT public.auth_revoke_own_session($1::uuid, $2::uuid, $3::timestamptz, $4::text, $5::text) AS revoked`,
+    [sessionId, actorUserId, payload.split("|")[3], nonce, mac],
+  );
+  return result.rows[0]?.revoked === true;
 }
 
 export async function revokeAllUserSessions(

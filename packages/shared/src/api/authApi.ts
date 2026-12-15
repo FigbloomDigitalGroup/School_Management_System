@@ -9,21 +9,34 @@ import type { components } from "./schema";
 export type ApiUser = components["schemas"]["PublicUser"];
 export type ApiLogin = components["schemas"]["LoginResponse"];
 export type ApiMe = components["schemas"]["Me"];
+export type ApiLoginClient = components["schemas"]["SessionClientDescriptor"];
+export type ApiUserSession = components["schemas"]["UserSessionSummary"];
 
 /** Signs in with an email and password and keeps the session. A wrong password is a 401 ApiError and ends nothing. */
-export async function apiLoginWithEmail(email: string, password: string): Promise<ApiLogin> {
+export async function apiLoginWithEmail(email: string, password: string, client?: ApiLoginClient): Promise<ApiLogin> {
   const c = apiClient();
-  const res = await c.post("/v1/auth/login/email", { body: { email, password }, auth: false, tenantId: null });
+  const res = await c.post("/v1/auth/login/email", { body: client ? { email, password, client } : { email, password }, auth: false, tenantId: null });
   c.store.set({ token: res.token, expiresAt: res.expiresAt, userId: res.user.id });
   return res;
 }
 
 /** Signs in with a school's id (its uuid, not its slug), a login ID and a password. */
-export async function apiLoginWithLoginId(tenantId: string, loginId: string, password: string): Promise<ApiLogin> {
+export async function apiLoginWithLoginId(tenantId: string, loginId: string, password: string, client?: ApiLoginClient): Promise<ApiLogin> {
   const c = apiClient();
-  const res = await c.post("/v1/auth/login/login-id", { body: { tenantId, loginId, password }, auth: false, tenantId: null });
+  const res = await c.post("/v1/auth/login/login-id", { body: client ? { tenantId, loginId, password, client } : { tenantId, loginId, password }, auth: false, tenantId: null });
   c.store.set({ token: res.token, expiresAt: res.expiresAt, userId: res.user.id });
   return res;
+}
+
+/** Lists active sessions (web browsers and phones) signed in as the caller (`GET /v1/me/sessions`). */
+export async function apiListMySessions(): Promise<ApiUserSession[]> {
+  const res = await apiClient().get("/v1/me/sessions", { tenantId: null });
+  return res.sessions;
+}
+
+/** Signs out one active session belonging to the caller (`DELETE /v1/me/sessions/:sessionId`). */
+export async function apiRevokeMySession(sessionId: string): Promise<void> {
+  await apiClient().delete("/v1/me/sessions/{sessionId}", { path: { sessionId }, tenantId: null });
 }
 
 /** Who is signed in, their schools and their role. Allowed before two-step verification is done. */

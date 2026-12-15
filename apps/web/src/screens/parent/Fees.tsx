@@ -192,6 +192,12 @@ export function ParentFees() {
                     <div className="rounded-lg bg-page px-3.5 py-2.5">
                       <span className="block text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Paybill</span>
                       <Mono>{tenant.payment_paybill}</Mono>
+                      {tenant.payment_paybill_account && (
+                        <>
+                          <span className="mt-2 block text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Account number</span>
+                          <Mono>{tenant.payment_paybill_account}</Mono>
+                        </>
+                      )}
                     </div>
                   )}
                   {tenant.payment_till && (
