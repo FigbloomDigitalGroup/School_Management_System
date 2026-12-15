@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryTokenStore, initBackend, resetApiClient, setApiActiveTenant, setApiTokenStore } from "@figbloom/shared";
-import { csvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ParseContext } from "./studentImport";
+import { buildClassIndex, csvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ParseContext } from "./studentImport";
 
 /**
  * The learner CSV import on a build for the new API. The screen parses and checks the file as it always did; what changes is that importing
@@ -95,6 +95,20 @@ describe("importing on the API", () => {
     const placed = sent.filter((s) => s.key === `POST ${P}/class-memberships`).map((s) => s.body).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     expect(placed).toEqual([{ learner_id: "new-1", class_id: C1 }, { learner_id: "new-2", class_id: C1 }]);
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("places a learner whose class was written with a stray ' .' in the class the school has", async () => {
+    const sent = fakeApi({
+      [`POST ${P}/imports/learners/preview`]: () => ({ body: { preview: { import_id: "imp", row_count: 1, valid_count: 1, error_count: 0, errors_truncated: false, errors: [], sample_valid: [] } } }),
+      [`POST ${P}/imports/learners/apply`]: () => ({ body: { result: { created_count: 1, import_id: "imp" } } }),
+      [`GET ${P}/learners`]: () => ({ body: { learners: [learnerRow(1)], page: { limit: 200, next_cursor: null } } }),
+      [`POST ${P}/class-memberships`]: () => ({ status: 201, body: { membership: {} } }),
+    });
+    const index = buildClassIndex([{ id: C1, name: "Form 1 East" }]);
+    const parsed = parseStudentCsv("admission_no,full_name,gender,class\n4501,One,female,Form 1 East .", ctx({ skipExtras: true, classIdByName: index }));
+    expect(parsed[0]!.errors).toEqual([]);
+    expect(await importStudents(T, index, parsed)).toBe(1);
+    expect(sent.filter((s) => s.key === `POST ${P}/class-memberships`).map((s) => s.body)).toEqual([{ learner_id: "new-1", class_id: C1 }]);
   });
 
   it("tells the person when some could not be placed, and still reports the learners that were made", async () => {
