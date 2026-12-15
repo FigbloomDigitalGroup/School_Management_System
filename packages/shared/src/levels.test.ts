@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LEVEL_ORDER, hasYearBelow, isValidYear, levelsForTenant, nextYear, previousYear, subjectOffered, yearLabel, yearMatches, yearRangeLabel, yearSortKey, yearsBackwards, yearsFor } from "./levels";
+import { LEVEL_ORDER, hasYearBelow, isValidYear, levelsForSchool, levelsForTenant, nextYear, parseSchoolLevel, previousYear, subjectOffered, yearLabel, yearMatches, yearRangeLabel, yearSortKey, yearsBackwards, yearsFor } from "./levels";
 
 describe("yearLabel", () => {
   it("names a year the way the school does", () => {
@@ -79,6 +79,31 @@ describe("levelsForTenant", () => {
     expect(levelsForTenant("primary")).toEqual(["pre_primary", "primary", "junior_secondary"]);
     expect(levelsForTenant("secondary")).toEqual(["junior_secondary", "senior_school", "secondary"]);
     expect(levelsForTenant("combined")).toHaveLength(5);
+  });
+});
+
+describe("levelsForSchool", () => {
+  it("is the school kind's levels while the kind is the school's own (missing level_known counts as known: every Supabase row)", () => {
+    expect(levelsForSchool({ level: "primary" })).toEqual(levelsForTenant("primary"));
+    expect(levelsForSchool({ level: "primary", level_known: true })).toEqual(levelsForTenant("primary"));
+    expect(levelsForSchool({ level: "secondary", level_known: true })).toEqual(levelsForTenant("secondary"));
+  });
+  it("lists every level when the kind is not on record, so Pre-primary and Primary are never hidden by a guess", () => {
+    const unknown = levelsForSchool({ level: "secondary", level_known: false });
+    expect(unknown).toEqual(LEVEL_ORDER);
+    expect(unknown).toContain("primary");
+    expect(unknown).toContain("pre_primary");
+  });
+});
+
+describe("parseSchoolLevel", () => {
+  it("takes the three kinds, forgiving case and stray spaces", () => {
+    expect(parseSchoolLevel("primary")).toBe("primary");
+    expect(parseSchoolLevel(" Secondary ")).toBe("secondary");
+    expect(parseSchoolLevel("COMBINED")).toBe("combined");
+  });
+  it("guesses nothing else: a blank, another word or a non-string is null", () => {
+    for (const v of [null, undefined, "", "   ", "Mixed day", "primary school", "k12", 1, {}]) expect(parseSchoolLevel(v)).toBeNull();
   });
 });
 

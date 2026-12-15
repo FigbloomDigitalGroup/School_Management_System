@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   LEVELS, PATHWAY_LABEL, addSubjectsFromKicd, apiCreateLearningAreaForSubject, apiLinkSubjectToLearningArea, apiListSchoolLearningAreas, createSubject, createSubjects,
-  fetchKicdChoices, fetchSubjects, isValidYear, levelsForTenant, setupCapabilities, updateSubject, yearLabel,
+  fetchKicdChoices, fetchSubjects, isValidYear, levelsForSchool, setupCapabilities, updateSubject, yearLabel,
   yearRangeLabel, yearsBackwards,
   type ClassLevel, type KicdChoice, type Pathway, type SchoolLearningArea, type Subject,
 } from "@figbloom/shared";
@@ -260,7 +260,7 @@ export function AdminSubjects() {
                   <select value={level} onChange={(e) => setLevel(e.target.value as ClassLevel | "")}
                     className="w-full rounded-md border border-[#D3DAD5] bg-white px-2 py-1.5 text-[13px]">
                     <option value="">Any level</option>
-                    {levelsForTenant(tenant.level).map((l) => <option key={l} value={l}>{LEVELS[l].label}</option>)}
+                    {levelsForSchool(tenant).map((l) => <option key={l} value={l}>{LEVELS[l].label}</option>)}
                   </select>
                 </label>
                 <label className="block">
@@ -343,7 +343,7 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
   existing: Subject[]; onClose: () => void; onAdded: (count: number) => void; toast: ToastFn;
 }) {
   const { tenant } = useTenantSession();
-  const levels = levelsForTenant(tenant.level).filter((l) => LEVELS[l].track === "cbe");
+  const levels = levelsForSchool(tenant).filter((l) => LEVELS[l].track === "cbe");
   const caps = setupCapabilities();
   // Never from the cache: on the API a choice says whether the school already has its learning area, which changes each time one is added.
   const { data: areas, loading, error } = useAsync(() => fetchKicdChoices(), [], { cache: false });
@@ -492,7 +492,7 @@ function SubjectRow({ subject, unit, editLevelAndCore, areas, onSaved, toast }: 
   const [isCore, setIsCore] = useState(subject.is_core);
   const [saving, setSaving] = useState(false);
   // A subject keeps its own level in the list even when this kind of school does not usually run it.
-  const levelChoices = [...new Set<ClassLevel>([...levelsForTenant(tenant.level), ...(subject.level ? [subject.level] : [])])];
+  const levelChoices = [...new Set<ClassLevel>([...levelsForSchool(tenant), ...(subject.level ? [subject.level] : [])])];
 
   const dirty = name.trim() !== subject.name
     || code.trim().toUpperCase() !== subject.code

@@ -1,5 +1,5 @@
-import { LEVELS, subjectOffered, yearSortKey } from "../levels";
-import type { ClassGroup, ClassLevel, Subject, Term } from "../types";
+import { LEVELS, parseSchoolLevel, subjectOffered, yearSortKey } from "../levels";
+import type { ClassGroup, ClassLevel, Subject, Tenant, Term } from "../types";
 import { planNextYear, type NewClassProposal, type NextYearRow } from "../nextYearPlan";
 import { PROMOTION_MAX_CLASSES, PROMOTION_MAX_LEARNERS, promotionWindowFromRoster, type PromotionTargetYear, type PromotionWindowData } from "../promotion";
 import type { PromotionRosterRow } from "../schoolSetup";
@@ -585,6 +585,15 @@ export async function apiSaveSchoolDetails(tenantId: string, d: { name: string; 
 
 export async function apiSaveSchoolAccent(tenantId: string, accent: string): Promise<void> {
   await apiClient().patch("/v1/tenants/{tenantId}/school-profile", { path: { tenantId }, tenantId, body: { accent } });
+}
+
+/**
+ * Saves the school's kind (`level` on the profile): "primary", "secondary" or "combined". The API stores any short word, so the check is made here:
+ * a stray value saved would read back as "not set". Only a school administrator may write the profile (the API says 403 to anyone else).
+ */
+export async function apiSaveSchoolLevel(tenantId: string, level: Tenant["level"]): Promise<void> {
+  if (parseSchoolLevel(level) !== level) throw new Error("Choose primary, secondary or combined.");
+  await apiClient().patch("/v1/tenants/{tenantId}/school-profile", { path: { tenantId }, tenantId, body: { level } });
 }
 
 /** The same limits the API enforces (W2.20, apps/api/docs/SCHOOL-PAYMENT-DETAILS.md), so a slip is said in words before anything is sent. */

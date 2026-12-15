@@ -61,7 +61,7 @@ describe("mapping", () => {
 
   it("builds the school from the record and the profile", () => {
     const t = tenantFromApi(tenant(), profile().schoolProfile as never);
-    expect(t).toMatchObject({ id: SCHOOL, name: "Alliance High", slug: "alliance", county: "Kiambu", country: "KE", level: "secondary", institution_type: "k12", accent: "#112233", moe_registration: "MOE-1", status: "active", timezone: "Africa/Nairobi" });
+    expect(t).toMatchObject({ id: SCHOOL, name: "Alliance High", slug: "alliance", county: "Kiambu", country: "KE", level: "secondary", level_known: true, institution_type: "k12", accent: "#112233", moe_registration: "MOE-1", status: "active", timezone: "Africa/Nairobi" });
   });
 
   it("carries how the school asks to be paid from the school record, which every member may read (W2.20)", () => {
@@ -78,13 +78,26 @@ describe("mapping", () => {
 
   it("fills a school the person may not read the profile of with plain defaults", () => {
     const t = tenantFromApi(tenant({ status: "weird" }), null);
-    expect(t).toMatchObject({ county: "", country: "KE", level: "secondary", institution_type: "k12", accent: "#1B4D2E", moe_registration: null, status: "active", licensed_seats: 0, logo_url: null });
+    // "secondary" is only a stand-in here: level_known says so, so a picker does not hide the levels of a school it knows nothing about.
+    expect(t).toMatchObject({ county: "", country: "KE", level: "secondary", level_known: false, institution_type: "k12", accent: "#1B4D2E", moe_registration: null, status: "active", licensed_seats: 0, logo_url: null });
   });
 
   it("does not take a level or country it cannot place", () => {
     const t = tenantFromApi(tenant(), { ...profile().schoolProfile, level: "Mixed day", country: "Kenya" } as never);
-    expect(t).toMatchObject({ level: "secondary", country: "KE" });
-    expect(tenantFromApi(tenant(), { ...profile().schoolProfile, level: "combined", institution_type: "higher_ed" } as never)).toMatchObject({ level: "combined", institution_type: "higher_ed" });
+    expect(t).toMatchObject({ level: "secondary", level_known: false, country: "KE" });
+    expect(tenantFromApi(tenant(), { ...profile().schoolProfile, level: "combined", institution_type: "higher_ed" } as never)).toMatchObject({ level: "combined", level_known: true, institution_type: "higher_ed" });
+  });
+
+  it("says the school's kind is not on record when the profile has none, instead of passing off secondary as the school's own", () => {
+    for (const level of [null, undefined, "", "   "]) {
+      expect(tenantFromApi(tenant(), { ...profile().schoolProfile, level } as never)).toMatchObject({ level: "secondary", level_known: false });
+    }
+  });
+
+  it("forgives capital letters and spaces in the stored kind, so a primary school is not read as secondary", () => {
+    for (const level of ["primary", "Primary", " PRIMARY "]) {
+      expect(tenantFromApi(tenant(), { ...profile().schoolProfile, level } as never)).toMatchObject({ level: "primary", level_known: true });
+    }
   });
 
   it("takes the kind of school from the school record when the person may not read the profile (a lecturer)", () => {

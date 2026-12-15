@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { LEVELS, PATHWAY_LABEL, apiFetchNextYearSetup, createClass, createClasses, defaultLevelForTenant, deleteClass, fetchClassTimetableSlots, fetchClassesOverview, levelsForTenant, onApi, saveClassTimetable, setClassRoom, setClassTeacher, setupCapabilities, timetableCapabilities, yearLabel, yearRangeLabel, yearsFor } from "@figbloom/shared";
+import { LEVELS, PATHWAY_LABEL, apiFetchNextYearSetup, createClass, createClasses, defaultLevelForTenant, deleteClass, fetchClassTimetableSlots, fetchClassesOverview, levelsForSchool, levelsForTenant, onApi, saveClassTimetable, setClassRoom, setClassTeacher, setupCapabilities, timetableCapabilities, yearLabel, yearRangeLabel, yearsFor } from "@figbloom/shared";
 import type { ClassGroup, ClassLevel, Pathway } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Button } from "../../components/ui/Button";
@@ -37,8 +37,14 @@ function LevelSelect({ value, onChange }: { value: ClassLevel; onChange: (l: Cla
         onChange={(e) => onChange(e.target.value as ClassLevel)}
         className="w-full rounded-md border border-[#D3DAD5] bg-white px-3 py-2 text-[13px]"
       >
-        {levelsForTenant(tenant.level).map((l) => <option key={l} value={l}>{levelOptionText(l)}</option>)}
+        {levelsForSchool(tenant).map((l) => <option key={l} value={l}>{levelOptionText(l)}</option>)}
       </select>
+      {tenant.level_known === false && (
+        <span className="mt-1.5 block text-[11.5px] text-ink-faint">
+          Every level is listed because this school's type isn't set (or isn't visible to your account).
+          {setupCapabilities().schoolLevel && " A school administrator can set it under School settings."}
+        </span>
+      )}
     </label>
   );
 }

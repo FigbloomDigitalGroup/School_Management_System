@@ -78,12 +78,32 @@ export function levelsForTenant(tenantLevel: Tenant["level"]): ClassLevel[] {
   return LEVEL_ORDER;
 }
 
+/**
+ * The levels to offer when someone picks one for a class or a subject. Normally the school kind's (`levelsForTenant`). A school whose kind is
+ * not on record (`level_known === false`: nothing was ever saved, the saved word is not one of ours, or this person may not read the school's
+ * profile) is offered every level: hiding a level because we do not know is how a primary school ended up with no Primary to pick.
+ * The year-by-year planning (next year, entry years) keeps using `levelsForTenant`, which still answers for an unknown kind as secondary.
+ */
+export function levelsForSchool(school: Pick<Tenant, "level" | "level_known">): ClassLevel[] {
+  return school.level_known === false ? LEVEL_ORDER : levelsForTenant(school.level);
+}
+
 /** The school-kind choice at onboarding, spelled out in the years each one covers (levelsForTenant). */
 export const SCHOOL_LEVEL_OPTIONS: { value: Tenant["level"]; label: string }[] = [
   { value: "secondary", label: "Secondary — junior & senior school (CBE) and 8-4-4 Forms" },
   { value: "primary", label: "Primary — PP1 to Grade 9 (CBE)" },
   { value: "combined", label: "Combined — every level" },
 ];
+
+/**
+ * A school kind as stored, or null when it is not one of the three. Capital letters and stray spaces are forgiven ("Primary " is primary);
+ * nothing else is guessed, so "Mixed day" or a blank is null and the caller says so instead of quietly choosing for the school.
+ */
+export function parseSchoolLevel(value: unknown): Tenant["level"] | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim().toLowerCase();
+  return SCHOOL_LEVEL_OPTIONS.some((o) => o.value === v) ? (v as Tenant["level"]) : null;
+}
 
 /** Pre-selected level when adding a class — unchanged from before CBE levels existed. */
 export function defaultLevelForTenant(tenantLevel: Tenant["level"]): ClassLevel {

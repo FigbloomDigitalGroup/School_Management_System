@@ -28,6 +28,12 @@ export interface Tenant {
   county: string;
   country: string;           // ISO 3166-1 alpha-2, e.g. "KE" — keys the grading-scheme registry
   level: "primary" | "secondary" | "combined";
+  /**
+   * False when `level` is only a stand-in: on the API build the school kind comes from the school profile, which only a school administrator may
+   * read and which may never have been filled in, so `level` then reads "secondary". Missing means it is the real value (every Supabase row).
+   * Pickers of a class or subject level use `levelsForSchool`, which lists every level while this is false.
+   */
+  level_known?: boolean;
   institution_type: InstitutionType;
   higher_ed_subtype: HigherEdSubtype | null;
   delivery_mode: DeliveryMode;
