@@ -24,7 +24,7 @@ import { SignTermInvoices } from "../../components/signatures/InvoiceSignatures"
 import { TermReceipts } from "../../components/signatures/ReceiptSignatures";
 import { FeeItemsEditor } from "./FeeItemsEditor";
 import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
-import { ArrearsCarryForwardModal } from "./SchoolOperations";
+import { ArrearsCarryForwardModal, ArrearsImportModal } from "./SchoolOperations";
 import { MpesaConnectionStrip } from "./MpesaConnectionStrip";
 
 const feesKey = (tenantId: string, ...parts: (string | number | null)[]) => [tenantId, "fees", ...parts].join(":");
@@ -67,6 +67,7 @@ export function Fees() {
   const [editingItems, setEditingItems] = useState(false);
   const [billing, setBilling] = useState(false);
   const [carryForwardOpen, setCarryForwardOpen] = useState(false);
+  const [importArrearsOpen, setImportArrearsOpen] = useState(false);
   const [recording, setRecording] = useState<{ invoice?: PayableInvoice; proof?: PendingProof } | null>(null);
   const [rejecting, setRejecting] = useState<PendingProof | null>(null);
 
@@ -128,6 +129,7 @@ export function Fees() {
         actions={
           <>
             {onApi() && <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>}
+            {onApi() && <Button onClick={() => setImportArrearsOpen(true)} disabled={!term}>Import arrears (CSV)</Button>}
             <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
             {caps.invoiceSignatures && term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
             <Button variant="accent" onClick={() => setRecording({})} disabled={!term}>Record a payment</Button>
@@ -330,14 +332,24 @@ export function Fees() {
       )}
 
       {onApi() && term && (
-        <ArrearsCarryForwardModal
-          open={carryForwardOpen}
-          onClose={() => setCarryForwardOpen(false)}
-          tenantId={tenant.id}
-          currentTermId={term.id}
-          country={tenant.country}
-          onDone={refresh}
-        />
+        <>
+          <ArrearsCarryForwardModal
+            open={carryForwardOpen}
+            onClose={() => setCarryForwardOpen(false)}
+            tenantId={tenant.id}
+            currentTermId={term.id}
+            country={tenant.country}
+            onDone={refresh}
+          />
+          <ArrearsImportModal
+            open={importArrearsOpen}
+            onClose={() => setImportArrearsOpen(false)}
+            tenantId={tenant.id}
+            currentTermId={term.id}
+            country={tenant.country}
+            onDone={refresh}
+          />
+        </>
       )}
     </>
   );

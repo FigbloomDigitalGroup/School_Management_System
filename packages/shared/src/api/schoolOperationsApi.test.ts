@@ -9,6 +9,8 @@ import {
   apiCreateBoardingHouse,
   apiCreateExeat,
   apiCreateLibraryBook,
+  apiCreateReportExport,
+  apiDownloadFullSchoolExport,
   apiFetchNemisExport,
   apiFetchRetentionPolicy,
   apiIssueLibraryLoan,
@@ -17,11 +19,15 @@ import {
   apiListExeats,
   apiListLibraryBooks,
   apiListLibraryLoans,
+  apiListReportExports,
+  apiReportExportDownloadUrl,
   apiReturnLibraryLoan,
   apiSaveRetentionPolicy,
   apiTransitionExeat,
   apiUpdateLearnerNemis,
   apiVacateBoardingAllocation,
+  MAX_ARREARS_IMPORT_ROWS,
+  parseArrearsImportCsv,
 } from "./schoolOperationsApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -247,5 +253,65 @@ describe("schoolOperationsApi (FIG-1883)", () => {
     });
     expect(saved.auto_archive_enabled).toBe(true);
     expect(saved.is_default).toBe(false);
+  });
+
+  it("parses arrears CSV headers, quotes, KES vs minor units, and enforces batch cap", () => {
+    const parsed = parseArrearsImportCsv(
+      [
+        "admission_no,amount_kes,reason",
+        'ADM-001,1250.50,"Prior term, balance"',
+        "ADM-002,3000,",
+        " ,500,Missing adm",
+        "ADM-003,0.50,Below 1 KES",
+      ].join("\n"),
+    );
+    expect(parsed.rows).toEqual([
+      { admission_no: "ADM-001", amount_minor: 125050, reason: "Prior term, balance" },
+      { admission_no: "ADM-002", amount_minor: 300000 },
+    ]);
+    expect(parsed.errors).toHaveLength(2);
+
+    const minorParsed = parseArrearsImportCsv("admission_no,amount_minor\nADM-010,25000\n");
+    expect(minorParsed.rows).toEqual([{ admission_no: "ADM-010", amount_minor: 25000 }]);
+    expect(minorParsed.errors).toEqual([]);
+
+    const oversized = ["admission_no,amount_kes", ...Array.from({ length: MAX_ARREARS_IMPORT_ROWS + 2 }, (_, i) => `ADM-${i + 1},500`)].join("\n");
+    const capped = parseArrearsImportCsv(oversized);
+    expect(capped.rows).toHaveLength(MAX_ARREARS_IMPORT_ROWS);
+    expect(capped.errors[0]).toContain("Exceeded maximum");
+  });
+
+  it("manages and downloads full school exports", async () => {
+    const job = {
+      id: "exp-1",
+      dataset: "full_school",
+      format: "xlsx",
+      status: "completed",
+      file_name: "full_school.xlsx",
+      content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      byte_size: 2048,
+      row_count: 14,
+      error_code: null,
+      expires_at: "2026-12-21T10:00:00.000Z",
+      created_at: "2026-12-14T10:00:00.000Z",
+      completed_at: "2026-12-14T10:00:02.000Z",
+    };
+    const api = boot({
+      [`POST /v1/tenants/${T}/reports/exports`]: { status: 202, body: { export_job: job } },
+      [`GET /v1/tenants/${T}/reports/exports`]: { status: 200, body: { exports: [job] } },
+      [`POST /v1/tenants/${T}/reports/exports/exp-1/download-url`]: { status: 200, body: { status: "ok", url: "https://files.example/exp-1.xlsx" } },
+      [`GET /v1/tenants/${T}/reports/export`]: { status: 200, body: { ok: true } },
+    });
+
+    const created = await apiCreateReportExport(T, { dataset: "full_school", format: "xlsx" });
+    expect(created.id).toBe("exp-1");
+    expect(await apiListReportExports(T)).toEqual([job]);
+    const dl = await apiReportExportDownloadUrl(T, "exp-1");
+    expect(dl.url).toBe("https://files.example/exp-1.xlsx");
+
+    const blob = await apiDownloadFullSchoolExport(T, "csv");
+    expect(blob).toBeInstanceOf(Blob);
+    expect(api.calls[3]?.url).toContain("kind=full_school");
+    expect(api.calls[3]?.url).toContain("format=csv");
   });
 });
