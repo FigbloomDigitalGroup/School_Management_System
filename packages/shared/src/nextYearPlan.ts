@@ -1,4 +1,4 @@
-import { LEVEL_ORDER, hasYearBelow, nextYear, yearLabel, yearSortKey, type Pathway } from "./levels";
+import { LEVEL_ORDER, hasYearBelow, levelsRun, nextYear, yearLabel, yearSortKey, type Pathway } from "./levels";
 import type { ClassGroup, ClassLevel } from "./types";
 
 /**
@@ -6,7 +6,7 @@ import type { ClassGroup, ClassLevel } from "./types";
  * year and a learner can only be promoted into a class of a LATER year, so a school makes next year's classes before it promotes anyone.
  * This proposes them from this year's classes; the screen lets the person untick and rename, and the shared API functions make them.
  *
- * What is carried over: the year-group one up (across levels: PP2 to Grade 1, Grade 6 to Grade 7, Grade 9 to Grade 10), the stream, the
+ * What is carried over: the year-group one up (across levels: Playgroup to PP1, PP2 to Grade 1, Grade 6 to Grade 7, Grade 9 to Grade 10), the stream, the
  * pathway and the room. What is NOT: the class teacher, the subjects and their teachers, the timetable.
  *
  * A class one year-group up feeds only the years above the school's first. So the plan also proposes the SAME year-group again, for every class
@@ -111,7 +111,8 @@ export function nextClassName(source: Pick<SourceClass, "name" | "level" | "form
 
 /**
  * What to propose for next year, youngest year-group first. `sources` are this year's ACTIVE classes, `made` the ACTIVE classes next year already
- * has (read from the API, never guessed), `schoolLevels` the levels the school teaches. Each class of this year gets a row for the year-group
+ * has (read from the API, never guessed), `schoolLevels` the levels the school's kind teaches (an optional level, Playgroup, counts as taught for
+ * the entry-year question below only when the school really has a class at it: `levelsRun`). Each class of this year gets a row for the year-group
  * ABOVE it, and then, only where nothing else makes it, a second row for its OWN year-group again.
  *  - The year above is `nextYear(level, form_level)`. None (the top of the school): "graduating", no class proposed.
  *  - The year above is a level the school does not teach: also no class proposed ("outside").
@@ -124,6 +125,9 @@ export function nextClassName(source: Pick<SourceClass, "name" | "level" | "form
  * Run again after some classes were made, the same function proposes only the ones still missing.
  */
 export function planNextYear(sources: SourceClass[], made: MadeClassShape[], schoolLevels: ClassLevel[] = LEVEL_ORDER): NextYearRow[] {
+  // Which year-group is the school's ENTRY year (where new learners join) depends on what the school RUNS, not on what its kind allows: a primary
+  // school with no Playgroup class still takes its new learners into PP1.
+  const run = levelsRun(schoolLevels, [...sources, ...made]);
   const ordered = [...sources].sort((a, b) => yearSortKey(a.level, a.form_level) - yearSortKey(b.level, b.form_level) || a.name.localeCompare(b.name));
   const oneUp = ordered.map((c): NextYearRow => {
     const base = { key: c.id, sourceId: c.id, sourceName: c.name };
@@ -153,7 +157,7 @@ export function planNextYear(sources: SourceClass[], made: MadeClassShape[], sch
     if (covered.has(shape)) return;
     covered.add(shape);
     rows.push({
-      kind: "new", key: `${c.id}:again`, purpose: hasYearBelow(c.level, c.form_level, schoolLevels) ? "repeat" : "intake",
+      kind: "new", key: `${c.id}:again`, purpose: hasYearBelow(c.level, c.form_level, run) ? "repeat" : "intake",
       sourceId: c.id, sourceName: c.name, name: nextClassName(c, { level: c.level, year: c.form_level }),
       level: c.level, formLevel: c.form_level, pathway, stream: c.stream, room: c.room?.trim() ? c.room.trim() : null,
     });

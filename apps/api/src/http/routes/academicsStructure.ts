@@ -86,6 +86,7 @@ const TermPatch = z
   })
   .refine(atLeastOneField, { message: "at least one field" });
 const EducationLevel = z.enum([
+  "playgroup",
   "pre_primary",
   "primary",
   "junior_secondary",

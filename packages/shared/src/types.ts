@@ -14,7 +14,7 @@ export type HigherEdSubtype = "university" | "college" | "short_course" | "tvet"
 /** A class's own grading band — independent of Tenant.level, which stays a
  *  whole-tenant descriptor. A 'combined' tenant's classes each carry their
  *  own ClassLevel so grading can key per-class (FIG-356). */
-export type ClassLevel = "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary";
+export type ClassLevel = "playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary";
 
 /** Descriptive only (FIG-358 v1) — attendance/timetable stay roll-call/
  *  fixed-grid regardless of this value; only nav/routes (Fleet, Bus) are
@@ -190,7 +190,7 @@ export interface ClassGroup {
   id: string;
   tenant_id: string;
   name: string;              // "Form 2 West"
-  level: ClassLevel;         // pre_primary 1-2 (PP1-2), primary 1-6, junior_secondary 7-9, senior_school 10-12, secondary 1-4 (8-4-4 Form 1-4) — see levels.ts
+  level: ClassLevel;         // playgroup 1 (the year before PP1), pre_primary 1-2 (PP1-2), primary 1-6, junior_secondary 7-9, senior_school 10-12, secondary 1-4 (8-4-4 Form 1-4) — see levels.ts
   form_level: number;
   pathway?: import("./levels").Pathway | null; // senior_school only
   stream: string | null;     // "West"

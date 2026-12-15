@@ -22,6 +22,8 @@ describe("standardClassName", () => {
     expect(standardClassName("secondary", 3, "East")).toBe("Form 3 East");
     expect(standardClassName("primary", 4, null)).toBe("Grade 4");
     expect(standardClassName("pre_primary", 1, "Red")).toBe("PP1 Red");
+    expect(standardClassName("playgroup", 1, "Red")).toBe("Playgroup Red");
+    expect(standardClassName("playgroup", 1, null)).toBe("Playgroup");
     expect(standardClassName("secondary", 1, "  ")).toBe("Form 1");
   });
 });
@@ -238,6 +240,37 @@ describe("the same year-group again", () => {
     expect(summary(planWithSameYear([cls("pp1", "pre_primary", 1, null), cls("g1", "primary", 1, null)], [], primary))).toEqual([
       "PP1:new/above/PP2", "PP1:new/intake/PP1", "Grade 1:new/above/Grade 2", "Grade 1:new/repeat/Grade 1",
     ]);
+  });
+
+  it("Playgroup is on offer to a primary school, yet a primary school with NO Playgroup class still takes its new learners into PP1 (nothing changes for it)", () => {
+    const primary = levelsForTenant("primary");
+    expect(primary).toContain("playgroup");
+    const rows = planWithSameYear([cls("pp1", "pre_primary", 1, "Red"), cls("pp2", "pre_primary", 2, "Red")], [], primary);
+    expect(again(rows).map((r) => `${r.sourceName}/${r.purpose}/${r.name}`)).toEqual(["PP1 Red/intake/PP1 Red"]);
+    // The same for a combined school (every level on offer) and for the default list.
+    expect(again(planWithSameYear([cls("pp1", "pre_primary", 1, null)], [], LEVEL_ORDER)).map((r) => r.purpose)).toEqual(["intake"]);
+    expect(again(planWithSameYear([cls("pp1", "pre_primary", 1, null)], [])).map((r) => r.purpose)).toEqual(["intake"]);
+  });
+
+  it("a school that runs Playgroup: Playgroup moves up into PP1 and is the intake itself, so PP1 is fed from below", () => {
+    const primary = levelsForTenant("primary");
+    expect(summary(planWithSameYear([cls("pg", "playgroup", 1, "Red"), cls("pp1", "pre_primary", 1, "Red")], [], primary))).toEqual([
+      "Playgroup Red:new/above/PP1 Red", "Playgroup Red:new/intake/Playgroup Red", "PP1 Red:new/above/PP2 Red",
+    ]);
+    // Playgroup on its own (a nursery section) still gets next year's PP1, and keeps its stream.
+    expect(summary(planWithSameYear([cls("pg", "playgroup", 1, null)], [], primary))).toEqual(["Playgroup:new/above/PP1", "Playgroup:new/intake/Playgroup"]);
+  });
+
+  it("with a Playgroup class in the school, a PP1 class that Playgroup does not feed is for learners who repeat, not an intake", () => {
+    const primary = levelsForTenant("primary");
+    expect(summary(planWithSameYear([cls("pg", "playgroup", 1, "Red"), cls("pp1", "pre_primary", 1, "Blue")], [], primary))).toEqual([
+      "Playgroup Red:new/above/PP1 Red", "Playgroup Red:new/intake/Playgroup Red", "PP1 Blue:new/above/PP2 Blue", "PP1 Blue:new/repeat/PP1 Blue",
+    ]);
+  });
+
+  it("counts a Playgroup class that next year already has as run too", () => {
+    const primary = levelsForTenant("primary");
+    expect(again(planWithSameYear([cls("pp1", "pre_primary", 1, null)], [made("playgroup", 1, null)], primary)).map((r) => r.purpose)).toEqual(["repeat"]);
   });
 
   it("a school with no pre-primary: Grade 1 is the intake; a junior-only school: Grade 7 is the intake (Grade 6 is not taught there)", () => {

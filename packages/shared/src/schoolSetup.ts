@@ -4,8 +4,8 @@ import {
   apiUpdateSubject, apiUpdateTerm,
 } from "./api/setupApi";
 import { onApi } from "./backend";
-import { NotOnApiError } from "./capabilities";
-import { subjectOffered, yearSortKey, type Pathway } from "./levels";
+import { NotOnApiError, setupCapabilities } from "./capabilities";
+import { levelsForSchool, subjectOffered, yearSortKey, type Pathway } from "./levels";
 import { supabase } from "./supabase";
 import type { ClassGroup, ClassLevel, Profile, Subject, Tenant, Term } from "./types";
 
@@ -24,10 +24,19 @@ import type { ClassGroup, ClassLevel, Profile, Subject, Tenant, Term } from "./t
 
 interface TeacherOption { id: string; full_name: string }
 
+/**
+ * The levels a person may pick when adding a class or a subject on THIS backend: the school's (`levelsForSchool`) less the ones the backend cannot
+ * store. Playgroup is API only (`setupCapabilities().playgroupLevel`): the old Supabase database has no such level, so that build never offers it.
+ */
+export function pickableLevels(school: Pick<Tenant, "level" | "level_known">): ClassLevel[] {
+  const caps = setupCapabilities();
+  return levelsForSchool(school).filter((l) => l !== "playgroup" || caps.playgroupLevel);
+}
+
 // ---------------------------------------------------------------- classes
 
 export interface ClassesOverview {
-  /** Youngest year first (PP1 … Grade 12, then Form 1 … 4), then by name. */
+  /** Youngest year first (Playgroup, PP1 … Grade 12, then Form 1 … 4), then by name. */
   classes: ClassGroup[];
   teachers: TeacherOption[];
   subjects: { id: string; name: string }[];

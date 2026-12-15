@@ -167,10 +167,17 @@ describe("OA-1 runtime conformance tour", () => {
     v.subjectId = (await call("POST", `${T}/subjects`, v, { code: "TOUR", name: "Tour subject" })).subject.id;
     await call("GET", `${T}/subjects`, v);
     await call("PATCH", `${T}/subjects/{subjectId}`, v, { education_level: "secondary", min_form_level: 1, max_form_level: 4, is_core: false });
+    // migration 180: a Playgroup subject, so the Subject response enum is checked against a Playgroup value (create, then the list)
+    await call("POST", `${T}/subjects`, v, { code: "TOURPG", name: "Tour playgroup subject", education_level: "playgroup", min_form_level: 1, max_form_level: 1 });
+    await call("GET", `${T}/subjects`, v);
     v.classId = (await call("POST", `${T}/classes`, v, { academic_year_id: v.academicYearId, name: "Tour class", form_level: 1, stream: "East", room: "Tour room" })).school_class.id;
     await call("GET", `${T}/classes`, v);
     await call("GET", `${T}/classes/{classId}`, v);
     await call("PATCH", `${T}/classes/{classId}`, v, { room: "Tour lab", class_teacher_staff_id: null });
+    // migration 180: a Playgroup class (create, patch, and the list/read below carry it), so the SchoolClass response enum sees it
+    const playgroupClass = await call("POST", `${T}/classes`, v, { academic_year_id: v.academicYearId, name: "Tour playgroup", form_level: 1, education_level: "playgroup" });
+    await call("PATCH", `${T}/classes/{classId}`, { ...v, classId: playgroupClass.school_class.id }, { room: "Tour sandpit" });
+    await call("GET", `${T}/classes`, v);
     const learner = await ctx.app.inject({
       method: "POST",
       url: `/v1/tenants/${ids.tenantA}/learners`,
@@ -252,6 +259,8 @@ describe("OA-1 runtime conformance tour", () => {
       max_grade: 9,
       is_core: true,
     })).learning_area.id;
+    // migration 180: a Playgroup learning area, so the LearningArea response enum sees a Playgroup value
+    await call("POST", `${T}/learning-areas`, v, { provenance_id: v.provenanceId, code: "TPG", name: "Tour playgroup area", education_level: "playgroup", min_grade: 1, max_grade: 1 });
     await call("GET", `${T}/learning-areas`, v);
     // migration 160 (W2.16a): link a subject to a learning area, then clear the link
     await call("PUT", `${T}/subjects/{subjectId}/learning-area`, v, { learning_area_id: v.areaId });
@@ -350,6 +359,8 @@ describe("OA-1 runtime conformance tour", () => {
       const nextYear = await call("POST", `${T}/academic-years`, v, { label: "Tour next year", starts_on: "2036-01-01", ends_on: "2036-12-31" });
       const nextClass = await call("POST", `${T}/classes`, v, { academic_year_id: nextYear.academic_year.id, name: "Tour next class", form_level: 2 });
       await call("POST", `${T}/class-memberships`, v, { learner_id: v.learnerId, class_id: v.classId });
+      // migration 180: a Playgroup class among the roster's targets, so the PromotionRosterClass enum sees a Playgroup value
+      await call("POST", `${T}/classes`, v, { academic_year_id: nextYear.academic_year.id, name: "Tour next playgroup", form_level: 1, education_level: "playgroup" });
       await call("GET", `${T}/classes/{classId}/promotion-roster`, v);
       await call("POST", `${T}/classes/{classId}/promotion`, v, { moves: [{ to_class_id: nextClass.school_class.id, learner_ids: [v.learnerId] }] });
     }

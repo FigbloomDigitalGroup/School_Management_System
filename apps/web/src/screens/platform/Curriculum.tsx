@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from "react";
 import {
-  LEVELS, LEVEL_ORDER, PATHWAY_LABEL, STRAND_CSV_TEMPLATE, TRACK_LABEL, coverageKey, fetchLearningAreas,
+  LEVELS, LEVEL_ORDER, OPTIONAL_LEVELS, PATHWAY_LABEL, STRAND_CSV_TEMPLATE, TRACK_LABEL, coverageKey, fetchLearningAreas,
   fetchOfficialStrandCoverage, importOfficialStrands, parseStrandCsv, setLearningAreaVerified, updateLearningArea,
   yearLabel, type ClassLevel, type LearningArea, type StrandCsvResult,
 } from "@figbloom/shared";
@@ -43,7 +43,9 @@ export function Curriculum() {
     return n;
   }, 0);
 
-  const levels = LEVEL_ORDER.filter((l) => LEVELS[l].track === "cbe" && (levelFilter === "all" || levelFilter === l));
+  // KICD's designs start at PP1: an optional level (Playgroup) has no areas here, so it gets no band tab of its own.
+  const bands = LEVEL_ORDER.filter((l) => LEVELS[l].track === "cbe" && !OPTIONAL_LEVELS.includes(l));
+  const levels = bands.filter((l) => levelFilter === "all" || levelFilter === l);
 
   return (
     <>
@@ -68,7 +70,7 @@ export function Curriculum() {
             </div>
 
             <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Band">
-              {(["all", ...LEVEL_ORDER.filter((l) => LEVELS[l].track === "cbe")] as const).map((l) => (
+              {(["all", ...bands] as const).map((l) => (
                 <button
                   key={l}
                   type="button"
