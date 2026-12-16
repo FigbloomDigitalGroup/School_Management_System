@@ -38,12 +38,18 @@ describe("Stage 6: Curriculum Catalogue Import, Provenance, Verification & Super
 
   it("preserves the 39 existing unverified platform entries and runs full import -> review -> verify/reject -> supersede -> history lifecycle", async () => {
     // 1. Existing 39 platform entries MUST remain visibly unverified/incomplete (0 verified)
+    // (Migration 182 adds more platform learning areas under 'progressive-reference-2026-12': the 37 seeded by 079 and 084 are counted
+    // by their own version label, and no platform entry of any version may be verified.)
     const existing = await ctx.pool.query<{ total: number; verified: number }>(
       `SELECT count(*)::int AS total, count(*) FILTER (WHERE verification_status = 'verified')::int AS verified
-         FROM curriculum_reference_entries WHERE tenant_id IS NULL`,
+         FROM curriculum_reference_entries WHERE tenant_id IS NULL AND publication_or_version = 'progressive-reference-2026-11'`,
     );
     expect(existing.rows[0]?.total).toBe(37);
     expect(existing.rows[0]?.verified).toBe(0);
+    const anyVerified = await ctx.pool.query<{ verified: number }>(
+      `SELECT count(*) FILTER (WHERE verification_status = 'verified')::int AS verified FROM curriculum_reference_entries WHERE tenant_id IS NULL`,
+    );
+    expect(anyVerified.rows[0]?.verified).toBe(0);
 
     // Pick one platform entry ID — school admin MUST NOT be able to verify a platform-level entry
     const platEntry = await ctx.pool.query<{ id: string }>(
@@ -173,7 +179,8 @@ describe("Stage 6: Curriculum Catalogue Import, Provenance, Verification & Super
     // Confirm super_admin token is valid and all 39 platform entries remain unverified (0 verified)
     expect(superToken).toBeTruthy();
     const stillUnverified = await ctx.pool.query<{ total: number; verified: number }>(
-      `SELECT count(*)::int AS total, count(*) FILTER (WHERE verification_status = 'verified')::int AS verified
+      `SELECT count(*) FILTER (WHERE publication_or_version = 'progressive-reference-2026-11')::int AS total,
+              count(*) FILTER (WHERE verification_status = 'verified')::int AS verified
          FROM curriculum_reference_entries WHERE tenant_id IS NULL`,
     );
     expect(stillUnverified.rows[0]?.total).toBe(37);
