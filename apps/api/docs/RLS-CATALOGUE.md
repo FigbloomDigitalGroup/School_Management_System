@@ -76,6 +76,9 @@ no mode GUC and no application-settable bypass.
 | `he_grade_revisions` | tenant, append-only (SELECT + INSERT) | same | 035 | `stage910.ownerDecisions` |
 | `jobs` | tenant (`figbloom_app`: enqueue/read; `figbloom_worker`: SELECT only — all lifecycle updates go through `jobs_claim`, `jobs_complete`, `jobs_retry`, `jobs_dead`, `jobs_extend_lease` DEFINERs per 061) | `jobs_worker` mirrors the tenant predicate | 036, 061 | `stage11.finance`, `stage11.f8.settlementAuthority` |
 | `finance_fee_items` | tenant | same (+ worker read) | 037 | `stage11.finance` |
+| `finance_fee_categories` | tenant | same | 183 | `finance.feeStructure` |
+| `finance_fees` | tenant | same | 183 | `finance.feeStructure` |
+| `finance_fee_choices` | tenant | same | 183 | `finance.feeStructure` |
 | `finance_invoices` | tenant; money columns derived by trigger, not writable | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_invoice_lines` | tenant, append-only | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_charges` | tenant; void-only, never deleted | same (+ worker read) | 037 | `stage11.finance` |

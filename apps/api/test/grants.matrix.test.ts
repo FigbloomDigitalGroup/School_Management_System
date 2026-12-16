@@ -92,6 +92,10 @@ const EXPECTED: Record<string, string[]> = {
   // Migrations 036-039 (Stage 11 finance and the job runtime): INSERT + SELECT only; UPDATE is column-level.
   // jobs: column-level only since migration 065 (INSERT of enqueue columns, SELECT excluding lease_token): no table-level grant
   finance_fee_items: ["INSERT", "SELECT"],
+  // Migration 183 (fee structure core): categories and fees are added and edited (column-level UPDATE below), a choice is added and removed. Nothing here is ever deleted except a choice.
+  finance_fee_categories: ["INSERT", "SELECT"],
+  finance_fees: ["INSERT", "SELECT"],
+  finance_fee_choices: ["DELETE", "INSERT", "SELECT"],
   finance_invoices: ["INSERT", "SELECT"],
   finance_invoice_lines: ["INSERT", "SELECT"],
   finance_charges: ["INSERT", "SELECT"],
@@ -249,6 +253,9 @@ const EXPECTED_COMMUNICATIONS_UPDATE_COLUMNS: Record<string, string[]> = {
 const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker", Record<string, string[]>> = {
   figbloom_app: {
     finance_fee_items: ["active", "amount_minor", "applies_to", "archived_at", "form_level", "name", "updated_at"],
+    // Migration 183: a category and a fee are edited by name, heading, rules and archive state; a fee's source and a fee item's fee are never writable.
+    finance_fee_categories: ["active", "name", "sort_order", "updated_at"],
+    finance_fees: ["active", "applies_to", "archived_at", "category_id", "form_level", "frequency", "name", "new_learners_only", "optional", "updated_at"],
     finance_invoices: ["due_on", "updated_at", "void_reason", "voided_at", "voided_by"],
     finance_charges: ["void_reason", "voided_at", "voided_by"],
     finance_payments: ["checkout_request_id", "completed_at", "failure_reason", "merchant_request_id", "mpesa_receipt", "status", "updated_at"],
@@ -305,6 +312,7 @@ const FINANCE_NEVER_UPDATABLE: Array<[string, string[]]> = [
  * 162 revokes the `users` UPDATE that 157 granted: no users row here.
  * Migration 173 adds `learners.nemis_synced_at` (when the learner's NEMIS identifiers were last marked as synced; `upi_no` and
  * `birth_cert_no` were already writable from 158).
+ * Migration 183 adds `learners.new_admission` (the explicit new-comer tick; the API clears it when a new-comers-only fee is billed).
  */
 const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
   learners: [
@@ -326,6 +334,7 @@ const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
     "home_lng",
     "nationality",
     "nemis_synced_at",
+    "new_admission", // 183: the new-comer tick; cleared by billing a new-comers-only fee
     "previous_school",
     "religion",
     "updated_at",
@@ -527,11 +536,14 @@ describe("migration 009 grants and policies", () => {
         }
       }
     }
-    // neither runtime role may DELETE or TRUNCATE any finance table or jobs
+    // neither runtime role may DELETE or TRUNCATE any finance table or jobs. ONE exception, decided in docs/handoffs/FEE-STRUCTURE-DESIGN.md (migration 183):
+    // finance_fee_choices is a plain opt-in list (which learner takes which optional fee), removed row by row when the choice is withdrawn; it holds no money
+    // and no invoice refers to it (a bill snapshots its own lines). Every other privilege listed here is still refused for it.
     const del = await ctx.pool.query(
       `SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants
         WHERE grantee IN ('figbloom_app', 'figbloom_worker') AND table_schema = 'public'
-          AND (table_name LIKE 'finance\\_%' OR table_name = 'jobs') AND privilege_type IN ('DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER')`,
+          AND (table_name LIKE 'finance\\_%' OR table_name = 'jobs') AND privilege_type IN ('DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER')
+          AND NOT (table_name = 'finance_fee_choices' AND privilege_type = 'DELETE' AND grantee = 'figbloom_app')`,
     );
     expect(del.rows).toEqual([]);
   });
