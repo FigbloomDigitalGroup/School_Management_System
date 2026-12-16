@@ -28,6 +28,7 @@ import { registerCurriculumCatalogueRoutes } from "./http/routes/curriculumCatal
 import { registerAcademicsHigherRoutes } from "./http/routes/academicsHigher.js";
 import { registerAttendanceRoutes } from "./http/routes/attendance.js";
 import { registerFinanceRoutes } from "./http/routes/finance.js";
+import { registerFeeStructureRoutes } from "./http/routes/feeStructure.js";
 import { registerMpesaRoutes } from "./http/routes/mpesa.js";
 import { registerMpesaConnectionRoutes } from "./http/routes/mpesaConnection.js";
 import { registerCommunicationsRoutes } from "./http/routes/communications.js";
@@ -254,6 +255,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerAcademicsHigherRoutes(app, pool);
   await registerAttendanceRoutes(app, pool);
   await registerFinanceRoutes(app, pool);
+  await registerFeeStructureRoutes(app, pool);
   await registerMpesaRoutes(app, pool);
   await registerMpesaConnectionRoutes(app, pool);
   await registerCommunicationsRoutes(app, pool);

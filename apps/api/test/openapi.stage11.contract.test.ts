@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(50); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test)
+    expect(financeOps().length).toBe(60); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -162,6 +162,17 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     await call("PATCH", `${F}/fee-items/{feeItemId}`, v, { name: "Tuition fee" });
     const extra = (await call("POST", `${F}/fee-items`, v, { term_id: v.termId, name: "Extra", amount_minor: 100_000, applies_to: "form_level", form_level: 3 })).fee_item.id;
     await call("POST", `${F}/fee-items/{feeItemId}/archive`, { ...v, feeItemId: extra }, {});
+    // fee structure (migration 183): categories, fees, choices and the billing preview; the fee is archived again before the term is billed, so the figures below are unchanged
+    const heading = (await call("POST", `${F}/fee-categories`, v, { name: "Contract heading" })).fee_category.id as string;
+    await call("GET", `${F}/fee-categories`, v);
+    await call("PATCH", `${F}/fee-categories/{categoryId}`, { ...v, categoryId: heading }, { sort_order: 5 });
+    const optionalFee = (await call("POST", `${F}/fees`, v, { name: "Contract optional", category_id: heading, optional: true, applies_to: "all", amounts: [{ term_id: v.termId, amount_minor: 50_000 }] })).fee.id as string;
+    await call("GET", `${F}/fees`, v, undefined, `?academic_year_id=${year}`);
+    await call("PATCH", `${F}/fees/{feeId}`, { ...v, feeId: optionalFee }, { name: "Contract optional fee" });
+    await call("PUT", `${F}/fees/{feeId}/choices`, { ...v, feeId: optionalFee }, { add: [learner] });
+    await call("GET", `${F}/fees/{feeId}/choices`, { ...v, feeId: optionalFee });
+    await call("GET", `${F}/terms/{termId}/billing-preview`, v);
+    await call("POST", `${F}/fees/{feeId}/archive`, { ...v, feeId: optionalFee }, {});
     await call("POST", `${F}/billing-runs`, v, { term_id: v.termId, due_on: "2035-12-31" });
     v.invoiceId = (await call("GET", `${F}/invoices`, v, undefined, `?termId=${v.termId}`)).invoices[0].id;
     await call("GET", `${F}/invoices`, v, undefined, `?status=unpaid&learnerId=${learner}`);

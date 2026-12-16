@@ -11817,6 +11817,546 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/fee-categories:
+    get:
+      tags:
+        - finance
+      summary: List fee categories
+      description: "The school's own headings for its fees (\"Compulsory\", \"Optional\", \"Uniform\"), in their sort order,
+        with the number of active fees under each. Not paged: a school has a handful. Permissions: `resource.finance.read`
+        to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area)."
+      operationId: financeListFeeCategories
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fee_categories
+                properties:
+                  fee_categories:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceFeeCategory"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - finance
+      summary: Create a fee category
+      description: "A heading with a name (1-80 characters, unique in the school ignoring case and spacing) and an optional
+        sort order (default: last). Permissions: `resource.finance.read` to read, `resource.finance.write` to change
+        (school administrators and holders of the Fees admin area)."
+      operationId: financeCreateFeeCategory
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceCreateFeeCategoryRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fee_category
+                properties:
+                  fee_category:
+                    $ref: "#/components/schemas/FinanceFeeCategory"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/fee-categories/{categoryId}:
+    patch:
+      tags:
+        - finance
+      summary: Change a fee category
+      description: "Rename, reorder or deactivate a heading. Bills already issued keep the heading they were billed under.
+        Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and
+        holders of the Fees admin area)."
+      operationId: financePatchFeeCategory
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinancePatchFeeCategoryRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fee_category
+                properties:
+                  fee_category:
+                    $ref: "#/components/schemas/FinanceFeeCategory"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/fees:
+    get:
+      tags:
+        - finance
+      summary: List fees with their amounts per term
+      description: "Fees under their category headings (uncategorised last), each with its active amounts (per term, of one
+        academic year when `academic_year_id` is given), its choices count and its rules. `active=false` lists archived
+        fees. Not paged. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school
+        administrators and holders of the Fees admin area)."
+      operationId: financeListFees
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: academic_year_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: active
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fees
+                properties:
+                  fees:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceFee"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags:
+        - finance
+      summary: Create a fee
+      description: "The stable definition of a fee (name, heading, how often, who pays, optional or not, new comers only) and
+        one amount per term given. Each amount is a fee item, which billing reads. Whole shillings only; the source is
+        `fixed` (transport and activity fees arrive later). Permissions: `resource.finance.read` to read,
+        `resource.finance.write` to change (school administrators and holders of the Fees admin area)."
+      operationId: financeCreateFee
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceCreateFeeRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fee
+                properties:
+                  fee:
+                    $ref: "#/components/schemas/FinanceFee"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/finance/fees/{feeId}:
+    patch:
+      tags:
+        - finance
+      summary: Change a fee
+      description: "Any field of the fee. A change of name or scope is copied onto the fee's active items. `amounts` sets a
+        term's amount (an entry with a number) or archives it (`null`); a term with no active amount gets a new one. Bills
+        already issued keep their lines. Permissions: `resource.finance.read` to read, `resource.finance.write` to change
+        (school administrators and holders of the Fees admin area)."
+      operationId: financePatchFee
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: feeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinancePatchFeeRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fee
+                properties:
+                  fee:
+                    $ref: "#/components/schemas/FinanceFee"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/fees/{feeId}/archive:
+    post:
+      tags:
+        - finance
+      summary: Archive a fee
+      description: "Archives the fee and all of its active amounts (final). Archiving an archived fee answers it unchanged.
+        Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and
+        holders of the Fees admin area)."
+      operationId: financeArchiveFee
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: feeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fee
+                properties:
+                  fee:
+                    $ref: "#/components/schemas/FinanceFee"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/finance/fees/{feeId}/choices:
+    get:
+      tags:
+        - finance
+      summary: List the learners who chose an optional fee
+      description: "By learner name. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`,
+        fixed sort (`sort` is refused). Permissions: `resource.finance.read` to read, `resource.finance.write` to change
+        (school administrators and holders of the Fees admin area)."
+      operationId: financeListFeeChoices
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: feeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - choices
+                  - page
+                properties:
+                  choices:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceFeeChoice"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags:
+        - finance
+      summary: Add and remove learners' choices of an optional fee
+      description: "`add` and `remove` are learner ids (at most 500 ids a call together; a learner in both lists, or twice in
+        one, is refused). Adding a learner who already chose is a no-op. Only an optional fee takes choices (409
+        otherwise). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school
+        administrators and holders of the Fees admin area)."
+      operationId: financePutFeeChoices
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: feeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceFeeChoicesRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fee_choices
+                properties:
+                  fee_choices:
+                    $ref: "#/components/schemas/FinanceFeeChoicesChange"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/terms/{termId}/billing-preview:
+    get:
+      tags:
+        - finance
+      summary: Preview billing a term
+      description: "The same planner a billing run uses, writing nothing: invoices that would be created, the total, totals
+        per category and per fee, how many new comers would be charged, how many learners are already billed or have
+        nothing to bill, and `problems` (what a run could not price; empty today). A term with no active fee items is a
+        400, as for the run. Payments settle an invoice, not a line: a report can say what was BILLED per category or fee,
+        never what was paid. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school
+        administrators and holders of the Fees admin area)."
+      operationId: financeBillingPreview
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: termId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - billing_preview
+                properties:
+                  billing_preview:
+                    $ref: "#/components/schemas/FinanceBillingPreview"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/billing-runs:
     post:
       tags:
@@ -37630,6 +38170,295 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/FinanceAdjustment"
+    FinanceFeeCategory:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - sort_order
+        - active
+        - fee_count
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        sort_order:
+          type: integer
+        active:
+          type: boolean
+        fee_count:
+          type: integer
+          description: Active fees under this heading.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    FinanceFee:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - category_id
+        - category_name
+        - category_order
+        - frequency
+        - new_learners_only
+        - optional
+        - source
+        - applies_to
+        - form_level
+        - active
+        - archived_at
+        - choices_count
+        - items
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        category_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        category_name:
+          type:
+            - string
+            - "null"
+        category_order:
+          type:
+            - integer
+            - "null"
+        frequency:
+          type: string
+          enum:
+            - term
+            - year
+          description: "`term`: billed every term; `year`: billed once in the academic year (skipped when the learner already has
+            a live invoice line for it in any term of the year)."
+        new_learners_only:
+          type: boolean
+          description: Billed only to learners ticked as a new admission; the tick is cleared once such a line is billed.
+        optional:
+          type: boolean
+          description: Billed only to learners with a choice (PUT /fees/{feeId}/choices).
+        source:
+          type: string
+          enum:
+            - fixed
+            - transport
+            - activity
+          description: Where the amount comes from. Only `fixed` is available; transport and activity arrive in later releases.
+        applies_to:
+          type: string
+          enum:
+            - all
+            - boarders
+            - day
+            - form_level
+        form_level:
+          type:
+            - integer
+            - "null"
+        active:
+          type: boolean
+        archived_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        choices_count:
+          type: integer
+          description: Learners who opted in (meaningful for an optional fee).
+        items:
+          type: array
+          description: The fee's ACTIVE amounts, one per term (only the terms of the requested academic year when
+            `academic_year_id` is given).
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - id
+              - term_id
+              - amount_minor
+            properties:
+              id:
+                type: string
+                format: uuid
+              term_id:
+                type: string
+                format: uuid
+              amount_minor:
+                type: integer
+                description: Money in minor units (cents; 100 = KES 1). Never a float.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    FinanceFeeChoice:
+      type: object
+      additionalProperties: false
+      required:
+        - learner_id
+        - admission_no
+        - full_name
+        - created_at
+      properties:
+        learner_id:
+          type: string
+          format: uuid
+        admission_no:
+          type: string
+        full_name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    FinanceFeeChoicesChange:
+      type: object
+      additionalProperties: false
+      required:
+        - fee_id
+        - added
+        - removed
+        - choices_count
+      properties:
+        fee_id:
+          type: string
+          format: uuid
+        added:
+          type: integer
+        removed:
+          type: integer
+        choices_count:
+          type: integer
+    FinanceBillingPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - term_id
+        - academic_year_id
+        - would_create
+        - already_billed
+        - nothing_to_bill
+        - total_minor
+        - new_comers_charged
+        - by_category
+        - by_fee
+        - problems
+      properties:
+        term_id:
+          type: string
+          format: uuid
+        academic_year_id:
+          type: string
+          format: uuid
+        would_create:
+          type: integer
+          description: Invoices a billing run would create now.
+        already_billed:
+          type: integer
+        nothing_to_bill:
+          type: integer
+        total_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float.
+        new_comers_charged:
+          type: integer
+          description: Learners who would be charged at least one new-comers-only fee (their new-admission tick is cleared by the run).
+        by_category:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - category_id
+              - category_name
+              - category_order
+              - learners
+              - total_minor
+            properties:
+              category_id:
+                type:
+                  - string
+                  - "null"
+                format: uuid
+              category_name:
+                type:
+                  - string
+                  - "null"
+              category_order:
+                type: integer
+              learners:
+                type: integer
+              total_minor:
+                type: integer
+                description: Money in minor units (cents; 100 = KES 1). Never a float.
+        by_fee:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - fee_id
+              - name
+              - category_id
+              - category_name
+              - category_order
+              - learners
+              - total_minor
+            properties:
+              fee_id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              category_id:
+                type:
+                  - string
+                  - "null"
+                format: uuid
+              category_name:
+                type:
+                  - string
+                  - "null"
+              category_order:
+                type: integer
+              learners:
+                type: integer
+              total_minor:
+                type: integer
+                description: Money in minor units (cents; 100 = KES 1). Never a float.
+        problems:
+          type: array
+          description: What a run could not price. Empty today (only fixed fees exist); a non-empty list makes the run refuse.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - code
+              - message
+              - count
+            properties:
+              code:
+                type: string
+              message:
+                type: string
+              count:
+                type: integer
     FinanceBillingRun:
       type: object
       additionalProperties: false
@@ -37652,6 +38481,9 @@ components:
         total_minor:
           type: integer
           description: Money in minor units (cents; 100 = KES 1). Never a float.
+        new_admissions_cleared:
+          type: integer
+          description: Learners whose new-admission tick this run cleared because they were charged a new-comers-only fee. Present only when more than 0.
     FinancePayment:
       type: object
       additionalProperties: false
@@ -38255,6 +39087,166 @@ components:
               minimum: 1
               maximum: 12
             - type: "null"
+      additionalProperties: false
+    FinanceCreateFeeCategoryRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        sort_order:
+          type: integer
+          minimum: -1000000
+          maximum: 1000000
+      required:
+        - name
+      additionalProperties: false
+    FinancePatchFeeCategoryRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        sort_order:
+          type: integer
+          minimum: -1000000
+          maximum: 1000000
+        active:
+          type: boolean
+      additionalProperties: false
+    FinanceCreateFeeRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        category_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            - type: "null"
+        frequency:
+          type: string
+          enum:
+            - term
+            - year
+        new_learners_only:
+          type: boolean
+        optional:
+          type: boolean
+        applies_to:
+          type: string
+          enum:
+            - all
+            - boarders
+            - day
+            - form_level
+        form_level:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 12
+            - type: "null"
+        amounts:
+          maxItems: 24
+          type: array
+          items:
+            type: object
+            properties:
+              term_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              amount_minor:
+                type: integer
+                exclusiveMinimum: 0
+                maximum: 100000000000
+            required:
+              - term_id
+              - amount_minor
+            additionalProperties: false
+      required:
+        - name
+        - applies_to
+        - amounts
+      additionalProperties: false
+    FinancePatchFeeRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        category_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            - type: "null"
+        frequency:
+          type: string
+          enum:
+            - term
+            - year
+        new_learners_only:
+          type: boolean
+        optional:
+          type: boolean
+        applies_to:
+          type: string
+          enum:
+            - all
+            - boarders
+            - day
+            - form_level
+        form_level:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 12
+            - type: "null"
+        amounts:
+          maxItems: 24
+          type: array
+          items:
+            type: object
+            properties:
+              term_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              amount_minor:
+                anyOf:
+                  - type: integer
+                    exclusiveMinimum: 0
+                    maximum: 100000000000
+                  - type: "null"
+            required:
+              - term_id
+              - amount_minor
+            additionalProperties: false
+      additionalProperties: false
+    FinanceFeeChoicesRequest:
+      type: object
+      properties:
+        add:
+          maxItems: 500
+          type: array
+          items:
+            type: string
+            format: uuid
+            pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        remove:
+          maxItems: 500
+          type: array
+          items:
+            type: string
+            format: uuid
+            pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
       additionalProperties: false
     FinanceBillingRunRequest:
       type: object

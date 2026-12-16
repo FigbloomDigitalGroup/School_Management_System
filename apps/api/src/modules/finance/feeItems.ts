@@ -5,6 +5,7 @@ import { getTermById } from "../academics/structure.js";
 import { pageQuery, type Page, type PageInput } from "../academics/pagination.js";
 import { pgCode } from "../academics/pgError.js";
 import { assertWholeShillings, CURRENCY, toMinor, type FeeScope } from "./money.js";
+import { applyFeeIdentity } from "./fees.js";
 
 export interface PublicFeeItem {
   id: string;
@@ -159,6 +160,11 @@ export async function updateFeeItem(
   if (input.amount_minor !== undefined) assertWholeShillings(input.amount_minor, "amount_minor");
   const name = input.name !== undefined ? input.name.trim() : current.name;
   const amount = input.amount_minor ?? current.amount_minor;
+  // A fee item never carries a name or scope its fee does not: a change of either goes through the fee, which copies it onto all of its active items.
+  if (name !== current.name || applies_to !== current.applies_to || form_level !== current.form_level) {
+    const fee = await tx.query<{ fee_id: string }>(`SELECT fee_id FROM finance_fee_items WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.feeItemId]);
+    await applyFeeIdentity(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, feeId: fee.rows[0]!.fee_id, via: "fee_item", name, applies_to, form_level, ip: input.ip });
+  }
   const res = await tx.query<Row>(
     `UPDATE finance_fee_items SET name = $3, amount_minor = $4, applies_to = $5, form_level = $6
       WHERE tenant_id = $1 AND id = $2 RETURNING ${COLS}`,
