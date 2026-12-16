@@ -1,5 +1,6 @@
 import { Duration, RemovalPolicy, Stack, type StackProps } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as rds from "aws-cdk-lib/aws-rds";
 import * as s3 from "aws-cdk-lib/aws-s3";
@@ -171,5 +172,24 @@ export class DataStack extends Stack {
         },
       ],
     });
+
+    // Signed download links only work for files GuardDuty has scanned and found clean. A file still being scanned (about
+    // 2 seconds), found malicious, or that could not be scanned is refused with 403. The API's own calls (HEAD, and PUT
+    // through a signed upload link) are not downloads and are not affected, nor is GuardDuty's scan.
+    if (files.serveOnlyScannedClean) {
+      this.filesBucket.addToResourcePolicy(
+        new iam.PolicyStatement({
+          sid: "SignedLinksOnlyForScannedCleanObjects",
+          effect: iam.Effect.DENY,
+          principals: [new iam.AnyPrincipal()],
+          actions: ["s3:GetObject", "s3:GetObjectVersion"],
+          resources: [this.filesBucket.arnForObjects("*")],
+          conditions: {
+            StringNotEquals: { "s3:ExistingObjectTag/GuardDutyMalwareScanStatus": "NO_THREATS_FOUND" },
+            StringEquals: { "s3:authType": "REST-QUERY-STRING" },
+          },
+        }),
+      );
+    }
   }
 }

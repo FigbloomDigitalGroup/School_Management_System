@@ -131,3 +131,8 @@ test("the entry point accepts each stage in its own account, and refuses an unkn
   assert.notEqual(unknown.status, 0);
   assert.match(unknown.stderr, /Unknown stage "qa"/);
 });
+
+test("staging's bucket is not scanned by GuardDuty, so it has no scan gate (every download would be refused)", () => {
+  const policies = Object.values(stg.data.findResources("AWS::S3::BucketPolicy"));
+  assert.ok(!JSON.stringify(policies).includes("GuardDutyMalwareScanStatus"));
+});

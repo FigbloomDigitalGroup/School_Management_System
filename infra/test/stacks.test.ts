@@ -312,3 +312,16 @@ test("the API and worker are told the bucket, the operator and release steps are
     t.resourceCountIs("AWS::IAM::AccessKey", 0);
   }
 });
+
+test("signed download links work only for files GuardDuty has tagged clean", () => {
+  const [policy] = Object.values(dataT.findResources("AWS::S3::BucketPolicy"));
+  const statements = list(policy!.Properties.PolicyDocument.Statement as Statement | Statement[]);
+  const gate = statements.find((s) => (s as { Sid?: string }).Sid === "SignedLinksOnlyForScannedCleanObjects");
+  assert.ok(gate, "the scan gate is in the bucket policy");
+  assert.equal(gate.Effect, "Deny");
+  assert.deepEqual(list(gate.Action).sort(), ["s3:GetObject", "s3:GetObjectVersion"]);
+  assert.deepEqual(gate.Condition, {
+    StringNotEquals: { "s3:ExistingObjectTag/GuardDutyMalwareScanStatus": "NO_THREATS_FOUND" },
+    StringEquals: { "s3:authType": "REST-QUERY-STRING" },
+  });
+});
