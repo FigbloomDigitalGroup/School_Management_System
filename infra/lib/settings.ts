@@ -80,6 +80,13 @@ export interface Settings {
     abortIncompleteMultipartUploadDays: number;
     /** How long a browser may cache the CORS answer for the bucket. Browsers cap this themselves (Chrome 2 hours). */
     corsMaxAgeSeconds: number;
+    /**
+     * Refuse signed download links for any file GuardDuty Malware Protection has not tagged clean
+     * (GuardDutyMalwareScanStatus = NO_THREATS_FOUND). Only for a stage whose bucket GuardDuty scans: on any other stage
+     * nothing is ever tagged, so every download would be refused. The scan plan lives in figbloomHR-platform
+     * (MalwareProtection-<stage>).
+     */
+    serveOnlyScannedClean: boolean;
   };
   logs: {
     /** API and worker logs. They carry error classes and codes, not request bodies. */
@@ -138,6 +145,8 @@ const prod: Settings = {
     bucketNamePattern: "figbloom-schools-api-files-{account}-{region}",
     abortIncompleteMultipartUploadDays: 7,
     corsMaxAgeSeconds: 3600,
+    // GuardDuty scans this bucket (figbloomHR-platform, MalwareProtection-prod) and tags each new file in about 2 seconds.
+    serveOnlyScannedClean: true,
   },
   logs: { serviceRetentionDays: 90, opsRetentionDays: 7 },
 };
@@ -174,6 +183,8 @@ const staging: Settings = {
     deletionProtection: false,
   },
   api: { ...prod.api, desiredCount: 1 },
+  // Staging's bucket is not scanned, so nothing there is ever tagged clean.
+  files: { ...prod.files, serveOnlyScannedClean: false },
   logs: { serviceRetentionDays: 30, opsRetentionDays: 7 },
 };
 
