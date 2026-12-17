@@ -3727,7 +3727,7 @@ export interface paths {
         };
         /**
          * Get an invoice with its lines, charges and adjustments
-         * @description Totals are derived by the database from lines, live charges, adjustments and successful payments; no client-supplied total is ever stored.
+         * @description Totals are derived by the database from lines, live charges, adjustments and successful payments; no client-supplied total is ever stored. Lines come grouped under their category heading, in the school's own heading order (`category_order`, snapshotted when the term was billed); lines whose fee had no category come last, and a client shows them under the heading Other.
          */
         get: operations["financeGetInvoice"];
         put?: never;
@@ -6760,7 +6760,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download printable PDF for a fee invoice */
+        /**
+         * Download printable PDF for a fee invoice
+         * @description The fee breakdown is grouped under the school's category headings in their order, lines without a category under Other, last. An invoice none of whose lines has a category has no headings, as before.
+         */
         get: operations["financeGetInvoicePdf"];
         put?: never;
         post?: never;
@@ -11934,6 +11937,10 @@ export interface components {
             name: string;
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
             amount_minor: number;
+            /** @description The category heading of the fee when the term was billed (a later rename does not rewrite it); null when the fee had no category (show it under "Other", last). Always present in answers. */
+            category_name?: string | null;
+            /** @description The heading's sort order when the term was billed (0 for a line without a category). Always present in answers. */
+            category_order?: number;
         };
         FinanceCharge: {
             /** Format: uuid */
@@ -14602,6 +14609,10 @@ export interface components {
             lines: {
                 name: string;
                 amount_minor: number;
+                /** @description The category heading when the term was billed; null for a line without one (show it under "Other", last). Always present in answers. Lines come in heading order. */
+                category_name?: string | null;
+                /** @description The heading's sort order when the term was billed (0 for a line without a category). Always present in answers. */
+                category_order?: number;
             }[];
             charges: {
                 amount_minor: number;

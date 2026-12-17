@@ -122,9 +122,36 @@ export async function listInvoices(
   return { items: out.rows.map(mapInvoice), page: out.page };
 }
 
+/** The heading a line without a category is shown under (invoice view, PDF). It is always the last group. */
+export const OTHER_HEADING = "Other";
+
+/**
+ * The order lines are read in everywhere (invoice detail, the PDF, the family fee reads): the category headings in the school's own order
+ * (the `category_order` snapshotted at billing), lines without a category last, then by name. `alias` is the table alias of the lines.
+ */
+export function invoiceLineOrderSql(alias: string): string {
+  return `(${alias}.category_name IS NULL), ${alias}.category_order, ${alias}.category_name, ${alias}.name, ${alias}.id`;
+}
+
+/** Group lines that are already in `invoiceLineOrderSql` order under their heading (null = no category: shown as "Other"). */
+export function groupInvoiceLines<T extends { category_name?: string | null }>(lines: T[]): Array<{ heading: string | null; lines: T[] }> {
+  const groups: Array<{ heading: string | null; lines: T[] }> = [];
+  for (const line of lines) {
+    const heading = line.category_name ?? null;
+    const last = groups[groups.length - 1];
+    if (last && last.heading === heading) last.lines.push(line);
+    else groups.push({ heading, lines: [line] });
+  }
+  return groups;
+}
+
 export interface InvoiceDetail {
   invoice: PublicInvoice;
-  lines: Array<{ id: string; fee_item_id: string; name: string; amount_minor: number }>;
+  /**
+   * In heading order (see invoiceLineOrderSql). `category_name` is the heading at billing time, null when the fee had none. Both fields
+   * are always set by getInvoiceDetail; they are optional in the type only so a hand-built detail (a test fixture) still type-checks.
+   */
+  lines: Array<{ id: string; fee_item_id: string; name: string; amount_minor: number; category_name?: string | null; category_order?: number }>;
   charges: Array<{
     id: string;
     inventory_issue_id: string | null;
@@ -148,8 +175,9 @@ export interface InvoiceDetail {
 
 export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoiceId: string }): Promise<InvoiceDetail> {
   const invoice = await getInvoice(tx, input);
-  const lines = await tx.query<{ id: string; fee_item_id: string; name: string; amount_minor: string }>(
-    `SELECT id, fee_item_id, name, amount_minor FROM finance_invoice_lines WHERE tenant_id = $1 AND invoice_id = $2 ORDER BY name, id`,
+  const lines = await tx.query<{ id: string; fee_item_id: string; name: string; amount_minor: string; category_name: string | null; category_order: number }>(
+    `SELECT l.id, l.fee_item_id, l.name, l.amount_minor, l.category_name, l.category_order
+       FROM finance_invoice_lines l WHERE l.tenant_id = $1 AND l.invoice_id = $2 ORDER BY ${invoiceLineOrderSql("l")}`,
     [input.tenantId, input.invoiceId],
   );
   const charges = await tx.query<{
@@ -168,7 +196,14 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
   );
   return {
     invoice,
-    lines: lines.rows.map((l) => ({ id: l.id, fee_item_id: l.fee_item_id, name: l.name, amount_minor: toMinor(l.amount_minor) })),
+    lines: lines.rows.map((l) => ({
+      id: l.id,
+      fee_item_id: l.fee_item_id,
+      name: l.name,
+      amount_minor: toMinor(l.amount_minor),
+      category_name: l.category_name,
+      category_order: Number(l.category_order),
+    })),
     charges: charges.rows.map((c) => ({
       id: c.id,
       inventory_issue_id: c.inventory_issue_id,
