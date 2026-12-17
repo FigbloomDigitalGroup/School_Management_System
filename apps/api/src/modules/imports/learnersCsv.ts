@@ -18,6 +18,8 @@ export interface LearnerCsvRow {
   gender: "male" | "female";
   date_of_birth: string | null;
   boarding: boolean;
+  /** Optional column `new_admission` (yes/no, true/false, 1/0; blank = no). Absent on rows of a preview stored before it existed: read as false. */
+  new_admission?: boolean;
 }
 
 export interface LearnerCsvError {
@@ -48,6 +50,7 @@ const ALLOWED_HEADERS = new Set<string>([
   "gender",
   "date_of_birth",
   "boarding",
+  "new_admission",
 ]);
 
 interface ParsedCsvRecord {
@@ -251,6 +254,7 @@ export function parseLearnerCsv(csv: string, today?: string): { rows: LearnerCsv
     gender: header.indexOf("gender"),
     date_of_birth: header.indexOf("date_of_birth"),
     boarding: header.indexOf("boarding"),
+    new_admission: header.indexOf("new_admission"),
   };
 
   const rows: LearnerCsvRow[] = [];
@@ -272,6 +276,7 @@ export function parseLearnerCsv(csv: string, today?: string): { rows: LearnerCsv
     const rawGender = cols[idx.gender] ?? "";
     const rawDob = idx.date_of_birth >= 0 ? (cols[idx.date_of_birth] ?? "") : "";
     const rawBoarding = idx.boarding >= 0 ? (cols[idx.boarding] ?? "") : "";
+    const rawNewAdmission = idx.new_admission >= 0 ? (cols[idx.new_admission] ?? "") : "";
 
     const checked = validateLearnerFields({
       admission_no: rawAdmissionNo,
@@ -279,6 +284,7 @@ export function parseLearnerCsv(csv: string, today?: string): { rows: LearnerCsv
       gender: rawGender,
       date_of_birth: rawDob,
       boarding: rawBoarding,
+      new_admission: rawNewAdmission,
       ...(today ? { today } : {}),
     });
     if (!checked.valid) {
@@ -305,6 +311,7 @@ export function parseLearnerCsv(csv: string, today?: string): { rows: LearnerCsv
       gender: checked.value.gender,
       date_of_birth: checked.value.date_of_birth,
       boarding: checked.value.boarding,
+      new_admission: checked.value.new_admission,
     });
   }
 
@@ -478,6 +485,8 @@ export async function applyLearnerCsvImport(
       gender: r.gender,
       date_of_birth: r.date_of_birth,
       boarding: r.boarding,
+      // a preview stored before the column existed has no value: no
+      new_admission: r.new_admission ?? false,
       today,
     });
     if (!checked.valid || !checked.value) {
@@ -505,6 +514,7 @@ export async function applyLearnerCsvImport(
         gender: item!.gender,
         date_of_birth: item!.date_of_birth,
         boarding: item!.boarding,
+        new_admission: item!.new_admission,
         ip: input.ip ?? null,
       });
       created++;

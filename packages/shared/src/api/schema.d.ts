@@ -5620,7 +5620,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview deterministic learner CSV import */
+        /**
+         * Preview deterministic learner CSV import
+         * @description Required columns are admission_no, full_name and gender; optional columns are date_of_birth, boarding and new_admission. `boarding` and `new_admission` accept yes/no, true/false or 1/0 in any case; a blank cell means no and anything else is a row error that names the column. A learner imported with `new_admission` ticked is charged the school's new-comers-only fees once, at the next billing run.
+         */
         post: operations["importLearnersPreview"];
         delete?: never;
         options?: never;
@@ -9857,6 +9860,11 @@ export interface components {
             /** @default false */
             boarding: boolean;
             /**
+             * @description A learner new to the school. Billing charges the school's new-comers-only fees (admission, interview) once and then clears the tick in the same transaction; it is never inferred from billing history. Optional: omitted means not ticked.
+             * @default false
+             */
+            new_admission: boolean;
+            /**
              * Format: date
              * @description Optional YYYY-MM-DD
              */
@@ -9872,6 +9880,8 @@ export interface components {
             /** @enum {string} */
             gender: "male" | "female";
             boarding: boolean;
+            /** @description A learner new to the school. Billing charges the school's new-comers-only fees (admission, interview) once and then clears the tick in the same transaction; it is never inferred from billing history. Optional: omitted means not ticked. Always present in answers. */
+            new_admission?: boolean;
             /** Format: date */
             date_of_birth: string | null;
             home_address?: string | null;
@@ -10023,6 +10033,8 @@ export interface components {
             /** @enum {string} */
             gender?: "male" | "female";
             boarding?: boolean;
+            /** @description A learner new to the school. Billing charges the school's new-comers-only fees (admission, interview) once and then clears the tick in the same transaction; it is never inferred from billing history. Optional: omitted means not ticked. */
+            new_admission?: boolean;
             /** Format: date */
             date_of_birth?: string | null;
             home_address?: string | null;
@@ -13906,6 +13918,8 @@ export interface components {
             /** Format: date */
             date_of_birth: string | null;
             boarding: boolean;
+            /** @description From the optional `new_admission` column (yes/no, true/false, 1/0, case-insensitive; blank means no). */
+            new_admission?: boolean;
         };
         LearnerImportPreview: {
             /** Format: uuid */

@@ -14,6 +14,8 @@ export interface LearnerRecord {
   full_name: string;
   gender: LearnerGender;
   boarding: boolean;
+  /** Ticked for a learner new to the school: billing charges the new-comers-only fees once and then clears it (migration 183). */
+  new_admission: boolean;
   date_of_birth: string | null;
   home_address: string | null;
   home_landmark: string | null;
@@ -46,6 +48,7 @@ export interface CreateLearnerInput {
   full_name: string;
   gender: LearnerGender;
   boarding?: boolean;
+  new_admission?: boolean;
   date_of_birth?: string | null;
   ip?: string | null;
 }
@@ -57,6 +60,7 @@ export interface PublicLearner {
   full_name: string;
   gender: LearnerGender;
   boarding: boolean;
+  new_admission: boolean;
   date_of_birth: string | null;
   home_address: string | null;
   home_landmark: string | null;
@@ -101,6 +105,7 @@ export function toPublicLearner(row: LearnerRecord): PublicLearner {
     full_name: row.full_name,
     gender: row.gender,
     boarding: row.boarding,
+    new_admission: row.new_admission,
     date_of_birth: row.date_of_birth,
     home_address: row.home_address,
     home_landmark: row.home_landmark,
@@ -129,6 +134,7 @@ function mapRow(row: {
   full_name: string;
   gender: string;
   boarding: boolean;
+  new_admission?: boolean;
   date_of_birth: Date | string | null;
   home_address?: string | null;
   home_landmark?: string | null;
@@ -156,6 +162,7 @@ function mapRow(row: {
     full_name: row.full_name,
     gender: row.gender as LearnerGender,
     boarding: row.boarding,
+    new_admission: row.new_admission ?? false,
     date_of_birth: isoDate(row.date_of_birth),
     home_address: row.home_address ?? null,
     home_landmark: row.home_landmark ?? null,
@@ -179,7 +186,7 @@ function mapRow(row: {
 }
 
 const SELECT_COLS = `
-  id, tenant_id, admission_no, full_name, gender, boarding,
+  id, tenant_id, admission_no, full_name, gender, boarding, new_admission,
   date_of_birth::text AS date_of_birth,
   home_address, home_landmark, home_lat, home_lng,
   birth_cert_no, upi_no, nationality, religion, previous_school,
@@ -206,6 +213,17 @@ export interface ValidatedLearnerFields {
   gender: LearnerGender;
   date_of_birth: string | null;
   boarding: boolean;
+  new_admission: boolean;
+}
+
+/** yes/no, true/false, 1/0 (case-insensitive); blank or missing = no. null means the text is none of those. */
+function parseYesNo(raw: boolean | string | null | undefined): boolean | null {
+  if (typeof raw === "boolean") return raw;
+  if (raw == null || String(raw).trim() === "") return false;
+  const v = String(raw).trim().toLowerCase();
+  if (v === "true" || v === "1" || v === "yes") return true;
+  if (v === "false" || v === "0" || v === "no") return false;
+  return null;
 }
 
 /**
@@ -217,6 +235,8 @@ export function validateLearnerFields(input: {
   gender: string;
   date_of_birth?: string | null;
   boarding?: boolean | string | null;
+  /** A learner new to the school (the CSV column accepts yes/no, true/false, 1/0; blank = no). */
+  new_admission?: boolean | string | null;
   /** The school's local calendar date (see schoolToday). When omitted the UTC date is used (callers without a tenant clock). */
   today?: string;
 }): {
@@ -291,6 +311,11 @@ export function validateLearnerFields(input: {
     }
   }
 
+  const newAdmission = parseYesNo(input.new_admission);
+  if (newAdmission === null) {
+    messages.push("new_admission must be true/false, yes/no, or 1/0");
+  }
+
   if (messages.length > 0) {
     return { valid: false, messages };
   }
@@ -303,6 +328,7 @@ export function validateLearnerFields(input: {
       gender: genderRaw as LearnerGender,
       date_of_birth,
       boarding,
+      new_admission: newAdmission === true,
     },
   };
 }
@@ -318,12 +344,13 @@ export async function createLearner(db: Tx, input: CreateLearnerInput): Promise<
     gender: input.gender,
     date_of_birth: input.date_of_birth,
     boarding: input.boarding ?? false,
+    new_admission: input.new_admission ?? false,
     today: await schoolToday(db, input.tenantId),
   });
   if (!checked.valid || !checked.value) {
     throw validationError(checked.messages[0] ?? "Invalid learner data");
   }
-  const { admission_no, full_name, gender, date_of_birth: dateOfBirth, boarding } = checked.value;
+  const { admission_no, full_name, gender, date_of_birth: dateOfBirth, boarding, new_admission: newAdmission } = checked.value;
 
   try {
     const created = await (async () => {
@@ -334,6 +361,7 @@ export async function createLearner(db: Tx, input: CreateLearnerInput): Promise<
           full_name: string;
           gender: string;
           boarding: boolean;
+          new_admission: boolean;
           date_of_birth: Date | string | null;
           active: boolean;
           archived_at: Date | string | null;
@@ -342,8 +370,8 @@ export async function createLearner(db: Tx, input: CreateLearnerInput): Promise<
           updated_at: Date | string;
         }>(
           `INSERT INTO learners (
-             tenant_id, admission_no, full_name, gender, boarding, date_of_birth, created_by
-           ) VALUES ($1, $2, $3, $4, $5, $6::date, $7)
+             tenant_id, admission_no, full_name, gender, boarding, new_admission, date_of_birth, created_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8)
            RETURNING ${SELECT_COLS}`,
           [
             input.tenantId,
@@ -351,6 +379,7 @@ export async function createLearner(db: Tx, input: CreateLearnerInput): Promise<
             full_name,
             gender,
             boarding,
+            newAdmission,
             dateOfBirth,
             input.actorUserId,
           ],
@@ -504,6 +533,7 @@ export interface UpdateLearnerInput {
   full_name?: string;
   gender?: LearnerGender;
   boarding?: boolean;
+  new_admission?: boolean;
   date_of_birth?: string | null;
   home_address?: string | null;
   home_landmark?: string | null;
@@ -546,6 +576,7 @@ export async function updateLearner(db: Tx, input: UpdateLearnerInput): Promise<
   const rawFullName = input.full_name !== undefined ? input.full_name : current.full_name;
   const rawGender = input.gender !== undefined ? input.gender : current.gender;
   const rawBoarding = input.boarding !== undefined ? input.boarding : current.boarding;
+  const rawNewAdmission = input.new_admission !== undefined ? input.new_admission : current.new_admission;
   const rawDateOfBirth =
     input.date_of_birth !== undefined ? input.date_of_birth : current.date_of_birth;
 
@@ -554,13 +585,14 @@ export async function updateLearner(db: Tx, input: UpdateLearnerInput): Promise<
     full_name: rawFullName,
     gender: rawGender,
     boarding: rawBoarding,
+    new_admission: rawNewAdmission,
     date_of_birth: rawDateOfBirth,
     today: await schoolToday(db, input.tenantId),
   });
   if (!checked.valid || !checked.value) {
     throw validationError(checked.messages[0] ?? "Invalid learner data");
   }
-  const { admission_no, full_name, gender, boarding, date_of_birth: dateOfBirth } = checked.value;
+  const { admission_no, full_name, gender, boarding, new_admission: newAdmission, date_of_birth: dateOfBirth } = checked.value;
   const homeAddress = input.home_address !== undefined ? (input.home_address?.trim() || null) : current.home_address;
   const homeLandmark = input.home_landmark !== undefined ? (input.home_landmark?.trim() || null) : current.home_landmark;
   const homeLat = input.home_lat !== undefined ? input.home_lat : current.home_lat;
@@ -586,6 +618,7 @@ export async function updateLearner(db: Tx, input: UpdateLearnerInput): Promise<
       full_name: string;
       gender: string;
       boarding: boolean;
+      new_admission: boolean;
       date_of_birth: Date | string | null;
       home_address: string | null;
       home_landmark: string | null;
@@ -623,13 +656,14 @@ export async function updateLearner(db: Tx, input: UpdateLearnerInput): Promise<
               avatar_object_id = $17,
               bio_updated_at = CASE WHEN $18::boolean THEN now() ELSE bio_updated_at END,
               bio_updated_by = CASE WHEN $18::boolean THEN $19::uuid ELSE bio_updated_by END,
+              new_admission = $20,
               updated_at = now()
         WHERE id = $1 AND tenant_id = $2 AND active = true
         RETURNING ${SELECT_COLS}`,
       [
         input.learnerId, input.tenantId, admission_no, full_name, gender, boarding, dateOfBirth,
         homeAddress, homeLandmark, homeLat, homeLng, birthCertNo, upiNo, nationality, religion, previousSchool,
-        avatarObjectId, bioTouched, input.actorUserId,
+        avatarObjectId, bioTouched, input.actorUserId, newAdmission,
       ],
     );
     const row = result.rows[0];
