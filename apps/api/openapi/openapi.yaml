@@ -12357,6 +12357,62 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/finance/reports/fee-structure:
+    get:
+      tags:
+        - finance
+      summary: What a term billed, per fee category and per fee
+      description: "Read from the live (not voided) invoice lines of the term: per category heading and per fee, how many
+        learners were billed and the billed total, plus the term's totals. This is what was BILLED, never what was paid:
+        a payment settles an invoice, not a line, so no paid figure exists per category or fee (the learners' invoice
+        status is the only paid information). Headings are the ones on the lines when the term was billed, so renaming or
+        re-ordering a category later does not change what was billed under it; lines whose fee had no category are
+        reported with a null heading (show them as Other), last. Charges and adjustments added to an invoice after billing
+        are not fee lines and are not included. A fee moved to another heading while the term was being billed appears
+        once under each heading. A term nobody has been billed for answers zeros and empty lists. Permission:
+        `resource.finance.read`."
+      operationId: financeFeeStructureReport
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: term_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fee_structure_report
+                properties:
+                  fee_structure_report:
+                    $ref: "#/components/schemas/FinanceFeeStructureReport"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/billing-runs:
     post:
       tags:
@@ -38488,6 +38544,87 @@ components:
                 type: string
               count:
                 type: integer
+    FinanceFeeStructureReport:
+      type: object
+      additionalProperties: false
+      description: What a term BILLED from its live invoice lines. Payments settle an invoice, not a line, so this is never a paid figure.
+      required:
+        - term_id
+        - academic_year_id
+        - learners_billed
+        - total_minor
+        - by_category
+        - by_fee
+      properties:
+        term_id:
+          type: string
+          format: uuid
+        academic_year_id:
+          type: string
+          format: uuid
+        learners_billed:
+          type: integer
+          description: Learners with a live invoice for the term that has at least one fee line.
+        total_minor:
+          type: integer
+          description: Sum of every live fee line of the term, in minor units (cents; 100 = KES 1). Charges and adjustments are not included.
+        by_category:
+          type: array
+          description: In the school's heading order (the order on the lines), the null heading (Other) last.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - category_name
+              - category_order
+              - learners
+              - total_minor
+            properties:
+              category_name:
+                type:
+                  - string
+                  - "null"
+                description: The heading when the term was billed; null for lines whose fee had no category (Other).
+              category_order:
+                type: integer
+              learners:
+                type: integer
+                description: Learners with at least one live line under this heading.
+              total_minor:
+                type: integer
+                description: Billed under this heading, in minor units (cents; 100 = KES 1). Never a float.
+        by_fee:
+          type: array
+          description: By heading order, then fee name.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - fee_id
+              - name
+              - category_name
+              - category_order
+              - learners
+              - total_minor
+            properties:
+              fee_id:
+                type: string
+                format: uuid
+              name:
+                type: string
+                description: The fee's name now (an invoice line keeps the name it was billed with).
+              category_name:
+                type:
+                  - string
+                  - "null"
+              category_order:
+                type: integer
+              learners:
+                type: integer
+                description: Learners with a live line of this fee under this heading.
+              total_minor:
+                type: integer
+                description: Billed for this fee, in minor units (cents; 100 = KES 1). Never a float.
     FinanceBillingRun:
       type: object
       additionalProperties: false

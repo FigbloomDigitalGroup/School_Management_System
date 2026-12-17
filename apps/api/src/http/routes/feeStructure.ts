@@ -16,6 +16,8 @@ import {
   updateFeeCategory,
 } from "../../modules/finance/fees.js";
 import { planTermBilling, previewOf } from "../../modules/finance/billingPlan.js";
+import { feeStructureReport } from "../../modules/finance/feeStructureReport.js";
+import { validationError } from "../errors.js";
 import { assertUuid, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
@@ -220,6 +222,17 @@ export async function registerFeeStructureRoutes(app: FastifyInstance, pool: App
       await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
       const plan = await planTermBilling(tx, { tenantId: params.tenantId, termId: params.termId });
       return { billing_preview: previewOf(plan) };
+    });
+  });
+
+  // ------------------------------------------------------------------ report: what a term BILLED per category and per fee
+  app.get(`${P}/reports/fee-structure`, async (request) => {
+    const params = request.params as { tenantId: string };
+    const termId = optionalUuid((request.query as Record<string, unknown>).term_id, "term_id");
+    if (!termId) throw validationError("term_id is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
+      return { fee_structure_report: await feeStructureReport(tx, { tenantId: params.tenantId, termId }) };
     });
   });
 }

@@ -3678,6 +3678,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/reports/fee-structure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a term billed, per fee category and per fee
+         * @description Read from the live (not voided) invoice lines of the term: per category heading and per fee, how many learners were billed and the billed total, plus the term's totals. This is what was BILLED, never what was paid: a payment settles an invoice, not a line, so no paid figure exists per category or fee (the learners' invoice status is the only paid information). Headings are the ones on the lines when the term was billed, so renaming or re-ordering a category later does not change what was billed under it; lines whose fee had no category are reported with a null heading (show them as Other), last. Charges and adjustments added to an invoice after billing are not fee lines and are not included. A fee moved to another heading while the term was being billed appears once under each heading. A term nobody has been billed for answers zeros and empty lists. Permission: `resource.finance.read`.
+         */
+        get: operations["financeFeeStructureReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/billing-runs": {
         parameters: {
             query?: never;
@@ -12089,6 +12109,40 @@ export interface components {
                 code: string;
                 message: string;
                 count: number;
+            }[];
+        };
+        /** @description What a term BILLED from its live invoice lines. Payments settle an invoice, not a line, so this is never a paid figure. */
+        FinanceFeeStructureReport: {
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            /** @description Learners with a live invoice for the term that has at least one fee line. */
+            learners_billed: number;
+            /** @description Sum of every live fee line of the term, in minor units (cents; 100 = KES 1). Charges and adjustments are not included. */
+            total_minor: number;
+            /** @description In the school's heading order (the order on the lines), the null heading (Other) last. */
+            by_category: {
+                /** @description The heading when the term was billed; null for lines whose fee had no category (Other). */
+                category_name: string | null;
+                category_order: number;
+                /** @description Learners with at least one live line under this heading. */
+                learners: number;
+                /** @description Billed under this heading, in minor units (cents; 100 = KES 1). Never a float. */
+                total_minor: number;
+            }[];
+            /** @description By heading order, then fee name. */
+            by_fee: {
+                /** Format: uuid */
+                fee_id: string;
+                /** @description The fee's name now (an invoice line keeps the name it was billed with). */
+                name: string;
+                category_name: string | null;
+                category_order: number;
+                /** @description Learners with a live line of this fee under this heading. */
+                learners: number;
+                /** @description Billed for this fee, in minor units (cents; 100 = KES 1). Never a float. */
+                total_minor: number;
             }[];
         };
         FinanceBillingRun: {
@@ -23693,6 +23747,39 @@ export interface operations {
                 content: {
                     "application/json": {
                         billing_preview: components["schemas"]["FinanceBillingPreview"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    financeFeeStructureReport: {
+        parameters: {
+            query: {
+                term_id: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee_structure_report: components["schemas"]["FinanceFeeStructureReport"];
                     };
                 };
             };

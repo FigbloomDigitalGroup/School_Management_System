@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(60); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview)
+    expect(financeOps().length).toBe(61); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -174,6 +174,7 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     await call("GET", `${F}/terms/{termId}/billing-preview`, v);
     await call("POST", `${F}/fees/{feeId}/archive`, { ...v, feeId: optionalFee }, {});
     await call("POST", `${F}/billing-runs`, v, { term_id: v.termId, due_on: "2035-12-31" });
+    await call("GET", `${F}/reports/fee-structure`, v, undefined, `?term_id=${v.termId}`);
     v.invoiceId = (await call("GET", `${F}/invoices`, v, undefined, `?termId=${v.termId}`)).invoices[0].id;
     await call("GET", `${F}/invoices`, v, undefined, `?status=unpaid&learnerId=${learner}`);
     await call("GET", `${F}/invoices/{invoiceId}`, v);

@@ -291,4 +291,167 @@ describe("fee structure: invoices grouped by category, and the billed report", (
       expect((await read(p2, chose)).statusCode).toBe(404);
     });
   });
+
+  describe("report: GET /finance/reports/fee-structure", () => {
+    const report = async (termId: string) => (await ok("GET", `/reports/fee-structure?term_id=${termId}`)).fee_structure_report as Json;
+    const catRows = (r: Json) => r.by_category.map((c: Json) => [c.category_name, c.learners, c.total_minor]);
+    const feeRows = (r: Json) => r.by_fee.map((f: Json) => [f.category_name, f.name, f.learners, f.total_minor]);
+
+    /** The Lite View Junior Academy sheet (Grade 4/5), with optional fixed fees standing in for the activity and the transport band. */
+    async function liteView() {
+      const s = await school(2);
+      const compulsory = await category("Compulsory", 10);
+      const optional = await category("Optional", 20);
+      await fee(s, "School fees", [12_500, 12_500], { category_id: compulsory });
+      await fee(s, "Maintenance", [500, 500], { category_id: compulsory, frequency: "year" });
+      await fee(s, "Assessment book", [500, 500], { category_id: compulsory, frequency: "year" });
+      await fee(s, "Coding and robotics", [1_500, 1_500], { category_id: compulsory });
+      await fee(s, "Diary", [500, 500], { category_id: compulsory, frequency: "year" });
+      await fee(s, "French", [500, 500], { category_id: compulsory });
+      await fee(s, "Exam", [500, 500], { category_id: compulsory });
+      await fee(s, "Admission", [1_000, 1_000], { category_id: compulsory, new_learners_only: true });
+      await fee(s, "Interview", [500, 500], { category_id: compulsory, new_learners_only: true });
+      const remedial = await fee(s, "Remedial", [1_000, 1_000], { category_id: optional, optional: true });
+      const karate = await fee(s, "Karate", [1_500, 1_500], { category_id: optional, optional: true });
+      const bus = await fee(s, "Bus band", [3_500, 3_500], { category_id: optional, optional: true });
+      const continuing = await learner(s, "continuing");
+      const newcomer = await learner(s, "newcomer", { newAdmission: true });
+      const withRemedial = await learner(s, "newcomer-remedial", { newAdmission: true });
+      const everything = await learner(s, "newcomer-all", { newAdmission: true });
+      for (const [lid, fees] of [[withRemedial, [remedial]], [everything, [remedial, karate, bus]]] as const) {
+        for (const f of fees) await ok("PUT", `/fees/${f}/choices`, { add: [lid] });
+      }
+      return { s, compulsory, continuing, newcomer, withRemedial, everything };
+    }
+
+    it("per category and per fee, the report equals what the billing run wrote and what the preview said it would", async () => {
+      const { s } = await liteView();
+      const preview = (await ok("GET", `/terms/${s.t[0]}/billing-preview`)).billing_preview as Json;
+      expect((await report(s.t[0]))).toMatchObject({ learners_billed: 0, total_minor: 0, by_category: [], by_fee: [] }); // nothing billed yet
+      const run = (await ok("POST", "/billing-runs", { term_id: s.t[0], due_on: "2035-12-31" }, 201)).billing_run as Json;
+
+      const r = await report(s.t[0]);
+      conforms("GET", "/v1/tenants/{tenantId}/finance/reports/fee-structure", { fee_structure_report: r });
+      expect(r).toMatchObject({ term_id: s.t[0], academic_year_id: s.year, learners_billed: 4, total_minor: ksh(16_500 + 18_000 + 19_000 + 24_000) });
+      expect(r.total_minor).toBe(run.total_minor);
+      expect(catRows(r)).toEqual([
+        ["Compulsory", 4, ksh(16_500 * 4 + 1_500 * 3)], // every learner pays the 16,500; the three new comers add admission 1,000 + interview 500
+        ["Optional", 2, ksh(2 * 1_000 + 1_500 + 3_500)], // remedial x2, karate x1, bus x1: two learners chose anything
+      ]);
+      expect(feeRows(r)).toEqual([
+        ["Compulsory", "Admission", 3, ksh(3_000)],
+        ["Compulsory", "Assessment book", 4, ksh(2_000)],
+        ["Compulsory", "Coding and robotics", 4, ksh(6_000)],
+        ["Compulsory", "Diary", 4, ksh(2_000)],
+        ["Compulsory", "Exam", 4, ksh(2_000)],
+        ["Compulsory", "French", 4, ksh(2_000)],
+        ["Compulsory", "Interview", 3, ksh(1_500)],
+        ["Compulsory", "Maintenance", 4, ksh(2_000)],
+        ["Compulsory", "School fees", 4, ksh(50_000)],
+        ["Optional", "Bus band", 1, ksh(3_500)],
+        ["Optional", "Karate", 1, ksh(1_500)],
+        ["Optional", "Remedial", 2, ksh(2_000)],
+      ]);
+      // the preview taken before the run is the same numbers, learners and totals, category by category and fee by fee
+      expect(preview.by_category.map((c: Json) => [c.category_name, c.learners, c.total_minor])).toEqual(catRows(r));
+      expect(preview.by_fee.map((f: Json) => [f.category_name, f.name, f.learners, f.total_minor])).toEqual(feeRows(r));
+      // and the report adds up to the lines in the database, whatever it said
+      const db = await owner<{ n: number; total: string }>(
+        `SELECT count(DISTINCT i.learner_id)::int AS n, sum(ln.amount_minor) AS total FROM finance_invoice_lines ln JOIN finance_invoices i ON i.id = ln.invoice_id WHERE i.term_id = $1 AND i.voided_at IS NULL`, [s.t[0]]);
+      expect([db[0]!.n, Number(db[0]!.total)]).toEqual([r.learners_billed, r.total_minor]);
+      expect(r.by_category.reduce((a: number, c: Json) => a + c.total_minor, 0)).toBe(r.total_minor);
+      expect(r.by_fee.reduce((a: number, f: Json) => a + f.total_minor, 0)).toBe(r.total_minor);
+
+      // Term 2: the yearly and one-off fees are not billed again, and Term 1's report is untouched by it
+      await ok("POST", "/billing-runs", { term_id: s.t[1], due_on: "2035-12-31" }, 201);
+      const r2 = await report(s.t[1]);
+      expect(r2).toMatchObject({ term_id: s.t[1], learners_billed: 4, total_minor: ksh(15_000 + 15_000 + 16_000 + 21_000) });
+      // yearly fees (Maintenance, Assessment book, Diary) and the new comers' one-off fees (Admission, Interview) are not in Term 2
+      expect(r2.by_fee.map((f: Json) => f.name)).toEqual(["Coding and robotics", "Exam", "French", "School fees", "Bus band", "Karate", "Remedial"]);
+      expect(await report(s.t[0])).toEqual(r);
+    });
+
+    it("a voided invoice is not in the report, and a payment changes nothing: it settles an invoice, not a line", async () => {
+      const { s, continuing, everything } = await liteView();
+      await bill(s.t[0]);
+      const before = await report(s.t[0]);
+      // a part payment on one invoice
+      const paid = await invoiceOf(s.t[0], continuing);
+      await ok("POST", "/payments", { invoice_id: paid, amount_minor: ksh(5_000), method: "cash", reference: "RCPT-1" }, 201);
+      expect((await ok("GET", `/invoices/${paid}`)).invoice).toMatchObject({ paid_minor: ksh(5_000), status: expect.stringMatching(/part_paid|overdue/) });
+      expect(await report(s.t[0])).toEqual(before);
+      // void the learner with every choice: their lines leave every figure
+      await ok("POST", `/invoices/${await invoiceOf(s.t[0], everything)}/void`, { reason: "Billed in error" });
+      const after = await report(s.t[0]);
+      expect(after).toMatchObject({ learners_billed: 3, total_minor: before.total_minor - ksh(24_000) });
+      expect(catRows(after)).toEqual([["Compulsory", 3, ksh(16_500 * 3 + 1_500 * 2)], ["Optional", 1, ksh(1_000)]]);
+      expect(feeRows(after).filter((f: any[]) => f[0] === "Optional")).toEqual([["Optional", "Remedial", 1, ksh(1_000)]]);
+    });
+
+    it("headings come in the school's order from the lines, lines without a heading under null last; a later rename or move does not change what was billed", async () => {
+      const { s } = await sheet();
+      const r = await report(s.t[0]);
+      expect(catRows(r)).toEqual([
+        ["Registration", 2, ksh(1_000)],
+        ["Compulsory", 2, ksh(2 * (12_500 + 500))],
+        ["Optional", 1, ksh(1_500)],
+        ["Transport", 1, ksh(3_500)],
+        [null, 2, ksh(2 * 500)],
+      ]);
+      expect(r.by_category.map((c: Json) => c.category_order)).toEqual([0, 10, 20, 30, 0]);
+      expect(feeRows(r).map((f: any[]) => `${f[0]}/${f[1]}`)).toEqual([
+        "Registration/Maintenance", "Compulsory/Exam", "Compulsory/School fees", "Optional/Karate", "Transport/Bus", "null/Apple levy", "null/Zebra levy",
+      ]);
+      expect(r.total_minor).toBe(ksh(19_000 + 14_000));
+
+      // rename and re-order a heading, rename a fee: the report keeps the heading the lines carry and shows the fee's current name
+      const cats = (await ok("GET", "/fee-categories")).fee_categories as Json[];
+      await ok("PATCH", `/fee-categories/${cats.find((c) => c.name === "Compulsory")!.id}`, { name: "Required", sort_order: 99 });
+      const exam = (await owner<{ fee_id: string }>(`SELECT fee_id FROM finance_fee_items WHERE tenant_id = $1 AND term_id = $2 AND name = 'Exam'`, [A(), s.t[0]]))[0]!.fee_id;
+      const patched = await ok("PATCH", `/fees/${exam}`, { name: "Examination" });
+      expect(patched.fee.name, JSON.stringify(patched)).toBe("Examination");
+      const later = await report(s.t[0]);
+      expect(catRows(later)).toEqual(catRows(r));
+      expect(feeRows(later).map((f: any[]) => f[1])).toEqual(["Maintenance", "Examination", "School fees", "Karate", "Bus", "Apple levy", "Zebra levy"]);
+      expect(later.by_fee.find((f: Json) => f.name === "Examination").fee_id).toBe(exam);
+    });
+
+    it("a fee moved to another heading while the term is being billed shows once under each heading, and the totals still add up", async () => {
+      const s = await school(1);
+      const first = await category("First heading", 1);
+      const second = await category("Second heading", 2);
+      const f = await fee(s, "Moving fee", [1_000], { category_id: first });
+      await learner(s, "early");
+      await bill(s.t[0]);
+      await ok("PATCH", `/fees/${f}`, { category_id: second });
+      await owner(`UPDATE learners SET active = false, archived_at = now() WHERE tenant_id = $1 AND active`, [A()]);
+      await learner(s, "late");
+      await bill(s.t[0]);
+      const r = await report(s.t[0]);
+      expect(feeRows(r)).toEqual([["First heading", "Moving fee", 1, ksh(1_000)], ["Second heading", "Moving fee", 1, ksh(1_000)]]);
+      expect(catRows(r)).toEqual([["First heading", 1, ksh(1_000)], ["Second heading", 1, ksh(1_000)]]);
+      expect(r).toMatchObject({ learners_billed: 2, total_minor: ksh(2_000) });
+    });
+
+    it("term_id is required and must be a UUID of a term of this school", async () => {
+      expect((await api("GET", "/reports/fee-structure")).statusCode).toBe(400);
+      expect((await api("GET", "/reports/fee-structure?term_id=not-a-uuid")).statusCode).toBe(400);
+      expect((await api("GET", `/reports/fee-structure?term_id=${randomUUID()}`)).statusCode).toBe(404);
+    });
+
+    it("a teacher is refused, and a second school can neither read this school's term nor see its numbers", async () => {
+      const { s } = await liteView();
+      await bill(s.t[0]);
+      expect((await api("GET", `/reports/fee-structure?term_id=${s.t[0]}`, undefined, teacher)).statusCode).toBe(403);
+      expect((await api("GET", `/reports/fee-structure?term_id=${s.t[0]}`, undefined, adminB, A())).statusCode).toBe(403);
+      expect((await api("GET", `/reports/fee-structure?term_id=${s.t[0]}`, undefined, adminB, ids.tenantB)).statusCode).toBe(404);
+      // school B's own term, billed to nobody, reports zeros: nothing of school A leaks into it
+      const yearB = (await owner<{ id: string }>(`INSERT INTO academic_years (tenant_id, label, starts_on, ends_on) VALUES ($1, $2, '2020-01-01', '2035-12-31') RETURNING id`, [ids.tenantB, `FRB${s.tag}`]))[0]!.id;
+      const termB = (await owner<{ id: string }>(`INSERT INTO academic_terms (tenant_id, academic_year_id, index, label, starts_on, ends_on) VALUES ($1, $2, 1, $3, '2020-01-01', '2035-12-31') RETURNING id`, [ids.tenantB, yearB, `FRB${s.tag} T1`]))[0]!.id;
+      const mine = await api("GET", `/reports/fee-structure?term_id=${termB}`, undefined, adminB, ids.tenantB);
+      expect(mine.statusCode, mine.body).toBe(200);
+      expect(mine.json().fee_structure_report).toMatchObject({ learners_billed: 0, total_minor: 0, by_category: [], by_fee: [] });
+      expect((await api("GET", `/reports/fee-structure?term_id=${termB}`)).statusCode).toBe(404); // and school A cannot read school B's term
+    });
+  });
 });
