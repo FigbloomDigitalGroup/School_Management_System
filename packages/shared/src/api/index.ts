@@ -46,7 +46,12 @@ export {
   type ApiExamAttemptRow,
 } from "./examPapersApi";
 export { recentAnnouncementFromApi, activeApiChannels } from "./announcementsApi";
-export { feeItemFromApi } from "./feesApi";
+export {
+  feeItemFromApi, apiListFeeCategories, apiCreateFeeCategory, apiUpdateFeeCategory, apiListFees, apiCreateFee, apiUpdateFee, apiArchiveFee,
+  apiListFeeChoices, apiAddFeeChoices, apiRemoveFeeChoices, apiFetchBillingPreview, apiFetchFeeStructureReport, FEE_CHOICES_PER_CALL,
+  type ApiFeeCategory, type ApiFee, type ApiFeeChoice, type ApiFeeChoicesChange, type ApiBillingPreview, type ApiFeeStructureReport,
+  type NewStructuredFee, type FeeFrequencyValue, type FeeAudienceValue,
+} from "./feesApi";
 export { earlySignOutFromApi, ATTENDANCE_WRITE_CONCURRENCY } from "./attendanceApi";
 export { API_LEAVE_REASON_MIN, leaveRequestFromApi, leaveStatusFromApi } from "./leaveApi";
 export {

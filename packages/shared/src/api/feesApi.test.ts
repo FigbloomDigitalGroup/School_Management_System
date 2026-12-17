@@ -5,7 +5,11 @@ import { feesCapabilities } from "../capabilities";
 import { billTerm, createFeeItem, deleteFeeItem, fetchBillingInputs, fetchSchoolYearGroups, fetchTermFeeItems, updateFeeItem } from "../feeStructure";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
-import { BILL_TERM_TIMEOUT_MS, feeItemFromApi, forgetTermData } from "./feesApi";
+import { isApiError } from "./errors";
+import {
+  BILL_TERM_TIMEOUT_MS, FEE_CHOICES_PER_CALL, apiAddFeeChoices, apiArchiveFee, apiCreateFee, apiCreateFeeCategory, apiFetchBillingPreview, apiFetchFeeStructureReport,
+  apiListFeeCategories, apiListFeeChoices, apiListFees, apiRemoveFeeChoices, apiUpdateFee, apiUpdateFeeCategory, feeItemFromApi, forgetTermData,
+} from "./feesApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -223,5 +227,113 @@ describe("collection, search, payments & proofs", () => {
     expect(api.calls.find((c) => c.path === `${P}/finance/proofs/${PROOF1}/reject`)?.body).toEqual({
       reason: "Code not found on statement",
     });
+  });
+});
+
+// ---------------------------------------------------------------- fee structure: categories, fees, choices, preview, report
+
+describe("fee structure on the API", () => {
+  const CAT = "50000001-1111-4111-8111-111111111111";
+  const FEE = "60000001-1111-4111-8111-111111111111";
+  const F = `${P}/finance`;
+  const category = (o: Record<string, unknown> = {}) => ({ id: CAT, name: "Compulsory", sort_order: 10, active: true, fee_count: 2, ...stamp, ...o });
+  const fee = (o: Record<string, unknown> = {}) => ({
+    id: FEE, name: "School fees", category_id: CAT, category_name: "Compulsory", category_order: 10, frequency: "term", new_learners_only: false, optional: false, source: "fixed",
+    applies_to: "all", form_level: null, active: true, archived_at: null, choices_count: 0, items: [{ id: FI1, term_id: TERM, amount_minor: 1_250_000 }], ...stamp, ...o,
+  });
+  const ids = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `1${String(from + i).padStart(7, "0")}-1111-4111-8111-111111111111`);
+
+  it("lists, creates and updates the school's categories", async () => {
+    boot({
+      [`GET ${F}/fee-categories`]: { body: { fee_categories: [category()] } },
+      [`POST ${F}/fee-categories`]: { status: 201, body: { fee_category: category({ name: "Optional", sort_order: 20 }) } },
+      [`PATCH ${F}/fee-categories/${CAT}`]: { body: { fee_category: category({ active: false }) } },
+    });
+    expect((await apiListFeeCategories()).map((c) => c.name)).toEqual(["Compulsory"]);
+    expect((await apiCreateFeeCategory({ name: "  Optional ", sortOrder: 20 })).sort_order).toBe(20);
+    await apiCreateFeeCategory({ name: "Uniform" });
+    expect((await apiUpdateFeeCategory(CAT, { active: false })).active).toBe(false);
+    await apiUpdateFeeCategory(CAT, { name: " Required ", sortOrder: 5 });
+    expect(api.callsTo(`POST ${F}/fee-categories`).map((c) => c.body)).toEqual([{ name: "Optional", sort_order: 20 }, { name: "Uniform" }]);
+    expect(api.callsTo(`PATCH ${F}/fee-categories/${CAT}`).map((c) => c.body)).toEqual([{ active: false }, { name: "Required", sort_order: 5 }]);
+  });
+
+  it("lists the fees of an academic year (active ones by default), creates one with an amount per term, changes it and archives it", async () => {
+    boot({
+      [`GET ${F}/fees`]: { body: { fees: [fee()] } },
+      [`POST ${F}/fees`]: { status: 201, body: { fee: fee() } },
+      [`PATCH ${F}/fees/${FEE}`]: { body: { fee: fee({ name: "Tuition" }) } },
+      [`POST ${F}/fees/${FEE}/archive`]: { body: { fee: fee({ active: false, archived_at: "2026-06-01T00:00:00Z" }) } },
+    });
+    expect((await apiListFees(YEAR))[0]?.items).toEqual([{ id: FI1, term_id: TERM, amount_minor: 1_250_000 }]);
+    await apiListFees(YEAR, T, false);
+    expect(api.callsTo(`GET ${F}/fees`).map((c) => [c.query.get("academic_year_id"), c.query.get("active")])).toEqual([[YEAR, "true"], [YEAR, "false"]]);
+
+    await apiCreateFee({ name: " School fees ", categoryId: CAT, frequency: "year", newLearnersOnly: false, optional: true, appliesTo: "form_level", formLevel: 4, amounts: [{ termId: TERM, amountCents: 1_250_000 }] });
+    await apiCreateFee({ name: "Diary", appliesTo: "all", amounts: [] });
+    expect(api.callsTo(`POST ${F}/fees`).map((c) => c.body)).toEqual([
+      { name: "School fees", category_id: CAT, frequency: "year", new_learners_only: false, optional: true, applies_to: "form_level", form_level: 4, amounts: [{ term_id: TERM, amount_minor: 1_250_000 }] },
+      { name: "Diary", applies_to: "all", amounts: [] },
+    ]);
+
+    expect((await apiUpdateFee(FEE, { name: "Tuition" })).name).toBe("Tuition");
+    await apiUpdateFee(FEE, { categoryId: null, amounts: [{ termId: TERM, amountCents: 1_300_000 }, { termId: "t2", amountCents: null }] });
+    expect(api.callsTo(`PATCH ${F}/fees/${FEE}`).map((c) => c.body)).toEqual([
+      { name: "Tuition" },
+      { category_id: null, amounts: [{ term_id: TERM, amount_minor: 1_300_000 }, { term_id: "t2", amount_minor: null }] },
+    ]);
+    expect((await apiArchiveFee(FEE)).active).toBe(false);
+  });
+
+  it("reads every page of the learners who chose a fee", async () => {
+    const choice = (n: number) => ({ learner_id: `l${n}`, admission_no: `${n}`, full_name: `Learner ${n}`, created_at: "2026-05-01T00:00:00Z" });
+    boot({
+      [`GET ${F}/fees/${FEE}/choices`]: (call) => (call.query.get("cursor") ? list("choices", [choice(3)]) : list("choices", [choice(1), choice(2)], "next-page")),
+    });
+    expect((await apiListFeeChoices(FEE)).map((c) => c.admission_no)).toEqual(["1", "2", "3"]);
+    expect(api.callsTo(`GET ${F}/fees/${FEE}/choices`).map((c) => c.query.get("cursor"))).toEqual([null, "next-page"]);
+  });
+
+  it("adds and removes choices in calls of at most 500 learners, without repeats, and sends nothing for nobody", async () => {
+    boot({
+      [`PUT ${F}/fees/${FEE}/choices`]: (call) => {
+        const b = call.body as { add?: string[]; remove?: string[] };
+        return { body: { fee_choices: { fee_id: FEE, added: b.add?.length ?? 0, removed: b.remove?.length ?? 0, choices_count: 9 } } };
+      },
+    });
+    const many = ids(1_201);
+    const out = await apiAddFeeChoices(FEE, [...many, many[0]!]);
+    expect(out).toEqual({ fee_id: FEE, added: 1_201, removed: 0, choices_count: 9 });
+    const sent = api.callsTo(`PUT ${F}/fees/${FEE}/choices`).map((c) => (c.body as { add: string[] }).add.length);
+    expect(sent).toEqual([FEE_CHOICES_PER_CALL, FEE_CHOICES_PER_CALL, 201]);
+
+    const calls = api.callsTo(`PUT ${F}/fees/${FEE}/choices`).length;
+    expect(await apiRemoveFeeChoices(FEE, ids(2))).toEqual({ fee_id: FEE, added: 0, removed: 2, choices_count: 9 });
+    expect(api.callsTo(`PUT ${F}/fees/${FEE}/choices`)[calls]!.body).toEqual({ remove: ids(2) });
+    expect(await apiAddFeeChoices(FEE, [])).toBeNull();
+    expect(api.callsTo(`PUT ${F}/fees/${FEE}/choices`)).toHaveLength(calls + 1);
+  });
+
+  it("reads the billing preview of a term and the billed-per-fee report, and returns the inner objects", async () => {
+    const preview = { term_id: TERM, academic_year_id: YEAR, would_create: 2, already_billed: 0, nothing_to_bill: 0, total_minor: 3_300_000, new_comers_charged: 1, by_category: [], by_fee: [], problems: [] };
+    const report = { term_id: TERM, academic_year_id: YEAR, learners_billed: 2, total_minor: 3_300_000, by_category: [{ category_name: null, category_order: 0, learners: 2, total_minor: 3_300_000 }], by_fee: [] };
+    boot({
+      [`GET ${F}/terms/${TERM}/billing-preview`]: { body: { billing_preview: preview } },
+      [`GET ${F}/reports/fee-structure`]: { body: { fee_structure_report: report } },
+    });
+    expect(await apiFetchBillingPreview(TERM)).toEqual(preview);
+    expect(await apiFetchFeeStructureReport(TERM)).toEqual(report);
+    expect(api.callsTo(`GET ${F}/reports/fee-structure`)[0]!.query.get("term_id")).toBe(TERM);
+  });
+
+  it("throws the API's refusal as it is, and needs a school", async () => {
+    boot({
+      [`GET ${F}/fee-categories`]: refused("forbidden", 403, "You need the Fees area"),
+      [`POST ${F}/fees`]: refused("validation_error", 400, "name, applies_to and amounts are required"),
+    });
+    await expect(apiListFeeCategories()).rejects.toSatisfy((e) => isApiError(e) && e.code === "forbidden" && e.status === 403);
+    await expect(apiCreateFee({ name: "x", appliesTo: "all", amounts: [] })).rejects.toMatchObject({ code: "validation_error" });
+    setApiActiveTenant(null);
+    await expect(apiListFees(YEAR)).rejects.toThrow("No active school selected.");
   });
 });

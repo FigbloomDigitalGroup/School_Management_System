@@ -42,7 +42,7 @@ export function activeTenantId(): string {
 // ---------------------------------------------------------------- errors a person can read
 
 const FIELD_LABEL: Record<string, string> = {
-  admission_no: "Admission number", full_name: "Name", gender: "Gender", date_of_birth: "Date of birth", boarding: "Residence",
+  admission_no: "Admission number", full_name: "Name", gender: "Gender", date_of_birth: "Date of birth", boarding: "Residence", new_admission: "New admission",
   phone: "Phone", alt_phone: "Second phone", email: "Email", staff_title: "Title", classification: "Role", relationship: "Relationship",
   csv: "The file", userId: "Account",
 };
@@ -126,6 +126,7 @@ export function rosterLearnerFromApi(l: Learner, classId: string | null): Roster
   return {
     id: l.id, admission_no: l.admission_no, full_name: l.full_name, class_id: classId, boarding: l.boarding, gender: l.gender,
     avatar_url: null, profile_id: null, login_id: null, archived_at: l.archived_at,
+    ...(l.new_admission === undefined ? {} : { new_admission: l.new_admission }),
   };
 }
 
@@ -290,7 +291,10 @@ export async function apiAddLearner(input: NewLearner): Promise<string> {
   const id = await guarded(async () => {
     const res = await apiClient().post("/v1/tenants/{tenantId}/learners", {
       path: { tenantId }, tenantId,
-      body: { admission_no: input.admissionNo, full_name: input.fullName, gender: input.gender, boarding: input.boarding, date_of_birth: input.dateOfBirth },
+      body: {
+        admission_no: input.admissionNo, full_name: input.fullName, gender: input.gender, boarding: input.boarding, date_of_birth: input.dateOfBirth,
+        ...(input.newAdmission === undefined ? {} : { new_admission: input.newAdmission }),
+      },
     });
     return res.learner.id;
   });
@@ -326,7 +330,10 @@ export async function apiUpdateLearnerDetails(studentId: string, change: Learner
     await apiClient().patch("/v1/tenants/{tenantId}/learners/{learnerId}", {
       path: { tenantId, learnerId: studentId }, tenantId,
       // The API has no "gender not set": a learner always has one, so a blank choice leaves it alone.
-      body: { full_name: change.fullName, admission_no: change.admissionNo, boarding: change.boarding, ...(change.gender ? { gender: change.gender } : {}) },
+      body: {
+        full_name: change.fullName, admission_no: change.admissionNo, boarding: change.boarding, ...(change.gender ? { gender: change.gender } : {}),
+        ...(change.newAdmission === undefined ? {} : { new_admission: change.newAdmission }),
+      },
     });
     if (change.classId !== undefined) await apiMoveLearnerToClass(tenantId, studentId, change.classId);
   });
@@ -459,6 +466,8 @@ export interface ImportLearnerRow {
   gender: "male" | "female";
   dateOfBirth: string | null;
   boarding: boolean;
+  /** New to the school: the file's optional `new_admission` column. Left out (or false) for every row, the column is not sent at all. */
+  newAdmission?: boolean;
   /** The class to place them in once they are made. */
   classId: string | null;
 }
@@ -494,12 +503,16 @@ export interface ImportOutcome {
   unplaced: { admissionNo: string; reason: string }[];
 }
 
-/** The text the API's import reads: its five columns, a row each (line n+2 of the text is row n), no line breaks inside a field. */
+/**
+ * The text the API's import reads: its five columns, a row each (line n+2 of the text is row n), no line breaks inside a field. A sixth,
+ * `new_admission`, is added only when some row is ticked as a new admission, so a file without any is exactly what it always was.
+ */
 export function learnersCsv(rows: readonly ImportLearnerRow[]): string {
   const flat = (s: string) => s.replace(/[\r\n]+/g, " ");
+  const withNew = rows.some((r) => r.newAdmission);
   return toCsv(
-    ["admission_no", "full_name", "gender", "date_of_birth", "boarding"],
-    rows.map((r) => [flat(r.admissionNo), flat(r.fullName), r.gender, r.dateOfBirth ?? "", r.boarding ? "true" : "false"]),
+    ["admission_no", "full_name", "gender", "date_of_birth", "boarding", ...(withNew ? ["new_admission"] : [])],
+    rows.map((r) => [flat(r.admissionNo), flat(r.fullName), r.gender, r.dateOfBirth ?? "", r.boarding ? "true" : "false", ...(withNew ? [r.newAdmission ? "true" : "false"] : [])]),
   );
 }
 

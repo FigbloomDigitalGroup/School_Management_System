@@ -9882,11 +9882,8 @@ export interface components {
             gender: "male" | "female";
             /** @default false */
             boarding: boolean;
-            /**
-             * @description A learner new to the school. Billing charges the school's new-comers-only fees (admission, interview) once and then clears the tick in the same transaction; it is never inferred from billing history. Optional: omitted means not ticked.
-             * @default false
-             */
-            new_admission: boolean;
+            /** @description A learner new to the school. Billing charges the school's new-comers-only fees (admission, interview) once and then clears the tick in the same transaction; it is never inferred from billing history. Optional: omitted means not ticked. */
+            new_admission?: boolean;
             /**
              * Format: date
              * @description Optional YYYY-MM-DD
