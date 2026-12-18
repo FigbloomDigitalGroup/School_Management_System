@@ -1,6 +1,6 @@
 import type { ApiFee } from "@figbloom/shared";
 import { Badge } from "../../components/ui/Badge";
-import { PAID_NOTE, PRICED_BY_BAND, TRANSPORT_TOTAL_NOTE, type Sheet } from "./FeeStructureView";
+import { ACTIVITY_TAG, ACTIVITY_TOTAL_NOTE, PAID_NOTE, PRICED_BY_BAND, TRANSPORT_TOTAL_NOTE, type Sheet } from "./FeeStructureView";
 
 /**
  * The fee sheet as a grid (Fee structure, API build): one row per fee under its heading, one column per term of the academic year. It only
@@ -56,9 +56,10 @@ export function FeeSheet({ sheet, money, onEdit, onArchive, onAdd }: {
                 <th scope="row" className="px-4 py-2.5 font-normal">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="font-medium">{row.fee.name}</span>
-                    {row.tags.map((tag) => <Badge key={tag} tone={tag === "Optional" || tag === "Transport" ? "info" : "muted"}>{tag}</Badge>)}
+                    {row.tags.map((tag) => <Badge key={tag} tone={tag === "Optional" || tag === "Transport" || tag === ACTIVITY_TAG ? "info" : "muted"}>{tag}</Badge>)}
                   </div>
                   <div className="mt-0.5 text-[11.5px] text-ink-faint">{row.audience}</div>
+                  {row.hint && <div className="text-[11.5px] text-ink-faint">{row.hint}</div>}
                 </th>
                 {row.cells.map((cents, i) => (
                   <td key={sheet.terms[i]!.id} className="px-3 py-2.5 text-right font-mono text-[12.5px]">
@@ -80,7 +81,7 @@ export function FeeSheet({ sheet, money, onEdit, onArchive, onAdd }: {
             <tr className="border-t border-line bg-sunken">
               <th scope="row" className="px-4 py-2.5 text-left text-[12.5px] font-semibold">
                 Compulsory every-term fees for every learner
-                <div className="font-normal text-[11.5px] text-ink-faint">Left out: once-a-year, new comers only, optional, and fees for boarders, day scholars or one year group.{sheet.transportFees > 0 ? ` ${TRANSPORT_TOTAL_NOTE}` : ""}</div>
+                <div className="font-normal text-[11.5px] text-ink-faint">Left out: once-a-year, new comers only, optional, and fees for boarders, day scholars or one year group.{sheet.transportFees > 0 ? ` ${TRANSPORT_TOTAL_NOTE}` : ""}{sheet.activityFees > 0 ? ` ${ACTIVITY_TOTAL_NOTE}` : ""}</div>
               </th>
               {sheet.everyLearner.map((cents, i) => (
                 <td key={sheet.terms[i]!.id} className="px-3 py-2.5 text-right align-top font-mono text-[12.5px] font-semibold">

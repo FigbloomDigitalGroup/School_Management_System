@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import type { ApiFee, ApiFeeCategory, YearGroup } from "@figbloom/shared";
 import { FeeSheet } from "./FeeStructureSheet";
 import {
-  PAID_NOTE, PRICED_BY_BAND, TRANSPORT_TOTAL_NOTE, audienceLabel, blanksEveryTerm, buildSheet, categoryChoices, checkCategoryName, emptyFeeForm, feeChange, feeTags, formFromFee,
-  isTransportForm, moveCategory, newFeeInput, readAmounts, readUnit, sameInEveryTerm, transportTags, withKind, yearNumberLabel, yearOptions, type SheetTerm,
+  ACTIVITY_ROW_HINT, ACTIVITY_TOTAL_NOTE, PAID_NOTE, PRICED_BY_BAND, TRANSPORT_TOTAL_NOTE, audienceLabel, blanksEveryTerm, buildSheet, categoryChoices, checkCategoryName, emptyFeeForm, feeChange, feeTags, formFromFee,
+  isActivityForm, isTransportForm, moveCategory, newFeeInput, readAmounts, readUnit, sameInEveryTerm, transportTags, withKind, yearNumberLabel, yearOptions, type SheetTerm,
 } from "./FeeStructureView";
 
 const T1 = "t1", T2 = "t2", T3 = "t3";
@@ -447,6 +447,121 @@ describe("transport fees", () => {
       expect(feeChange(original, { ...formFromFee(original, terms), unitPeriod: "month", unitCount: "0" }, terms)).toEqual({
         ok: false, errors: { unitCount: "Enter how many months one bill covers, from 1 to 12." },
       });
+    });
+  });
+});
+
+describe("activity fees", () => {
+  const activity = (over: Partial<ApiFee> & { amounts?: Record<string, number> } = {}) =>
+    fee({ name: "Activity fee", source: "activity", amounts: { [T1]: 1500, [T2]: 1500, [T3]: 1500 }, ...over });
+  const draw = (fees: ApiFee[]) =>
+    renderToStaticMarkup(createElement(FeeSheet, { sheet: buildSheet(fees, [], terms, groups), money: (c: number) => `KES ${c / 100}`, onEdit: () => {}, onArchive: () => {}, onAdd: () => {} }));
+
+  it("tags an activity fee 'Activity' and says it is billed to members of its activities, and leaves every other fee's tags and hint alone", () => {
+    const sheet = buildSheet([fee({ name: "Exam" }), activity(), activity({ name: "Clubs", frequency: "year" })], [], terms, groups);
+    const [act, clubs, exam] = sheet.sections[0]!.rows;
+    expect(act!.fee.name).toBe("Activity fee");
+    expect(act!.tags).toEqual(["Activity"]);
+    expect(act!.hint).toBe(ACTIVITY_ROW_HINT);
+    expect(ACTIVITY_ROW_HINT.toLowerCase()).toBe("billed to members of its activities");
+    // its amounts are real (the default price), shown as money: it is not priced by band
+    expect(act!.pricedByBand).toBe(false);
+    expect(act!.cells).toEqual([shillings(1500), shillings(1500), shillings(1500)]);
+    expect(clubs!.tags).toEqual(["Activity", "Once a year"]);
+    expect(exam!.tags).toEqual([]);
+    expect(exam!.hint).toBeNull();
+  });
+
+  it("keeps an activity fee out of the every-learner total, which stays blank when it is all there is", () => {
+    const sheet = buildSheet([fee({ name: "School fees", amounts: { [T1]: 15000 } }), activity()], [], terms, groups);
+    expect(sheet.everyLearner).toEqual([shillings(15000), null, null]);
+    expect(sheet.activityFees).toBe(1);
+    expect(sheet.transportFees).toBe(0);
+    expect(buildSheet([activity()], [], terms, groups).everyLearner).toEqual([null, null, null]);
+    expect(buildSheet([fee()], [], terms, groups).activityFees).toBe(0);
+  });
+
+  it("draws the tag, the hint under the name, the amounts as money, and the total's note only when there is an activity fee", () => {
+    const out = draw([activity({ amounts: { [T1]: 1500 } })]);
+    expect(text(out)).toContain("Activity fee Activity Every learner Billed to members of its activities");
+    expect(out).toContain("KES 1500");
+    expect(out).not.toContain(PRICED_BY_BAND);
+    expect(text(out)).toContain(ACTIVITY_TOTAL_NOTE);
+    expect(text(draw([fee()]))).not.toContain(ACTIVITY_TOTAL_NOTE);
+    expect(text(draw([fee()]))).not.toContain(ACTIVITY_ROW_HINT);
+  });
+
+  it("starts an activity fee never optional, keeps the amounts typed, and going back to a fixed fee leaves them", () => {
+    const typed = { ...emptyFeeForm(terms), name: "Activity fee", optional: true, amounts: { [T1]: "1,500", [T2]: "", [T3]: "" } };
+    const form = withKind(typed, "activity", terms);
+    expect(isActivityForm(form)).toBe(true);
+    expect(isTransportForm(form)).toBe(false);
+    expect(form).toMatchObject({ kind: "activity", optional: false, amounts: typed.amounts });
+    // no transport ticks or unit are added to an activity form
+    expect(form.billedTerms).toBeUndefined();
+    expect(form.unitPeriod).toBeUndefined();
+    const back = withKind(form, "fixed", terms);
+    expect(isActivityForm(back)).toBe(false);
+    expect(back.amounts).toEqual(typed.amounts);
+  });
+
+  it("becomes the API's input: source activity, never optional, the amounts typed per term as the default price, one term (no unit sent)", () => {
+    const form = withKind({ ...emptyFeeForm(terms), name: " Activity fee ", categoryId: "cat-a", amounts: { [T1]: "1,500", [T2]: "1500", [T3]: "" } }, "activity", terms);
+    const input = {
+      name: "Activity fee", categoryId: "cat-a", frequency: "term", newLearnersOnly: false, optional: false, appliesTo: "all", formLevel: null,
+      source: "activity", amounts: [{ termId: T1, amountCents: 150000 }, { termId: T2, amountCents: 150000 }],
+    };
+    expect(newFeeInput(form, terms)).toEqual({ ok: true, input });
+    const made = newFeeInput(form, terms);
+    expect(made.ok && Object.keys(made.input).sort()).toEqual(["amounts", "appliesTo", "categoryId", "formLevel", "frequency", "name", "newLearnersOnly", "optional", "source"]);
+    // a ticked Optional left over on the form is never sent for an activity fee
+    expect(newFeeInput({ ...form, optional: true }, terms)).toMatchObject({ ok: true, input: { optional: false, source: "activity" } });
+    // aimed at one year group like any fee
+    expect(newFeeInput({ ...form, appliesTo: "form_level", year: "5" }, terms)).toMatchObject({ ok: true, input: { appliesTo: "form_level", formLevel: 5, source: "activity" } });
+  });
+
+  it("needs a name and a real amount (above zero, whole shillings) in at least one term, as a fixed fee does", () => {
+    const base = withKind({ ...emptyFeeForm(terms), name: "Clubs" }, "activity", terms);
+    expect(newFeeInput(base, terms)).toEqual({ ok: false, errors: { amounts: "Enter an amount for at least one term." } });
+    expect(newFeeInput({ ...base, amounts: { [T1]: "0" } }, terms)).toMatchObject({ ok: false, errors: { amounts: expect.stringContaining("Term 1: the amount must be more than 0") } });
+    expect(newFeeInput({ ...base, amounts: { [T2]: "1500.50" } }, terms)).toMatchObject({ ok: false, errors: { amounts: expect.stringContaining("whole shillings") } });
+    expect(newFeeInput({ ...withKind(emptyFeeForm(terms), "activity", terms), amounts: { [T1]: "1500" } }, terms)).toEqual({ ok: false, errors: { name: "Give the fee a name." } });
+  });
+
+  it("leaves a fixed fee exactly as it was after the kind has been switched to Activity and back", () => {
+    const form = withKind(withKind({ ...emptyFeeForm(terms), name: "School fees", amounts: { [T1]: "12,500", [T2]: "", [T3]: "" } }, "activity", terms), "fixed", terms);
+    const made = newFeeInput(form, terms);
+    expect(made.ok && Object.keys(made.input).sort()).toEqual(["amounts", "appliesTo", "categoryId", "formLevel", "frequency", "name", "newLearnersOnly", "optional"]);
+  });
+
+  describe("changing one", () => {
+    const original = activity({ amounts: { [T1]: 1500, [T2]: 1500 } });
+
+    it("reads it into the form as an activity fee with its amounts in shillings, and sends nothing when nothing changed", () => {
+      const form = formFromFee(original, terms);
+      expect(form).toMatchObject({ kind: "activity", optional: false, amounts: { [T1]: "1500", [T2]: "1500", [T3]: "" } });
+      expect(isActivityForm(form)).toBe(true);
+      expect(feeChange(original, form, terms)).toEqual({ ok: true, change: null });
+    });
+
+    it("sends only what differs, like a fixed fee, and never the source or the optional flag", () => {
+      const form = { ...formFromFee(original, terms), name: " Clubs ", optional: true, amounts: { [T1]: "2000", [T2]: "1500", [T3]: "" } };
+      expect(feeChange(original, form, terms)).toEqual({ ok: true, change: { name: "Clubs", amounts: [{ termId: T1, amountCents: 200000 }] } });
+      expect(feeChange(original, { ...formFromFee(original, terms), optional: true }, terms)).toEqual({ ok: true, change: null });
+    });
+
+    it("archives a term that is cleared (null), adds a term that is filled, and warns when every term is blank", () => {
+      const form = { ...formFromFee(original, terms), amounts: { [T1]: "1500", [T2]: "", [T3]: "1800" } };
+      expect(feeChange(original, form, terms)).toEqual({ ok: true, change: { amounts: [{ termId: T2, amountCents: null }, { termId: T3, amountCents: 180000 }] } });
+      const blank = { ...formFromFee(original, terms), amounts: { [T1]: "", [T2]: "", [T3]: "" } };
+      expect(blanksEveryTerm(original, blank, terms)).toBe(true);
+      expect(blanksEveryTerm(original, formFromFee(original, terms), terms)).toBe(false);
+    });
+
+    it("still refuses a zero or cents amount, and a missing name", () => {
+      expect(feeChange(original, { ...formFromFee(original, terms), amounts: { [T1]: "0" } }, terms)).toMatchObject({ ok: false, errors: { amounts: expect.stringContaining("more than 0") } });
+      expect(feeChange(original, { ...formFromFee(original, terms), amounts: { [T1]: "1.5" } }, terms)).toMatchObject({ ok: false, errors: { amounts: expect.stringContaining("whole shillings") } });
+      expect(feeChange(original, { ...formFromFee(original, terms), name: "" }, terms)).toEqual({ ok: false, errors: { name: "Give the fee a name." } });
     });
   });
 });

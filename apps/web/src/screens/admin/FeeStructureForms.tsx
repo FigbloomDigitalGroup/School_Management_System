@@ -8,8 +8,8 @@ import { SelectField, TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
 import { confirmDialog } from "../../components/ui/Confirm";
 import {
-  AUDIENCE_OPTIONS, FREQUENCY_OPTIONS, KIND_OPTIONS, UNIT_OPTIONS, blanksEveryTerm, categoryChoices, checkCategoryName, emptyFeeForm, feeChange, formFromFee, isTransportForm,
-  moveCategory, newFeeInput, sameInEveryTerm, withKind, yearOptions, type FeeForm, type FeeFormErrors, type SheetTerm,
+  ACTIVITY_FORM_NOTE, AUDIENCE_OPTIONS, FREQUENCY_OPTIONS, KIND_OPTIONS, UNIT_OPTIONS, blanksEveryTerm, categoryChoices, checkCategoryName, emptyFeeForm, feeChange, formFromFee,
+  isActivityForm, isTransportForm, moveCategory, newFeeInput, sameInEveryTerm, withKind, yearOptions, type FeeForm, type FeeFormErrors, type FeeKind, type SheetTerm,
 } from "./FeeStructureView";
 
 const CHECKBOX_STYLE = { accentColor: "#17402A" };
@@ -39,7 +39,8 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
   const change = (patch: Partial<FeeForm>) => setForm((f) => ({ ...f, ...patch }));
   const years = yearOptions(groups);
   const transport = isTransportForm(form);
-  const optionalAllowed = (fee === null || fee.source === "fixed") && !transport;
+  const activity = isActivityForm(form);
+  const optionalAllowed = (fee === null || fee.source === "fixed") && !transport && !activity;
   const firstAmount = terms.map((t) => form.amounts[t.id]?.trim() ?? "").find((a) => a !== "") ?? "";
 
   async function save() {
@@ -97,9 +98,10 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
             value={form.kind ?? "fixed"}
             options={KIND_OPTIONS}
             hint={transport ? "Billed to every learner who rides the bus, at the price of their stop's fare band. Not optional: riding is the choice." : undefined}
-            onChange={(e) => setForm((f) => withKind(f, e.target.value as "fixed" | "transport", terms))}
+            onChange={(e) => setForm((f) => withKind(f, e.target.value as FeeKind, terms))}
           />
         )}
+        {activity && <p id="fee-activity-note" className="text-[11.5px] leading-snug text-ink-faint">{ACTIVITY_FORM_NOTE}</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           <SelectField id="fee-category" label="Heading" value={form.categoryId} options={categoryChoices(categories, fee?.category_id ?? "")} onChange={(e) => change({ categoryId: e.target.value })} />
           <SelectField

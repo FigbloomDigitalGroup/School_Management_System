@@ -150,3 +150,39 @@ describe("the fee form for transport", () => {
     expect(form({ fee: transportFee({ unit_period: "term", unit_count: 1 }) })).not.toContain('id="fee-unit-count"');
   });
 });
+
+describe("the fee form for an activity", () => {
+  const activityFee = (over: Partial<ApiFee> = {}) => fee({
+    id: "f-act", name: "Activity fee", category_id: null, category_name: null, frequency: "term", source: "activity",
+    items: [{ id: "i1", term_id: "t1", amount_minor: 150000 }, { id: "i2", term_id: "t2", amount_minor: 150000 }], ...over,
+  });
+  const note = "Members of an activity linked to this fee are billed the activity's own price, or this amount if the activity has none. Link activities on the Activities page.";
+
+  it("offers Activity as a third kind of fee when adding, and says nothing about activities until a fee is one", () => {
+    const out = form();
+    expect(out).toContain('id="fee-kind"');
+    for (const label of ["A fee with an amount", "Transport (priced by route band)", "Activity (billed to its members)"]) expect(out).toContain(`>${label}</option>`);
+    expect(out).not.toContain('id="fee-activity-note"');
+    expect(text(out)).not.toContain("Link activities on the Activities page.");
+  });
+
+  it("edits an activity fee with an amount box per term like a fixed fee (not the transport ticks), the one-line note, and Optional switched off", () => {
+    const out = form({ fee: activityFee() });
+    expect(text(out)).toContain("Edit Activity fee");
+    expect(out).not.toContain('id="fee-kind"');
+    expect(text(out)).toContain("Amount per term, 2027");
+    for (const t of ["Term 1", "Term 2", "Term 3"]) expect(out).toContain(`aria-label="Amount for ${t}"`);
+    expect(out).toContain('value="1500"');
+    expect(out).not.toContain("Billed in Term 1");
+    expect(out).not.toContain('id="fee-unit-count"');
+    expect(text(out)).toContain(note);
+    expect(out.match(/id="fee-activity-note"/g)).toHaveLength(1);
+    expect(checkboxBefore(out, "Optional")).toContain('disabled=""');
+    expect(checkboxBefore(out, "Optional")).not.toContain('checked=""');
+  });
+
+  it("gives the note to no other kind of fee", () => {
+    expect(text(form({ fee: fee() }))).not.toContain("Link activities on the Activities page.");
+    expect(text(form({ fee: fee({ source: "transport" }) }))).not.toContain("Link activities on the Activities page.");
+  });
+});

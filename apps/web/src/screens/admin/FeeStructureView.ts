@@ -82,6 +82,18 @@ export function transportTags(fee: Pick<ApiFee, "unit_period" | "unit_count">): 
   return ["Transport", unit];
 }
 
+/** The tag of an activity fee: it is billed to the members of the activities linked to it (Activities page), not to every learner. */
+export const ACTIVITY_TAG = "Activity";
+
+/** Said under an activity fee's name on the sheet. */
+export const ACTIVITY_ROW_HINT = "Billed to members of its activities";
+
+/** Said under the sheet's total when there is an activity fee: it is left out of that total because only members are billed it. */
+export const ACTIVITY_TOTAL_NOTE = "Activity fees are billed only to the members of their activities, so they are not in this total.";
+
+/** Said in the fee form for an activity fee: what its amount is, and where the activities are linked to it. */
+export const ACTIVITY_FORM_NOTE = "Members of an activity linked to this fee are billed the activity's own price, or this amount if the activity has none. Link activities on the Activities page.";
+
 // ---------------------------------------------------------------- the sheet
 
 export interface SheetRow {
@@ -90,6 +102,8 @@ export interface SheetRow {
   tags: string[];
   /** A transport fee: its amount is not a number on the sheet (each rider pays their stop's fare band price); a cell with an amount only says the fee is billed that term. */
   pricedByBand: boolean;
+  /** An activity fee: a line saying it is billed to the members of its activities (its amounts are the default price per member); null for every other fee. */
+  hint: string | null;
   /** One per term column, in minor units; null where the fee is not billed that term. */
   cells: (number | null)[];
 }
@@ -114,6 +128,8 @@ export interface Sheet {
   everyLearner: (number | null)[];
   /** Transport fees on the sheet: they are priced by route band, so `everyLearner` leaves them out. */
   transportFees: number;
+  /** Activity fees on the sheet: only members of their activities are billed them, so `everyLearner` leaves them out. */
+  activityFees: number;
 }
 
 const byName = (a: { name: string; id: string }, b: { name: string; id: string }) =>
@@ -127,8 +143,11 @@ export function buildSheet(fees: readonly ApiFee[], categories: readonly ApiFeeC
   const rowOf = (fee: ApiFee): SheetRow => {
     const amountByTerm = new Map(fee.items.map((i) => [i.term_id, i.amount_minor]));
     const transport = fee.source === "transport";
+    const activity = fee.source === "activity";
     return {
-      fee, audience: audienceLabel(fee, groups), tags: [...(transport ? transportTags(fee) : []), ...feeTags(fee)], pricedByBand: transport,
+      fee, audience: audienceLabel(fee, groups),
+      tags: [...(transport ? transportTags(fee) : []), ...(activity ? [ACTIVITY_TAG] : []), ...feeTags(fee)],
+      pricedByBand: transport, hint: activity ? ACTIVITY_ROW_HINT : null,
       cells: terms.map((t) => amountByTerm.get(t.id) ?? null),
     };
   };
@@ -151,12 +170,16 @@ export function buildSheet(fees: readonly ApiFee[], categories: readonly ApiFeeC
   const other = feesOf(null);
   if (other.length > 0) sections.push({ key: "other", title: "Other", inactive: false, rows: other });
 
-  const plain = fees.filter((f) => f.source !== "transport" && f.frequency === "term" && !f.optional && !f.new_learners_only && f.applies_to === "all");
+  // only a fixed fee is billed to every learner at its own amount: transport is priced by band and an activity fee is billed to its members
+  const plain = fees.filter((f) => f.source === "fixed" && f.frequency === "term" && !f.optional && !f.new_learners_only && f.applies_to === "all");
   const everyLearner = terms.map((t) => {
     const amounts = plain.map((f) => f.items.find((i) => i.term_id === t.id)?.amount_minor).filter((a): a is number => a !== undefined);
     return amounts.length === 0 ? null : amounts.reduce((a, b) => a + b, 0);
   });
-  return { terms: [...terms], sections, feeCount: fees.length, everyLearner, transportFees: fees.filter((f) => f.source === "transport").length };
+  return {
+    terms: [...terms], sections, feeCount: fees.length, everyLearner,
+    transportFees: fees.filter((f) => f.source === "transport").length, activityFees: fees.filter((f) => f.source === "activity").length,
+  };
 }
 
 // ---------------------------------------------------------------- the fee form
@@ -175,9 +198,10 @@ export interface FeeForm {
   amounts: Record<string, string>;
   /**
    * What kind of fee this is; absent means a fixed fee (the amounts above). `transport`: no amount is typed, the fee is billed to every rider at
-   * the price of their stop's fare band. Only set when adding (the API takes the kind at creation and never changes it).
+   * the price of their stop's fare band. `activity`: the amounts above are the default price each member of a linked activity pays (the
+   * activity's own price wins). Set when adding (the API takes the kind at creation and never changes it), and read back when editing.
    */
-  kind?: "fixed" | "transport";
+  kind?: FeeKind;
   /** Transport only: what the band's price covers, one term or one month. */
   unitPeriod?: FeeUnitPeriodValue;
   /** Transport only: how many months one bill covers, as typed ("3"); used when `unitPeriod` is month. */
@@ -186,9 +210,13 @@ export interface FeeForm {
   billedTerms?: Record<string, boolean>;
 }
 
-export const KIND_OPTIONS: { value: "fixed" | "transport"; label: string }[] = [
+/** The kinds of fee the form can add: the API's `source` (a fee's source never changes after it is created). */
+export type FeeKind = "fixed" | "transport" | "activity";
+
+export const KIND_OPTIONS: { value: FeeKind; label: string }[] = [
   { value: "fixed", label: "A fee with an amount" },
   { value: "transport", label: "Transport (priced by route band)" },
+  { value: "activity", label: "Activity (billed to its members)" },
 ];
 
 export const UNIT_OPTIONS: { value: FeeUnitPeriodValue; label: string }[] = [
@@ -198,12 +226,16 @@ export const UNIT_OPTIONS: { value: FeeUnitPeriodValue; label: string }[] = [
 
 export const isTransportForm = (form: Pick<FeeForm, "kind">): boolean => form.kind === "transport";
 
+export const isActivityForm = (form: Pick<FeeForm, "kind">): boolean => form.kind === "activity";
+
 /**
  * The form with the kind of fee changed (adding a fee). Transport is never optional and starts billed in every term of the year at the
- * band's price for one term; going back to a fixed fee leaves what was typed in the amount boxes as it was.
+ * band's price for one term; an activity fee is never optional either and keeps the amounts typed (its default price per term); going back
+ * to a fixed fee leaves what was typed in the amount boxes as it was.
  */
-export function withKind(form: FeeForm, kind: "fixed" | "transport", terms: readonly SheetTerm[]): FeeForm {
+export function withKind(form: FeeForm, kind: FeeKind, terms: readonly SheetTerm[]): FeeForm {
   if (kind === "fixed") return { ...form, kind: "fixed" };
+  if (kind === "activity") return { ...form, kind: "activity", optional: false };
   return {
     ...form, kind: "transport", optional: false, unitPeriod: form.unitPeriod ?? "term", unitCount: form.unitCount ?? "1",
     billedTerms: form.billedTerms ?? Object.fromEntries(terms.map((t) => [t.id, true])),
@@ -232,6 +264,7 @@ export function formFromFee(fee: ApiFee, terms: readonly SheetTerm[]): FeeForm {
       return [t.id, minor === undefined ? "" : String(minor / 100)];
     })),
   };
+  if (fee.source === "activity") return { ...base, kind: "activity" };
   if (fee.source !== "transport") return base;
   return {
     ...base,
@@ -320,9 +353,13 @@ function newTransportInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeRe
   };
 }
 
-/** A new fee, ready to send (`apiCreateFee`): at least one term has an amount. */
+/**
+ * A new fee, ready to send (`apiCreateFee`): at least one term has an amount. An activity fee is typed like a fixed fee (its amounts are the
+ * default price per member, above zero) but is sent with source `activity` and never optional; its unit stays one term (not sent).
+ */
 export function newFeeInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeResult {
   if (isTransportForm(form)) return newTransportInput(form, terms);
+  const activity = isActivityForm(form);
   const identity = readIdentity(form);
   const errors: FeeFormErrors = identity.ok ? {} : { ...identity.errors };
   const read = readAmounts(form, terms);
@@ -340,9 +377,10 @@ export function newFeeInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeR
       categoryId: form.categoryId || null,
       frequency: form.frequency,
       newLearnersOnly: form.newLearnersOnly,
-      optional: form.optional,
+      optional: activity ? false : form.optional,
       appliesTo: form.appliesTo,
       formLevel: identity.formLevel,
+      ...(activity ? { source: "activity" as const } : {}),
       amounts,
     },
   };
@@ -372,7 +410,8 @@ export function feeChange(original: ApiFee, form: FeeForm, terms: readonly Sheet
   if (categoryId !== original.category_id) change.categoryId = categoryId;
   if (form.frequency !== original.frequency) change.frequency = form.frequency;
   if (form.newLearnersOnly !== original.new_learners_only) change.newLearnersOnly = form.newLearnersOnly;
-  if (form.optional !== original.optional) change.optional = form.optional;
+  // an activity fee cannot be optional, so the flag is never sent for one (nor is `source`: it never changes after creation)
+  if (original.source === "fixed" && form.optional !== original.optional) change.optional = form.optional;
   if (form.appliesTo !== original.applies_to || identity.formLevel !== original.form_level) {
     change.appliesTo = form.appliesTo;
     change.formLevel = identity.formLevel;
