@@ -3,6 +3,7 @@ import { conflict, notFound, validationError } from "../../http/errors.js";
 import type { PageInfo } from "../../http/pagination.js";
 import { pageQuery, type PageInput } from "../academics/pagination.js";
 import { recordSecurityEvent } from "../audit/audit.js";
+import { assertBandAssignable } from "../finance/fareBands.js";
 
 export interface Vehicle {
   id: string;
@@ -31,6 +32,8 @@ export interface RouteStop {
   sequence: number;
   lat: number | null;
   lng: number | null;
+  /** The fare band of this stop (slice 2, transport prices); `null` until one is chosen. A rider at a stop with no band cannot be billed transport. */
+  fare_band_id: string | null;
 }
 
 export interface LearnerTransport {
@@ -39,12 +42,14 @@ export interface LearnerTransport {
   learner_id: string;
   route_id: string;
   stop_id: string | null;
+  /** Both ways (default) or one way: the price of the stop's fare band for this trip type is billed. */
+  trip: "two_way" | "one_way";
 }
 
 const VEHICLE_COLS = `id, tenant_id, plate_number, make_model, capacity, active, created_at`;
 const ROUTE_COLS = `id, tenant_id, name, description, active, created_at`;
-const STOP_COLS = `id, tenant_id, route_id, name, sequence, lat, lng`;
-const LT_COLS = `id, tenant_id, learner_id, route_id, stop_id`;
+const STOP_COLS = `id, tenant_id, route_id, name, sequence, lat, lng, fare_band_id`;
+const LT_COLS = `id, tenant_id, learner_id, route_id, stop_id, trip`;
 
 export async function createVehicle(
   tx: Tx,
@@ -147,6 +152,7 @@ export async function addRouteStop(
     sequence: number;
     lat?: number | null;
     lng?: number | null;
+    fare_band_id?: string | null;
     actorUserId: string;
   },
 ): Promise<RouteStop> {
@@ -158,17 +164,18 @@ export async function addRouteStop(
     input.routeId,
   ]);
   if (!route.rows[0]) throw notFound("Route not found");
+  if (input.fare_band_id) await assertBandAssignable(tx, input.tenantId, input.fare_band_id);
   try {
     const res = await tx.query<RouteStop>(
-      `INSERT INTO route_stops (tenant_id, route_id, name, sequence, lat, lng)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${STOP_COLS}`,
-      [input.tenantId, input.routeId, input.name.trim(), input.sequence, input.lat ?? null, input.lng ?? null],
+      `INSERT INTO route_stops (tenant_id, route_id, name, sequence, lat, lng, fare_band_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ${STOP_COLS}`,
+      [input.tenantId, input.routeId, input.name.trim(), input.sequence, input.lat ?? null, input.lng ?? null, input.fare_band_id ?? null],
     );
     await recordSecurityEvent(tx, {
       eventType: "transport.stop.added",
       actorUserId: input.actorUserId,
       tenantId: input.tenantId,
-      detail: { routeId: input.routeId, stopId: res.rows[0]!.id },
+      detail: { routeId: input.routeId, stopId: res.rows[0]!.id, ...(input.fare_band_id ? { fareBandId: input.fare_band_id } : {}) },
     });
     return res.rows[0]!;
   } catch (err) {
@@ -236,6 +243,8 @@ export async function assignLearnerTransport(
     learnerId: string;
     routeId: string;
     stopId?: string | null;
+    /** Left out: a new rider is two way and an existing rider keeps their trip. */
+    trip?: "two_way" | "one_way";
     actorUserId: string;
   },
 ): Promise<LearnerTransport> {
@@ -278,17 +287,17 @@ export async function assignLearnerTransport(
   }
 
   const res = await tx.query<LearnerTransport>(
-    `INSERT INTO learner_transport (tenant_id, learner_id, route_id, stop_id)
-     VALUES ($1,$2,$3,$4)
-     ON CONFLICT (learner_id) DO UPDATE SET route_id = EXCLUDED.route_id, stop_id = EXCLUDED.stop_id
+    `INSERT INTO learner_transport (tenant_id, learner_id, route_id, stop_id, trip)
+     VALUES ($1,$2,$3,$4,COALESCE($5::text, 'two_way'))
+     ON CONFLICT (learner_id) DO UPDATE SET route_id = EXCLUDED.route_id, stop_id = EXCLUDED.stop_id, trip = COALESCE($5::text, learner_transport.trip)
      RETURNING ${LT_COLS}`,
-    [input.tenantId, input.learnerId, input.routeId, input.stopId ?? null],
+    [input.tenantId, input.learnerId, input.routeId, input.stopId ?? null, input.trip ?? null],
   );
   await recordSecurityEvent(tx, {
     eventType: "transport.learner.assigned",
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
-    detail: { learnerId: input.learnerId, routeId: input.routeId },
+    detail: { learnerId: input.learnerId, routeId: input.routeId, trip: res.rows[0]!.trip },
   });
   return res.rows[0]!;
 }

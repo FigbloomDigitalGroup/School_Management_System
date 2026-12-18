@@ -16,6 +16,7 @@ import {
   updateFeeCategory,
 } from "../../modules/finance/fees.js";
 import { planTermBilling, previewOf } from "../../modules/finance/billingPlan.js";
+import { MAX_BAND_MINOR, createFareBand, listFareBands, updateFareBand } from "../../modules/finance/fareBands.js";
 import { feeStructureReport } from "../../modules/finance/feeStructureReport.js";
 import { validationError } from "../errors.js";
 import { assertUuid, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
@@ -26,7 +27,11 @@ import { parseOrThrow } from "../validation.js";
  * Registered next to the finance routes; the same permissions: `resource.finance.read` to read, `resource.finance.write` to change.
  */
 
-const Minor = z.number().int().positive().max(100_000_000_000);
+/** A fee amount: 0 is allowed for a transport fee (its price comes from the fare bands); the module demands more than 0 of every other fee. */
+const FeeMinor = z.number().int().min(0).max(100_000_000_000);
+const BandMinor = z.number().int().positive().max(MAX_BAND_MINOR);
+const UnitPeriod = z.enum(["term", "month"]);
+const UnitCount = z.number().int().min(1).max(12);
 const Scope = z.enum(["all", "boarders", "day", "form_level"]);
 const FormLevel = z.number().int().min(1).max(12).nullable().optional();
 
@@ -41,15 +46,33 @@ const FeeCategoryPatch = z
     active: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "at least one field" });
+const FareBandBody = z.strictObject({
+  name: z.string().min(1).max(80),
+  areas: z.string().max(1000).optional(),
+  two_way_minor: BandMinor,
+  one_way_minor: BandMinor.nullable().optional(),
+});
+const FareBandPatch = z
+  .strictObject({
+    name: z.string().min(1).max(80).optional(),
+    areas: z.string().max(1000).optional(),
+    two_way_minor: BandMinor.optional(),
+    one_way_minor: BandMinor.nullable().optional(),
+    active: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: "at least one field" });
 const FeeBody = z.strictObject({
   name: z.string().min(1).max(120),
   category_id: z.guid().nullable().optional(),
   frequency: z.enum(["term", "year"]).optional(),
   new_learners_only: z.boolean().optional(),
   optional: z.boolean().optional(),
+  source: z.enum(["fixed", "transport"]).optional(),
+  unit_period: UnitPeriod.optional(),
+  unit_count: UnitCount.optional(),
   applies_to: Scope,
   form_level: FormLevel,
-  amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: Minor })).max(24),
+  amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: FeeMinor })).max(24),
 });
 const FeePatch = z
   .strictObject({
@@ -58,9 +81,11 @@ const FeePatch = z
     frequency: z.enum(["term", "year"]).optional(),
     new_learners_only: z.boolean().optional(),
     optional: z.boolean().optional(),
+    unit_period: UnitPeriod.optional(),
+    unit_count: UnitCount.optional(),
     applies_to: Scope.optional(),
     form_level: FormLevel,
-    amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: Minor.nullable() })).max(24).optional(),
+    amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: FeeMinor.nullable() })).max(24).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "at least one field" });
 const FeeChoicesBody = z
@@ -78,6 +103,8 @@ export const FEE_STRUCTURE_REQUEST_SCHEMAS = {
   [`POST ${T}/fees`]: FeeBody,
   [`PATCH ${T}/fees/{feeId}`]: FeePatch,
   [`PUT ${T}/fees/{feeId}/choices`]: FeeChoicesBody,
+  [`POST ${T}/transport/fare-bands`]: FareBandBody,
+  [`PATCH ${T}/transport/fare-bands/{bandId}`]: FareBandPatch,
 } as const;
 
 const P = "/v1/tenants/:tenantId/finance";
@@ -150,6 +177,9 @@ export async function registerFeeStructureRoutes(app: FastifyInstance, pool: App
             frequency: body.frequency ?? "term",
             new_learners_only: body.new_learners_only ?? false,
             optional: body.optional ?? false,
+            source: body.source,
+            unit_period: body.unit_period,
+            unit_count: body.unit_count,
             applies_to: body.applies_to,
             form_level: body.form_level,
             amounts: body.amounts,
@@ -180,6 +210,36 @@ export async function registerFeeStructureRoutes(app: FastifyInstance, pool: App
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
       return { fee: await archiveFee(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, feeId: params.feeId, ip }) };
+    });
+  });
+
+  // ------------------------------------------------------------------ transport fare bands (slice 2): the price list; money, so finance read / write
+  app.get(`${P}/transport/fare-bands`, async (request) => {
+    const params = request.params as { tenantId: string };
+    const q = request.query as Record<string, unknown>;
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
+      return { fare_bands: await listFareBands(tx, { tenantId: params.tenantId, active: optionalBool(q.active, "active") }) };
+    });
+  });
+
+  app.post(`${P}/transport/fare-bands`, async (request, reply) => {
+    const params = request.params as { tenantId: string };
+    const body = parseOrThrow(FareBandBody, request.body, "name and two_way_minor are required");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return { fare_band: await createFareBand(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip }) };
+    });
+    return reply.status(201).send(out);
+  });
+
+  app.patch(`${P}/transport/fare-bands/:bandId`, async (request) => {
+    const params = request.params as { tenantId: string; bandId: string };
+    assertUuid(params.bandId, "bandId");
+    const body = parseOrThrow(FareBandPatch, request.body, "at least one field is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return { fare_band: await updateFareBand(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, bandId: params.bandId, ...body, ip }) };
     });
   });
 

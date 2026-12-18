@@ -96,6 +96,8 @@ const EXPECTED: Record<string, string[]> = {
   finance_fee_categories: ["INSERT", "SELECT"],
   finance_fees: ["INSERT", "SELECT"],
   finance_fee_choices: ["DELETE", "INSERT", "SELECT"],
+  // Migration 184 (transport fare bands): the price list is added and edited (column-level UPDATE below), never deleted.
+  transport_fare_bands: ["INSERT", "SELECT"],
   finance_invoices: ["INSERT", "SELECT"],
   finance_invoice_lines: ["INSERT", "SELECT"],
   finance_charges: ["INSERT", "SELECT"],
@@ -255,7 +257,7 @@ const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker"
     finance_fee_items: ["active", "amount_minor", "applies_to", "archived_at", "form_level", "name", "updated_at"],
     // Migration 183: a category and a fee are edited by name, heading, rules and archive state; a fee's source and a fee item's fee are never writable.
     finance_fee_categories: ["active", "name", "sort_order", "updated_at"],
-    finance_fees: ["active", "applies_to", "archived_at", "category_id", "form_level", "frequency", "name", "new_learners_only", "optional", "updated_at"],
+    finance_fees: ["active", "applies_to", "archived_at", "category_id", "form_level", "frequency", "name", "new_learners_only", "optional", "unit_count", "unit_period", "updated_at"],
     finance_invoices: ["due_on", "updated_at", "void_reason", "voided_at", "voided_by"],
     finance_charges: ["void_reason", "voided_at", "voided_by"],
     finance_payments: ["checkout_request_id", "completed_at", "failure_reason", "merchant_request_id", "mpesa_receipt", "status", "updated_at"],

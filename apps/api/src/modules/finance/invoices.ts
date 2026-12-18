@@ -6,7 +6,7 @@ import { getTermById } from "../academics/structure.js";
 import { pageQuery, type Page, type PageInput } from "../academics/pagination.js";
 import { pgCode } from "../academics/pgError.js";
 import { assertWholeShillings, balanceMinor, CURRENCY, toMinor, type InvoiceStatus } from "./money.js";
-import { planTermBilling } from "./billingPlan.js";
+import { billingProblemsError, planTermBilling } from "./billingPlan.js";
 
 export interface PublicInvoice {
   id: string;
@@ -257,9 +257,9 @@ export async function billTerm(
   // Held to commit: a second run of the same school and academic year plans only after this one has written (or rolled back).
   await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`finance-billing:${input.tenantId}:${term.academic_year_id}`]);
   const plan = await planTermBilling(tx, { tenantId: input.tenantId, termId: input.term_id });
-  if (plan.problems.length > 0) {
-    throw validationError(`The term cannot be billed yet: ${plan.problems.map((p) => p.message).join("; ")}`);
-  }
+  // Never skip silently: an invoice already written cannot gain a line later by billing again, so a rider who cannot be priced
+  // (transport: no stop, no band, no one-way price) stops the whole run with a 422 that lists them, and nothing is written.
+  if (plan.problems.length > 0) throw billingProblemsError(plan.problems);
   const runId = randomUUID();
   let already = plan.already_billed;
   const nothing = plan.nothing_to_bill;

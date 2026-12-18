@@ -252,8 +252,9 @@ describe("fee structure core", () => {
     await expect(asApp(A(), (tx) => tx.query(`UPDATE finance_fee_items SET fee_id = $2 WHERE fee_id = $1`, [plain, transport]))).rejects.toMatchObject({ code: "42501" });
     await expect(asApp(A(), (tx) => tx.query(`UPDATE finance_fees SET source = 'activity' WHERE id = $1`, [plain]))).rejects.toMatchObject({ code: "42501" });
     await expect(asApp(A(), (tx) => tx.query(`DELETE FROM finance_fees WHERE id = $1`, [plain]))).rejects.toMatchObject({ code: "42501" });
-    // billing a source that is not available yet refuses (nothing is priced wrongly): a transport fee written by hand
-    await owner(`UPDATE finance_fee_items SET amount_minor = 100 WHERE fee_id = $1`, [transport]);
+    // billing a source that is not available yet refuses (nothing is priced wrongly): an activity fee written by hand (transport is priced since slice 2: finance.transport.test.ts)
+    const activity = (await owner<{ id: string }>(`INSERT INTO finance_fees (tenant_id, name, source) VALUES ($1, 'Activity', 'activity') RETURNING id`, [A()]))[0]!.id;
+    await owner(`INSERT INTO finance_fee_items (tenant_id, term_id, fee_id, name, amount_minor) VALUES ($1, $2, $3, 'Activity', 100)`, [A(), s.t[0], activity]);
     await learner(s, "rider");
     await expect(bill(s.t[0])).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining("not available yet") });
     expect(await owner(`SELECT 1 FROM finance_invoices WHERE term_id = $1`, [s.t[0]])).toHaveLength(0);
@@ -451,7 +452,7 @@ describe("fee structure core", () => {
     await ok("PATCH", `/fee-categories/${dead}`, { active: false });
     expect((await api("PATCH", `/fees/${id}`, { category_id: dead })).statusCode).toBe(409);
     expect((await api("POST", "/fees", { name: "X", applies_to: "form_level", amounts: [] })).statusCode).toBe(400);
-    expect((await api("POST", "/fees", { name: "X", applies_to: "all", source: "transport", amounts: [] })).statusCode).toBe(400); // transport and activity are not available yet
+    expect((await api("POST", "/fees", { name: "X", applies_to: "all", source: "activity", amounts: [] })).statusCode).toBe(400); // an activity fee is not available yet (slice 3); transport is (slice 2: finance.transport.test.ts)
     // archive: the fee and every active item go; archiving again is a no-op; an archived fee cannot change
     const archived = (await ok("POST", `/fees/${id}/archive`, {})).fee;
     expect(archived).toMatchObject({ active: false, items: [] });

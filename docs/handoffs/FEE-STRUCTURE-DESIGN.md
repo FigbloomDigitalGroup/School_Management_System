@@ -146,7 +146,8 @@ finance_fees    + unit_period 'term'|'month' default 'term', unit_count smallint
 
 * a fee with `source = 'transport'` is billed to every learner with a `learner_transport` row (riding is the opt-in), subject to the
   fee's own audience; amount = the learner's STOP's band price for their trip type x `unit_count`; line name
-  "Transport, <band name> (two way)" (or "... x 3 months")
+  "Transport, <band name> (two way)" (or "... x 3 months"). The exact string, decided once in slice 2a: `Transport, <band name> (two way)` or
+  `(one way)`, followed by ` x N months` only when the fee is per month and N > 1 (e.g. `Transport, Zone A (two way) x 3 months`)
 * a rider with no stop, a stop with no band, or a one-way rider on a band without a one-way price cannot be priced: the preview
   lists them in `problems[]` (stop or learner names and counts) and `billTerm` refuses with 422 and the same list. It never
   silently skips (an invoice that is already written cannot gain the line later by billing again)

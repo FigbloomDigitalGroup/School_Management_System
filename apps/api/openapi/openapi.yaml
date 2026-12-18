@@ -12032,7 +12032,9 @@ paths:
       summary: Create a fee
       description: "The stable definition of a fee (name, heading, how often, who pays, optional or not, new comers only) and
         one amount per term given. Each amount is a fee item, which billing reads. Whole shillings only; the source is
-        `fixed` (transport and activity fees arrive later). Permissions: `resource.finance.read` to read,
+        `fixed` (the default) or `transport` (billed to every learner who rides, at the price of their stop's fare band for
+        their trip type, per term or per month times `unit_count`; its amounts carry 0 and it cannot be optional; activity
+        fees arrive later). Permissions: `resource.finance.read` to read,
         `resource.finance.write` to change (school administrators and holders of the Fees admin area)."
       operationId: financeCreateFee
       security:
@@ -12304,6 +12306,166 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/transport/fare-bands:
+    get:
+      tags:
+        - finance
+      summary: List transport fare bands
+      description: "The school's transport price list: each band with its two-way and one-way price, the areas it covers and
+        the number of active stops in it, cheapest first. `active=false` lists the bands that are switched off. Not paged:
+        a school has a handful. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school
+        administrators and holders of the Fees admin area): a price is money."
+      operationId: financeListTransportFareBands
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: active
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fare_bands
+                properties:
+                  fare_bands:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceFareBand"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - finance
+      summary: Create a transport fare band
+      description: "A band has a name (1-80 characters, unique in the school ignoring case and spacing), a two-way price and
+        an optional one-way price (whole shillings, more than 0, at most KES 50 million) and the areas it covers. A stop
+        is put in a band in the stop editor (`PUT /transport-routes/{routeId}/stops`, `fare_band_id`). Permissions:
+        `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees
+        admin area): a price is money."
+      operationId: financeCreateTransportFareBand
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceCreateFareBandRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fare_band
+                properties:
+                  fare_band:
+                    $ref: "#/components/schemas/FinanceFareBand"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/transport/fare-bands/{bandId}:
+    patch:
+      tags:
+        - finance
+      summary: Change a transport fare band
+      description: "Rename it, change its prices (`one_way_minor: null` removes the one-way price) or switch it off. A price
+        change reaches the terms billed afterwards, never an invoice already written. A band that active stops or riders
+        still use cannot be switched off (409). Permissions: `resource.finance.read` to read, `resource.finance.write` to
+        change (school administrators and holders of the Fees admin area): a price is money."
+      operationId: financePatchTransportFareBand
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: bandId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinancePatchFareBandRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fare_band
+                properties:
+                  fare_band:
+                    $ref: "#/components/schemas/FinanceFareBand"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/finance/terms/{termId}/billing-preview:
     get:
       tags:
@@ -12311,7 +12473,9 @@ paths:
       summary: Preview billing a term
       description: "The same planner a billing run uses, writing nothing: invoices that would be created, the total, totals
         per category and per fee, how many new comers would be charged, how many learners are already billed or have
-        nothing to bill, and `problems` (what a run could not price; empty today). A term with no active fee items is a
+        nothing to bill, and `problems` (what a run could not price: a rider with no stop, a stop with no fare band, a band
+        that is switched off, a one-way rider on a band with no one-way price; each names the stop or band and the learners).
+        The run refuses while any is left. A term with no active fee items is a
         400, as for the run. Payments settle an invoice, not a line: a report can say what was BILLED per category or fee,
         never what was paid. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school
         administrators and holders of the Fees admin area)."
@@ -12467,6 +12631,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/BillingProblems"
   /v1/tenants/{tenantId}/finance/invoices:
     get:
       tags:
@@ -18624,6 +18790,7 @@ paths:
                       name: { type: string, minLength: 1, maxLength: 160 }
                       lat: { type: [number, "null"] }
                       lng: { type: [number, "null"] }
+                      fare_band_id: { type: [string, "null"], format: uuid }
                 speed_limit_kph: { type: [integer, "null"] }
       responses:
         "200":
@@ -30409,6 +30576,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    BillingProblems:
+      description: The term cannot be billed yet. `error.details` has one line per problem (`field` is `problems`, `code` names the kind, `message` names the stop or band and the learners).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     RateLimited:
       description: Auth token bucket exhausted (capacity 5, +2 tokens per 5 s, cost 1 per attempt, per IP first then per
         account). Retry-After is omitted when the request cost exceeds capacity (waiting cannot help for that cost).
@@ -38297,6 +38470,8 @@ components:
         - new_learners_only
         - optional
         - source
+        - unit_period
+        - unit_count
         - applies_to
         - form_level
         - active
@@ -38343,7 +38518,20 @@ components:
             - fixed
             - transport
             - activity
-          description: Where the amount comes from. Only `fixed` is available; transport and activity arrive in later releases.
+          description: "Where the amount comes from. `fixed`: the amount on the fee's items. `transport`: the price of the rider's stop's
+            fare band for their trip type, times `unit_count`; the fee's items carry 0 and a learner is billed it only if they ride. `activity`
+            arrives in a later release."
+        unit_period:
+          type: string
+          enum:
+            - term
+            - month
+          description: A transport fee is billed per term or per month (`unit_count` of them); every other fee is `term`.
+        unit_count:
+          type: integer
+          minimum: 1
+          maximum: 12
+          description: How many `unit_period`s a transport fee bills at once (months only; a per-term fee is 1). Every other fee is 1.
         applies_to:
           type: string
           enum:
@@ -38528,7 +38716,7 @@ components:
                 description: Money in minor units (cents; 100 = KES 1). Never a float.
         problems:
           type: array
-          description: What a run could not price. Empty today (only fixed fees exist); a non-empty list makes the run refuse.
+          description: What a run could not price (transport riders with no stop, a stop with no fare band, a switched-off band, a one-way rider on a band with no one-way price). A non-empty list makes the run refuse with a 422 that lists the same problems.
           items:
             type: object
             additionalProperties: false
@@ -39303,6 +39491,20 @@ components:
           type: boolean
         optional:
           type: boolean
+        source:
+          type: string
+          enum:
+            - fixed
+            - transport
+        unit_period:
+          type: string
+          enum:
+            - term
+            - month
+        unit_count:
+          type: integer
+          minimum: 1
+          maximum: 12
         applies_to:
           type: string
           enum:
@@ -39328,7 +39530,7 @@ components:
                 pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
               amount_minor:
                 type: integer
-                exclusiveMinimum: 0
+                minimum: 0
                 maximum: 100000000000
             required:
               - term_id
@@ -39361,6 +39563,15 @@ components:
           type: boolean
         optional:
           type: boolean
+        unit_period:
+          type: string
+          enum:
+            - term
+            - month
+        unit_count:
+          type: integer
+          minimum: 1
+          maximum: 12
         applies_to:
           type: string
           enum:
@@ -39387,13 +39598,103 @@ components:
               amount_minor:
                 anyOf:
                   - type: integer
-                    exclusiveMinimum: 0
+                    minimum: 0
                     maximum: 100000000000
                   - type: "null"
             required:
               - term_id
               - amount_minor
             additionalProperties: false
+      additionalProperties: false
+    FinanceFareBand:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - areas
+        - two_way_minor
+        - one_way_minor
+        - active
+        - stop_count
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        areas:
+          type: string
+          description: The areas the band covers, as the school's fee sheet lists them (reference only).
+        two_way_minor:
+          type: integer
+          description: The price for one unit (a term, or a month for a per-month fee) of a two-way rider. Whole shillings, in
+            minor units.
+        one_way_minor:
+          type:
+            - integer
+            - "null"
+          description: "The price for one unit of a one-way rider; `null`: the band has no one-way price, so a one-way rider on it
+            cannot be billed (the run refuses and names them)."
+        active:
+          type: boolean
+        stop_count:
+          type: integer
+          description: Active stops in this band.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    FinanceCreateFareBandRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        areas:
+          type: string
+          maxLength: 1000
+        two_way_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 5000000000
+        one_way_minor:
+          anyOf:
+            - type: integer
+              exclusiveMinimum: 0
+              maximum: 5000000000
+            - type: "null"
+      required:
+        - name
+        - two_way_minor
+      additionalProperties: false
+    FinancePatchFareBandRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        areas:
+          type: string
+          maxLength: 1000
+        two_way_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 5000000000
+        one_way_minor:
+          anyOf:
+            - type: integer
+              exclusiveMinimum: 0
+              maximum: 5000000000
+            - type: "null"
+        active:
+          type: boolean
       additionalProperties: false
     FinanceFeeChoicesRequest:
       type: object
@@ -43294,6 +43595,7 @@ components:
         - sequence
         - lat
         - lng
+        - fare_band_id
       properties:
         id:
           type: string
@@ -43317,6 +43619,12 @@ components:
           type:
             - number
             - "null"
+        fare_band_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: The stop's transport fare band (finance); `null` until one is chosen. A rider at a stop with no band cannot be billed transport.
     RouteStopCreateRequest:
       type: object
       additionalProperties: false
@@ -43343,6 +43651,12 @@ components:
             - "null"
           minimum: -180
           maximum: 180
+        fare_band_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: A fare band of this school that is switched on.
     VehicleAssignment:
       type: object
       additionalProperties: false
@@ -43508,6 +43822,7 @@ components:
         - learner_id
         - route_id
         - stop_id
+        - trip
       properties:
         id:
           type: string
@@ -43526,6 +43841,12 @@ components:
             - string
             - "null"
           format: uuid
+        trip:
+          type: string
+          enum:
+            - two_way
+            - one_way
+          description: "Both ways or one way: the price of the stop's fare band for this trip type is billed."
     LearnerTransportAssignRequest:
       type: object
       additionalProperties: false
@@ -43544,6 +43865,12 @@ components:
             - string
             - "null"
           format: uuid
+        trip:
+          type: string
+          enum:
+            - two_way
+            - one_way
+          description: Left out, a new rider is two way and an existing rider keeps their trip.
     TripStartRequest:
       type: object
       additionalProperties: false

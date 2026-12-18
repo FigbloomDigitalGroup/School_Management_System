@@ -1,5 +1,5 @@
 import type { Tx } from "../../db/sql.js";
-import { validationError } from "../../http/errors.js";
+import { AppError, validationError } from "../../http/errors.js";
 import { getTermById, type PublicTerm } from "../academics/structure.js";
 import { feeApplies, toMinor, type FeeScope } from "./money.js";
 
@@ -13,16 +13,29 @@ import { feeApplies, toMinor, type FeeScope } from "./money.js";
  *   2. F.new_learners_only requires L.new_admission
  *   3. F.optional requires a choice (L, F)
  *   4. F.frequency = 'year' is skipped when L already has a live (not voided) invoice LINE for F in any term of Y
- *   5. F.source: `fixed` bills I.amount_minor; `transport` and `activity` are resolved by later slices (resolveAmount)
+ *   5. F.source: `fixed` bills I.amount_minor; `transport` bills the learner's stop's fare band price for their trip type x the fee's
+ *      `unit_count` (resolveAmount); `activity` is resolved by a later slice. Riding (a `learner_transport` row) is the opt-in to a
+ *      transport fee. A rider who cannot be priced (no stop, a stop with no band, a band that is switched off, a one-way rider on a
+ *      band with no one-way price) is never skipped silently: it is a `problem`, the preview lists it and `billTerm` refuses.
  * A learner already billed for the term is skipped; a sum of zero bills nothing.
  */
 
 export type FeeSource = "fixed" | "transport" | "activity";
 
+/** Something the run cannot price: shown by the preview, and `billTerm` refuses (422) while any is left. `count` is the learners it concerns. */
+export interface BillingProblem {
+  code: string;
+  message: string;
+  count: number;
+}
+
 export interface PlannedLine {
   fee_item_id: string;
   fee_id: string;
+  /** The line's name on the invoice (a transport line is named after the band and the trip). */
   name: string;
+  /** The fee's own name (what the preview groups by). */
+  fee_name: string;
   amount_minor: number;
   category_id: string | null;
   category_name: string | null;
@@ -43,8 +56,8 @@ export interface TermBillingPlan {
   toCreate: PlannedInvoice[];
   already_billed: number;
   nothing_to_bill: number;
-  /** Anything the run cannot price. Empty in slice 1 (only `fixed` fees exist); a non-empty list makes billTerm refuse. */
-  problems: Array<{ code: string; message: string; count: number }>;
+  /** Anything the run cannot price (transport riders with no price, see above); a non-empty list makes billTerm refuse. */
+  problems: BillingProblem[];
 }
 
 type ItemRow = {
@@ -58,30 +71,111 @@ type ItemRow = {
   new_learners_only: boolean;
   optional: boolean;
   source: FeeSource;
+  unit_period: "term" | "month";
+  unit_count: number;
   category_id: string | null;
   category_name: string | null;
   category_order: number | null;
 };
 
+type Rider = {
+  learner_id: string;
+  trip: "two_way" | "one_way";
+  route_name: string;
+  stop_id: string | null;
+  stop_name: string | null;
+  band_id: string | null;
+  band_name: string | null;
+  band_active: boolean | null;
+  two_way_minor: string | null;
+  one_way_minor: string | null;
+};
+
+/** Problems grouped by what has to be fixed (a route's riders with no stop, a stop with no band, a band): one entry names its learners once. */
+class ProblemBook {
+  private readonly groups = new Map<string, { code: string; subject: string; learners: Map<string, string> }>();
+  add(code: string, key: string, subject: string, learner: { id: string; full_name: string }): void {
+    const k = `${code}:${key}`;
+    let g = this.groups.get(k);
+    if (!g) {
+      g = { code, subject, learners: new Map() };
+      this.groups.set(k, g);
+    }
+    g.learners.set(learner.id, learner.full_name);
+  }
+  list(): BillingProblem[] {
+    const names = (m: Map<string, string>) => {
+      const all = [...m.values()].sort((a, b) => a.localeCompare(b));
+      return all.length <= 5 ? all.join(", ") : `${all.slice(0, 5).join(", ")} and ${all.length - 5} more`;
+    };
+    return [...this.groups.values()]
+      .map((g) => ({ code: g.code, message: `${g.subject} (${g.learners.size} learner${g.learners.size === 1 ? "" : "s"}: ${names(g.learners)})`, count: g.learners.size }))
+      .sort((a, b) => a.code.localeCompare(b.code) || a.message.localeCompare(b.message));
+  }
+}
+
+type Resolved = { kind: "line"; name: string; amount: number } | { kind: "skip" } | { kind: "problem" };
+
 /**
- * The amount of one fee item for one learner. Slice 1 implements `fixed`; transport (slice 2) and activity (slice 3) are refused
- * as not available yet, so a fee of those kinds written by hand into the database can never be billed at a wrong price.
+ * The line of one fee item for one learner. `fixed` bills the item's amount. `transport` bills the learner's stop's band price for their
+ * trip type x the fee's unit_count; a learner who does not ride is not billed it (skipped, not a problem), and a rider who cannot be priced
+ * is recorded in `book` and billed nothing. The line name is "Transport, <band> (two way)" or "(one way)", followed by " x N months"
+ * when the fee is billed per month for more than one (docs/handoffs/FEE-STRUCTURE-DESIGN.md, slice 2). `activity` is refused as not
+ * available yet, so a fee of that kind written by hand into the database can never be billed at a wrong price.
  */
-function resolveAmount(item: ItemRow, _learner: { id: string }): number {
+function resolveAmount(item: ItemRow, learner: { id: string; full_name: string }, riders: Map<string, Rider>, book: ProblemBook): Resolved {
   switch (item.source) {
     case "fixed":
-      return toMinor(item.amount_minor);
-    case "transport":
+      return { kind: "line", name: item.name, amount: toMinor(item.amount_minor) };
+    case "transport": {
+      const r = riders.get(learner.id);
+      if (!r) return { kind: "skip" };
+      const route = `route "${r.route_name}"`;
+      if (!r.stop_id) {
+        book.add("transport_rider_no_stop", r.route_name, `Riders on ${route} have no stop, so their transport cannot be priced`, learner);
+        return { kind: "problem" };
+      }
+      if (!r.band_id) {
+        book.add("transport_stop_no_band", r.stop_id, `Stop "${r.stop_name}" on ${route} has no fare band`, learner);
+        return { kind: "problem" };
+      }
+      if (!r.band_active) {
+        book.add("transport_band_inactive", r.band_id, `Fare band "${r.band_name}" is switched off but stops (such as "${r.stop_name}") still use it`, learner);
+        return { kind: "problem" };
+      }
+      const price = r.trip === "one_way" ? r.one_way_minor : r.two_way_minor;
+      if (price === null) {
+        book.add("transport_no_one_way_price", r.band_id, `Fare band "${r.band_name}" has no one-way price but one-way riders are in it`, learner);
+        return { kind: "problem" };
+      }
+      const label = r.trip === "one_way" ? "one way" : "two way";
+      const units = item.unit_count > 1 ? ` x ${item.unit_count} ${item.unit_period}s` : "";
+      return { kind: "line", name: `Transport, ${r.band_name} (${label})${units}`, amount: toMinor(price) * item.unit_count };
+    }
     case "activity":
-      throw validationError(`The fee "${item.name}" is a ${item.source} fee, which is not available yet`);
+      throw validationError(`The fee "${item.name}" is an activity fee, which is not available yet`);
   }
+}
+
+/** The 422 `billTerm` answers while the plan has problems: the first one in the message, every one (code and sentence) in `details`. */
+export function billingProblemsError(problems: BillingProblem[]): AppError {
+  const first = problems[0]!;
+  const more = problems.length > 1 ? ` (and ${problems.length - 1} more)` : "";
+  return new AppError(
+    422,
+    "validation_error",
+    `The term cannot be billed yet: ${first.message}${more}`,
+    true,
+    undefined,
+    problems.slice(0, 100).map((p) => ({ field: "problems", code: p.code, message: p.message })),
+  );
 }
 
 export async function planTermBilling(tx: Tx, input: { tenantId: string; termId: string }): Promise<TermBillingPlan> {
   const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });
   const items = await tx.query<ItemRow>(
     `SELECT i.id, i.fee_id, i.name, i.amount_minor, i.applies_to, i.form_level,
-            f.frequency, f.new_learners_only, f.optional, f.source, f.category_id,
+            f.frequency, f.new_learners_only, f.optional, f.source, f.unit_period, f.unit_count, f.category_id,
             c.name AS category_name, COALESCE(c.sort_order, 0) AS category_order
        FROM finance_fee_items i
        JOIN finance_fees f ON f.tenant_id = i.tenant_id AND f.id = i.fee_id
@@ -90,8 +184,8 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
     [input.tenantId, input.termId],
   );
   if (items.rowCount === 0) throw validationError("This term has no active fee items to bill");
-  const learners = await tx.query<{ id: string; boarding: boolean; new_admission: boolean; form_level: number | null; billed: boolean }>(
-    `SELECT l.id, l.boarding, l.new_admission,
+  const learners = await tx.query<{ id: string; full_name: string; boarding: boolean; new_admission: boolean; form_level: number | null; billed: boolean }>(
+    `SELECT l.id, l.full_name, l.boarding, l.new_admission,
             (SELECT c.form_level FROM class_memberships cm
                JOIN classes c ON c.tenant_id = cm.tenant_id AND c.id = cm.class_id
               WHERE cm.tenant_id = l.tenant_id AND cm.learner_id = l.id AND cm.active
@@ -104,6 +198,23 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
       ORDER BY l.id`,
     [input.tenantId, term.academic_year_id, input.termId],
   );
+
+  // rule 5 (transport): every rider with their stop's band, read once when the term bills a transport fee
+  const riders = new Map<string, Rider>();
+  if (items.rows.some((it) => it.source === "transport")) {
+    const rows = await tx.query<Rider>(
+      `SELECT lt.learner_id, lt.trip, r.name AS route_name, s.id AS stop_id, s.name AS stop_name,
+              b.id AS band_id, b.name AS band_name, b.active AS band_active, b.two_way_minor, b.one_way_minor
+         FROM learner_transport lt
+         JOIN transport_routes r ON r.tenant_id = lt.tenant_id AND r.id = lt.route_id
+         LEFT JOIN route_stops s ON s.tenant_id = lt.tenant_id AND s.id = lt.stop_id
+         LEFT JOIN transport_fare_bands b ON b.tenant_id = s.tenant_id AND b.id = s.fare_band_id
+        WHERE lt.tenant_id = $1`,
+      [input.tenantId],
+    );
+    for (const r of rows.rows) riders.set(r.learner_id, r);
+  }
+  const book = new ProblemBook();
 
   // rule 3: who chose which optional fee (only the fees this term bills)
   const optionalFeeIds = [...new Set(items.rows.filter((it) => it.optional).map((it) => it.fee_id))];
@@ -140,16 +251,24 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
       continue;
     }
     const lines: PlannedLine[] = [];
+    let unpriced = false;
     for (const it of items.rows) {
       if (!feeApplies(it, learner)) continue; // 1
       if (it.new_learners_only && !learner.new_admission) continue; // 2
       if (it.optional && !chosen.has(`${learner.id}:${it.fee_id}`)) continue; // 3
       if (it.frequency === "year" && billedThisYear.has(`${learner.id}:${it.fee_id}`)) continue; // 4
+      const resolved = resolveAmount(it, learner, riders, book); // 5
+      if (resolved.kind === "skip") continue;
+      if (resolved.kind === "problem") {
+        unpriced = true;
+        continue;
+      }
       lines.push({
         fee_item_id: it.id,
         fee_id: it.fee_id,
-        name: it.name,
-        amount_minor: resolveAmount(it, learner), // 5
+        name: resolved.name,
+        fee_name: it.name,
+        amount_minor: resolved.amount,
         category_id: it.category_id,
         category_name: it.category_name,
         category_order: Number(it.category_order ?? 0),
@@ -158,12 +277,13 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
     }
     const sum = lines.reduce((acc, l) => acc + l.amount_minor, 0);
     if (sum === 0) {
-      nothing++;
+      // a learner with an unpriced line is a problem to fix, not "nothing to bill"
+      if (!unpriced) nothing++;
       continue;
     }
     toCreate.push({ learner_id: learner.id, lines, sum, clears_new_admission: lines.some((l) => l.new_learners_only) });
   }
-  return { term, toCreate, already_billed: already, nothing_to_bill: nothing, problems: [] };
+  return { term, toCreate, already_billed: already, nothing_to_bill: nothing, problems: book.list() };
 }
 
 export interface BillingPreview {
@@ -186,7 +306,7 @@ export interface BillingPreview {
     learners: number;
     total_minor: number;
   }>;
-  problems: Array<{ code: string; message: string; count: number }>;
+  problems: BillingProblem[];
 }
 
 /** The plan as the preview shows it: the same numbers the run will write, grouped by category and by fee. */
@@ -212,7 +332,7 @@ export function previewOf(plan: TermBillingPlan): BillingPreview {
       cat.total_minor += line.amount_minor;
       let fee = fees.get(line.fee_id);
       if (!fee) {
-        fee = { fee_id: line.fee_id, name: line.name, category_id: line.category_id, category_name: line.category_name, category_order: line.category_order, learners: 0, total_minor: 0 };
+        fee = { fee_id: line.fee_id, name: line.fee_name, category_id: line.category_id, category_name: line.category_name, category_order: line.category_order, learners: 0, total_minor: 0 };
         fees.set(line.fee_id, fee);
       }
       fee.learners++;

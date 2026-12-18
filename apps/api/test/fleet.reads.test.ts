@@ -314,7 +314,7 @@ describe("buses: stops, riders, assignments and taking a mark back (W2.5)", () =
       expect(stops.map((s) => s.sequence)).toEqual([1, 2, 3, 4, 5]);
       expect(stops.map((s) => s.name)).toEqual(["Long 1", "Long 2", "Long 3", "Long 4", "Long 5"]);
       expect(stops[0]).toMatchObject({ id: S.l1, tenant_id: A(), route_id: R.long, sequence: 1, lat: -1.29, lng: 36.82 });
-      expect(Object.keys(stops[0]!).sort()).toEqual(["id", "lat", "lng", "name", "route_id", "sequence", "tenant_id"]);
+      expect(Object.keys(stops[0]!).sort()).toEqual(["fare_band_id", "id", "lat", "lng", "name", "route_id", "sequence", "tenant_id"]); // fare_band_id: transport prices (migration 184)
       expect(res.json().page).toEqual({ limit: 50, next_cursor: null });
     });
 
@@ -400,7 +400,7 @@ describe("buses: stops, riders, assignments and taking a mark back (W2.5)", () =
       expect(riders.map((r) => r.learner_id)).toEqual([L.n2, L.n1, L.n3, L.n4]);
       expect(riders.map((r) => r.stop_id)).toEqual([S.n1, S.n2, S.n3, null]);
       for (const r of riders) {
-        expect(Object.keys(r).sort(), "ids only: no name, no contact, no health").toEqual(["id", "learner_id", "route_id", "stop_id", "tenant_id"]);
+        expect(Object.keys(r).sort(), "ids only: no name, no contact, no health").toEqual(["id", "learner_id", "route_id", "stop_id", "tenant_id", "trip"]); // trip: two way or one way (migration 184)
         expect(r.route_id).toBe(R.north);
         expect(r.tenant_id).toBe(A());
       }

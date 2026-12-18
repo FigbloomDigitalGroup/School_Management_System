@@ -27,7 +27,7 @@ export function parseLatestLocationsQuery(query: unknown): { page: PageInput; si
 /** Who is asking: the office (`resource.transport.read`) or a driver (`resource.transport.drive`, their own route only). */
 export type RouteReader = { mode: "office" } | { mode: "driver"; userId: string };
 
-const STOP_COLS = `s.id, s.tenant_id, s.route_id, s.name, s.sequence, s.lat, s.lng`;
+const STOP_COLS = `s.id, s.tenant_id, s.route_id, s.name, s.sequence, s.lat, s.lng, s.fare_band_id`;
 const NO_STOP = 2_147_483_647;
 
 async function assertReadableRoute(tx: Tx, tenantId: string, routeId: string, reader: RouteReader): Promise<void> {
@@ -76,7 +76,7 @@ export async function listRouteRiders(
   await assertReadableRoute(tx, input.tenantId, input.routeId, { mode: "office" });
   const res = await pageQuery<LearnerTransport & { stop_order: number }>(
     tx,
-    `SELECT lt.id, lt.tenant_id, lt.learner_id, lt.route_id, lt.stop_id, COALESCE(s.sequence, ${NO_STOP}) AS stop_order
+    `SELECT lt.id, lt.tenant_id, lt.learner_id, lt.route_id, lt.stop_id, lt.trip, COALESCE(s.sequence, ${NO_STOP}) AS stop_order
        FROM learner_transport lt
        JOIN learners l ON l.id = lt.learner_id AND l.tenant_id = lt.tenant_id AND l.archived_at IS NULL
        LEFT JOIN route_stops s ON s.id = lt.stop_id AND s.tenant_id = lt.tenant_id

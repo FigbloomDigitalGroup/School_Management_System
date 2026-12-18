@@ -113,6 +113,7 @@ export async function updateFeeCategory(
 // ------------------------------------------------------------------------------------------------ fees
 
 export type FeeFrequency = "term" | "year";
+export type UnitPeriod = "term" | "month";
 
 export interface PublicFee {
   id: string;
@@ -124,6 +125,9 @@ export interface PublicFee {
   new_learners_only: boolean;
   optional: boolean;
   source: "fixed" | "transport" | "activity";
+  /** Slice 2: a transport fee is billed per `unit_period` (term or month) x `unit_count`; every other fee is 'term' x 1. */
+  unit_period: UnitPeriod;
+  unit_count: number;
   applies_to: FeeScope;
   form_level: number | null;
   active: boolean;
@@ -146,6 +150,8 @@ type FeeRow = {
   new_learners_only: boolean;
   optional: boolean;
   source: PublicFee["source"];
+  unit_period: UnitPeriod;
+  unit_count: number;
   applies_to: FeeScope;
   form_level: number | null;
   active: boolean;
@@ -156,7 +162,7 @@ type FeeRow = {
 };
 
 const FEE_SELECT = `SELECT f.id, f.name, f.category_id, c.name AS category_name, c.sort_order AS category_order, f.frequency, f.new_learners_only,
-       f.optional, f.source, f.applies_to, f.form_level, f.active, f.archived_at, f.created_at, f.updated_at,
+       f.optional, f.source, f.unit_period, f.unit_count, f.applies_to, f.form_level, f.active, f.archived_at, f.created_at, f.updated_at,
        (SELECT count(*)::int FROM finance_fee_choices ch WHERE ch.tenant_id = f.tenant_id AND ch.fee_id = f.id) AS choices_count
   FROM finance_fees f
   LEFT JOIN finance_fee_categories c ON c.tenant_id = f.tenant_id AND c.id = f.category_id`;
@@ -172,6 +178,8 @@ function mapFee(r: FeeRow, items: PublicFee["items"]): PublicFee {
     new_learners_only: r.new_learners_only,
     optional: r.optional,
     source: r.source,
+    unit_period: r.unit_period,
+    unit_count: r.unit_count,
     applies_to: r.applies_to,
     form_level: r.form_level,
     active: r.active,
@@ -251,16 +259,28 @@ async function assertTermsInSchool(tx: Tx, tenantId: string, termIds: string[]):
 
 export type FeeAmount = { term_id: string; amount_minor: number | null };
 
-function checkAmounts(amounts: FeeAmount[], allowNull: boolean): void {
+function checkAmounts(amounts: FeeAmount[], allowNull: boolean, source: PublicFee["source"] = "fixed"): void {
   const seen = new Set<string>();
   for (const a of amounts) {
     if (seen.has(a.term_id)) throw validationError("each term_id may appear once in amounts");
     seen.add(a.term_id);
     if (a.amount_minor === null) {
       if (!allowNull) throw validationError("amount_minor is required");
+    } else if (source === "transport") {
+      // the price of a transport fee comes from the fare bands, so its items carry 0
+      if (a.amount_minor !== 0) throw validationError("A transport fee's price comes from the fare bands: send amount_minor 0");
     } else {
       assertWholeShillings(a.amount_minor, "amount_minor");
     }
+  }
+}
+
+/** Only a transport fee has a unit (per term or per month, and how many); every other fee is one term. A per-term transport fee is one unit. */
+function checkUnit(source: PublicFee["source"], period: UnitPeriod, count: number): void {
+  if (source !== "transport") {
+    if (period !== "term" || count !== 1) throw validationError("unit_period and unit_count are only used by a transport fee");
+  } else if (period === "term" && count !== 1) {
+    throw validationError("unit_count is only used when unit_period is month");
   }
 }
 
@@ -277,19 +297,28 @@ export async function createFee(
     applies_to: FeeScope;
     form_level?: number | null;
     amounts: Array<{ term_id: string; amount_minor: number }>;
+    /** 'fixed' (default) or 'transport' (priced from the fare bands). 'activity' arrives with slice 3. */
+    source?: "fixed" | "transport";
+    unit_period?: UnitPeriod;
+    unit_count?: number;
     ip?: string | null;
   },
 ): Promise<PublicFee> {
   const name = input.name.trim();
   if (name.length < 1 || name.length > 120) throw validationError("name must be 1-120 characters");
   const form_level = checkScope(input.applies_to, input.form_level);
-  checkAmounts(input.amounts, false);
+  const source = input.source ?? "fixed";
+  const unit_period = input.unit_period ?? "term";
+  const unit_count = input.unit_count ?? 1;
+  checkUnit(source, unit_period, unit_count);
+  if (source === "transport" && input.optional) throw validationError("A transport fee is billed to every rider, so it cannot be optional");
+  checkAmounts(input.amounts, false, source);
   if (input.category_id) await assertCategoryUsable(tx, input.tenantId, input.category_id);
   await assertTermsInSchool(tx, input.tenantId, input.amounts.map((a) => a.term_id));
   const fee = await tx.query<{ id: string }>(
-    `INSERT INTO finance_fees (tenant_id, name, category_id, frequency, new_learners_only, optional, applies_to, form_level, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-    [input.tenantId, name, input.category_id ?? null, input.frequency, input.new_learners_only, input.optional, input.applies_to, form_level, input.actorUserId],
+    `INSERT INTO finance_fees (tenant_id, name, category_id, frequency, new_learners_only, optional, applies_to, form_level, created_by, source, unit_period, unit_count)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+    [input.tenantId, name, input.category_id ?? null, input.frequency, input.new_learners_only, input.optional, input.applies_to, form_level, input.actorUserId, source, unit_period, unit_count],
   );
   const feeId = fee.rows[0]!.id;
   for (const a of input.amounts) {
@@ -312,6 +341,9 @@ export async function createFee(
       optional: created.optional,
       appliesTo: created.applies_to,
       formLevel: created.form_level,
+      source: created.source,
+      unitPeriod: created.unit_period,
+      unitCount: created.unit_count,
       amounts: created.items.map((i) => ({ termId: i.term_id, amountMinor: i.amount_minor })),
     },
     ip: input.ip,
@@ -377,12 +409,17 @@ export async function updateFee(
     applies_to?: FeeScope;
     form_level?: number | null;
     amounts?: FeeAmount[];
+    unit_period?: UnitPeriod;
+    unit_count?: number;
     ip?: string | null;
   },
 ): Promise<PublicFee> {
   const before = await getFee(tx, { tenantId: input.tenantId, feeId: input.feeId, lock: true });
   if (!before.active) throw validationError("An archived fee cannot change");
-  if (input.amounts) checkAmounts(input.amounts, true);
+  if (input.amounts) checkAmounts(input.amounts, true, before.source);
+  const unit_period = input.unit_period ?? before.unit_period;
+  const unit_count = input.unit_count ?? before.unit_count;
+  checkUnit(before.source, unit_period, unit_count);
   if (input.category_id && input.category_id !== before.category_id) await assertCategoryUsable(tx, input.tenantId, input.category_id);
   if (input.amounts) await assertTermsInSchool(tx, input.tenantId, input.amounts.map((a) => a.term_id));
   // validated first so a bad scope is refused before anything is written
@@ -395,10 +432,17 @@ export async function updateFee(
   const new_learners_only = input.new_learners_only ?? before.new_learners_only;
   const optional = input.optional ?? before.optional;
   if (optional && before.source !== "fixed") throw validationError("Only a fixed fee can be optional");
-  if (category_id !== before.category_id || frequency !== before.frequency || new_learners_only !== before.new_learners_only || optional !== before.optional) {
+  if (
+    category_id !== before.category_id ||
+    frequency !== before.frequency ||
+    new_learners_only !== before.new_learners_only ||
+    optional !== before.optional ||
+    unit_period !== before.unit_period ||
+    unit_count !== before.unit_count
+  ) {
     await tx.query(
-      `UPDATE finance_fees SET category_id = $3, frequency = $4, new_learners_only = $5, optional = $6 WHERE tenant_id = $1 AND id = $2`,
-      [input.tenantId, input.feeId, category_id, frequency, new_learners_only, optional],
+      `UPDATE finance_fees SET category_id = $3, frequency = $4, new_learners_only = $5, optional = $6, unit_period = $7, unit_count = $8 WHERE tenant_id = $1 AND id = $2`,
+      [input.tenantId, input.feeId, category_id, frequency, new_learners_only, optional, unit_period, unit_count],
     );
     await recordSecurityEvent(tx, {
       eventType: "finance.fee.updated",
@@ -407,8 +451,8 @@ export async function updateFee(
       detail: {
         feeId: input.feeId,
         via: "fee",
-        from: { categoryId: before.category_id, frequency: before.frequency, newLearnersOnly: before.new_learners_only, optional: before.optional },
-        to: { categoryId: category_id, frequency, newLearnersOnly: new_learners_only, optional },
+        from: { categoryId: before.category_id, frequency: before.frequency, newLearnersOnly: before.new_learners_only, optional: before.optional, unitPeriod: before.unit_period, unitCount: before.unit_count },
+        to: { categoryId: category_id, frequency, newLearnersOnly: new_learners_only, optional, unitPeriod: unit_period, unitCount: unit_count },
       },
       ip: input.ip,
     });

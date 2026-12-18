@@ -79,6 +79,7 @@ no mode GUC and no application-settable bypass.
 | `finance_fee_categories` | tenant | same | 183 | `finance.feeStructure` |
 | `finance_fees` | tenant | same | 183 | `finance.feeStructure` |
 | `finance_fee_choices` | tenant | same | 183 | `finance.feeStructure` |
+| `transport_fare_bands` | tenant | same | 184 | `finance.transport` |
 | `finance_invoices` | tenant; money columns derived by trigger, not writable | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_invoice_lines` | tenant, append-only | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_charges` | tenant; void-only, never deleted | same (+ worker read) | 037 | `stage11.finance` |
