@@ -9105,6 +9105,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/uniform/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the uniform price list
+         * @description Every item and size the school sells, by name and size. `active=true` lists only what can be sold now, `active=false` only deactivated items. Not paged (a price list holds at most 500 items). Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        get: operations["financeListUniformItems"];
+        put?: never;
+        /**
+         * Add an item to the uniform price list
+         * @description A name (1-80 characters), an optional size (at most 20 characters), a price in whole shillings and an audience: `all`, or one `form_level` (1-12; the learner's class level in the academic year of the current term). Unique per name, size and audience ignoring case and spacing (409). Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        post: operations["financeCreateUniformItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/uniform/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a uniform price list item
+         * @description Any field, including `active: false` to take an item off the list (an item is never deleted). A new price applies to later sales only: past sales and the charges they put on invoices keep the price they were sold at. Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        patch: operations["financePatchUniformItem"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/uniform/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List uniform sales
+         * @description Newest first, filtered by `learner_id`, `invoice_id`, `term_id` and `voided` (true: only voided sales, false: only live ones; a sale whose charge an administrator voided counts as voided). Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        get: operations["financeListUniformSales"];
+        put?: never;
+        /**
+         * Sell uniform to a learner
+         * @description Puts the items on the learner's live invoice for the CURRENT term as charges, one charge and one sale per line, in one transaction (the invoice total and balance follow by the existing rules). A line names a price list item and a quantity (1-20, an item at most once): the amount is the price list's price times the quantity, there is no free amount. 404: an item or the learner does not exist. 422: the learner has no live invoice for the current term ("Bill the term for this learner first"), an item is deactivated, or an item's audience does not fit the learner. An `Idempotency-Key` makes a repeated request answer the same lines instead of selling twice. Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        post: operations["financeSellUniform"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/uniform/sales/{saleId}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void a uniform sale
+         * @description Voids the sale's charge (final; the sale and the charge are kept) so the invoice total and balance fall by the sale's total. Refused with 409 when the learner has already paid past what would remain on the invoice, and when the sale is already voided. Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        post: operations["financeVoidUniformSale"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/reports/uniform": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Uniform sales report
+         * @description What a date range (`from` and `to`, YYYY-MM-DD, inclusive, the school's own calendar days of the day each sale was made; each optional) sold: quantity and revenue per item and size and per learner, live sales only, plus the number and total of voided sales. Revenue is what was put on invoices; like every fee report it says nothing about what was paid. Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        get: operations["financeUniformReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/learners/nemis-export": {
         parameters: {
             query?: never;
@@ -14893,6 +15001,133 @@ export interface components {
                 index: number;
                 reference: string;
                 reason: string;
+            }[];
+        };
+        FinanceUniformItem: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The size this item is priced for ("32-34"), or null when the item has one size. */
+            size_label: string | null;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. Whole shillings, always more than 0. */
+            price_minor: number;
+            /** @enum {string} */
+            applies_to: "all" | "form_level";
+            form_level: number | null;
+            /** @description An item is deactivated instead of deleted; it can no longer be sold, past sales keep their own snapshot. */
+            active: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        FinanceUniformSale: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The lines of one sale request share a batch id.
+             */
+            batch_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            admission_no: string;
+            learner_name: string;
+            /** Format: uuid */
+            invoice_id: string;
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            uniform_item_id: string;
+            /** @description The item's name when it was sold (a snapshot). */
+            item_name: string;
+            /** @description The item's size when it was sold (a snapshot). */
+            size_label: string | null;
+            quantity: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. The item's price when it was sold (a snapshot). */
+            unit_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. `quantity` times `unit_minor`: the amount of the sale's charge on the invoice. */
+            total_minor: number;
+            /**
+             * Format: uuid
+             * @description The invoice charge this sale put on the learner's invoice (one charge per sale).
+             */
+            charge_id: string;
+            /** Format: uuid */
+            sold_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Set when the sale was voided, through the sale or by an administrator voiding its charge.
+             */
+            voided_at: string | null;
+            void_reason: string | null;
+        };
+        FinanceUniformSold: {
+            uniform_sales: components["schemas"]["FinanceUniformSale"][];
+            invoice: components["schemas"]["FinanceInvoice"];
+        };
+        FinanceUniformVoided: {
+            uniform_sale: components["schemas"]["FinanceUniformSale"];
+            invoice: components["schemas"]["FinanceInvoice"];
+        };
+        FinanceUniformReport: {
+            /** Format: date */
+            from: string | null;
+            /** Format: date */
+            to: string | null;
+            /** @description Items sold (live sales only). */
+            total_quantity: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. What live sales put on invoices as uniform charges. Payments settle an invoice, not a charge, so this says nothing about what was paid. */
+            total_revenue_minor: number;
+            /** @description Sales in the range that were voided (through the sale or by voiding their charge). */
+            voided_sales: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. The total of those voided sales. */
+            voided_minor: number;
+            by_item: {
+                /** Format: uuid */
+                uniform_item_id: string;
+                item_name: string;
+                size_label: string | null;
+                quantity: number;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                revenue_minor: number;
+            }[];
+            by_learner: {
+                /** Format: uuid */
+                learner_id: string;
+                admission_no: string;
+                full_name: string;
+                quantity: number;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                revenue_minor: number;
+            }[];
+        };
+        FinanceCreateUniformItemRequest: {
+            name: string;
+            size_label?: string | null;
+            price_minor: number;
+            /** @enum {string} */
+            applies_to: "all" | "form_level";
+            form_level?: number | null;
+        };
+        FinancePatchUniformItemRequest: {
+            name?: string;
+            size_label?: string | null;
+            price_minor?: number;
+            /** @enum {string} */
+            applies_to?: "all" | "form_level";
+            form_level?: number | null;
+            active?: boolean;
+        };
+        FinanceSellUniformRequest: {
+            /** Format: uuid */
+            learner_id: string;
+            lines: {
+                /** Format: uuid */
+                uniform_item_id: string;
+                quantity: number;
             }[];
         };
         NemisLearnerRow: {
@@ -37639,6 +37874,264 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    financeListUniformItems: {
+        parameters: {
+            query?: {
+                active?: boolean;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_items: components["schemas"]["FinanceUniformItem"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeCreateUniformItem: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceCreateUniformItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_item: components["schemas"]["FinanceUniformItem"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financePatchUniformItem: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinancePatchUniformItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_item: components["schemas"]["FinanceUniformItem"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeListUniformSales: {
+        parameters: {
+            query?: {
+                learner_id?: string;
+                invoice_id?: string;
+                term_id?: string;
+                voided?: boolean;
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_sales: components["schemas"]["FinanceUniformSale"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeSellUniform: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceSellUniformRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinanceUniformSold"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Bill the term for this learner first (no live invoice for the current term), the item is no longer on the price list, the item's audience does not fit the learner, or the Idempotency-Key was already used for a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    financeVoidUniformSale: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                saleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinanceUniformVoided"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeUniformReport: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_report: components["schemas"]["FinanceUniformReport"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listLearnersNemisExport: {
