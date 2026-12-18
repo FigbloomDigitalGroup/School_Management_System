@@ -52,6 +52,11 @@ export {
   type ApiFeeCategory, type ApiFee, type ApiFeeChoice, type ApiFeeChoicesChange, type ApiBillingPreview, type ApiFeeStructureReport,
   type NewStructuredFee, type FeeFrequencyValue, type FeeAudienceValue,
 } from "./feesApi";
+export {
+  apiListFareBands, apiCreateFareBand, apiUpdateFareBand, apiListStopsWithBands, apiAssignStopsToBand, apiSetRiderTrip, apiFetchTransportReport,
+  type ApiFareBand, type ApiTransportReport, type ApiTransportStop, type ApiRiderAssignment, type RiderTrip, type NewFareBand,
+} from "./transportPricesApi";
+export type { FeeSourceValue, FeeUnitPeriodValue } from "./feesApi";
 export { earlySignOutFromApi, ATTENDANCE_WRITE_CONCURRENCY } from "./attendanceApi";
 export { API_LEAVE_REASON_MIN, leaveRequestFromApi, leaveStatusFromApi } from "./leaveApi";
 export {

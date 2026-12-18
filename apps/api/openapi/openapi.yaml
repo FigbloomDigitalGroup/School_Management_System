@@ -12577,6 +12577,62 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/finance/reports/transport:
+    get:
+      tags:
+        - finance
+      summary: What a term billed for transport, per route and fare band
+      description: "Per route and per fare band: the active learners who ride, what the term billed for transport (the
+        transport fee lines of the term's live, not voided, invoices) and how many of those learners' invoices are paid,
+        part paid, unpaid or overdue. The invoice status is the status of the WHOLE invoice of the learner, never of a line:
+        payments settle an invoice, not a line, so no paid figure exists per route or band. A billed learner is placed under
+        the route and band they are in now (a line carries neither); a learner billed for transport who no longer rides is
+        reported under a null route. Also lists, apart, the riders who cannot be priced (a rider with no stop, a stop with
+        no fare band, a band that is switched off, a one-way rider on a band with no one-way price): the same rule the
+        billing run and its preview use. A term nobody was billed for answers zero figures. Permission:
+        `resource.finance.read`."
+      operationId: financeTransportReport
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: term_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - transport_report
+                properties:
+                  transport_report:
+                    $ref: "#/components/schemas/FinanceTransportReport"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/billing-runs:
     post:
       tags:
@@ -38812,6 +38868,302 @@ components:
               total_minor:
                 type: integer
                 description: Billed for this fee, in minor units (cents; 100 = KES 1). Never a float.
+    FinanceTransportReport:
+      type: object
+      additionalProperties: false
+      description: What a term BILLED for transport, per route and fare band, from its live invoice lines. Payments settle an
+        invoice, not a line, so there is no paid figure per route or band.
+      required:
+        - term_id
+        - academic_year_id
+        - totals
+        - by_route_band
+        - by_route
+        - by_band
+        - unpriced_count
+        - unpriced_riders
+      properties:
+        term_id:
+          type: string
+          format: uuid
+        academic_year_id:
+          type: string
+          format: uuid
+        totals:
+          type: object
+          additionalProperties: false
+          description: Every route and band together.
+          required:
+            - riders
+            - billed_learners
+            - billed_minor
+            - invoices
+          properties:
+            riders:
+              type: integer
+              description: Active learners who ride now.
+            billed_learners:
+              type: integer
+              description: Learners with a live invoice for the term that has at least one transport line.
+            billed_minor:
+              type: integer
+              description: Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and
+                the rest of the invoice are not included.
+            invoices:
+              type: object
+              additionalProperties: false
+              description: "How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's
+                rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a
+                payment settles an invoice, not a line."
+              required:
+                - paid
+                - part_paid
+                - unpaid
+                - overdue
+              properties:
+                paid:
+                  type: integer
+                part_paid:
+                  type: integer
+                unpaid:
+                  type: integer
+                overdue:
+                  type: integer
+        by_route_band:
+          type: array
+          description: One row per route and band with at least one rider or one billed learner, by route name then band name (null last).
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - route_id
+              - route_name
+              - band_id
+              - band_name
+              - riders
+              - billed_learners
+              - billed_minor
+              - invoices
+            properties:
+              route_id:
+                type:
+                  - string
+                  - "null"
+                format: uuid
+                description: "Null: learners billed for transport this term who no longer ride."
+              route_name:
+                type:
+                  - string
+                  - "null"
+              band_id:
+                type:
+                  - string
+                  - "null"
+                format: uuid
+                description: "Null: riders with no stop or at a stop with no fare band."
+              band_name:
+                type:
+                  - string
+                  - "null"
+              riders:
+                type: integer
+                description: Active learners who ride now.
+              billed_learners:
+                type: integer
+                description: Learners with a live invoice for the term that has at least one transport line.
+              billed_minor:
+                type: integer
+                description: Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and
+                  the rest of the invoice are not included.
+              invoices:
+                type: object
+                additionalProperties: false
+                description: "How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's
+                  rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a
+                  payment settles an invoice, not a line."
+                required:
+                  - paid
+                  - part_paid
+                  - unpaid
+                  - overdue
+                properties:
+                  paid:
+                    type: integer
+                  part_paid:
+                    type: integer
+                  unpaid:
+                    type: integer
+                  overdue:
+                    type: integer
+        by_route:
+          type: array
+          description: "The same figures per route (a null route: billed but no longer riding), by route name."
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - route_id
+              - route_name
+              - riders
+              - billed_learners
+              - billed_minor
+              - invoices
+            properties:
+              route_id:
+                type:
+                  - string
+                  - "null"
+                format: uuid
+              route_name:
+                type:
+                  - string
+                  - "null"
+              riders:
+                type: integer
+                description: Active learners who ride now.
+              billed_learners:
+                type: integer
+                description: Learners with a live invoice for the term that has at least one transport line.
+              billed_minor:
+                type: integer
+                description: Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and
+                  the rest of the invoice are not included.
+              invoices:
+                type: object
+                additionalProperties: false
+                description: "How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's
+                  rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a
+                  payment settles an invoice, not a line."
+                required:
+                  - paid
+                  - part_paid
+                  - unpaid
+                  - overdue
+                properties:
+                  paid:
+                    type: integer
+                  part_paid:
+                    type: integer
+                  unpaid:
+                    type: integer
+                  overdue:
+                    type: integer
+        by_band:
+          type: array
+          description: "The same figures per fare band (a null band: no stop, no band, or no longer riding), by band name, null last."
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - band_id
+              - band_name
+              - riders
+              - billed_learners
+              - billed_minor
+              - invoices
+            properties:
+              band_id:
+                type:
+                  - string
+                  - "null"
+                format: uuid
+              band_name:
+                type:
+                  - string
+                  - "null"
+              riders:
+                type: integer
+                description: Active learners who ride now.
+              billed_learners:
+                type: integer
+                description: Learners with a live invoice for the term that has at least one transport line.
+              billed_minor:
+                type: integer
+                description: Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and
+                  the rest of the invoice are not included.
+              invoices:
+                type: object
+                additionalProperties: false
+                description: "How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's
+                  rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a
+                  payment settles an invoice, not a line."
+                required:
+                  - paid
+                  - part_paid
+                  - unpaid
+                  - overdue
+                properties:
+                  paid:
+                    type: integer
+                  part_paid:
+                    type: integer
+                  unpaid:
+                    type: integer
+                  overdue:
+                    type: integer
+        unpriced_count:
+          type: integer
+          description: Active riders who cannot be priced now, whether or not a transport fee exists.
+        unpriced_riders:
+          type: array
+          description: The first 500 of them by route then name. The same rule the billing run and its preview use.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - learner_id
+              - admission_no
+              - full_name
+              - route_id
+              - route_name
+              - stop_id
+              - stop_name
+              - band_id
+              - band_name
+              - trip
+              - code
+              - message
+            properties:
+              learner_id:
+                type: string
+                format: uuid
+              admission_no:
+                type: string
+              full_name:
+                type: string
+              route_id:
+                type: string
+                format: uuid
+              route_name:
+                type: string
+              stop_id:
+                type:
+                  - string
+                  - "null"
+                format: uuid
+              stop_name:
+                type:
+                  - string
+                  - "null"
+              band_id:
+                type:
+                  - string
+                  - "null"
+                format: uuid
+              band_name:
+                type:
+                  - string
+                  - "null"
+              trip:
+                type: string
+                enum:
+                  - two_way
+                  - one_way
+              code:
+                type: string
+                description: transport_rider_no_stop, transport_stop_no_band, transport_band_inactive or transport_no_one_way_price.
+              message:
+                type: string
     FinanceBillingRun:
       type: object
       additionalProperties: false

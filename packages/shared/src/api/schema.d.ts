@@ -3585,7 +3585,7 @@ export interface paths {
         put?: never;
         /**
          * Create a fee
-         * @description The stable definition of a fee (name, heading, how often, who pays, optional or not, new comers only) and one amount per term given. Each amount is a fee item, which billing reads. Whole shillings only; the source is `fixed` (transport and activity fees arrive later). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         * @description The stable definition of a fee (name, heading, how often, who pays, optional or not, new comers only) and one amount per term given. Each amount is a fee item, which billing reads. Whole shillings only; the source is `fixed` (the default) or `transport` (billed to every learner who rides, at the price of their stop's fare band for their trip type, per term or per month times `unit_count`; its amounts carry 0 and it cannot be optional; activity fees arrive later). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
          */
         post: operations["financeCreateFee"];
         delete?: never;
@@ -3658,6 +3658,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/transport/fare-bands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List transport fare bands
+         * @description The school's transport price list: each band with its two-way and one-way price, the areas it covers and the number of active stops in it, cheapest first. `active=false` lists the bands that are switched off. Not paged: a school has a handful. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
+         */
+        get: operations["financeListTransportFareBands"];
+        put?: never;
+        /**
+         * Create a transport fare band
+         * @description A band has a name (1-80 characters, unique in the school ignoring case and spacing), a two-way price and an optional one-way price (whole shillings, more than 0, at most KES 50 million) and the areas it covers. A stop is put in a band in the stop editor (`PUT /transport-routes/{routeId}/stops`, `fare_band_id`). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
+         */
+        post: operations["financeCreateTransportFareBand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/transport/fare-bands/{bandId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a transport fare band
+         * @description Rename it, change its prices (`one_way_minor: null` removes the one-way price) or switch it off. A price change reaches the terms billed afterwards, never an invoice already written. A band that active stops or riders still use cannot be switched off (409). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
+         */
+        patch: operations["financePatchTransportFareBand"];
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/terms/{termId}/billing-preview": {
         parameters: {
             query?: never;
@@ -3667,7 +3711,7 @@ export interface paths {
         };
         /**
          * Preview billing a term
-         * @description The same planner a billing run uses, writing nothing: invoices that would be created, the total, totals per category and per fee, how many new comers would be charged, how many learners are already billed or have nothing to bill, and `problems` (what a run could not price; empty today). A term with no active fee items is a 400, as for the run. Payments settle an invoice, not a line: a report can say what was BILLED per category or fee, never what was paid. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         * @description The same planner a billing run uses, writing nothing: invoices that would be created, the total, totals per category and per fee, how many new comers would be charged, how many learners are already billed or have nothing to bill, and `problems` (what a run could not price: a rider with no stop, a stop with no fare band, a band that is switched off, a one-way rider on a band with no one-way price; each names the stop or band and the learners). The run refuses while any is left. A term with no active fee items is a 400, as for the run. Payments settle an invoice, not a line: a report can say what was BILLED per category or fee, never what was paid. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
          */
         get: operations["financeBillingPreview"];
         put?: never;
@@ -3690,6 +3734,26 @@ export interface paths {
          * @description Read from the live (not voided) invoice lines of the term: per category heading and per fee, how many learners were billed and the billed total, plus the term's totals. This is what was BILLED, never what was paid: a payment settles an invoice, not a line, so no paid figure exists per category or fee (the learners' invoice status is the only paid information). Headings are the ones on the lines when the term was billed, so renaming or re-ordering a category later does not change what was billed under it; lines whose fee had no category are reported with a null heading (show them as Other), last. Charges and adjustments added to an invoice after billing are not fee lines and are not included. A fee moved to another heading while the term was being billed appears once under each heading. A term nobody has been billed for answers zeros and empty lists. Permission: `resource.finance.read`.
          */
         get: operations["financeFeeStructureReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/reports/transport": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a term billed for transport, per route and fare band
+         * @description Per route and per fare band: the active learners who ride, what the term billed for transport (the transport fee lines of the term's live, not voided, invoices) and how many of those learners' invoices are paid, part paid, unpaid or overdue. The invoice status is the status of the WHOLE invoice of the learner, never of a line: payments settle an invoice, not a line, so no paid figure exists per route or band. A billed learner is placed under the route and band they are in now (a line carries neither); a learner billed for transport who no longer rides is reported under a null route. Also lists, apart, the riders who cannot be priced (a rider with no stop, a stop with no fare band, a band that is switched off, a one-way rider on a band with no one-way price): the same rule the billing run and its preview use. A term nobody was billed for answers zero figures. Permission: `resource.finance.read`.
+         */
+        get: operations["financeTransportReport"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12026,10 +12090,17 @@ export interface components {
             /** @description Billed only to learners with a choice (PUT /fees/{feeId}/choices). */
             optional: boolean;
             /**
-             * @description Where the amount comes from. Only `fixed` is available; transport and activity arrive in later releases.
+             * @description Where the amount comes from. `fixed`: the amount on the fee's items. `transport`: the price of the rider's stop's fare band for their trip type, times `unit_count`; the fee's items carry 0 and a learner is billed it only if they ride. `activity` arrives in a later release.
              * @enum {string}
              */
             source: "fixed" | "transport" | "activity";
+            /**
+             * @description A transport fee is billed per term or per month (`unit_count` of them); every other fee is `term`.
+             * @enum {string}
+             */
+            unit_period: "term" | "month";
+            /** @description How many `unit_period`s a transport fee bills at once (months only; a per-term fee is 1). Every other fee is 1. */
+            unit_count: number;
             /** @enum {string} */
             applies_to: "all" | "boarders" | "day" | "form_level";
             form_level: number | null;
@@ -12101,7 +12172,7 @@ export interface components {
                 /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
                 total_minor: number;
             }[];
-            /** @description What a run could not price. Empty today (only fixed fees exist); a non-empty list makes the run refuse. */
+            /** @description What a run could not price (transport riders with no stop, a stop with no fare band, a switched-off band, a one-way rider on a band with no one-way price). A non-empty list makes the run refuse with a 422 that lists the same problems. */
             problems: {
                 code: string;
                 message: string;
@@ -12140,6 +12211,118 @@ export interface components {
                 learners: number;
                 /** @description Billed for this fee, in minor units (cents; 100 = KES 1). Never a float. */
                 total_minor: number;
+            }[];
+        };
+        /** @description What a term BILLED for transport, per route and fare band, from its live invoice lines. Payments settle an invoice, not a line, so there is no paid figure per route or band. */
+        FinanceTransportReport: {
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            /** @description Every route and band together. */
+            totals: {
+                /** @description Active learners who ride now. */
+                riders: number;
+                /** @description Learners with a live invoice for the term that has at least one transport line. */
+                billed_learners: number;
+                /** @description Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and the rest of the invoice are not included. */
+                billed_minor: number;
+                /** @description How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a payment settles an invoice, not a line. */
+                invoices: {
+                    paid: number;
+                    part_paid: number;
+                    unpaid: number;
+                    overdue: number;
+                };
+            };
+            /** @description One row per route and band with at least one rider or one billed learner, by route name then band name (null last). */
+            by_route_band: {
+                /**
+                 * Format: uuid
+                 * @description Null: learners billed for transport this term who no longer ride.
+                 */
+                route_id: string | null;
+                route_name: string | null;
+                /**
+                 * Format: uuid
+                 * @description Null: riders with no stop or at a stop with no fare band.
+                 */
+                band_id: string | null;
+                band_name: string | null;
+                /** @description Active learners who ride now. */
+                riders: number;
+                /** @description Learners with a live invoice for the term that has at least one transport line. */
+                billed_learners: number;
+                /** @description Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and the rest of the invoice are not included. */
+                billed_minor: number;
+                /** @description How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a payment settles an invoice, not a line. */
+                invoices: {
+                    paid: number;
+                    part_paid: number;
+                    unpaid: number;
+                    overdue: number;
+                };
+            }[];
+            /** @description The same figures per route (a null route: billed but no longer riding), by route name. */
+            by_route: {
+                /** Format: uuid */
+                route_id: string | null;
+                route_name: string | null;
+                /** @description Active learners who ride now. */
+                riders: number;
+                /** @description Learners with a live invoice for the term that has at least one transport line. */
+                billed_learners: number;
+                /** @description Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and the rest of the invoice are not included. */
+                billed_minor: number;
+                /** @description How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a payment settles an invoice, not a line. */
+                invoices: {
+                    paid: number;
+                    part_paid: number;
+                    unpaid: number;
+                    overdue: number;
+                };
+            }[];
+            /** @description The same figures per fare band (a null band: no stop, no band, or no longer riding), by band name, null last. */
+            by_band: {
+                /** Format: uuid */
+                band_id: string | null;
+                band_name: string | null;
+                /** @description Active learners who ride now. */
+                riders: number;
+                /** @description Learners with a live invoice for the term that has at least one transport line. */
+                billed_learners: number;
+                /** @description Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and the rest of the invoice are not included. */
+                billed_minor: number;
+                /** @description How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a payment settles an invoice, not a line. */
+                invoices: {
+                    paid: number;
+                    part_paid: number;
+                    unpaid: number;
+                    overdue: number;
+                };
+            }[];
+            /** @description Active riders who cannot be priced now, whether or not a transport fee exists. */
+            unpriced_count: number;
+            /** @description The first 500 of them by route then name. The same rule the billing run and its preview use. */
+            unpriced_riders: {
+                /** Format: uuid */
+                learner_id: string;
+                admission_no: string;
+                full_name: string;
+                /** Format: uuid */
+                route_id: string;
+                route_name: string;
+                /** Format: uuid */
+                stop_id: string | null;
+                stop_name: string | null;
+                /** Format: uuid */
+                band_id: string | null;
+                band_name: string | null;
+                /** @enum {string} */
+                trip: "two_way" | "one_way";
+                /** @description transport_rider_no_stop, transport_stop_no_band, transport_band_inactive or transport_no_one_way_price. */
+                code: string;
+                message: string;
             }[];
         };
         FinanceBillingRun: {
@@ -12388,6 +12571,11 @@ export interface components {
             new_learners_only?: boolean;
             optional?: boolean;
             /** @enum {string} */
+            source?: "fixed" | "transport";
+            /** @enum {string} */
+            unit_period?: "term" | "month";
+            unit_count?: number;
+            /** @enum {string} */
             applies_to: "all" | "boarders" | "day" | "form_level";
             form_level?: number | null;
             amounts: {
@@ -12404,6 +12592,9 @@ export interface components {
             new_learners_only?: boolean;
             optional?: boolean;
             /** @enum {string} */
+            unit_period?: "term" | "month";
+            unit_count?: number;
+            /** @enum {string} */
             applies_to?: "all" | "boarders" | "day" | "form_level";
             form_level?: number | null;
             amounts?: {
@@ -12411,6 +12602,37 @@ export interface components {
                 term_id: string;
                 amount_minor: number | null;
             }[];
+        };
+        FinanceFareBand: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The areas the band covers, as the school's fee sheet lists them (reference only). */
+            areas: string;
+            /** @description The price for one unit (a term, or a month for a per-month fee) of a two-way rider. Whole shillings, in minor units. */
+            two_way_minor: number;
+            /** @description The price for one unit of a one-way rider; `null`: the band has no one-way price, so a one-way rider on it cannot be billed (the run refuses and names them). */
+            one_way_minor: number | null;
+            active: boolean;
+            /** @description Active stops in this band. */
+            stop_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        FinanceCreateFareBandRequest: {
+            name: string;
+            areas?: string;
+            two_way_minor: number;
+            one_way_minor?: number | null;
+        };
+        FinancePatchFareBandRequest: {
+            name?: string;
+            areas?: string;
+            two_way_minor?: number;
+            one_way_minor?: number | null;
+            active?: boolean;
         };
         FinanceFeeChoicesRequest: {
             add?: string[];
@@ -13802,12 +14024,22 @@ export interface components {
             sequence: number;
             lat: number | null;
             lng: number | null;
+            /**
+             * Format: uuid
+             * @description The stop's transport fare band (finance); `null` until one is chosen. A rider at a stop with no band cannot be billed transport.
+             */
+            fare_band_id: string | null;
         };
         RouteStopCreateRequest: {
             name: string;
             sequence: number;
             lat?: number | null;
             lng?: number | null;
+            /**
+             * Format: uuid
+             * @description A fare band of this school that is switched on.
+             */
+            fare_band_id?: string | null;
         };
         VehicleAssignment: {
             /** Format: uuid */
@@ -13886,6 +14118,11 @@ export interface components {
             route_id: string;
             /** Format: uuid */
             stop_id: string | null;
+            /**
+             * @description Both ways or one way: the price of the stop's fare band for this trip type is billed.
+             * @enum {string}
+             */
+            trip: "two_way" | "one_way";
         };
         LearnerTransportAssignRequest: {
             /** Format: uuid */
@@ -13894,6 +14131,11 @@ export interface components {
             route_id: string;
             /** Format: uuid */
             stop_id?: string | null;
+            /**
+             * @description Left out, a new rider is two way and an existing rider keeps their trip.
+             * @enum {string}
+             */
+            trip?: "two_way" | "one_way";
         };
         TripStartRequest: {
             /** Format: uuid */
@@ -15137,6 +15379,15 @@ export interface components {
         };
         /** @description The Idempotency-Key was already used for a different request */
         IdempotencyKeyReused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The term cannot be billed yet. `error.details` has one line per problem (`field` is `problems`, `code` names the kind, `message` names the stop or band and the learners). */
+        BillingProblems: {
             headers: {
                 [name: string]: unknown;
             };
@@ -23721,6 +23972,110 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    financeListTransportFareBands: {
+        parameters: {
+            query?: {
+                active?: boolean;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fare_bands: components["schemas"]["FinanceFareBand"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeCreateTransportFareBand: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceCreateFareBandRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fare_band: components["schemas"]["FinanceFareBand"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financePatchTransportFareBand: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                bandId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinancePatchFareBandRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fare_band: components["schemas"]["FinanceFareBand"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     financeBillingPreview: {
         parameters: {
             query?: never;
@@ -23786,6 +24141,39 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    financeTransportReport: {
+        parameters: {
+            query: {
+                term_id: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        transport_report: components["schemas"]["FinanceTransportReport"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     financeBillTerm: {
         parameters: {
             query?: never;
@@ -23819,6 +24207,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["BillingProblems"];
         };
     };
     financeListInvoices: {
@@ -27953,6 +28342,8 @@ export interface operations {
                         name: string;
                         lat?: number | null;
                         lng?: number | null;
+                        /** Format: uuid */
+                        fare_band_id?: string | null;
                     }[];
                     speed_limit_kph?: number | null;
                 };

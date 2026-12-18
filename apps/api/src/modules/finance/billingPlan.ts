@@ -78,9 +78,11 @@ type ItemRow = {
   category_order: number | null;
 };
 
-type Rider = {
+/** A learner's transport as the planner and the transport report read it: the route, the stop and the stop's fare band. */
+export type Rider = {
   learner_id: string;
   trip: "two_way" | "one_way";
+  route_id: string;
   route_name: string;
   stop_id: string | null;
   stop_name: string | null;
@@ -114,6 +116,44 @@ class ProblemBook {
   }
 }
 
+/** Every learner with a transport row, keyed by learner id: the route, the stop and the stop's fare band (read once). */
+export async function loadRiders(tx: Tx, tenantId: string): Promise<Map<string, Rider>> {
+  const rows = await tx.query<Rider>(
+    `SELECT lt.learner_id, lt.trip, r.id AS route_id, r.name AS route_name, s.id AS stop_id, s.name AS stop_name,
+            b.id AS band_id, b.name AS band_name, b.active AS band_active, b.two_way_minor, b.one_way_minor
+       FROM learner_transport lt
+       JOIN transport_routes r ON r.tenant_id = lt.tenant_id AND r.id = lt.route_id
+       LEFT JOIN route_stops s ON s.tenant_id = lt.tenant_id AND s.id = lt.stop_id
+       LEFT JOIN transport_fare_bands b ON b.tenant_id = s.tenant_id AND b.id = s.fare_band_id
+      WHERE lt.tenant_id = $1`,
+    [tenantId],
+  );
+  return new Map(rows.rows.map((r) => [r.learner_id, r]));
+}
+
+/**
+ * What one unit of a rider's transport costs, or why it cannot be priced: THE rule (a rider with no stop, a stop with no band, a band that
+ * is switched off, a one-way rider on a band with no one-way price), used by the planner (billing and its preview) and by the transport
+ * report's list of riders with no price, so the two can never disagree. `key` groups riders who share the one thing to fix.
+ */
+export type RiderPrice =
+  | { ok: true; band_name: string; label: "one way" | "two way"; unit_minor: number }
+  | { ok: false; code: string; key: string; subject: string };
+
+export function priceRider(r: Rider): RiderPrice {
+  const route = `route "${r.route_name}"`;
+  if (!r.stop_id) return { ok: false, code: "transport_rider_no_stop", key: r.route_name, subject: `Riders on ${route} have no stop, so their transport cannot be priced` };
+  if (!r.band_id) return { ok: false, code: "transport_stop_no_band", key: r.stop_id, subject: `Stop "${r.stop_name}" on ${route} has no fare band` };
+  if (!r.band_active) {
+    return { ok: false, code: "transport_band_inactive", key: r.band_id, subject: `Fare band "${r.band_name}" is switched off but stops (such as "${r.stop_name}") still use it` };
+  }
+  const price = r.trip === "one_way" ? r.one_way_minor : r.two_way_minor;
+  if (price === null) {
+    return { ok: false, code: "transport_no_one_way_price", key: r.band_id, subject: `Fare band "${r.band_name}" has no one-way price but one-way riders are in it` };
+  }
+  return { ok: true, band_name: r.band_name ?? "", label: r.trip === "one_way" ? "one way" : "two way", unit_minor: toMinor(price) };
+}
+
 type Resolved = { kind: "line"; name: string; amount: number } | { kind: "skip" } | { kind: "problem" };
 
 /**
@@ -130,27 +170,13 @@ function resolveAmount(item: ItemRow, learner: { id: string; full_name: string }
     case "transport": {
       const r = riders.get(learner.id);
       if (!r) return { kind: "skip" };
-      const route = `route "${r.route_name}"`;
-      if (!r.stop_id) {
-        book.add("transport_rider_no_stop", r.route_name, `Riders on ${route} have no stop, so their transport cannot be priced`, learner);
+      const p = priceRider(r);
+      if (!p.ok) {
+        book.add(p.code, p.key, p.subject, learner);
         return { kind: "problem" };
       }
-      if (!r.band_id) {
-        book.add("transport_stop_no_band", r.stop_id, `Stop "${r.stop_name}" on ${route} has no fare band`, learner);
-        return { kind: "problem" };
-      }
-      if (!r.band_active) {
-        book.add("transport_band_inactive", r.band_id, `Fare band "${r.band_name}" is switched off but stops (such as "${r.stop_name}") still use it`, learner);
-        return { kind: "problem" };
-      }
-      const price = r.trip === "one_way" ? r.one_way_minor : r.two_way_minor;
-      if (price === null) {
-        book.add("transport_no_one_way_price", r.band_id, `Fare band "${r.band_name}" has no one-way price but one-way riders are in it`, learner);
-        return { kind: "problem" };
-      }
-      const label = r.trip === "one_way" ? "one way" : "two way";
       const units = item.unit_count > 1 ? ` x ${item.unit_count} ${item.unit_period}s` : "";
-      return { kind: "line", name: `Transport, ${r.band_name} (${label})${units}`, amount: toMinor(price) * item.unit_count };
+      return { kind: "line", name: `Transport, ${p.band_name} (${p.label})${units}`, amount: p.unit_minor * item.unit_count };
     }
     case "activity":
       throw validationError(`The fee "${item.name}" is an activity fee, which is not available yet`);
@@ -202,17 +228,7 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
   // rule 5 (transport): every rider with their stop's band, read once when the term bills a transport fee
   const riders = new Map<string, Rider>();
   if (items.rows.some((it) => it.source === "transport")) {
-    const rows = await tx.query<Rider>(
-      `SELECT lt.learner_id, lt.trip, r.name AS route_name, s.id AS stop_id, s.name AS stop_name,
-              b.id AS band_id, b.name AS band_name, b.active AS band_active, b.two_way_minor, b.one_way_minor
-         FROM learner_transport lt
-         JOIN transport_routes r ON r.tenant_id = lt.tenant_id AND r.id = lt.route_id
-         LEFT JOIN route_stops s ON s.tenant_id = lt.tenant_id AND s.id = lt.stop_id
-         LEFT JOIN transport_fare_bands b ON b.tenant_id = s.tenant_id AND b.id = s.fare_band_id
-        WHERE lt.tenant_id = $1`,
-      [input.tenantId],
-    );
-    for (const r of rows.rows) riders.set(r.learner_id, r);
+    for (const [id, r] of await loadRiders(tx, input.tenantId)) riders.set(id, r);
   }
   const book = new ProblemBook();
 
