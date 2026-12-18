@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   activitiesCapabilities, ACTIVITY_CATEGORY_LABEL, AWARD_LABEL, EVENT_KIND_LABEL, EVENT_LEVEL_LABEL, EVENT_STATUS_LABEL,
-  isApiError, onApi, OUTCOME_LABEL,
+  adminAccessFor, formatMoney, isActivityFeeConflict, isApiError, onApi, OUTCOME_LABEL,
   addActivityMembers, createActivity, deleteActivity, deleteActivityEvent, eventResultLabel, eventToForm,
   fetchActiveLearners, fetchActivities, fetchActivityEvents, fetchActivityMembers, fetchEventParticipants, fetchMemberCounts,
   fetchMyPatronActivityIds, fetchTeachers, formatEventWhen, notifyEventFamilies, removeActivityMember, saveActivityEvent,
@@ -21,6 +22,8 @@ import { useToast } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
 import { confirmDialog } from "../../components/ui/Confirm";
+import { ActivityFeeFields, MoveOfferPanel, useActivityFeeList } from "./ActivityFeeParts";
+import { activityFeeCell, activityFeePatch, appliedFee, feeFormOf, mayOpenActivityReport, movedMessage, moveOffer, type MoveOffer } from "./ActivityFeesView";
 
 const options = <K extends string>(labels: Record<K, string>) =>
   (Object.keys(labels) as K[]).map((k) => ({ value: k, label: labels[k] }));
@@ -34,13 +37,19 @@ const options = <K extends string>(labels: Record<K, string>) =>
 export function Activities({ admin = false }: { admin?: boolean }) {
   const caps = activitiesCapabilities();
   const toast = useToast();
-  const { profile, tenant } = useTenantSession();
+  const { profile, tenant, adminAreas, actingForTenant, delegatedOrgConsole } = useTenantSession();
   const [reloadKey, setReloadKey] = useState(0);
   const reload = () => setReloadKey((k) => k + 1);
   const [editingActivity, setEditingActivity] = useState<{ activity?: ActivityRow } | null>(null);
   const [editingEvent, setEditingEvent] = useState<{ event?: ActivityEventRow } | null>(null);
   const [results, setResults] = useState<ActivityEventRow | null>(null);
   const [filter, setFilter] = useState("");
+  // Fees (API build, office only): each activity's fee and price in the table, and the report of what the activities billed.
+  const navigate = useNavigate();
+  const feesOn = onApi() && admin;
+  const feeList = useActivityFeeList(feesOn);
+  const money = (minor: number) => formatMoney(minor, tenant.country);
+  const mayOpenReport = feesOn && mayOpenActivityReport(adminAccessFor(profile.role, adminAreas, actingForTenant, delegatedOrgConsole));
 
   // A teacher's page shows only the activities they are patron of. Where nothing says who the patrons are, every activity is shown to
   // whoever can open the page at all. On the API build the patron lists are read (see activitiesApi.ts), so the scope holds there too.
@@ -131,6 +140,7 @@ export function Activities({ admin = false }: { admin?: boolean }) {
             : "The school's clubs, teams and societies, and who's in them. The office adds activities and patrons.")}
         actions={
           <>
+            {mayOpenReport && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/activity-report`)}>Activities report</Button>}
             {admin && <Button onClick={() => setEditingActivity({})}>Add activity</Button>}
             {caps.events && <Button variant="accent" disabled={!running.length} onClick={() => setEditingEvent({})}>Add event</Button>}
           </>
@@ -173,13 +183,17 @@ export function Activities({ admin = false }: { admin?: boolean }) {
                   <span className="text-[13px]">{a.patrons.map((p) => p.name).join(", ") || <span className="text-ink-faint">None yet</span>}</span>
                 ) }] : []),
                 { key: "members", header: "Members", width: "0.7fr", render: (a: ActivityRow) => <Mono>{data?.counts.get(a.id) ?? 0}</Mono> },
+                ...(feesOn ? [{ key: "fee", header: "Fee and price", width: "1.3fr", render: (a: ActivityRow) => {
+                  const cell = activityFeeCell(a, feeList.fees, money);
+                  return cell.billed ? <Cell sub={cell.secondary ?? undefined}>{cell.primary}</Cell> : <span className="text-[12.5px] text-ink-faint">Not billed</span>;
+                } }] : []),
                 { key: "meets", header: "Meets", width: "1.4fr", render: (a: ActivityRow) => <span className="text-[12.5px] text-ink-muted">{a.meetingSchedule || "Not set"}</span> },
                 { key: "state", header: "", width: "0.7fr", render: (a: ActivityRow) => (a.active ? <Badge tone="ok">Running</Badge> : <Badge tone="muted">Closed</Badge>) },
                 { key: "actions", header: "", align: "right", width: "0.8fr", render: (a: ActivityRow) => <Button onClick={() => setEditingActivity({ activity: a })}>Manage</Button> },
               ]}
               rows={activities}
               rowKey={(a) => a.id}
-              minWidth="900px"
+              minWidth={feesOn ? "1080px" : "900px"}
               empty={{ title: "No activities yet", body: "Add the first one." }}
             />
 
@@ -270,9 +284,16 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const { data: teachers } = useAsync(() => (showPatrons ? fetchTeachers(tenant.id) : Promise.resolve([])), [showPatrons, tenant.id]);
+  // The activity's fee and price (API build, office only): the form, what is saved, and the fees to pick from.
+  const feesOn = onApi() && admin;
+  const feeList = useActivityFeeList(feesOn);
+  const [feeForm, setFeeForm] = useState(() => feeFormOf(activity));
+  const [savedFee, setSavedFee] = useState(() => ({ feeId: activity?.feeId ?? null, priceMinor: activity?.priceMinor ?? null }));
 
   async function save() {
-    const checked = validateActivity({ name, category, description, meetingSchedule });
+    const fee = feesOn ? activityFeePatch(savedFee, feeForm) : { ok: true as const, patch: {} };
+    if (!fee.ok) { setError(fee.message); return; }
+    const checked = validateActivity({ name, category, description, meetingSchedule, ...fee.patch });
     if (!checked.ok) { setError(checked.message); return; }
     setError("");
     setSaving(true);
@@ -280,6 +301,7 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
       if (activity) {
         // a patron sends only what they may change; the database holds the rest to the office
         await updateActivity(activity.id, admin ? checked.value : { description: checked.value.description, meetingSchedule: checked.value.meetingSchedule });
+        if (feesOn) setSavedFee(appliedFee(savedFee, fee.patch));
         if (admin) {
           await setActivityPatrons(tenant.id, activity.id, savedPatronIds, patronIds);
           setSavedPatronIds(patronIds);
@@ -381,6 +403,10 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
           <p className="text-[11.5px] text-ink-faint">This activity is closed. Reopen it to add members or patrons; you can still change its details, change roles, and take members and patrons away.</p>
         )}
 
+        {feesOn && (
+          <ActivityFeeFields form={feeForm} onChange={setFeeForm} disabled={saving || !canEditDetails} list={feeList} linkedFeeId={savedFee.feeId} />
+        )}
+
         {showPatrons && (
           <fieldset>
             <legend className="mb-1.5 block text-small font-semibold">Patrons</legend>
@@ -418,17 +444,45 @@ function MembersEditor({ activity, admin }: { activity: ActivityRow; admin: bool
   const { tenant } = useTenantSession();
   const [reloadKey, setReloadKey] = useState(0);
   const [adding, setAdding] = useState(false);
+  // Learners the API would not add because they are already in another activity of the same fee: the offer to move them instead.
+  const [offer, setOffer] = useState<MoveOffer | null>(null);
+  const [moving, setMoving] = useState(false);
   const { data: members, loading, error: membersError } = useAsync(() => fetchActivityMembers(activity.id), [activity.id, reloadKey]);
   const reload = () => setReloadKey((k) => k + 1);
 
-  async function add(ids: string[]) {
+  async function add(ids: string[], picked: LearnerOption[]) {
     try {
       await addActivityMembers(tenant.id, activity.id, ids);
       toast(ids.length === 1 ? "Member added" : `${ids.length} members added`);
       setAdding(false);
       reload();
     } catch (err) {
+      if (isActivityFeeConflict(err)) {
+        // one activity per fee: the others of the batch were added already, so read the members again and offer to move these
+        const names = new Map(picked.map((l) => [l.id, l.name]));
+        setOffer(moveOffer(err, (id) => names.get(id) ?? "A learner", activity.name));
+        setAdding(false);
+        reload();
+        return;
+      }
       toast(err instanceof Error ? err.message : "Could not add them.", "error");
+    }
+  }
+
+  /** Adds the learners the API refused again, this time taking them out of their other activity of the fee. */
+  async function move() {
+    if (!offer) return;
+    setMoving(true);
+    try {
+      await addActivityMembers(tenant.id, activity.id, offer.learnerIds, { replace: true });
+      toast(movedMessage(offer.learnerIds.length, activity.name));
+      setOffer(null);
+      reload();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not move them.", "error");
+      reload();
+    } finally {
+      setMoving(false);
     }
   }
 
@@ -461,11 +515,12 @@ function MembersEditor({ activity, admin }: { activity: ActivityRow; admin: bool
       {closedOnApi && !admin && (
         <p className="mb-2 text-[11.5px] text-ink-faint">This activity is closed: the office can reopen it so that members can be added.</p>
       )}
+      {offer && <MoveOfferPanel offer={offer} busy={moving} onMove={() => void move()} onDismiss={() => setOffer(null)} />}
       {adding && !closedOnApi && (
         <LearnerPicker
           exclude={new Set((members ?? []).map((m) => m.studentId))}
           confirmLabel="Add to activity"
-          onConfirm={(ids) => void add(ids)}
+          onConfirm={(ids, picked) => void add(ids, picked)}
         />
       )}
       {membersError ? (
@@ -514,7 +569,7 @@ function MembersEditor({ activity, admin }: { activity: ActivityRow; admin: bool
 function LearnerPicker({ exclude, confirmLabel, onConfirm, suggest }: {
   exclude: Set<string>;
   confirmLabel: string;
-  onConfirm: (ids: string[]) => void;
+  onConfirm: (ids: string[], picked: LearnerOption[]) => void;
   /** e.g. the activity's members, offered with one tick-all */
   suggest?: { label: string; ids: string[] };
 }) {
@@ -564,7 +619,7 @@ function LearnerPicker({ exclude, confirmLabel, onConfirm, suggest }: {
         </div>
       )}
       <div className="flex justify-end">
-        <Button variant="primary" disabled={!picked.size} onClick={() => onConfirm([...picked])}>
+        <Button variant="primary" disabled={!picked.size} onClick={() => onConfirm([...picked], (learners ?? []).filter((l) => picked.has(l.id)))}>
           {confirmLabel}{picked.size ? ` (${picked.size})` : ""}
         </Button>
       </div>
