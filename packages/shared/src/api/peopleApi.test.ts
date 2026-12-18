@@ -80,6 +80,8 @@ describe("mapping", () => {
       id: "l-1", admission_no: "1001", full_name: "Learner 01", class_id: C1, boarding: true, gender: "female", avatar_url: null, profile_id: null, login_id: null, archived_at: null,
     });
     expect(rosterLearnerFromApi(learner(2, { active: false, archived_at: "2026-03-01T00:00:00Z" }) as never, null).archived_at).toBe("2026-03-01T00:00:00Z");
+    expect(rosterLearnerFromApi(learner(3, { new_admission: true }) as never, C1).new_admission).toBe(true);
+    expect(rosterLearnerFromApi(learner(4) as never, C1)).not.toHaveProperty("new_admission");
     expect(rosterStaffFromApi(staffRec("s1", "Tabitha", "teacher", { staff_title: "HOD", phone: "0712 345 678", email: "t@x.co" }) as never)).toEqual({
       id: "s1", full_name: "Tabitha", role: "teacher", staff_title: "HOD", email: "t@x.co", phone: "0712 345 678", login_id: null, photo_changed_at: null, handles_visitors: false, avatar_url: null, user_id: null,
     });
@@ -296,6 +298,13 @@ describe("adding a learner", () => {
     expect(api.callsTo(`POST ${P}/class-memberships`)[0]!.body).toEqual({ learner_id: "l-5", class_id: C1 });
   });
 
+  it("sends the new-admission tick when it is given, and not otherwise", async () => {
+    boot({ [`POST ${P}/learners`]: created("learner", learner(5)), [`POST ${P}/class-memberships`]: created("membership", member(5, C1)) });
+    await addLearner({ ...input, newAdmission: true });
+    await addLearner({ ...input, newAdmission: false });
+    expect(api.callsTo(`POST ${P}/learners`).map((c) => (c.body as { new_admission?: boolean }).new_admission)).toEqual([true, false]);
+  });
+
   it("makes no membership when there is no class", async () => {
     boot({ [`POST ${P}/learners`]: created("learner", learner(5)) });
     await addLearner({ ...input, classId: "" });
@@ -340,6 +349,14 @@ describe("changing a learner's details and class", () => {
     expect(api.callsTo(`PATCH ${P}/learners/l-1`)[0]!.body).toEqual({ full_name: "New Name", admission_no: "1001", boarding: true, gender: "female" });
     await updateLearnerDetails("l-1", { ...change, gender: null });
     expect(api.callsTo(`PATCH ${P}/learners/l-1`)[1]!.body).toEqual({ full_name: "New Name", admission_no: "1001", boarding: true });
+  });
+
+  it("sends the new-admission tick when it is given, and leaves it out otherwise", async () => {
+    boot(routes([member(1, C2)]));
+    await updateLearnerDetails("l-1", { ...change, newAdmission: true });
+    expect(api.callsTo(`PATCH ${P}/learners/l-1`)[0]!.body).toEqual({ full_name: "New Name", admission_no: "1001", boarding: true, gender: "female", new_admission: true });
+    await updateLearnerDetails("l-1", change);
+    expect(api.callsTo(`PATCH ${P}/learners/l-1`)[1]!.body).not.toHaveProperty("new_admission");
   });
 
   it("does nothing to the class when it has not changed", async () => {
@@ -592,6 +609,15 @@ describe("learnersCsv", () => {
   it("writes the API's five columns, a row each", () => {
     expect(learnersCsv([row(), row({ admissionNo: "4502", fullName: "Otieno", gender: "male", dateOfBirth: null, boarding: false })])).toBe(
       "admission_no,full_name,gender,date_of_birth,boarding\n4501,Wanjiku Kamau,female,2010-03-14,true\n4502,Otieno,male,,false",
+    );
+  });
+
+  it("adds a sixth column, new_admission, only when some row is ticked as a new admission", () => {
+    expect(learnersCsv([row({ newAdmission: false }), row({ admissionNo: "4502", newAdmission: undefined })])).toBe(
+      "admission_no,full_name,gender,date_of_birth,boarding\n4501,Wanjiku Kamau,female,2010-03-14,true\n4502,Wanjiku Kamau,female,2010-03-14,true",
+    );
+    expect(learnersCsv([row({ newAdmission: true }), row({ admissionNo: "4502", newAdmission: false })])).toBe(
+      "admission_no,full_name,gender,date_of_birth,boarding,new_admission\n4501,Wanjiku Kamau,female,2010-03-14,true,true\n4502,Wanjiku Kamau,female,2010-03-14,true,false",
     );
   });
 

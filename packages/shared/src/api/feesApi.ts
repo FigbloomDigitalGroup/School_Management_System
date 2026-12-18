@@ -467,3 +467,217 @@ export async function apiRejectPaymentProof(input: { proofId: string; reason: st
   });
   forgetTermData();
 }
+
+// ---------------------------------------------------------------- fee structure: categories, fees, choices, preview, report
+//
+// The structured fee sheet (docs/handoffs/FEE-STRUCTURE-DESIGN.md): a school's own headings ("categories"), fees across terms (a fee has an
+// amount per term), optional fees a learner opts in to ("choices"), the billing preview and the billed-per-fee report. Inputs take camelCase
+// and cents like the fee-item functions above; answers are the API's own shapes (snake_case, `amount_minor`), because the Fee structure
+// screen shows the sheet as the API describes it. A permission refusal is thrown as the client's ApiError, as everywhere else.
+
+export type ApiFeeCategory = components["schemas"]["FinanceFeeCategory"];
+export type ApiFee = components["schemas"]["FinanceFee"];
+export type ApiFeeChoice = components["schemas"]["FinanceFeeChoice"];
+export type ApiFeeChoicesChange = components["schemas"]["FinanceFeeChoicesChange"];
+export type ApiBillingPreview = components["schemas"]["FinanceBillingPreview"];
+export type ApiFeeStructureReport = components["schemas"]["FinanceFeeStructureReport"];
+
+export type FeeFrequencyValue = ApiFee["frequency"];
+export type FeeAudienceValue = ApiFee["applies_to"];
+/** Where a fee's amount comes from: `fixed` (the amounts on the fee), `transport` (the rider's stop's fare band) or `activity` (the member's activity price). */
+export type FeeSourceValue = ApiFee["source"];
+/** What a transport fee's band price covers: one `term` or one `month`. */
+export type FeeUnitPeriodValue = ApiFee["unit_period"];
+/**
+ * The kinds of fee a request may name: whatever the API's create request accepts (read from its schema, so it grows with the API).
+ * Chosen at creation; a fee's source never changes, so an update may only repeat the fee's own.
+ */
+export type NewFeeSourceValue = NonNullable<components["schemas"]["FinanceCreateFeeRequest"]["source"]>;
+
+export async function apiListFeeCategories(tenantId?: string): Promise<ApiFeeCategory[]> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().get("/v1/tenants/{tenantId}/finance/fee-categories", { path: { tenantId: tid }, tenantId: tid });
+  return r.fee_categories;
+}
+
+export async function apiCreateFeeCategory(input: { name: string; sortOrder?: number }, tenantId?: string): Promise<ApiFeeCategory> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().post("/v1/tenants/{tenantId}/finance/fee-categories", {
+    path: { tenantId: tid },
+    body: { name: input.name.trim(), ...(input.sortOrder === undefined ? {} : { sort_order: input.sortOrder }) },
+    tenantId: tid,
+  });
+  return r.fee_category;
+}
+
+export async function apiUpdateFeeCategory(
+  id: string,
+  change: { name?: string; sortOrder?: number; active?: boolean },
+  tenantId?: string,
+): Promise<ApiFeeCategory> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().patch("/v1/tenants/{tenantId}/finance/fee-categories/{categoryId}", {
+    path: { tenantId: tid, categoryId: id },
+    body: {
+      ...(change.name === undefined ? {} : { name: change.name.trim() }),
+      ...(change.sortOrder === undefined ? {} : { sort_order: change.sortOrder }),
+      ...(change.active === undefined ? {} : { active: change.active }),
+    },
+    tenantId: tid,
+  });
+  return r.fee_category;
+}
+
+/** The school's fees with their amount per term of one academic year (active fees only, unless `active` says otherwise: false = archived only). */
+export async function apiListFees(academicYearId: string, tenantId?: string, active: boolean = true): Promise<ApiFee[]> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().get("/v1/tenants/{tenantId}/finance/fees", {
+    path: { tenantId: tid },
+    query: { academic_year_id: academicYearId, active },
+    tenantId: tid,
+  });
+  return r.fees;
+}
+
+export interface NewStructuredFee {
+  name: string;
+  categoryId?: string | null;
+  /** `term`: billed every term it has an amount for. `year`: billed once a year, in the first term the learner is billed. Default `term`. */
+  frequency?: FeeFrequencyValue;
+  /** Charged once, to learners ticked as new admissions. */
+  newLearnersOnly?: boolean;
+  /** Billed only to learners who chose it (see apiAddFeeChoices). */
+  optional?: boolean;
+  appliesTo: FeeAudienceValue;
+  /** Required with `appliesTo: "form_level"`; the year group number, 1 to 12. */
+  formLevel?: number | null;
+  /**
+   * `fixed` (the default): the amounts below. `transport`: billed to every learner who rides, at the price of their stop's fare band for their
+   * trip type (transportPricesApi.ts); its amounts are 0. `activity`: billed to the members of the activities linked to the fee (see
+   * activitiesApi), at the activity's own price or else this fee's amount. Only a `fixed` fee can be `optional`; the source cannot be changed afterwards.
+   */
+  source?: NewFeeSourceValue;
+  /** Transport fees only: what the band's price covers, a `term` (the default) or a `month`. */
+  unitPeriod?: FeeUnitPeriodValue;
+  /** Transport fees only: how many of those a bill covers, 1 to 12 (3 months: three times the band price). */
+  unitCount?: number;
+  /** One entry per term the fee is billed in. */
+  amounts: ReadonlyArray<{ termId: string; amountCents: number }>;
+}
+
+function feeIdentityBody(input: Partial<Omit<NewStructuredFee, "amounts">>) {
+  return {
+    ...(input.name === undefined ? {} : { name: input.name.trim() }),
+    ...(input.categoryId === undefined ? {} : { category_id: input.categoryId }),
+    ...(input.frequency === undefined ? {} : { frequency: input.frequency }),
+    ...(input.newLearnersOnly === undefined ? {} : { new_learners_only: input.newLearnersOnly }),
+    ...(input.optional === undefined ? {} : { optional: input.optional }),
+    ...(input.appliesTo === undefined ? {} : { applies_to: input.appliesTo }),
+    ...(input.formLevel === undefined ? {} : { form_level: input.formLevel }),
+    ...(input.unitPeriod === undefined ? {} : { unit_period: input.unitPeriod }),
+    ...(input.unitCount === undefined ? {} : { unit_count: input.unitCount }),
+    ...(input.source === undefined ? {} : { source: input.source }),
+  };
+}
+
+export async function apiCreateFee(input: NewStructuredFee, tenantId?: string): Promise<ApiFee> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().post("/v1/tenants/{tenantId}/finance/fees", {
+    path: { tenantId: tid },
+    body: {
+      ...feeIdentityBody(input),
+      name: input.name.trim(),
+      applies_to: input.appliesTo,
+      amounts: input.amounts.map((a) => ({ term_id: a.termId, amount_minor: a.amountCents })),
+    },
+    tenantId: tid,
+  });
+  return r.fee;
+}
+
+/**
+ * Changes a fee: any of its fields, and its amounts. An `amounts` entry sets a term's amount; `amountCents: null` archives that term's
+ * amount (the fee is no longer billed in that term). A change to name, audience or heading applies to every term's amount of the fee.
+ */
+export async function apiUpdateFee(
+  id: string,
+  change: Partial<Omit<NewStructuredFee, "amounts">> & { amounts?: ReadonlyArray<{ termId: string; amountCents: number | null }> },
+  tenantId?: string,
+): Promise<ApiFee> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().patch("/v1/tenants/{tenantId}/finance/fees/{feeId}", {
+    path: { tenantId: tid, feeId: id },
+    body: {
+      ...feeIdentityBody(change),
+      ...(change.amounts === undefined ? {} : { amounts: change.amounts.map((a) => ({ term_id: a.termId, amount_minor: a.amountCents })) }),
+    },
+    tenantId: tid,
+  });
+  return r.fee;
+}
+
+/** Archives a fee and every amount of it: it is no longer billed. Invoices already written are not touched. */
+export async function apiArchiveFee(id: string, tenantId?: string): Promise<ApiFee> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().post("/v1/tenants/{tenantId}/finance/fees/{feeId}/archive", { path: { tenantId: tid, feeId: id }, tenantId: tid });
+  return r.fee;
+}
+
+/** The learners who chose an optional fee (every page). */
+export async function apiListFeeChoices(feeId: string, tenantId?: string): Promise<ApiFeeChoice[]> {
+  const tid = tenantIdOrThrow(tenantId);
+  return listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/finance/fees/{feeId}/choices", {
+      path: { tenantId: tid, feeId },
+      query: { limit: API_PAGE_LIMIT, cursor },
+      tenantId: tid,
+    });
+    return { items: r.choices, page: r.page };
+  });
+}
+
+/** The API takes at most this many learner ids (adding and removing together) in one call; the functions below send as many calls as it takes. */
+export const FEE_CHOICES_PER_CALL = 500;
+
+async function changeFeeChoices(feeId: string, which: "add" | "remove", learnerIds: readonly string[], tenantId?: string): Promise<ApiFeeChoicesChange | null> {
+  const tid = tenantIdOrThrow(tenantId);
+  const ids = [...new Set(learnerIds)];
+  let total: ApiFeeChoicesChange | null = null;
+  for (let from = 0; from < ids.length; from += FEE_CHOICES_PER_CALL) {
+    const r = await apiClient().put("/v1/tenants/{tenantId}/finance/fees/{feeId}/choices", {
+      path: { tenantId: tid, feeId },
+      body: { [which]: ids.slice(from, from + FEE_CHOICES_PER_CALL) },
+      tenantId: tid,
+    });
+    const part = r.fee_choices;
+    total = total ? { ...part, added: total.added + part.added, removed: total.removed + part.removed } : part;
+  }
+  return total;
+}
+
+/** Ticks learners for an optional fee. Gives what changed (null for an empty list: nothing is sent). */
+export function apiAddFeeChoices(feeId: string, learnerIds: readonly string[], tenantId?: string): Promise<ApiFeeChoicesChange | null> {
+  return changeFeeChoices(feeId, "add", learnerIds, tenantId);
+}
+
+/** Un-ticks learners for an optional fee. Gives what changed (null for an empty list: nothing is sent). */
+export function apiRemoveFeeChoices(feeId: string, learnerIds: readonly string[], tenantId?: string): Promise<ApiFeeChoicesChange | null> {
+  return changeFeeChoices(feeId, "remove", learnerIds, tenantId);
+}
+
+/** What billing the term would do now, from the server's own planner: the invoices, totals per heading and per fee, new comers charged. Writes nothing. */
+export async function apiFetchBillingPreview(termId: string, tenantId?: string): Promise<ApiBillingPreview> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().get("/v1/tenants/{tenantId}/finance/terms/{termId}/billing-preview", { path: { tenantId: tid, termId }, tenantId: tid });
+  return r.billing_preview;
+}
+
+/**
+ * What a term BILLED, per heading and per fee (learners and total). It is billed, not paid: a payment settles an invoice, not a line,
+ * so there is no paid figure per heading or fee. A term nobody has been billed for answers zeros and empty lists.
+ */
+export async function apiFetchFeeStructureReport(termId: string, tenantId?: string): Promise<ApiFeeStructureReport> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().get("/v1/tenants/{tenantId}/finance/reports/fee-structure", { path: { tenantId: tid }, query: { term_id: termId }, tenantId: tid });
+  return r.fee_structure_report;
+}

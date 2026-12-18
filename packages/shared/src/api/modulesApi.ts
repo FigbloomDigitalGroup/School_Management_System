@@ -135,7 +135,7 @@ export async function apiStopMedicationSchedule(scheduleId: string, reason?: str
 // ---- W2.5b/c & W2.6
 export async function apiReplaceRouteStops(
   routeId: string,
-  stops: { id?: string; name: string; lat?: number | null; lng?: number | null }[],
+  stops: { id?: string; name: string; lat?: number | null; lng?: number | null; fare_band_id?: string | null }[],
   speedLimitKph?: number | null,
   tenantId = activeTenantId(),
 ) {

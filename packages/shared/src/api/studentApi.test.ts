@@ -316,6 +316,25 @@ describe("the learner's own fees", () => {
     expect(JSON.stringify(fees)).not.toMatch(/msisdn|phone/i);
   });
 
+  it("carries the heading each invoice line was billed under, when the API says, and leaves it off when it does not", async () => {
+    boot({
+      [`GET ${P}/me/learner`]: ok({ learner: learner() }),
+      [per("fees")]: ok({
+        invoices: [invoice({
+          lines: [
+            { name: "School fees", amount_minor: 1_250_000, category_name: "Compulsory", category_order: 10 },
+            { name: "Diary", amount_minor: 50_000, category_name: null, category_order: 0 },
+          ],
+        })],
+      }),
+    });
+    const grouped = await loadStudentFeeData("ignored");
+    expect(grouped!.feeItems.map((i) => [i.name, i.category_name, i.category_order])).toEqual([["School fees", "Compulsory", 10], ["Diary", null, 0]]);
+    boot({ [`GET ${P}/me/learner`]: ok({ learner: learner() }), [per("fees")]: ok({ invoices: [invoice()] }) });
+    const plain = await loadStudentFeeData("ignored");
+    expect(JSON.stringify(plain!.feeItems)).not.toMatch(/category/);
+  });
+
   it("is a zero balance and no invoice for a learner not billed yet, and null for a login with no live learner", async () => {
     boot({ [`GET ${P}/me/learner`]: ok({ learner: learner() }), [per("fees")]: ok({ invoices: [] }) });
     expect(await loadStudentFeeData("p")).toMatchObject({ invoiceId: null, balance: 0, billed: 0, receipts: [], proofs: [], feeItems: [] });

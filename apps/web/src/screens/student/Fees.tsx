@@ -14,6 +14,7 @@ import { useAsync } from "../../lib/useAsync";
 import { listPaymentProofs, privateDocUrl, type PaymentProof } from "../../lib/uploads";
 import { PaymentProofForm, ProofLabel } from "../../components/PaymentProofForm";
 import { FeeChargeLines } from "../../components/FeeChargeLines";
+import { FeeLineList } from "../../components/FeeLineList";
 import { ReceiptSignature, useReceiptSignatures } from "../../components/signatures/ReceiptSignatures";
 
 const PROOF_TONE: Record<PaymentProof["status"], Tone> = { pending: "muted", confirmed: "ok", rejected: "warn" };
@@ -67,7 +68,8 @@ export function StudentFees() {
 
   const receiptSigs = useReceiptSignatures(can.signatures ? (data?.receipts.map((r) => r.id) ?? []) : []);
 
-  const feeItems = data ? itemsForStudent(data.feeItems as never, { boarding: data.boarding }, data.formLevel, data.classLevel) : [];
+  // On the API every line of the invoice is this learner's (and carries its heading); the filter is the Supabase build's.
+  const feeItems = data ? (api ? data.feeItems : itemsForStudent(data.feeItems as never, { boarding: data.boarding }, data.formLevel, data.classLevel)) : [];
 
   return (
     <>
@@ -114,12 +116,7 @@ export function StudentFees() {
                   {feeItems.length === 0 ? (
                     <div className="px-4 py-8 text-center text-[12.5px] text-ink-faint">Fee structure not published yet.</div>
                   ) : (
-                    feeItems.map((i) => (
-                      <div key={i.id} className="flex items-center justify-between gap-3 border-b border-line-soft px-4 py-2.5 last:border-0">
-                        <span className="text-[13px]">{i.name}</span>
-                        <Mono>{formatMoney(i.amount_cents, tenant.country)}</Mono>
-                      </div>
-                    ))
+                    <FeeLineList lines={feeItems} country={tenant.country} />
                   )}
                   <FeeChargeLines charges={data.charges} country={tenant.country} />
                 </div>

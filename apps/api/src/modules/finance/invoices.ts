@@ -5,7 +5,8 @@ import { recordSecurityEvent } from "../audit/audit.js";
 import { getTermById } from "../academics/structure.js";
 import { pageQuery, type Page, type PageInput } from "../academics/pagination.js";
 import { pgCode } from "../academics/pgError.js";
-import { assertWholeShillings, balanceMinor, CURRENCY, feeApplies, toMinor, type FeeScope, type InvoiceStatus } from "./money.js";
+import { assertWholeShillings, balanceMinor, CURRENCY, toMinor, type InvoiceStatus } from "./money.js";
+import { billingProblemsError, planTermBilling } from "./billingPlan.js";
 
 export interface PublicInvoice {
   id: string;
@@ -121,9 +122,36 @@ export async function listInvoices(
   return { items: out.rows.map(mapInvoice), page: out.page };
 }
 
+/** The heading a line without a category is shown under (invoice view, PDF). It is always the last group. */
+export const OTHER_HEADING = "Other";
+
+/**
+ * The order lines are read in everywhere (invoice detail, the PDF, the family fee reads): the category headings in the school's own order
+ * (the `category_order` snapshotted at billing), lines without a category last, then by name. `alias` is the table alias of the lines.
+ */
+export function invoiceLineOrderSql(alias: string): string {
+  return `(${alias}.category_name IS NULL), ${alias}.category_order, ${alias}.category_name, ${alias}.name, ${alias}.id`;
+}
+
+/** Group lines that are already in `invoiceLineOrderSql` order under their heading (null = no category: shown as "Other"). */
+export function groupInvoiceLines<T extends { category_name?: string | null }>(lines: T[]): Array<{ heading: string | null; lines: T[] }> {
+  const groups: Array<{ heading: string | null; lines: T[] }> = [];
+  for (const line of lines) {
+    const heading = line.category_name ?? null;
+    const last = groups[groups.length - 1];
+    if (last && last.heading === heading) last.lines.push(line);
+    else groups.push({ heading, lines: [line] });
+  }
+  return groups;
+}
+
 export interface InvoiceDetail {
   invoice: PublicInvoice;
-  lines: Array<{ id: string; fee_item_id: string; name: string; amount_minor: number }>;
+  /**
+   * In heading order (see invoiceLineOrderSql). `category_name` is the heading at billing time, null when the fee had none. Both fields
+   * are always set by getInvoiceDetail; they are optional in the type only so a hand-built detail (a test fixture) still type-checks.
+   */
+  lines: Array<{ id: string; fee_item_id: string; name: string; amount_minor: number; category_name?: string | null; category_order?: number }>;
   charges: Array<{
     id: string;
     inventory_issue_id: string | null;
@@ -147,8 +175,9 @@ export interface InvoiceDetail {
 
 export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoiceId: string }): Promise<InvoiceDetail> {
   const invoice = await getInvoice(tx, input);
-  const lines = await tx.query<{ id: string; fee_item_id: string; name: string; amount_minor: string }>(
-    `SELECT id, fee_item_id, name, amount_minor FROM finance_invoice_lines WHERE tenant_id = $1 AND invoice_id = $2 ORDER BY name, id`,
+  const lines = await tx.query<{ id: string; fee_item_id: string; name: string; amount_minor: string; category_name: string | null; category_order: number }>(
+    `SELECT l.id, l.fee_item_id, l.name, l.amount_minor, l.category_name, l.category_order
+       FROM finance_invoice_lines l WHERE l.tenant_id = $1 AND l.invoice_id = $2 ORDER BY ${invoiceLineOrderSql("l")}`,
     [input.tenantId, input.invoiceId],
   );
   const charges = await tx.query<{
@@ -167,7 +196,14 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
   );
   return {
     invoice,
-    lines: lines.rows.map((l) => ({ id: l.id, fee_item_id: l.fee_item_id, name: l.name, amount_minor: toMinor(l.amount_minor) })),
+    lines: lines.rows.map((l) => ({
+      id: l.id,
+      fee_item_id: l.fee_item_id,
+      name: l.name,
+      amount_minor: toMinor(l.amount_minor),
+      category_name: l.category_name,
+      category_order: Number(l.category_order),
+    })),
     charges: charges.rows.map((c) => ({
       id: c.id,
       inventory_issue_id: c.inventory_issue_id,
@@ -193,65 +229,50 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
 /** Invoices written per INSERT by billTerm (their lines follow in one INSERT): bounds the size of one statement, not the transaction. */
 const BILLING_BATCH = 500;
 
+export interface BillingRunResult {
+  billing_run_id: string;
+  created: number;
+  already_billed: number;
+  nothing_to_bill: number;
+  total_minor: number;
+  /** Learners whose "new admission" tick this run cleared (they were charged a new-comers-only fee). Present only when more than 0. */
+  new_admissions_cleared?: number;
+}
+
 /**
- * Bill a term (legacy bill_term + planTermBilling, now computed by the SERVER): for every active
- * learner, total = sum of the term's active fee items that apply to the learner (all / boarders / day /
- * form level of the learner's class in the term's academic year). A learner already billed for the term
- * is skipped; a zero total creates no invoice. Invoices carry snapshot lines; the database derives the
- * total from them. Concurrent runs cannot double-bill (unique live invoice per learner and term).
+ * Bill a term (legacy bill_term + planTermBilling, now computed by the SERVER). WHAT each learner owes is decided by the one planner
+ * (billingPlan.ts planTermBilling, reads only, shared with the billing preview): the term's active fee items that apply to the learner
+ * (all / boarders / day / form level of the learner's class in the term's academic year), subject to the fee's own rules (new comers
+ * only, optional by choice, once a year). A learner already billed for the term is skipped; a zero total creates no invoice. Invoices
+ * carry snapshot lines (name, amount and the fee's category heading); the database derives the total from them. Concurrent runs cannot
+ * double-bill (unique live invoice per learner and term; runs of one academic year also queue on an advisory lock so a yearly fee is
+ * billed once even when two terms are billed at the same moment). A learner who got a new-comers-only line has their "new admission"
+ * tick cleared in the same transaction, so the one-off fee is not charged again.
  */
 export async function billTerm(
   tx: Tx,
   input: { tenantId: string; actorUserId: string; term_id: string; due_on: string; ip?: string | null; /** Invoices per INSERT; tests only (default BILLING_BATCH). */ batchSize?: number },
-): Promise<{ billing_run_id: string; created: number; already_billed: number; nothing_to_bill: number; total_minor: number }> {
+): Promise<BillingRunResult> {
   const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.term_id });
-  const items = await tx.query<{ id: string; name: string; amount_minor: string; applies_to: FeeScope; form_level: number | null }>(
-    `SELECT id, name, amount_minor, applies_to, form_level FROM finance_fee_items
-      WHERE tenant_id = $1 AND term_id = $2 AND active ORDER BY lower(name), id`,
-    [input.tenantId, input.term_id],
-  );
-  if (items.rowCount === 0) throw validationError("This term has no active fee items to bill");
-  const learners = await tx.query<{ id: string; boarding: boolean; form_level: number | null; billed: boolean }>(
-    `SELECT l.id, l.boarding,
-            (SELECT c.form_level FROM class_memberships cm
-               JOIN classes c ON c.tenant_id = cm.tenant_id AND c.id = cm.class_id
-              WHERE cm.tenant_id = l.tenant_id AND cm.learner_id = l.id AND cm.active
-                AND cm.academic_year_id = $2
-              LIMIT 1) AS form_level,
-            EXISTS (SELECT 1 FROM finance_invoices i WHERE i.tenant_id = l.tenant_id AND i.learner_id = l.id
-                     AND i.term_id = $3 AND i.voided_at IS NULL) AS billed
-       FROM learners l
-      WHERE l.tenant_id = $1 AND l.active
-      ORDER BY l.id`,
-    [input.tenantId, term.academic_year_id, input.term_id],
-  );
+  // Held to commit: a second run of the same school and academic year plans only after this one has written (or rolled back).
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`finance-billing:${input.tenantId}:${term.academic_year_id}`]);
+  const plan = await planTermBilling(tx, { tenantId: input.tenantId, termId: input.term_id });
+  // Never skip silently: an invoice already written cannot gain a line later by billing again, so a rider who cannot be priced
+  // (transport: no stop, no band, no one-way price) stops the whole run with a 422 that lists them, and nothing is written.
+  if (plan.problems.length > 0) throw billingProblemsError(plan.problems);
   const runId = randomUUID();
-  let already = 0;
-  let nothing = 0;
-  // Plan in memory (no database work): who is already billed, who has nothing to bill, and which fee items apply to the rest.
-  const plan: Array<{ learnerId: string; applicable: typeof items.rows; sum: number }> = [];
-  for (const learner of learners.rows) {
-    if (learner.billed) {
-      already++;
-      continue;
-    }
-    const applicable = items.rows.filter((it) => feeApplies(it, learner));
-    const sum = applicable.reduce((acc, it) => acc + toMinor(it.amount_minor), 0);
-    if (sum === 0) {
-      nothing++;
-      continue;
-    }
-    plan.push({ learnerId: learner.id, applicable, sum });
-  }
+  let already = plan.already_billed;
+  const nothing = plan.nothing_to_bill;
   // Write in batches: one INSERT for a batch of invoices and one for their lines, instead of one round trip per invoice and per
   // line (a school of 1,200 learners took 47 s that way, over the web client's 30 s timeout). Same transaction, same rows, same
   // triggers (the database still derives every total from the lines). Rows go in learner-id order, the order the one-by-one loop
   // used, so two concurrent runs queue on each other's unique keys and never deadlock.
   let created = 0;
   let totalMinor = 0;
+  let cleared = 0;
   const size = Math.max(1, Math.floor(input.batchSize ?? BILLING_BATCH));
-  for (let from = 0; from < plan.length; from += size) {
-    const batch = plan.slice(from, from + size);
+  for (let from = 0; from < plan.toCreate.length; from += size) {
+    const batch = plan.toCreate.slice(from, from + size);
     const inserted = await tx.query<{ id: string; learner_id: string }>(
       `INSERT INTO finance_invoices (tenant_id, learner_id, term_id, due_on, billing_run_id, created_by)
        SELECT $1, u.learner_id, $3, $4::date, $5, $6
@@ -259,42 +280,53 @@ export async function billTerm(
         ORDER BY u.ord
        ON CONFLICT (tenant_id, learner_id, term_id) WHERE voided_at IS NULL DO NOTHING
        RETURNING id, learner_id`,
-      [input.tenantId, batch.map((p) => p.learnerId), input.term_id, input.due_on, runId, input.actorUserId],
+      [input.tenantId, batch.map((p) => p.learner_id), input.term_id, input.due_on, runId, input.actorUserId],
     );
     // A learner billed by a run that committed after our read has no row back: counted as already billed, no lines written.
     const invoiceOf = new Map(inserted.rows.map((r) => [r.learner_id, r.id]));
     already += batch.length - inserted.rowCount!;
-    const lines: { invoice: string[]; item: string[]; name: string[]; amount: number[] } = { invoice: [], item: [], name: [], amount: [] };
+    const lines: { invoice: string[]; item: string[]; name: string[]; amount: number[]; category: Array<string | null>; order: number[] } = {
+      invoice: [], item: [], name: [], amount: [], category: [], order: [],
+    };
+    const clear: string[] = [];
     for (const p of batch) {
-      const invoiceId = invoiceOf.get(p.learnerId);
+      const invoiceId = invoiceOf.get(p.learner_id);
       if (!invoiceId) continue;
-      for (const it of p.applicable) {
+      for (const line of p.lines) {
         lines.invoice.push(invoiceId);
-        lines.item.push(it.id);
-        lines.name.push(it.name);
-        lines.amount.push(toMinor(it.amount_minor));
+        lines.item.push(line.fee_item_id);
+        lines.name.push(line.name);
+        lines.amount.push(line.amount_minor);
+        lines.category.push(line.category_name);
+        lines.order.push(line.category_order);
       }
+      if (p.clears_new_admission) clear.push(p.learner_id);
       created++;
       totalMinor += p.sum;
     }
     if (lines.invoice.length > 0) {
       await tx.query(
-        `INSERT INTO finance_invoice_lines (tenant_id, invoice_id, fee_item_id, name, amount_minor)
-         SELECT $1, x.invoice_id, x.fee_item_id, x.name, x.amount_minor
-           FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::bigint[]) WITH ORDINALITY AS x (invoice_id, fee_item_id, name, amount_minor, ord)
+        `INSERT INTO finance_invoice_lines (tenant_id, invoice_id, fee_item_id, name, amount_minor, category_name, category_order)
+         SELECT $1, x.invoice_id, x.fee_item_id, x.name, x.amount_minor, x.category_name, x.category_order
+           FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::bigint[], $6::text[], $7::int[]) WITH ORDINALITY AS x (invoice_id, fee_item_id, name, amount_minor, category_name, category_order, ord)
           ORDER BY x.ord`,
-        [input.tenantId, lines.invoice, lines.item, lines.name, lines.amount],
+        [input.tenantId, lines.invoice, lines.item, lines.name, lines.amount, lines.category, lines.order],
       );
+    }
+    if (clear.length > 0) {
+      const done = await tx.query(`UPDATE learners SET new_admission = false WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND new_admission`, [input.tenantId, clear]);
+      cleared += done.rowCount ?? 0;
     }
   }
   await recordSecurityEvent(tx, {
     eventType: "finance.term.billed",
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
-    detail: { termId: input.term_id, billingRunId: runId, created, alreadyBilled: already, nothingToBill: nothing, totalMinor },
+    detail: { termId: input.term_id, billingRunId: runId, created, alreadyBilled: already, nothingToBill: nothing, totalMinor, ...(cleared > 0 ? { newAdmissionsCleared: cleared } : {}) },
     ip: input.ip,
   });
-  return { billing_run_id: runId, created, already_billed: already, nothing_to_bill: nothing, total_minor: totalMinor };
+  // `new_admissions_cleared` is only present when it is more than 0, so an answer for a term with no new comers is exactly what it always was.
+  return { billing_run_id: runId, created, already_billed: already, nothing_to_bill: nothing, total_minor: totalMinor, ...(cleared > 0 ? { new_admissions_cleared: cleared } : {}) };
 }
 
 export async function setDueDate(

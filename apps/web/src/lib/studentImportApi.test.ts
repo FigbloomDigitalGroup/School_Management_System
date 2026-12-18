@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryTokenStore, initBackend, resetApiClient, setApiActiveTenant, setApiTokenStore } from "@figbloom/shared";
-import { buildClassIndex, csvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ParseContext } from "./studentImport";
+import { buildClassIndex, csvTemplate, ignoredImportColumns, ignoredNewAdmissionColumn, importStudents, parseNewAdmission, parseStudentCsv, type ParseContext } from "./studentImport";
 
 /**
  * The learner CSV import on a build for the new API. The screen parses and checks the file as it always did; what changes is that importing
@@ -47,13 +47,59 @@ describe("the template", () => {
     expect(csvTemplate().split("\n")[0]).toContain("home_address");
     initBackend({ kind: "api", apiUrl: "https://api.test" });
     const t = csvTemplate();
-    expect(t.split("\n")[0]).toBe("admission_no,full_name,gender,class,boarding,date_of_birth,home_address,home_landmark,allergies,medical_conditions,health_consent_signed_by,health_consent_date");
+    expect(t.split("\n")[0]).toBe("admission_no,full_name,gender,class,boarding,date_of_birth,home_address,home_landmark,allergies,medical_conditions,health_consent_signed_by,health_consent_date,new_admission");
     // and it imports clean, once its classes exist (the screen no longer skips the extra columns when the backend keeps them)
-    const rows = parseStudentCsv(t, ctx({ classIdByName: new Map([["form 2 east", "c2"]]) }));
+    const rows = parseStudentCsv(t, ctx({ newAdmission: true, classIdByName: new Map([["form 2 east", "c2"]]) }));
     expect(rows).toHaveLength(2);
     expect(rows.map((r) => r.errors)).toEqual([[], []]);
+    expect(rows.map((r) => r.new_admission)).toEqual([false, true]);
     // it still imports clean when the extras are skipped (a backend that keeps neither)
-    expect(parseStudentCsv(t, ctx({ skipExtras: true, classIdByName: new Map([["form 2 east", "c2"]]) })).map((r) => r.errors)).toEqual([[], []]);
+    expect(parseStudentCsv(t, ctx({ skipExtras: true, newAdmission: true, classIdByName: new Map([["form 2 east", "c2"]]) })).map((r) => r.errors)).toEqual([[], []]);
+  });
+
+  it("is what it always was on Supabase: no new_admission column", () => {
+    initBackend({ kind: "supabase" });
+    const t = csvTemplate();
+    expect(t).not.toContain("new_admission");
+    expect(t.split("\n")[0]).toBe("admission_no,full_name,gender,class,boarding,date_of_birth,home_address,home_landmark,allergies,medical_conditions,health_consent_signed_by,health_consent_date");
+  });
+});
+
+describe("the new_admission column", () => {
+  const HEAD = "admission_no,full_name,gender,class,new_admission";
+  const row = (cell: string, n = 1) => `${4500 + n},Learner ${n},female,Form 1 East,${cell}`;
+  const read = (cells: string[], over: Partial<ParseContext> = {}) =>
+    parseStudentCsv([HEAD, ...cells.map((c, i) => row(c, i + 1))].join("\n"), ctx({ skipExtras: true, newAdmission: true, ...over }));
+
+  it("reads yes, no, true, false, 1 and 0 in any case, and blank as no", () => {
+    expect(read(["yes", "YES", "True", "1", " Yes "]).map((r) => r.new_admission)).toEqual([true, true, true, true, true]);
+    expect(read(["no", "No", "false", "0", ""]).map((r) => r.new_admission)).toEqual([false, false, false, false, false]);
+    expect(read(["yes", "no", ""]).map((r) => r.errors)).toEqual([[], [], []]);
+  });
+
+  it("is a row error, naming what was typed, for any other word (the API would refuse the whole file)", () => {
+    const [r] = read(["maybe"]);
+    expect(r!.errors).toEqual(['New admission must be yes or no, not "maybe".']);
+    expect(r!.new_admission).toBe(false);
+    for (const word of ["y", "n", "new", "2", "x"]) expect(parseNewAdmission(word)).toBe("invalid");
+  });
+
+  it("is no for every row of a file with no such column", () => {
+    const rows = parseStudentCsv("admission_no,full_name,gender,class\n4501,One,female,Form 1 East", ctx({ skipExtras: true, newAdmission: true }));
+    expect(rows[0]).toMatchObject({ new_admission: false, errors: [] });
+  });
+
+  it("is neither read nor checked where the backend has no such tick (Supabase): the file imports as it always did", () => {
+    const [r] = read(["maybe"], { newAdmission: false });
+    expect(r).toMatchObject({ new_admission: false, errors: [] });
+    expect(read(["yes"], { newAdmission: undefined })[0]!.new_admission).toBe(false);
+  });
+
+  it("is listed as left out when a file for Supabase has it", () => {
+    expect(ignoredNewAdmissionColumn(`${HEAD}\n4501,One,female,Form 1 East,yes`)).toEqual(["new_admission"]);
+    expect(ignoredNewAdmissionColumn("\n\nADMISSION_NO,New_Admission\n1,yes")).toEqual(["new_admission"]);
+    expect(ignoredNewAdmissionColumn("admission_no,full_name,gender,class")).toEqual([]);
+    expect(ignoredNewAdmissionColumn("")).toEqual([]);
   });
 });
 
@@ -95,6 +141,20 @@ describe("importing on the API", () => {
     const placed = sent.filter((s) => s.key === `POST ${P}/class-memberships`).map((s) => s.body).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     expect(placed).toEqual([{ learner_id: "new-1", class_id: C1 }, { learner_id: "new-2", class_id: C1 }]);
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("sends the new_admission column only when a learner is ticked, true for the ticked and false for the rest", async () => {
+    const sent = fakeApi({
+      [`POST ${P}/imports/learners/preview`]: () => ({ body: { preview: { import_id: "imp", row_count: 2, valid_count: 2, error_count: 0, errors_truncated: false, errors: [], sample_valid: [] } } }),
+      [`POST ${P}/imports/learners/apply`]: () => ({ body: { result: { created_count: 2, import_id: "imp" } } }),
+      [`GET ${P}/learners`]: () => ({ body: { learners: [learnerRow(1), learnerRow(2)], page: { limit: 200, next_cursor: null } } }),
+      [`POST ${P}/class-memberships`]: () => ({ status: 201, body: { membership: {} } }),
+    });
+    const parsed = parseStudentCsv("admission_no,full_name,gender,class,new_admission\n4501,One,female,Form 1 East,yes\n4502,Two,male,Form 1 East,", ctx({ skipExtras: true, newAdmission: true }));
+    expect(await importStudents(T, CLASSES, parsed)).toBe(2);
+    expect(sent.find((s) => s.key.endsWith("/preview"))!.body).toEqual({
+      csv: "admission_no,full_name,gender,date_of_birth,boarding,new_admission\n4501,One,female,,false,true\n4502,Two,male,,false,false",
+    });
   });
 
   it("places a learner whose class was written with a stray ' .' in the class the school has", async () => {

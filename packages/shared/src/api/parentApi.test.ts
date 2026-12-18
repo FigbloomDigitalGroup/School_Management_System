@@ -207,6 +207,39 @@ describe("loadParentData on the API", () => {
     expect(child).toMatchObject({ attendancePct: 100, absentDates: [] });
   });
 
+  it("carries the heading each invoice line was billed under, when the API says, and leaves it off when it does not", async () => {
+    const grouped = invoice({
+      lines: [
+        { name: "School fees", amount_minor: 1_250_000, category_name: "Compulsory", category_order: 10 },
+        { name: "Karate", amount_minor: 150_000, category_name: "Optional", category_order: 20 },
+        { name: "Diary", amount_minor: 50_000, category_name: null, category_order: 0 },
+      ],
+    });
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid()] }),
+      [`GET ${P}/communications/announcements/inbox`]: ok(emptyInbox),
+      [per(K1, "fees")]: ok({ invoices: [grouped] }),
+      [per(K1, "attendance")]: ok({ attendance: attendance() }),
+      [per(K1, "results")]: ok(emptyResults),
+    });
+    const [child] = (await loadParentData("p")).children;
+    expect(child!.feeLines).toEqual([
+      { id: `${INV1}:line:0`, name: "School fees", amountCents: 1_250_000, categoryName: "Compulsory", categoryOrder: 10 },
+      { id: `${INV1}:line:1`, name: "Karate", amountCents: 150_000, categoryName: "Optional", categoryOrder: 20 },
+      { id: `${INV1}:line:2`, name: "Diary", amountCents: 50_000, categoryName: null, categoryOrder: 0 },
+    ]);
+    // an older server sends no heading: the lines carry none (the screen then shows a plain list)
+    boot({
+      [`GET ${P}/me/children`]: ok({ children: [kid()] }),
+      [`GET ${P}/communications/announcements/inbox`]: ok(emptyInbox),
+      [per(K1, "fees")]: ok({ invoices: [invoice()] }),
+      [per(K1, "attendance")]: ok({ attendance: attendance() }),
+      [per(K1, "results")]: ok(emptyResults),
+    });
+    const [plain] = (await loadParentData("p")).children;
+    expect(JSON.stringify(plain!.feeLines)).not.toMatch(/category/);
+  });
+
   it("answers no children, and makes no per-child call, when the link has been revoked", async () => {
     boot({
       [`GET ${P}/me/children`]: ok({ children: [] }),

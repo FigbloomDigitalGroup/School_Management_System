@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(50); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test)
+    expect(financeOps().length).toBe(73); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -162,7 +162,25 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     await call("PATCH", `${F}/fee-items/{feeItemId}`, v, { name: "Tuition fee" });
     const extra = (await call("POST", `${F}/fee-items`, v, { term_id: v.termId, name: "Extra", amount_minor: 100_000, applies_to: "form_level", form_level: 3 })).fee_item.id;
     await call("POST", `${F}/fee-items/{feeItemId}/archive`, { ...v, feeItemId: extra }, {});
+    // fee structure (migration 183): categories, fees, choices and the billing preview; the fee is archived again before the term is billed, so the figures below are unchanged
+    const heading = (await call("POST", `${F}/fee-categories`, v, { name: "Contract heading" })).fee_category.id as string;
+    await call("GET", `${F}/fee-categories`, v);
+    await call("PATCH", `${F}/fee-categories/{categoryId}`, { ...v, categoryId: heading }, { sort_order: 5 });
+    const optionalFee = (await call("POST", `${F}/fees`, v, { name: "Contract optional", category_id: heading, optional: true, applies_to: "all", amounts: [{ term_id: v.termId, amount_minor: 50_000 }] })).fee.id as string;
+    await call("GET", `${F}/fees`, v, undefined, `?academic_year_id=${year}`);
+    await call("PATCH", `${F}/fees/{feeId}`, { ...v, feeId: optionalFee }, { name: "Contract optional fee" });
+    await call("PUT", `${F}/fees/{feeId}/choices`, { ...v, feeId: optionalFee }, { add: [learner] });
+    await call("GET", `${F}/fees/{feeId}/choices`, { ...v, feeId: optionalFee });
+    // transport fare bands (migration 184): the price list; the term billed below has no transport fee, so its figures are unchanged
+    const fareBand = (await call("POST", `${F}/transport/fare-bands`, v, { name: "Contract band", areas: "Kasarani, Roysambu", two_way_minor: 350_000, one_way_minor: 200_000 })).fare_band.id as string;
+    await call("GET", `${F}/transport/fare-bands`, v);
+    await call("PATCH", `${F}/transport/fare-bands/{bandId}`, { ...v, bandId: fareBand }, { one_way_minor: 210_000 });
+    await call("GET", `${F}/terms/{termId}/billing-preview`, v);
+    await call("POST", `${F}/fees/{feeId}/archive`, { ...v, feeId: optionalFee }, {});
     await call("POST", `${F}/billing-runs`, v, { term_id: v.termId, due_on: "2035-12-31" });
+    await call("GET", `${F}/reports/fee-structure`, v, undefined, `?term_id=${v.termId}`);
+    await call("GET", `${F}/reports/transport`, v, undefined, `?term_id=${v.termId}`);
+    await call("GET", `${F}/reports/activities`, v, undefined, `?term_id=${v.termId}`);
     v.invoiceId = (await call("GET", `${F}/invoices`, v, undefined, `?termId=${v.termId}`)).invoices[0].id;
     await call("GET", `${F}/invoices`, v, undefined, `?status=unpaid&learnerId=${learner}`);
     await call("GET", `${F}/invoices/{invoiceId}`, v);
@@ -172,6 +190,16 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     const detail = await call("GET", `${F}/invoices/{invoiceId}`, v);
     v.chargeId = detail.charges[0].id;
     await call("POST", `${F}/invoices/{invoiceId}/charges/{chargeId}/void`, v, { reason: "Book found" });
+    // uniform (migration 186): price list, a sale on the invoice, its void (the invoice total is back to what it was before the adjustment below) and the report
+    const trackSuit = (await call("POST", `${F}/uniform/items`, v, { name: "Track suit", size_label: "32-34", price_minor: 180_000, applies_to: "all" })).uniform_item.id as string;
+    await call("PATCH", `${F}/uniform/items/{itemId}`, { ...v, itemId: trackSuit }, { price_minor: 190_000 });
+    await call("GET", `${F}/uniform/items`, v, undefined, "?active=true");
+    const soldUniform = await call("POST", `${F}/uniform/sales`, v, { learner_id: learner, lines: [{ uniform_item_id: trackSuit, quantity: 2 }] });
+    expect(soldUniform.invoice.charges_minor).toBe(380_000);
+    await call("GET", `${F}/uniform/sales`, v, undefined, `?learner_id=${learner}&voided=false`);
+    const voidedUniform = await call("POST", `${F}/uniform/sales/{saleId}/void`, { ...v, saleId: soldUniform.uniform_sales[0].id }, { reason: "Wrong size" });
+    expect(voidedUniform.invoice.charges_minor).toBe(0);
+    await call("GET", `${F}/reports/uniform`, v, undefined, "?from=2020-01-01&to=2035-12-31");
     await call("POST", `${F}/invoices/{invoiceId}/adjustments`, v, { expected_total_minor: 5_000_000, new_total_minor: 4_900_000, reason: "Bursary" });
 
     const proof = await call("POST", `${F}/proofs`, v, { invoice_id: v.invoiceId, sms_text: "QCT1234567 Confirmed. Ksh1,000.00 paid to the school.", txn_code: "QCT1234567", txn_source: "mpesa", txn_amount_minor: 100_000 });

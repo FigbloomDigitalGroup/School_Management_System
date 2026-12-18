@@ -43,6 +43,7 @@ const StopBody = z.strictObject({
   sequence: z.number().int().min(1),
   lat: z.number().min(-90).max(90).nullable().optional(),
   lng: z.number().min(-180).max(180).nullable().optional(),
+  fare_band_id: z.guid().nullable().optional(),
 });
 
 const AssignmentBody = z.strictObject({
@@ -54,6 +55,7 @@ const LearnerTransportBody = z.strictObject({
   learner_id: z.guid(),
   route_id: z.guid(),
   stop_id: z.guid().nullable().optional(),
+  trip: z.enum(["two_way", "one_way"]).optional(),
 });
 
 const TripStartBody = z.strictObject({
@@ -205,6 +207,7 @@ export async function registerTransportRoutes(app: FastifyInstance, pool: AppPoo
         learnerId: body.learner_id,
         routeId: body.route_id,
         stopId: body.stop_id,
+        trip: body.trip,
         actorUserId: auth.user.id,
       });
     });

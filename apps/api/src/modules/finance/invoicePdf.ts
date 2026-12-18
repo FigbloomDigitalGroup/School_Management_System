@@ -1,7 +1,7 @@
 import type { Tx } from "../../db/sql.js";
 import { notFound } from "../../http/errors.js";
 import { renderSimplePdf } from "../reporting/exportFormat.js";
-import { getInvoiceDetail, type InvoiceDetail } from "./invoices.js";
+import { getInvoiceDetail, groupInvoiceLines, OTHER_HEADING, type InvoiceDetail } from "./invoices.js";
 
 export interface InvoicePdfData {
   schoolName: string;
@@ -30,15 +30,15 @@ export function invoiceReference(invoiceId: string): string {
 }
 
 /**
- * Pure PDF renderer for a school fee invoice. Produces a spec-compliant PDF 1.4 buffer
- * with zero external binary dependencies.
+ * The text lines of the invoice PDF, top to bottom (the PDF is these lines in one font: what the tests and the renderer share).
+ * The fee breakdown is grouped under the school's category headings in their order, lines without a category under "Other" last.
+ * An invoice none of whose lines has a category (billed before categories, or by a school that does not use them) has no headings:
+ * its breakdown reads exactly as it always did.
  */
-export function renderInvoicePdf(data: InvoicePdfData): { filename: string; pdf: Buffer } {
+export function invoicePdfLines(data: InvoicePdfData): string[] {
   const { detail } = data;
   const inv = detail.invoice;
   const ref = invoiceReference(inv.id);
-  const safeAdm = data.admissionNo.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 32) || "learner";
-  const filename = `invoice-${safeAdm}-${ref.toLowerCase()}.pdf`;
 
   const lines: string[] = [];
   if (data.schoolCounty || data.schoolMoeReg) {
@@ -57,8 +57,12 @@ export function renderInvoicePdf(data: InvoicePdfData): { filename: string; pdf:
   lines.push("----------------------------------------------------------------");
   lines.push("FEE BREAKDOWN");
 
-  for (const line of detail.lines) {
-    lines.push(`  - ${line.name}: ${formatKesMinor(line.amount_minor, inv.currency)}`);
+  const headings = detail.lines.some((l) => l.category_name != null);
+  for (const group of groupInvoiceLines(detail.lines)) {
+    if (headings) lines.push(`  ${group.heading ?? OTHER_HEADING}`);
+    for (const line of group.lines) {
+      lines.push(`${headings ? "    " : "  "}- ${line.name}: ${formatKesMinor(line.amount_minor, inv.currency)}`);
+    }
   }
   for (const charge of detail.charges) {
     if (charge.voided_at) continue;
@@ -78,8 +82,18 @@ export function renderInvoicePdf(data: InvoicePdfData): { filename: string; pdf:
   }
   lines.push("----------------------------------------------------------------");
   lines.push(`Payment Reference: ${ref} (use when paying via M-Pesa / PayHero / Bank)`);
+  return lines;
+}
 
-  const pdf = renderSimplePdf(`${data.schoolName} - Fee Invoice`, lines);
+/**
+ * Pure PDF renderer for a school fee invoice. Produces a spec-compliant PDF 1.4 buffer
+ * with zero external binary dependencies.
+ */
+export function renderInvoicePdf(data: InvoicePdfData): { filename: string; pdf: Buffer } {
+  const ref = invoiceReference(data.detail.invoice.id);
+  const safeAdm = data.admissionNo.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 32) || "learner";
+  const filename = `invoice-${safeAdm}-${ref.toLowerCase()}.pdf`;
+  const pdf = renderSimplePdf(`${data.schoolName} - Fee Invoice`, invoicePdfLines(data));
   return { filename, pdf };
 }
 

@@ -1,5 +1,5 @@
 import type { Tx } from "../../db/sql.js";
-import { listInvoices } from "../finance/invoices.js";
+import { invoiceLineOrderSql, listInvoices } from "../finance/invoices.js";
 import { CURRENCY, toMinor, type InvoiceStatus } from "../finance/money.js";
 
 /**
@@ -21,7 +21,8 @@ export interface ChildInvoice {
   balance_minor: number;
   created_at: string;
   voided_at: string | null;
-  lines: Array<{ name: string; amount_minor: number }>;
+  /** In heading order: category headings in the school's order, lines without a category last (category_name null). */
+  lines: Array<{ name: string; amount_minor: number; category_name: string | null; category_order: number }>;
   charges: Array<{ amount_minor: number; reason: string; created_at: string }>;
   payments: Array<{
     id: string;
@@ -58,12 +59,12 @@ export async function childFees(tx: Tx, input: { tenantId: string; learnerId: st
     [input.tenantId, [...new Set(invoices.map((i) => i.term_id))]],
   );
   // every detail query names the invoices of THIS learner only (the ids above came from a learner-filtered list)
-  const lines = await tx.query<{ invoice_id: string; name: string; amount_minor: string }>(
-    `SELECT l.invoice_id, l.name, l.amount_minor
+  const lines = await tx.query<{ invoice_id: string; name: string; amount_minor: string; category_name: string | null; category_order: number }>(
+    `SELECT l.invoice_id, l.name, l.amount_minor, l.category_name, l.category_order
        FROM finance_invoice_lines l
        JOIN finance_invoices i ON i.tenant_id = l.tenant_id AND i.id = l.invoice_id AND i.learner_id = $3
       WHERE l.tenant_id = $1 AND l.invoice_id = ANY($2::uuid[])
-      ORDER BY l.name, l.id`,
+      ORDER BY ${invoiceLineOrderSql("l")}`,
     [input.tenantId, ids, input.learnerId],
   );
   const charges = await tx.query<{ invoice_id: string; amount_minor: string; reason: string; created_at: Date }>(
@@ -136,7 +137,7 @@ export async function childFees(tx: Tx, input: { tenantId: string; learnerId: st
     balance_minor: i.balance_minor,
     created_at: i.created_at,
     voided_at: i.voided_at,
-    lines: (linesBy.get(i.id) ?? []).map((l) => ({ name: l.name, amount_minor: toMinor(l.amount_minor) })),
+    lines: (linesBy.get(i.id) ?? []).map((l) => ({ name: l.name, amount_minor: toMinor(l.amount_minor), category_name: l.category_name, category_order: Number(l.category_order) })),
     charges: (chargesBy.get(i.id) ?? []).map((c) => ({ amount_minor: toMinor(c.amount_minor), reason: c.reason, created_at: c.created_at.toISOString() })),
     payments: (paymentsBy.get(i.id) ?? []).map((p) => ({
       id: p.id,

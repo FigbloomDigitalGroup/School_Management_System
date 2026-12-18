@@ -105,12 +105,13 @@ export async function listRouteStops(routeId: string): Promise<RouteStop[]> {
 export async function replaceRouteStops(
   tenantId: string,
   routeId: string,
-  stops: { id?: string | null; name: string; lat: number; lng: number }[],
+  /** `fare_band_id` (API only, ignored on Supabase): left out, a stop keeps its fare band; null takes it out of its band. */
+  stops: { id?: string | null; name: string; lat: number; lng: number; fare_band_id?: string | null }[],
 ): Promise<void> {
   if (onApi()) {
     await apiReplaceRouteStops(
       routeId,
-      stops.map((s) => ({ ...(s.id ? { id: s.id } : {}), name: s.name, lat: s.lat, lng: s.lng })),
+      stops.map((s) => ({ ...(s.id ? { id: s.id } : {}), name: s.name, lat: s.lat, lng: s.lng, ...(s.fare_band_id === undefined ? {} : { fare_band_id: s.fare_band_id }) })),
       undefined,
       tenantId,
     );

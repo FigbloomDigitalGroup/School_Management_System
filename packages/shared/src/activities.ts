@@ -78,6 +78,10 @@ export interface ActivityRow {
   meetingSchedule: string;
   active: boolean;
   patrons: { id: string; name: string }[];
+  /** The activity fee (a fee whose source is activity) this activity is billed under; null = not billed. Present when the API sent it (apps/api migration 185). */
+  feeId?: string | null;
+  /** The activity's own price in cents (whole shillings), replacing the fee item's amount for its members; null = the fee item's amount. Present with `feeId`. */
+  priceMinor?: number | null;
 }
 
 export interface ActivityEventRow {
@@ -126,6 +130,10 @@ export interface ActivityInput {
   category: ActivityCategory;
   description: string;
   meetingSchedule: string;
+  /** API only. The activity fee to bill the members under; `null` takes the fee away (and the price with it). Left out = unchanged. Needs the Fees write permission. */
+  feeId?: string | null;
+  /** API only. The activity's own price in cents (whole shillings, more than 0); `null` = the fee item's amount. Needs a fee. */
+  priceMinor?: number | null;
 }
 
 export function validateActivity(input: ActivityInput): Checked<ActivityInput> {
@@ -137,7 +145,18 @@ export function validateActivity(input: ActivityInput): Checked<ActivityInput> {
   if (description.length > 2000) return { ok: false, message: "Keep the description under 2,000 characters." };
   const meetingSchedule = input.meetingSchedule.trim();
   if (meetingSchedule.length > 300) return { ok: false, message: "Keep the meeting times under 300 characters." };
-  return { ok: true, value: { name, category: input.category, description, meetingSchedule } };
+  if (input.priceMinor !== undefined && input.priceMinor !== null) {
+    if (!Number.isSafeInteger(input.priceMinor) || input.priceMinor <= 0 || input.priceMinor % 100 !== 0) return { ok: false, message: "Give the price in whole shillings, more than 0." };
+    if (!input.feeId) return { ok: false, message: "Choose the fee before giving the activity its own price." };
+  }
+  return {
+    ok: true,
+    value: {
+      name, category: input.category, description, meetingSchedule,
+      ...(input.feeId === undefined ? {} : { feeId: input.feeId }),
+      ...(input.priceMinor === undefined ? {} : { priceMinor: input.priceMinor }),
+    },
+  };
 }
 
 /** What the event form collects: a local date and times, as the inputs give them. */
@@ -732,8 +751,12 @@ export async function setActivityPatrons(tenantId: string, activityId: string, c
   }
 }
 
-export async function addActivityMembers(tenantId: string, activityId: string, studentIds: string[]): Promise<void> {
-  if (onApi()) return activitiesApi.apiAddActivityMembers(tenantId, activityId, studentIds);
+/**
+ * `opts.replace` (API only): a learner already in another activity charged the same fee is taken out of it and put in this one. Without it
+ * the API refuses (409) and this throws an ActivityFeeConflictError (api/activitiesApi) saying where they are.
+ */
+export async function addActivityMembers(tenantId: string, activityId: string, studentIds: string[], opts: { replace?: boolean } = {}): Promise<void> {
+  if (onApi()) return activitiesApi.apiAddActivityMembers(tenantId, activityId, studentIds, opts);
   if (!studentIds.length) return;
   const { error } = await supabase().from("activity_members")
     .upsert(studentIds.map((student_id) => ({ activity_id: activityId, student_id, tenant_id: tenantId })), { onConflict: "activity_id,student_id", ignoreDuplicates: true });

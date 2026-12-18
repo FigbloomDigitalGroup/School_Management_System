@@ -3,12 +3,12 @@ import {
   addActivityMembers, createActivity, deleteActivity, deleteActivityEvent, fetchActiveLearners, fetchActivities, fetchActivityEvents,
   fetchActivityMembers, fetchEventParticipants, fetchMemberCounts, fetchMyPatronActivityIds, fetchTeachers,
   loadLearnerActivitiesForOffice, loadTermActivities, removeActivityMember, saveActivityEvent, saveParticipantResult, setActivityPatrons,
-  setEventParticipants, setMemberRole, updateActivity, type EventInput,
+  setEventParticipants, setMemberRole, updateActivity, validateActivity, type EventInput,
 } from "../activities";
 import { initBackend } from "../backend";
 import { activitiesCapabilities, NotOnApiError } from "../capabilities";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
-import { activityFromApi, HIDDEN_MEMBER_NAME } from "./activitiesApi";
+import { activityFromApi, HIDDEN_MEMBER_NAME, isActivityFeeConflict, parseAlreadyInActivityOfFee, ActivityFeeConflictError } from "./activitiesApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { isApiError } from "./errors";
 import { createMemoryTokenStore } from "./tokenStore";
@@ -536,5 +536,128 @@ describe("what the API cannot do, which throws before any call", () => {
     boot({});
     await expect(run()).rejects.toBeInstanceOf(NotOnApiError);
     expect(api.calls).toHaveLength(0);
+  });
+});
+
+describe("activity fees (apps/api migration 185)", () => {
+  const FEE = "f1111111-1111-4111-8111-111111111111";
+  const noMembers = { [`GET ${P}/activities/${A1}/patrons`]: patronsOf() };
+
+  it("maps the fee and the activity's own price, null when it has none, and leaves them out when the server sent neither", () => {
+    expect(activityFromApi(apiActivity({ fee_id: FEE, price_minor: 200_000 }) as never)).toMatchObject({ feeId: FEE, priceMinor: 200_000 });
+    expect(activityFromApi(apiActivity({ fee_id: FEE, price_minor: null }) as never)).toMatchObject({ feeId: FEE, priceMinor: null });
+    expect(activityFromApi(apiActivity({ fee_id: null, price_minor: null }) as never)).toMatchObject({ feeId: null, priceMinor: null });
+    expect(activityFromApi(apiActivity() as never)).not.toHaveProperty("feeId");
+  });
+
+  it("reads the fee and price with the list of activities", async () => {
+    boot({ [`GET ${P}/activities`]: list("activities", [apiActivity({ fee_id: FEE, price_minor: 150_000 })]), ...noMembers });
+    expect(await fetchActivities(T)).toMatchObject([{ id: A1, feeId: FEE, priceMinor: 150_000 }]);
+  });
+
+  it("sends the fee and price on create and on update only when they are named, and null to take them away", async () => {
+    boot({ [`POST ${P}/activities`]: { status: 201, body: { activity: apiActivity({ id: A2 }) } }, [`PATCH ${P}/activities/${A1}`]: { body: { activity: apiActivity() } } });
+    await createActivity(T, { name: "Karate", category: "sport", description: "", meetingSchedule: "", feeId: FEE, priceMinor: 200_000 });
+    await createActivity(T, { name: "Chess", category: "club", description: "", meetingSchedule: "" });
+    expect(api.callsTo(`POST ${P}/activities`).map((c) => c.body)).toEqual([
+      { name: "Karate", category: "sport", description: "", meeting_schedule: "", fee_id: FEE, price_minor: 200_000 },
+      { name: "Chess", category: "club", description: "", meeting_schedule: "" },
+    ]);
+    await updateActivity(A1, { feeId: FEE });
+    await updateActivity(A1, { priceMinor: null });
+    await updateActivity(A1, { feeId: null });
+    await updateActivity(A1, { name: "Karate II", priceMinor: 250_000 });
+    expect(api.callsTo(`PATCH ${P}/activities/${A1}`).map((c) => c.body)).toEqual([
+      { fee_id: FEE }, { price_minor: null }, { fee_id: null }, { name: "Karate II", price_minor: 250_000 },
+    ]);
+  });
+
+  it("keeps the plain sentence for a taken name, and says what the API said for a conflict about the fee", async () => {
+    boot({ [`POST ${P}/activities`]: refused("conflict", 409, "An activity with this name already exists"), [`PATCH ${P}/activities/${A1}`]: refused("conflict", 409, "A learner of this activity is already in another activity of that fee") });
+    await expect(createActivity(T, { name: "Karate", category: "sport", description: "", meetingSchedule: "" })).rejects.toThrow("There's already an activity with that name.");
+    await expect(updateActivity(A1, { feeId: FEE })).rejects.toThrow("A learner of this activity is already in another activity of that fee");
+    api.on(`POST ${P}/activities`, refused("conflict", 409, "That fee is archived"));
+    await expect(createActivity(T, { name: "Karate", category: "sport", description: "", meetingSchedule: "", feeId: FEE })).rejects.toThrow("That fee is archived");
+    api.on(`PATCH ${P}/activities/${A1}`, refused("forbidden", 403, "You need the Fees area"));
+    await expect(updateActivity(A1, { feeId: FEE })).rejects.toMatchObject({ code: "forbidden", status: 403 });
+  });
+
+  it("adds a member with replace: true, and sends nothing extra without it", async () => {
+    boot({ [`POST ${P}/activities/${A1}/members`]: { status: 204 } });
+    await addActivityMembers(T, A1, [L1]);
+    await addActivityMembers(T, A1, [L2], { replace: true });
+    await addActivityMembers(T, A1, [L3], { replace: false });
+    expect(api.callsTo(`POST ${P}/activities/${A1}/members`).map((c) => c.body)).toEqual([{ learner_id: L1 }, { learner_id: L2, replace: true }, { learner_id: L3 }]);
+  });
+
+  it("turns the 409 'already in another activity of the fee' into a typed error that names where the learner is", async () => {
+    const msg = (where: string) => `This learner is already in ${where}, which is charged the same fee. Move them instead (replace: true).`;
+    boot({ [`POST ${P}/activities/${A1}/members`]: refused("conflict", 409, msg("Ballet")) });
+    const err = await addActivityMembers(T, A1, [L1]).catch((e: unknown) => e);
+    expect(isActivityFeeConflict(err)).toBe(true);
+    expect(err).toBeInstanceOf(ActivityFeeConflictError);
+    expect(err).toMatchObject({
+      name: "ActivityFeeConflictError", code: "activity_fee_conflict", added: 0, message: "This learner is already in Ballet, which is charged the same fee. Move them instead.",
+      conflicts: [{ learnerId: L1, inActivities: "Ballet" }],
+    });
+    // two activities named: the API's own wording is kept as one string, names may themselves contain "and"
+    api.on(`POST ${P}/activities/${A1}/members`, refused("conflict", 409, msg("Debate and Drama and Ballet")));
+    expect(await addActivityMembers(T, A1, [L1]).catch((e: unknown) => e)).toMatchObject({ conflicts: [{ inActivities: "Debate and Drama and Ballet" }] });
+    // the race wording names nobody
+    api.on(`POST ${P}/activities/${A1}/members`, refused("conflict", 409, "This learner is already in another activity of this fee. Move them instead (replace: true)."));
+    expect(await addActivityMembers(T, A1, [L1]).catch((e: unknown) => e)).toMatchObject({
+      message: "This learner is already in another activity charged the same fee. Move them instead.", conflicts: [{ learnerId: L1, inActivities: null }],
+    });
+  });
+
+  it("adds the others, and says how many, when some learners are already in another activity of the fee", async () => {
+    boot({
+      [`POST ${P}/activities/${A1}/members`]: (call) => ((call.body as { learner_id: string }).learner_id === L1
+        ? { status: 204 }
+        : refused("conflict", 409, "This learner is already in Ballet, which is charged the same fee. Move them instead (replace: true).")),
+    });
+    const err = await addActivityMembers(T, A1, [L1, L2, L3]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ActivityFeeConflictError);
+    expect(err).toMatchObject({
+      added: 1, message: "Added 1 of 3 members. 2 of these learners are already in another activity charged the same fee. Move them instead.",
+      conflicts: [{ learnerId: L2, inActivities: "Ballet" }, { learnerId: L3, inActivities: "Ballet" }],
+    });
+    // moving them: the same call with replace goes through
+    api.on(`POST ${P}/activities/${A1}/members`, { status: 204 });
+    await addActivityMembers(T, A1, [L2, L3], { replace: true });
+  });
+
+  it("keeps the old message when a failure is not the fee conflict, even next to one", async () => {
+    boot({
+      [`POST ${P}/activities/${A1}/members`]: (call) => {
+        const id = (call.body as { learner_id: string }).learner_id;
+        return id === L1 ? refused("conflict", 409, "This learner is already in Ballet, which is charged the same fee. Move them instead (replace: true).") : id === L2 ? refused("validation_error", 400, "learner_id must be an active learner") : { status: 204 };
+      },
+    });
+    const err = await addActivityMembers(T, A1, [L1, L2, L3]).catch((e: unknown) => e);
+    expect(isActivityFeeConflict(err)).toBe(false);
+    expect((err as Error).message).toBe("Added 1 of 3 members before one failed: This learner is already in Ballet, which is charged the same fee. Move them instead (replace: true).");
+    api.on(`POST ${P}/activities/${A1}/members`, refused("conflict", 409, "Something else conflicted"));
+    expect(isActivityFeeConflict(await addActivityMembers(T, A1, [L1]).catch((e: unknown) => e))).toBe(false);
+  });
+
+  it("reads the API's wording, and only that wording", () => {
+    expect(parseAlreadyInActivityOfFee("This learner is already in Ballet, which is charged the same fee. Move them instead (replace: true).")).toEqual({ inActivities: "Ballet" });
+    expect(parseAlreadyInActivityOfFee("This learner is already in Ballet and Karate, which is charged the same fee. Move them instead (replace: true).")).toEqual({ inActivities: "Ballet and Karate" });
+    expect(parseAlreadyInActivityOfFee("This learner is already in another activity of this fee. Move them instead (replace: true).")).toEqual({ inActivities: null });
+    expect(parseAlreadyInActivityOfFee("An activity with this name already exists")).toBeUndefined();
+    expect(parseAlreadyInActivityOfFee("")).toBeUndefined();
+  });
+
+  it("validateActivity passes the fee and price through when named, and checks the price", () => {
+    const base = { name: " Karate ", category: "sport" as const, description: "", meetingSchedule: "" };
+    expect(validateActivity({ ...base, feeId: FEE, priceMinor: 200_000 })).toEqual({ ok: true, value: { name: "Karate", category: "sport", description: "", meetingSchedule: "", feeId: FEE, priceMinor: 200_000 } });
+    expect(validateActivity({ ...base, feeId: null, priceMinor: null })).toEqual({ ok: true, value: { name: "Karate", category: "sport", description: "", meetingSchedule: "", feeId: null, priceMinor: null } });
+    expect(validateActivity(base)).toEqual({ ok: true, value: { name: "Karate", category: "sport", description: "", meetingSchedule: "" } });
+    expect(validateActivity({ ...base, feeId: FEE, priceMinor: 0 }).ok).toBe(false);
+    expect(validateActivity({ ...base, feeId: FEE, priceMinor: 150_050 }).ok).toBe(false); // whole shillings
+    expect(validateActivity({ ...base, feeId: FEE, priceMinor: 1.5 }).ok).toBe(false);
+    expect(validateActivity({ ...base, feeId: null, priceMinor: 200_000 }).ok).toBe(false); // a price needs a fee
+    expect(validateActivity({ ...base, priceMinor: 200_000 }).ok).toBe(false);
   });
 });

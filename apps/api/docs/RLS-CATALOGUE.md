@@ -76,9 +76,15 @@ no mode GUC and no application-settable bypass.
 | `he_grade_revisions` | tenant, append-only (SELECT + INSERT) | same | 035 | `stage910.ownerDecisions` |
 | `jobs` | tenant (`figbloom_app`: enqueue/read; `figbloom_worker`: SELECT only — all lifecycle updates go through `jobs_claim`, `jobs_complete`, `jobs_retry`, `jobs_dead`, `jobs_extend_lease` DEFINERs per 061) | `jobs_worker` mirrors the tenant predicate | 036, 061 | `stage11.finance`, `stage11.f8.settlementAuthority` |
 | `finance_fee_items` | tenant | same (+ worker read) | 037 | `stage11.finance` |
+| `finance_fee_categories` | tenant | same | 183 | `finance.feeStructure` |
+| `finance_fees` | tenant | same | 183 | `finance.feeStructure` |
+| `finance_fee_choices` | tenant | same | 183 | `finance.feeStructure` |
+| `transport_fare_bands` | tenant | same | 184 | `finance.transport` |
 | `finance_invoices` | tenant; money columns derived by trigger, not writable | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_invoice_lines` | tenant, append-only | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_charges` | tenant; void-only, never deleted | same (+ worker read) | 037 | `stage11.finance` |
+| `finance_uniform_items` | tenant; edited and deactivated, never deleted | same | 186 | `finance.uniform` |
+| `finance_uniform_sales` | tenant; void-only, never deleted; one sale per charge | same | 186 | `finance.uniform` |
 | `finance_invoice_adjustments` | tenant, append-only | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_payments` | tenant; settled payments immutable | same (+ worker settles pending prompts) | 037 | `stage11.finance` |
 | `finance_mpesa_events` | tenant, append-only provider log (masked phone) | same (+ worker insert) | 038 | `stage11.finance` |
@@ -112,9 +118,9 @@ no mode GUC and no application-settable bypass.
 | `behaviour_staff_notes` | tenant; `SELECT` and `INSERT` only (a staff-only note never changes). Same-school entry through `(entry_id, tenant_id)` | same | 118 | `behaviour` |
 | `inventory_movements` | tenant; `SELECT` and `INSERT` only for the app (a stock movement is never rewritten or removed; the `inventory_movements_apply` trigger refuses any `UPDATE`, the owner's too). Same-school item through the composite key `(item_id, tenant_id)` (`INVENTORY-STOCK.md`) | same | 115 | `inventory.stock` |
 | `leave_requests` | tenant | same | 055, 064 | `stage13.leave`, `stage13.adversarial` |
-| `activities` | tenant | same | 056 | `stage13.activities` |
+| `activities` | tenant | same (185 adds `fee_id` and `price_minor`, column-level `UPDATE`, and two INVOKER guard triggers) | 056, 185 | `stage13.activities`, `finance.activities` |
 | `activity_patrons` | tenant | same | 056 | `stage13.activities` |
-| `activity_members` | tenant | same | 056 | `stage13.activities` |
+| `activity_members` | tenant | same (185: a `BEFORE INSERT` trigger allows one activity per fee) | 056, 185 | `stage13.activities`, `finance.activities` |
 | `vehicles` | tenant | same | 057 | `stage13.transport` |
 | `transport_routes` | tenant | same | 057 | `stage13.transport` |
 | `route_stops` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial` |

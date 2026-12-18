@@ -5,6 +5,7 @@ import { getTermById } from "../academics/structure.js";
 import { pageQuery, type Page, type PageInput } from "../academics/pagination.js";
 import { pgCode } from "../academics/pgError.js";
 import { assertWholeShillings, CURRENCY, toMinor, type FeeScope } from "./money.js";
+import { applyFeeIdentity } from "./fees.js";
 
 export interface PublicFeeItem {
   id: string;
@@ -159,6 +160,19 @@ export async function updateFeeItem(
   if (input.amount_minor !== undefined) assertWholeShillings(input.amount_minor, "amount_minor");
   const name = input.name !== undefined ? input.name.trim() : current.name;
   const amount = input.amount_minor ?? current.amount_minor;
+  if (input.amount_minor !== undefined && input.amount_minor !== current.amount_minor) {
+    // a transport item carries 0: its price comes from the fare bands, so an amount is never set on it here
+    const src = await tx.query<{ source: string }>(
+      `SELECT f.source FROM finance_fee_items i JOIN finance_fees f ON f.tenant_id = i.tenant_id AND f.id = i.fee_id WHERE i.tenant_id = $1 AND i.id = $2`,
+      [input.tenantId, input.feeItemId],
+    );
+    if (src.rows[0] && src.rows[0].source === "transport") throw validationError("A transport fee's price comes from the fare bands, not from its fee item");
+  }
+  // A fee item never carries a name or scope its fee does not: a change of either goes through the fee, which copies it onto all of its active items.
+  if (name !== current.name || applies_to !== current.applies_to || form_level !== current.form_level) {
+    const fee = await tx.query<{ fee_id: string }>(`SELECT fee_id FROM finance_fee_items WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.feeItemId]);
+    await applyFeeIdentity(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, feeId: fee.rows[0]!.fee_id, via: "fee_item", name, applies_to, form_level, ip: input.ip });
+  }
   const res = await tx.query<Row>(
     `UPDATE finance_fee_items SET name = $3, amount_minor = $4, applies_to = $5, form_level = $6
       WHERE tenant_id = $1 AND id = $2 RETURNING ${COLS}`,

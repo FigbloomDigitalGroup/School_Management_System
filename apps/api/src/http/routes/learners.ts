@@ -25,6 +25,7 @@ const CreateLearnerSchema = z.object({
   full_name: z.string().min(1).max(120),
   gender: z.enum(["male", "female"]),
   boarding: z.boolean().optional(),
+  new_admission: z.boolean().optional(),
   date_of_birth: calendarDateString.nullable().optional(),
 });
 
@@ -34,6 +35,7 @@ const PatchLearnerSchema = z
     full_name: z.string().min(1).max(120).optional(),
     gender: z.enum(["male", "female"]).optional(),
     boarding: z.boolean().optional(),
+    new_admission: z.boolean().optional(),
     date_of_birth: calendarDateString.nullable().optional(),
     home_address: z.string().max(300).nullable().optional(),
     home_landmark: z.string().max(200).nullable().optional(),
@@ -69,7 +71,7 @@ export async function registerLearnerRoutes(app: FastifyInstance, pool: AppPool)
     const parsed = parseOrThrow(
       CreateLearnerSchema,
       request.body,
-      "admission_no, full_name and gender (male|female) are required; optional boarding and date_of_birth (YYYY-MM-DD)",
+      "admission_no, full_name and gender (male|female) are required; optional boarding, new_admission and date_of_birth (YYYY-MM-DD)",
     );
     const key = parseIdempotencyKey(request.headers["idempotency-key"]);
     const out = await withTenantRequest(pool, app.appConfig, request, async ({ tx, auth }) => {
@@ -92,6 +94,7 @@ export async function registerLearnerRoutes(app: FastifyInstance, pool: AppPool)
             full_name: parsed.full_name,
             gender: parsed.gender,
             boarding: parsed.boarding,
+            new_admission: parsed.new_admission,
             date_of_birth: parsed.date_of_birth ?? null,
             ip: clientIp(request),
           });

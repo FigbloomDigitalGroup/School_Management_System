@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import { requirePermission } from "../../modules/rbac/authorize.js";
+import { recordSecurityEvent } from "../../modules/audit/audit.js";
+import { assertBandAssignable } from "../../modules/finance/fareBands.js";
 import { myOwnLearner, LEARNER_NOT_FOUND } from "../../modules/student/self.js";
 import { assertMyChild } from "../../modules/family/children.js";
 import { notFound, validationError } from "../errors.js";
@@ -311,6 +313,8 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
       name: z.string().trim().min(1).max(160),
       lat: z.number().min(-90).max(90).nullable().optional(),
       lng: z.number().min(-180).max(180).nullable().optional(),
+      // Transport prices (slice 2). Left out: the stop keeps its band (a new stop has none); null clears it.
+      fare_band_id: uuidString.nullable().optional(),
     })).max(100),
     speed_limit_kph: z.number().int().min(10).max(160).nullable().optional(),
   });
@@ -326,6 +330,19 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
 
       if (body.speed_limit_kph !== undefined) {
         await tx.query(`UPDATE transport_routes SET speed_limit_kph = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, routeId, body.speed_limit_kph]);
+      }
+
+      // Fare bands (slice 2): every band named must be a switched-on band of this school, unless the stop already has it.
+      const bandNow = new Map<string, string | null>(
+        (await tx.query<{ id: string; fare_band_id: string | null }>(`SELECT id, fare_band_id FROM route_stops WHERE tenant_id = $1 AND route_id = $2`, [tenantId, routeId])).rows.map((r) => [r.id, r.fare_band_id]),
+      );
+      const bandChanges: Array<{ stopId: string; from: string | null; to: string | null }> = [];
+      for (const s of body.stops) {
+        if (s.fare_band_id === undefined) continue;
+        const before = s.id && bandNow.has(s.id) ? bandNow.get(s.id)! : null;
+        if (s.fare_band_id === before) continue;
+        if (s.fare_band_id) await assertBandAssignable(tx, tenantId, s.fare_band_id);
+        if (s.id && bandNow.has(s.id)) bandChanges.push({ stopId: s.id, from: before, to: s.fare_band_id });
       }
 
       // A route's stops share one unique (route_id, sequence) index, checked row by row, and a removed stop keeps its old number.
@@ -348,18 +365,20 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
         const seq = i + 1;
         if (s.id) {
           const upd = await tx.query<{ id: string }>(
-            `UPDATE route_stops SET name = $4, sequence = $5, lat = $6, lng = $7, active = true
+            `UPDATE route_stops SET name = $4, sequence = $5, lat = $6, lng = $7, active = true,
+                    fare_band_id = CASE WHEN $8::boolean THEN $9::uuid ELSE fare_band_id END
               WHERE tenant_id = $1 AND route_id = $2 AND id = $3 RETURNING id`,
-            [tenantId, routeId, s.id, s.name, seq, s.lat ?? null, s.lng ?? null],
+            [tenantId, routeId, s.id, s.name, seq, s.lat ?? null, s.lng ?? null, s.fare_band_id !== undefined, s.fare_band_id ?? null],
           );
           if (upd.rows[0]) { keptIds.push(upd.rows[0].id); continue; }
         }
         const ins = await tx.query<{ id: string }>(
-          `INSERT INTO route_stops (tenant_id, route_id, name, sequence, lat, lng, active)
-           VALUES ($1, $2, $3, $4, $5, $6, true) RETURNING id`,
-          [tenantId, routeId, s.name, seq, s.lat ?? null, s.lng ?? null],
+          `INSERT INTO route_stops (tenant_id, route_id, name, sequence, lat, lng, active, fare_band_id)
+           VALUES ($1, $2, $3, $4, $5, $6, true, $7) RETURNING id`,
+          [tenantId, routeId, s.name, seq, s.lat ?? null, s.lng ?? null, s.fare_band_id ?? null],
         );
         keptIds.push(ins.rows[0]!.id);
+        if (s.fare_band_id) bandChanges.push({ stopId: ins.rows[0]!.id, from: null, to: s.fare_band_id });
       }
       await tx.query(
         `UPDATE route_stops r SET active = false, sequence = $4 + x.rn
@@ -370,10 +389,20 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
         [tenantId, routeId, keptIds, body.stops.length],
       );
       const out = await tx.query(
-        `SELECT id, tenant_id, route_id, name, sequence, lat, lng
+        `SELECT id, tenant_id, route_id, name, sequence, lat, lng, fare_band_id
            FROM route_stops WHERE tenant_id = $1 AND route_id = $2 AND active = true ORDER BY sequence`,
         [tenantId, routeId],
       );
+      // A stop's band decides what its riders are billed for transport (money), so a change of band is audited.
+      if (bandChanges.length > 0) {
+        await recordSecurityEvent(tx, {
+          eventType: "transport.stop.fare_band_changed",
+          actorUserId: auth.user.id,
+          tenantId,
+          detail: { routeId, changes: bandChanges },
+          ip,
+        });
+      }
       return { stops: out.rows };
     });
   });
@@ -384,7 +413,7 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
     return inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.transport.read", { ip, deferAudit: true });
       const r = await tx.query(
-        `SELECT lt.learner_id, l.full_name, l.admission_no, lt.stop_id,
+        `SELECT lt.learner_id, l.full_name, l.admission_no, lt.stop_id, lt.trip,
                 l.home_address, l.home_landmark, l.home_lat, l.home_lng
            FROM learner_transport lt
            JOIN learners l ON l.id = lt.learner_id AND l.tenant_id = lt.tenant_id

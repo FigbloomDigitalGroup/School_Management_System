@@ -210,7 +210,10 @@ describe("Stage 9/10 RLS catalogue", () => {
     // table-level DELETE to figbloom_app, so removing a patron or a member deletes the link row (audited). Migration 060 had taken DELETE
     // away from them; migration 126 gives it back for these two tables only. Activities themselves never get a delete privilege.
     // Do not add tables here without the owner's say-so.
-    const DELETE_ALLOWED_TABLES = new Set(["activity_patrons", "activity_members"]);
+    // finance_fee_choices (migration 183, fee structure) is the same kind of link table: which learner takes which optional fee, removed
+    // row by row when the choice is withdrawn, no money in it. The design the owner approved on 2026-12-17
+    // (docs/handoffs/FEE-STRUCTURE-DESIGN.md, slice 1 schema) grants it app SELECT, INSERT and DELETE; grants.matrix.test.ts carves it out too.
+    const DELETE_ALLOWED_TABLES = new Set(["activity_patrons", "activity_members", "finance_fee_choices"]);
     const bad: string[] = [];
     for (const table of STAGE910_TABLES) {
       const policies = await ctx.pool.query<{

@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import type { Route, Vehicle } from "@figbloom/shared";
 import {
   acknowledgeAlert,
+  apiListStopsWithBands,
   assignDriver,
   FLEET_ALERT_LABEL,
   createRoute,
   createVehicle,
   fleetCapabilities,
+  formatMoney,
   listAlerts,
   listAssignments,
   listDrivers,
@@ -14,6 +17,7 @@ import {
   listRoutes,
   listVehicles,
   listBusesOnRoutes,
+  onApi,
   type BusOnRoute,
   replaceRouteStops,
   subscribeVehicleAlerts,
@@ -35,7 +39,10 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
 import { TripHistory } from "./TripHistory";
 import { RouteRiders } from "../../components/fleet/RouteRiders";
+import { RouteRiderTrips } from "../../components/fleet/RouteRiderTrips";
+import { loadAllFareBands } from "../../components/fleet/fareBandLoad";
 import { LiveBusRiders } from "../../components/fleet/LiveBusRiders";
+import { bandPickerOptions, bandToSend } from "./TransportPricesView";
 
 interface FleetData {
   vehicles: Vehicle[];
@@ -78,6 +85,7 @@ function fmtAlertTime(iso: string): string {
  */
 export function Fleet() {
   const toast = useToast();
+  const navigate = useNavigate();
   const caps = fleetCapabilities();
   const { profile, tenant } = useTenantSession();
   const [refreshKey, setRefreshKey] = useState(0);
@@ -127,6 +135,7 @@ export function Fleet() {
         blurb="Vehicles, routes and who's driving them, plus every bus currently on the road."
         actions={
           <>
+            {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/transport-prices`)}>Transport prices</Button>}
             <Button onClick={() => setAddRouteOpen(true)}>+ Add route</Button>
             <Button variant="accent" onClick={() => setAddVehicleOpen(true)}>+ Add vehicle</Button>
           </>
@@ -327,7 +336,9 @@ function RouteCard({ route, tenantId, open, canEditStops, canSeeStops, onToggle,
             <>
               <StopsEditor key={`stops-${version}`} routeId={route.id} tenantId={tenantId} toast={toast} onSaved={saved} />
               <div className="mt-4 border-t border-line-soft pt-3.5">
-                <RouteRiders key={`riders-${version}`} routeId={route.id} toast={toast} onSaved={saved} />
+                {onApi()
+                  ? <RouteRiderTrips key={`riders-${version}`} routeId={route.id} tenantId={tenantId} toast={toast} />
+                  : <RouteRiders key={`riders-${version}`} routeId={route.id} toast={toast} onSaved={saved} />}
               </div>
             </>
           ) : canSeeStops ? (
@@ -374,26 +385,41 @@ function StopsList({ routeId }: { routeId: string }) {
   );
 }
 
-/** id: the saved stop this row is, so saving keeps its riders on it. */
-interface StopRow { id?: string; name: string; lat: string; lng: string }
+/**
+ * id: the saved stop this row is, so saving keeps its riders on it. band / was (API build): the fare band picked ("" for none) and the one the row
+ * was loaded with; the band is only sent when they differ, so a stop the person did not touch keeps its band.
+ */
+interface StopRow { id?: string; name: string; lat: string; lng: string; band: string; was: string }
+
+/** The fare bands and each stop's band (API build only; null where they cannot be read, and then no band picker is drawn). */
+async function loadStopBands(tenantId: string, routeId: string) {
+  const [bands, stops] = await Promise.all([loadAllFareBands(tenantId), apiListStopsWithBands(routeId, tenantId).catch(() => null)]);
+  return bands === null || stops === null ? null : { bands, stopBand: new Map(stops.map((s) => [s.id, s.fare_band_id ?? ""])) };
+}
 
 function StopsEditor({ routeId, tenantId, toast, onSaved }: {
   routeId: string; tenantId: string; toast: ToastFn; onSaved: () => void;
 }) {
+  const { tenant } = useTenantSession();
   const { data: stops, loading, error } = useAsync(() => listRouteStops(routeId), [routeId]);
+  // On the API build each stop also has a fare band, which sets what its riders are billed for transport.
+  const { data: fare, loading: fareLoading } = useAsync(() => (onApi() ? loadStopBands(tenantId, routeId) : Promise.resolve(null)), [routeId, tenantId]);
   const [rows, setRows] = useState<StopRow[] | null>(null);
   const [saving, setSaving] = useState(false);
+  const money = (cents: number) => formatMoney(cents, tenant.country);
 
   useEffect(() => {
-    if (stops && rows === null) setRows(stops.map((s) => ({ id: s.id, name: s.name, lat: String(s.lat), lng: String(s.lng) })));
+    if (stops && !fareLoading && rows === null) {
+      setRows(stops.map((s) => ({ id: s.id, name: s.name, lat: String(s.lat), lng: String(s.lng), band: fare?.stopBand.get(s.id) ?? "", was: fare?.stopBand.get(s.id) ?? "" })));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stops]);
+  }, [stops, fareLoading]);
 
   function update(i: number, patch: Partial<StopRow>) {
     setRows((r) => (r ?? []).map((row, idx) => (idx === i ? { ...row, ...patch } : row)));
   }
   function addRow() {
-    setRows((r) => [...(r ?? []), { name: "", lat: "", lng: "" }]);
+    setRows((r) => [...(r ?? []), { name: "", lat: "", lng: "", band: "", was: "" }]);
   }
   function removeRow(i: number) {
     setRows((r) => (r ?? []).filter((_, idx) => idx !== i));
@@ -401,8 +427,9 @@ function StopsEditor({ routeId, tenantId, toast, onSaved }: {
 
   async function save() {
     const parsed = (rows ?? [])
-      .map((r) => ({ id: r.id, name: r.name.trim(), lat: Number(r.lat), lng: Number(r.lng) }))
-      .filter((r) => r.name && Number.isFinite(r.lat) && Number.isFinite(r.lng));
+      .map((r) => ({ id: r.id, name: r.name.trim(), lat: Number(r.lat), lng: Number(r.lng), band: fare ? bandToSend(r) : undefined }))
+      .filter((r) => r.name && Number.isFinite(r.lat) && Number.isFinite(r.lng))
+      .map(({ band, ...r }) => (band === undefined ? r : { ...r, fare_band_id: band }));
     setSaving(true);
     try {
       await replaceRouteStops(tenantId, routeId, parsed);
@@ -419,6 +446,7 @@ function StopsEditor({ routeId, tenantId, toast, onSaved }: {
 
   return (
     <div className="grid gap-2.5">
+      {fare && <p className="text-[11.5px] text-ink-faint">A stop's fare band sets what its riders are billed for transport. A stop with no band blocks billing for its riders. Bands are managed under Transport prices.</p>}
       {rows.length === 0 && <p className="text-[12.5px] text-ink-muted">No stops yet. Add one below.</p>}
       {rows.map((row, i) => (
         <div key={i} className="flex flex-wrap items-center gap-2">
@@ -437,6 +465,15 @@ function StopsEditor({ routeId, tenantId, toast, onSaved }: {
             aria-label={`Stop ${i + 1} longitude`}
             className="w-24 rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
           />
+          {fare && (
+            <select
+              value={row.band} onChange={(e) => update(i, { band: e.target.value })}
+              aria-label={`Stop ${i + 1} fare band`}
+              className="max-w-[260px] rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
+            >
+              {bandPickerOptions(fare.bands, row.was, money).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          )}
           <button onClick={() => removeRow(i)} aria-label={`Remove stop ${i + 1}`} className="text-[12px] font-semibold text-warn-ink">
             Remove
           </button>

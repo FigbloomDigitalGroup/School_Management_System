@@ -26,6 +26,8 @@ export type RosterLearner = Pick<Student, "id" | "admission_no" | "full_name" | 
   profile_id: string | null;
   login_id: string | null;
   archived_at?: string | null;
+  /** API only: ticked for a learner new to the school (the new-comers-only fees are charged once, then it is cleared). */
+  new_admission?: boolean;
 };
 
 /** A staff member on the roster: school admins, teachers, drivers and other staff. */
@@ -115,6 +117,8 @@ export interface LearnerDetailsChange {
   /** The class to put them in; null takes them out of it; left out, their class is left as it is (nothing about it is read or written). */
   classId?: string | null;
   boarding: boolean;
+  /** The "new admission" tick (API build only: the new-comers-only fees are charged once). Left out, the tick is left as it is. */
+  newAdmission?: boolean;
 }
 
 export interface NewLearner {
@@ -124,6 +128,8 @@ export interface NewLearner {
   gender: "male" | "female";
   classId: string;
   boarding: boolean;
+  /** New to the school: the new-comers-only fees are charged once at the next billing run (API build only). Left out, not ticked. */
+  newAdmission?: boolean;
   /** yyyy-mm-dd, or null when not known. */
   dateOfBirth: string | null;
   home: { address: string | null; landmark: string | null; lat: number | null; lng: number | null };

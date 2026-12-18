@@ -3526,6 +3526,262 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/fee-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List fee categories
+         * @description The school's own headings for its fees ("Compulsory", "Optional", "Uniform"), in their sort order, with the number of active fees under each. Not paged: a school has a handful. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         */
+        get: operations["financeListFeeCategories"];
+        put?: never;
+        /**
+         * Create a fee category
+         * @description A heading with a name (1-80 characters, unique in the school ignoring case and spacing) and an optional sort order (default: last). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         */
+        post: operations["financeCreateFeeCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/fee-categories/{categoryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a fee category
+         * @description Rename, reorder or deactivate a heading. Bills already issued keep the heading they were billed under. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         */
+        patch: operations["financePatchFeeCategory"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/fees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List fees with their amounts per term
+         * @description Fees under their category headings (uncategorised last), each with its active amounts (per term, of one academic year when `academic_year_id` is given), its choices count and its rules. `active=false` lists archived fees. Not paged. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         */
+        get: operations["financeListFees"];
+        put?: never;
+        /**
+         * Create a fee
+         * @description The stable definition of a fee (name, heading, how often, who pays, optional or not, new comers only) and one amount per term given. Each amount is a fee item, which billing reads. Whole shillings only; the source is `fixed` (the default) or `transport` (billed to every learner who rides, at the price of their stop's fare band for their trip type, per term or per month times `unit_count`; its amounts carry 0 and it cannot be optional; activity fees arrive later). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         */
+        post: operations["financeCreateFee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/fees/{feeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a fee
+         * @description Any field of the fee. A change of name or scope is copied onto the fee's active items. `amounts` sets a term's amount (an entry with a number) or archives it (`null`); a term with no active amount gets a new one. Bills already issued keep their lines. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         */
+        patch: operations["financePatchFee"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/fees/{feeId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a fee
+         * @description Archives the fee and all of its active amounts (final). Archiving an archived fee answers it unchanged. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         */
+        post: operations["financeArchiveFee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/fees/{feeId}/choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the learners who chose an optional fee
+         * @description By learner name. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         */
+        get: operations["financeListFeeChoices"];
+        /**
+         * Add and remove learners' choices of an optional fee
+         * @description `add` and `remove` are learner ids (at most 500 ids a call together; a learner in both lists, or twice in one, is refused). Adding a learner who already chose is a no-op. Only an optional fee takes choices (409 otherwise). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         */
+        put: operations["financePutFeeChoices"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/transport/fare-bands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List transport fare bands
+         * @description The school's transport price list: each band with its two-way and one-way price, the areas it covers and the number of active stops in it, cheapest first. `active=false` lists the bands that are switched off. Not paged: a school has a handful. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
+         */
+        get: operations["financeListTransportFareBands"];
+        put?: never;
+        /**
+         * Create a transport fare band
+         * @description A band has a name (1-80 characters, unique in the school ignoring case and spacing), a two-way price and an optional one-way price (whole shillings, more than 0, at most KES 50 million) and the areas it covers. A stop is put in a band in the stop editor (`PUT /transport-routes/{routeId}/stops`, `fare_band_id`). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
+         */
+        post: operations["financeCreateTransportFareBand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/transport/fare-bands/{bandId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a transport fare band
+         * @description Rename it, change its prices (`one_way_minor: null` removes the one-way price) or switch it off. A price change reaches the terms billed afterwards, never an invoice already written. A band that active stops or riders still use cannot be switched off (409). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
+         */
+        patch: operations["financePatchTransportFareBand"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/terms/{termId}/billing-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview billing a term
+         * @description The same planner a billing run uses, writing nothing: invoices that would be created, the total, totals per category and per fee, how many new comers would be charged, how many learners are already billed or have nothing to bill, and `problems` (what a run could not price: a rider with no stop, a stop with no fare band, a band that is switched off, a one-way rider on a band with no one-way price; each names the stop or band and the learners). The run refuses while any is left. A term with no active fee items is a 400, as for the run. Payments settle an invoice, not a line: a report can say what was BILLED per category or fee, never what was paid. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area).
+         */
+        get: operations["financeBillingPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/reports/fee-structure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a term billed, per fee category and per fee
+         * @description Read from the live (not voided) invoice lines of the term: per category heading and per fee, how many learners were billed and the billed total, plus the term's totals. This is what was BILLED, never what was paid: a payment settles an invoice, not a line, so no paid figure exists per category or fee (the learners' invoice status is the only paid information). Headings are the ones on the lines when the term was billed, so renaming or re-ordering a category later does not change what was billed under it; lines whose fee had no category are reported with a null heading (show them as Other), last. Charges and adjustments added to an invoice after billing are not fee lines and are not included. A fee moved to another heading while the term was being billed appears once under each heading. A term nobody has been billed for answers zeros and empty lists. Permission: `resource.finance.read`.
+         */
+        get: operations["financeFeeStructureReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/reports/transport": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a term billed for transport, per route and fare band
+         * @description Per route and per fare band: the active learners who ride, what the term billed for transport (the transport fee lines of the term's live, not voided, invoices) and how many of those learners' invoices are paid, part paid, unpaid or overdue. The invoice status is the status of the WHOLE invoice of the learner, never of a line: payments settle an invoice, not a line, so no paid figure exists per route or band. A billed learner is placed under the route and band they are in now (a line carries neither); a learner billed for transport who no longer rides is reported under a null route. Also lists, apart, the riders who cannot be priced (a rider with no stop, a stop with no fare band, a band that is switched off, a one-way rider on a band with no one-way price): the same rule the billing run and its preview use. A term nobody was billed for answers zero figures. Permission: `resource.finance.read`.
+         */
+        get: operations["financeTransportReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/reports/activities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a term billed for each activity, and the members who were not billed
+         * @description Per activity of the school: its patrons, its members (learners who are active), the price a member pays this term (the activity's own price, else the amount of its fee for the term), how many learners the term billed for it and the billed total, how the invoices of those learners stand, and the members who were NOT billed this term, named. Money is read from the live (not voided) invoice lines of the term, never from who is a member now. A line stores no activity id: the planner names an activity fee line `<fee name>, <activity name>` (for example `Activity fee, Karate`), so a line is tied to the activity of the same fee whose name completes it, and a line that fits no activity of its fee (the activity was renamed after billing, or moved to another fee) is counted in `unattributed` and never guessed. Payments settle an invoice, not a line: the `invoice_status` counts are the WHOLE invoice's status (paid, part paid, unpaid, overdue) of the learners billed under the activity, and there is no paid figure per activity. A learner who joins an activity after the term was billed is NOT billed automatically (a charge can be added by hand): the report names them with `joined_after_billing`, and a member with no live invoice at all with `no_invoice`. Only an activity that has a fee and is active is expected to bill (`billable`); the list of members not billed is cut at `not_billed_list_limit` names per activity and `members_not_billed_count` is the full number. An archived activity appears only for a term it billed. A term nobody was billed for answers zero figures. Permission: `resource.finance.read`.
+         */
+        get: operations["financeActivitiesReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/billing-runs": {
         parameters: {
             query?: never;
@@ -3575,7 +3831,7 @@ export interface paths {
         };
         /**
          * Get an invoice with its lines, charges and adjustments
-         * @description Totals are derived by the database from lines, live charges, adjustments and successful payments; no client-supplied total is ever stored.
+         * @description Totals are derived by the database from lines, live charges, adjustments and successful payments; no client-supplied total is ever stored. Lines come grouped under their category heading, in the school's own heading order (`category_order`, snapshotted when the term was billed); lines whose fee had no category come last, and a client shows them under the heading Other.
          */
         get: operations["financeGetInvoice"];
         put?: never;
@@ -5468,7 +5724,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview deterministic learner CSV import */
+        /**
+         * Preview deterministic learner CSV import
+         * @description Required columns are admission_no, full_name and gender; optional columns are date_of_birth, boarding and new_admission. `boarding` and `new_admission` accept yes/no, true/false or 1/0 in any case; a blank cell means no and anything else is a row error that names the column. A learner imported with `new_admission` ticked is charged the school's new-comers-only fees once, at the next billing run.
+         */
         post: operations["importLearnersPreview"];
         delete?: never;
         options?: never;
@@ -6605,7 +6864,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download printable PDF for a fee invoice */
+        /**
+         * Download printable PDF for a fee invoice
+         * @description The fee breakdown is grouped under the school's category headings in their order, lines without a category under Other, last. An invoice none of whose lines has a category has no headings, as before.
+         */
         get: operations["financeGetInvoicePdf"];
         put?: never;
         post?: never;
@@ -8927,6 +9189,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/uniform/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the uniform price list
+         * @description Every item and size the school sells, by name and size. `active=true` lists only what can be sold now, `active=false` only deactivated items. Not paged (a price list holds at most 500 items). Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        get: operations["financeListUniformItems"];
+        put?: never;
+        /**
+         * Add an item to the uniform price list
+         * @description A name (1-80 characters), an optional size (at most 20 characters), a price in whole shillings and an audience: `all`, or one `form_level` (1-12; the learner's class level in the academic year of the current term). Unique per name, size and audience ignoring case and spacing (409). Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        post: operations["financeCreateUniformItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/uniform/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a uniform price list item
+         * @description Any field, including `active: false` to take an item off the list (an item is never deleted). A new price applies to later sales only: past sales and the charges they put on invoices keep the price they were sold at. Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        patch: operations["financePatchUniformItem"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/uniform/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List uniform sales
+         * @description Newest first, filtered by `learner_id`, `invoice_id`, `term_id` and `voided` (true: only voided sales, false: only live ones; a sale whose charge an administrator voided counts as voided). Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        get: operations["financeListUniformSales"];
+        put?: never;
+        /**
+         * Sell uniform to a learner
+         * @description Puts the items on the learner's live invoice for the CURRENT term as charges, one charge and one sale per line, in one transaction (the invoice total and balance follow by the existing rules). A line names a price list item and a quantity (1-20, an item at most once): the amount is the price list's price times the quantity, there is no free amount. 404: an item or the learner does not exist. 422: the learner has no live invoice for the current term ("Bill the term for this learner first"), an item is deactivated, or an item's audience does not fit the learner. An `Idempotency-Key` makes a repeated request answer the same lines instead of selling twice. Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        post: operations["financeSellUniform"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/uniform/sales/{saleId}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void a uniform sale
+         * @description Voids the sale's charge (final; the sale and the charge are kept) so the invoice total and balance fall by the sale's total. Refused with 409 when the learner has already paid past what would remain on the invoice, and when the sale is already voided. Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        post: operations["financeVoidUniformSale"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/reports/uniform": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Uniform sales report
+         * @description What a date range (`from` and `to`, YYYY-MM-DD, inclusive, the school's own calendar days of the day each sale was made; each optional) sold: quantity and revenue per item and size and per learner, live sales only, plus the number and total of voided sales. Revenue is what was put on invoices; like every fee report it says nothing about what was paid. Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         */
+        get: operations["financeUniformReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/learners/nemis-export": {
         parameters: {
             query?: never;
@@ -9704,6 +10074,8 @@ export interface components {
             gender: "male" | "female";
             /** @default false */
             boarding: boolean;
+            /** @description A learner new to the school. Billing charges the school's new-comers-only fees (admission, interview) once and then clears the tick in the same transaction; it is never inferred from billing history. Optional: omitted means not ticked. */
+            new_admission?: boolean;
             /**
              * Format: date
              * @description Optional YYYY-MM-DD
@@ -9720,6 +10092,8 @@ export interface components {
             /** @enum {string} */
             gender: "male" | "female";
             boarding: boolean;
+            /** @description A learner new to the school. Billing charges the school's new-comers-only fees (admission, interview) once and then clears the tick in the same transaction; it is never inferred from billing history. Optional: omitted means not ticked. Always present in answers. */
+            new_admission?: boolean;
             /** Format: date */
             date_of_birth: string | null;
             home_address?: string | null;
@@ -9871,6 +10245,8 @@ export interface components {
             /** @enum {string} */
             gender?: "male" | "female";
             boarding?: boolean;
+            /** @description A learner new to the school. Billing charges the school's new-comers-only fees (admission, interview) once and then clears the tick in the same transaction; it is never inferred from billing history. Optional: omitted means not ticked. */
+            new_admission?: boolean;
             /** Format: date */
             date_of_birth?: string | null;
             home_address?: string | null;
@@ -11770,6 +12146,10 @@ export interface components {
             name: string;
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
             amount_minor: number;
+            /** @description The category heading of the fee when the term was billed (a later rename does not rewrite it); null when the fee had no category (show it under "Other", last). Always present in answers. */
+            category_name?: string | null;
+            /** @description The heading's sort order when the term was billed (0 for a line without a category). Always present in answers. */
+            category_order?: number;
         };
         FinanceCharge: {
             /** Format: uuid */
@@ -11807,6 +12187,350 @@ export interface components {
             charges: components["schemas"]["FinanceCharge"][];
             adjustments: components["schemas"]["FinanceAdjustment"][];
         };
+        FinanceFeeCategory: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            sort_order: number;
+            active: boolean;
+            /** @description Active fees under this heading. */
+            fee_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        FinanceFee: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            category_id: string | null;
+            category_name: string | null;
+            category_order: number | null;
+            /**
+             * @description `term`: billed every term; `year`: billed once in the academic year (skipped when the learner already has a live invoice line for it in any term of the year).
+             * @enum {string}
+             */
+            frequency: "term" | "year";
+            /** @description Billed only to learners ticked as a new admission; the tick is cleared once such a line is billed. */
+            new_learners_only: boolean;
+            /** @description Billed only to learners with a choice (PUT /fees/{feeId}/choices). */
+            optional: boolean;
+            /**
+             * @description Where the amount comes from. `fixed`: the amount on the fee's items. `transport`: the price of the rider's stop's fare band for their trip type, times `unit_count`; the fee's items carry 0 and a learner is billed it only if they ride. `activity` arrives in a later release.
+             * @enum {string}
+             */
+            source: "fixed" | "transport" | "activity";
+            /**
+             * @description A transport fee is billed per term or per month (`unit_count` of them); every other fee is `term`.
+             * @enum {string}
+             */
+            unit_period: "term" | "month";
+            /** @description How many `unit_period`s a transport fee bills at once (months only; a per-term fee is 1). Every other fee is 1. */
+            unit_count: number;
+            /** @enum {string} */
+            applies_to: "all" | "boarders" | "day" | "form_level";
+            form_level: number | null;
+            active: boolean;
+            /** Format: date-time */
+            archived_at: string | null;
+            /** @description Learners who opted in (meaningful for an optional fee). */
+            choices_count: number;
+            /** @description The fee's ACTIVE amounts, one per term (only the terms of the requested academic year when `academic_year_id` is given). */
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                term_id: string;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                amount_minor: number;
+            }[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        FinanceFeeChoice: {
+            /** Format: uuid */
+            learner_id: string;
+            admission_no: string;
+            full_name: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        FinanceFeeChoicesChange: {
+            /** Format: uuid */
+            fee_id: string;
+            added: number;
+            removed: number;
+            choices_count: number;
+        };
+        FinanceBillingPreview: {
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            /** @description Invoices a billing run would create now. */
+            would_create: number;
+            already_billed: number;
+            nothing_to_bill: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            total_minor: number;
+            /** @description Learners who would be charged at least one new-comers-only fee (their new-admission tick is cleared by the run). */
+            new_comers_charged: number;
+            by_category: {
+                /** Format: uuid */
+                category_id: string | null;
+                category_name: string | null;
+                category_order: number;
+                learners: number;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                total_minor: number;
+            }[];
+            by_fee: {
+                /** Format: uuid */
+                fee_id: string;
+                name: string;
+                /** Format: uuid */
+                category_id: string | null;
+                category_name: string | null;
+                category_order: number;
+                learners: number;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                total_minor: number;
+            }[];
+            /** @description What a run could not price (transport riders with no stop, a stop with no fare band, a switched-off band, a one-way rider on a band with no one-way price). A non-empty list makes the run refuse with a 422 that lists the same problems. */
+            problems: {
+                code: string;
+                message: string;
+                count: number;
+            }[];
+        };
+        /** @description What a term BILLED from its live invoice lines. Payments settle an invoice, not a line, so this is never a paid figure. */
+        FinanceFeeStructureReport: {
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            /** @description Learners with a live invoice for the term that has at least one fee line. */
+            learners_billed: number;
+            /** @description Sum of every live fee line of the term, in minor units (cents; 100 = KES 1). Charges and adjustments are not included. */
+            total_minor: number;
+            /** @description In the school's heading order (the order on the lines), the null heading (Other) last. */
+            by_category: {
+                /** @description The heading when the term was billed; null for lines whose fee had no category (Other). */
+                category_name: string | null;
+                category_order: number;
+                /** @description Learners with at least one live line under this heading. */
+                learners: number;
+                /** @description Billed under this heading, in minor units (cents; 100 = KES 1). Never a float. */
+                total_minor: number;
+            }[];
+            /** @description By heading order, then fee name. */
+            by_fee: {
+                /** Format: uuid */
+                fee_id: string;
+                /** @description The fee's name now (an invoice line keeps the name it was billed with). */
+                name: string;
+                category_name: string | null;
+                category_order: number;
+                /** @description Learners with a live line of this fee under this heading. */
+                learners: number;
+                /** @description Billed for this fee, in minor units (cents; 100 = KES 1). Never a float. */
+                total_minor: number;
+            }[];
+        };
+        /** @description What a term BILLED for transport, per route and fare band, from its live invoice lines. Payments settle an invoice, not a line, so there is no paid figure per route or band. */
+        FinanceTransportReport: {
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            /** @description Every route and band together. */
+            totals: {
+                /** @description Active learners who ride now. */
+                riders: number;
+                /** @description Learners with a live invoice for the term that has at least one transport line. */
+                billed_learners: number;
+                /** @description Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and the rest of the invoice are not included. */
+                billed_minor: number;
+                /** @description How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a payment settles an invoice, not a line. */
+                invoices: {
+                    paid: number;
+                    part_paid: number;
+                    unpaid: number;
+                    overdue: number;
+                };
+            };
+            /** @description One row per route and band with at least one rider or one billed learner, by route name then band name (null last). */
+            by_route_band: {
+                /**
+                 * Format: uuid
+                 * @description Null: learners billed for transport this term who no longer ride.
+                 */
+                route_id: string | null;
+                route_name: string | null;
+                /**
+                 * Format: uuid
+                 * @description Null: riders with no stop or at a stop with no fare band.
+                 */
+                band_id: string | null;
+                band_name: string | null;
+                /** @description Active learners who ride now. */
+                riders: number;
+                /** @description Learners with a live invoice for the term that has at least one transport line. */
+                billed_learners: number;
+                /** @description Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and the rest of the invoice are not included. */
+                billed_minor: number;
+                /** @description How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a payment settles an invoice, not a line. */
+                invoices: {
+                    paid: number;
+                    part_paid: number;
+                    unpaid: number;
+                    overdue: number;
+                };
+            }[];
+            /** @description The same figures per route (a null route: billed but no longer riding), by route name. */
+            by_route: {
+                /** Format: uuid */
+                route_id: string | null;
+                route_name: string | null;
+                /** @description Active learners who ride now. */
+                riders: number;
+                /** @description Learners with a live invoice for the term that has at least one transport line. */
+                billed_learners: number;
+                /** @description Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and the rest of the invoice are not included. */
+                billed_minor: number;
+                /** @description How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a payment settles an invoice, not a line. */
+                invoices: {
+                    paid: number;
+                    part_paid: number;
+                    unpaid: number;
+                    overdue: number;
+                };
+            }[];
+            /** @description The same figures per fare band (a null band: no stop, no band, or no longer riding), by band name, null last. */
+            by_band: {
+                /** Format: uuid */
+                band_id: string | null;
+                band_name: string | null;
+                /** @description Active learners who ride now. */
+                riders: number;
+                /** @description Learners with a live invoice for the term that has at least one transport line. */
+                billed_learners: number;
+                /** @description Sum of those transport lines, in minor units (cents; 100 = KES 1). Never a float. Charges, adjustments and the rest of the invoice are not included. */
+                billed_minor: number;
+                /** @description How many of those learners' invoices are in each status. The status of the WHOLE invoice (the school's rule: paid, else overdue past the due date, else part paid, else unpaid), never of the transport line: a payment settles an invoice, not a line. */
+                invoices: {
+                    paid: number;
+                    part_paid: number;
+                    unpaid: number;
+                    overdue: number;
+                };
+            }[];
+            /** @description Active riders who cannot be priced now, whether or not a transport fee exists. */
+            unpriced_count: number;
+            /** @description The first 500 of them by route then name. The same rule the billing run and its preview use. */
+            unpriced_riders: {
+                /** Format: uuid */
+                learner_id: string;
+                admission_no: string;
+                full_name: string;
+                /** Format: uuid */
+                route_id: string;
+                route_name: string;
+                /** Format: uuid */
+                stop_id: string | null;
+                stop_name: string | null;
+                /** Format: uuid */
+                band_id: string | null;
+                band_name: string | null;
+                /** @enum {string} */
+                trip: "two_way" | "one_way";
+                /** @description transport_rider_no_stop, transport_stop_no_band, transport_band_inactive or transport_no_one_way_price. */
+                code: string;
+                message: string;
+            }[];
+        };
+        /** @description What a term BILLED for each activity, from its live invoice lines, and the members who were not billed. Payments settle an invoice, not a line, so there is no paid figure per activity, only the whole invoice's status. */
+        FinanceActivityReport: {
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            /** @description The most members named per activity in `members_not_billed`; `members_not_billed_count` is the full number. */
+            not_billed_list_limit: number;
+            /** @description By activity name. An archived activity is listed only when the term billed something for it. */
+            activities: {
+                /** Format: uuid */
+                activity_id: string;
+                name: string;
+                /** @enum {string} */
+                category: "sport" | "club" | "arts" | "other";
+                active: boolean;
+                archived: boolean;
+                /**
+                 * Format: uuid
+                 * @description The activity fee the activity is billed under; null for an activity that is not billed.
+                 */
+                fee_id: string | null;
+                fee_name: string | null;
+                /** @description True when the activity has a fee and is active and not archived. Only then is a member expected on an invoice and only then are members listed as not billed. */
+                billable: boolean;
+                patrons: {
+                    /** Format: uuid */
+                    teacher_user_id: string;
+                    full_name: string;
+                }[];
+                /** @description Members of the activity who are active learners. */
+                members: number;
+                /** @description What a member pays this term, in minor units (cents; 100 = KES 1). The activity's own price, else the fee item's amount for the term; null when neither exists. Never a float. */
+                price_minor: number | null;
+                /**
+                 * @description `activity`: the activity's own price; `fee`: the fee item's amount; null: no price this term.
+                 * @enum {string|null}
+                 */
+                price_source: "activity" | "fee" | null;
+                /** @description Learners with a live invoice line of this activity this term. */
+                learners_billed: number;
+                /** @description Sum of those lines, in minor units (cents; 100 = KES 1). Charges and adjustments are not included. */
+                billed_minor: number;
+                /** @description The WHOLE invoice's status (never a line's) of the learners billed under this activity; the four numbers add up to `learners_billed`. */
+                invoice_status: {
+                    paid: number;
+                    part_paid: number;
+                    unpaid: number;
+                    overdue: number;
+                };
+                /** @description Members of a billable activity with no live line of it this term (the full number, not cut by the list limit). */
+                members_not_billed_count: number;
+                /** @description The first `not_billed_list_limit` of them, by learner name. */
+                members_not_billed: {
+                    /** Format: uuid */
+                    learner_id: string;
+                    admission_no: string;
+                    full_name: string;
+                    /**
+                     * Format: date
+                     * @description The day (school local date) the learner joined the activity.
+                     */
+                    joined_on: string;
+                    /**
+                     * @description `no_invoice`: no live invoice for the term; `joined_after_billing`: the term's invoice was written before they joined (not billed automatically, add a charge by hand); `not_on_invoice`: already a member when the invoice was written but it has no line for this activity (the fee's audience or rules left them out, the activity was linked to the fee after billing, or they were billed under another activity of the fee).
+                     * @enum {string}
+                     */
+                    reason: "no_invoice" | "joined_after_billing" | "not_on_invoice";
+                }[];
+            }[];
+            /** @description Live activity-fee lines of the term that fit no activity of their fee (the activity was renamed after billing, or moved to another fee). Reported, never guessed. */
+            unattributed: {
+                lines: number;
+                learners: number;
+                /** @description In minor units (cents; 100 = KES 1). */
+                billed_minor: number;
+            };
+        };
         FinanceBillingRun: {
             /** Format: uuid */
             billing_run_id: string;
@@ -11815,6 +12539,8 @@ export interface components {
             nothing_to_bill: number;
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
             total_minor: number;
+            /** @description Learners whose new-admission tick this run cleared because they were charged a new-comers-only fee. Present only when more than 0. */
+            new_admissions_cleared?: number;
         };
         FinancePayment: {
             /** Format: uuid */
@@ -12033,6 +12759,92 @@ export interface components {
             /** @enum {string} */
             applies_to?: "all" | "boarders" | "day" | "form_level";
             form_level?: number | null;
+        };
+        FinanceCreateFeeCategoryRequest: {
+            name: string;
+            sort_order?: number;
+        };
+        FinancePatchFeeCategoryRequest: {
+            name?: string;
+            sort_order?: number;
+            active?: boolean;
+        };
+        FinanceCreateFeeRequest: {
+            name: string;
+            category_id?: string | null;
+            /** @enum {string} */
+            frequency?: "term" | "year";
+            new_learners_only?: boolean;
+            optional?: boolean;
+            /** @enum {string} */
+            source?: "fixed" | "transport" | "activity";
+            /** @enum {string} */
+            unit_period?: "term" | "month";
+            unit_count?: number;
+            /** @enum {string} */
+            applies_to: "all" | "boarders" | "day" | "form_level";
+            form_level?: number | null;
+            amounts: {
+                /** Format: uuid */
+                term_id: string;
+                amount_minor: number;
+            }[];
+        };
+        FinancePatchFeeRequest: {
+            name?: string;
+            category_id?: string | null;
+            /** @enum {string} */
+            frequency?: "term" | "year";
+            new_learners_only?: boolean;
+            optional?: boolean;
+            /** @enum {string} */
+            unit_period?: "term" | "month";
+            unit_count?: number;
+            /** @enum {string} */
+            applies_to?: "all" | "boarders" | "day" | "form_level";
+            form_level?: number | null;
+            /** @enum {string} */
+            source?: "fixed" | "transport" | "activity";
+            amounts?: {
+                /** Format: uuid */
+                term_id: string;
+                amount_minor: number | null;
+            }[];
+        };
+        FinanceFareBand: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The areas the band covers, as the school's fee sheet lists them (reference only). */
+            areas: string;
+            /** @description The price for one unit (a term, or a month for a per-month fee) of a two-way rider. Whole shillings, in minor units. */
+            two_way_minor: number;
+            /** @description The price for one unit of a one-way rider; `null`: the band has no one-way price, so a one-way rider on it cannot be billed (the run refuses and names them). */
+            one_way_minor: number | null;
+            active: boolean;
+            /** @description Active stops in this band. */
+            stop_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        FinanceCreateFareBandRequest: {
+            name: string;
+            areas?: string;
+            two_way_minor: number;
+            one_way_minor?: number | null;
+        };
+        FinancePatchFareBandRequest: {
+            name?: string;
+            areas?: string;
+            two_way_minor?: number;
+            one_way_minor?: number | null;
+            active?: boolean;
+        };
+        FinanceFeeChoicesRequest: {
+            add?: string[];
+            remove?: string[];
         };
         FinanceBillingRunRequest: {
             /** Format: uuid */
@@ -13331,6 +14143,13 @@ export interface components {
             archived_at: string | null;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: uuid
+             * @description The activity fee this activity is billed under; null = not billed.
+             */
+            fee_id: string | null;
+            /** @description The activity's own price in minor units (whole shillings); null = the fee item's amount applies. */
+            price_minor: number | null;
         };
         ActivityUpdateRequest: {
             name?: string;
@@ -13339,6 +14158,13 @@ export interface components {
             description?: string;
             meeting_schedule?: string;
             active?: boolean;
+            /**
+             * Format: uuid
+             * @description The activity fee (a fee whose source is activity) this activity is billed under. Setting or changing it also needs resource.finance.write. Clearing it also clears the price.
+             */
+            fee_id?: string | null;
+            /** @description The activity's own price in minor units, whole shillings; replaces the fee item's amount for its members. Needs a fee_id. Setting or changing it also needs resource.finance.write. */
+            price_minor?: number | null;
         };
         ActivityCreateRequest: {
             name: string;
@@ -13346,6 +14172,13 @@ export interface components {
             category: "sport" | "club" | "arts" | "other";
             description?: string;
             meeting_schedule?: string;
+            /**
+             * Format: uuid
+             * @description The activity fee (a fee whose source is activity) this activity is billed under. Setting or changing it also needs resource.finance.write. Clearing it also clears the price.
+             */
+            fee_id?: string | null;
+            /** @description The activity's own price in minor units, whole shillings; replaces the fee item's amount for its members. Needs a fee_id. Setting or changing it also needs resource.finance.write. */
+            price_minor?: number | null;
         };
         ActivityAddPatronRequest: {
             /** Format: uuid */
@@ -13360,6 +14193,8 @@ export interface components {
             /** Format: uuid */
             learner_id: string;
             role?: string | null;
+            /** @description When the learner is already in another activity of the same fee, take them out of it and add them here (one activity per fee). Without it that is a 409. */
+            replace?: boolean;
         };
         ActivityMember: {
             /** Format: uuid */
@@ -13420,12 +14255,22 @@ export interface components {
             sequence: number;
             lat: number | null;
             lng: number | null;
+            /**
+             * Format: uuid
+             * @description The stop's transport fare band (finance); `null` until one is chosen. A rider at a stop with no band cannot be billed transport.
+             */
+            fare_band_id: string | null;
         };
         RouteStopCreateRequest: {
             name: string;
             sequence: number;
             lat?: number | null;
             lng?: number | null;
+            /**
+             * Format: uuid
+             * @description A fare band of this school that is switched on.
+             */
+            fare_band_id?: string | null;
         };
         VehicleAssignment: {
             /** Format: uuid */
@@ -13504,6 +14349,11 @@ export interface components {
             route_id: string;
             /** Format: uuid */
             stop_id: string | null;
+            /**
+             * @description Both ways or one way: the price of the stop's fare band for this trip type is billed.
+             * @enum {string}
+             */
+            trip: "two_way" | "one_way";
         };
         LearnerTransportAssignRequest: {
             /** Format: uuid */
@@ -13512,6 +14362,11 @@ export interface components {
             route_id: string;
             /** Format: uuid */
             stop_id?: string | null;
+            /**
+             * @description Left out, a new rider is two way and an existing rider keeps their trip.
+             * @enum {string}
+             */
+            trip?: "two_way" | "one_way";
         };
         TripStartRequest: {
             /** Format: uuid */
@@ -13594,6 +14449,8 @@ export interface components {
             /** Format: date */
             date_of_birth: string | null;
             boarding: boolean;
+            /** @description From the optional `new_admission` column (yes/no, true/false, 1/0, case-insensitive; blank means no). */
+            new_admission?: boolean;
         };
         LearnerImportPreview: {
             /** Format: uuid */
@@ -14276,6 +15133,10 @@ export interface components {
             lines: {
                 name: string;
                 amount_minor: number;
+                /** @description The category heading when the term was billed; null for a line without one (show it under "Other", last). Always present in answers. Lines come in heading order. */
+                category_name?: string | null;
+                /** @description The heading's sort order when the term was billed (0 for a line without a category). Always present in answers. */
+                category_order?: number;
             }[];
             charges: {
                 amount_minor: number;
@@ -14505,6 +15366,133 @@ export interface components {
                 index: number;
                 reference: string;
                 reason: string;
+            }[];
+        };
+        FinanceUniformItem: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The size this item is priced for ("32-34"), or null when the item has one size. */
+            size_label: string | null;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. Whole shillings, always more than 0. */
+            price_minor: number;
+            /** @enum {string} */
+            applies_to: "all" | "form_level";
+            form_level: number | null;
+            /** @description An item is deactivated instead of deleted; it can no longer be sold, past sales keep their own snapshot. */
+            active: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        FinanceUniformSale: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The lines of one sale request share a batch id.
+             */
+            batch_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            admission_no: string;
+            learner_name: string;
+            /** Format: uuid */
+            invoice_id: string;
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            uniform_item_id: string;
+            /** @description The item's name when it was sold (a snapshot). */
+            item_name: string;
+            /** @description The item's size when it was sold (a snapshot). */
+            size_label: string | null;
+            quantity: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. The item's price when it was sold (a snapshot). */
+            unit_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. `quantity` times `unit_minor`: the amount of the sale's charge on the invoice. */
+            total_minor: number;
+            /**
+             * Format: uuid
+             * @description The invoice charge this sale put on the learner's invoice (one charge per sale).
+             */
+            charge_id: string;
+            /** Format: uuid */
+            sold_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Set when the sale was voided, through the sale or by an administrator voiding its charge.
+             */
+            voided_at: string | null;
+            void_reason: string | null;
+        };
+        FinanceUniformSold: {
+            uniform_sales: components["schemas"]["FinanceUniformSale"][];
+            invoice: components["schemas"]["FinanceInvoice"];
+        };
+        FinanceUniformVoided: {
+            uniform_sale: components["schemas"]["FinanceUniformSale"];
+            invoice: components["schemas"]["FinanceInvoice"];
+        };
+        FinanceUniformReport: {
+            /** Format: date */
+            from: string | null;
+            /** Format: date */
+            to: string | null;
+            /** @description Items sold (live sales only). */
+            total_quantity: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. What live sales put on invoices as uniform charges. Payments settle an invoice, not a charge, so this says nothing about what was paid. */
+            total_revenue_minor: number;
+            /** @description Sales in the range that were voided (through the sale or by voiding their charge). */
+            voided_sales: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. The total of those voided sales. */
+            voided_minor: number;
+            by_item: {
+                /** Format: uuid */
+                uniform_item_id: string;
+                item_name: string;
+                size_label: string | null;
+                quantity: number;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                revenue_minor: number;
+            }[];
+            by_learner: {
+                /** Format: uuid */
+                learner_id: string;
+                admission_no: string;
+                full_name: string;
+                quantity: number;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                revenue_minor: number;
+            }[];
+        };
+        FinanceCreateUniformItemRequest: {
+            name: string;
+            size_label?: string | null;
+            price_minor: number;
+            /** @enum {string} */
+            applies_to: "all" | "form_level";
+            form_level?: number | null;
+        };
+        FinancePatchUniformItemRequest: {
+            name?: string;
+            size_label?: string | null;
+            price_minor?: number;
+            /** @enum {string} */
+            applies_to?: "all" | "form_level";
+            form_level?: number | null;
+            active?: boolean;
+        };
+        FinanceSellUniformRequest: {
+            /** Format: uuid */
+            learner_id: string;
+            lines: {
+                /** Format: uuid */
+                uniform_item_id: string;
+                quantity: number;
             }[];
         };
         NemisLearnerRow: {
@@ -14749,6 +15737,15 @@ export interface components {
         };
         /** @description The Idempotency-Key was already used for a different request */
         IdempotencyKeyReused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The term cannot be billed yet. `error.details` has one line per problem (`field` is `problems`, `code` names the kind, `message` names the stop or band and the learners). */
+        BillingProblems: {
             headers: {
                 [name: string]: unknown;
             };
@@ -23013,6 +24010,561 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    financeListFeeCategories: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee_categories: components["schemas"]["FinanceFeeCategory"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeCreateFeeCategory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceCreateFeeCategoryRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee_category: components["schemas"]["FinanceFeeCategory"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financePatchFeeCategory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                categoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinancePatchFeeCategoryRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee_category: components["schemas"]["FinanceFeeCategory"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeListFees: {
+        parameters: {
+            query?: {
+                academic_year_id?: string;
+                active?: boolean;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fees: components["schemas"]["FinanceFee"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    financeCreateFee: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceCreateFeeRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee: components["schemas"]["FinanceFee"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    financePatchFee: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                feeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinancePatchFeeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee: components["schemas"]["FinanceFee"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeArchiveFee: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                feeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee: components["schemas"]["FinanceFee"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    financeListFeeChoices: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                feeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        choices: components["schemas"]["FinanceFeeChoice"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    financePutFeeChoices: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                feeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceFeeChoicesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee_choices: components["schemas"]["FinanceFeeChoicesChange"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeListTransportFareBands: {
+        parameters: {
+            query?: {
+                active?: boolean;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fare_bands: components["schemas"]["FinanceFareBand"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeCreateTransportFareBand: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceCreateFareBandRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fare_band: components["schemas"]["FinanceFareBand"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financePatchTransportFareBand: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                bandId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinancePatchFareBandRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fare_band: components["schemas"]["FinanceFareBand"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeBillingPreview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                termId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        billing_preview: components["schemas"]["FinanceBillingPreview"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    financeFeeStructureReport: {
+        parameters: {
+            query: {
+                term_id: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee_structure_report: components["schemas"]["FinanceFeeStructureReport"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    financeTransportReport: {
+        parameters: {
+            query: {
+                term_id: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        transport_report: components["schemas"]["FinanceTransportReport"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    financeActivitiesReport: {
+        parameters: {
+            query: {
+                term_id: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        activity_report: components["schemas"]["FinanceActivityReport"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     financeBillTerm: {
         parameters: {
             query?: never;
@@ -23046,6 +24598,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["BillingProblems"];
         };
     };
     financeListInvoices: {
@@ -26882,6 +28435,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     activitiesRemoveMember: {
@@ -27180,6 +28734,8 @@ export interface operations {
                         name: string;
                         lat?: number | null;
                         lng?: number | null;
+                        /** Format: uuid */
+                        fare_band_id?: string | null;
                     }[];
                     speed_limit_kph?: number | null;
                 };
@@ -36866,6 +38422,264 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    financeListUniformItems: {
+        parameters: {
+            query?: {
+                active?: boolean;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_items: components["schemas"]["FinanceUniformItem"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeCreateUniformItem: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceCreateUniformItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_item: components["schemas"]["FinanceUniformItem"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financePatchUniformItem: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinancePatchUniformItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_item: components["schemas"]["FinanceUniformItem"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeListUniformSales: {
+        parameters: {
+            query?: {
+                learner_id?: string;
+                invoice_id?: string;
+                term_id?: string;
+                voided?: boolean;
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_sales: components["schemas"]["FinanceUniformSale"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeSellUniform: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceSellUniformRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinanceUniformSold"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Bill the term for this learner first (no live invoice for the current term), the item is no longer on the price list, the item's audience does not fit the learner, or the Idempotency-Key was already used for a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    financeVoidUniformSale: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                saleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinanceUniformVoided"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeUniformReport: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_report: components["schemas"]["FinanceUniformReport"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listLearnersNemisExport: {

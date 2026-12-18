@@ -313,7 +313,16 @@ export async function apiLoadParentData(): Promise<ParentData> {
       billed: inv ? inv.total_minor : 0,
       credit: inv ? Math.max(inv.paid_minor - inv.total_minor, 0) : 0,
       charges: inv ? chargesFromInvoice(inv, k.learner_id) : [],
-      feeLines: inv ? inv.lines.map((l, i) => ({ id: `${inv.id}:line:${i}`, name: l.name, amountCents: l.amount_minor })) : [],
+      // the heading each line was billed under comes with it (absent from an older server): the Fees screen groups by it
+      feeLines: inv
+        ? inv.lines.map((l, i) => ({
+            id: `${inv.id}:line:${i}`,
+            name: l.name,
+            amountCents: l.amount_minor,
+            ...(l.category_name === undefined ? {} : { categoryName: l.category_name }),
+            ...(l.category_order === undefined ? {} : { categoryOrder: l.category_order }),
+          }))
+        : [],
       dueOn: inv?.due_on ?? null,
       attendancePct: att.pct,
       absentDates: att.absentDates,
