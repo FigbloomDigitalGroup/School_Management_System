@@ -101,6 +101,9 @@ const EXPECTED: Record<string, string[]> = {
   finance_invoices: ["INSERT", "SELECT"],
   finance_invoice_lines: ["INSERT", "SELECT"],
   finance_charges: ["INSERT", "SELECT"],
+  // Migration 186 (uniform): a price list that is edited (column-level UPDATE below) and sales that are only ever voided. Nothing is deleted.
+  finance_uniform_items: ["INSERT", "SELECT"],
+  finance_uniform_sales: ["INSERT", "SELECT"],
   finance_invoice_adjustments: ["INSERT", "SELECT"],
   finance_payments: ["INSERT", "SELECT"],
   finance_mpesa_events: ["INSERT", "SELECT"],
@@ -260,6 +263,9 @@ const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker"
     finance_fees: ["active", "applies_to", "archived_at", "category_id", "form_level", "frequency", "name", "new_learners_only", "optional", "unit_count", "unit_period", "updated_at"],
     finance_invoices: ["due_on", "updated_at", "void_reason", "voided_at", "voided_by"],
     finance_charges: ["void_reason", "voided_at", "voided_by"],
+    // Migration 186: a price list item is edited by name, size, price, audience and active flag; a sale is only ever voided.
+    finance_uniform_items: ["active", "applies_to", "form_level", "name", "price_minor", "size_label", "updated_at"],
+    finance_uniform_sales: ["void_reason", "voided_at", "voided_by"],
     finance_payments: ["checkout_request_id", "completed_at", "failure_reason", "merchant_request_id", "mpesa_receipt", "status", "updated_at"],
     // Migration 161 also grants UPDATE (storage_object_id) here. NOT BLESSED: no code writes it, INSERT already covers a link at creation,
     // and finance_payment_proofs_guard refuses any change outside these five columns, so the grant can only ever be refused. This test is

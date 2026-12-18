@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { calendarDateString } from "../schemas.js";
 import { ArrearsImportBody, CarryForwardBody } from "./schoolOperations.js";
+import { UNIFORM_REQUEST_SCHEMAS } from "./uniform.js";
 import { MpesaConnectionBody } from "./mpesaConnection.js";
 import { FEE_STRUCTURE_REQUEST_SCHEMAS } from "./feeStructure.js";
 import { z } from "zod";
@@ -206,6 +207,8 @@ export const FINANCE_REQUEST_SCHEMAS = {
   // FIG-1883: registered in routes/schoolOperations.ts, listed here because it is a finance operation of the contract
   [`POST ${T}/arrears/carry-forward`]: CarryForwardBody,
   [`POST ${T}/arrears/import`]: ArrearsImportBody,
+  // uniform (slice 4, routes/uniform.ts): the price list, sales and voids
+  ...UNIFORM_REQUEST_SCHEMAS,
   // fee structure (slice 1, routes/feeStructure.ts): categories, fees and choices
   ...FEE_STRUCTURE_REQUEST_SCHEMAS,
 } as const;

@@ -498,6 +498,9 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "finance_fee_choices_guard()": { secdef: false, grantees: [], why: "trigger; a choice is only recorded for an optional fixed fee" },
   // Migration 184 (transport fare bands). Invoker trigger: RLS applies.
   "transport_fare_bands_guard()": { secdef: false, grantees: [], why: "trigger; a fare band cannot move to another school; stamps updated_at" },
+  // Migration 186 (uniform). Invoker triggers: RLS applies.
+  "finance_uniform_items_guard()": { secdef: false, grantees: [], why: "trigger; a uniform item cannot move; stamps updated_at" },
+  "finance_uniform_sales_guard()": { secdef: false, grantees: [], why: "trigger; a sale needs its own live charge on the same invoice for the same amount; only the void columns change, once, after the charge is voided" },
   // Migration 038 (M-Pesa, proofs, reconciliation).
   "finance_mpesa_tenant_for_checkout(text)": {
     secdef: true,

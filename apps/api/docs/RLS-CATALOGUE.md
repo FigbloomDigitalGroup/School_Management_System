@@ -83,6 +83,8 @@ no mode GUC and no application-settable bypass.
 | `finance_invoices` | tenant; money columns derived by trigger, not writable | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_invoice_lines` | tenant, append-only | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_charges` | tenant; void-only, never deleted | same (+ worker read) | 037 | `stage11.finance` |
+| `finance_uniform_items` | tenant; edited and deactivated, never deleted | same | 186 | `finance.uniform` |
+| `finance_uniform_sales` | tenant; void-only, never deleted; one sale per charge | same | 186 | `finance.uniform` |
 | `finance_invoice_adjustments` | tenant, append-only | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_payments` | tenant; settled payments immutable | same (+ worker settles pending prompts) | 037 | `stage11.finance` |
 | `finance_mpesa_events` | tenant, append-only provider log (masked phone) | same (+ worker insert) | 038 | `stage11.finance` |

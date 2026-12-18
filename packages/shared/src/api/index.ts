@@ -146,3 +146,4 @@ export * from "./storageApi";
 export * from "./bankReconciliationApi";
 export * from "./invoiceDeliveryApi";
 export * from "./teacherReportsApi";
+export * from "./uniformApi";
