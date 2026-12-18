@@ -9,6 +9,7 @@ import { isApiError } from "./errors";
 import {
   BILL_TERM_TIMEOUT_MS, FEE_CHOICES_PER_CALL, apiAddFeeChoices, apiArchiveFee, apiCreateFee, apiCreateFeeCategory, apiFetchBillingPreview, apiFetchFeeStructureReport,
   apiListFeeCategories, apiListFeeChoices, apiListFees, apiRemoveFeeChoices, apiUpdateFee, apiUpdateFeeCategory, feeItemFromApi, forgetTermData,
+  type FeeSourceValue, type NewFeeSourceValue,
 } from "./feesApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -335,5 +336,46 @@ describe("fee structure on the API", () => {
     await expect(apiCreateFee({ name: "x", appliesTo: "all", amounts: [] })).rejects.toMatchObject({ code: "validation_error" });
     setApiActiveTenant(null);
     await expect(apiListFees(YEAR)).rejects.toThrow("No active school selected.");
+  });
+});
+
+describe("fee source: activity fees on the API (migration 185)", () => {
+  const FEE = "60000001-1111-4111-8111-111111111111";
+  const F = `${P}/finance`;
+  const fee = (o: Record<string, unknown> = {}) => ({
+    id: FEE, name: "Activity fee", category_id: null, category_name: null, category_order: null, frequency: "term", new_learners_only: false, optional: false, source: "activity",
+    applies_to: "all", form_level: null, active: true, archived_at: null, choices_count: 0, items: [{ id: FI1, term_id: TERM, amount_minor: 150_000 }], ...stamp, ...o,
+  });
+
+  it("sends the source only when it is named, on create and on update, and reads it back", async () => {
+    boot({
+      [`POST ${F}/fees`]: { status: 201, body: { fee: fee() } },
+      [`PATCH ${F}/fees/${FEE}`]: { body: { fee: fee({ name: "Clubs" }) } },
+    });
+    const created = await apiCreateFee({ name: " Activity fee ", appliesTo: "all", source: "activity", amounts: [{ termId: TERM, amountCents: 150_000 }] });
+    expect(created.source).toBe("activity");
+    await apiCreateFee({ name: "Diary", appliesTo: "all", amounts: [] });
+    await apiUpdateFee(FEE, { name: "Clubs", source: "activity" });
+    await apiUpdateFee(FEE, { name: "Clubs" });
+    expect(api.callsTo(`POST ${F}/fees`).map((c) => c.body)).toEqual([
+      { name: "Activity fee", applies_to: "all", source: "activity", amounts: [{ term_id: TERM, amount_minor: 150_000 }] },
+      { name: "Diary", applies_to: "all", amounts: [] },
+    ]);
+    expect(api.callsTo(`PATCH ${F}/fees/${FEE}`).map((c) => c.body)).toEqual([{ name: "Clubs", source: "activity" }, { name: "Clubs" }]);
+  });
+
+  it("passes the API's refusal of a changed source, or an optional activity fee, as it is", async () => {
+    boot({
+      [`PATCH ${F}/fees/${FEE}`]: { status: 400, body: { error: { code: "validation_error", message: "A fee's source cannot be changed" } } },
+      [`POST ${F}/fees`]: { status: 400, body: { error: { code: "validation_error", message: "Only a fixed fee can be optional" } } },
+    });
+    await expect(apiUpdateFee(FEE, { source: "fixed" })).rejects.toMatchObject({ code: "validation_error", message: "A fee's source cannot be changed" });
+    await expect(apiCreateFee({ name: "x", appliesTo: "all", optional: true, source: "activity", amounts: [] })).rejects.toMatchObject({ message: "Only a fixed fee can be optional" });
+  });
+
+  it("the source types are the API's own: a request may name what the create request accepts, a read may be any kind", () => {
+    const requestable: NewFeeSourceValue[] = ["fixed", "activity"];
+    const readable: FeeSourceValue[] = ["fixed", "transport", "activity"];
+    expect(requestable.every((s) => readable.includes(s))).toBe(true);
   });
 });

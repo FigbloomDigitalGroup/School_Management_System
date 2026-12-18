@@ -501,6 +501,9 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 186 (uniform). Invoker triggers: RLS applies.
   "finance_uniform_items_guard()": { secdef: false, grantees: [], why: "trigger; a uniform item cannot move; stamps updated_at" },
   "finance_uniform_sales_guard()": { secdef: false, grantees: [], why: "trigger; a sale needs its own live charge on the same invoice for the same amount; only the void columns change, once, after the charge is voided" },
+  // Migration 185 (activity fees). Invoker triggers: RLS applies.
+  "activity_members_one_per_fee()": { secdef: false, grantees: [], why: "trigger; a learner joins at most one activity of a given fee (23514), under a per-fee advisory lock" },
+  "activities_fee_guard()": { secdef: false, grantees: [], why: "trigger; an activity links only to an activity fee of its school, and not when a member is already in another activity of that fee" },
   // Migration 038 (M-Pesa, proofs, reconciliation).
   "finance_mpesa_tenant_for_checkout(text)": {
     secdef: true,

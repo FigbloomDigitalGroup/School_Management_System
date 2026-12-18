@@ -3762,6 +3762,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/reports/activities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a term billed for each activity, and the members who were not billed
+         * @description Per activity of the school: its patrons, its members (learners who are active), the price a member pays this term (the activity's own price, else the amount of its fee for the term), how many learners the term billed for it and the billed total, how the invoices of those learners stand, and the members who were NOT billed this term, named. Money is read from the live (not voided) invoice lines of the term, never from who is a member now. A line stores no activity id: the planner names an activity fee line `<fee name>, <activity name>` (for example `Activity fee, Karate`), so a line is tied to the activity of the same fee whose name completes it, and a line that fits no activity of its fee (the activity was renamed after billing, or moved to another fee) is counted in `unattributed` and never guessed. Payments settle an invoice, not a line: the `invoice_status` counts are the WHOLE invoice's status (paid, part paid, unpaid, overdue) of the learners billed under the activity, and there is no paid figure per activity. A learner who joins an activity after the term was billed is NOT billed automatically (a charge can be added by hand): the report names them with `joined_after_billing`, and a member with no live invoice at all with `no_invoice`. Only an activity that has a fee and is active is expected to bill (`billable`); the list of members not billed is cut at `not_billed_list_limit` names per activity and `members_not_billed_count` is the full number. An archived activity appears only for a term it billed. A term nobody was billed for answers zero figures. Permission: `resource.finance.read`.
+         */
+        get: operations["financeActivitiesReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/billing-runs": {
         parameters: {
             query?: never;
@@ -12433,6 +12453,84 @@ export interface components {
                 message: string;
             }[];
         };
+        /** @description What a term BILLED for each activity, from its live invoice lines, and the members who were not billed. Payments settle an invoice, not a line, so there is no paid figure per activity, only the whole invoice's status. */
+        FinanceActivityReport: {
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            /** @description The most members named per activity in `members_not_billed`; `members_not_billed_count` is the full number. */
+            not_billed_list_limit: number;
+            /** @description By activity name. An archived activity is listed only when the term billed something for it. */
+            activities: {
+                /** Format: uuid */
+                activity_id: string;
+                name: string;
+                /** @enum {string} */
+                category: "sport" | "club" | "arts" | "other";
+                active: boolean;
+                archived: boolean;
+                /**
+                 * Format: uuid
+                 * @description The activity fee the activity is billed under; null for an activity that is not billed.
+                 */
+                fee_id: string | null;
+                fee_name: string | null;
+                /** @description True when the activity has a fee and is active and not archived. Only then is a member expected on an invoice and only then are members listed as not billed. */
+                billable: boolean;
+                patrons: {
+                    /** Format: uuid */
+                    teacher_user_id: string;
+                    full_name: string;
+                }[];
+                /** @description Members of the activity who are active learners. */
+                members: number;
+                /** @description What a member pays this term, in minor units (cents; 100 = KES 1). The activity's own price, else the fee item's amount for the term; null when neither exists. Never a float. */
+                price_minor: number | null;
+                /**
+                 * @description `activity`: the activity's own price; `fee`: the fee item's amount; null: no price this term.
+                 * @enum {string|null}
+                 */
+                price_source: "activity" | "fee" | null;
+                /** @description Learners with a live invoice line of this activity this term. */
+                learners_billed: number;
+                /** @description Sum of those lines, in minor units (cents; 100 = KES 1). Charges and adjustments are not included. */
+                billed_minor: number;
+                /** @description The WHOLE invoice's status (never a line's) of the learners billed under this activity; the four numbers add up to `learners_billed`. */
+                invoice_status: {
+                    paid: number;
+                    part_paid: number;
+                    unpaid: number;
+                    overdue: number;
+                };
+                /** @description Members of a billable activity with no live line of it this term (the full number, not cut by the list limit). */
+                members_not_billed_count: number;
+                /** @description The first `not_billed_list_limit` of them, by learner name. */
+                members_not_billed: {
+                    /** Format: uuid */
+                    learner_id: string;
+                    admission_no: string;
+                    full_name: string;
+                    /**
+                     * Format: date
+                     * @description The day (school local date) the learner joined the activity.
+                     */
+                    joined_on: string;
+                    /**
+                     * @description `no_invoice`: no live invoice for the term; `joined_after_billing`: the term's invoice was written before they joined (not billed automatically, add a charge by hand); `not_on_invoice`: already a member when the invoice was written but it has no line for this activity (the fee's audience or rules left them out, the activity was linked to the fee after billing, or they were billed under another activity of the fee).
+                     * @enum {string}
+                     */
+                    reason: "no_invoice" | "joined_after_billing" | "not_on_invoice";
+                }[];
+            }[];
+            /** @description Live activity-fee lines of the term that fit no activity of their fee (the activity was renamed after billing, or moved to another fee). Reported, never guessed. */
+            unattributed: {
+                lines: number;
+                learners: number;
+                /** @description In minor units (cents; 100 = KES 1). */
+                billed_minor: number;
+            };
+        };
         FinanceBillingRun: {
             /** Format: uuid */
             billing_run_id: string;
@@ -12679,7 +12777,7 @@ export interface components {
             new_learners_only?: boolean;
             optional?: boolean;
             /** @enum {string} */
-            source?: "fixed" | "transport";
+            source?: "fixed" | "transport" | "activity";
             /** @enum {string} */
             unit_period?: "term" | "month";
             unit_count?: number;
@@ -12705,6 +12803,8 @@ export interface components {
             /** @enum {string} */
             applies_to?: "all" | "boarders" | "day" | "form_level";
             form_level?: number | null;
+            /** @enum {string} */
+            source?: "fixed" | "transport" | "activity";
             amounts?: {
                 /** Format: uuid */
                 term_id: string;
@@ -14043,6 +14143,13 @@ export interface components {
             archived_at: string | null;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: uuid
+             * @description The activity fee this activity is billed under; null = not billed.
+             */
+            fee_id: string | null;
+            /** @description The activity's own price in minor units (whole shillings); null = the fee item's amount applies. */
+            price_minor: number | null;
         };
         ActivityUpdateRequest: {
             name?: string;
@@ -14051,6 +14158,13 @@ export interface components {
             description?: string;
             meeting_schedule?: string;
             active?: boolean;
+            /**
+             * Format: uuid
+             * @description The activity fee (a fee whose source is activity) this activity is billed under. Setting or changing it also needs resource.finance.write. Clearing it also clears the price.
+             */
+            fee_id?: string | null;
+            /** @description The activity's own price in minor units, whole shillings; replaces the fee item's amount for its members. Needs a fee_id. Setting or changing it also needs resource.finance.write. */
+            price_minor?: number | null;
         };
         ActivityCreateRequest: {
             name: string;
@@ -14058,6 +14172,13 @@ export interface components {
             category: "sport" | "club" | "arts" | "other";
             description?: string;
             meeting_schedule?: string;
+            /**
+             * Format: uuid
+             * @description The activity fee (a fee whose source is activity) this activity is billed under. Setting or changing it also needs resource.finance.write. Clearing it also clears the price.
+             */
+            fee_id?: string | null;
+            /** @description The activity's own price in minor units, whole shillings; replaces the fee item's amount for its members. Needs a fee_id. Setting or changing it also needs resource.finance.write. */
+            price_minor?: number | null;
         };
         ActivityAddPatronRequest: {
             /** Format: uuid */
@@ -14072,6 +14193,8 @@ export interface components {
             /** Format: uuid */
             learner_id: string;
             role?: string | null;
+            /** @description When the learner is already in another activity of the same fee, take them out of it and add them here (one activity per fee). Without it that is a 409. */
+            replace?: boolean;
         };
         ActivityMember: {
             /** Format: uuid */
@@ -24409,6 +24532,39 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    financeActivitiesReport: {
+        parameters: {
+            query: {
+                term_id: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        activity_report: components["schemas"]["FinanceActivityReport"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     financeBillTerm: {
         parameters: {
             query?: never;
@@ -28279,6 +28435,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     activitiesRemoveMember: {

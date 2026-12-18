@@ -484,10 +484,15 @@ export type ApiFeeStructureReport = components["schemas"]["FinanceFeeStructureRe
 
 export type FeeFrequencyValue = ApiFee["frequency"];
 export type FeeAudienceValue = ApiFee["applies_to"];
-/** Where a fee's amount comes from: `fixed` (the amounts on the fee), `transport` (the rider's stop's fare band) or `activity` (a later release). */
+/** Where a fee's amount comes from: `fixed` (the amounts on the fee), `transport` (the rider's stop's fare band) or `activity` (the member's activity price). */
 export type FeeSourceValue = ApiFee["source"];
 /** What a transport fee's band price covers: one `term` or one `month`. */
 export type FeeUnitPeriodValue = ApiFee["unit_period"];
+/**
+ * The kinds of fee a request may name: whatever the API's create request accepts (read from its schema, so it grows with the API).
+ * Chosen at creation; a fee's source never changes, so an update may only repeat the fee's own.
+ */
+export type NewFeeSourceValue = NonNullable<components["schemas"]["FinanceCreateFeeRequest"]["source"]>;
 
 export async function apiListFeeCategories(tenantId?: string): Promise<ApiFeeCategory[]> {
   const tid = tenantIdOrThrow(tenantId);
@@ -548,9 +553,10 @@ export interface NewStructuredFee {
   formLevel?: number | null;
   /**
    * `fixed` (the default): the amounts below. `transport`: billed to every learner who rides, at the price of their stop's fare band for their
-   * trip type (transportPricesApi.ts); its amounts are 0, it cannot be optional, and it cannot be changed afterwards.
+   * trip type (transportPricesApi.ts); its amounts are 0. `activity`: billed to the members of the activities linked to the fee (see
+   * activitiesApi), at the activity's own price or else this fee's amount. Only a `fixed` fee can be `optional`; the source cannot be changed afterwards.
    */
-  source?: "fixed" | "transport";
+  source?: NewFeeSourceValue;
   /** Transport fees only: what the band's price covers, a `term` (the default) or a `month`. */
   unitPeriod?: FeeUnitPeriodValue;
   /** Transport fees only: how many of those a bill covers, 1 to 12 (3 months: three times the band price). */
@@ -570,6 +576,7 @@ function feeIdentityBody(input: Partial<Omit<NewStructuredFee, "amounts">>) {
     ...(input.formLevel === undefined ? {} : { form_level: input.formLevel }),
     ...(input.unitPeriod === undefined ? {} : { unit_period: input.unitPeriod }),
     ...(input.unitCount === undefined ? {} : { unit_count: input.unitCount }),
+    ...(input.source === undefined ? {} : { source: input.source }),
   };
 }
 
@@ -579,7 +586,6 @@ export async function apiCreateFee(input: NewStructuredFee, tenantId?: string): 
     path: { tenantId: tid },
     body: {
       ...feeIdentityBody(input),
-      ...(input.source === undefined ? {} : { source: input.source }),
       name: input.name.trim(),
       applies_to: input.appliesTo,
       amounts: input.amounts.map((a) => ({ term_id: a.termId, amount_minor: a.amountCents })),
@@ -595,7 +601,7 @@ export async function apiCreateFee(input: NewStructuredFee, tenantId?: string): 
  */
 export async function apiUpdateFee(
   id: string,
-  change: Partial<Omit<NewStructuredFee, "amounts" | "source">> & { amounts?: ReadonlyArray<{ termId: string; amountCents: number | null }> },
+  change: Partial<Omit<NewStructuredFee, "amounts">> & { amounts?: ReadonlyArray<{ termId: string; amountCents: number | null }> },
   tenantId?: string,
 ): Promise<ApiFee> {
   const tid = tenantIdOrThrow(tenantId);

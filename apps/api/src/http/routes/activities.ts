@@ -9,17 +9,24 @@ import {
 import { assertUuid, inTenant, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
 
+// Slice 3 (migration 185): the activity fee and the activity's own price, whole shillings in minor units (as a fee item's amount).
+const FeeId = z.guid().nullable().optional();
+const PriceMinor = z.number().int().positive().max(100_000_000_000).nullable().optional();
+
 const CreateBody = z.strictObject({
   name: z.string().min(1).max(120),
   category: z.enum(["sport", "club", "arts", "other"]),
   description: z.string().max(2000).optional(),
   meeting_schedule: z.string().max(300).optional(),
+  fee_id: FeeId,
+  price_minor: PriceMinor,
 });
 
 const PatronBody = z.strictObject({ teacher_user_id: z.guid() });
 const MemberBody = z.strictObject({
   learner_id: z.guid(),
   role: z.string().min(1).max(60).nullable().optional(),
+  replace: z.boolean().optional(),
 });
 const UpdateActivityBody = z.strictObject({
   name: z.string().min(1).max(120).optional(),
@@ -27,6 +34,8 @@ const UpdateActivityBody = z.strictObject({
   description: z.string().max(2000).optional(),
   meeting_schedule: z.string().max(300).optional(),
   active: z.boolean().optional(),
+  fee_id: FeeId,
+  price_minor: PriceMinor,
 }).refine((body) => Object.keys(body).length > 0, "At least one field is required");
 const UpdateMemberBody = z.strictObject({ role: z.string().min(1).max(60).nullable() });
 
@@ -38,7 +47,7 @@ export async function registerActivitiesRoutes(app: FastifyInstance, pool: AppPo
     const body = parseOrThrow(CreateBody, request.body, "name and category are required");
     const activity = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.activity.write", { ip, deferAudit: true });
-      return createActivity(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body });
+      return createActivity(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, onMoneyChange: () => requirePermission(tx, auth.authz, "resource.finance.write", { ip, deferAudit: true }) });
     });
     return reply.status(201).send({ activity });
   });
@@ -58,7 +67,15 @@ export async function registerActivitiesRoutes(app: FastifyInstance, pool: AppPo
     const body = parseOrThrow(UpdateActivityBody, request.body, "At least one editable field is required");
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.activity.write", { ip, deferAudit: true });
-      return { activity: await updateActivity(tx, { tenantId: params.tenantId, activityId: params.activityId, actorUserId: auth.user.id, ...body }) };
+      return {
+        activity: await updateActivity(tx, {
+          tenantId: params.tenantId,
+          activityId: params.activityId,
+          actorUserId: auth.user.id,
+          ...body,
+          onMoneyChange: () => requirePermission(tx, auth.authz, "resource.finance.write", { ip, deferAudit: true }),
+        }),
+      };
     });
   });
 
@@ -119,6 +136,7 @@ export async function registerActivitiesRoutes(app: FastifyInstance, pool: AppPo
         activityId: params.activityId,
         learnerId: body.learner_id,
         role: body.role,
+        replace: body.replace,
         actorUserId: auth.user.id,
       });
     });

@@ -468,7 +468,8 @@ const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
 };
 
 const EXPECTED_ACTIVITIES_UPDATE_COLUMNS: Record<string, string[]> = {
-  activities: ["active", "archived_at", "category", "description", "meeting_schedule", "name"],
+  // Migration 185 (activity fees) adds the activity fee and the activity's own price: set with resource.finance.write (the route asks for it).
+  activities: ["active", "archived_at", "category", "description", "fee_id", "meeting_schedule", "name", "price_minor"],
   activity_members: ["role"],
 };
 

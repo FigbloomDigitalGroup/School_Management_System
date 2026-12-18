@@ -297,8 +297,8 @@ export async function createFee(
     applies_to: FeeScope;
     form_level?: number | null;
     amounts: Array<{ term_id: string; amount_minor: number }>;
-    /** 'fixed' (default) or 'transport' (priced from the fare bands). 'activity' arrives with slice 3. */
-    source?: "fixed" | "transport";
+    /** 'fixed' (default), 'transport' (priced from the fare bands) or 'activity' (priced by the activity a learner joins); fixed at creation: a fee's source never changes. */
+    source?: PublicFee["source"];
     unit_period?: UnitPeriod;
     unit_count?: number;
     ip?: string | null;
@@ -312,6 +312,7 @@ export async function createFee(
   const unit_count = input.unit_count ?? 1;
   checkUnit(source, unit_period, unit_count);
   if (source === "transport" && input.optional) throw validationError("A transport fee is billed to every rider, so it cannot be optional");
+  if (input.optional && source !== "fixed") throw validationError("Only a fixed fee can be optional");
   checkAmounts(input.amounts, false, source);
   if (input.category_id) await assertCategoryUsable(tx, input.tenantId, input.category_id);
   await assertTermsInSchool(tx, input.tenantId, input.amounts.map((a) => a.term_id));
@@ -411,11 +412,14 @@ export async function updateFee(
     amounts?: FeeAmount[];
     unit_period?: UnitPeriod;
     unit_count?: number;
+    /** Accepted so a client may send back what it read; a fee's source cannot change. */
+    source?: PublicFee["source"];
     ip?: string | null;
   },
 ): Promise<PublicFee> {
   const before = await getFee(tx, { tenantId: input.tenantId, feeId: input.feeId, lock: true });
   if (!before.active) throw validationError("An archived fee cannot change");
+  if (input.source !== undefined && input.source !== before.source) throw validationError("A fee's source cannot be changed");
   if (input.amounts) checkAmounts(input.amounts, true, before.source);
   const unit_period = input.unit_period ?? before.unit_period;
   const unit_count = input.unit_count ?? before.unit_count;

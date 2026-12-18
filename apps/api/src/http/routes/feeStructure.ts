@@ -34,6 +34,9 @@ const UnitPeriod = z.enum(["term", "month"]);
 const UnitCount = z.number().int().min(1).max(12);
 const Scope = z.enum(["all", "boarders", "day", "form_level"]);
 const FormLevel = z.number().int().min(1).max(12).nullable().optional();
+/** The kinds of fee a request may name (POST creates one; PATCH only accepts the fee's own, a source never changes). */
+const FEE_SOURCES = ["fixed", "transport", "activity"] as const;
+const FeeSourceField = z.enum(FEE_SOURCES).optional();
 
 const FeeCategoryBody = z.strictObject({
   name: z.string().min(1).max(80),
@@ -67,11 +70,11 @@ const FeeBody = z.strictObject({
   frequency: z.enum(["term", "year"]).optional(),
   new_learners_only: z.boolean().optional(),
   optional: z.boolean().optional(),
-  source: z.enum(["fixed", "transport"]).optional(),
   unit_period: UnitPeriod.optional(),
   unit_count: UnitCount.optional(),
   applies_to: Scope,
   form_level: FormLevel,
+  source: FeeSourceField,
   amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: FeeMinor })).max(24),
 });
 const FeePatch = z
@@ -85,6 +88,7 @@ const FeePatch = z
     unit_count: UnitCount.optional(),
     applies_to: Scope.optional(),
     form_level: FormLevel,
+    source: FeeSourceField,
     amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: FeeMinor.nullable() })).max(24).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "at least one field" });

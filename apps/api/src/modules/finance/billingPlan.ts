@@ -1,6 +1,7 @@
 import type { Tx } from "../../db/sql.js";
 import { AppError, validationError } from "../../http/errors.js";
 import { getTermById, type PublicTerm } from "../academics/structure.js";
+import { loadActivityBilling } from "./activityFees.js";
 import { feeApplies, toMinor, type FeeScope } from "./money.js";
 
 /**
@@ -13,8 +14,9 @@ import { feeApplies, toMinor, type FeeScope } from "./money.js";
  *   2. F.new_learners_only requires L.new_admission
  *   3. F.optional requires a choice (L, F)
  *   4. F.frequency = 'year' is skipped when L already has a live (not voided) invoice LINE for F in any term of Y
- *   5. F.source: `fixed` bills I.amount_minor; `transport` bills the learner's stop's fare band price for their trip type x the fee's
- *      `unit_count` (resolveAmount); `activity` is resolved by a later slice. Riding (a `learner_transport` row) is the opt-in to a
+ *   5. F.source: `fixed` bills I.amount_minor; `activity` bills the members of an activity of the fee at the activity's price (activityFees.ts,
+ *      read before resolveAmount, so a non-member is skipped and never reaches it); `transport` bills the learner's stop's fare band price
+ *      for their trip type x the fee's `unit_count` (resolveAmount). Riding (a `learner_transport` row) is the opt-in to a
  *      transport fee. A rider who cannot be priced (no stop, a stop with no band, a band that is switched off, a one-way rider on a
  *      band with no one-way price) is never skipped silently: it is a `problem`, the preview lists it and `billTerm` refuses.
  * A learner already billed for the term is skipped; a sum of zero bills nothing.
@@ -258,6 +260,9 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
     for (const r of rows.rows) billedThisYear.add(`${r.learner_id}:${r.fee_id}`);
   }
 
+  // rule 5, activity fees (slice 3, activityFees.ts): who is a member of which activity of the fees this term bills
+  const activityBilling = await loadActivityBilling(tx, input.tenantId, [...new Set(items.rows.filter((it) => it.source === "activity").map((it) => it.fee_id))]);
+
   const toCreate: PlannedInvoice[] = [];
   let already = 0;
   let nothing = 0;
@@ -273,6 +278,12 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
       if (it.new_learners_only && !learner.new_admission) continue; // 2
       if (it.optional && !chosen.has(`${learner.id}:${it.fee_id}`)) continue; // 3
       if (it.frequency === "year" && billedThisYear.has(`${learner.id}:${it.fee_id}`)) continue; // 4
+      if (it.source === "activity") {
+        // 5, activity: billed only to a member of an activity of the fee, at that activity's price (else the item's amount)
+        const line = activityBilling.plannedLine(it, learner.id);
+        if (line) lines.push(line);
+        continue;
+      }
       const resolved = resolveAmount(it, learner, riders, book); // 5
       if (resolved.kind === "skip") continue;
       if (resolved.kind === "problem") {
