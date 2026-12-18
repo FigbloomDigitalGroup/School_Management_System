@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(61); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report)
+    expect(financeOps().length).toBe(68); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + uniform (migration 186: price list get/post/patch, sales list/sell/void, report)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -184,6 +184,16 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     const detail = await call("GET", `${F}/invoices/{invoiceId}`, v);
     v.chargeId = detail.charges[0].id;
     await call("POST", `${F}/invoices/{invoiceId}/charges/{chargeId}/void`, v, { reason: "Book found" });
+    // uniform (migration 186): price list, a sale on the invoice, its void (the invoice total is back to what it was before the adjustment below) and the report
+    const trackSuit = (await call("POST", `${F}/uniform/items`, v, { name: "Track suit", size_label: "32-34", price_minor: 180_000, applies_to: "all" })).uniform_item.id as string;
+    await call("PATCH", `${F}/uniform/items/{itemId}`, { ...v, itemId: trackSuit }, { price_minor: 190_000 });
+    await call("GET", `${F}/uniform/items`, v, undefined, "?active=true");
+    const soldUniform = await call("POST", `${F}/uniform/sales`, v, { learner_id: learner, lines: [{ uniform_item_id: trackSuit, quantity: 2 }] });
+    expect(soldUniform.invoice.charges_minor).toBe(380_000);
+    await call("GET", `${F}/uniform/sales`, v, undefined, `?learner_id=${learner}&voided=false`);
+    const voidedUniform = await call("POST", `${F}/uniform/sales/{saleId}/void`, { ...v, saleId: soldUniform.uniform_sales[0].id }, { reason: "Wrong size" });
+    expect(voidedUniform.invoice.charges_minor).toBe(0);
+    await call("GET", `${F}/reports/uniform`, v, undefined, "?from=2020-01-01&to=2035-12-31");
     await call("POST", `${F}/invoices/{invoiceId}/adjustments`, v, { expected_total_minor: 5_000_000, new_total_minor: 4_900_000, reason: "Bursary" });
 
     const proof = await call("POST", `${F}/proofs`, v, { invoice_id: v.invoiceId, sms_text: "QCT1234567 Confirmed. Ksh1,000.00 paid to the school.", txn_code: "QCT1234567", txn_source: "mpesa", txn_amount_minor: 100_000 });

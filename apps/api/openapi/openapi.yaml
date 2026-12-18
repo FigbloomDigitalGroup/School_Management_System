@@ -29492,6 +29492,413 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/finance/uniform/items:
+    get:
+      tags:
+        - finance
+      summary: List the uniform price list
+      description: "Every item and size the school sells, by name and size. `active=true` lists only what can be sold now,
+        `active=false` only deactivated items. Not paged (a price list holds at most 500 items). Permissions:
+        `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school
+        administrators and holders of the Fees admin area). Manual charges of any amount stay
+        `resource.finance.administer`."
+      operationId: financeListUniformItems
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: active
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - uniform_items
+                properties:
+                  uniform_items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceUniformItem"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - finance
+      summary: Add an item to the uniform price list
+      description: "A name (1-80 characters), an optional size (at most 20 characters), a price in whole shillings and an
+        audience: `all`, or one `form_level` (1-12; the learner's class level in the academic year of the current term).
+        Unique per name, size and audience ignoring case and spacing (409). Permissions: `resource.finance.read` to read,
+        `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the
+        Fees admin area). Manual charges of any amount stay `resource.finance.administer`."
+      operationId: financeCreateUniformItem
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceCreateUniformItemRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - uniform_item
+                properties:
+                  uniform_item:
+                    $ref: "#/components/schemas/FinanceUniformItem"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/uniform/items/{itemId}:
+    patch:
+      tags:
+        - finance
+      summary: Change a uniform price list item
+      description: "Any field, including `active: false` to take an item off the list (an item is never deleted). A new price
+        applies to later sales only: past sales and the charges they put on invoices keep the price they were sold at.
+        Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price
+        list (school administrators and holders of the Fees admin area). Manual charges of any amount stay
+        `resource.finance.administer`."
+      operationId: financePatchUniformItem
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinancePatchUniformItemRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - uniform_item
+                properties:
+                  uniform_item:
+                    $ref: "#/components/schemas/FinanceUniformItem"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/uniform/sales:
+    get:
+      tags:
+        - finance
+      summary: List uniform sales
+      description: "Newest first, filtered by `learner_id`, `invoice_id`, `term_id` and `voided` (true: only voided sales,
+        false: only live ones; a sale whose charge an administrator voided counts as voided). Paged (FIG-1621): `limit`
+        1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Permissions:
+        `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school
+        administrators and holders of the Fees admin area). Manual charges of any amount stay
+        `resource.finance.administer`."
+      operationId: financeListUniformSales
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learner_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: invoice_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: term_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: voided
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - uniform_sales
+                  - page
+                properties:
+                  uniform_sales:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceUniformSale"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - finance
+      summary: Sell uniform to a learner
+      description: "Puts the items on the learner's live invoice for the CURRENT term as charges, one charge and one sale per
+        line, in one transaction (the invoice total and balance follow by the existing rules). A line names a price list
+        item and a quantity (1-20, an item at most once): the amount is the price list's price times the quantity, there
+        is no free amount. 404: an item or the learner does not exist. 422: the learner has no live invoice for the
+        current term (\"Bill the term for this learner first\"), an item is deactivated, or an item's audience does not
+        fit the learner. An `Idempotency-Key` makes a repeated request answer the same lines instead of selling twice.
+        Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price
+        list (school administrators and holders of the Fees admin area). Manual charges of any amount stay
+        `resource.finance.administer`."
+      operationId: financeSellUniform
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceSellUniformRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FinanceUniformSold"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Bill the term for this learner first (no live invoice for the current term), the item is no longer on the
+            price list, the item's audience does not fit the learner, or the Idempotency-Key was already used for a
+            different request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/tenants/{tenantId}/finance/uniform/sales/{saleId}/void:
+    post:
+      tags:
+        - finance
+      summary: Void a uniform sale
+      description: "Voids the sale's charge (final; the sale and the charge are kept) so the invoice total and balance fall by
+        the sale's total. Refused with 409 when the learner has already paid past what would remain on the invoice, and
+        when the sale is already voided. Permissions: `resource.finance.read` to read, `resource.finance.write` to sell,
+        void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges
+        of any amount stay `resource.finance.administer`."
+      operationId: financeVoidUniformSale
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: saleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceReasonRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FinanceUniformVoided"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/reports/uniform:
+    get:
+      tags:
+        - finance
+      summary: Uniform sales report
+      description: "What a date range (`from` and `to`, YYYY-MM-DD, inclusive, the school's own calendar days of the day each
+        sale was made; each optional) sold: quantity and revenue per item and size and per learner, live sales only, plus
+        the number and total of voided sales. Revenue is what was put on invoices; like every fee report it says nothing
+        about what was paid. Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale
+        and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount
+        stay `resource.finance.administer`."
+      operationId: financeUniformReport
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - uniform_report
+                properties:
+                  uniform_report:
+                    $ref: "#/components/schemas/FinanceUniformReport"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /v1/tenants/{tenantId}/learners/nemis-export:
     get:
       tags:
@@ -45739,6 +46146,338 @@ components:
                 type: string
               reason:
                 type: string
+    FinanceUniformItem:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - size_label
+        - price_minor
+        - applies_to
+        - form_level
+        - active
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        size_label:
+          type:
+            - string
+            - "null"
+          description: The size this item is priced for ("32-34"), or null when the item has one size.
+        price_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. Whole shillings, always more than 0.
+        applies_to:
+          type: string
+          enum:
+            - all
+            - form_level
+        form_level:
+          type:
+            - integer
+            - "null"
+        active:
+          type: boolean
+          description: An item is deactivated instead of deleted; it can no longer be sold, past sales keep their own snapshot.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    FinanceUniformSale:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - batch_id
+        - learner_id
+        - admission_no
+        - learner_name
+        - invoice_id
+        - term_id
+        - uniform_item_id
+        - item_name
+        - size_label
+        - quantity
+        - unit_minor
+        - total_minor
+        - charge_id
+        - sold_by
+        - created_at
+        - voided_at
+        - void_reason
+      properties:
+        id:
+          type: string
+          format: uuid
+        batch_id:
+          type: string
+          format: uuid
+          description: The lines of one sale request share a batch id.
+        learner_id:
+          type: string
+          format: uuid
+        admission_no:
+          type: string
+        learner_name:
+          type: string
+        invoice_id:
+          type: string
+          format: uuid
+        term_id:
+          type: string
+          format: uuid
+        uniform_item_id:
+          type: string
+          format: uuid
+        item_name:
+          type: string
+          description: The item's name when it was sold (a snapshot).
+        size_label:
+          type:
+            - string
+            - "null"
+          description: The item's size when it was sold (a snapshot).
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 20
+        unit_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. The item's price when it was sold (a snapshot).
+        total_minor:
+          type: integer
+          description: "Money in minor units (cents; 100 = KES 1). Never a float. `quantity` times `unit_minor`: the amount of the
+            sale's charge on the invoice."
+        charge_id:
+          type: string
+          format: uuid
+          description: The invoice charge this sale put on the learner's invoice (one charge per sale).
+        sold_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        voided_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: Set when the sale was voided, through the sale or by an administrator voiding its charge.
+        void_reason:
+          type:
+            - string
+            - "null"
+    FinanceUniformSold:
+      type: object
+      additionalProperties: false
+      required:
+        - uniform_sales
+        - invoice
+      properties:
+        uniform_sales:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceUniformSale"
+        invoice:
+          $ref: "#/components/schemas/FinanceInvoice"
+    FinanceUniformVoided:
+      type: object
+      additionalProperties: false
+      required:
+        - uniform_sale
+        - invoice
+      properties:
+        uniform_sale:
+          $ref: "#/components/schemas/FinanceUniformSale"
+        invoice:
+          $ref: "#/components/schemas/FinanceInvoice"
+    FinanceUniformReport:
+      type: object
+      additionalProperties: false
+      required:
+        - from
+        - to
+        - total_quantity
+        - total_revenue_minor
+        - voided_sales
+        - voided_minor
+        - by_item
+        - by_learner
+      properties:
+        from:
+          type:
+            - string
+            - "null"
+          format: date
+        to:
+          type:
+            - string
+            - "null"
+          format: date
+        total_quantity:
+          type: integer
+          description: Items sold (live sales only).
+        total_revenue_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. What live sales put on invoices as uniform
+            charges. Payments settle an invoice, not a charge, so this says nothing about what was paid.
+        voided_sales:
+          type: integer
+          description: Sales in the range that were voided (through the sale or by voiding their charge).
+        voided_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. The total of those voided sales.
+        by_item:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - uniform_item_id
+              - item_name
+              - size_label
+              - quantity
+              - revenue_minor
+            properties:
+              uniform_item_id:
+                type: string
+                format: uuid
+              item_name:
+                type: string
+              size_label:
+                type:
+                  - string
+                  - "null"
+              quantity:
+                type: integer
+              revenue_minor:
+                type: integer
+                description: Money in minor units (cents; 100 = KES 1). Never a float.
+        by_learner:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - learner_id
+              - admission_no
+              - full_name
+              - quantity
+              - revenue_minor
+            properties:
+              learner_id:
+                type: string
+                format: uuid
+              admission_no:
+                type: string
+              full_name:
+                type: string
+              quantity:
+                type: integer
+              revenue_minor:
+                type: integer
+                description: Money in minor units (cents; 100 = KES 1). Never a float.
+    FinanceCreateUniformItemRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        size_label:
+          anyOf:
+            - type: string
+              maxLength: 20
+            - type: "null"
+        price_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000000000
+        applies_to:
+          type: string
+          enum:
+            - all
+            - form_level
+        form_level:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 12
+            - type: "null"
+      required:
+        - name
+        - price_minor
+        - applies_to
+      additionalProperties: false
+    FinancePatchUniformItemRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        size_label:
+          anyOf:
+            - type: string
+              maxLength: 20
+            - type: "null"
+        price_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000000000
+        applies_to:
+          type: string
+          enum:
+            - all
+            - form_level
+        form_level:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 12
+            - type: "null"
+        active:
+          type: boolean
+      additionalProperties: false
+    FinanceSellUniformRequest:
+      type: object
+      properties:
+        learner_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        lines:
+          minItems: 1
+          maxItems: 30
+          type: array
+          items:
+            type: object
+            properties:
+              uniform_item_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 20
+            required:
+              - uniform_item_id
+              - quantity
+            additionalProperties: false
+      required:
+        - learner_id
+        - lines
+      additionalProperties: false
     NemisLearnerRow:
       type: object
       required: [id, admission_no, full_name, upi_no, birth_cert_no, nemis_synced_at]

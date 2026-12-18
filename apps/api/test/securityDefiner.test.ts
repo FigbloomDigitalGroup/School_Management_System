@@ -496,6 +496,9 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "finance_fees_guard()": { secdef: false, grantees: [], why: "trigger; a fee cannot move or change its source; archive is one-way and final" },
   "finance_fee_items_fee_rules()": { secdef: false, grantees: [], why: "trigger; an item without a fee gets one (the previous release), an item never changes fee, a fixed or activity amount is above zero" },
   "finance_fee_choices_guard()": { secdef: false, grantees: [], why: "trigger; a choice is only recorded for an optional fixed fee" },
+  // Migration 186 (uniform). Invoker triggers: RLS applies.
+  "finance_uniform_items_guard()": { secdef: false, grantees: [], why: "trigger; a uniform item cannot move; stamps updated_at" },
+  "finance_uniform_sales_guard()": { secdef: false, grantees: [], why: "trigger; a sale needs its own live charge on the same invoice for the same amount; only the void columns change, once, after the charge is voided" },
   // Migration 038 (M-Pesa, proofs, reconciliation).
   "finance_mpesa_tenant_for_checkout(text)": {
     secdef: true,
