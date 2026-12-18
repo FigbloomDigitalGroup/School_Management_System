@@ -1,6 +1,6 @@
 import {
   parseShillings, targetYearLabel, yearLabel, yearSortKey,
-  type ApiFee, type ApiFeeCategory, type FeeAudienceValue, type FeeFrequencyValue, type NewStructuredFee, type YearGroup,
+  type ApiFee, type ApiFeeCategory, type FeeAudienceValue, type FeeFrequencyValue, type FeeUnitPeriodValue, type NewStructuredFee, type YearGroup,
   type apiUpdateFee,
 } from "@figbloom/shared";
 
@@ -70,12 +70,26 @@ export function feeTags(fee: Pick<ApiFee, "frequency" | "optional" | "new_learne
   ];
 }
 
+/** What the sheet shows in place of an amount for a transport fee. */
+export const PRICED_BY_BAND = "Priced by route band";
+
+/** Said under the sheet's total when there is a transport fee: it is left out of that total because it has no single amount. */
+export const TRANSPORT_TOTAL_NOTE = "Transport is priced by route band for each rider's stop, so it is not in this total.";
+
+/** The tags of a transport fee: that it is one, and what one bill covers (a term, or a number of months). */
+export function transportTags(fee: Pick<ApiFee, "unit_period" | "unit_count">): string[] {
+  const unit = fee.unit_period === "month" ? (fee.unit_count > 1 ? `${fee.unit_count} months` : "Per month") : "Per term";
+  return ["Transport", unit];
+}
+
 // ---------------------------------------------------------------- the sheet
 
 export interface SheetRow {
   fee: ApiFee;
   audience: string;
   tags: string[];
+  /** A transport fee: its amount is not a number on the sheet (each rider pays their stop's fare band price); a cell with an amount only says the fee is billed that term. */
+  pricedByBand: boolean;
   /** One per term column, in minor units; null where the fee is not billed that term. */
   cells: (number | null)[];
 }
@@ -98,6 +112,8 @@ export interface Sheet {
    * aimed at boarders, day scholars or one year group). Null where nothing is set. Never a paid figure.
    */
   everyLearner: (number | null)[];
+  /** Transport fees on the sheet: they are priced by route band, so `everyLearner` leaves them out. */
+  transportFees: number;
 }
 
 const byName = (a: { name: string; id: string }, b: { name: string; id: string }) =>
@@ -110,7 +126,11 @@ const byName = (a: { name: string; id: string }, b: { name: string; id: string }
 export function buildSheet(fees: readonly ApiFee[], categories: readonly ApiFeeCategory[], terms: readonly SheetTerm[], groups: readonly YearGroup[]): Sheet {
   const rowOf = (fee: ApiFee): SheetRow => {
     const amountByTerm = new Map(fee.items.map((i) => [i.term_id, i.amount_minor]));
-    return { fee, audience: audienceLabel(fee, groups), tags: feeTags(fee), cells: terms.map((t) => amountByTerm.get(t.id) ?? null) };
+    const transport = fee.source === "transport";
+    return {
+      fee, audience: audienceLabel(fee, groups), tags: [...(transport ? transportTags(fee) : []), ...feeTags(fee)], pricedByBand: transport,
+      cells: terms.map((t) => amountByTerm.get(t.id) ?? null),
+    };
   };
   const ordered = [...categories].sort((a, b) => a.sort_order - b.sort_order || byName(a, b));
   const feesOf = (categoryId: string | null) => fees.filter((f) => f.category_id === categoryId).sort(byName).map(rowOf);
@@ -131,12 +151,12 @@ export function buildSheet(fees: readonly ApiFee[], categories: readonly ApiFeeC
   const other = feesOf(null);
   if (other.length > 0) sections.push({ key: "other", title: "Other", inactive: false, rows: other });
 
-  const plain = fees.filter((f) => f.frequency === "term" && !f.optional && !f.new_learners_only && f.applies_to === "all");
+  const plain = fees.filter((f) => f.source !== "transport" && f.frequency === "term" && !f.optional && !f.new_learners_only && f.applies_to === "all");
   const everyLearner = terms.map((t) => {
     const amounts = plain.map((f) => f.items.find((i) => i.term_id === t.id)?.amount_minor).filter((a): a is number => a !== undefined);
     return amounts.length === 0 ? null : amounts.reduce((a, b) => a + b, 0);
   });
-  return { terms: [...terms], sections, feeCount: fees.length, everyLearner };
+  return { terms: [...terms], sections, feeCount: fees.length, everyLearner, transportFees: fees.filter((f) => f.source === "transport").length };
 }
 
 // ---------------------------------------------------------------- the fee form
@@ -153,6 +173,41 @@ export interface FeeForm {
   newLearnersOnly: boolean;
   /** What was typed per term id, whole shillings; blank means the fee is not billed that term. */
   amounts: Record<string, string>;
+  /**
+   * What kind of fee this is; absent means a fixed fee (the amounts above). `transport`: no amount is typed, the fee is billed to every rider at
+   * the price of their stop's fare band. Only set when adding (the API takes the kind at creation and never changes it).
+   */
+  kind?: "fixed" | "transport";
+  /** Transport only: what the band's price covers, one term or one month. */
+  unitPeriod?: FeeUnitPeriodValue;
+  /** Transport only: how many months one bill covers, as typed ("3"); used when `unitPeriod` is month. */
+  unitCount?: string;
+  /** Transport only: the terms of the year the fee is billed in. */
+  billedTerms?: Record<string, boolean>;
+}
+
+export const KIND_OPTIONS: { value: "fixed" | "transport"; label: string }[] = [
+  { value: "fixed", label: "A fee with an amount" },
+  { value: "transport", label: "Transport (priced by route band)" },
+];
+
+export const UNIT_OPTIONS: { value: FeeUnitPeriodValue; label: string }[] = [
+  { value: "term", label: "One term" },
+  { value: "month", label: "A number of months" },
+];
+
+export const isTransportForm = (form: Pick<FeeForm, "kind">): boolean => form.kind === "transport";
+
+/**
+ * The form with the kind of fee changed (adding a fee). Transport is never optional and starts billed in every term of the year at the
+ * band's price for one term; going back to a fixed fee leaves what was typed in the amount boxes as it was.
+ */
+export function withKind(form: FeeForm, kind: "fixed" | "transport", terms: readonly SheetTerm[]): FeeForm {
+  if (kind === "fixed") return { ...form, kind: "fixed" };
+  return {
+    ...form, kind: "transport", optional: false, unitPeriod: form.unitPeriod ?? "term", unitCount: form.unitCount ?? "1",
+    billedTerms: form.billedTerms ?? Object.fromEntries(terms.map((t) => [t.id, true])),
+  };
 }
 
 export function emptyFeeForm(terms: readonly SheetTerm[]): FeeForm {
@@ -164,7 +219,7 @@ export function emptyFeeForm(terms: readonly SheetTerm[]): FeeForm {
 
 export function formFromFee(fee: ApiFee, terms: readonly SheetTerm[]): FeeForm {
   const amountByTerm = new Map(fee.items.map((i) => [i.term_id, i.amount_minor]));
-  return {
+  const base = {
     name: fee.name,
     categoryId: fee.category_id ?? "",
     frequency: fee.frequency,
@@ -177,9 +232,18 @@ export function formFromFee(fee: ApiFee, terms: readonly SheetTerm[]): FeeForm {
       return [t.id, minor === undefined ? "" : String(minor / 100)];
     })),
   };
+  if (fee.source !== "transport") return base;
+  return {
+    ...base,
+    amounts: Object.fromEntries(terms.map((t) => [t.id, ""])),
+    kind: "transport",
+    unitPeriod: fee.unit_period,
+    unitCount: String(fee.unit_count),
+    billedTerms: Object.fromEntries(terms.map((t) => [t.id, amountByTerm.has(t.id)])),
+  };
 }
 
-export type FeeFormField = "name" | "year" | "amounts";
+export type FeeFormField = "name" | "year" | "amounts" | "unitCount";
 export type FeeFormErrors = Partial<Record<FeeFormField, string>>;
 
 /** What the form's amounts say: a term's amount in cents, or null (blank: not billed that term). Per-term problems are reported together. */
@@ -213,10 +277,52 @@ function readIdentity(form: FeeForm): { ok: true; name: string; formLevel: numbe
   return Object.keys(errors).length > 0 ? { ok: false, errors } : { ok: true, name, formLevel };
 }
 
+/** What one transport bill covers, as the API takes it: a term (one), or 1 to 12 months. */
+export function readUnit(form: Pick<FeeForm, "unitPeriod" | "unitCount">): { ok: true; unitPeriod: FeeUnitPeriodValue; unitCount: number } | { ok: false; message: string } {
+  if ((form.unitPeriod ?? "term") === "term") return { ok: true, unitPeriod: "term", unitCount: 1 };
+  const text = (form.unitCount ?? "").trim();
+  const n = Number(text);
+  if (!/^\d+$/.test(text) || n < 1 || n > 12) return { ok: false, message: "Enter how many months one bill covers, from 1 to 12." };
+  return { ok: true, unitPeriod: "month", unitCount: n };
+}
+
+/** The terms a transport form is billed in, in the year's order. */
+function billedTermsOf(form: Pick<FeeForm, "billedTerms">, terms: readonly SheetTerm[]): SheetTerm[] {
+  return terms.filter((t) => form.billedTerms?.[t.id] === true);
+}
+
 export type NewFeeResult = { ok: true; input: NewStructuredFee } | { ok: false; errors: FeeFormErrors };
+
+/** A new transport fee: no amount is typed; every term it is billed in carries 0 (the price comes from the fare bands). */
+function newTransportInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeResult {
+  const identity = readIdentity(form);
+  const errors: FeeFormErrors = identity.ok ? {} : { ...identity.errors };
+  const unit = readUnit(form);
+  if (!unit.ok) errors.unitCount = unit.message;
+  const billed = billedTermsOf(form, terms);
+  if (billed.length === 0) errors.amounts = "Tick at least one term the fee is billed in.";
+  if (!identity.ok || !unit.ok || Object.keys(errors).length > 0) return { ok: false, errors };
+  return {
+    ok: true,
+    input: {
+      name: identity.name,
+      categoryId: form.categoryId || null,
+      frequency: form.frequency,
+      newLearnersOnly: form.newLearnersOnly,
+      optional: false,
+      appliesTo: form.appliesTo,
+      formLevel: identity.formLevel,
+      source: "transport",
+      unitPeriod: unit.unitPeriod,
+      unitCount: unit.unitCount,
+      amounts: billed.map((t) => ({ termId: t.id, amountCents: 0 })),
+    },
+  };
+}
 
 /** A new fee, ready to send (`apiCreateFee`): at least one term has an amount. */
 export function newFeeInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeResult {
+  if (isTransportForm(form)) return newTransportInput(form, terms);
   const identity = readIdentity(form);
   const errors: FeeFormErrors = identity.ok ? {} : { ...identity.errors };
   const read = readAmounts(form, terms);
@@ -253,6 +359,7 @@ export type FeeChangeResult = { ok: true; change: FeeChange | null } | { ok: fal
  * (or null), because the API checks the pair together.
  */
 export function feeChange(original: ApiFee, form: FeeForm, terms: readonly SheetTerm[]): FeeChangeResult {
+  if (original.source === "transport") return transportChange(original, form, terms);
   const identity = readIdentity(form);
   const errors: FeeFormErrors = identity.ok ? {} : { ...identity.errors };
   const read = readAmounts(form, terms);
@@ -277,8 +384,39 @@ export function feeChange(original: ApiFee, form: FeeForm, terms: readonly Sheet
   return { ok: true, change: Object.keys(change).length === 0 ? null : change };
 }
 
+/**
+ * What to send to change a transport fee: the same fields as a fixed fee (never `optional`: a transport fee cannot be), the unit, and which
+ * terms it is billed in (a term newly ticked is sent with amount 0, one unticked with null, which archives that term's item).
+ */
+function transportChange(original: ApiFee, form: FeeForm, terms: readonly SheetTerm[]): FeeChangeResult {
+  const identity = readIdentity(form);
+  const errors: FeeFormErrors = identity.ok ? {} : { ...identity.errors };
+  const unit = readUnit(form);
+  if (!unit.ok) errors.unitCount = unit.message;
+  if (!identity.ok || !unit.ok || Object.keys(errors).length > 0) return { ok: false, errors };
+
+  const change: FeeChange = {};
+  if (identity.name !== original.name) change.name = identity.name;
+  const categoryId = form.categoryId || null;
+  if (categoryId !== original.category_id) change.categoryId = categoryId;
+  if (form.frequency !== original.frequency) change.frequency = form.frequency;
+  if (form.newLearnersOnly !== original.new_learners_only) change.newLearnersOnly = form.newLearnersOnly;
+  if (form.appliesTo !== original.applies_to || identity.formLevel !== original.form_level) {
+    change.appliesTo = form.appliesTo;
+    change.formLevel = identity.formLevel;
+  }
+  if (unit.unitPeriod !== original.unit_period) change.unitPeriod = unit.unitPeriod;
+  if (unit.unitCount !== original.unit_count) change.unitCount = unit.unitCount;
+  const before = new Set(original.items.map((i) => i.term_id));
+  const billed = new Set(billedTermsOf(form, terms).map((t) => t.id));
+  const amounts = terms.flatMap((t) => (billed.has(t.id) === before.has(t.id) ? [] : [{ termId: t.id, amountCents: billed.has(t.id) ? 0 : null }]));
+  if (amounts.length > 0) change.amounts = amounts;
+  return { ok: true, change: Object.keys(change).length === 0 ? null : change };
+}
+
 /** Whether the fee is left with no amount in any term of the year shown (a change that blanks every term). It is then not billed this year. */
 export function blanksEveryTerm(original: ApiFee, form: FeeForm, terms: readonly SheetTerm[]): boolean {
+  if (original.source === "transport") return original.items.length > 0 && billedTermsOf(form, terms).length === 0;
   const read = readAmounts(form, terms);
   return read.ok && original.items.length > 0 && read.amounts.every((a) => a.amountCents === null);
 }

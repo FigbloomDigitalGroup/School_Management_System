@@ -1,11 +1,14 @@
 import { formatMoney } from "@figbloom/shared";
 import { Mono } from "../../components/ui/DataTable";
 import { alreadyBilledLine, newComersLine, nothingMessage, nothingToBillLine, willBillLine, type PreviewView } from "./BillingPreviewView";
+import { transportProblemHint } from "./TransportPricesView";
 
 /**
  * What the server says billing a term would do (Bill-a-term window, API build): the invoices that would be created and their total, the
  * new comers charged one-off fees, who is already billed, who has nothing to bill, totals per heading and per fee, and anything the server
- * could not price. It only draws `previewView`; every figure is the server's.
+ * could not price. It only draws `previewView`; every figure is the server's. A transport problem (a rider with no stop, a stop with no fare
+ * band, a switched-off band, a band with no one-way price) already names its stops, bands and riders in the server's sentence, so the panel adds
+ * only the next step, and not the count again.
  */
 export function BillingPreviewPanel({ view, country }: { view: PreviewView; country: string }) {
   const money = (minor: number | null) => (minor === null ? "—" : formatMoney(minor, country));
@@ -17,12 +20,16 @@ export function BillingPreviewPanel({ view, country }: { view: PreviewView; coun
         <div role="alert" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3.5 py-3 text-[13px] leading-relaxed text-warn-ink">
           <p className="font-semibold">{view.blockedReason}</p>
           <ul className="mt-1.5 grid gap-1">
-            {view.problems.map((p) => (
-              <li key={`${p.code}:${p.message}`}>
-                {p.message}
-                {p.count > 1 && <span className="ml-1.5 font-mono text-[12px]">({p.count.toLocaleString()})</span>}
-              </li>
-            ))}
+            {view.problems.map((p) => {
+              const hint = transportProblemHint(p.code);
+              return (
+                <li key={`${p.code}:${p.message}`}>
+                  {p.message}
+                  {hint === null && p.count > 1 && <span className="ml-1.5 font-mono text-[12px]">({p.count.toLocaleString()})</span>}
+                  {hint !== null && <span className="mt-0.5 block text-[12px] opacity-90">{hint}</span>}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

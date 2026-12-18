@@ -10,7 +10,7 @@ function fee(over: Partial<ApiFee> = {}): ApiFee {
   seq += 1;
   return {
     id: `fee-${seq}`, name: `Fee ${seq}`, category_id: null, category_name: null, category_order: null, frequency: "term", new_learners_only: false, optional: true,
-    source: "fixed", applies_to: "all", form_level: null, active: true, archived_at: null, choices_count: 0,
+    source: "fixed", unit_period: "term", unit_count: 1, applies_to: "all", form_level: null, active: true, archived_at: null, choices_count: 0,
     items: [{ id: `i-${seq}`, term_id: "t1", amount_minor: 150_000 }], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
     ...over,
   };

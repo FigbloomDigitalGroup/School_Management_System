@@ -13,7 +13,7 @@ const heading = (id: string, name: string, sort_order: number, active = true, fe
 const categories = [heading("cat-c", "Compulsory", 10, true, 3), heading("cat-o", "Optional", 20), heading("cat-x", "Retired", 30, false)];
 const fee = (over: Partial<ApiFee> = {}): ApiFee => ({
   id: "f1", name: "Maintenance", category_id: "cat-c", category_name: "Compulsory", category_order: 10, frequency: "year", new_learners_only: false, optional: false,
-  source: "fixed", applies_to: "all", form_level: null, active: true, archived_at: null, choices_count: 0,
+  source: "fixed", unit_period: "term", unit_count: 1, applies_to: "all", form_level: null, active: true, archived_at: null, choices_count: 0,
   items: [{ id: "i1", term_id: "t1", amount_minor: 50000 }], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", ...over,
 });
 const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
@@ -112,5 +112,41 @@ describe("the headings window", () => {
     expect(out).toContain("No headings yet.");
     expect(out).toContain("Fees with no heading are shown under “Other”.");
     expect(out).toContain("New heading");
+  });
+});
+
+describe("the fee form for transport", () => {
+  const transportFee = (over: Partial<ApiFee> = {}) => fee({
+    id: "f-bus", name: "Transport", category_id: null, category_name: null, frequency: "term", source: "transport", unit_period: "month", unit_count: 3,
+    items: [{ id: "i1", term_id: "t1", amount_minor: 0 }, { id: "i2", term_id: "t2", amount_minor: 0 }], ...over,
+  });
+
+  it("offers Transport as a kind of fee when adding, next to a fee with an amount", () => {
+    const out = form();
+    expect(out).toContain('id="fee-kind"');
+    expect(out).toContain(">A fee with an amount</option>");
+    expect(out).toContain(">Transport (priced by route band)</option>");
+    // a fixed fee is still the starting point: boxes for amounts, no terms to tick
+    expect(out).toContain('aria-label="Amount for Term 1"');
+    expect(out).not.toContain("Billed in Term 1");
+  });
+
+  it("edits a transport fee with the terms to tick and the unit, no amount boxes, and Optional switched off", () => {
+    const out = form({ fee: transportFee() });
+    expect(text(out)).toContain("Edit Transport");
+    expect(out).not.toContain('id="fee-kind"');
+    expect(out).not.toContain('aria-label="Amount for Term 1"');
+    expect(text(out)).toContain("Billed in, 2027");
+    expect(out).toMatch(/aria-label="Billed in Term 1"[^>]*checked|checked[^>]*aria-label="Billed in Term 1"/);
+    expect(out).not.toMatch(/aria-label="Billed in Term 3"[^>]*checked|checked[^>]*aria-label="Billed in Term 3"/);
+    expect(out).toContain('id="fee-unit-count"');
+    expect(out).toContain('value="3"');
+    expect(text(out)).toContain("No amount is typed here.");
+    expect(text(out)).toContain("A rider with no priced stop blocks billing");
+    expect(checkboxBefore(out, "Optional")).toContain("disabled");
+  });
+
+  it("asks for months only when the price covers a number of months", () => {
+    expect(form({ fee: transportFee({ unit_period: "term", unit_count: 1 }) })).not.toContain('id="fee-unit-count"');
   });
 });

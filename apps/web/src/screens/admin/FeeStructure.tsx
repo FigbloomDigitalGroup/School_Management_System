@@ -90,6 +90,7 @@ export function FeeStructure() {
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fees`)}>Back to Fees</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/optional-fees`)}>Optional fees</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure-report`)}>Billed per fee</Button>
+            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/transport-prices`)}>Transport prices</Button>
             <Button onClick={() => setHeadingsOpen(true)} disabled={!categoriesQ.data}>Headings</Button>
             <Button variant="accent" onClick={() => setEditing({ fee: null, categoryId: null })} disabled={!ready || terms.length === 0}>Add a fee</Button>
           </>

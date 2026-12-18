@@ -8,8 +8,8 @@ import { SelectField, TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
 import { confirmDialog } from "../../components/ui/Confirm";
 import {
-  AUDIENCE_OPTIONS, FREQUENCY_OPTIONS, blanksEveryTerm, categoryChoices, checkCategoryName, emptyFeeForm, feeChange, formFromFee, moveCategory, newFeeInput,
-  sameInEveryTerm, yearOptions, type FeeForm, type FeeFormErrors, type SheetTerm,
+  AUDIENCE_OPTIONS, FREQUENCY_OPTIONS, KIND_OPTIONS, UNIT_OPTIONS, blanksEveryTerm, categoryChoices, checkCategoryName, emptyFeeForm, feeChange, formFromFee, isTransportForm,
+  moveCategory, newFeeInput, sameInEveryTerm, withKind, yearOptions, type FeeForm, type FeeFormErrors, type SheetTerm,
 } from "./FeeStructureView";
 
 const CHECKBOX_STYLE = { accentColor: "#17402A" };
@@ -38,7 +38,8 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
   const [saving, setSaving] = useState(false);
   const change = (patch: Partial<FeeForm>) => setForm((f) => ({ ...f, ...patch }));
   const years = yearOptions(groups);
-  const optionalAllowed = fee === null || fee.source === "fixed";
+  const transport = isTransportForm(form);
+  const optionalAllowed = (fee === null || fee.source === "fixed") && !transport;
   const firstAmount = terms.map((t) => form.amounts[t.id]?.trim() ?? "").find((a) => a !== "") ?? "";
 
   async function save() {
@@ -89,6 +90,16 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
       <div className="grid gap-3.5">
         {failure && <p role="alert" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">{failure}</p>}
         <TextField id="fee-name" label="Name" value={form.name} maxLength={120} placeholder="e.g. School fees" error={errors.name} onChange={(e) => change({ name: e.target.value })} />
+        {fee === null && (
+          <SelectField
+            id="fee-kind"
+            label="Kind of fee"
+            value={form.kind ?? "fixed"}
+            options={KIND_OPTIONS}
+            hint={transport ? "Billed to every learner who rides the bus, at the price of their stop's fare band. Not optional: riding is the choice." : undefined}
+            onChange={(e) => setForm((f) => withKind(f, e.target.value as "fixed" | "transport", terms))}
+          />
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <SelectField id="fee-category" label="Heading" value={form.categoryId} options={categoryChoices(categories, fee?.category_id ?? "")} onChange={(e) => change({ categoryId: e.target.value })} />
           <SelectField
@@ -132,6 +143,9 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
         </div>
         {fee && <p className="text-[11.5px] text-ink-faint">A new name or a different Who pays applies to every term of this fee.</p>}
 
+        {transport ? (
+          <TransportTerms form={form} terms={terms} yearName={yearName} errors={errors} onChange={change} />
+        ) : (
         <fieldset className="grid gap-2 border-t border-line-soft pt-3" aria-describedby="fee-amounts-note">
           <legend className="mb-1 text-small font-semibold">Amount per term, {yearName}</legend>
           {terms.length === 0 ? (
@@ -166,8 +180,71 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
             </div>
           )}
         </fieldset>
+        )}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * What a transport fee has in place of amounts: the terms it is billed in, and what one bill covers (a term, or a number of months). No price is
+ * typed: each rider is billed the price of their stop's fare band for their trip type, set under Transport prices.
+ */
+function TransportTerms({ form, terms, yearName, errors, onChange }: {
+  form: FeeForm;
+  terms: SheetTerm[];
+  yearName: string;
+  errors: FeeFormErrors;
+  onChange: (patch: Partial<FeeForm>) => void;
+}) {
+  const period = form.unitPeriod ?? "term";
+  return (
+    <fieldset className="grid gap-3 border-t border-line-soft pt-3" aria-describedby="fee-transport-note">
+      <legend className="mb-1 text-small font-semibold">Billed in, {yearName}</legend>
+      {terms.length === 0 ? (
+        <p className="text-[12.5px] text-ink-muted">This academic year has no terms yet. Set them up under School settings first.</p>
+      ) : (
+        <div className="flex flex-wrap gap-x-5 gap-y-2">
+          {terms.map((t) => (
+            <label key={t.id} className="flex items-center gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                checked={form.billedTerms?.[t.id] === true}
+                onChange={(e) => onChange({ billedTerms: { ...form.billedTerms, [t.id]: e.target.checked } })}
+                style={CHECKBOX_STYLE}
+                aria-label={`Billed in ${t.label}`}
+              />
+              {t.label}
+            </label>
+          ))}
+        </div>
+      )}
+      {errors.amounts && <p role="alert" className="text-[11.5px] text-warn-ink">{errors.amounts}</p>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SelectField
+          id="fee-unit"
+          label="The band price covers"
+          value={period}
+          options={UNIT_OPTIONS}
+          onChange={(e) => onChange({ unitPeriod: e.target.value as FeeForm["unitPeriod"], unitCount: e.target.value === "term" ? "1" : form.unitCount ?? "1" })}
+        />
+        {period === "month" && (
+          <TextField
+            id="fee-unit-count"
+            label="Months in one bill"
+            value={form.unitCount ?? ""}
+            inputMode="numeric"
+            error={errors.unitCount}
+            hint="1 to 12. Three months bills three times the band's monthly price."
+            onChange={(e) => onChange({ unitCount: e.target.value })}
+          />
+        )}
+      </div>
+      <p id="fee-transport-note" className="text-[11.5px] leading-snug text-ink-faint">
+        No amount is typed here. Each rider is billed the price of their stop's fare band for their trip (two way or one way), set on the Transport prices page.
+        A rider with no priced stop blocks billing until it is fixed.
+      </p>
+    </fieldset>
   );
 }
 

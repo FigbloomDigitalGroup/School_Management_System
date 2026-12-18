@@ -50,6 +50,28 @@ describe("BillingPreviewPanel", () => {
     expect(renderToStaticMarkup(createElement(BillingPreviewPanel, { view: previewView({ ...base, problems: [{ code: "x", message: "X", count: 1 }] }), country: "KE" }))).toContain('role="alert"');
   });
 
+  it("names the riders and stops the server could not price and says what to do next, without repeating the count", () => {
+    const out = render({
+      ...base,
+      problems: [
+        { code: "transport_stop_no_band", message: 'Stop "Kilimani" on route "Route A" has no fare band (3 learners: Amina Otieno, Brian Kamau, Cheri Wanjiru)', count: 3 },
+        { code: "transport_rider_no_stop", message: 'Riders on route "Route B" have no stop, so their transport cannot be priced (1 learner: Dan Mwangi)', count: 1 },
+        { code: "transport_no_one_way_price", message: 'Fare band "Zone B" has no one-way price but one-way riders are in it (2 learners: Eve, Fay)', count: 2 },
+        { code: "transport_band_inactive", message: 'Fare band "Old" is switched off but stops (such as "Karen") still use it (2 learners: Gil, Hana)', count: 2 },
+      ],
+    });
+    expect(out).toContain("4 problems have to be fixed first");
+    // the markup writes a quote as &quot;
+    expect(out.replace(/&quot;/g, '"')).toContain('Stop "Kilimani" on route "Route A" has no fare band (3 learners: Amina Otieno, Brian Kamau, Cheri Wanjiru)');
+    expect(out).toContain("Put the stop in a fare band");
+    expect(out).toContain("Put these riders on a stop");
+    expect(out).toContain("Give the band a one-way price");
+    expect(out).toContain("Switch the band back on");
+    expect(out).not.toMatch(/\(3\)/);
+    // a problem the screen does not know keeps the count badge and gets no hint
+    expect(render({ ...base, problems: [{ code: "other", message: "Something else", count: 3 }] })).toContain("(3)");
+  });
+
   it("says there is nothing to bill, with no table, when no invoice would be created", () => {
     const out = render({ ...base, would_create: 0, total_minor: 0, new_comers_charged: 0, already_billed: 9, nothing_to_bill: 0, by_category: [], by_fee: [] });
     expect(out).toContain("Everyone already has an invoice for this term, so there is nothing to bill.");

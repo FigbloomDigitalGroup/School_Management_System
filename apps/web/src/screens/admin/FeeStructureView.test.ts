@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import type { ApiFee, ApiFeeCategory, YearGroup } from "@figbloom/shared";
 import { FeeSheet } from "./FeeStructureSheet";
 import {
-  PAID_NOTE, audienceLabel, blanksEveryTerm, buildSheet, categoryChoices, checkCategoryName, emptyFeeForm, feeChange, feeTags, formFromFee, moveCategory,
-  newFeeInput, readAmounts, sameInEveryTerm, yearNumberLabel, yearOptions, type SheetTerm,
+  PAID_NOTE, PRICED_BY_BAND, TRANSPORT_TOTAL_NOTE, audienceLabel, blanksEveryTerm, buildSheet, categoryChoices, checkCategoryName, emptyFeeForm, feeChange, feeTags, formFromFee,
+  isTransportForm, moveCategory, newFeeInput, readAmounts, readUnit, sameInEveryTerm, transportTags, withKind, yearNumberLabel, yearOptions, type SheetTerm,
 } from "./FeeStructureView";
 
 const T1 = "t1", T2 = "t2", T3 = "t3";
@@ -18,7 +18,7 @@ function fee(over: Partial<ApiFee> & { amounts?: Record<string, number> } = {}):
   seq += 1;
   return {
     id: `fee-${seq}`, name: `Fee ${seq}`, category_id: null, category_name: null, category_order: null, frequency: "term", new_learners_only: false, optional: false,
-    source: "fixed", applies_to: "all", form_level: null, active: true, archived_at: null, choices_count: 0,
+    source: "fixed", unit_period: "term", unit_count: 1, applies_to: "all", form_level: null, active: true, archived_at: null, choices_count: 0,
     items: Object.entries(amounts).map(([term_id, shillingsAmount]) => ({ id: `item-${seq}-${term_id}`, term_id, amount_minor: shillings(shillingsAmount) })),
     created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
     ...rest,
@@ -336,5 +336,117 @@ describe("the sheet on screen", () => {
     expect(text(out)).toContain("No fees under this heading yet.");
     expect(text(out)).not.toContain(PAID_NOTE);
     expect(text(out)).not.toContain("every-term fees for every learner");
+  });
+});
+
+describe("transport fees", () => {
+  const transport = (over: Partial<ApiFee> & { amounts?: Record<string, number> } = {}) =>
+    fee({ name: "Transport", source: "transport", unit_period: "term", unit_count: 1, amounts: { [T1]: 0, [T2]: 0, [T3]: 0 }, ...over });
+
+  it("tags a transport fee with what one bill covers, and leaves every other fee's tags alone", () => {
+    expect(transportTags({ unit_period: "term", unit_count: 1 })).toEqual(["Transport", "Per term"]);
+    expect(transportTags({ unit_period: "month", unit_count: 1 })).toEqual(["Transport", "Per month"]);
+    expect(transportTags({ unit_period: "month", unit_count: 3 })).toEqual(["Transport", "3 months"]);
+    const sheet = buildSheet([transport({ unit_period: "month", unit_count: 3, frequency: "year" })], [], terms, groups);
+    expect(sheet.sections[0]!.rows[0]!.tags).toEqual(["Transport", "3 months", "Once a year"]);
+    expect(buildSheet([fee({ name: "Exam" })], [], terms, groups).sections[0]!.rows[0]!.tags).toEqual([]);
+  });
+
+  it("marks the row as priced by band and keeps it out of the every-learner total, which then stays blank when it is all there is", () => {
+    const sheet = buildSheet([fee({ name: "School fees", amounts: { [T1]: 15000 } }), transport()], [], terms, groups);
+    expect(sheet.sections[0]!.rows.map((r) => [r.fee.name, r.pricedByBand])).toEqual([["School fees", false], ["Transport", true]]);
+    expect(sheet.everyLearner).toEqual([shillings(15000), null, null]);
+    expect(sheet.transportFees).toBe(1);
+    expect(buildSheet([transport()], [], terms, groups).everyLearner).toEqual([null, null, null]);
+    expect(buildSheet([fee()], [], terms, groups).transportFees).toBe(0);
+  });
+
+  it("draws 'Priced by route band' in the cells where it is billed, a dash where it is not, and never a zero amount", () => {
+    const sheet = buildSheet([transport({ amounts: { [T1]: 0, [T3]: 0 } })], [], terms, groups);
+    const out = renderToStaticMarkup(createElement(FeeSheet, { sheet, money: (c: number) => `KES ${c / 100}`, onEdit: () => {}, onArchive: () => {}, onAdd: () => {} }));
+    expect(out.match(new RegExp(PRICED_BY_BAND, "g"))).toHaveLength(2);
+    expect(out).not.toContain("KES 0");
+    expect(out).toContain('aria-label="Not billed"');
+    // the markup writes an apostrophe as &#x27;
+    const escaped = TRANSPORT_TOTAL_NOTE.replace(/'/g, "&#x27;");
+    expect(out).toContain(escaped);
+    expect(renderToStaticMarkup(createElement(FeeSheet, { sheet: buildSheet([fee()], [], terms, groups), money: () => "x", onEdit: () => {}, onArchive: () => {}, onAdd: () => {} }))).not.toContain(escaped);
+  });
+
+  it("starts a transport fee billed in every term, per term, and never optional", () => {
+    const form = withKind({ ...emptyFeeForm(terms), name: "Bus", optional: true }, "transport", terms);
+    expect(isTransportForm(form)).toBe(true);
+    expect(form).toMatchObject({ kind: "transport", optional: false, unitPeriod: "term", unitCount: "1", billedTerms: { [T1]: true, [T2]: true, [T3]: true } });
+    expect(isTransportForm(withKind(form, "fixed", terms))).toBe(false);
+  });
+
+  it("becomes the API's input: source transport, amount 0 in each term ticked, the unit as chosen", () => {
+    const form = { ...withKind({ ...emptyFeeForm(terms), name: " Bus ", categoryId: "cat-t" }, "transport", terms), billedTerms: { [T1]: true, [T2]: false, [T3]: true } };
+    expect(newFeeInput(form, terms)).toEqual({
+      ok: true,
+      input: {
+        name: "Bus", categoryId: "cat-t", frequency: "term", newLearnersOnly: false, optional: false, appliesTo: "all", formLevel: null,
+        source: "transport", unitPeriod: "term", unitCount: 1, amounts: [{ termId: T1, amountCents: 0 }, { termId: T3, amountCents: 0 }],
+      },
+    });
+    const monthly = { ...form, unitPeriod: "month" as const, unitCount: " 3 " };
+    expect(newFeeInput(monthly, terms)).toMatchObject({ ok: true, input: { unitPeriod: "month", unitCount: 3 } });
+  });
+
+  it("sends one unit for a per-term fee whatever the months box says, and checks months 1 to 12", () => {
+    expect(readUnit({ unitPeriod: "term", unitCount: "9" })).toEqual({ ok: true, unitPeriod: "term", unitCount: 1 });
+    expect(readUnit({ unitPeriod: "month", unitCount: "12" })).toEqual({ ok: true, unitPeriod: "month", unitCount: 12 });
+    for (const bad of ["", "0", "13", "2.5", "x", "-1"]) {
+      expect(readUnit({ unitPeriod: "month", unitCount: bad })).toEqual({ ok: false, message: "Enter how many months one bill covers, from 1 to 12." });
+    }
+    const form = { ...withKind({ ...emptyFeeForm(terms), name: "Bus" }, "transport", terms), unitPeriod: "month" as const, unitCount: "13" };
+    expect(newFeeInput(form, terms)).toEqual({ ok: false, errors: { unitCount: "Enter how many months one bill covers, from 1 to 12." } });
+  });
+
+  it("needs a name and at least one term, and types no amount", () => {
+    const none = { ...withKind({ ...emptyFeeForm(terms), name: "Bus" }, "transport", terms), billedTerms: { [T1]: false, [T2]: false, [T3]: false } };
+    expect(newFeeInput(none, terms)).toEqual({ ok: false, errors: { amounts: "Tick at least one term the fee is billed in." } });
+    expect(newFeeInput(withKind(emptyFeeForm(terms), "transport", terms), terms)).toEqual({ ok: false, errors: { name: "Give the fee a name." } });
+  });
+
+  it("leaves a fixed fee exactly as it was: no kind, no unit, no source in what is sent", () => {
+    const form = { ...emptyFeeForm(terms), name: "School fees", amounts: { [T1]: "12,500", [T2]: "", [T3]: "" } };
+    const made = newFeeInput(form, terms);
+    expect(made.ok && Object.keys(made.input).sort()).toEqual(["amounts", "appliesTo", "categoryId", "formLevel", "frequency", "name", "newLearnersOnly", "optional"]);
+  });
+
+  describe("changing one", () => {
+    const original = transport({ amounts: { [T1]: 0, [T2]: 0 } });
+
+    it("reads it into the form with its unit and terms, and sends nothing when nothing changed", () => {
+      const form = formFromFee(original, terms);
+      expect(form).toMatchObject({ kind: "transport", unitPeriod: "term", unitCount: "1", billedTerms: { [T1]: true, [T2]: true, [T3]: false } });
+      expect(feeChange(original, form, terms)).toEqual({ ok: true, change: null });
+    });
+
+    it("sends the unit when it changes, never the optional flag, and nothing about the amounts", () => {
+      const form = { ...formFromFee(original, terms), unitPeriod: "month" as const, unitCount: "3" };
+      expect(feeChange(original, form, terms)).toEqual({ ok: true, change: { unitPeriod: "month", unitCount: 3 } });
+      const monthly = transport({ unit_period: "month", unit_count: 3, amounts: { [T1]: 0 } });
+      expect(feeChange(monthly, { ...formFromFee(monthly, terms), unitPeriod: "term" }, terms)).toEqual({ ok: true, change: { unitPeriod: "term", unitCount: 1 } });
+    });
+
+    it("sends a term newly ticked as 0 and a term unticked as null, which archives it", () => {
+      const form = { ...formFromFee(original, terms), billedTerms: { [T1]: true, [T2]: false, [T3]: true } };
+      expect(feeChange(original, form, terms)).toEqual({ ok: true, change: { amounts: [{ termId: T2, amountCents: null }, { termId: T3, amountCents: 0 }] } });
+    });
+
+    it("warns when every term is unticked", () => {
+      const none = { ...formFromFee(original, terms), billedTerms: { [T1]: false, [T2]: false, [T3]: false } };
+      expect(blanksEveryTerm(original, none, terms)).toBe(true);
+      expect(blanksEveryTerm(original, formFromFee(original, terms), terms)).toBe(false);
+    });
+
+    it("still checks the name, and the months", () => {
+      expect(feeChange(original, { ...formFromFee(original, terms), name: "" }, terms)).toEqual({ ok: false, errors: { name: "Give the fee a name." } });
+      expect(feeChange(original, { ...formFromFee(original, terms), unitPeriod: "month", unitCount: "0" }, terms)).toEqual({
+        ok: false, errors: { unitCount: "Enter how many months one bill covers, from 1 to 12." },
+      });
+    });
   });
 });
