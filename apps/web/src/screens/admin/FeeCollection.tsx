@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
-  PAYMENT_METHODS, billTerm, fetchBillingInputs, formatMoney, learnerNameOf, paymentFormStart, planTermBilling, readPaymentEntry, recordPayment, searchPayableInvoices, today,
+  PAYMENT_METHODS, apiFetchBillingPreview, billTerm, fetchBillingInputs, formatMoney, learnerNameOf, onApi, paymentFormStart, planTermBilling, readPaymentEntry, recordPayment,
+  searchPayableInvoices, today, userMessage,
   type FeeItem, type PayableInvoice, type PaymentMethodValue, type ProofToConfirm, type Term,
 } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
@@ -8,6 +9,8 @@ import { Modal } from "../../components/ui/Modal";
 import { SelectField, TextField } from "../../components/ui/Field";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { useAsync } from "../../lib/useAsync";
+import { BillingPreviewPanel } from "./BillingPreviewPanel";
+import { billButtonLabel, previewView } from "./BillingPreviewView";
 
 // ---------------------------------------------------------------- billing run
 
@@ -17,16 +20,95 @@ function defaultDueOn(term: Term, timeZone?: string): string {
   return term.starts_on > inTwoWeeks ? term.starts_on : inTwoWeeks;
 }
 
+interface BillTermModalProps {
+  term: Term; feeItems: FeeItem[]; tenantId: string; country: string;
+  onClose: () => void; onBilled: (message: string) => void;
+}
+
 /**
- * Creates this term's invoices from its fee items, one per active learner,
+ * The Bill learners window. On the API build the server plans the run (ApiBillTermModal: the invoices, totals and problems come from its
+ * billing preview); on the Supabase build the browser plans it (LegacyBillTermModal, unchanged).
+ */
+export function BillTermModal(props: BillTermModalProps) {
+  return onApi() ? <ApiBillTermModal {...props} /> : <LegacyBillTermModal {...props} />;
+}
+
+/**
+ * API build. Shows what the server's own planner says billing the term would do now (`GET .../billing-preview`, which writes nothing) and
+ * bills with the same planner (`billTerm`). Nothing is worked out in the browser: the invoices, the total, the totals per heading and per fee,
+ * the new comers charged and the problems are the server's. When the server lists a problem the run is switched off, because it would refuse.
+ */
+function ApiBillTermModal({ term, tenantId, country, onClose, onBilled }: BillTermModalProps) {
+  const [reload, setReload] = useState(0);
+  const { data, loading, error } = useAsync(() => apiFetchBillingPreview(term.id, tenantId), [tenantId, term.id, reload], { cache: false });
+  const [dueOn, setDueOn] = useState(() => defaultDueOn(term));
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+
+  const view = data ? previewView(data) : null;
+
+  async function bill() {
+    if (!view?.canBill || !dueOn) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      // the API client sends only the term and the due date: the server plans the invoices itself, so none are sent from here
+      const { created, alreadyBilled: already } = await billTerm({ termId: term.id, dueOn, invoices: [] });
+      onBilled(
+        `${created.toLocaleString()} invoice${created === 1 ? "" : "s"} created for ${term.name}`
+        + (already > 0 ? ` (${already.toLocaleString()} already billed by someone else)` : ""),
+      );
+    } catch (err) {
+      // Nothing was saved: the run is one transaction, so it can simply be tried again (the preview below may now say why it was refused).
+      setSaveError(userMessage(err));
+      setReload((n) => n + 1);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      eyebrow="Fees"
+      title={`Bill learners for ${term.name}`}
+      blurb="One invoice per active learner, totalling the fees that apply to them. This is what the school's fee structure bills now."
+      footNote="Changing the fee structure later doesn't change invoices already created. Learners who opt in to an optional fee after this run are charged by the next one."
+      width={680}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="accent" disabled={!view?.canBill || !dueOn || saving} onClick={() => void bill()}>
+            {billButtonLabel(view?.wouldCreate ?? 0, saving)}
+          </Button>
+        </>
+      }
+    >
+      {error ? (
+        <div className="grid gap-2">
+          <p className="text-[13px] text-warn-ink">Could not check what billing would do: {userMessage(error)}</p>
+          <div><Button onClick={() => setReload((n) => n + 1)}>Try again</Button></div>
+        </div>
+      ) : loading || !view ? (
+        <div className="grid gap-2"><Skeleton className="h-4 w-64" /><Skeleton className="h-4 w-48" /><Skeleton className="h-4 w-56" /></div>
+      ) : (
+        <div className="grid gap-4">
+          <BillingPreviewPanel view={view} country={country} />
+          <TextField id="bill-due" label="Due date" type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} error={saveError || undefined} />
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/**
+ * Supabase build. Creates this term's invoices from its fee items, one per active learner,
  * with the same itemsForStudent() maths the parent's bill breakdown uses.
  * Learners already invoiced for the term are left alone, so running it again
  * after admitting new learners only bills the new ones.
  */
-export function BillTermModal({ term, feeItems, tenantId, country, onClose, onBilled }: {
-  term: Term; feeItems: FeeItem[]; tenantId: string; country: string;
-  onClose: () => void; onBilled: (message: string) => void;
-}) {
+function LegacyBillTermModal({ term, feeItems, tenantId, country, onClose, onBilled }: BillTermModalProps) {
   const { data, loading, error } = useAsync(() => fetchBillingInputs(tenantId, term.id), [tenantId, term.id]);
   const [dueOn, setDueOn] = useState(() => defaultDueOn(term));
   const [saving, setSaving] = useState(false);

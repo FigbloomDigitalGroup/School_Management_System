@@ -146,7 +146,19 @@ export async function apiLoadStudentFeeData(): Promise<StudentFeeData | null> {
     charges: inv ? chargesFromInvoice(inv, learner.learner_id) : [],
     dueOn: inv?.due_on ?? null,
     termLabel: inv?.term.label ?? null,
-    feeItems: inv ? inv.lines.map((l, i) => ({ id: `${inv.id}:line:${i}`, name: l.name, amount_cents: l.amount_minor, applies_to: "all" as const, form_level: null, level: null })) : [],
+    feeItems: inv
+      ? inv.lines.map((l, i) => ({
+          id: `${inv.id}:line:${i}`,
+          name: l.name,
+          amount_cents: l.amount_minor,
+          applies_to: "all" as const,
+          form_level: null,
+          level: null,
+          // the heading the line was billed under (absent from an older server): the Fees screen groups by it
+          ...(l.category_name === undefined ? {} : { category_name: l.category_name }),
+          ...(l.category_order === undefined ? {} : { category_order: l.category_order }),
+        }))
+      : [],
     receipts: receiptsFromInvoices(invoices),
     proofs: inv ? inv.proofs.map((p): PaymentProof => ({
       id: p.id, invoice_id: inv.id, file_path: null, file_name: p.file_name, note: p.note, status: p.status, uploaded_at: p.created_at,

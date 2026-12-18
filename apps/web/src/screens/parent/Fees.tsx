@@ -18,6 +18,7 @@ import { listPaymentProofs, privateDocUrl, type PaymentProof } from "../../lib/u
 import { PaymentProofForm, ProofLabel } from "../../components/PaymentProofForm";
 import { InvoiceSignature } from "../../components/signatures/InvoiceSignatures";
 import { FeeChargeLines } from "../../components/FeeChargeLines";
+import { FeeLineList } from "../../components/FeeLineList";
 import { ReceiptSignature, useReceiptSignatures } from "../../components/signatures/ReceiptSignatures";
 import { ChildSwitcher } from "./ChildSwitcher";
 
@@ -94,7 +95,7 @@ export function ParentFees() {
   // On the API a parent cannot read the term's fee structure, so what the invoice is made of is the list.
   const feeItems = child && data
     ? child.feeLines
-      ? child.feeLines.map((l) => ({ id: l.id, name: l.name, amount_cents: l.amountCents }))
+      ? child.feeLines.map((l) => ({ id: l.id, name: l.name, amount_cents: l.amountCents, category_name: l.categoryName, category_order: l.categoryOrder }))
       : itemsForStudent(data.feeItems as never, { boarding: child.boarding }, child.formLevel, child.classLevel)
     : [];
 
@@ -154,12 +155,7 @@ export function ParentFees() {
                   {feeItems.length === 0 ? (
                     <div className="px-4 py-8 text-center text-[12.5px] text-ink-faint">Fee structure not published yet.</div>
                   ) : (
-                    feeItems.map((i) => (
-                      <div key={i.id} className="flex items-center justify-between gap-3 border-b border-line-soft px-4 py-2.5 last:border-0">
-                        <span className="text-[13px]">{i.name}</span>
-                        <Mono>{formatMoney(i.amount_cents, tenant.country)}</Mono>
-                      </div>
-                    ))
+                    <FeeLineList lines={feeItems} country={tenant.country} />
                   )}
                   <FeeChargeLines charges={child.charges} country={tenant.country} />
                 </div>

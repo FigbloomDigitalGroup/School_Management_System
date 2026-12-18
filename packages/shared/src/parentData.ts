@@ -68,7 +68,7 @@ export interface ChildInfo {
   exams: PublishedExam[];
   receipts: Receipt[];
   /** API only: what the invoice is made of (a parent cannot read the term's fee structure there). */
-  feeLines?: { id: string; name: string; amountCents: number }[];
+  feeLines?: { id: string; name: string; amountCents: number; categoryName?: string | null; categoryOrder?: number }[];
   /** API only: the payment proofs on this invoice (read with the fees, not listed apart). */
   proofs?: PaymentProof[];
 }

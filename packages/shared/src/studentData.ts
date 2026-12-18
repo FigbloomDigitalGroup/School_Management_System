@@ -116,7 +116,8 @@ export interface StudentFeeData {
   charges: FeeCharge[];
   dueOn: string | null;
   termLabel: string | null;
-  feeItems: { id: string; name: string; amount_cents: number; applies_to: "all" | "boarders" | "day" | "form_level"; form_level: number | null; level: ClassLevel | null }[];
+  /** `category_name` / `category_order`: API only, the heading the line was billed under (null = no heading; lines come in heading order). */
+  feeItems: { id: string; name: string; amount_cents: number; applies_to: "all" | "boarders" | "day" | "form_level"; form_level: number | null; level: ClassLevel | null; category_name?: string | null; category_order?: number }[];
   receipts: Receipt[];
   /** API only: the payment proofs on this invoice (read with the fees, not listed apart). */
   proofs?: PaymentProof[];
