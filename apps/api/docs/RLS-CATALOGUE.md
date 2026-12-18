@@ -115,9 +115,9 @@ no mode GUC and no application-settable bypass.
 | `behaviour_staff_notes` | tenant; `SELECT` and `INSERT` only (a staff-only note never changes). Same-school entry through `(entry_id, tenant_id)` | same | 118 | `behaviour` |
 | `inventory_movements` | tenant; `SELECT` and `INSERT` only for the app (a stock movement is never rewritten or removed; the `inventory_movements_apply` trigger refuses any `UPDATE`, the owner's too). Same-school item through the composite key `(item_id, tenant_id)` (`INVENTORY-STOCK.md`) | same | 115 | `inventory.stock` |
 | `leave_requests` | tenant | same | 055, 064 | `stage13.leave`, `stage13.adversarial` |
-| `activities` | tenant | same | 056 | `stage13.activities` |
+| `activities` | tenant | same (185 adds `fee_id` and `price_minor`, column-level `UPDATE`, and two INVOKER guard triggers) | 056, 185 | `stage13.activities`, `finance.activities` |
 | `activity_patrons` | tenant | same | 056 | `stage13.activities` |
-| `activity_members` | tenant | same | 056 | `stage13.activities` |
+| `activity_members` | tenant | same (185: a `BEFORE INSERT` trigger allows one activity per fee) | 056, 185 | `stage13.activities`, `finance.activities` |
 | `vehicles` | tenant | same | 057 | `stage13.transport` |
 | `transport_routes` | tenant | same | 057 | `stage13.transport` |
 | `route_stops` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial` |

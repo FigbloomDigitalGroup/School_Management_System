@@ -18275,6 +18275,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/activities/{activityId}/members/{learnerId}:
     patch:
       tags:
@@ -39316,6 +39318,11 @@ components:
               minimum: 1
               maximum: 12
             - type: "null"
+        source:
+          type: string
+          enum:
+            - fixed
+            - activity
         amounts:
           maxItems: 24
           type: array
@@ -39374,6 +39381,11 @@ components:
               minimum: 1
               maximum: 12
             - type: "null"
+        source:
+          type: string
+          enum:
+            - fixed
+            - activity
         amounts:
           maxItems: 24
           type: array
@@ -43035,6 +43047,8 @@ components:
         - active
         - archived_at
         - created_at
+        - fee_id
+        - price_minor
       properties:
         id:
           type: string
@@ -43065,6 +43079,17 @@ components:
         created_at:
           type: string
           format: date-time
+        fee_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: The activity fee this activity is billed under; null = not billed.
+        price_minor:
+          type:
+            - integer
+            - "null"
+          description: The activity's own price in minor units (whole shillings); null = the fee item's amount applies.
     ActivityUpdateRequest:
       type: object
       additionalProperties: false
@@ -43089,6 +43114,19 @@ components:
           maxLength: 300
         active:
           type: boolean
+        fee_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: The activity fee (a fee whose source is activity) this activity is billed under. Setting or changing it also needs resource.finance.write. Clearing it also clears the price.
+        price_minor:
+          type:
+            - integer
+            - "null"
+          exclusiveMinimum: 0
+          maximum: 100000000000
+          description: The activity's own price in minor units, whole shillings; replaces the fee item's amount for its members. Needs a fee_id. Setting or changing it also needs resource.finance.write.
     ActivityCreateRequest:
       type: object
       additionalProperties: false
@@ -43113,6 +43151,19 @@ components:
         meeting_schedule:
           type: string
           maxLength: 300
+        fee_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: The activity fee (a fee whose source is activity) this activity is billed under. Setting or changing it also needs resource.finance.write. Clearing it also clears the price.
+        price_minor:
+          type:
+            - integer
+            - "null"
+          exclusiveMinimum: 0
+          maximum: 100000000000
+          description: The activity's own price in minor units, whole shillings; replaces the fee item's amount for its members. Needs a fee_id. Setting or changing it also needs resource.finance.write.
     ActivityAddPatronRequest:
       type: object
       additionalProperties: false
@@ -43149,6 +43200,9 @@ components:
             - "null"
           minLength: 1
           maxLength: 60
+        replace:
+          type: boolean
+          description: When the learner is already in another activity of the same fee, take them out of it and add them here (one activity per fee). Without it that is a 409.
     ActivityMember:
       type: object
       additionalProperties: false

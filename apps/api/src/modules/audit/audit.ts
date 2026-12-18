@@ -240,6 +240,8 @@ export type SecurityEventType =
   | "hr.handoff.requested"
   | "activities.activity.created"
   | "activities.activity.updated"
+  // an activity's fee or price changed (money). The school's audit log files every activities.* kind under operations (migration 106's category function); never a learner's name
+  | "activities.activity.fee_changed"
   | "activities.activity.archived"
   | "activities.patron.added"
   | "activities.patron.removed"

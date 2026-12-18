@@ -88,6 +88,7 @@
   "account.membership.deactivated": "access",
   "activities.activity.archived": "operations",
   "activities.activity.created": "operations",
+  "activities.activity.fee_changed": "operations",
   "activities.activity.updated": "operations",
   "activities.member.added": "operations",
   "activities.member.removed": "operations",

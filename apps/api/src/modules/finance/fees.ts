@@ -277,9 +277,13 @@ export async function createFee(
     applies_to: FeeScope;
     form_level?: number | null;
     amounts: Array<{ term_id: string; amount_minor: number }>;
+    /** Where the amount comes from (default 'fixed'); fixed at creation, a fee's source never changes. */
+    source?: PublicFee["source"];
     ip?: string | null;
   },
 ): Promise<PublicFee> {
+  const source = input.source ?? "fixed";
+  if (input.optional && source !== "fixed") throw validationError("Only a fixed fee can be optional");
   const name = input.name.trim();
   if (name.length < 1 || name.length > 120) throw validationError("name must be 1-120 characters");
   const form_level = checkScope(input.applies_to, input.form_level);
@@ -287,9 +291,9 @@ export async function createFee(
   if (input.category_id) await assertCategoryUsable(tx, input.tenantId, input.category_id);
   await assertTermsInSchool(tx, input.tenantId, input.amounts.map((a) => a.term_id));
   const fee = await tx.query<{ id: string }>(
-    `INSERT INTO finance_fees (tenant_id, name, category_id, frequency, new_learners_only, optional, applies_to, form_level, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-    [input.tenantId, name, input.category_id ?? null, input.frequency, input.new_learners_only, input.optional, input.applies_to, form_level, input.actorUserId],
+    `INSERT INTO finance_fees (tenant_id, name, category_id, frequency, new_learners_only, optional, applies_to, form_level, created_by, source)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+    [input.tenantId, name, input.category_id ?? null, input.frequency, input.new_learners_only, input.optional, input.applies_to, form_level, input.actorUserId, source],
   );
   const feeId = fee.rows[0]!.id;
   for (const a of input.amounts) {
@@ -312,6 +316,7 @@ export async function createFee(
       optional: created.optional,
       appliesTo: created.applies_to,
       formLevel: created.form_level,
+      ...(created.source !== "fixed" ? { source: created.source } : {}),
       amounts: created.items.map((i) => ({ termId: i.term_id, amountMinor: i.amount_minor })),
     },
     ip: input.ip,
@@ -377,11 +382,14 @@ export async function updateFee(
     applies_to?: FeeScope;
     form_level?: number | null;
     amounts?: FeeAmount[];
+    /** Accepted so a client may send back what it read; a fee's source cannot change. */
+    source?: PublicFee["source"];
     ip?: string | null;
   },
 ): Promise<PublicFee> {
   const before = await getFee(tx, { tenantId: input.tenantId, feeId: input.feeId, lock: true });
   if (!before.active) throw validationError("An archived fee cannot change");
+  if (input.source !== undefined && input.source !== before.source) throw validationError("A fee's source cannot be changed");
   if (input.amounts) checkAmounts(input.amounts, true);
   if (input.category_id && input.category_id !== before.category_id) await assertCategoryUsable(tx, input.tenantId, input.category_id);
   if (input.amounts) await assertTermsInSchool(tx, input.tenantId, input.amounts.map((a) => a.term_id));

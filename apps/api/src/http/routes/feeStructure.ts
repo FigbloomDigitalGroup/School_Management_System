@@ -29,6 +29,9 @@ import { parseOrThrow } from "../validation.js";
 const Minor = z.number().int().positive().max(100_000_000_000);
 const Scope = z.enum(["all", "boarders", "day", "form_level"]);
 const FormLevel = z.number().int().min(1).max(12).nullable().optional();
+/** The kinds of fee a request may name (POST creates one; PATCH only accepts the fee's own, a source never changes). Slice 2 adds "transport". */
+const FEE_SOURCES = ["fixed", "activity"] as const;
+const FeeSourceField = z.enum(FEE_SOURCES).optional();
 
 const FeeCategoryBody = z.strictObject({
   name: z.string().min(1).max(80),
@@ -49,6 +52,7 @@ const FeeBody = z.strictObject({
   optional: z.boolean().optional(),
   applies_to: Scope,
   form_level: FormLevel,
+  source: FeeSourceField,
   amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: Minor })).max(24),
 });
 const FeePatch = z
@@ -60,6 +64,7 @@ const FeePatch = z
     optional: z.boolean().optional(),
     applies_to: Scope.optional(),
     form_level: FormLevel,
+    source: FeeSourceField,
     amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: Minor.nullable() })).max(24).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "at least one field" });
@@ -152,6 +157,7 @@ export async function registerFeeStructureRoutes(app: FastifyInstance, pool: App
             optional: body.optional ?? false,
             applies_to: body.applies_to,
             form_level: body.form_level,
+            source: body.source,
             amounts: body.amounts,
             ip,
           });

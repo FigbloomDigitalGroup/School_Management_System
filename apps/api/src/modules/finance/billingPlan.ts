@@ -1,6 +1,7 @@
 import type { Tx } from "../../db/sql.js";
 import { validationError } from "../../http/errors.js";
 import { getTermById, type PublicTerm } from "../academics/structure.js";
+import { loadActivityBilling } from "./activityFees.js";
 import { feeApplies, toMinor, type FeeScope } from "./money.js";
 
 /**
@@ -13,7 +14,8 @@ import { feeApplies, toMinor, type FeeScope } from "./money.js";
  *   2. F.new_learners_only requires L.new_admission
  *   3. F.optional requires a choice (L, F)
  *   4. F.frequency = 'year' is skipped when L already has a live (not voided) invoice LINE for F in any term of Y
- *   5. F.source: `fixed` bills I.amount_minor; `transport` and `activity` are resolved by later slices (resolveAmount)
+ *   5. F.source: `fixed` bills I.amount_minor; `activity` bills the members of an activity of the fee at the activity's price (activityFees.ts,
+ *      read before resolveAmount, so a non-member is skipped and never reaches it); `transport` is resolved by a later slice (resolveAmount)
  * A learner already billed for the term is skipped; a sum of zero bills nothing.
  */
 
@@ -28,6 +30,8 @@ export interface PlannedLine {
   category_name: string | null;
   category_order: number;
   new_learners_only: boolean;
+  /** The fee's own name when the line is named after something else too (an activity fee line: "Activity fee, Karate"); the report and the preview name the fee by it. */
+  fee_name?: string;
 }
 
 export interface PlannedInvoice {
@@ -131,6 +135,9 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
     for (const r of rows.rows) billedThisYear.add(`${r.learner_id}:${r.fee_id}`);
   }
 
+  // rule 5, activity fees (slice 3, activityFees.ts): who is a member of which activity of the fees this term bills
+  const activityBilling = await loadActivityBilling(tx, input.tenantId, [...new Set(items.rows.filter((it) => it.source === "activity").map((it) => it.fee_id))]);
+
   const toCreate: PlannedInvoice[] = [];
   let already = 0;
   let nothing = 0;
@@ -145,6 +152,12 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
       if (it.new_learners_only && !learner.new_admission) continue; // 2
       if (it.optional && !chosen.has(`${learner.id}:${it.fee_id}`)) continue; // 3
       if (it.frequency === "year" && billedThisYear.has(`${learner.id}:${it.fee_id}`)) continue; // 4
+      if (it.source === "activity") {
+        // 5, activity: billed only to a member of an activity of the fee, at that activity's price (else the item's amount)
+        const line = activityBilling.plannedLine(it, learner.id);
+        if (line) lines.push(line);
+        continue;
+      }
       lines.push({
         fee_item_id: it.id,
         fee_id: it.fee_id,
@@ -212,7 +225,7 @@ export function previewOf(plan: TermBillingPlan): BillingPreview {
       cat.total_minor += line.amount_minor;
       let fee = fees.get(line.fee_id);
       if (!fee) {
-        fee = { fee_id: line.fee_id, name: line.name, category_id: line.category_id, category_name: line.category_name, category_order: line.category_order, learners: 0, total_minor: 0 };
+        fee = { fee_id: line.fee_id, name: line.fee_name ?? line.name, category_id: line.category_id, category_name: line.category_name, category_order: line.category_order, learners: 0, total_minor: 0 };
         fees.set(line.fee_id, fee);
       }
       fee.learners++;
