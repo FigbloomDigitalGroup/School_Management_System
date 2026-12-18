@@ -131,6 +131,7 @@ export function Fees() {
           <>
             {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure`)}>Fee structure</Button>}
             {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/optional-fees`)}>Optional fees</Button>}
+            {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/activity-report`)}>Activities report</Button>}
             {onApi() && <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>}
             {onApi() && <Button onClick={() => setImportArrearsOpen(true)} disabled={!term}>Import arrears (CSV)</Button>}
             <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
