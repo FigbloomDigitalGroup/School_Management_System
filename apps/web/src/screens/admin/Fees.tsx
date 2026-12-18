@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, balanceStanding, feesCapabilities, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances,
   fetchSchoolYearGroups, fetchTenantCurrentTerm, fetchTermAmounts, fetchTermFeeItems, formatMoney, formatShortDate, groupFeeItems, itemsForStudent, onApi,
@@ -39,6 +39,7 @@ export function Fees() {
   const caps = feesCapabilities();
   const toast = useToast();
   const { profile, tenant } = useTenantSession();
+  const navigate = useNavigate();
   const [reloadKey, setReloadKey] = useState(0);
   const [params, setParams] = useSearchParams();
   const filter = (COLLECTION_FILTERS.find((f) => f.key === params.get("status"))?.key ?? "all") as CollectionFilter;
@@ -128,6 +129,7 @@ export function Fees() {
           : "Published once at the start of term. Changing an amount after publication notifies every affected parent, so the composer says how many before you confirm."}
         actions={
           <>
+            {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure`)}>Fee structure</Button>}
             {onApi() && <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>}
             {onApi() && <Button onClick={() => setImportArrearsOpen(true)} disabled={!term}>Import arrears (CSV)</Button>}
             <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
@@ -164,7 +166,9 @@ export function Fees() {
             items={feeItems}
             totalsByForm={totalsByForm}
             money={money}
-            onEdit={term ? () => setEditingItems(true) : undefined}
+            editLabel={onApi() ? "Edit fee structure" : "Edit"}
+            // On the API build the per-term list is replaced by the Fee structure sheet (one editor); the Supabase build keeps its own.
+            onEdit={term ? () => (onApi() ? navigate(`/s/${tenant.slug}/admin/fee-structure`) : setEditingItems(true)) : undefined}
           />
           {largest.loading || amounts.loading || termPending ? <TableSkeleton rows={6} /> : (
             <DataTable
@@ -452,8 +456,8 @@ function FeeWidgets({ figures, loading, money, active, onFilter }: {
 
 // ---------------------------------------------------------------- fee items by band
 
-function FeeItemsCard({ title, loading, items, totalsByForm, money, onEdit }: {
-  title: string; loading: boolean; items: FeeItem[]; money: (c: number) => string; onEdit?: () => void;
+function FeeItemsCard({ title, loading, items, totalsByForm, money, onEdit, editLabel }: {
+  title: string; loading: boolean; items: FeeItem[]; money: (c: number) => string; onEdit?: () => void; editLabel: string;
   totalsByForm: { key: string; label: string; day: number; boarder: number }[];
 }) {
   const bands = groupFeeItems(items);
@@ -469,7 +473,7 @@ function FeeItemsCard({ title, loading, items, totalsByForm, money, onEdit }: {
         </div>
         <div className="flex gap-2">
           {bands.length > 1 && <Button onClick={() => setOpen(open.size === bands.length ? new Set() : new Set(bands.map((b) => b.key)))}>{open.size === bands.length ? "Collapse all" : "Expand all"}</Button>}
-          <Button onClick={onEdit} disabled={!onEdit}>Edit</Button>
+          <Button onClick={onEdit} disabled={!onEdit}>{editLabel}</Button>
         </div>
       </header>
       {loading ? (

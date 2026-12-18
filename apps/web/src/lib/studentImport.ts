@@ -16,6 +16,12 @@ export const OPTIONAL_IMPORT_COLUMNS = [
   "home_address", "home_landmark", "home_lat", "home_lng", "allergies", "medical_conditions", "health_consent_signed_by", "health_consent_date",
 ] as const;
 
+/**
+ * API build only: an optional column saying a learner is new to the school (yes/no, true/false, 1/0 in any case; blank means no). The
+ * new-comers-only fees are charged to a learner who has it, once. The API reads the same words, so a row it would refuse is refused here first.
+ */
+export const NEW_ADMISSION_COLUMN = "new_admission";
+
 export interface ImportRow {
   line: number;
   admission_no: string;
@@ -23,6 +29,8 @@ export interface ImportRow {
   gender: "male" | "female" | null;
   className: string;
   boarding: boolean;
+  /** Ticked as new to the school (the `new_admission` column). Always false where the column is not read (see `ParseContext.newAdmission`). */
+  new_admission: boolean;
   date_of_birth: string | null;
   home_address: string | null;
   home_landmark: string | null;
@@ -41,6 +49,16 @@ const YES = new Set(["yes", "y", "true", "1", "boarder", "boarding"]);
 
 function parseBoarding(raw: string): boolean {
   return YES.has(raw.trim().toLowerCase());
+}
+
+const NEW_YES = new Set(["yes", "true", "1"]);
+const NEW_NO = new Set(["no", "false", "0"]);
+
+/** The `new_admission` cell: blank is no, and only the words the API reads are accepted ("invalid" for anything else, so the row is fixed, not guessed). */
+export function parseNewAdmission(raw: string): boolean | "invalid" {
+  const v = raw.trim().toLowerCase();
+  if (v === "" || NEW_NO.has(v)) return false;
+  return NEW_YES.has(v) ? true : "invalid";
 }
 
 const MALE = new Set(["male", "m", "boy", "b"]);
@@ -97,6 +115,8 @@ export interface ParseContext {
    * form is not a problem worth stopping a row for).
    */
   skipExtras?: boolean;
+  /** API build: read and check the `new_admission` column. Left out, the column is neither read nor checked (a backend that has no such tick). */
+  newAdmission?: boolean;
 }
 
 /** The optional columns (home, health) a file has in its header: on a backend that does not keep them, they are listed as not imported. */
@@ -105,6 +125,13 @@ export function ignoredImportColumns(text: string): string[] {
   if (!first) return [];
   const header = new Set(splitCsvLine(first).map((h) => h.toLowerCase()));
   return OPTIONAL_IMPORT_COLUMNS.filter((c) => header.has(c));
+}
+
+/** `["new_admission"]` when the file has that column, for a backend that has no new-admission tick and so leaves it out; otherwise nothing. */
+export function ignoredNewAdmissionColumn(text: string): string[] {
+  const first = text.split(/\r\n|\n|\r/).find((l) => l.trim().length > 0);
+  if (!first) return [];
+  return splitCsvLine(first).some((h) => h.toLowerCase() === NEW_ADMISSION_COLUMN) ? [NEW_ADMISSION_COLUMN] : [];
 }
 
 /** Parses and validates every row; nothing here talks to the network. */
@@ -120,6 +147,7 @@ export function parseStudentCsv(text: string, ctx: ParseContext): ImportRow[] {
     gender: col("gender"),
     class: col("class"),
     boarding: col("boarding"),
+    new_admission: col(NEW_ADMISSION_COLUMN),
     date_of_birth: col("date_of_birth"),
     home_address: col("home_address"),
     home_landmark: col("home_landmark"),
@@ -157,6 +185,9 @@ export function parseStudentCsv(text: string, ctx: ParseContext): ImportRow[] {
     else if (!classId) errors.push(`"${className}" is not one of this school's classes.`);
     const date_of_birth = parseDate(dobRaw);
     if (date_of_birth === "invalid") errors.push("Date of birth must be YYYY-MM-DD.");
+    const newAdmissionRaw = ctx.newAdmission ? cell(cells, idx.new_admission) : "";
+    const new_admission = parseNewAdmission(newAdmissionRaw);
+    if (new_admission === "invalid") errors.push(`New admission must be yes or no, not "${newAdmissionRaw}".`);
 
     const extras = !ctx.skipExtras;
     const home_address = extras ? cell(cells, idx.home_address).slice(0, 300) || null : null;
@@ -197,6 +228,7 @@ export function parseStudentCsv(text: string, ctx: ParseContext): ImportRow[] {
       gender: gender === "invalid" ? null : gender,
       className,
       boarding: parseBoarding(boardingRaw),
+      new_admission: new_admission === true,
       date_of_birth: date_of_birth === "invalid" ? null : date_of_birth,
       home_address,
       home_landmark,
@@ -213,19 +245,22 @@ export function parseStudentCsv(text: string, ctx: ParseContext): ImportRow[] {
 }
 
 export function csvTemplate(): string {
+  // The API build also has the new_admission column (last): yes for a learner new to the school. Elsewhere the template is what it always was.
+  const api = onApi();
+  const withNew = (header: string, a: string, b: string): string[] => (api ? [`${header},${NEW_ADMISSION_COLUMN}`, `${a},no`, `${b},yes`] : [header, a, b]);
   // Only the columns the backend keeps: on the new API, no home or health columns.
   if (!peopleCapabilities().learnerHome) {
-    return [
+    return withNew(
       IMPORT_COLUMNS.join(","),
       "4501,Wanjiku Kamau,female,Form 2 East,yes,2010-03-14",
       "4502,Otieno Odhiambo,male,Form 2 East,no,",
-    ].join("\n");
+    ).join("\n");
   }
-  return [
+  return withNew(
     [...IMPORT_COLUMNS, "home_address", "home_landmark", "allergies", "medical_conditions", "health_consent_signed_by", "health_consent_date"].join(","),
     "4501,Wanjiku Kamau,female,Form 2 East,yes,2010-03-14,,,,,,",
     '4502,Otieno Odhiambo,male,Form 2 East,no,,"Plot 12, Kahawa Sukari",Opposite Naivas,"Peanuts; Eggs",Asthma,Grace Odhiambo,2026-01-06',
-  ].join("\n");
+  ).join("\n");
 }
 
 export function downloadCsvTemplate(): void {
@@ -255,7 +290,7 @@ export async function importStudents(
   if (valid.length === 0) return 0;
   if (onApi()) {
     const learners: ImportLearnerRow[] = valid.map((r) => ({
-      line: r.line, admissionNo: r.admission_no, fullName: r.full_name, gender: r.gender!, dateOfBirth: r.date_of_birth, boarding: r.boarding,
+      line: r.line, admissionNo: r.admission_no, fullName: r.full_name, gender: r.gender!, dateOfBirth: r.date_of_birth, boarding: r.boarding, newAdmission: r.new_admission,
       classId: classIdByName.get(classKey(r.className)) ?? null,
     }));
     const outcome = await apiImportLearners(tenantId, learners);

@@ -23,7 +23,7 @@ import { useAsync } from "../../lib/useAsync";
 import { useLearnerLoginStatuses } from "../../lib/useLearnerLoginStatuses";
 import { LearnerDocumentSignatures } from "../../components/signatures/LearnerDocumentSignatures";
 import { listStudentDocuments, privateDocUrl, uploadStudentDocument, type StudentDocument } from "../../lib/uploads";
-import { buildClassIndex, downloadCsvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ImportRow } from "../../lib/studentImport";
+import { buildClassIndex, downloadCsvTemplate, ignoredImportColumns, ignoredNewAdmissionColumn, importStudents, parseStudentCsv, type ImportRow } from "../../lib/studentImport";
 import { deleteAccount, inviteStaff, provisionGuardian, provisionStudent, type InviteStaffInput, type InviteStaffResult, type ProvisionGuardianResult, type ProvisionStudentResult } from "@figbloom/shared";
 import { EMPTY_HOME_BUS, HomeAndBusEditor, HomeAndBusFields, planBus, saveBus, useSchoolRoutes, type HomeBusValue } from "../../components/learners/HomeAndBus";
 import { HealthEditor, OptionalHealthSection, type PaperConsent } from "../../components/learners/Health";
@@ -376,7 +376,12 @@ export function People() {
               ) },
               { key: "class", header: "Class", render: (s) => <span className="text-[13px]">{s.class_id ? classesById.get(s.class_id) : "—"}</span> },
               { key: "gender", header: "Gender", render: (s) => s.gender ? <span className="text-[13px] capitalize">{s.gender}</span> : <Badge tone="warn">Not set</Badge> },
-              { key: "board", header: "Residence", render: (s) => <Badge tone="muted">{s.boarding ? "Boarder" : "Day"}</Badge> },
+              { key: "board", header: "Residence", render: (s) => (
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  <Badge tone="muted">{s.boarding ? "Boarder" : "Day"}</Badge>
+                  {s.new_admission && <Badge tone="info">New admission</Badge>}
+                </span>
+              ) },
               ...(caps.guardianColumn ? [{ key: "guardian", header: "Guardian", width: "1.2fr", render: () => <Mono>+254 7·· ··· ···</Mono> }] : []),
               ...(showLearnerLogins ? [{ key: "login", header: "Login", render: (s: StudentRow) => {
                 const loginId = apiBuild ? apiLoginIds.get(s.id) : s.login_id;
@@ -673,6 +678,8 @@ function AddStudentModal({ tenantId, classes, existingAdmissionNos, onClose, onA
   const [gender, setGender] = useState<"male" | "female" | "">("");
   const [classId, setClassId] = useState(classes[0]?.id ?? "");
   const [boarding, setBoarding] = useState(false);
+  // API build: ticked for a learner new to the school, so the new-comers-only fees are charged to them once.
+  const [newAdmission, setNewAdmission] = useState(false);
   const [dob, setDob] = useState("");
   const [homeBus, setHomeBus] = useState<HomeBusValue>(EMPTY_HOME_BUS);
   const [health, setHealth] = useState<StudentHealthInput>(emptyHealth);
@@ -704,6 +711,7 @@ function AddStudentModal({ tenantId, classes, existingAdmissionNos, onClose, onA
           gender,
           classId,
           boarding,
+          ...(onApi() ? { newAdmission } : {}),
           dateOfBirth: dob || null,
           home: {
             address: homeBus.address.trim() || null,
@@ -818,6 +826,12 @@ function AddStudentModal({ tenantId, classes, existingAdmissionNos, onClose, onA
             <span className="text-[13px]">Boarder</span>
           </label>
         </div>
+        {onApi() && (
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={newAdmission} onChange={(e) => setNewAdmission(e.target.checked)} style={{ accentColor: "#17402A" }} className="mt-0.5" />
+            <span className="text-[13px]">New admission <span className="text-ink-faint">— new to the school: the new-comers-only fees (admission, interview) are charged once at the next billing</span></span>
+          </label>
+        )}
         {caps.learnerHome && (
           <div className="border-t border-line-soft pt-3">
             <h3 className="mb-2 text-[13px] font-semibold">Home and bus</h3>
@@ -854,8 +868,8 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
     const reader = new FileReader();
     reader.onload = () => {
       const text = String(reader.result ?? "");
-      setRows(parseStudentCsv(text, { classIdByName, existingAdmissionNos, skipExtras: !caps.learnerHome }));
-      setIgnored(caps.learnerHome ? [] : ignoredImportColumns(text));
+      setRows(parseStudentCsv(text, { classIdByName, existingAdmissionNos, skipExtras: !caps.learnerHome, newAdmission: onApi() }));
+      setIgnored([...(caps.learnerHome ? [] : ignoredImportColumns(text)), ...(onApi() ? [] : ignoredNewAdmissionColumn(text))]);
     };
     reader.readAsText(file);
   }
@@ -866,6 +880,11 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
   const maleCount = validRows.filter((r) => r.gender === "male").length;
   const femaleCount = validRows.filter((r) => r.gender === "female").length;
   const unpinned = validRows.filter((r) => (r.home_address || r.home_landmark) && r.home_lat == null).length;
+  const newAdmissions = validRows.filter((r) => r.new_admission).length;
+  // API build: the optional new_admission column, in the words the screen already uses for the other columns.
+  const newAdmissionHelp = onApi()
+    ? " An optional new_admission column (yes or no, blank means no) marks a learner new to the school: the new-comers-only fees are charged to them once."
+    : "";
 
   async function handleImport() {
     if (!rows) return;
@@ -888,8 +907,8 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
       eyebrow="Students"
       title="Import from CSV"
       blurb={caps.learnerHome
-        ? "Columns: admission_no, full_name, gender, class, boarding, date_of_birth, and optionally home_address, home_landmark, allergies, medical_conditions. Allergies and conditions need the family's signed consent form: add health_consent_signed_by and health_consent_date. Class must match one of this school's existing classes. Homes come in as text: pin each one on the map from Manage before the bus can be planned."
-        : "Columns: admission_no, full_name, gender, class, boarding, date_of_birth. Class must match one of this school's existing classes. Rows that need fixing are left out. If a problem turns up in any other row when you import, nothing is imported and you are told which line to fix."}
+        ? "Columns: admission_no, full_name, gender, class, boarding, date_of_birth, and optionally home_address, home_landmark, allergies, medical_conditions. Allergies and conditions need the family's signed consent form: add health_consent_signed_by and health_consent_date. Class must match one of this school's existing classes. Homes come in as text: pin each one on the map from Manage before the bus can be planned." + newAdmissionHelp
+        : "Columns: admission_no, full_name, gender, class, boarding, date_of_birth. Class must match one of this school's existing classes. Rows that need fixing are left out. If a problem turns up in any other row when you import, nothing is imported and you are told which line to fix." + newAdmissionHelp}
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -921,6 +940,7 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
             <p className="text-[12.5px] text-ink-muted">
               {validCount} of {rows.length} row{rows.length === 1 ? "" : "s"} ready to import
               {validCount > 0 ? ` — ${maleCount} male, ${femaleCount} female` : ""}
+              {newAdmissions > 0 ? ` · ${newAdmissions} marked as new admission${newAdmissions === 1 ? "" : "s"}` : ""}
               {errorCount > 0 ? ` · ${errorCount} need fixing (fix the file and re-upload)` : ""}.
               {unpinned > 0 ? ` ${unpinned} ha${unpinned === 1 ? "s" : "ve"} an address but no map pin: pin ${unpinned === 1 ? "it" : "them"} from Manage so the bus can be planned.` : ""}
             </p>
@@ -933,6 +953,7 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
                       {r.full_name || "—"} <span className="text-ink-faint">· ADM {r.admission_no || "—"} · {r.gender ?? "—"} · {r.className || "—"}</span>
                       {(r.home_address || r.home_landmark) && r.home_lat == null && <span className="ml-1.5"><Badge tone="info">No map pin</Badge></span>}
                       {r.allergies.length > 0 && <span className="ml-1.5"><Badge tone="warn">Allergy</Badge></span>}
+                      {r.new_admission && <span className="ml-1.5"><Badge tone="info">New admission</Badge></span>}
                     </div>
                     {r.errors.length > 0 && (
                       <ul className="mt-0.5 text-[11.5px] leading-relaxed text-warn-ink">
@@ -1253,6 +1274,8 @@ function StudentProfileEditor({ student, classes, onSaved, toast }: {
   const [gender, setGender] = useState<"male" | "female" | "">(student.gender ?? "");
   const [classId, setClassId] = useState(student.class_id ?? "");
   const [boarding, setBoarding] = useState(student.boarding);
+  // API build: the "new admission" tick, read with the learner. Billing clears it once the new-comers-only fees are charged.
+  const [newAdmission, setNewAdmission] = useState(student.new_admission ?? false);
   const [saving, setSaving] = useState(false);
   // Unassigning is offered only on backends that can safely archive the current membership.
   const mayUnassign = peopleCapabilities().unassignClass || !student.class_id;
@@ -1268,6 +1291,8 @@ function StudentProfileEditor({ student, classes, onSaved, toast }: {
         // left out when it is unchanged: the class is then neither read nor written (a People-only teacher cannot read classes)
         ...(classId !== (student.class_id ?? "") ? { classId: classId || null } : {}),
         boarding,
+        // left out when unchanged, so a tick billing cleared meanwhile is not put back by a save that never touched it
+        ...(onApi() && newAdmission !== (student.new_admission ?? false) ? { newAdmission } : {}),
       });
       toast("Details saved.");
       onSaved();
@@ -1313,6 +1338,12 @@ function StudentProfileEditor({ student, classes, onSaved, toast }: {
           <input type="checkbox" checked={boarding} onChange={(e) => setBoarding(e.target.checked)} style={{ accentColor: "#17402A" }} />
           <span className="text-[13px]">Boarder</span>
         </label>
+        {onApi() && (
+          <label className="col-span-2 flex items-start gap-2">
+            <input type="checkbox" checked={newAdmission} onChange={(e) => setNewAdmission(e.target.checked)} style={{ accentColor: "#17402A" }} className="mt-0.5" />
+            <span className="text-[13px]">New admission <span className="text-ink-faint">— the new-comers-only fees are charged once at the next billing, then this is cleared</span></span>
+          </label>
+        )}
       </div>
       <Button variant="primary" className="mt-3" onClick={() => void save()} disabled={saving}>
         {saving ? "Saving…" : "Save details"}
