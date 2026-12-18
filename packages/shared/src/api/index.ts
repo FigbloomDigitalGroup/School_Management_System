@@ -53,6 +53,13 @@ export {
   type NewStructuredFee, type FeeFrequencyValue, type FeeAudienceValue,
 } from "./feesApi";
 export { earlySignOutFromApi, ATTENDANCE_WRITE_CONCURRENCY } from "./attendanceApi";
+// Fee structure slice 3 (activity fees): the activity-fee conflict, the activities report, and the fee source types
+export { ActivityFeeConflictError, isActivityFeeConflict, parseAlreadyInActivityOfFee } from "./activitiesApi";
+export {
+  apiFetchActivityReport, ACTIVITY_NOT_BILLED_REASON_LABEL,
+  type ApiActivityReport, type ApiActivityReportRow, type ApiActivityReportMember, type ActivityNotBilledReason,
+} from "./activityReportApi";
+export type { FeeSourceValue, NewFeeSourceValue } from "./feesApi";
 export { API_LEAVE_REASON_MIN, leaveRequestFromApi, leaveStatusFromApi } from "./leaveApi";
 export {
   apiPublishClassReportCard, apiSendReportCard, apiCanWriteCompetencyRatings, resetCompetencyRatingVersions, apiFetchReportCardComments, apiSaveReportCardComments,

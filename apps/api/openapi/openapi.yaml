@@ -12413,6 +12413,69 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/finance/reports/activities:
+    get:
+      tags:
+        - finance
+      summary: What a term billed for each activity, and the members who were not billed
+      description: "Per activity of the school: its patrons, its members (learners who are active), the price a member
+        pays this term (the activity's own price, else the amount of its fee for the term), how many learners the term
+        billed for it and the billed total, how the invoices of those learners stand, and the members who were NOT
+        billed this term, named. Money is read from the live (not voided) invoice lines of the term, never from who is
+        a member now. A line stores no activity id: the planner names an activity fee line `<fee name>, <activity name>`
+        (for example `Activity fee, Karate`), so a line is tied to the activity of the same fee whose name completes
+        it, and a line that fits no activity of its fee (the activity was renamed after billing, or moved to another
+        fee) is counted in `unattributed` and never guessed. Payments settle an invoice, not a line: the
+        `invoice_status` counts are the WHOLE invoice's status (paid, part paid, unpaid, overdue) of the learners billed
+        under the activity, and there is no paid figure per activity. A learner who joins an activity after the term was
+        billed is NOT billed automatically (a charge can be added by hand): the report names them with
+        `joined_after_billing`, and a member with no live invoice at all with `no_invoice`. Only an activity that has a
+        fee and is active is expected to bill (`billable`); the list of members not billed is cut at
+        `not_billed_list_limit` names per activity and `members_not_billed_count` is the full number. An archived
+        activity appears only for a term it billed. A term nobody was billed for answers zero figures. Permission:
+        `resource.finance.read`."
+      operationId: financeActivitiesReport
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: term_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - activity_report
+                properties:
+                  activity_report:
+                    $ref: "#/components/schemas/FinanceActivityReport"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/billing-runs:
     post:
       tags:
@@ -38626,6 +38689,185 @@ components:
               total_minor:
                 type: integer
                 description: Billed for this fee, in minor units (cents; 100 = KES 1). Never a float.
+    FinanceActivityReport:
+      type: object
+      additionalProperties: false
+      description: What a term BILLED for each activity, from its live invoice lines, and the members who were not billed. Payments settle an invoice, not a line, so there is no paid figure per activity, only the whole invoice's status.
+      required:
+        - term_id
+        - academic_year_id
+        - not_billed_list_limit
+        - activities
+        - unattributed
+      properties:
+        term_id:
+          type: string
+          format: uuid
+        academic_year_id:
+          type: string
+          format: uuid
+        not_billed_list_limit:
+          type: integer
+          description: The most members named per activity in `members_not_billed`; `members_not_billed_count` is the full number.
+        activities:
+          type: array
+          description: By activity name. An archived activity is listed only when the term billed something for it.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - activity_id
+              - name
+              - category
+              - active
+              - archived
+              - fee_id
+              - fee_name
+              - billable
+              - patrons
+              - members
+              - price_minor
+              - price_source
+              - learners_billed
+              - billed_minor
+              - invoice_status
+              - members_not_billed_count
+              - members_not_billed
+            properties:
+              activity_id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              category:
+                type: string
+                enum:
+                  - sport
+                  - club
+                  - arts
+                  - other
+              active:
+                type: boolean
+              archived:
+                type: boolean
+              fee_id:
+                type:
+                  - string
+                  - "null"
+                format: uuid
+                description: The activity fee the activity is billed under; null for an activity that is not billed.
+              fee_name:
+                type:
+                  - string
+                  - "null"
+              billable:
+                type: boolean
+                description: True when the activity has a fee and is active and not archived. Only then is a member expected on an invoice and only then are members listed as not billed.
+              patrons:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                    - teacher_user_id
+                    - full_name
+                  properties:
+                    teacher_user_id:
+                      type: string
+                      format: uuid
+                    full_name:
+                      type: string
+              members:
+                type: integer
+                description: Members of the activity who are active learners.
+              price_minor:
+                type:
+                  - integer
+                  - "null"
+                description: What a member pays this term, in minor units (cents; 100 = KES 1). The activity's own price, else the fee item's amount for the term; null when neither exists. Never a float.
+              price_source:
+                type:
+                  - string
+                  - "null"
+                enum:
+                  - activity
+                  - fee
+                  - null
+                description: "`activity`: the activity's own price; `fee`: the fee item's amount; null: no price this term."
+              learners_billed:
+                type: integer
+                description: Learners with a live invoice line of this activity this term.
+              billed_minor:
+                type: integer
+                description: Sum of those lines, in minor units (cents; 100 = KES 1). Charges and adjustments are not included.
+              invoice_status:
+                type: object
+                additionalProperties: false
+                description: The WHOLE invoice's status (never a line's) of the learners billed under this activity; the four numbers add up to `learners_billed`.
+                required:
+                  - paid
+                  - part_paid
+                  - unpaid
+                  - overdue
+                properties:
+                  paid:
+                    type: integer
+                  part_paid:
+                    type: integer
+                  unpaid:
+                    type: integer
+                  overdue:
+                    type: integer
+              members_not_billed_count:
+                type: integer
+                description: Members of a billable activity with no live line of it this term (the full number, not cut by the list limit).
+              members_not_billed:
+                type: array
+                description: The first `not_billed_list_limit` of them, by learner name.
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                    - learner_id
+                    - admission_no
+                    - full_name
+                    - joined_on
+                    - reason
+                  properties:
+                    learner_id:
+                      type: string
+                      format: uuid
+                    admission_no:
+                      type: string
+                    full_name:
+                      type: string
+                    joined_on:
+                      type: string
+                      format: date
+                      description: The day (school local date) the learner joined the activity.
+                    reason:
+                      type: string
+                      enum:
+                        - no_invoice
+                        - joined_after_billing
+                        - not_on_invoice
+                      description: "`no_invoice`: no live invoice for the term; `joined_after_billing`: the term's invoice was written before they joined (not billed automatically, add a charge by hand); `not_on_invoice`: already a member when the invoice was written but it has no line for this activity (the fee's audience or rules left them out, the activity was linked to the fee after billing, or they were billed under another activity of the fee)."
+        unattributed:
+          type: object
+          additionalProperties: false
+          description: Live activity-fee lines of the term that fit no activity of their fee (the activity was renamed after billing, or moved to another fee). Reported, never guessed.
+          required:
+            - lines
+            - learners
+            - billed_minor
+          properties:
+            lines:
+              type: integer
+            learners:
+              type: integer
+            billed_minor:
+              type: integer
+              description: In minor units (cents; 100 = KES 1).
     FinanceBillingRun:
       type: object
       additionalProperties: false

@@ -42,6 +42,7 @@ import { registerBehaviourRoutes } from "./http/routes/behaviour.js";
 import { registerInventoryRoutes } from "./http/routes/inventory.js";
 import { registerLeaveRoutes } from "./http/routes/leave.js";
 import { registerActivitiesRoutes } from "./http/routes/activities.js";
+import { registerActivityReportRoutes } from "./http/routes/activityReport.js";
 import { registerTransportRoutes } from "./http/routes/transport.js";
 import { registerTransportOperationsRoutes } from "./http/routes/transportOperations.js";
 import { registerReportingRoutes } from "./http/routes/reporting.js";
@@ -269,6 +270,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerInventoryRoutes(app, pool);
   await registerLeaveRoutes(app, pool);
   await registerActivitiesRoutes(app, pool);
+  await registerActivityReportRoutes(app, pool);
   await registerTransportRoutes(app, pool);
   await registerTransportOperationsRoutes(app, pool);
   await registerReportingRoutes(app, pool);

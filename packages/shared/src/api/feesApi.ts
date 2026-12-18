@@ -484,6 +484,13 @@ export type ApiFeeStructureReport = components["schemas"]["FinanceFeeStructureRe
 
 export type FeeFrequencyValue = ApiFee["frequency"];
 export type FeeAudienceValue = ApiFee["applies_to"];
+/** Where a fee's amount comes from, as read: `fixed` (the item's amount), `activity` (the member's activity price) and, later, `transport`. */
+export type FeeSourceValue = ApiFee["source"];
+/**
+ * The kinds of fee a request may name: whatever the API's create request accepts (read from its schema, so it grows with the API: `transport`
+ * joins it there). Chosen at creation; a fee's source never changes, so an update may only repeat the fee's own.
+ */
+export type NewFeeSourceValue = NonNullable<components["schemas"]["FinanceCreateFeeRequest"]["source"]>;
 
 export async function apiListFeeCategories(tenantId?: string): Promise<ApiFeeCategory[]> {
   const tid = tenantIdOrThrow(tenantId);
@@ -544,6 +551,8 @@ export interface NewStructuredFee {
   formLevel?: number | null;
   /** One entry per term the fee is billed in. */
   amounts: ReadonlyArray<{ termId: string; amountCents: number }>;
+  /** Default `fixed`. `activity`: billed to the members of the activities linked to the fee (see activitiesApi), at the activity's own price or else this fee's amount; it cannot be `optional`. */
+  source?: NewFeeSourceValue;
 }
 
 function feeIdentityBody(input: Partial<Omit<NewStructuredFee, "amounts">>) {
@@ -555,6 +564,7 @@ function feeIdentityBody(input: Partial<Omit<NewStructuredFee, "amounts">>) {
     ...(input.optional === undefined ? {} : { optional: input.optional }),
     ...(input.appliesTo === undefined ? {} : { applies_to: input.appliesTo }),
     ...(input.formLevel === undefined ? {} : { form_level: input.formLevel }),
+    ...(input.source === undefined ? {} : { source: input.source }),
   };
 }
 

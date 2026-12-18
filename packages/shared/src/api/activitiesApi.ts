@@ -28,6 +28,11 @@ import { assertMayRead } from "./sessionApi";
  *  - `GET /activities/{id}/members` gives `learner_id`, `role` and `joined_on` with no name. Names come from the learner list
  *    (and a read each for archived ones), classes from the class memberships. Both need the People and Academics areas; for
  *    someone without them the member shows as "Learner (name not shown)".
+ *  - An activity can be billed (apps/api migration 185, slice 3 of docs/handoffs/FEE-STRUCTURE-DESIGN.md): `fee_id` (an activity fee) and
+ *    `price_minor` (its own price) come back on every read as `feeId` and `priceMinor`, and go out on create and update. Setting or changing
+ *    either needs the Fees write permission as well (403 without it). A learner is in ONE activity per fee: adding one who is already in
+ *    another activity of the same fee is refused (409), which is thrown here as an ActivityFeeConflictError naming where they are, and
+ *    `replace: true` moves them instead.
  *  - Everything here is for school administrators and holders of the Activities area (`resource.activity.read` and `.write`).
  *    A plain teacher cannot read or change activities at all (403). The API gives a patron no more right than any other holder
  *    of the area, so "the activities I am patron of" is worked out here from the patron lists, and what a patron may change
@@ -57,6 +62,8 @@ export function activityFromApi(a: ApiActivity, patrons: ApiActivityPatron[] = [
     meetingSchedule: a.meeting_schedule,
     active: a.active,
     patrons: patrons.map((p) => ({ id: p.teacher_user_id, name: p.full_name })),
+    // The fee and price are always sent by the API since migration 185; a server (or fixture) without them leaves them out, not null.
+    ...(a.fee_id === undefined ? {} : { feeId: a.fee_id, priceMinor: a.price_minor ?? null }),
   };
 }
 
@@ -228,6 +235,17 @@ export async function apiFetchTeachers(tenantId: string): Promise<{ id: string; 
 
 const NAME_TAKEN = "There's already an activity with that name.";
 
+/** The fee and price of an input, as the API names them (only what the caller named: `null` is a value, "left out" is not). */
+const feeBody = (input: { feeId?: string | null; priceMinor?: number | null }) => ({
+  ...(input.feeId === undefined ? {} : { fee_id: input.feeId }),
+  ...(input.priceMinor === undefined ? {} : { price_minor: input.priceMinor }),
+});
+
+/** A 409 on create or update is a taken name, or (migration 185) a fee that cannot be linked: the name gets the plain sentence, the other says what the API said. */
+function conflictError(err: { message: string }): Error {
+  return new Error(/name already exists/i.test(err.message) ? NAME_TAKEN : err.message);
+}
+
 export async function apiCreateActivity(tenantId: string, input: ActivityInput): Promise<string> {
   try {
     const res = await apiClient().post("/v1/tenants/{tenantId}/activities", {
@@ -237,12 +255,13 @@ export async function apiCreateActivity(tenantId: string, input: ActivityInput):
         category: input.category,
         description: input.description,
         meeting_schedule: input.meetingSchedule,
+        ...feeBody(input),
       },
       tenantId,
     });
     return res.activity.id;
   } catch (err) {
-    if (isApiError(err) && err.code === "conflict") throw new Error(NAME_TAKEN);
+    if (isApiError(err) && err.code === "conflict") throw conflictError(err);
     throw err;
   }
 }
@@ -255,6 +274,7 @@ export async function apiUpdateActivity(activityId: string, patch: Partial<Activ
     ...(patch.description !== undefined ? { description: patch.description } : {}),
     ...(patch.meetingSchedule !== undefined ? { meeting_schedule: patch.meetingSchedule } : {}),
     ...(patch.active !== undefined ? { active: patch.active } : {}),
+    ...feeBody(patch),
   };
   // The API refuses an empty change (400), and there is nothing to say about one.
   if (Object.keys(body).length === 0) return;
@@ -262,7 +282,7 @@ export async function apiUpdateActivity(activityId: string, patch: Partial<Activ
   try {
     await apiClient().patch("/v1/tenants/{tenantId}/activities/{activityId}", { path: { tenantId, activityId }, body, tenantId });
   } catch (err) {
-    if (isApiError(err) && err.code === "conflict") throw new Error(NAME_TAKEN);
+    if (isApiError(err) && err.code === "conflict") throw conflictError(err);
     throw err;
   }
 }
@@ -310,15 +330,69 @@ export async function apiSetActivityPatrons(tenantId: string, activityId: string
   if (failure) throw failure;
 }
 
-export async function apiAddActivityMembers(tenantId: string, activityId: string, studentIds: string[]): Promise<void> {
+/**
+ * A learner cannot be in two activities charged the same fee (apps/api migration 185). The API answers 409 "This learner is already in
+ * Ballet, which is charged the same fee. Move them instead (replace: true)."; this carries it in a form the screen can act on: ask
+ * "move them to <this activity>?" and add again with `{ replace: true }`.
+ */
+export class ActivityFeeConflictError extends Error {
+  readonly code = "activity_fee_conflict" as const;
+  constructor(
+    message: string,
+    /** Who could not be added, and where they already are as the API named it ("Ballet", or "Ballet and Karate"; null when it did not say). */
+    readonly conflicts: ReadonlyArray<{ learnerId: string; inActivities: string | null }>,
+    /** How many of the others were added before this one was reported. */
+    readonly added: number,
+  ) {
+    super(message);
+    this.name = "ActivityFeeConflictError";
+  }
+}
+
+export function isActivityFeeConflict(err: unknown): err is ActivityFeeConflictError {
+  return err instanceof ActivityFeeConflictError;
+}
+
+/** Reads the API's 409 for a learner who is already in another activity of the fee: the activities it names (null when it names none), or undefined when it is some other conflict. */
+export function parseAlreadyInActivityOfFee(message: string): { inActivities: string | null } | undefined {
+  const named = /^This learner is already in (.+), which is charged the same fee\./.exec(message);
+  if (named) return { inActivities: named[1]! };
+  if (/^This learner is already in another activity of this fee\./.test(message)) return { inActivities: null };
+  return undefined;
+}
+
+/**
+ * Adds learners to an activity, each with a call of its own (four at a time). `opts.replace` takes a learner out of their other activity
+ * of the same fee in the same call. Without it, a learner who is already in such an activity is not added and the call throws an
+ * ActivityFeeConflictError (the others are still added: `added` says how many).
+ */
+export async function apiAddActivityMembers(tenantId: string, activityId: string, studentIds: string[], opts: { replace?: boolean } = {}): Promise<void> {
   if (studentIds.length === 0) return;
   const results = await settlePool(studentIds, ACTIVITY_WRITE_CONCURRENCY, async (learnerId) => {
     await apiClient().post("/v1/tenants/{tenantId}/activities/{activityId}/members", {
       path: { tenantId, activityId },
-      body: { learner_id: learnerId },
+      body: { learner_id: learnerId, ...(opts.replace ? { replace: true } : {}) },
       tenantId,
     });
   });
+  const conflicts: Array<{ learnerId: string; inActivities: string | null }> = [];
+  let otherFailures = 0;
+  results.forEach((r, i) => {
+    if (r.ok) return;
+    const parsed = isApiError(r.error) && r.error.code === "conflict" ? parseAlreadyInActivityOfFee(r.error.message) : undefined;
+    if (parsed) conflicts.push({ learnerId: studentIds[i]!, inActivities: parsed.inActivities });
+    else otherFailures++;
+  });
+  if (conflicts.length > 0 && otherFailures === 0) {
+    const added = results.length - conflicts.length;
+    const first = conflicts[0]!;
+    const where = first.inActivities ? `already in ${first.inActivities}, which is charged the same fee` : "already in another activity charged the same fee";
+    const message =
+      conflicts.length === 1
+        ? `This learner is ${where}. Move them instead.`
+        : `${conflicts.length} of these learners are already in another activity charged the same fee. Move them instead.`;
+    throw new ActivityFeeConflictError(added > 0 ? `Added ${added} of ${results.length} members. ${message}` : message, conflicts, added);
+  }
   const failure = partialFailure(results, "members", "Could not add every member.");
   if (failure) throw failure;
 }
