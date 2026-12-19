@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, balanceStanding, feesCapabilities, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances,
+  COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, apiListFees, balanceStanding, feesCapabilities, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances,
   fetchSchoolYearGroups, fetchTenantCurrentTerm, fetchTermAmounts, fetchTermFeeItems, formatMoney, formatShortDate, groupFeeItems, itemsForStudent, onApi,
   proofFlags, proofToConfirm, rejectPaymentProof, rejectionReason, targetYearLabel, termFigures, totalCents, yearLabel,
 } from "@figbloom/shared";
@@ -27,6 +27,7 @@ import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
 import { SellUniformModal } from "./UniformSale";
 import { ArrearsCarryForwardModal, ArrearsImportModal } from "./SchoolOperations";
 import { MpesaConnectionStrip } from "./MpesaConnectionStrip";
+import { NO_REGULAR_FEES_NOTE, TOTALS_UNKNOWN_NOTE, leftOutNote, splitTermItems, totalsHeading, type LeftOutGroup } from "./FeeItemsCardView";
 
 const feesKey = (tenantId: string, ...parts: (string | number | null)[]) => [tenantId, "fees", ...parts].join(":");
 
@@ -56,6 +57,10 @@ export function Fees() {
   const term = termQ.data ?? null;
   const termId = term?.id ?? null;
   const items = useQuery(termId ? feesKey(tenant.id, "items", termId) : null, () => fetchTermFeeItems(termId!), { staleTime: 5 * 60_000 });
+  // API build: which of the term's items are regular (a fixed amount, every term, to everyone aimed at) and which are optional, once a year, for new
+  // comers, activity or transport, so the card adds up only what a learner pays every term. The Supabase build has no such fees.
+  const yearId = term?.academic_year_id ?? null;
+  const feeDetails = useQuery(onApi() && yearId ? feesKey(tenant.id, "fee-details", yearId) : null, () => apiListFees(yearId!, tenant.id), { staleTime: 60_000 });
   const groups = useQuery(feesKey(tenant.id, "yeargroups"), () => fetchSchoolYearGroups(tenant.id), { staleTime: 10 * 60_000 });
   const amounts = useQuery(termId ? feesKey(tenant.id, "amounts", termId) : null, () => fetchTermAmounts(tenant.id, termId!));
   const largest = useQuery(amounts.data ? feesKey(tenant.id, "largest", termId, amounts.data.length, amounts.data.reduce((a, r) => a + r.paid_cents, 0)) : null,
@@ -110,12 +115,18 @@ export function Fees() {
   }
 
   const feeItems = items.data ?? [];
-  const totalsByForm = items.data && groups.data
+  // What the card adds up. On the API build only the regular fees count; if the fee details cannot be read nothing is added up rather than
+  // something wrong (the items are still listed).
+  const split = onApi() && feeDetails.data ? splitTermItems(feeItems, feeDetails.data) : null;
+  const totalsUnknown = onApi() && !feeDetails.loading && !feeDetails.data;
+  const cardItems = split ? split.regular : feeItems;
+  const leftOut: LeftOutGroup[] = split ? split.leftOut : [];
+  const totalsByForm = items.data && groups.data && !totalsUnknown
     ? groups.data.map((g) => ({
         key: g.key,
         label: yearLabel(g.level, g.year),
-        day: totalCents(itemsForStudent(feeItems, { boarding: false }, g.year, g.level)),
-        boarder: totalCents(itemsForStudent(feeItems, { boarding: true }, g.year, g.level)),
+        day: totalCents(itemsForStudent(cardItems, { boarding: false }, g.year, g.level)),
+        boarder: totalCents(itemsForStudent(cardItems, { boarding: true }, g.year, g.level)),
       }))
     : [];
   const money = (c: number) => formatMoney(c, tenant.country);
@@ -168,8 +179,10 @@ export function Fees() {
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
           <FeeItemsCard
             title={`${term ? term.name : "Term"} fee items`}
-            loading={termPending || (!!termId && items.loading)}
-            items={feeItems}
+            loading={termPending || (!!termId && (items.loading || (onApi() && feeDetails.loading)))}
+            items={cardItems}
+            leftOut={leftOut}
+            totalsUnknown={totalsUnknown}
             totalsByForm={totalsByForm}
             money={money}
             editLabel={onApi() ? "Edit fee structure" : "Edit"}
@@ -467,8 +480,12 @@ function FeeWidgets({ figures, loading, money, active, onFilter }: {
 
 // ---------------------------------------------------------------- fee items by band
 
-function FeeItemsCard({ title, loading, items, totalsByForm, money, onEdit, editLabel }: {
+function FeeItemsCard({ title, loading, items, leftOut, totalsUnknown, totalsByForm, money, onEdit, editLabel }: {
   title: string; loading: boolean; items: FeeItem[]; money: (c: number) => string; onEdit?: () => void; editLabel: string;
+  /** API build: what the totals leave out (optional, once a year, new comers, activity, transport), named under the list. */
+  leftOut: LeftOutGroup[];
+  /** API build: the fees' details could not be read, so no total is shown (the items are still listed). */
+  totalsUnknown: boolean;
   totalsByForm: { key: string; label: string; day: number; boarder: number }[];
 }) {
   const bands = groupFeeItems(items);
@@ -494,7 +511,9 @@ function FeeItemsCard({ title, loading, items, totalsByForm, money, onEdit, edit
           </div>
         ))
       ) : bands.length === 0 ? (
-        <p className="px-4 py-6 text-center text-[13px] text-ink-muted">No fee items for this term yet. Use Edit to add tuition, boarding and activities.</p>
+        <p className="px-4 py-6 text-center text-[13px] text-ink-muted">
+          {leftOut.length > 0 ? NO_REGULAR_FEES_NOTE : "No fee items for this term yet. Use Edit to add tuition, boarding and activities."}
+        </p>
       ) : (
         <ul>
           {bands.map((b) => {
@@ -509,7 +528,7 @@ function FeeItemsCard({ title, loading, items, totalsByForm, money, onEdit, edit
                     <span className="block text-[13px] font-semibold">{b.label}</span>
                     <span className="block truncate text-[11.5px] text-ink-faint">{b.items.length} item{b.items.length === 1 ? "" : "s"} · {names.slice(0, 4).join(", ")}{names.length > 4 ? `, +${names.length - 4} more` : ""}</span>
                   </span>
-                  <Mono>{money(b.totalCents)}</Mono>
+                  {!totalsUnknown && <Mono>{money(b.totalCents)}</Mono>}
                 </button>
                 {isOpen && (
                   <ul className="bg-page/60 pb-1">
@@ -531,10 +550,13 @@ function FeeItemsCard({ title, loading, items, totalsByForm, money, onEdit, edit
           })}
         </ul>
       )}
+      {!loading && (leftOut.length > 0 || totalsUnknown) && (
+        <p className="border-t border-line px-4 py-3 text-[12px] leading-relaxed text-ink-muted">{totalsUnknown ? TOTALS_UNKNOWN_NOTE : leftOutNote(leftOut)}</p>
+      )}
       {!loading && totalsByForm.length > 0 && (
         <div className="border-t border-line bg-sunken px-4 py-3">
           <button type="button" aria-expanded={showTotals} onClick={() => setShowTotals((v) => !v)} className="flex w-full items-center justify-between text-left text-[12px] font-semibold">
-            <span>What each year group pays in total</span>
+            <span>{totalsHeading(leftOut.length > 0)}</span>
             <span className="font-normal text-ink-muted">{showTotals ? "Hide" : `Show ${totalsByForm.length}`}</span>
           </button>
           {showTotals && (

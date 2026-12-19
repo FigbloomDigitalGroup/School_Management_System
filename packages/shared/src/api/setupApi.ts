@@ -144,7 +144,7 @@ export function termFromApi(t: AcademicTerm, year: AcademicYear | undefined, ten
   const n = Math.min(Math.max(t.index, 1), 3) as 1 | 2 | 3;
   return {
     id: t.id, tenant_id: tenantId, name: t.label, year: year ? yearNumberOf(year) : Number(t.starts_on.slice(0, 4)),
-    index: n, starts_on: t.starts_on, ends_on: t.ends_on, is_current: t.is_current,
+    index: n, starts_on: t.starts_on, ends_on: t.ends_on, is_current: t.is_current, academic_year_id: t.academic_year_id,
   };
 }
 

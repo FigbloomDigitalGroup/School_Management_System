@@ -186,6 +186,8 @@ export interface Term {
   starts_on: string;
   ends_on: string;
   is_current: boolean;
+  /** API build only: the academic year the term belongs to (a screen that reads per-year data, such as the fee list, asks by it). */
+  academic_year_id?: string;
 }
 
 export interface ClassGroup {
