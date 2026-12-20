@@ -67,6 +67,18 @@ describe("query cache: failures", () => {
     expect(isStale({ at: 0 }, 120_000, 5)).toBe(true);
   });
 
+  it("a staleTime of 0 is not stale the moment its result arrives, so a screen that wants fresh data reads on open and not in a loop", async () => {
+    const { effectiveStaleTime, isStale, MIN_STALE_MS } = await import("./queryCache");
+    const justFetched = { at: 5_000, data: [1] };
+    // what the reader used to do: stale a millisecond after arriving, so each arrival woke it to fetch again
+    expect(isStale(justFetched, 0, 5_001)).toBe(true);
+    expect(isStale(justFetched, effectiveStaleTime(0), 5_001)).toBe(false);
+    expect(isStale(justFetched, effectiveStaleTime(0), 5_000 + MIN_STALE_MS + 1)).toBe(true);
+    // an invalidated entry (at 0) is stale whatever the floor; a longer staleTime is left as asked
+    expect(isStale({ at: 0, data: [1] }, effectiveStaleTime(0), 5_001)).toBe(true);
+    expect(effectiveStaleTime(60_000)).toBe(60_000);
+  });
+
   it("refetch marks exactly one key stale and drops its error", async () => {
     const { refetch } = await import("./queryCache");
     cacheSet("t1:inv:flags:a", [1]);

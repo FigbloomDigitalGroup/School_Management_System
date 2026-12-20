@@ -143,6 +143,18 @@ export function isStale(e: { at: number; error?: Error; data?: unknown }, staleT
   return now - e.at > staleTime;
 }
 
+/**
+ * The shortest staleTime a reader uses. A screen that asks for "always fresh" with staleTime 0 must read again when it opens, not each time its own
+ * fetch lands: with 0 a result is stale the moment it arrives, its arrival wakes the reader, and the reader fetches again, without end (a screen
+ * on staleTime 0 sent 20 requests a second). A write still refetches at once, because invalidate() marks the entry stale whatever its age.
+ */
+export const MIN_STALE_MS = 1_000;
+
+/** The staleTime a reader really uses: what it asked for, but never below MIN_STALE_MS. */
+export function effectiveStaleTime(staleTime: number): number {
+  return Math.max(staleTime, MIN_STALE_MS);
+}
+
 /** Marks one key for refetching (exactly that key, unlike invalidate's prefix) and wakes its readers. */
 export function refetch(key: string): void {
   const e = store.get(key);
@@ -173,7 +185,7 @@ export function useQuery<T>(key: string | null, fn: () => Promise<T>, { staleTim
   useEffect(() => {
     if (!key) return;
     const e = entry(key);
-    if (!e.inflight && isStale(e, staleTime)) {
+    if (!e.inflight && isStale(e, effectiveStaleTime(staleTime))) {
       run(key, fn).catch(() => force((n) => n + 1));
     }
     // fn is recreated each render; the key names what it fetches
