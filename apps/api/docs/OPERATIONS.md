@@ -26,8 +26,8 @@ Production never runs `tsx`. Two credentials, two entrypoints: the API reads `DA
 | `STATEMENT_TIMEOUT_MS`, `LOCK_TIMEOUT_MS`, `IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS` | 15000 / 5000 / 15000 | per tenant transaction (`set_config(..., true)`), pooler-safe |
 | `IDENTITY_STATEMENT_TIMEOUT_MS`, `IDENTITY_LOCK_TIMEOUT_MS` | 5000 / 2000 | baseline of every pooled connection for the autocommit identity path (login, rate limiting, session validation, readiness); idle-in-transaction uses the value above. Installed when each connection is created |
 | `CLIENT_QUERY_TIMEOUT_MS` | 20000 | client-side per-query backstop for a stalled network; must exceed both statement timeouts (startup refuses otherwise). A connection that hits it is destroyed, not reused |
-| `SESSION_TTL_SECONDS` | 43200 | |
-| `SESSION_LAST_SEEN_INTERVAL_SECONDS` | 300 | 0 = write every request |
+| `SESSION_TTL_SECONDS` | 28800 | absolute lifetime of a web session (8 h); refused above 28800. Idle sign-out is separate: 15 min for staff and admins, 30 min for guardians, set in the database (`auth_session_idle_seconds`) |
+| `SESSION_LAST_SEEN_INTERVAL_SECONDS` | 60 | 0 = write every request; refused above 120. Expiry and revocation are still checked on every request |
 | `READINESS_CACHE_MS`, `READINESS_TIMEOUT_MS` | 1000 / 2000 | |
 | `SHUTDOWN_DRAIN_DELAY_MS`, `SHUTDOWN_GRACE_MS`, `SHUTDOWN_HARD_TIMEOUT_MS` | 0 / 10000 / 15000 | hard must exceed grace + drain |
 | `CORS_ALLOWED_ORIGINS`, `CORS_MAX_AGE_SECONDS`, `HSTS_ENABLED` | empty / 600 / false | |
