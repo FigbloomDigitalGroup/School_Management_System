@@ -1,0 +1,22 @@
+import { lazy } from "react";
+import { Lazy } from "./Lazy";
+import type { AreaPages } from "./types";
+import type { ReportEntry } from "../../components/report/reportCatalog";
+
+const ClassListReport = lazy(() => import("../../screens/admin/ClassListReport").then((m) => ({ default: m.ClassListReport })));
+
+/**
+ * The people and operations reports: class lists, enrolment, the staff list, the visitors log and the leave register. Each is a page of its
+ * own with Print and CSV (the report kit), opened from "All reports" on the School reports page and not from the menu. A report is gated by the
+ * menu entry of the screen that already shows the same people (Students & staff, Visitors, Leave requests), so it is open to the same
+ * administrators, and the API still decides what it returns.
+ */
+export const pages: AreaPages = {
+  admin: [
+    { path: "admin/class-list-report", menu: "admin/people", inMenu: false, element: <Lazy><ClassListReport /></Lazy> },
+  ],
+};
+
+export const reportEntries: ReportEntry[] = [
+  { path: "admin/class-list-report", title: "Class lists", blurb: "Who is in each class, numbered, one class to a printed page.", group: "People and operations" },
+];
