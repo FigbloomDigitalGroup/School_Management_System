@@ -1,9 +1,9 @@
 import type { Settings } from "./settings.js";
 
 /**
- * What the web app's host sends with every page, and how a request path becomes a file. It replaces `apps/web/vercel.json`
- * (rewrites, headers) now that the web app is served from S3 through CloudFront (lib/web-stack.ts). Kept as plain values with no
- * AWS constructs so infra/test/web.test.ts can check them against the web app's own files.
+ * What the web app's host sends with every page, and how a request path becomes a file, now that the web app is served from S3
+ * through CloudFront (lib/web-stack.ts). Kept as plain values with no AWS constructs so infra/test/web.test.ts can check them
+ * against the web app's own files.
  */
 
 /** The web app's address for a stage: the host of the first web origin (the one account e-mails link to). */
@@ -21,8 +21,7 @@ export function filesOrigin(config: Pick<Settings, "files" | "region">, account:
 }
 
 /**
- * The Content-Security-Policy. It starts from the one in apps/web/vercel.json and differs only where the web app now runs
- * only on the API:
+ * The Content-Security-Policy, for a web app that runs only on the API:
  *   - no Supabase (`https://*.supabase.co`, `wss://*.supabase.co`): the AWS build is the API build and has no Supabase variables;
  *   - no LiveKit (`*.livekit.cloud`): calls and live classes are off at launch (docs/SUPABASE-REPLACEMENT-REMAINING.md);
  *   - the API and the files bucket are this stage's own, not both stages' (a staging page cannot reach production's API);
@@ -50,7 +49,7 @@ export function contentSecurityPolicy(config: Pick<Settings, "apiDomain" | "file
   return directives.map(([name, value]) => `${name} ${value}`).join("; ");
 }
 
-/** The headers every response carries (the same four as vercel.json, plus the one the Figbloom bar asks for). */
+/** The headers every response carries (HSTS, frame, nosniff, referrer policy, plus the one the Figbloom bar asks for). */
 export function securityHeaders(csp: string) {
   return {
     strictTransportSecurity: "max-age=63072000; includeSubDomains; preload",
@@ -64,7 +63,7 @@ export function securityHeaders(csp: string) {
 }
 
 /**
- * Pages that must not be found on Google: the sign-in and invitation pages, and everything behind a sign-in. As in vercel.json
+ * Pages that must not be found on Google: the sign-in and invitation pages, and everything behind a sign-in
  * (`/signin`, `/signup`, `/org-picker`, `/reset-password`, `/hr/launch`, `/platform/*`, `/s/*`, `/org/*`), plus the pages an e-mailed
  * link opens and the Figbloom sign-in return pages, which carry a one-time token. CloudFront path patterns (`*` matches any run).
  * The privacy policy, the delete-your-data page and the landing page are left out on purpose: they are meant to be found.
@@ -87,7 +86,7 @@ export const NOINDEX_PATTERNS: readonly string[] = [
 /**
  * Files in `public/` that are served under a second, shorter address: `/privacy` is `privacy.html` (the policy's own canonical
  * link), and the delete-your-data page has the same short form. Any other path with no file extension is a page of the web
- * app, which loads `index.html` and routes on the client (the job vercel.json's rewrites did, one route at a time).
+ * app, which loads `index.html` and routes on the client.
  */
 export const STATIC_ALIASES: Readonly<Record<string, string>> = {
   "/privacy": "/privacy.html",
@@ -121,7 +120,7 @@ export function spaRewriteFunctionCode(): string {
 export const CACHE_CONTROL = {
   /** `assets/` holds hashed file names (Vite): a new release is a new name. */
   immutable: "public, max-age=31536000, immutable",
-  /** Pictures and the portal art (vercel.json: a day, and a week of serving a stale copy while a fresh one is fetched). */
+  /** Pictures and the portal art (a day, and a week of serving a stale copy while a fresh one is fetched). */
   images: "public, max-age=86400, stale-while-revalidate=604800",
   /** Everything else: ask the origin each time (a cheap conditional request; CloudFront does not keep it). */
   pages: "no-cache",

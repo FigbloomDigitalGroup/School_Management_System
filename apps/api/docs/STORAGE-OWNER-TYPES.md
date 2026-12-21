@@ -89,7 +89,7 @@ the worker's may Put under `tenants/*` (it writes exports). Every key must start
    `teacher/materials` (`LearningMaterials.tsx`), `teacher/homework` (`Homework.tsx`). `onlineClasses` stays hidden.
 2. A local S3 stand-in for browser checks (for example a MinIO container: `S3_ENDPOINT`, path-style, a bucket, keys), and
    CORS on that bucket for the web origin.
-3. The web content security policy (`apps/web/vercel.json`, S5) must allow the S3 origin in `connect-src` (PUT) and
+3. The web content security policy (`infra/lib/web-headers.ts`, S5) must allow the S3 origin in `connect-src` (PUT) and
    wherever downloads are shown (`img-src` for photos and the crest).
 4. No record links a file yet: `homework_items`, `learning_materials`, `online_exam_papers`, `finance_payment_proofs`
    (metadata only), `school_profiles.logo_object_key` (forced NULL by migration 028) and no avatar column. Each needs a
