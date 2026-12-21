@@ -13,6 +13,7 @@ import { useToast } from "../../components/ui/Toast";
 import { invalidate, useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import { FeeFormModal, HeadingsModal } from "./FeeStructureForms";
+import { PrintFeeStructureModal } from "./FeeStructurePrint";
 import { FeeSheet } from "./FeeStructureSheet";
 import { buildSheet, type SheetTerm } from "./FeeStructureView";
 
@@ -50,6 +51,7 @@ export function FeeStructure() {
 
   const [editing, setEditing] = useState<{ fee: ApiFee | null; categoryId: string | null } | null>(null);
   const [headingsOpen, setHeadingsOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
 
   /** After a change: this screen and the Fees page behind it read again. */
   function refresh() {
@@ -92,6 +94,7 @@ export function FeeStructure() {
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure-report`)}>Billed per fee</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/transport-prices`)}>Transport prices</Button>
             <Button onClick={() => setHeadingsOpen(true)} disabled={!categoriesQ.data}>Headings</Button>
+            <Button onClick={() => setPrintOpen(true)} disabled={sheet === null || terms.length === 0 || sheet.feeCount === 0}>Print</Button>
             <Button variant="accent" onClick={() => setEditing({ fee: null, categoryId: null })} disabled={!ready || terms.length === 0}>Add a fee</Button>
           </>
         }
@@ -165,6 +168,19 @@ export function FeeStructure() {
 
       {headingsOpen && categoriesQ.data && (
         <HeadingsModal tenantId={tenant.id} categories={categoriesQ.data} onChanged={refresh} onClose={() => setHeadingsOpen(false)} />
+      )}
+
+      {printOpen && year && feesQ.data && categoriesQ.data && (
+        <PrintFeeStructureModal
+          schoolName={tenant.name}
+          yearName={year.label}
+          terms={terms}
+          fees={feesQ.data}
+          categories={categoriesQ.data}
+          groups={groupsQ.data ?? []}
+          money={money}
+          onClose={() => setPrintOpen(false)}
+        />
       )}
     </>
   );

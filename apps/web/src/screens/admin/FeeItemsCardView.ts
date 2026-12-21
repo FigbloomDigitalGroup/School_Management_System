@@ -16,7 +16,7 @@ export type LeftOutReason = "transport" | "activity" | "optional" | "new_comers"
 
 export const LEFT_OUT_ORDER: readonly LeftOutReason[] = ["new_comers", "yearly", "optional", "activity", "transport"];
 
-const LEFT_OUT_LABEL: Record<LeftOutReason, string> = {
+export const LEFT_OUT_LABEL: Record<LeftOutReason, string> = {
   new_comers: "new comers only",
   yearly: "once a year",
   optional: "optional",
