@@ -6,6 +6,7 @@ import {
   apiFetchPlatformSchools,
   apiFetchPlatformSubscriptions,
   apiFetchPlatformUsage,
+  apiInviteSchoolAdmin,
   apiProvisionSchool,
   formatMoney,
   formatShortDate,
@@ -17,6 +18,7 @@ import {
   today,
   userMessage,
   validateSlug,
+  type InvitationSent,
   type Organization,
   type PlatformBillingInvoice,
   type PlatformInvoiceBalance,
@@ -409,6 +411,9 @@ function SchoolDetail({ school, figures }: { school: PlatformSchoolItem; figures
     () => apiFetchPlatformSchoolAdmins(school.id),
     [school.id],
   );
+  const [addAdminOpen, setAddAdminOpen] = useState(false);
+  // A suspended school refuses every invitation link, so an invitation made now would be dead on arrival.
+  const suspended = school.status === "suspended";
   return (
     <>
       <div className="border-b border-line bg-white px-7 py-6">
@@ -503,9 +508,19 @@ function SchoolDetail({ school, figures }: { school: PlatformSchoolItem; figures
         <section className="rounded-lg border border-line bg-white p-4">
           <div className="flex items-center justify-between">
             <div className="font-mono text-micro uppercase tracking-[0.1em] text-ink-faint">School administrators</div>
-            <span className="font-mono text-[11px] text-ink-faint">
-              {adminsLoading ? "…" : `${(admins ?? []).length} active`}
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-[11px] text-ink-faint">
+                {adminsLoading ? "…" : `${(admins ?? []).length} active`}
+              </span>
+              <Button
+                variant="accent"
+                onClick={() => setAddAdminOpen(true)}
+                disabled={suspended}
+                title={suspended ? "Reactivate this school first: a suspended school refuses every invitation link." : undefined}
+              >
+                + Add administrator
+              </Button>
+            </div>
           </div>
           {adminsError ? (
             <p className="mt-2 text-small text-warn-ink">Could not load administrators: {userMessage(adminsError)}</p>
@@ -534,7 +549,120 @@ function SchoolDetail({ school, figures }: { school: PlatformSchoolItem; figures
           )}
         </section>
       </div>
+
+      {addAdminOpen && <AddSchoolAdminModal school={school} onClose={() => setAddAdminOpen(false)} />}
     </>
+  );
+}
+
+/**
+ * Invites one more full administrator to an existing school (`POST /v1/tenants/{school}/invitations`, which only a super
+ * administrator may do for this role). The person is not in the list above until they accept, and nothing lists open invitations,
+ * so the link or the "e-mailed" line below is the only record the console shows.
+ */
+function AddSchoolAdminModal({ school, onClose }: { school: PlatformSchoolItem; onClose: () => void }) {
+  const toast = useToast();
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<{ sent: InvitationSent; email: string } | null>(null);
+
+  // The same shape the API accepts, so a typo is caught here and not as a 400.
+  const canSubmit = !submitting && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!canSubmit) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const sent = await apiInviteSchoolAdmin({ schoolId: school.id, email, fullName: name });
+      setResult({ sent, email: email.trim() });
+      toast(`Invitation for ${email.trim()} created.`);
+    } catch (err) {
+      setError(userMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      eyebrow="Platform · school administrators"
+      title={result ? "Administrator invited" : `Add an administrator to ${school.name}`}
+      blurb={
+        result
+          ? "They appear under School administrators once they accept the invitation and set a password."
+          : "A full administrator of this school: they can manage everything there, including its staff and learners. You may be asked to confirm your password."
+      }
+      width={560}
+    >
+      {result ? (
+        <div className="space-y-4">
+          <div className="rounded-lg border border-line bg-sunken/50 px-4 py-3 text-small">
+            <div>
+              <span className="font-medium">School:</span> {school.name}
+            </div>
+            <div className="mt-1">
+              <span className="font-medium">Administrator email:</span> <span className="font-mono">{result.email}</span>
+            </div>
+            <div className="mt-1">
+              <span className="font-medium">Invitation delivery:</span>{" "}
+              {result.sent.delivery === "sent"
+                ? `Emailed (expires ${shortDateInNairobi(result.sent.expiresAt)}).`
+                : result.sent.delivery === "failed"
+                  ? "The email could not be sent. Share the one-time link below."
+                  : "Email delivery is not configured on this server. Share the one-time link below."}
+            </div>
+          </div>
+
+          {result.sent.token && (
+            <OneTimeValue
+              label="Invitation link"
+              value={acceptInviteLink(window.location.origin, result.sent.token)}
+              note={`Works once, expires ${shortDateInNairobi(result.sent.expiresAt)}. Shown only now.`}
+            />
+          )}
+
+          <div className="flex justify-end">
+            <Button variant="primary" onClick={onClose}>Done</Button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={(e) => void submit(e)} className="grid gap-3.5">
+          {error && (
+            <p role="alert" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2 text-[12.5px] text-warn-ink">
+              {error}
+            </p>
+          )}
+          <TextField
+            id="platform-add-admin-email"
+            label="Administrator email"
+            type="email"
+            autoFocus
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="principal@school.ac.ke"
+          />
+          <TextField
+            id="platform-add-admin-name"
+            label="Administrator name (optional)"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Grace Wanjiru"
+          />
+          <div className="mt-1 flex justify-end gap-2">
+            <Button type="button" onClick={onClose} disabled={submitting}>Cancel</Button>
+            <Button type="submit" variant="accent" disabled={!canSubmit}>
+              {submitting ? "Inviting…" : "Send invitation"}
+            </Button>
+          </div>
+        </form>
+      )}
+    </Modal>
   );
 }
 

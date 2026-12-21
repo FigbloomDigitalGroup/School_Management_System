@@ -30,6 +30,7 @@ import {
   apiFetchPlatformSchoolAdmins,
   apiFetchPlatformSchools,
   apiFetchPlatformUsage,
+  apiInviteSchoolAdmin,
   apiLoadPlatformSession,
   apiProvisionSchool,
   parsePlatformOpsStatus,
@@ -240,6 +241,46 @@ describe("platformApi HTTP calls", () => {
       { school_name: "Kijani Ridge", slug: "kijani-ridge", admin_email: "head@kijani.ac.ke", organization_id: ORG_1 },
       { school_name: "Kijani Ridge", slug: "kijani-ridge", admin_email: "head@kijani.ac.ke", organization_name: "Kijani Group" },
     ]);
+  });
+
+  it("invites another school administrator inside that school, as the role only a super administrator may invite", async () => {
+    const route = `POST /v1/tenants/${SCHOOL_A}/invitations`;
+    const api = boot({
+      [route]: (req) => {
+        expect(req.headers["x-tenant-id"]).toBe(SCHOOL_A);
+        return {
+          status: 201,
+          body: { invitation: { id: "inv-3", role: "school_admin", expires_at: "2026-12-24T00:00:00.000Z", delivery: "not_configured", token: "one-time-token-1234567890" } },
+        };
+      },
+    });
+
+    const out = await apiInviteSchoolAdmin({ schoolId: SCHOOL_A, email: "  Principal@Kijani.ac.ke ", fullName: " Grace Wanjiru " });
+
+    expect(api.callsTo(route)).toHaveLength(1);
+    expect(api.callsTo(route)[0]!.body).toEqual({ email: "Principal@Kijani.ac.ke", role: "school_admin", full_name: "Grace Wanjiru" });
+    expect(out).toEqual({ id: "inv-3", expiresAt: "2026-12-24T00:00:00.000Z", delivery: "not_configured", token: "one-time-token-1234567890" });
+  });
+
+  it("sends no name when none is typed, and has no token when the e-mail went out", async () => {
+    const route = `POST /v1/tenants/${SCHOOL_A}/invitations`;
+    const api = boot({
+      [route]: { status: 201, body: { invitation: { id: "inv-4", role: "school_admin", expires_at: "2026-12-24T00:00:00.000Z", delivery: "sent" } } },
+    });
+
+    const out = await apiInviteSchoolAdmin({ schoolId: SCHOOL_A, email: "head@kijani.ac.ke", fullName: "   " });
+
+    expect(api.callsTo(route)[0]!.body).toEqual({ email: "head@kijani.ac.ke", role: "school_admin" });
+    expect(out.delivery).toBe("sent");
+    expect(out.token).toBeNull();
+  });
+
+  it("passes the API's refusal on: an e-mail already in the school, or an open invitation, is a 409 and nothing is returned", async () => {
+    boot({
+      [`POST /v1/tenants/${SCHOOL_A}/invitations`]: { status: 409, body: { error: { code: "conflict", message: "this person already belongs to the school" } } },
+    });
+
+    await expect(apiInviteSchoolAdmin({ schoolId: SCHOOL_A, email: "head@kijani.ac.ke" })).rejects.toMatchObject({ status: 409 });
   });
 
   it("fetches ops status without X-Tenant-Id", async () => {

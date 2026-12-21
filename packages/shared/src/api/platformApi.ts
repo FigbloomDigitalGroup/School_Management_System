@@ -2,6 +2,7 @@ import type { IncidentSeverity, IncidentStatus, Organization, PlatformIncident, 
 import { apiMe } from "./authApi";
 import { apiClient } from "./client";
 import { isApiError } from "./errors";
+import type { InvitationSent } from "./invitationsApi";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import { isRole, profileFromApi, roleOutsideSchools, viewOfMe, type MeView } from "./sessionApi";
 
@@ -663,6 +664,24 @@ export async function apiProvisionSchool(input: ProvisionSchoolInput): Promise<P
       token: res.invitation.token ?? null,
     },
   };
+}
+
+/**
+ * Invites one more school administrator to a school that already exists (`POST /v1/tenants/{schoolId}/invitations`, role
+ * `school_admin`). Only a super administrator may: the database refuses a school's own administrator (403). The call acts
+ * inside that school (X-Tenant-Id) and needs the password confirmed recently (the session guard asks). The person sets their own
+ * password when they accept; nothing lists open invitations, so they show in `apiFetchPlatformSchoolAdmins` only after that.
+ * `token` is returned once, and only when the e-mail did not go out (`delivery` is not `sent`).
+ */
+export async function apiInviteSchoolAdmin(input: { schoolId: string; email: string; fullName?: string }): Promise<InvitationSent> {
+  const fullName = input.fullName?.trim();
+  const res = await apiClient().post("/v1/tenants/{tenantId}/invitations", {
+    path: { tenantId: input.schoolId },
+    tenantId: input.schoolId,
+    body: { email: input.email.trim(), role: "school_admin", ...(fullName ? { full_name: fullName } : {}) },
+  });
+  const i = res.invitation;
+  return { id: i.id, expiresAt: i.expires_at, delivery: i.delivery, token: i.token ?? null };
 }
 
 // ---------------------------------------------------------------- ops health (GET /v1/platform/ops/status)
