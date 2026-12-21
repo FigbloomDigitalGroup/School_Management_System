@@ -117,3 +117,18 @@ html[data-a11y-reduce-motion] *::after {
   body.printing-slip .bulk-slip * { visibility: visible; }
   body.printing-slip .bulk-slip { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0; }
 }
+
+/* Fee structure: "Print" prints the fee page alone, from its first line and over as many sheets as it needs (not the clipped window it is
+   previewed in). The page is also rendered under <body> as .fee-print-root, hidden on screen; body.printing-fees is set just for the print
+   by the Print button, and removed after. */
+.fee-print-root { display: none; }
+@media print {
+  body.printing-fees { height: auto; overflow: visible; background: #fff; }
+  body.printing-fees > *:not(.fee-print-root) { display: none !important; }
+  body.printing-fees .fee-print-root { display: block; }
+  body.printing-fees .fee-print { padding: 0; }
+  body.printing-fees .fee-print tr { break-inside: avoid; }
+  body.printing-fees .fee-print thead { display: table-header-group; }
+  /* the totals once, under the last row, not repeated at the foot of every sheet */
+  body.printing-fees .fee-print tfoot { display: table-row-group; }
+}
