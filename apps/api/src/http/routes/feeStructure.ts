@@ -55,11 +55,23 @@ const FeeCategoryPatch = z
     active: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "at least one field" });
+/** One term's prices on a fare band: the WHOLE state of that term. A price left out or null is the band's usual price; both empty clears the term (migration 190). */
+const BandTermPrice = z.strictObject({
+  term_id: z.guid(),
+  two_way_minor: BandMinor.nullable().optional(),
+  one_way_minor: BandMinor.nullable().optional(),
+});
+const BandTermPrices = z
+  .array(BandTermPrice)
+  .max(48)
+  .optional()
+  .describe("The terms whose price differs from the band's usual price. Each entry is the whole state of that term: a price left out or `null` is the usual price for that way of travelling, and an entry with both empty goes back to the usual prices. Terms not named are left as they are.");
 const FareBandBody = z.strictObject({
   name: z.string().min(1).max(80),
   areas: z.string().max(1000).optional(),
   two_way_minor: BandMinor,
   one_way_minor: BandMinor.nullable().optional(),
+  term_prices: BandTermPrices,
 });
 const FareBandPatch = z
   .strictObject({
@@ -68,6 +80,7 @@ const FareBandPatch = z
     two_way_minor: BandMinor.optional(),
     one_way_minor: BandMinor.nullable().optional(),
     active: z.boolean().optional(),
+    term_prices: BandTermPrices,
   })
   .refine((v) => Object.keys(v).length > 0, { message: "at least one field" });
 const FeeBody = z.strictObject({

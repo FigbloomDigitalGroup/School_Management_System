@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  apiAssignStopsToBand, apiCreateFareBand, apiListFareBands, apiListStopsWithBands, apiUpdateFareBand, formatMoney, listRoutes, userMessage,
+  apiAssignStopsToBand, apiCreateFareBand, apiListFareBands, apiListStopsWithBands, apiUpdateFareBand, formatMoney, listAcademicTerms, listAcademicYears, listRoutes, userMessage,
   type ApiFareBand, type ApiTransportStop,
 } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { confirmDialog } from "../../components/ui/Confirm";
-import { TextArea, TextField } from "../../components/ui/Field";
+import { SelectField, TextArea, TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
@@ -16,8 +16,8 @@ import { useToast } from "../../components/ui/Toast";
 import { invalidate, useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import {
-  BLOCKS_BILLING_NOTE, PRICE_CHANGE_NOTE, assignmentMessage, assignmentPlan, bandChange, bandOptionLabel, emptyBandForm, formFromBand, groupStops, newBandInput,
-  priceLine, sortBands, stopEntries, stopsWithoutBand, toggleGroup, type BandForm, type BandFormErrors, type RouteAssignmentResult,
+  BLOCKS_BILLING_NOTE, PRICE_CHANGE_NOTE, TERM_PRICES_NOTE, assignmentMessage, assignmentPlan, bandChange, bandOptionLabel, emptyBandForm, formFromBand, groupStops, newBandInput,
+  priceLine, sortBands, stopEntries, stopsWithoutBand, termPriceLines, termPriceOf, toggleGroup, withTermPrice, type BandForm, type BandFormErrors, type RouteAssignmentResult,
 } from "./TransportPricesView";
 
 const pricesKey = (tenantId: string, ...parts: string[]) => [tenantId, "transport-prices", ...parts].join(":");
@@ -161,10 +161,16 @@ export function TransportPrices() {
                               {!b.active && <Badge tone="warn">Switched off</Badge>}
                             </div>
                             {b.areas && <div className="mt-0.5 text-[11.5px] text-ink-faint">{b.areas}</div>}
+                            {b.term_prices.length > 0 && (
+                              <ul aria-label={`Different prices for ${b.name}`} className="mt-1 grid gap-0.5 text-[11.5px] text-ink-muted">
+                                {termPriceLines(b, money).map((line) => <li key={line}>{line}</li>)}
+                              </ul>
+                            )}
                           </th>
-                          <td className="px-3 py-2.5 text-right font-mono text-[12.5px]">{money(b.two_way_minor)}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-[12.5px]">{money(b.two_way_minor)}{b.term_prices.length > 0 && <div className="font-sans text-[10.5px] text-ink-faint">usual</div>}</td>
                           <td className="px-3 py-2.5 text-right font-mono text-[12.5px]">
                             {b.one_way_minor === null ? <span className="font-sans text-ink-faint">None</span> : money(b.one_way_minor)}
+                            {b.term_prices.length > 0 && <div className="font-sans text-[10.5px] text-ink-faint">usual</div>}
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono text-[12.5px]">{b.stop_count.toLocaleString()}</td>
                           <td className="whitespace-nowrap px-4 py-2.5 text-right">
@@ -178,7 +184,7 @@ export function TransportPrices() {
                     </tbody>
                   </table>
                   <p className="border-t border-line-soft px-4 py-2.5 text-[11.5px] leading-relaxed text-ink-faint">
-                    {PRICE_CHANGE_NOTE} A band with no one-way price cannot bill a one-way rider. A band is never deleted: switch it off when it is no longer used.
+                    {PRICE_CHANGE_NOTE} A band charges its usual price in every term unless it names a different price for that term (Edit the band). A band with no one-way price cannot bill a one-way rider. A band is never deleted: switch it off when it is no longer used.
                   </p>
                 </div>
               )}
@@ -287,6 +293,75 @@ export function TransportPrices() {
 }
 
 /**
+ * The price each term charges when it is not the usual one: the terms of one academic year (the current one first, others from a picker), two
+ * boxes each. An empty box is the usual price, shown as the placeholder so nobody has to remember it. Prices already set in a term of another
+ * year stay in the form and are saved with it.
+ */
+function TermPrices({ tenantId, form, errors, onChange }: {
+  tenantId: string;
+  form: BandForm;
+  errors: BandFormErrors;
+  onChange: (termId: string, patch: Partial<{ twoWay: string; oneWay: string }>) => void;
+}) {
+  const yearsQ = useQuery(pricesKey(tenantId, "years"), () => listAcademicYears(tenantId), { staleTime: 60_000 });
+  const [pickedYearId, setPickedYearId] = useState<string | null>(null);
+  const years = useMemo(() => [...(yearsQ.data ?? [])].sort((a, b) => b.starts_on.localeCompare(a.starts_on)), [yearsQ.data]);
+  const year = years.find((y) => y.id === pickedYearId) ?? years.find((y) => y.is_current) ?? years[0] ?? null;
+  const termsQ = useQuery(year ? pricesKey(tenantId, "terms", year.id) : null, () => listAcademicTerms(tenantId, year!.id), { staleTime: 60_000 });
+  const terms = useMemo(() => [...(termsQ.data ?? [])].sort((a, b) => a.index - b.index || a.starts_on.localeCompare(b.starts_on)), [termsQ.data]);
+  const usualTwo = form.twoWay.trim() === "" ? "usual price" : form.twoWay.trim();
+  const usualOne = form.oneWay.trim() === "" ? "no one way" : form.oneWay.trim();
+  const box = "w-full rounded-md border border-[#D3DAD5] px-2.5 py-2 text-right font-mono text-[13px] outline-none focus:border-forest";
+
+  return (
+    <fieldset className="grid gap-2 border-t border-line-soft pt-3" aria-describedby="band-term-note">
+      <legend className="mb-1 text-small font-semibold">Different price in a term (optional)</legend>
+      <p id="band-term-note" className="text-[11.5px] leading-snug text-ink-faint">{TERM_PRICES_NOTE}</p>
+      {yearsQ.error || termsQ.error ? (
+        <p role="alert" className="text-[12.5px] text-warn-ink">The terms could not be loaded: {userMessage(yearsQ.error ?? termsQ.error)}. The usual prices above still save.</p>
+      ) : yearsQ.loading || (year !== null && termsQ.loading) ? (
+        <p className="text-[12.5px] text-ink-muted">Loading the terms…</p>
+      ) : year === null || terms.length === 0 ? (
+        <p className="text-[12.5px] text-ink-muted">{year === null ? "The school has no academic year yet." : "This academic year has no terms yet."} Set them up under School settings first.</p>
+      ) : (
+        <>
+          {years.length > 1 && (
+            <SelectField
+              id="band-term-year"
+              label="Academic year"
+              value={year.id}
+              options={years.map((y) => ({ value: y.id, label: y.label }))}
+              onChange={(e) => setPickedYearId(e.target.value)}
+            />
+          )}
+          <div className="grid gap-2.5">
+            {terms.map((t) => {
+              const typed = termPriceOf(form, t.id);
+              const problem = errors.terms?.[t.id];
+              return (
+                <div key={t.id} className="grid items-start gap-2 sm:grid-cols-[minmax(90px,120px)_1fr_1fr]">
+                  <span className="pt-2 text-[13px] font-medium">{t.label}</span>
+                  <label className="block">
+                    <span className="mb-1 block text-[11.5px] text-ink-muted">Two way</span>
+                    <input value={typed.twoWay} onChange={(e) => onChange(t.id, { twoWay: e.target.value })} inputMode="numeric" placeholder={usualTwo} aria-label={`Two way price for ${t.label}`} aria-invalid={!!problem?.twoWay} className={box} />
+                    {problem?.twoWay && <span role="alert" className="mt-1 block text-[11.5px] leading-snug text-warn-ink">{problem.twoWay}</span>}
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11.5px] text-ink-muted">One way</span>
+                    <input value={typed.oneWay} onChange={(e) => onChange(t.id, { oneWay: e.target.value })} inputMode="numeric" placeholder={usualOne} aria-label={`One way price for ${t.label}`} aria-invalid={!!problem?.oneWay} className={box} />
+                    {problem?.oneWay && <span role="alert" className="mt-1 block text-[11.5px] leading-snug text-warn-ink">{problem.oneWay}</span>}
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+/**
  * Add a fare band, or change one: its name, the areas it covers (for reference), its two-way price and an optional one-way price, in whole
  * shillings. What is checked here is what the API checks as well; its answer is shown in the form when it still refuses.
  */
@@ -349,9 +424,10 @@ function BandFormModal({ tenantId, band, bands, onClose, onSaved }: {
         <TextField id="band-name" label="Name" value={form.name} maxLength={80} placeholder="e.g. Zone A" error={errors.name} onChange={(e) => change({ name: e.target.value })} />
         <TextArea id="band-areas" label="Areas it covers" value={form.areas} maxLength={1000} placeholder="e.g. Westlands, Parklands, Highridge" error={errors.areas} hint="For reference only: stops are put in a band on this screen, not by area." onChange={(e) => change({ areas: e.target.value })} />
         <div className="grid gap-3 sm:grid-cols-2">
-          <TextField id="band-two-way" label="Two way price" value={form.twoWay} inputMode="numeric" mono placeholder="e.g. 5000" error={errors.twoWay} hint="Whole shillings, for one term (or one month on a per-month fee)." onChange={(e) => change({ twoWay: e.target.value })} />
-          <TextField id="band-one-way" label="One way price (optional)" value={form.oneWay} inputMode="numeric" mono placeholder="Leave blank for none" error={errors.oneWay} hint="Blank: a one-way rider on this band cannot be billed." onChange={(e) => change({ oneWay: e.target.value })} />
+          <TextField id="band-two-way" label="Two way price" value={form.twoWay} inputMode="numeric" mono placeholder="e.g. 5000" error={errors.twoWay} hint="The usual price, in whole shillings, for one term (or one month on a per-month fee)." onChange={(e) => change({ twoWay: e.target.value })} />
+          <TextField id="band-one-way" label="One way price (optional)" value={form.oneWay} inputMode="numeric" mono placeholder="Leave blank for none" error={errors.oneWay} hint="Blank: a one-way rider on this band cannot be billed (unless a term below gives one)." onChange={(e) => change({ oneWay: e.target.value })} />
         </div>
+        <TermPrices tenantId={tenantId} form={form} errors={errors} onChange={(termId, patch) => setForm((f) => withTermPrice(f, termId, patch))} />
       </div>
     </Modal>
   );

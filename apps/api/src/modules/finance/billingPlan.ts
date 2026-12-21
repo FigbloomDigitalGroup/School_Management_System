@@ -16,7 +16,8 @@ import { feeApplies, toMinor, type FeeScope } from "./money.js";
  *   4. F.frequency = 'year' is skipped when L already has a live (not voided) invoice LINE for F in any term of Y
  *   5. F.source: `fixed` bills I.amount_minor; `activity` bills the members of an activity of the fee at the activity's price (activityFees.ts,
  *      read before resolveAmount, so a non-member is skipped and never reaches it); `transport` bills the learner's stop's fare band price
- *      for their trip type x the fee's `unit_count` (resolveAmount). Riding (a `learner_transport` row) is the opt-in to a
+ *      for their trip type, as THIS term prices it (the band's price for the term where it names one, else its usual price: migration 190),
+ *      x the fee's `unit_count` (resolveAmount). Riding (a `learner_transport` row) is the opt-in to a
  *      transport fee. A rider who cannot be priced (no stop, a stop with no band, a band that is switched off, a one-way rider on a
  *      band with no one-way price) is never skipped silently: it is a `problem`, the preview lists it and `billTerm` refuses.
  * A learner already billed for the term is skipped; a sum of zero bills nothing.
@@ -120,17 +121,23 @@ class ProblemBook {
   }
 }
 
-/** Every learner with a transport row, keyed by learner id: the route, the stop and the stop's fare band (read once). */
-export async function loadRiders(tx: Tx, tenantId: string): Promise<Map<string, Rider>> {
+/**
+ * Every learner with a transport row, keyed by learner id: the route, the stop and the stop's fare band (read once). The prices are those
+ * of `termId`: the term's own price where the band names one for that way of travelling, else the band's usual price (migration 190). With
+ * no term (`null`) they are the usual prices.
+ */
+export async function loadRiders(tx: Tx, tenantId: string, termId: string | null): Promise<Map<string, Rider>> {
   const rows = await tx.query<Rider>(
     `SELECT lt.learner_id, lt.trip, r.id AS route_id, r.name AS route_name, s.id AS stop_id, s.name AS stop_name,
-            b.id AS band_id, b.name AS band_name, b.active AS band_active, b.two_way_minor, b.one_way_minor
+            b.id AS band_id, b.name AS band_name, b.active AS band_active,
+            COALESCE(bt.two_way_minor, b.two_way_minor) AS two_way_minor, COALESCE(bt.one_way_minor, b.one_way_minor) AS one_way_minor
        FROM learner_transport lt
        JOIN transport_routes r ON r.tenant_id = lt.tenant_id AND r.id = lt.route_id
        LEFT JOIN route_stops s ON s.tenant_id = lt.tenant_id AND s.id = lt.stop_id
        LEFT JOIN transport_fare_bands b ON b.tenant_id = s.tenant_id AND b.id = s.fare_band_id
+       LEFT JOIN transport_fare_band_terms bt ON bt.tenant_id = b.tenant_id AND bt.band_id = b.id AND bt.term_id = $2::uuid
       WHERE lt.tenant_id = $1`,
-    [tenantId],
+    [tenantId, termId],
   );
   return new Map(rows.rows.map((r) => [r.learner_id, r]));
 }
@@ -240,7 +247,7 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
   // rule 5 (transport): every rider with their stop's band, read once when the term bills a transport fee
   const riders = new Map<string, Rider>();
   if (items.rows.some((it) => it.source === "transport")) {
-    for (const [id, r] of await loadRiders(tx, input.tenantId)) riders.set(id, r);
+    for (const [id, r] of await loadRiders(tx, input.tenantId, input.termId)) riders.set(id, r);
   }
   const book = new ProblemBook();
 

@@ -68,6 +68,25 @@ describe("fare bands on the API", () => {
     ]);
   });
 
+  it("sends the price a term charges in cents, as the whole state of that term, on create and on change", async () => {
+    boot({
+      [`POST ${F}/transport/fare-bands`]: { status: 201, body: { fare_band: bandRow() } },
+      [`PATCH ${F}/transport/fare-bands/${BAND}`]: { body: { fare_band: bandRow() } },
+    });
+    await apiCreateFareBand({ name: "Zone A", twoWayCents: 350_000, termPrices: [{ termId: TERM, twoWayCents: 380_000 }] });
+    await apiCreateFareBand({ name: "Zone B", twoWayCents: 350_000, termPrices: [] }); // nothing to send: left out
+    await apiUpdateFareBand(BAND, { termPrices: [{ termId: TERM, twoWayCents: 380_000, oneWayCents: null }, { termId: BAND2, twoWayCents: null, oneWayCents: null }, { termId: R1 }] });
+    await apiUpdateFareBand(BAND, { termPrices: [] });
+    expect(api.callsTo(`POST ${F}/transport/fare-bands`).map((c) => c.body)).toEqual([
+      { name: "Zone A", two_way_minor: 350_000, term_prices: [{ term_id: TERM, two_way_minor: 380_000 }] },
+      { name: "Zone B", two_way_minor: 350_000 },
+    ]);
+    expect(api.callsTo(`PATCH ${F}/transport/fare-bands/${BAND}`).map((c) => c.body)).toEqual([
+      { term_prices: [{ term_id: TERM, two_way_minor: 380_000, one_way_minor: null }, { term_id: BAND2, two_way_minor: null, one_way_minor: null }, { term_id: R1 }] },
+      {},
+    ]);
+  });
+
   it("changes a band: any field, a null one-way price removes it, and a switch-off is an update", async () => {
     boot({ [`PATCH ${F}/transport/fare-bands/${BAND}`]: { body: { fare_band: bandRow({ active: false }) } } });
     expect((await apiUpdateFareBand(BAND, { active: false })).active).toBe(false);

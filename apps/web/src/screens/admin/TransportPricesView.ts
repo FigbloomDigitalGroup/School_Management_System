@@ -1,4 +1,4 @@
-import { parseShillings, type ApiFareBand, type ApiTransportStop, type NewFareBand } from "@figbloom/shared";
+import { parseShillings, type ApiFareBand, type ApiTransportStop, type BandTermPrice, type NewFareBand } from "@figbloom/shared";
 import { MAX_AMOUNT_MINOR } from "./FeeStructureView";
 
 /**
@@ -15,6 +15,10 @@ export const BLOCKS_BILLING_NOTE =
   + "the stop needs a fare band, and a one-way rider needs a band that has a one-way price.";
 
 export const PRICE_CHANGE_NOTE = "A new price applies to the next billing run. Invoices already written keep the amount they were billed.";
+
+/** Said once above a band's term prices: what a blank box means. */
+export const TERM_PRICES_NOTE =
+  "Leave a box empty to charge the usual price above in that term. A price typed here replaces the usual price for that term only, for that way of travelling.";
 
 export const MAX_BAND_NAME = 80;
 export const MAX_BAND_AREAS = 1000;
@@ -35,27 +39,51 @@ export function transportProblemHint(code: string): string | null {
 
 // ---------------------------------------------------------------- the fare band form
 
-export interface BandForm {
-  name: string;
-  areas: string;
-  /** Whole shillings as typed; required. */
+/** What is typed in one term's two price boxes; a blank box is the band's usual price. */
+export interface TermPriceForm {
   twoWay: string;
-  /** Whole shillings as typed; blank means the band has no one-way price. */
   oneWay: string;
 }
 
+export interface BandForm {
+  name: string;
+  areas: string;
+  /** The usual price: whole shillings as typed; required. */
+  twoWay: string;
+  /** The usual one-way price: whole shillings as typed; blank means the band has no one-way price. */
+  oneWay: string;
+  /** By term id: the price that term charges instead of the usual one. Absent (or a term not in it) is the usual price. */
+  termPrices?: Record<string, TermPriceForm>;
+}
+
 export type BandFormField = "name" | "areas" | "twoWay" | "oneWay";
-export type BandFormErrors = Partial<Record<BandFormField, string>>;
+export type BandFormErrors = Partial<Record<BandFormField, string>> & {
+  /** By term id: what is wrong in that term's boxes. */
+  terms?: Record<string, Partial<Record<"twoWay" | "oneWay", string>>>;
+};
 
 export const emptyBandForm = (): BandForm => ({ name: "", areas: "", twoWay: "", oneWay: "" });
 
-export function formFromBand(band: Pick<ApiFareBand, "name" | "areas" | "two_way_minor" | "one_way_minor">): BandForm {
-  return {
+const shillings = (cents: number | null): string => (cents === null ? "" : String(cents / 100));
+
+export function formFromBand(band: Pick<ApiFareBand, "name" | "areas" | "two_way_minor" | "one_way_minor"> & Partial<Pick<ApiFareBand, "term_prices">>): BandForm {
+  const form: BandForm = {
     name: band.name,
     areas: band.areas,
     twoWay: String(band.two_way_minor / 100),
     oneWay: band.one_way_minor === null ? "" : String(band.one_way_minor / 100),
   };
+  const terms = band.term_prices ?? [];
+  if (terms.length > 0) form.termPrices = Object.fromEntries(terms.map((t) => [t.term_id, { twoWay: shillings(t.two_way_minor), oneWay: shillings(t.one_way_minor) }]));
+  return form;
+}
+
+/** What one term's boxes hold in the form (empty boxes for a term that has nothing typed). */
+export const termPriceOf = (form: Pick<BandForm, "termPrices">, termId: string): TermPriceForm => form.termPrices?.[termId] ?? { twoWay: "", oneWay: "" };
+
+/** The form with one term's box changed. */
+export function withTermPrice(form: BandForm, termId: string, patch: Partial<TermPriceForm>): BandForm {
+  return { ...form, termPrices: { ...form.termPrices, [termId]: { ...termPriceOf(form, termId), ...patch } } };
 }
 
 /** A band's name as it can be saved, or why not (the API also refuses two bands with the same name, ignoring case, switched-off ones included). */
@@ -77,8 +105,11 @@ function readPrice(text: string, blankOk: boolean): { ok: true; cents: number | 
   return { ok: true, cents: parsed.cents };
 }
 
+/** One term's prices as typed, in cents; null is the usual price. */
+type ReadTerm = { termId: string; twoWayCents: number | null; oneWayCents: number | null };
+
 function readBand(form: BandForm, bands: readonly Pick<ApiFareBand, "id" | "name">[], ownId?: string):
-  { ok: true; name: string; areas: string; twoWayCents: number; oneWayCents: number | null } | { ok: false; errors: BandFormErrors } {
+  { ok: true; name: string; areas: string; twoWayCents: number; oneWayCents: number | null; terms: ReadTerm[] } | { ok: false; errors: BandFormErrors } {
   const errors: BandFormErrors = {};
   const name = checkBandName(form.name, bands, ownId);
   if (!name.ok) errors.name = name.message;
@@ -88,13 +119,23 @@ function readBand(form: BandForm, bands: readonly Pick<ApiFareBand, "id" | "name
   if (!two.ok) errors.twoWay = two.message;
   const one = readPrice(form.oneWay, true);
   if (!one.ok) errors.oneWay = one.message;
+  const terms: ReadTerm[] = [];
+  for (const [termId, t] of Object.entries(form.termPrices ?? {})) {
+    const termTwo = readPrice(t.twoWay, true);
+    const termOne = readPrice(t.oneWay, true);
+    if (!termTwo.ok || !termOne.ok) {
+      errors.terms = { ...errors.terms, [termId]: { ...(termTwo.ok ? {} : { twoWay: termTwo.message }), ...(termOne.ok ? {} : { oneWay: termOne.message }) } };
+    } else {
+      terms.push({ termId, twoWayCents: termTwo.cents, oneWayCents: termOne.cents });
+    }
+  }
   if (!name.ok || !two.ok || !one.ok || Object.keys(errors).length > 0) return { ok: false, errors };
-  return { ok: true, name: name.name, areas, twoWayCents: two.cents!, oneWayCents: one.cents };
+  return { ok: true, name: name.name, areas, twoWayCents: two.cents!, oneWayCents: one.cents, terms };
 }
 
 export type NewBandResult = { ok: true; input: NewFareBand } | { ok: false; errors: BandFormErrors };
 
-/** A new fare band, ready to send (`apiCreateFareBand`). A blank one-way price is left out: the band then has none. */
+/** A new fare band, ready to send (`apiCreateFareBand`). A blank one-way price is left out: the band then has none. A term with both boxes blank is left out: it charges the usual price. */
 export function newBandInput(form: BandForm, bands: readonly Pick<ApiFareBand, "id" | "name">[]): NewBandResult {
   const read = readBand(form, bands);
   if (!read.ok) return read;
@@ -105,6 +146,9 @@ export function newBandInput(form: BandForm, bands: readonly Pick<ApiFareBand, "
       twoWayCents: read.twoWayCents,
       ...(read.areas === "" ? {} : { areas: read.areas }),
       ...(read.oneWayCents === null ? {} : { oneWayCents: read.oneWayCents }),
+      ...(read.terms.some((t) => t.twoWayCents !== null || t.oneWayCents !== null)
+        ? { termPrices: read.terms.filter((t) => t.twoWayCents !== null || t.oneWayCents !== null) satisfies BandTermPrice[] }
+        : {}),
     },
   };
 }
@@ -113,9 +157,14 @@ export type BandChangeResult = { ok: true; change: Partial<NewFareBand> | null }
 
 /**
  * What to send to change a band: only what differs (`change: null` when nothing does, so no call is made). A one-way price that was set and
- * is now blank is sent as null, which removes it.
+ * is now blank is sent as null, which removes it. A term whose boxes differ from what the band holds is sent whole (a term emptied goes back
+ * to the usual prices); a term that is the same is left out.
  */
-export function bandChange(original: Pick<ApiFareBand, "id" | "name" | "areas" | "two_way_minor" | "one_way_minor">, form: BandForm, bands: readonly Pick<ApiFareBand, "id" | "name">[]): BandChangeResult {
+export function bandChange(
+  original: Pick<ApiFareBand, "id" | "name" | "areas" | "two_way_minor" | "one_way_minor"> & Partial<Pick<ApiFareBand, "term_prices">>,
+  form: BandForm,
+  bands: readonly Pick<ApiFareBand, "id" | "name">[],
+): BandChangeResult {
   const read = readBand(form, bands, original.id);
   if (!read.ok) return read;
   const change: Partial<NewFareBand> = {};
@@ -123,6 +172,12 @@ export function bandChange(original: Pick<ApiFareBand, "id" | "name" | "areas" |
   if (read.areas !== original.areas) change.areas = read.areas;
   if (read.twoWayCents !== original.two_way_minor) change.twoWayCents = read.twoWayCents;
   if (read.oneWayCents !== original.one_way_minor) change.oneWayCents = read.oneWayCents;
+  const held = new Map((original.term_prices ?? []).map((t) => [t.term_id, t]));
+  const termChanges = read.terms.filter((t) => {
+    const was = held.get(t.termId);
+    return (was?.two_way_minor ?? null) !== t.twoWayCents || (was?.one_way_minor ?? null) !== t.oneWayCents;
+  });
+  if (termChanges.length > 0) change.termPrices = termChanges;
   return { ok: true, change: Object.keys(change).length === 0 ? null : change };
 }
 
@@ -131,6 +186,19 @@ export function bandChange(original: Pick<ApiFareBand, "id" | "name" | "areas" |
 /** "Two way KES 5,000 · One way KES 3,000", or "... · no one-way price". */
 export function priceLine(band: Pick<ApiFareBand, "two_way_minor" | "one_way_minor">, money: (cents: number) => string): string {
   return `Two way ${money(band.two_way_minor)} · ${band.one_way_minor === null ? "no one-way price" : `One way ${money(band.one_way_minor)}`}`;
+}
+
+/**
+ * The terms whose price differs from the usual one, one short line each, for the band's row: "Term 2 · 2027: two way KES 3,800". A price
+ * that is the usual one is not named, and a year already in the term's own label is not repeated.
+ */
+export function termPriceLines(band: Partial<Pick<ApiFareBand, "term_prices">>, money: (cents: number) => string): string[] {
+  return (band.term_prices ?? []).map((t) => {
+    const parts = [t.two_way_minor === null ? null : `two way ${money(t.two_way_minor)}`, t.one_way_minor === null ? null : `one way ${money(t.one_way_minor)}`].filter((p) => p !== null);
+    // a term the school already labelled with its year ("Term 3, 2026") is not given the year again
+    const name = t.term_label.includes(t.academic_year_label) ? t.term_label : `${t.term_label} · ${t.academic_year_label}`;
+    return `${name}: ${parts.join(" · ")}`;
+  });
 }
 
 /** A band in a picker: its name and its prices, so nobody picks blind. */

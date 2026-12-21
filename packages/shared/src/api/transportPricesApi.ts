@@ -11,6 +11,8 @@ import type { components } from "./schema";
  */
 
 export type ApiFareBand = components["schemas"]["FinanceFareBand"];
+/** What one term charges instead of the band's usual price; a price that is `null` is the usual price for that way of travelling. */
+export type ApiBandTermPrice = ApiFareBand["term_prices"][number];
 export type ApiTransportReport = components["schemas"]["FinanceTransportReport"];
 /** A route's stop as the API answers it, with the fare band it is in (`null` until one is chosen). */
 export type ApiTransportStop = components["schemas"]["RouteStop"];
@@ -32,15 +34,32 @@ export async function apiListFareBands(tenantId?: string, active: boolean = true
   return r.fare_bands;
 }
 
+/** One term's prices on a band, in cents: the WHOLE state of that term (a price left out or `null` is the usual price; both empty goes back to the usual prices). */
+export interface BandTermPrice {
+  termId: string;
+  twoWayCents?: number | null;
+  oneWayCents?: number | null;
+}
+
 export interface NewFareBand {
   name: string;
   /** The areas the band covers, as the fee sheet lists them (reference only). */
   areas?: string;
-  /** The price of one unit (a term, or a month for a per-month fee) for a rider who takes the bus both ways. Whole shillings, in cents. */
+  /** The usual price of one unit (a term, or a month for a per-month fee) for a rider who takes the bus both ways. Whole shillings, in cents. */
   twoWayCents: number;
-  /** The price of one unit for a one-way rider; left out, the band has no one-way price and a one-way rider on it cannot be billed. */
+  /** The usual price of one unit for a one-way rider; left out, the band has no one-way price and a one-way rider on it cannot be billed. */
   oneWayCents?: number | null;
+  /** The terms that charge a different price than the usual one; the usual price applies to every term not named here (and, on a change, a term not named is left as it is). */
+  termPrices?: BandTermPrice[];
 }
+
+const termPricesBody = (termPrices: BandTermPrice[]) => ({
+  term_prices: termPrices.map((p) => ({
+    term_id: p.termId,
+    ...(p.twoWayCents === undefined ? {} : { two_way_minor: p.twoWayCents }),
+    ...(p.oneWayCents === undefined ? {} : { one_way_minor: p.oneWayCents }),
+  })),
+});
 
 export async function apiCreateFareBand(input: NewFareBand, tenantId?: string): Promise<ApiFareBand> {
   const tid = tenantIdOrThrow(tenantId);
@@ -51,6 +70,7 @@ export async function apiCreateFareBand(input: NewFareBand, tenantId?: string): 
       two_way_minor: input.twoWayCents,
       ...(input.areas === undefined ? {} : { areas: input.areas }),
       ...(input.oneWayCents === undefined ? {} : { one_way_minor: input.oneWayCents }),
+      ...(input.termPrices === undefined || input.termPrices.length === 0 ? {} : termPricesBody(input.termPrices)),
     },
     tenantId: tid,
   });
@@ -59,7 +79,9 @@ export async function apiCreateFareBand(input: NewFareBand, tenantId?: string): 
 
 /**
  * Changes a band: any of its fields. `oneWayCents: null` removes the one-way price; `active: false` switches the band off (a band that stops
- * use is never removed). A new price applies to the next billing run; invoices already written are not touched.
+ * use is never removed). `termPrices` sets or clears the price of single terms: each entry is the whole state of that term, both prices empty
+ * goes back to the usual prices, and a term not named is left as it is. A new price applies to the next billing run; invoices already written
+ * are not touched.
  */
 export async function apiUpdateFareBand(id: string, change: Partial<NewFareBand> & { active?: boolean }, tenantId?: string): Promise<ApiFareBand> {
   const tid = tenantIdOrThrow(tenantId);
@@ -71,6 +93,7 @@ export async function apiUpdateFareBand(id: string, change: Partial<NewFareBand>
       ...(change.twoWayCents === undefined ? {} : { two_way_minor: change.twoWayCents }),
       ...(change.oneWayCents === undefined ? {} : { one_way_minor: change.oneWayCents }),
       ...(change.active === undefined ? {} : { active: change.active }),
+      ...(change.termPrices === undefined || change.termPrices.length === 0 ? {} : termPricesBody(change.termPrices)),
     },
     tenantId: tid,
   });
