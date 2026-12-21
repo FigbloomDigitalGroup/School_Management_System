@@ -16,7 +16,7 @@ unless all three Drive values are present), so a missing key looks like "the fea
 
 | Value | Used for | Check in Google Cloud | Must include for the AWS site |
 |---|---|---|---|
-| `VITE_GOOGLE_MAPS_API_KEY` | Live bus map, learner home pin, place search | Credentials, the browser key, "Websites" restriction and API restrictions | Referrer `https://schoolmanagement.figbloom.org/*`. APIs: Maps JavaScript, Directions, Places (New), Geocoding. |
+| `VITE_GOOGLE_MAPS_API_KEY` | Live bus map, learner home pin, place search | Credentials, the browser key, "Websites" restriction and API restrictions | Referrer `https://schoolmanagement.figbloom.org/*`. APIs: Maps JavaScript, Routes, Places (New), Geocoding. (Not Directions: Google marks it Legacy and a new project cannot enable it.) |
 | `VITE_GOOGLE_OAUTH_CLIENT_ID` | "Connect Google Drive" sign-in popup (Google Identity Services, token model, scope `drive.file`) | Credentials, the OAuth 2.0 **Web** client, "Authorized JavaScript origins"; the consent screen | Origin `https://schoolmanagement.figbloom.org` exactly (no path, no trailing slash). No redirect URI is needed. Consent screen "In production", or every user must be a listed test user. |
 | `VITE_GOOGLE_PICKER_API_KEY` | The Drive file picker | Credentials, a browser key, "Websites" restriction and API restrictions | Referrer `https://schoolmanagement.figbloom.org/*`. APIs: Google Picker, Google Drive. |
 | `VITE_GOOGLE_CLOUD_PROJECT_NUMBER` | The picker's app ID | The project's number (not its ID) | Must be the project that owns the OAuth client above. |
