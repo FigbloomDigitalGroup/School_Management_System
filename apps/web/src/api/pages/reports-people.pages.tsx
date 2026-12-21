@@ -5,6 +5,7 @@ import type { ReportEntry } from "../../components/report/reportCatalog";
 
 const ClassListReport = lazy(() => import("../../screens/admin/ClassListReport").then((m) => ({ default: m.ClassListReport })));
 const EnrolmentReport = lazy(() => import("../../screens/admin/EnrolmentReport").then((m) => ({ default: m.EnrolmentReport })));
+const StaffListReport = lazy(() => import("../../screens/admin/StaffListReport").then((m) => ({ default: m.StaffListReport })));
 
 /**
  * The people and operations reports: class lists, enrolment, the staff list, the visitors log and the leave register. Each is a page of its
@@ -16,10 +17,12 @@ export const pages: AreaPages = {
   admin: [
     { path: "admin/class-list-report", menu: "admin/people", inMenu: false, element: <Lazy><ClassListReport /></Lazy> },
     { path: "admin/enrolment-report", menu: "admin/people", inMenu: false, element: <Lazy><EnrolmentReport /></Lazy> },
+    { path: "admin/staff-list-report", menu: "admin/people", inMenu: false, element: <Lazy><StaffListReport /></Lazy> },
   ],
 };
 
 export const reportEntries: ReportEntry[] = [
   { path: "admin/class-list-report", title: "Class lists", blurb: "Who is in each class, numbered, one class to a printed page.", group: "People and operations" },
   { path: "admin/enrolment-report", title: "Enrolment summary", blurb: "Learners on the roll by year group and class, by gender and day or boarder.", group: "People and operations" },
+  { path: "admin/staff-list-report", title: "Staff list", blurb: "Everyone on the staff now, by role, with title, subjects and contact.", group: "People and operations" },
 ];
