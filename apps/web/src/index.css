@@ -132,3 +132,16 @@ html[data-a11y-reduce-motion] *::after {
   /* the totals once, under the last row, not repeated at the foot of every sheet */
   body.printing-fees .fee-print tfoot { display: table-row-group; }
 }
+
+/* Activities report: "Print" on the rosters prints the rosters alone, each activity starting on a new sheet. They are rendered under <body> as
+   .roster-print-root only while printing (body.printing-rosters is set for the print by the page's Print button, and removed after). */
+.roster-print-root { display: none; }
+@media print {
+  body.printing-rosters { height: auto; overflow: visible; background: #fff; }
+  body.printing-rosters > *:not(.roster-print-root) { display: none !important; }
+  body.printing-rosters .roster-print-root { display: block; }
+  body.printing-rosters .roster-print { padding: 0; }
+  body.printing-rosters .roster-print tr { break-inside: avoid; }
+  body.printing-rosters .roster-print thead { display: table-header-group; }
+  body.printing-rosters .roster-print + .roster-print { break-before: page; }
+}

@@ -11,12 +11,15 @@ import type { components } from "./schema";
  *    per activity, only `invoice_status` (the whole invoice's status of the learners billed under the activity).
  *  - A learner who joins after the term was billed is NOT billed automatically; they are named in `members_not_billed` so a charge can be added by hand.
  *  - `members_not_billed` holds at most `not_billed_list_limit` names per activity: `members_not_billed_count` is the full number.
+ *  - `participants` is the roster: EVERY member who is an active learner (never cut, `members` is its length) with class, role, joined day,
+ *    the amount their line of this activity billed and the whole invoice's status. It is listed for any activity, billed or not.
  *  - `unattributed` counts activity-fee lines that fit no activity (the activity was renamed after billing, or moved to another fee): show a note when it is above 0.
  */
 
 export type ApiActivityReport = components["schemas"]["FinanceActivityReport"];
 export type ApiActivityReportRow = ApiActivityReport["activities"][number];
 export type ApiActivityReportMember = ApiActivityReportRow["members_not_billed"][number];
+export type ApiActivityReportParticipant = ApiActivityReportRow["participants"][number];
 export type ActivityNotBilledReason = ApiActivityReportMember["reason"];
 
 /** What each reason says to the person reading the report. */

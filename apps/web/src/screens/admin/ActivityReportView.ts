@@ -1,6 +1,6 @@
 import {
   ACTIVITY_CATEGORY_LABEL, ACTIVITY_NOT_BILLED_REASON_LABEL, toSpreadsheetCsv,
-  type ActivityNotBilledReason, type ApiActivityReport, type ApiActivityReportRow,
+  type ActivityNotBilledReason, type ApiActivityReport, type ApiActivityReportParticipant, type ApiActivityReportRow,
 } from "@figbloom/shared";
 
 /**
@@ -9,6 +9,9 @@ import {
  * member pays, the learners billed and the billed total, the status of their invoices, and the members who were NOT billed. This file orders,
  * words and writes it out as CSV; the only figures it works out are sums of the server's own (the billed total of the activities). Amounts are
  * minor units (cents).
+ *
+ * The rosters ("Who is in each activity") are the server's `participants`: every member of an activity, whatever the activity bills. This file
+ * orders them (class, then name), words what each was billed and writes them out as CSV; it decides nothing about who is a member.
  */
 
 /** Said on the screen, once: what the figures are, and the late joiner. */
@@ -25,6 +28,26 @@ export interface NotBilledView {
   joinedOn: string;
   reason: ActivityNotBilledReason;
   reasonLabel: string;
+}
+
+export type ParticipantStatus = "paid" | "part_paid" | "unpaid" | "overdue";
+
+export interface ParticipantView {
+  learnerId: string;
+  admissionNo: string;
+  name: string;
+  /** The learner's class this term; null when they have none (the table says "No class"). */
+  className: string | null;
+  role: string | null;
+  /** YYYY-MM-DD, the day the learner joined the activity. */
+  joinedOn: string;
+  billed: boolean;
+  amountMinor: number | null;
+  /** The whole invoice's status when billed; null otherwise. */
+  status: ParticipantStatus | null;
+  statusLabel: string | null;
+  /** Why a member of a billable activity was not billed, in words; null otherwise. */
+  notBilledLabel: string | null;
 }
 
 export interface ActivityReportRowView {
@@ -53,6 +76,8 @@ export interface ActivityReportRowView {
   notBilled: NotBilledView[];
   /** How many of them the list does not name. */
   notBilledUnlisted: number;
+  /** Every member of the activity (the roster), by class then name. */
+  participants: ParticipantView[];
 }
 
 export interface ActivityReportView {
@@ -81,6 +106,23 @@ function billingNoteOf(r: ApiActivityReportRow, state: ActivityState): string | 
 
 const PRICE_SOURCE_LABEL = { activity: "The activity's own price", fee: "The fee's amount" } as const;
 
+const STATUS_LABEL: Record<ParticipantStatus, string> = { paid: "Paid", part_paid: "Part paid", unpaid: "Unpaid", overdue: "Overdue" };
+
+/** Class names in reading order ("Grade 2" before "Grade 10"), a learner with no class last, then by name. */
+export function compareParticipants(a: Pick<ParticipantView, "className" | "name" | "admissionNo">, b: Pick<ParticipantView, "className" | "name" | "admissionNo">): number {
+  if ((a.className === null) !== (b.className === null)) return a.className === null ? 1 : -1;
+  const byClass = (a.className ?? "").localeCompare(b.className ?? "", undefined, { numeric: true, sensitivity: "base" });
+  return byClass || a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.admissionNo.localeCompare(b.admissionNo);
+}
+
+function participantView(p: ApiActivityReportParticipant): ParticipantView {
+  return {
+    learnerId: p.learner_id, admissionNo: p.admission_no, name: p.full_name, className: p.class_name, role: p.role, joinedOn: p.joined_on,
+    billed: p.billed, amountMinor: p.amount_minor, status: p.invoice_status, statusLabel: p.invoice_status === null ? null : STATUS_LABEL[p.invoice_status],
+    notBilledLabel: p.not_billed_reason === null ? null : ACTIVITY_NOT_BILLED_REASON_LABEL[p.not_billed_reason],
+  };
+}
+
 function rowView(r: ApiActivityReportRow): ActivityReportRowView {
   const state = stateOf(r);
   const notBilled = r.members_not_billed.map((m): NotBilledView => ({
@@ -94,6 +136,7 @@ function rowView(r: ApiActivityReportRow): ActivityReportRowView {
     learnersBilled: r.learners_billed, billedMinor: r.billed_minor,
     paid: r.invoice_status.paid, partPaid: r.invoice_status.part_paid, unpaid: r.invoice_status.unpaid, overdue: r.invoice_status.overdue,
     notBilledCount: r.members_not_billed_count, notBilled, notBilledUnlisted: Math.max(0, r.members_not_billed_count - notBilled.length),
+    participants: r.participants.map(participantView).sort(compareParticipants),
   };
 }
 
@@ -187,4 +230,74 @@ const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").re
 export function reportFileName(kind: "activities" | "members-not-billed", yearLabel: string, termLabel: string): string {
   const parts = [kind === "activities" ? "activities" : "activities-members-not-billed", slug(yearLabel), slug(termLabel)].filter(Boolean);
   return `${parts.join("-")}.csv`;
+}
+
+// ---------------------------------------------------------------- rosters
+
+/** "No class" where the learner has none this term. */
+export const NO_CLASS_LABEL = "No class";
+
+/** The "show" choice that means every activity. */
+export const ALL_ACTIVITIES = "all";
+
+const placesIn = (rows: ReadonlyArray<Pick<ActivityReportRowView, "participants">>) => rows.reduce((n, r) => n + r.participants.length, 0);
+
+/** The activities a roster shows: all of them, or the one picked (an unknown pick, e.g. after the term changed, shows all). */
+export function rosterRows(view: Pick<ActivityReportView, "rows">, pick: string): ActivityReportRowView[] {
+  if (pick === ALL_ACTIVITIES) return view.rows;
+  const one = view.rows.filter((r) => r.activityId === pick);
+  return one.length > 0 ? one : view.rows;
+}
+
+/** The pick to use: the one chosen while it is still an activity of the report, else all. */
+export function validRosterPick(view: Pick<ActivityReportView, "rows">, pick: string): string {
+  return pick !== ALL_ACTIVITIES && view.rows.some((r) => r.activityId === pick) ? pick : ALL_ACTIVITIES;
+}
+
+/** The line above the rosters: how many places the activities hold, and how many have nobody yet. */
+export function rosterSummary(rows: ReadonlyArray<Pick<ActivityReportRowView, "participants">>): string {
+  if (rows.length === 0) return "There are no activities to list.";
+  const places = placesIn(rows);
+  const empty = rows.filter((r) => r.participants.length === 0).length;
+  const head = `${places.toLocaleString()} ${plural(places, "place", "places")} in ${rows.length.toLocaleString()} ${plural(rows.length, "activity", "activities")}`;
+  return empty > 0 ? `${head}; ${empty.toLocaleString()} with nobody in ${plural(empty, "it", "them")} yet.` : `${head}.`;
+}
+
+/** "28 members" / "1 member", for a roster heading. */
+export function memberCount(n: number): string {
+  return `${n.toLocaleString()} ${plural(n, "member", "members")}`;
+}
+
+/** What a member's billing cell says: the amount and the invoice's status, why they were not billed, or nothing for an activity that bills nobody. */
+export function participantBilling(p: ParticipantView, row: Pick<ActivityReportRowView, "billable">): { amountMinor: number | null; text: string } {
+  if (p.billed) return { amountMinor: p.amountMinor, text: p.statusLabel ?? "" };
+  if (row.billable) return { amountMinor: null, text: p.notBilledLabel ?? "Not billed" };
+  return { amountMinor: null, text: "" };
+}
+
+/** The rosters of the shown activities as CSV: one row per member, the activity named on every row so one file serves them all. */
+export function participantsCsv(view: Pick<ActivityReportView, "rows">, pick: string, currency: string): string {
+  const header = ["Activity", "Admission no", "Learner", "Class", "Role", "Joined on", `Billed (${currency})`, "Invoice status", "Not billed because"];
+  const rows = rosterRows(view, pick).flatMap((r) =>
+    r.participants.map((p) => [
+      r.name, p.admissionNo, p.name, p.className ?? "", p.role ?? "", p.joinedOn, p.amountMinor === null ? "" : plainAmount(p.amountMinor), p.statusLabel ?? "", p.notBilledLabel ?? "",
+    ]),
+  );
+  return toSpreadsheetCsv(header, rows);
+}
+
+/** Whether the rosters file has anything in it. */
+export function hasParticipants(view: Pick<ActivityReportView, "rows">, pick: string): boolean {
+  return rosterRows(view, pick).some((r) => r.participants.length > 0);
+}
+
+/** "activity-rosters-2026-term-1.csv", or "activity-roster-karate-2026-term-1.csv" for one activity. */
+export function rosterFileName(yearLabel: string, termLabel: string, activityName?: string): string {
+  const parts = [activityName === undefined ? "activity-rosters" : `activity-roster-${slug(activityName)}`, slug(yearLabel), slug(termLabel)].filter(Boolean);
+  return `${parts.join("-")}.csv`;
+}
+
+/** The proposed file name of the printed page ("Activity roster - Karate - Term 1 - School name"). */
+export function rosterPrintTitle(schoolName: string, termLabel: string, activityName: string | null): string {
+  return [activityName === null ? "Activity rosters" : `Activity roster - ${activityName}`, termLabel, schoolName].filter(Boolean).join(" - ");
 }

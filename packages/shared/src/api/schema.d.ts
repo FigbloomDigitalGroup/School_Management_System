@@ -12566,6 +12566,36 @@ export interface components {
                      */
                     reason: "no_invoice" | "joined_after_billing" | "not_on_invoice";
                 }[];
+                /** @description The roster: EVERY member of the activity who is an active learner, by learner name, never cut (`members` is its length). Listed for any activity, billed or not. */
+                participants: {
+                    /** Format: uuid */
+                    learner_id: string;
+                    admission_no: string;
+                    full_name: string;
+                    /** @description The learner's class in the term's academic year; null when they have none that year. */
+                    class_name: string | null;
+                    /** @description The role they hold in the activity (for example Captain); null when none. */
+                    role: string | null;
+                    /**
+                     * Format: date
+                     * @description The day (school local date) the learner joined the activity.
+                     */
+                    joined_on: string;
+                    /** @description True when the term has a live invoice line of this activity for the learner. */
+                    billed: boolean;
+                    /** @description The sum of the learner's live line(s) of this activity this term, in minor units (cents; 100 = KES 1); null when they were not billed under it. Never a float. */
+                    amount_minor: number | null;
+                    /**
+                     * @description The WHOLE invoice's status (never a line's) when the learner was billed under the activity; null otherwise.
+                     * @enum {string|null}
+                     */
+                    invoice_status: "paid" | "part_paid" | "unpaid" | "overdue" | null;
+                    /**
+                     * @description Why a member of a billable activity was not billed (the same words as `members_not_billed`); null for a billed member and for an activity that is not billable.
+                     * @enum {string|null}
+                     */
+                    not_billed_reason: "no_invoice" | "joined_after_billing" | "not_on_invoice" | null;
+                }[];
             }[];
             /** @description Live activity-fee lines of the term that fit no activity of their fee (the activity was renamed after billing, or moved to another fee). Reported, never guessed. */
             unattributed: {
