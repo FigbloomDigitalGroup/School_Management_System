@@ -29,6 +29,12 @@ import { parseOrThrow } from "../validation.js";
 const Minor = z.number().int().positive().max(100_000_000_000);
 const Scope = z.enum(["all", "form_level"]);
 const FormLevel = z.number().int().min(1).max(12).nullable().optional();
+/** The level of the year group a "one year group" item names (migration 189); with `form_level`. Omitted or null: every class at that year number. */
+const AudienceLevel = z
+  .enum(["playgroup", "pre_primary", "primary", "junior_secondary", "senior_school", "secondary"])
+  .nullable()
+  .optional()
+  .describe("With `form_level`: the level of the year group, so the item is sold to that level only. Omitted or `null`: every class at that year number. A request that changes who it is for and names no level clears it.");
 const SizeLabel = z.string().max(20).nullable().optional();
 
 const UniformItemBody = z.strictObject({
@@ -37,6 +43,7 @@ const UniformItemBody = z.strictObject({
   price_minor: Minor,
   applies_to: Scope,
   form_level: FormLevel,
+  education_level: AudienceLevel,
 });
 const UniformItemPatch = z
   .strictObject({
@@ -45,6 +52,7 @@ const UniformItemPatch = z
     price_minor: Minor.optional(),
     applies_to: Scope.optional(),
     form_level: FormLevel,
+    education_level: AudienceLevel,
     active: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "at least one field" });

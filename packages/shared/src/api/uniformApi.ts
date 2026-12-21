@@ -81,6 +81,12 @@ export interface NewUniformItem {
   appliesTo: ApiUniformItem["applies_to"];
   /** Required with `appliesTo: "form_level"`; the year group number, 1 to 12. */
   formLevel?: number | null;
+  /**
+   * With `formLevel`: the level of the year group, so the item is sold to that level's classes only ("Grade 1" and not Playgroup, PP1 or Form 1,
+   * which are all year 1). Null or left out: every class at that year number, whatever its level (what every item made before levels means).
+   * A change of who it is for that names no level clears it.
+   */
+  educationLevel?: ApiUniformItem["education_level"];
 }
 
 function priceProblem(cents: number): string | null {
@@ -98,6 +104,7 @@ function itemBody(input: Partial<NewUniformItem>) {
     ...(input.priceCents === undefined ? {} : { price_minor: input.priceCents }),
     ...(input.appliesTo === undefined ? {} : { applies_to: input.appliesTo }),
     ...(input.formLevel === undefined ? {} : { form_level: input.formLevel }),
+    ...(input.educationLevel === undefined ? {} : { education_level: input.educationLevel }),
   };
 }
 

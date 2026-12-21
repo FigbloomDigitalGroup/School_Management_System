@@ -264,7 +264,7 @@ const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker"
     finance_invoices: ["due_on", "updated_at", "void_reason", "voided_at", "voided_by"],
     finance_charges: ["void_reason", "voided_at", "voided_by"],
     // Migration 186: a price list item is edited by name, size, price, audience and active flag; a sale is only ever voided.
-    finance_uniform_items: ["active", "applies_to", "form_level", "name", "price_minor", "size_label", "updated_at"],
+    finance_uniform_items: ["active", "applies_to", "education_level", "form_level", "name", "price_minor", "size_label", "updated_at"],
     finance_uniform_sales: ["void_reason", "voided_at", "voided_by"],
     finance_payments: ["checkout_request_id", "completed_at", "failure_reason", "merchant_request_id", "mpesa_receipt", "status", "updated_at"],
     // Migration 161 also grants UPDATE (storage_object_id) here. NOT BLESSED: no code writes it, INSERT already covers a link at creation,

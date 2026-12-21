@@ -3,6 +3,7 @@ import type { Tx } from "../../db/sql.js";
 import { AppError, conflict, notFound, validationError } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { pageQuery, type Page, type PageInput } from "../academics/pagination.js";
+import { assertEducationLevelYear, type EducationLevel } from "../academics/structure.js";
 import { pgCode } from "../academics/pgError.js";
 import { getInvoice, voidCharge, type PublicInvoice } from "./invoices.js";
 import { assertWholeShillings, feeApplies, MAX_AMOUNT_MINOR, toMinor } from "./money.js";
@@ -37,6 +38,8 @@ export interface PublicUniformItem {
   price_minor: number;
   applies_to: UniformScope;
   form_level: number | null;
+  /** The level of the year group a `form_level` item names (migration 189); null: every class at that year number, whatever its level. */
+  education_level: EducationLevel | null;
   active: boolean;
   created_at: string;
   updated_at: string;
@@ -49,12 +52,13 @@ type ItemRow = {
   price_minor: string;
   applies_to: UniformScope;
   form_level: number | null;
+  education_level: EducationLevel | null;
   active: boolean;
   created_at: Date;
   updated_at: Date;
 };
 
-const ITEM_COLS = `id, name, size_label, price_minor, applies_to, form_level, active, created_at, updated_at`;
+const ITEM_COLS = `id, name, size_label, price_minor, applies_to, form_level, education_level, active, created_at, updated_at`;
 
 function mapItem(r: ItemRow): PublicUniformItem {
   return {
@@ -64,6 +68,7 @@ function mapItem(r: ItemRow): PublicUniformItem {
     price_minor: toMinor(r.price_minor),
     applies_to: r.applies_to,
     form_level: r.form_level,
+    education_level: r.education_level,
     active: r.active,
     created_at: r.created_at.toISOString(),
     updated_at: r.updated_at.toISOString(),
@@ -78,6 +83,25 @@ function checkScope(applies_to: UniformScope, form_level: number | null | undefi
   }
   if (form_level !== null && form_level !== undefined) throw validationError("form_level is only used when applies_to is form_level");
   return null;
+}
+
+/**
+ * The level an item names (migration 189), with its year number: only a `form_level` item names one, and only a level that takes that year (the
+ * classes' own pairs). Null is the number-only form: every class at that year number, whatever its level.
+ */
+function checkLevel(education_level: EducationLevel | null, applies_to: UniformScope, form_level: number | null): EducationLevel | null {
+  if (education_level === null) return null;
+  if (applies_to !== "form_level") throw validationError("education_level is only used when applies_to is form_level");
+  assertEducationLevelYear(education_level, form_level, null);
+  return education_level;
+}
+
+/** A year group in the school's own words, for a refusal: "Playgroup", "PP2", "Grade 4", "Form 3" (the web's `yearLabel`). */
+function yearWords(level: EducationLevel, year: number): string {
+  if (level === "playgroup") return "Playgroup";
+  if (level === "pre_primary") return `PP${year}`;
+  if (level === "secondary") return `Form ${year}`;
+  return `Grade ${year}`;
 }
 
 function cleanSize(size: string | null | undefined): string | null {
@@ -108,7 +132,7 @@ export async function listUniformItems(tx: Tx, input: { tenantId: string; active
     where += ` AND active = $${params.length}`;
   }
   const res = await tx.query<ItemRow>(
-    `SELECT ${ITEM_COLS} FROM finance_uniform_items WHERE ${where} ORDER BY lower(name), (size_label IS NULL) DESC, lower(size_label), applies_to, form_level NULLS FIRST, id LIMIT ${MAX_UNIFORM_ITEMS}`,
+    `SELECT ${ITEM_COLS} FROM finance_uniform_items WHERE ${where} ORDER BY lower(name), (size_label IS NULL) DESC, lower(size_label), applies_to, form_level NULLS FIRST, education_level NULLS FIRST, id LIMIT ${MAX_UNIFORM_ITEMS}`,
     params,
   );
   return res.rows.map(mapItem);
@@ -116,20 +140,21 @@ export async function listUniformItems(tx: Tx, input: { tenantId: string; active
 
 export async function createUniformItem(
   tx: Tx,
-  input: { tenantId: string; actorUserId: string; name: string; size_label?: string | null; price_minor: number; applies_to: UniformScope; form_level?: number | null; ip?: string | null },
+  input: { tenantId: string; actorUserId: string; name: string; size_label?: string | null; price_minor: number; applies_to: UniformScope; form_level?: number | null; education_level?: EducationLevel | null; ip?: string | null },
 ): Promise<PublicUniformItem> {
   const name = cleanName(input.name);
   const size = cleanSize(input.size_label);
   assertWholeShillings(input.price_minor, "price_minor");
   const level = checkScope(input.applies_to, input.form_level);
+  const education_level = checkLevel(input.education_level ?? null, input.applies_to, level);
   const count = await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM finance_uniform_items WHERE tenant_id = $1`, [input.tenantId]);
   if ((count.rows[0]?.n ?? 0) >= MAX_UNIFORM_ITEMS) throw conflict(`A price list holds at most ${MAX_UNIFORM_ITEMS} items`);
   let id: string;
   try {
     const res = await tx.query<{ id: string }>(
-      `INSERT INTO finance_uniform_items (tenant_id, name, size_label, price_minor, applies_to, form_level, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [input.tenantId, name, size, input.price_minor, input.applies_to, level, input.actorUserId],
+      `INSERT INTO finance_uniform_items (tenant_id, name, size_label, price_minor, applies_to, form_level, education_level, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [input.tenantId, name, size, input.price_minor, input.applies_to, level, education_level, input.actorUserId],
     );
     id = res.rows[0]!.id;
   } catch (err) {
@@ -141,7 +166,15 @@ export async function createUniformItem(
     eventType: "finance.uniform.item_created",
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
-    detail: { uniformItemId: item.id, name: item.name, sizeLabel: item.size_label, priceMinor: item.price_minor, appliesTo: item.applies_to, formLevel: item.form_level },
+    detail: {
+      uniformItemId: item.id,
+      name: item.name,
+      sizeLabel: item.size_label,
+      priceMinor: item.price_minor,
+      appliesTo: item.applies_to,
+      formLevel: item.form_level,
+      educationLevel: item.education_level,
+    },
     ip: input.ip,
   });
   return item;
@@ -158,6 +191,7 @@ export async function updateUniformItem(
     price_minor?: number;
     applies_to?: UniformScope;
     form_level?: number | null;
+    education_level?: EducationLevel | null;
     active?: boolean;
     ip?: string | null;
   },
@@ -170,11 +204,15 @@ export async function updateUniformItem(
   const applies_to = input.applies_to ?? current.applies_to;
   // changing the audience to 'all' drops the form level; changing it to a form level needs one
   const level = checkScope(applies_to, input.form_level !== undefined ? input.form_level : input.applies_to === undefined ? current.form_level : null);
+  // a request that CHANGES who the item is for (the audience or the year number) and names no level clears the level: the number-only form, so an
+  // old client that knows no level never keeps a level that no longer fits (as for a fee, migration 187). One that leaves it as it is leaves the level.
+  const moved = applies_to !== current.applies_to || level !== current.form_level;
+  const education_level = checkLevel(input.education_level !== undefined ? input.education_level : moved ? null : current.education_level, applies_to, level);
   const active = input.active ?? current.active;
   try {
     await tx.query(
-      `UPDATE finance_uniform_items SET name = $3, size_label = $4, price_minor = $5, applies_to = $6, form_level = $7, active = $8 WHERE tenant_id = $1 AND id = $2`,
-      [input.tenantId, input.itemId, name, size, price, applies_to, level, active],
+      `UPDATE finance_uniform_items SET name = $3, size_label = $4, price_minor = $5, applies_to = $6, form_level = $7, education_level = $8, active = $9 WHERE tenant_id = $1 AND id = $2`,
+      [input.tenantId, input.itemId, name, size, price, applies_to, level, education_level, active],
     );
   } catch (err) {
     if (pgCode(err) === "23505") throw conflict("This item and size is already on the price list for this audience");
@@ -187,8 +225,24 @@ export async function updateUniformItem(
     tenantId: input.tenantId,
     detail: {
       uniformItemId: item.id,
-      from: { name: current.name, sizeLabel: current.size_label, priceMinor: current.price_minor, appliesTo: current.applies_to, formLevel: current.form_level, active: current.active },
-      to: { name: item.name, sizeLabel: item.size_label, priceMinor: item.price_minor, appliesTo: item.applies_to, formLevel: item.form_level, active: item.active },
+      from: {
+        name: current.name,
+        sizeLabel: current.size_label,
+        priceMinor: current.price_minor,
+        appliesTo: current.applies_to,
+        formLevel: current.form_level,
+        educationLevel: current.education_level,
+        active: current.active,
+      },
+      to: {
+        name: item.name,
+        sizeLabel: item.size_label,
+        priceMinor: item.price_minor,
+        appliesTo: item.applies_to,
+        formLevel: item.form_level,
+        educationLevel: item.education_level,
+        active: item.active,
+      },
     },
     ip: input.ip,
   });
@@ -364,24 +418,25 @@ export async function sellUniform(
   // the price list: every item must exist, be active and fit the learner (all, or the learner's form level in the term's academic year)
   const items = await tx.query<ItemRow>(`SELECT ${ITEM_COLS} FROM finance_uniform_items WHERE tenant_id = $1 AND id = ANY($2::uuid[]) FOR SHARE`, [input.tenantId, [...wanted]]);
   const byId = new Map(items.rows.map((r) => [r.id, mapItem(r)]));
-  const level = await tx.query<{ form_level: number | null }>(
-    `SELECT c.form_level FROM class_memberships cm JOIN classes c ON c.tenant_id = cm.tenant_id AND c.id = cm.class_id
+  const level = await tx.query<{ form_level: number | null; education_level: EducationLevel | null }>(
+    `SELECT c.form_level, c.education_level FROM class_memberships cm JOIN classes c ON c.tenant_id = cm.tenant_id AND c.id = cm.class_id
       WHERE cm.tenant_id = $1 AND cm.learner_id = $2 AND cm.active AND cm.academic_year_id = $3 LIMIT 1`,
     [input.tenantId, input.learner_id, term.rows[0].academic_year_id],
   );
   const formLevel = level.rows[0]?.form_level ?? null;
+  // a class with no level recorded counts as secondary, as everywhere a fee is matched (feeApplies, money.ts)
+  const classLevel = level.rows[0]?.education_level ?? null;
   const planned: Array<{ item: PublicUniformItem; quantity: number; total: number; reason: string }> = [];
   for (const line of input.lines) {
     const item = byId.get(line.uniform_item_id);
     if (!item) throw notFound("Uniform item not found");
     const label = item.size_label ? `${item.name} (${item.size_label})` : item.name;
     if (!item.active) throw unprocessable(`${label} is no longer on the price list`);
-    if (!feeApplies({ applies_to: item.applies_to, form_level: item.form_level }, { boarding: false, form_level: formLevel })) {
-      throw unprocessable(
-        item.applies_to === "form_level"
-          ? `${label} is only sold to form level ${item.form_level}, and ${learner.rows[0].full_name} is ${formLevel === null ? "not in a class this year" : `in form level ${formLevel}`}`
-          : `${label} is not sold to ${learner.rows[0].full_name}`,
-      );
+    if (!feeApplies({ applies_to: item.applies_to, form_level: item.form_level, education_level: item.education_level }, { boarding: false, form_level: formLevel, education_level: classLevel })) {
+      // an item that names a level says which year group; one that does not says the year number, as it always has
+      const wanted = item.education_level ? yearWords(item.education_level, item.form_level!) : `form level ${item.form_level}`;
+      const here = formLevel === null ? "not in a class this year" : item.education_level ? `in ${yearWords(classLevel ?? "secondary", formLevel)}` : `in form level ${formLevel}`;
+      throw unprocessable(item.applies_to === "form_level" ? `${label} is only sold to ${wanted}, and ${learner.rows[0].full_name} is ${here}` : `${label} is not sold to ${learner.rows[0].full_name}`);
     }
     const total = item.price_minor * line.quantity;
     if (total > MAX_AMOUNT_MINOR) throw unprocessable(`${label} x ${line.quantity} is above the largest amount a charge can carry`);

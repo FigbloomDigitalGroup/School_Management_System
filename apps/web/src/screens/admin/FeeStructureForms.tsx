@@ -202,11 +202,20 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
  * The year groups a new fee is for: tick one or several. Each ticked year group gets its own fee (same name, heading and amounts) that reaches
  * that year group alone, so "Grade 1" never bills Playgroup, PP1 or Form 1, and one year group's fee can be changed later on its own.
  */
-export function YearGroupPicker({ choices, ticked, error, onChange }: {
+/** The two sentences under the tick list, for what is being added: a fee (the default) or, on the Uniform prices screen, an item. */
+export interface YearGroupNotes { none: string; many: (count: number) => string }
+
+const FEE_NOTES: YearGroupNotes = {
+  none: "Tick every year group that pays this fee. Each one gets its own fee that reaches that year group only.",
+  many: (n) => `${n} year groups ticked: each gets its own fee with this name and these amounts, so one can be changed later without touching the others.`,
+};
+
+export function YearGroupPicker({ choices, ticked, error, onChange, notes = FEE_NOTES }: {
   choices: YearChoice[];
   ticked: string[];
   error?: string;
   onChange: (next: string[]) => void;
+  notes?: YearGroupNotes;
 }) {
   const toggle = (value: string, on: boolean) => onChange(on ? [...ticked, value] : ticked.filter((v) => v !== value));
   const all = choices.length > 0 && choices.every((c) => ticked.includes(c.value));
@@ -232,9 +241,7 @@ export function YearGroupPicker({ choices, ticked, error, onChange }: {
       )}
       {error && <p role="alert" className="text-[11.5px] text-warn-ink">{error}</p>}
       <p id="fee-years-note" className="text-[11.5px] leading-snug text-ink-faint">
-        {ticked.length > 1
-          ? `${ticked.length} year groups ticked: each gets its own fee with this name and these amounts, so one can be changed later without touching the others.`
-          : "Tick every year group that pays this fee. Each one gets its own fee that reaches that year group only."}
+        {ticked.length > 1 ? notes.many(ticked.length) : notes.none}
       </p>
     </fieldset>
   );

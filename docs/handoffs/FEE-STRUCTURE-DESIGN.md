@@ -225,4 +225,24 @@ reaches Grade 1 and nothing else.
   form), as one that changes the paybill and names no account clears the account (migration 181). A request that leaves who pays as it is
   leaves the level. The live `POST /fee-items` and `PATCH /fee-items/{id}` know no level: a new item never joins a fee that names one.
 * The Add fee form ticks several year groups and sends one fee per year group (same name, heading and amounts), so each can be changed alone.
-* Not done: the uniform price list (`uniform.ts`) and announcement audiences still match the year number only.
+* Not done: the uniform price list (`uniform.ts`) and announcement audiences still match the year number only. (The uniform price list was done
+  next, see the addendum below; announcement audiences still match the number only.)
+
+## Addendum: a uniform item names a level as well as a year number (migration 189)
+
+`finance_uniform_items` carries a nullable `education_level` beside `form_level`, with the same meaning and the same rules as a fee (migration 187):
+a "Grade 1 jersey" is sold to Grade 1 and nothing else, and an item made before 189 (NULL) is still sold to every class at that year number.
+
+* The CHECK is the fee one (a level only with `applies_to = 'form_level'` and a year the level takes); `GRANT UPDATE (education_level)`.
+* The uniqueness of an item (name, size, audience) now includes the level, so "Jersey (M)" for Playgroup, PP1 and Grade 1 are three items. The
+  index only got looser: every existing row has no level.
+* A sale (`sellUniform`) matches with `feeApplies` and the learner's class level (a class with no level recorded counts as `secondary`). The
+  refusal names the year group in the school's words when the item names a level ("... is only sold to Grade 1, and Amina is in PP1").
+  Sales snapshot name, size and price and carry no audience, so past sales are untouched.
+* `PATCH /uniform/items/{id}`: as for a fee, a request that changes `applies_to` or `form_level` and names no `education_level` clears the level;
+  one that leaves who it is for as it is leaves the level. `finance.uniform.item_created` / `item_updated` audit details carry `educationLevel`.
+* The Add item form ticks several year groups and sends one item per year group (same name, size and price), so each price can be changed alone.
+  Changing an item keeps the single select (the school's year groups, and "Every class at year N" for an item that names none).
+* Other pricing screens were looked at: Transport prices (fare bands, priced by stop), Activities (a fee per activity, already a `finance_fees`
+  fee) and Optional fees (a fee and a class) have no year group choice of their own. The old per-term fee items editor (`FeeItemsEditor.tsx`) is
+  not opened from anywhere. Announcement audiences are not prices and still match the year number only.

@@ -47202,6 +47202,18 @@ components:
           type:
             - integer
             - "null"
+        education_level:
+          anyOf:
+            - type: string
+              enum:
+                - playgroup
+                - pre_primary
+                - primary
+                - junior_secondary
+                - senior_school
+                - secondary
+            - type: "null"
+          description: "The level of the year group a `form_level` item names (migration 189): the item is sold to that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every item made before the level existed)."
         active:
           type: boolean
           description: An item is deactivated instead of deleted; it can no longer be sold, past sales keep their own snapshot.
@@ -47433,6 +47445,18 @@ components:
               minimum: 1
               maximum: 12
             - type: "null"
+        education_level:
+          anyOf:
+            - type: string
+              enum:
+                - playgroup
+                - pre_primary
+                - primary
+                - junior_secondary
+                - senior_school
+                - secondary
+            - type: "null"
+          description: "With `form_level`: the level of the year group, so the item is sold to that level only. Omitted or `null`: every class at that year number. A request that changes who it is for and names no level clears it."
       required:
         - name
         - price_minor
@@ -47465,6 +47489,18 @@ components:
               minimum: 1
               maximum: 12
             - type: "null"
+        education_level:
+          anyOf:
+            - type: string
+              enum:
+                - playgroup
+                - pre_primary
+                - primary
+                - junior_secondary
+                - senior_school
+                - secondary
+            - type: "null"
+          description: "With `form_level`: the level of the year group, so the item is sold to that level only. Omitted or `null`: every class at that year number. A request that changes who it is for and names no level clears it."
         active:
           type: boolean
       additionalProperties: false

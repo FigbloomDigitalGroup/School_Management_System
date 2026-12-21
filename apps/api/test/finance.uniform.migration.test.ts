@@ -101,7 +101,8 @@ describe("migration 186 on a database that already has invoices and charges", ()
     }
     const updatable = async (t: string) =>
       (await q(`SELECT column_name FROM information_schema.column_privileges WHERE grantee = 'figbloom_app' AND table_name = $1 AND privilege_type = 'UPDATE' ORDER BY column_name`, [t])).rows.map((r) => r.column_name);
-    expect(await updatable("finance_uniform_items")).toEqual(["active", "applies_to", "form_level", "name", "price_minor", "size_label", "updated_at"]);
+    // 186 granted seven columns; migration 189 (the level of a year group, later in the same run) adds `education_level`
+    expect(await updatable("finance_uniform_items")).toEqual(["active", "applies_to", "education_level", "form_level", "name", "price_minor", "size_label", "updated_at"]);
     expect(await updatable("finance_uniform_sales")).toEqual(["void_reason", "voided_at", "voided_by"]);
     // the two trigger functions are invoker functions nobody may call
     for (const fn of ["finance_uniform_items_guard()", "finance_uniform_sales_guard()"]) {

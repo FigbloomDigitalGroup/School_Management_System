@@ -478,22 +478,25 @@ export function newFeeInputs(form: FeeForm, yearKeys: readonly string[], terms: 
   return { ok: true, inputs };
 }
 
-/** What `createFees` did: the fees added, and those the API refused (with its words), each still to be added. */
-export interface CreateFeesOutcome {
-  added: NewStructuredFee[];
-  failed: { input: NewStructuredFee; message: string }[];
+/**
+ * What `createFees` did: the fees added, and those the API refused (with its words), each still to be added. (Also what adding several uniform
+ * items, one per year group, does: `T` is the thing added.)
+ */
+export interface CreateFeesOutcome<T = NewStructuredFee> {
+  added: T[];
+  failed: { input: T; message: string }[];
 }
 
 /**
  * Adds the fees one after another. A fee the API refuses does not stop the others: the ones that went in stay in, and the ones that did not are
  * returned with the API's reason so the form can keep exactly those ticked (adding again then never makes a second copy of one that went in).
  */
-export async function createFees(
-  inputs: readonly NewStructuredFee[],
-  create: (input: NewStructuredFee) => Promise<unknown>,
+export async function createEach<T>(
+  inputs: readonly T[],
+  create: (input: T) => Promise<unknown>,
   messageOf: (err: unknown) => string,
-): Promise<CreateFeesOutcome> {
-  const outcome: CreateFeesOutcome = { added: [], failed: [] };
+): Promise<CreateFeesOutcome<T>> {
+  const outcome: CreateFeesOutcome<T> = { added: [], failed: [] };
   for (const input of inputs) {
     try { await create(input); outcome.added.push(input); }
     catch (err) { outcome.failed.push({ input, message: messageOf(err) }); }
@@ -501,13 +504,21 @@ export async function createFees(
   return outcome;
 }
 
-/** The year group a new fee names, in words ("Grade 1"); null for a fee that is not aimed at one. */
-function yearWords(input: Pick<NewStructuredFee, "formLevel" | "educationLevel">, groups: readonly YearGroup[]): string | null {
+/** Adds the fees of the Add a fee form one after another (see `createEach`). */
+export const createFees = (
+  inputs: readonly NewStructuredFee[],
+  create: (input: NewStructuredFee) => Promise<unknown>,
+  messageOf: (err: unknown) => string,
+): Promise<CreateFeesOutcome> => createEach(inputs, create, messageOf);
+
+/** The year group a new fee (or uniform item) names, in words ("Grade 1"); null for one that is not aimed at a year group. */
+export function yearWords(input: { formLevel?: number | null; educationLevel?: ClassLevel | null }, groups: readonly YearGroup[]): string | null {
   if (input.formLevel == null) return null;
   return input.educationLevel ? yearLabel(input.educationLevel, input.formLevel) : yearNumberLabel(input.formLevel, groups);
 }
 
-const listOf = (words: string[]): string => (words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
+/** "PP2", "PP2 and Grade 1", "PP2, Grade 1 and Grade 2". */
+export const listOf = (words: string[]): string => (words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
 
 /** What is said when every fee went in: "School fees added." or "School fees added for PP2, Grade 1 and Grade 2." */
 export function addedMessage(added: readonly NewStructuredFee[], groups: readonly YearGroup[]): string {
