@@ -20,7 +20,7 @@ export function stepAfterSignIn(input: { mustChangePassword: boolean; mfa: Pick<
   return "done";
 }
 
-/** Whether a role's console exists on the API build yet (every role, including the platform console P2). */
+/** Whether a role's console exists yet (every role, including the platform console P2). */
 export function consoleOnApi(_role: Role): boolean {
   return true;
 }

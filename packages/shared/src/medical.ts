@@ -115,7 +115,7 @@ export interface SickBayVisitDraft {
   time_out: string | null;
   follow_up: string;
   /**
-   * Why a visit that has already left the sick bay is being changed. Only the API build asks for it
+   * Why a visit that has already left the sick bay is being changed. The API asks for it
    * (`medicalCapabilities().closedVisitNeedsReason`); a fresh reason goes with every such change. Never sent for an open visit.
    */
   correction_reason?: string;
@@ -505,7 +505,7 @@ export async function fetchOpenVisits(tenantId: string): Promise<SickBayVisit[]>
 }
 
 /**
- * Visits that came in between these instants (`until` is not included), newest first. On the API build the range is whole school
+ * Visits that came in between these instants (`until` is not included), newest first. The range is whole school
  * days, as the API's visit list takes them (`GET /health/sick-bay/visits`), and at most 366 of them.
  */
 export async function fetchVisits(tenantId: string, since: Date, until: Date): Promise<SickBayVisit[]> {
@@ -514,8 +514,8 @@ export async function fetchVisits(tenantId: string, since: Date, until: Date): P
 
 /**
  * Things to do with a visit at the point where it is written. `beforeClose` runs once the visit exists and is still in the sick bay:
- * on the API build a visit that has left the sick bay is final and takes no more medicine, and the API closes a visit with a second
- * call, so the medicine given is added in between. On Supabase the visit is written in one statement and `beforeClose` runs after it.
+ * a visit that has left the sick bay is final and takes no more medicine, and the API closes a visit with a second
+ * call, so the medicine given is added in between.
  */
 export interface VisitWriteHooks {
   /** Adds what goes with the visit (the medicine given); answers how many it added, so the visit is read again if that changed it. */
@@ -560,11 +560,11 @@ export interface MedicalRecord {
   schedules: MedicationSchedule[];
   doses: MedicationDose[];
   requests: MedicationRequest[];
-  /** Doses of the last 60 days that were held back or noted as an exception (the API has these outcomes; Supabase does not). */
+  /** Doses of the last 60 days that were held back or noted as an exception. */
   otherDoses?: number;
 }
 
-/** What the signed-in person may read on the sick bay screen (see MedicalAccess). Everyone with the page may read it all on Supabase. */
+/** What the signed-in person may read on the sick bay screen (see MedicalAccess). */
 export async function fetchMedicalAccess(): Promise<MedicalAccess> {
   return medicalApi.apiFetchMedicalAccess();
 }
@@ -605,7 +605,7 @@ export function scheduleDraftProblem(d: Partial<ScheduleDraft>): string | null {
   return null;
 }
 
-export async function saveSchedule(tenantId: string, d: ScheduleDraft): Promise<void> {
+export async function saveSchedule(_tenantId: string, _d: ScheduleDraft): Promise<void> {
   throw new NotOnApiError("Saving a medication schedule");
 }
 
@@ -614,19 +614,19 @@ export async function stopSchedule(id: string): Promise<void> {
 }
 
 /** Records (or corrects) one dose on the round. */
-export async function recordDose(tenantId: string, slot: Pick<DoseSlot, "schedule" | "day" | "time">, status: DoseStatus, note?: string): Promise<void> {
+export async function recordDose(_tenantId: string, _slot: Pick<DoseSlot, "schedule" | "day" | "time">, _status: DoseStatus, _note?: string): Promise<void> {
   throw new NotOnApiError("Recording a medication dose");
 }
 
-export async function fetchPendingRequests(tenantId: string): Promise<MedicationRequest[]> {
+export async function fetchPendingRequests(_tenantId: string): Promise<MedicationRequest[]> {
   throw new NotOnApiError("Pending medication requests");
 }
 
-export async function approveRequest(id: string, s: { drug: string; dose: string; times: string[]; starts_on: string; ends_on: string | null; notes: string }): Promise<void> {
+export async function approveRequest(_id: string, _s: { drug: string; dose: string; times: string[]; starts_on: string; ends_on: string | null; notes: string }): Promise<void> {
   throw new NotOnApiError("Approving a medication request");
 }
 
-export async function declineRequest(id: string, note: string): Promise<void> {
+export async function declineRequest(_id: string, _note: string): Promise<void> {
   throw new NotOnApiError("Declining a medication request");
 }
 
@@ -670,10 +670,10 @@ export async function markMedicalNoticesRead(studentId: string): Promise<void> {
 }
 
 /** A guardian asks the nurse to give a prescribed medicine. The photo, if any, is already uploaded (prescriptionPath). */
-export async function requestMedication(tenantId: string, studentId: string, d: MedicationRequestDraft, prescriptionPath: string | null): Promise<void> {
+export async function requestMedication(_tenantId: string, _studentId: string, _d: MedicationRequestDraft, _prescriptionPath: string | null): Promise<void> {
   throw new NotOnApiError("Medication requests");
 }
 
-export async function withdrawMedicationRequest(id: string): Promise<void> {
+export async function withdrawMedicationRequest(_id: string): Promise<void> {
   throw new NotOnApiError("Withdrawing a medication request");
 }

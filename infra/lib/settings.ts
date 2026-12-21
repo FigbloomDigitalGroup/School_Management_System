@@ -157,7 +157,7 @@ const prod: Settings = {
  * Edge-staging (idle timeout 120 s), whose HTTPS listener holds rule priorities 100, 101, 200, 201, 300, 301, 400 and 410.
  * Its export names are the production ones with "staging" for "prod" (lib/platform.ts).
  *
- * The web origin is NOT set here: staging's web address is a decision (a Vercel project of its own), so `-c webOrigin=<origin>`
+ * The web origin is NOT set here: staging's web address is a decision, so `-c webOrigin=<origin>`
  * is required (bin/figbloom-api.ts). It is where the API allows browsers from and where e-mails link to.
  */
 const staging: Settings = {

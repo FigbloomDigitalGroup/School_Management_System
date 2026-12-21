@@ -10,11 +10,11 @@ import type { components } from "./schema";
 import { listAcademicTerms } from "./setupApi";
 
 /**
- * Stock in and out on apps/api: the API side of inventoryStock.ts (and the stock reads of inventoryPaging.ts). A port of the live
- * Supabase feature, so the rows keep Supabase's names and the screens do not change (apps/api/docs/INVENTORY-STOCK.md). What differs
- * from Supabase, handled here rather than in the screens:
+ * Stock in and out on apps/api: the API side of inventoryStock.ts (and the stock reads of inventoryPaging.ts). A port of the former
+ * Supabase feature, so the rows keep Supabase's names and the screens do not change (apps/api/docs/INVENTORY-STOCK.md). Handled here
+ * rather than in the screens:
  *
- *  - A movement the server refuses comes back as 409 (not enough stock, or the item is written off) with Supabase's wording, or 400
+ *  - A movement the server refuses comes back as 409 (not enough stock, or the item is written off) with the original wording, or 400
  *    (a price on a use, a day in the future); the server's sentence is shown as it is.
  *  - The recorder's name is `recorded_by_name` on the movement, not a join.
  *  - Ledger, usage, spend and cost per meal answer for at most 400 days (headcount 400, flags 366). The screens' own periods fit;
@@ -30,7 +30,7 @@ type ApiMovement = components["schemas"]["InventoryMovement"];
 type ApiFlag = components["schemas"]["InventoryConsumptionFlag"];
 type ApiLevel = components["schemas"]["InventoryStockLevel"];
 
-/** How many of an item's movements its history shows (Supabase: the last 500). */
+/** How many of an item's movements its history shows. */
 export const MOVEMENTS_SHOWN = 500;
 
 /** An ApiError whose message is the sentence for a person (the server's own for a refusal; ours for an outage), the code and status kept. */
@@ -53,7 +53,7 @@ const numOrNull = (v: number | string | null | undefined): number | null => (v =
 
 // ---------------------------------------------------------------- movements
 
-/** Records one movement. Price and supplier go only on a delivery, meals served only on a use, as on Supabase (the API refuses them elsewhere). */
+/** Records one movement. Price and supplier go only on a delivery, meals served only on a use (the API refuses them elsewhere). */
 export function apiRecordStockMovement(input: MovementInput): Promise<void> {
   const received = input.kind === "received";
   return guarded(async () => {
@@ -237,8 +237,7 @@ export function apiFetchItemIndex(tenantId: string): Promise<ItemIndexRow[]> {
 }
 
 /**
- * Uniforms handed out in the period, the ones that have come back or been lost included (the whole history, `?status=all`, since W1.7),
- * as Supabase counts them.
+ * Uniforms handed out in the period, the ones that have come back or been lost included (the whole history, `?status=all`, since W1.7).
  */
 export function apiFetchUniformIssues(tenantId: string, from: string, to: string): Promise<UniformIssueRow[]> {
   return guarded(async () => {

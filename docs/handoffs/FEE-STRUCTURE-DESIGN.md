@@ -210,3 +210,19 @@ finance_uniform_sales(id, tenant_id, learner_id, invoice_id, uniform_item_id, it
   `typecheck`, eslint on changed files, `api:types:check` (regenerate `schema.d.ts`; `openapi-typescript` is not installed in the main
   checkout: use a copy outside the repo), and the finance, audit, openapi, security-definer, rls and architecture test files.
 * Report each check as passed, failed, not run or not applicable, with the command.
+
+## Addendum: a fee names a level as well as a year number (migration 187)
+
+`finance_fees` and `finance_fee_items` carry a nullable `education_level` beside `form_level`. A class is the pair (`education_level`,
+`form_level`), and Playgroup, PP1, Grade 1 and Form 1 are all year 1, so a fee for "year 1" reached all four. With a level, "Grade 1 only"
+reaches Grade 1 and nothing else.
+
+* NULL (every fee made before 187, and any fee made without one) keeps the old rule: every class at that year number. Nothing was backfilled.
+* The level is only valid with `applies_to = 'form_level'` and a year that level takes (the classes' own pairs, checked by the database too).
+* Billing (`feeApplies`, `billingPlan.ts`): an item with a level reaches a learner whose class in the billed year has that level. A class with
+  no level recorded counts as `secondary`, as the web reads it.
+* `PATCH /fees/{id}`: a request that changes `applies_to` or `form_level` and names no `education_level` clears the level (the number-only
+  form), as one that changes the paybill and names no account clears the account (migration 181). A request that leaves who pays as it is
+  leaves the level. The live `POST /fee-items` and `PATCH /fee-items/{id}` know no level: a new item never joins a fee that names one.
+* The Add fee form ticks several year groups and sends one fee per year group (same name, heading and amounts), so each can be changed alone.
+* Not done: the uniform price list (`uniform.ts`) and announcement audiences still match the year number only.

@@ -2,7 +2,7 @@ import type { MpesaConnection, MpesaConnectionInput, MpesaTestOutcome } from "./
 import { isApiError, userMessage } from "./api/errors";
 
 /**
- * The words and the rules of the "Connect M-Pesa" screen (admin, API build): no I/O here, so the web and the phone say the same things and the
+ * The words and the rules of the "Connect M-Pesa" screen (admin): no I/O here, so the web and the phone say the same things and the
  * rules can be tested alone. What the school types is checked against the same patterns the API uses (apps/api `MpesaConnectionBody`), so a
  * mistake is said on the field and not as a refused save.
  */

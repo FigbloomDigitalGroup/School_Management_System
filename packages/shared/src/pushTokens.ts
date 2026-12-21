@@ -6,7 +6,7 @@ import type { KeyValueStore } from "./queue";
  * This phone's notification token on the signed-in person's account (device_tokens): what the phone app keeps current so the
  * school's notices reach it (FIG-1489 takes it off again at sign-out).
  *
- * On the API (apps/api) the phone registers with `POST /v1/me/device-tokens` and takes the token off with
+ * The phone (via apps/api) registers with `POST /v1/me/device-tokens` and takes the token off with
  * `POST /v1/me/device-tokens/{tokenId}/revoke`. The API answers a new id for the token and never says the token back, and a
  * delete needs that id, so the phone keeps "notification token -> API id" in its own storage (initDeviceTokenStore): a
  * sign-out after the app was closed and opened again still finds it.
@@ -60,7 +60,7 @@ const inFlight = new Map<string, Promise<void>>();
  * Puts a phone's notification token on the signed-in person's account (or moves it here if another account held it).
  * Does nothing when nobody is signed in. The database's answer is not checked, as before: push is additive, never a gate.
  *
- * On the API a failed call throws (the caller already swallows it); the same token asked twice at once is one call. The API
+ * A failed call throws (the caller already swallows it); the same token asked twice at once is one call. The API
  * keeps one row per token (it replaces the row and answers a new id each time), so there is never a second row to clean; the
  * id kept here is always the latest. Any OTHER token kept here belongs to a token Firebase has since replaced: its row is
  * revoked once the new one is in.
@@ -73,7 +73,7 @@ function registerOnApi(token: string, platform: "android" | "ios"): Promise<void
   const running = inFlight.get(token);
   if (running) return running;
   const run = (async () => {
-    // Nobody signed in: nothing to register (the Supabase path does nothing here too).
+    // Nobody signed in: nothing to register.
     if (!apiClient().session()) return;
     const res = await apiClient().post("/v1/me/device-tokens", { body: { token, platform }, tenantId: null });
     const id = res.device_token.id;
@@ -106,7 +106,7 @@ async function revokeId(id: string): Promise<void> {
  * Takes a phone's notification token off the signed-in person's account, so the school stops sending their notifications
  * there. Needs the login (the database only lets a person delete their own row). Throws when it cannot (no signal).
  *
- * On the API a token this phone never registered (no id kept) is nothing to do, not an error; an id the API no longer knows
+ * A token this phone never registered (no id kept) is nothing to do, not an error; an id the API no longer knows
  * (404) is done too. Any other failure throws and keeps the id.
  */
 export async function deleteDeviceToken(token: string): Promise<void> {

@@ -12,7 +12,7 @@ import type { components } from "./schema";
  * A learner's online exams on apps/api: the API side of studentExams.ts and the sitting functions of examPapers.ts, for the Exams & tests
  * pages (docs/web-on-api/student-pages.md; apps/api/docs/STUDENT-ACCOUNTS.md, "Online exams").
  *
- * The API's exam is smaller than Supabase's, and the differences are handled here, not in the screens:
+ * The API's exam is small, and what it lacks is handled here, not in the screens:
  *  - A paper is the PUBLISHED paper of the learner's own class: a title, subject, total marks and either objective questions (multiple
  *    choice and true or false) sat online, or, for a read-only paper (`mode: "read"`, migration 156), a typed text the learner reads.
  *    Since W2.12 it also has a kind, instructions, an opening and closing time and a time allowed; the server judges the window by its own

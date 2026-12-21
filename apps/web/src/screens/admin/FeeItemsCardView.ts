@@ -1,8 +1,8 @@
-import { groupFeeItems, targetYearLabel, totalCents, type ApiFee, type FeeBand, type FeeItem, type YearGroup } from "@figbloom/shared";
+import { groupFeeItems, totalCents, yearGroupKey, yearLabel, yearSortKey, type ApiFee, type ClassLevel, type FeeBand, type FeeItem, type YearGroup } from "@figbloom/shared";
 import { yearNumberLabel } from "./FeeStructureView";
 
 /**
- * The Fees page's "fee items" card, on the API build: which of the term's fee items count towards what a learner pays EVERY TERM.
+ * The Fees page's "fee items" card: which of the term's fee items count towards what a learner pays EVERY TERM.
  *
  * The card used to add up every item of the term. With the fee structure that is no longer a learner's bill: a once-a-year fee is billed in one
  * term only, a new-comers-only fee once to a learner marked as a new admission, an optional fee only to the learners who chose it, an activity fee
@@ -105,7 +105,11 @@ const PRE_PRIMARY = /^PP\d+$/;
 function spanLabel(from: number, to: number, groups: readonly YearGroup[]): string {
   const a = yearNumberLabel(from, groups);
   if (from === to) return a;
-  const b = yearNumberLabel(to, groups);
+  return joinSpan(a, yearNumberLabel(to, groups), from, to);
+}
+
+/** The first and last names of a run, as one name: "Grade 8–9", "PP1–PP2", otherwise "PP2 to Grade 3". */
+function joinSpan(a: string, b: string, from: number, to: number): string {
   const word = NUMBERED.exec(a) && NUMBERED.exec(b) ? a.split(" ")[0]! : null;
   if (word && word === b.split(" ")[0]) return `${word} ${from}–${to}`;
   if (PRE_PRIMARY.test(a) && PRE_PRIMARY.test(b)) return `${a}–${b}`;
@@ -139,11 +143,11 @@ function schoolWideBands(items: readonly FeeItem[]): CardBand[] {
  * The card's groups, youngest first. The school-wide items (every learner, boarders, day scholars) come first as one group. Year-group items form one
  * group per run of neighbouring years that pay the same, each listing one year's fees and totalling one year's amount.
  *
- * `groups` is the school's year groups on the API build (empty when they could not be read: the labels are then "Form N"), and null on the Supabase
- * build, whose items carry a level and keep the shared grouping in threes ("Grade 1–3") exactly as before.
+ * `groups` is the school's year groups (empty when they could not be read: the labels are then "Form N").
  */
-export function cardBands(items: readonly FeeItem[], groups: readonly YearGroup[] | null): CardBand[] {
-  if (groups === null) return groupFeeItems([...items]);
+export function cardBands(items: readonly FeeItem[], groups: readonly YearGroup[]): CardBand[] {
+  // a fee that names a level (migration 187) is for one year group alone: Grade 1 and PP1 are then two groups, not one "PP1 / Grade 1"
+  if (items.some((i) => i.applies_to === "form_level" && i.form_level != null && i.level)) return levelAwareBands(items, groups);
 
   const byYear = new Map<number, FeeItem[]>();
   const schoolWide: FeeItem[] = [];
@@ -166,16 +170,66 @@ export function cardBands(items: readonly FeeItem[], groups: readonly YearGroup[
   ];
 }
 
+/** One year group on the card: a level and year, or (a fee that names no level, in a school with no class at that number) a bare number. */
+interface YearSlot { key: string; level: ClassLevel | null; year: number; order: number; items: FeeItem[] }
+
 /**
- * Who pays an item, said under its name when its group is opened: "Every learner", "Boarders only", "Grade 8–9 only". A year-group item on the API
- * build takes its group's name; on the Supabase build (`groups` null) its group is a third of the grades, so it names its own year.
+ * The card's groups once some fees name a level. A fee that names one belongs to that year group; a fee that names none reaches every class at
+ * its number, so it is listed under each of the school's year groups at that number (Playgroup, PP1 and Grade 1 all list a "Year 1" fee). Each
+ * group's total is then what ONE learner of that year group pays. Neighbouring year groups (in the school's own order, across levels) whose fees
+ * are the same share a group named for the span, as before; a gap or a different fee ends the run.
  */
-export function audienceLine(item: FeeItem, band: Pick<FeeBand, "label">, groups: readonly YearGroup[] | null): string {
+function levelAwareBands(items: readonly FeeItem[], groups: readonly YearGroup[]): CardBand[] {
+  const schoolWide: FeeItem[] = [];
+  const slots = new Map<string, YearSlot>();
+  const slotOf = (level: ClassLevel | null, year: number): YearSlot => {
+    const key = level ? yearGroupKey(level, year) : `year-${year}`;
+    const hit = slots.get(key);
+    if (hit) return hit;
+    const made: YearSlot = { key, level, year, order: level ? yearSortKey(level, year) : 1000 + year, items: [] };
+    slots.set(key, made);
+    return made;
+  };
+  for (const item of items) {
+    if (item.applies_to !== "form_level" || item.form_level == null) { schoolWide.push(item); continue; }
+    if (item.level) { slotOf(item.level, item.form_level).items.push(item); continue; }
+    const here = groups.filter((g) => g.year === item.form_level);
+    if (here.length === 0) slotOf(null, item.form_level).items.push(item);
+    else for (const g of here) slotOf(g.level, g.year).items.push(item);
+  }
+
+  const runs: { from: YearSlot; to: YearSlot; items: FeeItem[] }[] = [];
+  for (const slot of [...slots.values()].sort((a, b) => a.order - b.order)) {
+    const last = runs[runs.length - 1];
+    if (last && last.to.level && slot.level && slot.order === last.to.order + 1 && sameFees(last.items, slot.items)) last.to = slot;
+    else runs.push({ from: slot, to: slot, items: slot.items });
+  }
+  const nameOf = (s: YearSlot) => (s.level ? yearLabel(s.level, s.year) : yearNumberLabel(s.year, groups));
+  return [
+    ...schoolWideBands(schoolWide),
+    ...runs.map((r) => ({
+      key: `years-${r.from.key}-${r.to.key}`,
+      label: r.from === r.to ? nameOf(r.from) : joinSpan(nameOf(r.from), nameOf(r.to), r.from.year, r.to.year),
+      items: r.items,
+      totalCents: totalCents(r.items),
+    })),
+  ];
+}
+
+/**
+ * Who pays an item, said under its name when its group is opened: "Every learner", "Boarders only", "Grade 8–9 only". A year-group item
+ * takes its group's name.
+ */
+export function audienceLine(item: FeeItem, band: Pick<FeeBand, "label">, groups?: readonly YearGroup[]): string {
   switch (item.applies_to) {
     case "all": return "Every learner";
     case "boarders": return "Boarders only";
     case "day": return "Day scholars only";
-    default: return groups === null ? `${targetYearLabel(item.level, item.form_level ?? 0)} only` : `${band.label} only`;
+    default: {
+      // a fee that names no level reaches every class at its number: said as all of them, whichever year group's list it is shown in
+      const sameNumber = !groups || item.level || item.form_level == null ? [] : groups.filter((g) => g.year === item.form_level);
+      return sameNumber.length > 1 ? `${yearNumberLabel(item.form_level!, groups!)} only` : `${band.label} only`;
+    }
   }
 }
 

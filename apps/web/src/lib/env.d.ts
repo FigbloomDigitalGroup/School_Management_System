@@ -1,15 +1,11 @@
 interface ImportMetaEnv {
-  /** Which backend this build talks to: defaults to "api" (apps/api); set "supabase" only for the legacy read-only archive. */
+  /** Set to "api" by the build scripts. Nothing in src reads it: the web app talks to apps/api only. */
   readonly VITE_BACKEND?: string;
   /** The new API's address, e.g. https://sms-api.figbloom.org. Defaults to window.location.origin if omitted. */
   readonly VITE_API_URL?: string;
-  /** Legacy Supabase archive only (not required for normal API operations). */
-  readonly VITE_SUPABASE_URL?: string;
-  /** Legacy Supabase archive only (not required for normal API operations). */
-  readonly VITE_SUPABASE_ANON_KEY?: string;
   readonly VITE_APP_NAME?: string;
   readonly VITE_GOOGLE_MAPS_API_KEY?: string;
-  /** Largest upload in MB the hosted project accepts (Dashboard -> Storage -> Settings). Default 50. */
+  /** Largest browser upload in MB (lib/uploadLimit.ts). Default 50. */
   readonly VITE_MAX_UPLOAD_MB?: string;
   /** Google Drive for Bloom (lib/googleDrive.ts): all three, or Drive stays hidden. */
   readonly VITE_GOOGLE_OAUTH_CLIENT_ID?: string;

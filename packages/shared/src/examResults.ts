@@ -1,4 +1,3 @@
-import { NotOnApiError } from "./capabilities";
 import { apiFetchExamSubjects } from "./api/parentApi";
 
 /**
@@ -64,19 +63,6 @@ export function groupPublishedExams(rows: VisibleMark[]): Map<string, PublishedE
 export function newestExamNote(exams: PublishedExam[]): string {
   const newest = exams[0];
   return newest ? ` · ${newest.subjectCount} subject${newest.subjectCount === 1 ? "" : "s"}` : "";
-}
-
-/** Every exam each of these learners has results out for, newest first. A learner with none has no entry. */
-export async function fetchPublishedExams(studentIds: string[]): Promise<Map<string, PublishedExam[]>> {
-  throw new NotOnApiError("Exam results");
-}
-
-/** The real class-wide mean for every subject of one exam, computed server
- *  side (class_means_for_exam) — RLS only lets a parent/student read their
- *  own child's marks rows, so this can never be derived from a client-side
- *  SELECT without exposing other students' individual scores. */
-export async function fetchClassMeans(examId: string, classId: string): Promise<Map<string, number>> {
-  throw new NotOnApiError("Exam results");
 }
 
 /**

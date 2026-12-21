@@ -159,6 +159,7 @@ export function FeeStructure() {
           groups={groupsQ.data ?? []}
           onClose={() => setEditing(null)}
           onSaved={(message) => { setEditing(null); refresh(); toast(message); }}
+          onAdded={refresh}
         />
       )}
 

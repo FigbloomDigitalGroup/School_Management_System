@@ -9,7 +9,7 @@ first real release, then correct this file. Lines marked *(check)* are things th
 
 1. The pull request is merged and CI is green, security scan first (`.github/workflows/ci.yml`).
 2. Run the same checks on the commit you will ship: `npm run typecheck`, `npm run lint`, `npm run test:unit`.
-3. Write down what is live now, so you can go back to it: the git commit, the current Vercel deployment,
+3. Write down what is live now, so you can go back to it: the git commit, the web release in use (`infra/README.md`, "The web app"),
    and `supabase migration list` for the project (local column against remote column).
 4. **Back up the database first**: dashboard, Database, Backups, or `pg_dump`. A backup you have never
    restored is a guess; see "Not covered" below.
@@ -29,8 +29,8 @@ the new database runs under the old web app and old functions.
    must be deployed without JWT verification, as `supabase/config.toml` says: `mpesa-callback`,
    `signup-organization`, `search-schools`, `resolve-login-id`, `request-password-reset`. Every other
    function keeps the default check.
-4. **Web**: merge to the branch Vercel deploys. *(check: which branch and project; `apps/web/vercel.json`
-   holds only headers and caching.)*
+4. **Web**: `sh infra/scripts/cdk.sh web-release` from a clean checkout of the merged commit (`infra/README.md`,
+   "The web app"): it builds `apps/web`, uploads the files first and the pages last, and clears CloudFront.
 5. **Phone apps** ship separately through the stores (`mobile-release-build.yml`), never in step with this
    list, so the database and functions must keep working for the old app versions in the field.
 
@@ -44,7 +44,7 @@ errors for ten minutes.
 
 | What went wrong | Go back by | Cost |
 |---|---|---|
-| Web app | Promote the previous Vercel deployment *(check)*. No rebuild. | None |
+| Web app | Run `web-release` again from the previous commit. | None |
 | An edge function | Check out the previous commit and run `supabase functions deploy <name>` again. Functions hold no data. | None |
 | A migration that is harmless but unwanted | Leave it in and roll the code back. | None |
 | A migration that breaks something | Write a **new** migration that undoes it and `supabase db push` it. There are no down-migrations; never edit or delete a migration that has been applied. | Minutes |

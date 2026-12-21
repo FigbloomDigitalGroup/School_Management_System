@@ -66,7 +66,7 @@ export function BloomChat({ console }: { console: BloomConsole }) {
   const toast = useToast();
   const nav = useNavigate();
   const location = useLocation();
-  const { tenant, actingForTenant } = useTenantSession();
+  const { tenant } = useTenantSession();
   const ai = useAiStatus();
   const caps = aiCapabilities();
   const { data: readiness } = useAsync(

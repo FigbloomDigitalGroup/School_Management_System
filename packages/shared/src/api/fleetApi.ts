@@ -370,7 +370,7 @@ export async function apiMarkRider(input: RiderMarkInput): Promise<void> {
       path: { tenantId: input.tenantId, tripId: input.tripId }, body, tenantId: input.tenantId, idempotencyKey: input.idempotencyKey,
     });
   } catch (err) {
-    // As on Supabase (markRider's doc): a WriteError says whether holding the mark and sending it later can help (no answer, a server in
+    // A WriteError says whether holding the mark and sending it later can help (no answer, a server in
     // trouble, an expiring session) or the server refused it for good (the child is not on this trip), which holding would never fix.
     if (isApiError(err)) throw new WriteError(err.message, isRetryableStatus(err.status), err.status);
     throw err;

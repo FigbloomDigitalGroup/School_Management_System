@@ -33,7 +33,7 @@ export function RefusedPings() {
 
   if (refused.length === 0) return null;
 
-  // A Supabase write holds its rows; a write held for the API (a call, no rows) is one update.
+  // A held write with rows counts its rows; one held as an API call (no rows) is one update.
   const count = refused.reduce((n, w) => n + (w.api ? 1 : w.rows.length), 0);
 
   async function dismiss() {

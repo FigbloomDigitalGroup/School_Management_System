@@ -22,15 +22,15 @@ interface BillTermModalProps {
 }
 
 /**
- * The Bill learners window. On the API build the server plans the run (ApiBillTermModal: the invoices, totals and problems come from its
- * billing preview); on the Supabase build the browser plans it (LegacyBillTermModal, unchanged).
+ * The Bill learners window. The server plans the run (ApiBillTermModal: the invoices, totals and problems come from its
+ * billing preview).
  */
 export function BillTermModal(props: BillTermModalProps) {
   return <ApiBillTermModal {...props} />;
 }
 
 /**
- * API build. Shows what the server's own planner says billing the term would do now (`GET .../billing-preview`, which writes nothing) and
+ * Shows what the server's own planner says billing the term would do now (`GET .../billing-preview`, which writes nothing) and
  * bills with the same planner (`billTerm`). Nothing is worked out in the browser: the invoices, the total, the totals per heading and per fee,
  * the new comers charged and the problems are the server's. When the server lists a problem the run is switched off, because it would refuse.
  */

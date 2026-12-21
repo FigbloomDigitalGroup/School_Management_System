@@ -43,7 +43,7 @@ export async function fetchCbeLevels(scope: { studentId: string } | { classId: s
 }
 
 /** A higher-ed learner's GPA per semester, from finalized course grades. */
-export async function fetchSemesterGpas(studentId: string): Promise<SemesterGpa[]> {
+export async function fetchSemesterGpas(_studentId: string): Promise<SemesterGpa[]> {
   throw new NotOnApiError("Semester GPAs");
 }
 

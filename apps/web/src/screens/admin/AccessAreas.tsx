@@ -35,7 +35,7 @@ const CLASSIFICATION_LABEL: Record<AccessPerson["classification"], string> = {
 /**
  * Access & roles on the new API (full admins only): which admin areas each teacher or other staff member holds, and who may read
  * or change the parents' records. The API has no school roles to hand out ("Exams officer"), so access is given one person at a
- * time, and the roles table of the Supabase build is not shown. Every change asks for the password again, which the app does
+ * time. Every change asks for the password again, which the app does
  * itself before the call goes through.
  */
 export function AccessAreas() {

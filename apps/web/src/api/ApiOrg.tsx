@@ -15,8 +15,7 @@ import { OrgSchoolDetail } from "../screens/org/OrgSchoolDetail";
 import { OrgSchools } from "../screens/org/OrgSchools";
 
 /**
- * The organisation console on an API build (S11, docs/web-on-api/org-console.md): the same screens as the Supabase app's
- * OrgRoutes (App.tsx), with the same gate. The organisation at the address must be one the signed-in org admin runs;
+ * The organisation console (S11, docs/web-on-api/org-console.md). The organisation at the address must be one the signed-in org admin runs;
  * anyone else (a school admin, a teacher) goes back through sign-in, which sends them to their own console. What the API
  * cannot back is hidden on the screens themselves (orgCapabilities).
  */
@@ -46,7 +45,7 @@ export function ApiOrgRoutes() {
   );
 }
 
-/** `/org-picker` on an API build: the same screen; its data comes from the API (session.ts loadMyWorkspaces). */
+/** `/org-picker`: its data comes from the API (session.ts loadMyWorkspaces). */
 export function ApiOrgPicker() {
   return <OrgPicker />;
 }

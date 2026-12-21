@@ -2,8 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ApiFee, ApiFeeCategory, YearGroup } from "@figbloom/shared";
-import { FeeFormModal, HeadingsModal } from "./FeeStructureForms";
-import type { SheetTerm } from "./FeeStructureView";
+import { FeeFormModal, HeadingsModal, YearGroupPicker } from "./FeeStructureForms";
+import { yearChoices, type SheetTerm } from "./FeeStructureView";
 
 const terms: SheetTerm[] = [{ id: "t1", label: "Term 1" }, { id: "t2", label: "Term 2" }, { id: "t3", label: "Term 3" }];
 const groups: YearGroup[] = [{ key: "primary:4", level: "primary", year: 4 }, { key: "primary:5", level: "primary", year: 5 }];
@@ -20,7 +20,7 @@ const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;
 
 const form = (over: Partial<Parameters<typeof FeeFormModal>[0]> = {}) =>
   renderToStaticMarkup(createElement(FeeFormModal, {
-    tenantId: "t", fee: null, presetCategoryId: null, terms, yearName: "2027", categories, groups, onClose: () => {}, onSaved: () => {}, ...over,
+    tenantId: "t", fee: null, presetCategoryId: null, terms, yearName: "2027", categories, groups, onClose: () => {}, onSaved: () => {}, onAdded: () => {}, ...over,
   }));
 /** The checkbox <input> written just before a label's words. */
 const checkboxBefore = (markup: string, label: string) => new RegExp(`<input[^>]*type="checkbox"[^>]*>(?=<span[^>]*>${label})`).exec(markup)?.[0] ?? "";
@@ -66,9 +66,18 @@ describe("the fee form", () => {
   });
 
   it("shows the year group, as the school names it, for a fee aimed at one", () => {
-    const out = form({ fee: fee({ applies_to: "form_level", form_level: 5 }) });
+    const out = form({ fee: fee({ applies_to: "form_level", form_level: 5, education_level: "primary" }) });
     expect(out).toContain('id="fee-year"');
-    expect(out).toContain('<option value="5" selected="">Grade 5</option>');
+    expect(out).toContain('<option value="primary:5" selected="">Grade 5</option>');
+    expect(out).toContain('<option value="primary:4">Grade 4</option>');
+    // changing a fee keeps the single select: the ticks are for adding
+    expect(out).not.toContain('id="fee-years-note"');
+  });
+
+  it("shows a fee that names no level as 'every class at that year number', selected, so saving it untouched changes nothing", () => {
+    const out = form({ fee: fee({ applies_to: "form_level", form_level: 5 }) });
+    expect(out).toContain('<option value="5" selected="">Every class at year 5 (Grade 5)</option>');
+    expect(out).toContain('<option value="primary:5">Grade 5</option>');
   });
 
   it("ticks optional and new comers only as the fee has them, and does not let a transport or activity fee be made optional", () => {
@@ -184,5 +193,45 @@ describe("the fee form for an activity", () => {
   it("gives the note to no other kind of fee", () => {
     expect(text(form({ fee: fee() }))).not.toContain("Link activities on the Activities page.");
     expect(text(form({ fee: fee({ source: "transport" }) }))).not.toContain("Link activities on the Activities page.");
+  });
+});
+
+describe("the year groups ticked when adding a fee", () => {
+  const SCHOOL: YearGroup[] = [
+    { key: "playgroup:1", level: "playgroup", year: 1 }, { key: "pre_primary:1", level: "pre_primary", year: 1 }, { key: "primary:1", level: "primary", year: 1 }, { key: "secondary:1", level: "secondary", year: 1 },
+  ];
+  const picker = (ticked: string[], over: Partial<Parameters<typeof YearGroupPicker>[0]> = {}) =>
+    renderToStaticMarkup(createElement(YearGroupPicker, { choices: yearChoices(SCHOOL), ticked, onChange: () => {}, ...over }));
+  const box = (out: string, label: string) => new RegExp(`<input[^>]*type="checkbox"[^>]*>(?=${label}</label>)`).exec(out)?.[0] ?? "";
+
+  it("lists every year group by its own name, so Grade 1 is not one box with Playgroup, PP1 and Form 1", () => {
+    const out = picker([]);
+    expect(text(out)).toContain("Year groups");
+    for (const label of ["Playgroup", "PP1", "Grade 1", "Form 1"]) expect(box(out, label), label).toContain('type="checkbox"');
+    expect(out.match(/type="checkbox"/g)).toHaveLength(4);
+    expect(out).not.toContain("<select");
+    expect(text(out)).toContain("Tick all");
+    expect(text(out)).toContain("Each one gets its own fee that reaches that year group only.");
+  });
+
+  it("shows which are ticked, and says how many fees that makes", () => {
+    const out = picker(["primary:1", "playgroup:1"]);
+    expect(box(out, "Grade 1")).toContain('checked=""');
+    expect(box(out, "Playgroup")).toContain('checked=""');
+    expect(box(out, "PP1")).not.toContain('checked=""');
+    expect(text(out)).toContain("2 year groups ticked: each gets its own fee with this name and these amounts");
+  });
+
+  it("offers Clear all once every year group is ticked", () => {
+    const out = picker(yearChoices(SCHOOL).map((c) => c.value));
+    expect(text(out)).toContain("Clear all");
+    expect(text(out)).not.toContain("Tick all");
+  });
+
+  it("says what is wrong when nothing is ticked, and that there are no classes when the school has none", () => {
+    expect(text(picker([], { error: "Pick which year group pays this fee." }))).toContain("Pick which year group pays this fee.");
+    const none = text(picker([], { choices: [] }));
+    expect(none).toContain("No classes yet.");
+    expect(none).not.toContain("Tick all");
   });
 });

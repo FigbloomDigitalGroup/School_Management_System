@@ -37,7 +37,7 @@ export const LEARNING_MEDIA_BUCKET = "learning-media";
 /** Mirrors the bucket's file_size_limit (2 GB). The hosted project's own upload limit has to allow it too. */
 export const MAX_FILE_BYTES = 2 * 1024 ** 3;
 
-/** Bigger than this goes up in resumable 6 MB chunks (Supabase's TUS endpoint) so a dropped connection doesn't start over. */
+/** Bigger than this goes up in resumable 6 MB chunks so a dropped connection doesn't start over. */
 export const RESUMABLE_THRESHOLD_BYTES = 6 * 1024 ** 2;
 
 const TITLE_MAX = 160;
@@ -391,7 +391,7 @@ export async function fetchMaterials(tenantId: string): Promise<MaterialRow[]> {
   return apiFetchMaterials(tenantId);
 }
 
-/** A class's published materials, for a learner or their parent. RLS hides drafts. On the API build: the family read of the child in that class (apiFetchClassMaterials). */
+/** A class's published materials, for a learner or their parent. Drafts are hidden. It is the family read of the child in that class (apiFetchClassMaterials). */
 export async function fetchClassMaterials(classId: string): Promise<MaterialRow[]> {
   return apiFetchClassMaterials(classId);
 }
@@ -404,11 +404,8 @@ export function groupBySubject<T extends { subjectName: string }>(items: T[]): {
 }
 
 /**
- * Saves a new material as a draft and returns its id. On the API build this is the whole create (no file or link yet; the
- * screen publishes it with setMaterialPublished if asked). On Supabase use createMaterial: a file's row goes in
- * before the file itself (the storage policy only lets a file up under a
- * material that exists), so the caller uploads to `filePath` next and calls
- * deleteMaterial if that fails.
+ * Saves a new material as a draft and returns its id. This is the whole create (no file or link yet; the
+ * screen publishes it with setMaterialPublished if asked).
  */
 export async function createLearningMaterial(tenantId: string, input: MaterialInput): Promise<string> {
   return apiCreateLearningMaterial(tenantId, input);
@@ -428,14 +425,13 @@ export async function updateMaterial(id: string, input: MaterialInput): Promise<
   return apiUpdateLearningMaterial(activeTenantId(), id, input);
 }
 
-/** Publishes a material to its class, or takes it back to a draft. On the API build both are explicit, idempotent actions. */
+/** Publishes a material to its class, or takes it back to a draft. Both are explicit, idempotent actions. */
 export async function setMaterialPublished(id: string, published: boolean): Promise<void> {
   return apiSetLearningMaterialPublished(activeTenantId(), id, published);
 }
 
 /**
- * Removes the file first (the storage policy reads the row), then the row. On the API build nothing is deleted: the material is
- * archived (kept, hidden from every list, no restore).
+ * Nothing is deleted: the material is archived (kept, hidden from every list, no restore).
  */
 export async function deleteMaterial(m: Pick<MaterialRow, "id" | "filePath">): Promise<void> {
   return apiArchiveLearningMaterial(activeTenantId(), m.id);

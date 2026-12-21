@@ -88,7 +88,7 @@ export async function apiMarkNoticeRead(announcementId: string): Promise<void> {
   });
 }
 
-/** What a person wrote, published, newest first, at most 20 (as the Supabase list stops). */
+/** What a person wrote, published, newest first, at most 20. */
 export async function apiFetchSentByMe(authorId: string): Promise<Announcement[]> {
   const tenantId = activeTenantId();
   const rows = await apiListInbox(tenantId);
@@ -102,7 +102,7 @@ export async function apiFetchSentByMe(authorId: string): Promise<Announcement[]
     }));
 }
 
-/** A message to one class. `draft` leaves it unpublished (nothing on the API build needs that yet: files wait on storage). */
+/** A message to one class. `draft` leaves it unpublished (nothing needs that yet: files wait on storage). */
 export async function apiSendClassMessage(
   tenantId: string, classId: string, recipients: ClassMessageRecipients, subject: string, body: string, draft: boolean,
 ): Promise<string> {

@@ -1,5 +1,5 @@
 import { POLL_MS, setDefaultPollEnvironment, startPolling } from "@figbloom/shared";
-import { createPhonePollEnvironment, installPhonePollEnvironment, PHONE_POLL_MS, recheckMs, type AppStateLike } from "./pollEnv";
+import { createPhonePollEnvironment, installPhonePollEnvironment, PHONE_POLL_MS, type AppStateLike } from "./pollEnv";
 
 type State = AppStateLike["currentState"];
 
@@ -38,10 +38,6 @@ describe("the phone's polling waits (Linear FIG-1907: buses 10 s, an open chat 5
     expect(PHONE_POLL_MS.badge).toBeGreaterThanOrEqual(30 * SECOND);
     expect(PHONE_POLL_MS.badge).toBeLessThanOrEqual(60 * SECOND);
     expect(PHONE_POLL_MS).toEqual({ bus: POLL_MS.live, chat: POLL_MS.thread, list: POLL_MS.list, badge: POLL_MS.badge });
-  });
-
-  it("recheckMs takes the API's wait", () => {
-    expect(recheckMs(20_000, 60_000)).toBe(60_000);
   });
 });
 

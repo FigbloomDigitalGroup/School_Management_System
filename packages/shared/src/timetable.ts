@@ -23,53 +23,48 @@ export const WEEKDAYS: Weekday[] = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 /** [start_time, label, room, teacherName] — the shape every timetable-consuming screen already renders. */
 export type TimetableRow = [string, string, string, string | null];
 
-export async function fetchClassTimetableSlots(classId: string): Promise<TimetableSlot[]> {
+export async function fetchClassTimetableSlots(_classId: string): Promise<TimetableSlot[]> {
   throw new NotOnApiError("This timetable read");
 }
 
 /**
  * The view shape (day -> ordered rows) that StudentApp/Today/Timetable screens
- * read. Teacher name is resolved via the teacher_names() RPC rather than a
- * plain profiles(full_name) embed: a student can read teaching_assignments
- * (open tenant-wide), but profile_read_self only lets staff read another
- * profile row directly, so the embed silently comes back null for a student
- * caller. teacher_names() is a narrow security-definer lookup (id + name
- * only, teachers only, same tenant only) that a non-staff caller can use.
+ * read.
  */
 export async function fetchClassTimetable(classId: string): Promise<Record<Weekday, TimetableRow[]>> {
-  // On the API this is the signed-in learner's own class: the newest published timetable of it, whatever `classId` says (api/studentApi.ts).
+  // This is the signed-in learner's own class: the newest published timetable of it, whatever `classId` says (api/studentApi.ts).
   return apiFetchOwnTimetable();
 
 
 
 }
 
-/** API build only: a class's periods (Monday to Friday, with start and end times) for the Timetable window. */
+/** A class's periods (Monday to Friday, with start and end times) for the Timetable window. */
 export async function fetchClassPeriods(classId: string): Promise<ClassPeriod[]> {
   return apiFetchClassPeriods(classId);
 }
 
-/** API build only: adds one period to a class's timetable. */
+/** Adds one period to a class's timetable. */
 export async function addClassPeriod(period: NewClassPeriod): Promise<void> {
   return apiAddClassPeriod(period);
 }
 
-/** API build only: edits one active period on a class's timetable. */
+/** Edits one active period on a class's timetable. */
 export async function updateClassPeriod(slotId: string, period: UpdateClassPeriod): Promise<void> {
   return apiUpdateClassPeriod(slotId, period);
 }
 
-/** API build only: archives one active period on a class's timetable. */
+/** Archives one active period on a class's timetable. */
 export async function archiveClassPeriod(slotId: string): Promise<void> {
   return apiArchiveClassPeriod(slotId);
 }
 
-/** API build only: the timetable a class's learners and parents see (its newest published one), or null when none was published. */
+/** The timetable a class's learners and parents see (its newest published one), or null when none was published. */
 export async function fetchPublishedTimetable(classId: string): Promise<PublishedTimetable | null> {
   return apiFetchPublishedTimetable(classId);
 }
 
-/** API build only: publishes a class's periods as they are now, so its learners and parents see them. */
+/** Publishes a class's periods as they are now, so its learners and parents see them. */
 export async function publishClassTimetable(classId: string): Promise<PublishedTimetable> {
   return apiPublishClassTimetable(classId);
 }
@@ -96,9 +91,9 @@ export function currentPeriodIndex(rows: TimetableRow[], now: Date = new Date())
  * as it was. It used to delete the periods and insert the new ones as two requests, and a refusal in between lost the whole week (FIG-1431).
  */
 export async function saveClassTimetable(
-  tenantId: string,
-  classId: string,
-  slots: { day: Weekday; start_time: string; label: string; room: string | null; subject_id?: string | null }[],
+  _tenantId: string,
+  _classId: string,
+  _slots: { day: Weekday; start_time: string; label: string; room: string | null; subject_id?: string | null }[],
 ): Promise<void> {
   // The API can make a period and list them; it cannot replace the week or remove a period (see addClassPeriod).
   throw new NotOnApiError("Editing a class timetable");

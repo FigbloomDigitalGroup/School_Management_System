@@ -154,7 +154,7 @@ export async function setVisitStatus(id: string, status: VisitStatus): Promise<V
   return apiSetVisitStatus(id, status);
 }
 
-/** Tells the principal's office about a visit that has arrived. The API answers with the updated visit; Supabase has no answer (realtime shows it). */
+/** Tells the principal's office about a visit that has arrived. The API answers with the updated visit. */
 export async function escalateVisit(id: string): Promise<Visit | void> {
   return apiEscalateVisit(id);
 }
@@ -178,8 +178,8 @@ export async function pushVisit(id: string): Promise<void> {
 }
 
 /**
- * Every visit this person may see, as it's recorded or changes. RLS decides which rows arrive. `intervalMs` is for the API build only
- * (where it polls, every 10 s unless told otherwise): the phone passes a longer wait for a list a teacher has open.
+ * Every visit this person may see, as it's recorded or changes. RLS decides which rows arrive. `intervalMs` is how often it polls
+ * (every 10 s unless told otherwise): the phone passes a longer wait for a list a teacher has open.
  */
 export function subscribeVisits(tenantId: string, onChange: (v: Visit, isNew: boolean) => void, opts?: { mine?: boolean; intervalMs?: number }): () => void {
   return apiSubscribeVisits(tenantId, onChange, { mine: opts?.mine, ...(opts?.intervalMs ? { intervalMs: opts.intervalMs } : {}) });

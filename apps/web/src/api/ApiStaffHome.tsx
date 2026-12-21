@@ -9,9 +9,8 @@ import { Fact, type SchoolSession } from "./ApiOverview";
 
 /**
  * The staff home on the new API (`/s/<slug>/staff`): who is signed in, the job title the school office keeps for them (their own
- * staff record, `GET /staff/me`: the session carries no title on the API), the pages this build opens for them, the school,
- * and the connection check. On Supabase the staff home is only a redirect (StaffHome) to the visitor log, the sick bay or Notices,
- * and on the API those are not all open yet, so this page stands in.
+ * staff record, `GET /staff/me`: the session carries no title on the API), the pages open to them, the school,
+ * and the connection check. The visitor log, the sick bay and Notices are not all open yet, so this page stands in as the staff home.
  *
  * `pages` are the staff pages in the menu (the same list ApiConsole hides the rest of the menu by).
  */

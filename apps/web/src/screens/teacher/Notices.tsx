@@ -17,9 +17,9 @@ import { PendingSignatures } from "../../components/signatures/PendingSignatures
  * poll as a fallback — a reminder sent while this screen is already open
  * just appears, no navigating away and back, no page refresh.
  * Other staff use the same screen with their own list (fetchStaffNotices).
- * On the API there is no realtime: subscribeAnnouncements polls the inbox (and pauses when the tab is hidden or idle), so this
- * screen runs no timer of its own there. The inbox carries each notice's read state (read_at), so the dot, the bold subject and the
- * sidebar badge work as on Supabase; a notice opened here stays read when a poll brings the list back before the server has it.
+ * There is no realtime: subscribeAnnouncements polls the inbox (and pauses when the tab is hidden or idle), so this
+ * screen runs no timer of its own. The inbox carries each notice's read state (read_at), so the dot, the bold subject and the
+ * sidebar badge work; a notice opened here stays read when a poll brings the list back before the server has it.
  */
 export function TeacherNotices({ load: fetchNotices = fetchTeacherNotices }: { load?: (profileId: string) => Promise<NoticeInfo[]> } = {}) {
   const { profile, tenant } = useTenantSession();

@@ -62,7 +62,7 @@ export function AdminInventory() {
   const toast = useToast();
   const { tenant } = useTenantSession();
   const caps = inventoryCapabilities();
-  // charging families, and showing what was charged: where the person may (on the API build, the Fees area)
+  // charging families, and showing what was charged: where the person may (the Fees area)
   const canCharge = useCanChargeToFees(tenant.id);
   // The stock tab needs stock movements (on the API: apps/api/docs/INVENTORY-STOCK.md); History needs closed issues.
   const visibleTabs = TABS.filter((t) => (t.key !== "stock" || caps.stockMovements) && (t.key !== "history" || caps.issueHistory));
@@ -433,7 +433,7 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   const qty = Number(form.quantity);
-  // The price is kept as whole cents (a bigint column on Supabase, a safe integer on the API), read from the text without floating-point sums.
+  // The price is kept as whole cents (a safe integer), read from the text without floating-point sums.
   const costParsed = parseCostInput(form.unit_cost);
   const costBad = !costParsed.ok;
   const notesBad = form.notes.trim().length > INVENTORY_NOTES_MAX;

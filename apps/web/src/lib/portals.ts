@@ -2,7 +2,7 @@ import type { Role } from "@figbloom/shared";
 import type { Scene } from "../components/AuthLayout";
 
 /**
- * The sign-in portals, shared by both builds' sign-in screens (screens/SignIn.tsx on Supabase, api/ApiSignIn.tsx on the API):
+ * The sign-in portals, shared by the sign-in screen (api/ApiSignIn.tsx) and the portal picker (components/PortalPicker.tsx):
  * one list, so a portal added or renamed here shows up on both.
  */
 

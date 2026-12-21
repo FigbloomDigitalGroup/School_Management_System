@@ -8,26 +8,26 @@ import type { CourseAssessment, LetterGrade } from "./types";
  * source of truth; see gpa.ts's header).
  */
 
-export async function fetchAssessments(sectionId: string): Promise<CourseAssessment[]> {
+export async function fetchAssessments(_sectionId: string): Promise<CourseAssessment[]> {
   throw new NotOnApiError("Course grades");
 }
 
-export async function createAssessment(input: Omit<CourseAssessment, "id" | "published_at">): Promise<CourseAssessment> {
+export async function createAssessment(_input: Omit<CourseAssessment, "id" | "published_at">): Promise<CourseAssessment> {
   throw new NotOnApiError("Course grades");
 }
 
 /** Publishing gates student/parent visibility — same shape as exams.published_at. */
-export async function publishAssessment(assessmentId: string): Promise<void> {
+export async function publishAssessment(_assessmentId: string): Promise<void> {
   throw new NotOnApiError("Course grades");
 }
 
-export async function fetchMarksForAssessment(assessmentId: string): Promise<Record<string, number | null>> {
+export async function fetchMarksForAssessment(_assessmentId: string): Promise<Record<string, number | null>> {
   throw new NotOnApiError("Course grades");
 }
 
 export interface MarkInput { student_id: string; score: number | null }
 
-export async function saveMarks(tenantId: string, assessmentId: string, enteredBy: string, rows: MarkInput[]): Promise<void> {
+export async function saveMarks(_tenantId: string, _assessmentId: string, _enteredBy: string, _rows: MarkInput[]): Promise<void> {
   throw new NotOnApiError("Course grades");
 }
 
@@ -40,7 +40,7 @@ export async function saveMarks(tenantId: string, assessmentId: string, enteredB
  * student's transcript (same reasoning as fee_invoices.paid_cents being
  * trigger-maintained rather than summed on read).
  */
-export async function finalizeSectionGrades(tenantId: string, sectionId: string): Promise<{ studentsGraded: number }> {
+export async function finalizeSectionGrades(_tenantId: string, _sectionId: string): Promise<{ studentsGraded: number }> {
   throw new NotOnApiError("Course grades");
 }
 
@@ -56,7 +56,7 @@ export interface StudentCourseResult {
 }
 
 /** Everything a student's "My results" screen needs: one row per enrolled section, with published marks and (once closed out) the finalized grade. */
-export async function fetchStudentCourseResults(studentId: string): Promise<StudentCourseResult[]> {
+export async function fetchStudentCourseResults(_studentId: string): Promise<StudentCourseResult[]> {
   // No read of a learner's own course results on the API (finding student-10): the page says so instead of asking (studentCapabilities().courseResults).
   throw new NotOnApiError("A higher-education learner's course results");
 

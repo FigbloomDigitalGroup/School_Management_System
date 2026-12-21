@@ -43,7 +43,7 @@ export interface ConversationSummary {
   unread: number;
   /** False once the pair may no longer talk (a teacher moved off the class): the thread is read-only. */
   canReply: boolean;
-  /** False on the API when the other person's name could not be had (the API gives ids; names need the staff list). Left out on Supabase. */
+  /** False when the other person's name could not be had (the API gives ids; names need the staff list). */
   nameKnown?: boolean;
 }
 
@@ -223,7 +223,7 @@ export async function uploadChatFile(tenantId: string, conversationId: string, f
 }
 
 /** The same, for a file the phone has read into a Blob (React Native has no File to give a name). */
-export async function uploadChatBlob(tenantId: string, conversationId: string, file: UploadableFile): Promise<ChatFileDraft> {
+export async function uploadChatBlob(_tenantId: string, _conversationId: string, _file: UploadableFile): Promise<ChatFileDraft> {
   throw new NotOnApiError("Sending a file in a chat");
 }
 
@@ -232,7 +232,7 @@ export async function removeUnsentChatFile(path: string): Promise<void> {
   return;
 }
 
-export async function chatFileUrl(path: string, download?: string): Promise<string> {
+export async function chatFileUrl(_path: string, _download?: string): Promise<string> {
   throw new NotOnApiError("Opening a file from a chat");
 }
 
@@ -241,13 +241,13 @@ export async function markConversationRead(conversationId: string): Promise<void
 }
 
 export async function fetchChatUnreadCount(): Promise<number> {
-  // On the API it is the sum of every chat's `unread_count` (W1.10e), the same total as `my_chat_unread_count`.
+  // The sum of every chat's `unread_count` (W1.10e).
   return apiFetchChatUnreadCount();
 }
 
 /** Asks the chat-push edge function to tell the other person's phone. Best effort: a chat still works without push. */
 export async function pushChatMessage(messageId: string): Promise<void> {
-  // On the API the server does the push (not wired to a provider yet): nothing for the client to ask.
+  // The server does the push (not wired to a provider yet): nothing for the client to ask.
   return;
 }
 
@@ -262,14 +262,14 @@ export function filterSchoolConversations<T extends Pick<SchoolConversation, "a"
   return list.filter((c) => !q || c.a.name.toLowerCase().includes(q) || c.b.name.toLowerCase().includes(q));
 }
 
-export async function fetchSchoolConversations(tenantId: string, studentId?: string | null): Promise<SchoolConversation[]> {
+export async function fetchSchoolConversations(_tenantId: string, _studentId?: string | null): Promise<SchoolConversation[]> {
   throw new NotOnApiError("Reading every chat in the school");
 }
 
 /**
  * New messages the caller can read (RLS decides), live. With a conversation
  * id, just that thread; without, everything in the school the caller can see,
- * which is what the sidebar badge listens to. On the API there is no realtime: it polls (api/poll.ts), an open thread every
+ * which is what the sidebar badge listens to. There is no realtime: it polls (api/poll.ts), an open thread every
  * few seconds, the school scope every ten. The first answer of a thread poll is reported too, so a message that came in
  * while the thread loaded is not lost: a thread merges by id (mergeMessage) and ignores ones it has.
  */

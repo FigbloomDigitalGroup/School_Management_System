@@ -12,14 +12,14 @@ import { listAcademicTerms, listAcademicYears, listTeachers, termFromApi, yearNu
 import { apiMyStaffId, apiStaffNames } from "./teachingLookups";
 
 /**
- * Higher-education courses on apps/api (FIG-327 on Supabase): the API side of courses.ts, for the admin Courses screen and the
+ * Higher-education courses on apps/api (FIG-327): the API side of courses.ts, for the admin Courses screen and the
  * lecturer's "My sections".
  *
- * The API's model is smaller than Supabase's, and the differences are handled here, not in the screens:
+ * The API's model is small, and its limits are handled here, not in the screens:
  *  - A semester IS an academic term (of an academic year). "Add semester" finds or makes the calendar year, then the term.
  *  - A course is a code, a title, credit hours and an optional department (migration 132).
- *  - A section is a course in a term with a label, and an instructor: a STAFF record of the school (so every instructor id on an
- *    API build is a staff id, as every teacher id is). It has an optional room and capacity (migration 132), and weekly meetings
+ *  - A section is a course in a term with a label, and an instructor: a STAFF record of the school (so every instructor id
+ *    is a staff id, as every teacher id is). It has an optional room and capacity (migration 132), and weekly meetings
  *    that are added, changed and archived one at a time (`he_section_meetings`), not saved as a whole week.
  *  - An enrolment is a learner in a section, "enrolled" or "withdrawn". A withdrawal is FINAL: the API has no way to put the
  *    learner back (finding he-3), and enrolling them again is refused with a 409.

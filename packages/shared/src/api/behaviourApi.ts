@@ -20,7 +20,7 @@ import type { components } from "./schema";
 /**
  * The behaviour and discipline log on apps/api (docs/web-on-api/behaviour.md): the API side of behaviour.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - The log is read once and paged in the browser (as the paged Fees and Inventory screens are): the API pages by cursor and gives
  *    no total. The read is kept for 30 seconds for the same filters and is forgotten after any write from this tab.
  *  - `fetchSchoolLearners` and `fetchBehaviourPoints(null)` are one API read (the points list carries the learner names and

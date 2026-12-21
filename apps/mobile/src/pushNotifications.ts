@@ -3,8 +3,8 @@ import { PermissionsAndroid, Platform } from "react-native";
 import { AuthorizationStatus, getMessaging, getToken, onTokenRefresh, requestPermission } from "@react-native-firebase/messaging";
 import { deleteDeviceToken, initDeviceTokenStore, registerDeviceToken } from "@figbloom/shared";
 
-// On the API build the server answers an id for this phone's token and a sign-out needs it, so the shared code keeps
-// "token -> id" in the phone's own storage (it survives the app being closed). The Supabase build never reads it.
+// The server answers an id for this phone's token and a sign-out needs it, so the shared code keeps
+// "token -> id" in the phone's own storage (it survives the app being closed).
 initDeviceTokenStore(AsyncStorage);
 
 let stopListening: (() => void) | undefined;
@@ -32,7 +32,7 @@ export async function registerPushToken(): Promise<void> {
 
     const token = await getToken(messaging);
     // Firebase hands out a new token now and then. Saving it can fail (offline, the API refusing): that must not become an
-    // unhandled rejection. On the API build saving it also takes the old token's row off the account. Listening starts
+    // unhandled rejection. Saving it also takes the old token's row off the account. Listening starts
     // before the first save, so a save that fails (no signal) does not leave this session deaf to a new token, and only one
     // listener is ever on (this runs at every sign-in).
     stopListening?.();

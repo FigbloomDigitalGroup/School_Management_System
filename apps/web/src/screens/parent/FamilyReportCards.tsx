@@ -6,7 +6,7 @@ import { useAsync } from "../../lib/useAsync";
  * The report cards the school has published for one child, newest first, as the API gives them to a parent: the child's own total and
  * average and grade for the term, the strand levels and the competency ratings. The API sends this summary, not the subject-by-subject
  * card, so there is no PDF here (parentCapabilities().reportCardPdf) and nothing of another learner's is in it. Says nothing at all
- * until there is a card, as the Supabase page does.
+ * until there is a card.
  */
 export function FamilyReportCards({ studentId, first }: { studentId: string; first: string | null }) {
   const { data, loading, error } = useAsync(() => apiFetchChildReportCards(studentId), [studentId]);

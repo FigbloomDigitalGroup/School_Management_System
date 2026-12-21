@@ -21,8 +21,7 @@ const TODAY: Weekday = DAYS[(new Date().getDay() + 6) % 7] ?? "Mon";
 
 /**
  * A child's weekly timetable for parents: one day at a time with a child
- * switcher in the header. Reads the newest published timetable on apps/api
- * or the class timetable on Supabase.
+ * switcher in the header. Reads the newest published timetable on apps/api.
  */
 export function ParentTimetable() {
   const { t, s, accentInk } = useTheme();

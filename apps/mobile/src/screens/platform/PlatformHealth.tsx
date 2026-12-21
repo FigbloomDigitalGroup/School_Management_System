@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import { apiFetchPlatformOpsStatus, checkServices, fetchServiceHistory, type PlatformOpsStatus, type ServiceCheckResult, type ServiceStatusRow } from "@figbloom/shared";
+import { apiFetchPlatformOpsStatus, type PlatformOpsStatus, type ServiceCheckResult, type ServiceStatusRow } from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { PlatformSession } from "../../lib/outsideSession";
 import { accentFor } from "../../theme";
@@ -45,19 +45,6 @@ export function PlatformHealth({ session }: { session: PlatformSession }) {
     void load();
   }, [load]);
 
-  async function runLiveChecks() {
-    setChecking(true);
-    setError(null);
-    try {
-      const results = await checkServices();
-      setLiveChecks(results);
-      setHistory(await fetchServiceHistory());
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Could not run live checks.");
-    } finally {
-      setChecking(false);
-    }
-  }
 
   const workerRows: CardRow[] = ops
     ? ops.workers.map((w) => ({
@@ -69,20 +56,6 @@ export function PlatformHealth({ session }: { session: PlatformSession }) {
       }))
     : [];
 
-  const legacyRows: CardRow[] = (liveChecks
-    ? liveChecks.map((r, i) => ({
-        key: `${r.service}-${i}`,
-        title: r.service,
-        subtitle: r.detail ?? (r.latency_ms !== null ? `${r.latency_ms} ms` : "Checked now"),
-        trailing: <StatusPill label={r.status} />,
-      }))
-    : history.map((h) => ({
-        key: h.id,
-        title: h.service,
-        subtitle: h.detail ?? (h.latency_ms !== null ? `${h.latency_ms} ms` : undefined),
-        meta: [shortDateTime(h.checked_at)],
-        trailing: <StatusPill label={h.status} />,
-      })));
 
   return (
     <View style={s.screen}>

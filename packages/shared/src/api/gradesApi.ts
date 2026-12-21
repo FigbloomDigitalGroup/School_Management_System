@@ -14,7 +14,7 @@ import { apiMyStaffId } from "./teachingLookups";
 /**
  * Exams and marks on apps/api (the grades slice): the API side of exams.ts and the marks functions of teacherData.ts.
  *
- * The API's model is not Supabase's, and the differences are handled here, not in the screens:
+ * The API's model differs from what the screens expect, and the differences are handled here, not in the screens:
  *  - An exam is a name for the term ("Mock 1"). The API has no such record: it has an ASSESSMENT for each class and subject, with
  *    a title, a kind, a `max_score` and a status (draft, published, closed). So an exam here is every assessment of kind "exam"
  *    that has the same title in a term, and its id is `<termId>|<title>`. Making an exam makes one assessment for every class and
@@ -117,7 +117,7 @@ export async function apiFetchExamsForTerm(termId: string, tenantId?: string): P
   return groupExams(await listAssessments(tid, { termId })).map((g) => examFromGroup(tid, g));
 }
 
-/** An exam as the Exams page lists it. `marksEntered` is the stored marks of all its papers added up (Supabase counts the exam's mark rows). */
+/** An exam as the Exams page lists it. `marksEntered` is the stored marks of all its papers added up. */
 export interface ApiExamSummary {
   id: string;
   name: string;
@@ -254,7 +254,7 @@ export async function apiRenameExam(examId: string, name: string, tenantId?: str
 }
 
 /**
- * Archives an exam (the API build's "Delete", owner decision N10): every one of its papers is archived (`POST .../assessments/{id}/archive`,
+ * Archives an exam (what "Delete" does, owner decision N10): every one of its papers is archived (`POST .../assessments/{id}/archive`,
  * Academics write, idempotent), a few at a time. Marks and published report cards are kept; the exam leaves every active list and
  * families' results, and takes no more marks. An exam with no active paper is already archived: nothing is sent.
  */

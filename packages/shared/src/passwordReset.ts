@@ -14,8 +14,8 @@ import { invokeEdge } from "./edge";
  * The person signs in with it once and is asked to choose their own
  * (profiles.must_change_password, the same as a brand-new account).
  *
- * Admins and org admins sign in with a real email and use Supabase's own
- * emailed link (resetPasswordForEmail) instead.
+ * Admins and org admins sign in with a real email and use an emailed
+ * reset link instead.
  */
 
 /** Same as the other sign-in lookups: say so rather than sit on "Sending…". */
@@ -101,15 +101,15 @@ export interface PasswordResetRequest {
 }
 
 /** Open "Forgot password?" requests at a school, oldest first. Readable by the school's admins and its org admins. */
-export async function fetchOpenPasswordResetRequests(tenantId: string): Promise<PasswordResetRequest[]> {
+export async function fetchOpenPasswordResetRequests(_tenantId: string): Promise<PasswordResetRequest[]> {
   throw new NotOnApiError("Password reset requests");
 }
 
 /**
  * Why an emailed reset link didn't work, read from the address it landed on.
- * Supabase sends people back with `error_code` in the hash (or the query,
- * depending on the flow) when the link is spent or out of date. Returns
- * null when the address carries no error.
+ * A link that is spent or out of date sends people back with `error_code` in
+ * the hash (or the query, depending on the flow). Returns null when the
+ * address carries no error.
  */
 export function recoveryLinkProblem(hash: string, search: string): string | null {
   const params = new URLSearchParams(hash.replace(/^#/, ""));
@@ -139,6 +139,6 @@ export function roleFromLoginId(loginId: string): Role | null {
  * parent's "Reset <child>'s app password". A learner the school never made
  * a login for has nothing to reset.
  */
-export async function fetchChildLogins(studentIds: string[]): Promise<Map<string, string>> {
+export async function fetchChildLogins(_studentIds: string[]): Promise<Map<string, string>> {
   throw new NotOnApiError("Learner sign-in accounts");
 }

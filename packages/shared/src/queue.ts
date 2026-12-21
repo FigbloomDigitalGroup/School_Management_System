@@ -15,7 +15,7 @@ export interface KeyValueStore {
 }
 
 /**
- * A write held for the new API (apps/api) instead of a Supabase upsert: the call to make, with the key that marks every
+ * A write held for the API (apps/api): the call to make, with the key that marks every
  * retry of it as the same request. `rows` of such a write is empty.
  */
 export interface QueuedApiCall {
@@ -39,7 +39,7 @@ export interface QueuedWrite {
    * read (WriteQueue.ensureKeys) and keeps it. For a write held for the API it equals `api.idempotencyKey`.
    */
   idempotencyKey?: string;
-  /** Set for a write held for the new API; one without it is a Supabase write. */
+  /** Set for a write held for the API. */
   api?: QueuedApiCall;
   queuedAt: string;
   attempts: number;
@@ -192,7 +192,7 @@ export class WriteQueue {
   }
 
   /**
-   * Holds a call to the new API. `table` only groups what the screens count (`pendingFor("vehicle_locations")`); the call
+   * Holds a call to the API. `table` only groups what the screens count (`pendingFor("vehicle_locations")`); the call
    * itself is `call`. Its idempotency key is made here, once, so a retry after a dropped answer carries the same one. A caller
    * that already tried the call live passes the key it used (`call.idempotencyKey`), so the held copy is the same request as the
    * attempt that got no answer.

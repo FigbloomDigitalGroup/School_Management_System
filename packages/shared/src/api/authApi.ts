@@ -2,8 +2,8 @@ import { apiClient } from "./client";
 import type { components } from "./schema";
 
 /**
- * The sign-in calls of apps/api, one function each (FIG-1890). Screens on an API build use these for the parts that
- * have no Supabase equivalent (two-step verification, the current-password change); session.ts uses them for the rest.
+ * The sign-in calls of apps/api, one function each (FIG-1890). Screens use these for two-step verification and the
+ * current-password change; session.ts uses them for the rest.
  */
 
 export type ApiUser = components["schemas"]["PublicUser"];

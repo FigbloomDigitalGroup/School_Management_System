@@ -16,9 +16,9 @@ export interface ChildSubject {
   name: string;
   score: number;
   classMean: number | null;
-  /** API only: the grade the school's own scheme gave this mark (the screens would otherwise work it out from the percentage). */
+  /** The grade the school's own scheme gave this mark (the screens would otherwise work it out from the percentage). */
   grade?: string | null;
-  /** API only: the mark as the teacher wrote it ("40 out of 50"); `score` is then the percentage. */
+  /** The mark as the teacher wrote it ("40 out of 50"); `score` is then the percentage. */
   rawScore?: number;
   maxScore?: number;
 }
@@ -61,9 +61,9 @@ export interface ChildInfo {
   /** Every exam this child has results out for, newest first, so the screen can switch between them. */
   exams: PublishedExam[];
   receipts: Receipt[];
-  /** API only: what the invoice is made of (a parent cannot read the term's fee structure there). */
+  /** What the invoice is made of (a parent cannot read the term's fee structure). */
   feeLines?: { id: string; name: string; amountCents: number; categoryName?: string | null; categoryOrder?: number }[];
-  /** API only: the payment proofs on this invoice (read with the fees, not listed apart). */
+  /** The payment proofs on this invoice (read with the fees, not listed apart). */
   proofs?: PaymentProof[];
 }
 
@@ -109,15 +109,6 @@ export function formatShortDate(dateOnly: string): string {
  * re-derive their own unread count or message list from it rather than
  * trying to match audience against the raw payload themselves, since that
  * logic (whole_school/role/class/form_level/user) already lives in one place.
- * Mirrors fleet.ts's subscribeVehiclePositions()/subscribeVehicleAlerts(),
- * except the channel name is made unique per call rather than just
- * `announcements-${tenantId}` — under React 18 StrictMode's dev-mode
- * double-invoke (mount, cleanup, mount again), a name reused across calls
- * raced with the first channel's still-in-flight async removal, and
- * Supabase's client returned that same not-yet-torn-down channel on the
- * second mount — calling .on() on an already-subscribed channel throws.
- * (Date.now()/Math.random() rather than crypto.randomUUID(): this file is
- * also type-checked for the React Native build, which has no DOM lib.)
  * Updates count too: a notice with files attached is saved as a draft, its
  * files go up, and only then is it published (an UPDATE), so families get
  * the notice and its attachments together.
