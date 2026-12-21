@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
-  // Both projects exercise the same seeded Supabase instance (real auth, real
+  // Both projects exercise the same seeded local API database (real sign-in, real
   // rows) rather than mocks, so they can't run concurrently without racing
   // each other over shared state — e.g. the desktop and phone "teacher" specs
   // both write to Form 2 West's attendance for today. One worker trades some
