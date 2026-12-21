@@ -48,3 +48,15 @@ export function readDay(value: string): string | null {
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
   return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]) ? value.trim() : null;
 }
+
+/** The day `n` days from a YYYY-MM-DD day (negative for earlier), as YYYY-MM-DD. */
+export function addDays(day: string, n: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return day;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n)).toISOString().slice(0, 10);
+}
+
+/** What the office reads as a payment's reference: an M-Pesa payment's receipt code, else the slip, cheque or receipt-book number. */
+export function paymentReference(p: { method: string; reference: string | null; mpesaReceipt: string | null }): string {
+  return (p.method === "mpesa" ? p.mpesaReceipt ?? p.reference : p.reference ?? p.mpesaReceipt) ?? "";
+}

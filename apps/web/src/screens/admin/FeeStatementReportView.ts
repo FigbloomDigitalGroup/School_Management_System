@@ -1,6 +1,6 @@
 import { PAYMENT_METHOD_SHORT, formatMoney, type PaymentMethodValue } from "@figbloom/shared";
 import type { ReportColumn, ReportSpec } from "../../lib/reportOutput";
-import { balanceText, formatReportDate, schoolDateOf } from "./financeReportText";
+import { balanceText, formatReportDate, paymentReference, schoolDateOf } from "./financeReportText";
 
 /**
  * One learner's fee statement: every invoice and every payment across all terms in date order with a running balance, ending in the closing
@@ -84,7 +84,7 @@ export function statementEntries(input: { invoices: readonly StatementInvoice[];
         date: schoolDateOf(p.at),
         kind: "payment",
         description: `Payment, ${methodLabel(p.method)}${term ? `, ${term}` : ""}${held > 0 ? ` (${formatMoney(held, country)} received above the balance is held, not applied)` : ""}`,
-        reference: (p.method === "mpesa" ? p.mpesaReceipt ?? p.reference : p.reference ?? p.mpesaReceipt) ?? "",
+        reference: paymentReference(p),
         billed: 0,
         paid: applied,
       };

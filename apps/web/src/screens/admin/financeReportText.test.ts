@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balanceText, compareClassNames, countOf, formatReportDate, readDay, schoolDateOf } from "./financeReportText";
+import { addDays, balanceText, compareClassNames, countOf, formatReportDate, paymentReference, readDay, schoolDateOf } from "./financeReportText";
 
 describe("formatReportDate", () => {
   it("writes a day with its year", () => {
@@ -53,5 +53,25 @@ describe("readDay", () => {
     expect(readDay("2026-02-30")).toBeNull();
     expect(readDay("")).toBeNull();
     expect(readDay("12/03/2026")).toBeNull();
+  });
+});
+
+describe("addDays", () => {
+  it("moves across month and year ends and leap days", () => {
+    expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
+    expect(addDays("2028-03-01", -1)).toBe("2028-02-29");
+    expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
+  });
+  it("leaves something that is not a day as it came", () => {
+    expect(addDays("soon", 1)).toBe("soon");
+  });
+});
+
+describe("paymentReference", () => {
+  it("is the receipt code for M-Pesa and the slip or receipt number for the rest", () => {
+    expect(paymentReference({ method: "mpesa", reference: "typed", mpesaReceipt: "SFC1" })).toBe("SFC1");
+    expect(paymentReference({ method: "mpesa", reference: "typed", mpesaReceipt: null })).toBe("typed");
+    expect(paymentReference({ method: "bank", reference: "SLIP 7", mpesaReceipt: null })).toBe("SLIP 7");
+    expect(paymentReference({ method: "cash", reference: null, mpesaReceipt: null })).toBe("");
   });
 });
