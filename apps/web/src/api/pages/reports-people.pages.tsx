@@ -7,6 +7,7 @@ const ClassListReport = lazy(() => import("../../screens/admin/ClassListReport")
 const EnrolmentReport = lazy(() => import("../../screens/admin/EnrolmentReport").then((m) => ({ default: m.EnrolmentReport })));
 const StaffListReport = lazy(() => import("../../screens/admin/StaffListReport").then((m) => ({ default: m.StaffListReport })));
 const VisitorsReport = lazy(() => import("../../screens/admin/VisitorsReport").then((m) => ({ default: m.VisitorsReport })));
+const LeaveRegisterReport = lazy(() => import("../../screens/admin/LeaveRegisterReport").then((m) => ({ default: m.LeaveRegisterReport })));
 
 /**
  * The people and operations reports: class lists, enrolment, the staff list, the visitors log and the leave register. Each is a page of its
@@ -20,6 +21,7 @@ export const pages: AreaPages = {
     { path: "admin/enrolment-report", menu: "admin/people", inMenu: false, element: <Lazy><EnrolmentReport /></Lazy> },
     { path: "admin/staff-list-report", menu: "admin/people", inMenu: false, element: <Lazy><StaffListReport /></Lazy> },
     { path: "admin/visitors-report", menu: "admin/visitors", inMenu: false, element: <Lazy><VisitorsReport /></Lazy> },
+    { path: "admin/leave-report", menu: "admin/leave", inMenu: false, element: <Lazy><LeaveRegisterReport /></Lazy> },
   ],
 };
 
@@ -28,4 +30,5 @@ export const reportEntries: ReportEntry[] = [
   { path: "admin/enrolment-report", title: "Enrolment summary", blurb: "Learners on the roll by year group and class, by gender and day or boarder.", group: "People and operations" },
   { path: "admin/staff-list-report", title: "Staff list", blurb: "Everyone on the staff now, by role, with title, subjects and contact.", group: "People and operations" },
   { path: "admin/visitors-report", title: "Visitors log", blurb: "Who came to the gate or reception between two days, who they saw, and when they came and left.", group: "People and operations" },
+  { path: "admin/leave-report", title: "Leave register", blurb: "Staff leave in a range of days: who, which dates, how many days, and its status.", group: "People and operations" },
 ];
