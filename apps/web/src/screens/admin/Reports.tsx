@@ -8,6 +8,8 @@ import { DataTable, Mono } from "../../components/ui/DataTable";
 import { useAsync } from "../../lib/useAsync";
 import { useTenantSession } from "../../lib/sessionContext";
 import { ReportActions } from "../../components/report/ReportActions";
+import { ReportLibrary } from "../../components/report/ReportLibrary";
+import { allReportEntries } from "../../components/report/allReportEntries";
 import { CbeReport } from "./CbeReport";
 import { termSummarySpec } from "./TermSummaryReport";
 
@@ -174,6 +176,8 @@ export function AdminReports() {
         )}
 
         <CbeReport tenantId={tenant.id} termId={data?.term?.id ?? null} country={tenant.country} />
+
+        <ReportLibrary entries={allReportEntries} slug={tenant.slug} />
       </div>
     </>
   );
