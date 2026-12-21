@@ -8,6 +8,7 @@ import { SessionCtx } from "../lib/sessionContext";
 import { useMyHrStatus } from "../lib/useMyHr";
 import { useSlugAvailability } from "../lib/slugAvailability";
 import { AccessibilityModal } from "./AccessibilityModal";
+import { TwoStepModal } from "./account/TwoStepModal";
 import { GuideHostContext, GuidePanel, guideWasOpen, rememberGuideOpen, type GuideBack, type GuideHost, type GuideOptions } from "./GuidePanel";
 import { SlugAvailabilityNote } from "./SlugAvailabilityNote";
 import { Avatar } from "./Avatar";
@@ -120,6 +121,7 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
   // (or heavily zoomed) window; the person can still expand it.
   const [open, setOpen] = useState(() => window.innerWidth / uiZoom() >= 900);
   const [changingPw, setChangingPw] = useState(false);
+  const [twoStepOpen, setTwoStepOpen] = useState(false);
   const [a11yOpen, setA11yOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const foldKey = collapsedKey(user.id, role);
@@ -492,11 +494,14 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
           onClose={() => setAccountOpen(false)}
           onAccessibility={() => setA11yOpen(true)}
           onChangePassword={() => setChangingPw(true)}
+          // Platform and organisation administrators have no "My account" page, so two-step (optional on the API) is in this menu.
+          onTwoStep={!accountHref && (role === "super_admin" || role === "org_admin") ? () => setTwoStepOpen(true) : undefined}
           onSignOut={() => void signOut()}
         />
       )}
       {guideHost && guideOpen && !guideInPage && <GuidePanel host={guideHost} onClose={() => setGuideOpen(false)} />}
       {changingPw && <ChangePasswordModal onClose={() => setChangingPw(false)} />}
+      {twoStepOpen && <TwoStepModal onClose={() => setTwoStepOpen(false)} />}
       {a11yOpen && <AccessibilityModal onClose={() => setA11yOpen(false)} />}
     </div>
     </div>
@@ -506,7 +511,7 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
 
 /** The avatar/name in the sidebar footer opens this — everything about "me"
  *  in one place, instead of three always-visible rows eating sidebar height. */
-function AccountMenu({ left, user, accountHref, anchor, onClose, onAccessibility, onChangePassword, onSignOut }: {
+function AccountMenu({ left, user, accountHref, anchor, onClose, onAccessibility, onChangePassword, onTwoStep, onSignOut }: {
   left: number;
   user: Props["user"];
   accountHref: string | null;
@@ -514,6 +519,8 @@ function AccountMenu({ left, user, accountHref, anchor, onClose, onAccessibility
   onClose: () => void;
   onAccessibility: () => void;
   onChangePassword: () => void;
+  /** Only for the roles with no account page: opens the two-step card. */
+  onTwoStep?: () => void;
   onSignOut: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
@@ -570,6 +577,11 @@ function AccountMenu({ left, user, accountHref, anchor, onClose, onAccessibility
       <button type="button" role="menuitem" className={itemCls} onClick={pick(onChangePassword)}>
         <Icon name="gear" size={13} /> Change password
       </button>
+      {onTwoStep && (
+        <button type="button" role="menuitem" className={itemCls} onClick={pick(onTwoStep)}>
+          <Icon name="access" size={13} /> Two-step verification
+        </button>
+      )}
       <div className="my-1 border-t border-line-soft" />
       <button type="button" role="menuitem" className={`${itemCls} font-semibold`} onClick={pick(onSignOut)}>
         <Icon name="signout" size={13} /> Sign out

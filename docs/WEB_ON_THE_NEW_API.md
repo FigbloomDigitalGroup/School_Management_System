@@ -236,8 +236,9 @@ So a path that is not in the API's contract does not compile, and a contract cha
    Note that `organization_name` is required in practice (see below).
 3. The web: `VITE_BACKEND=api VITE_API_URL=http://127.0.0.1:4199 npm run dev`.
 
-The API enforces two-step verification outside `MFA_ENFORCEMENT=off`. A code is accepted once, so a second sign-in
-inside the same 30 seconds needs the next code.
+The API enforces two-step verification by role under `MFA_ENFORCEMENT=enforce` (the default), asks only those who turned it on under
+`MFA_ENFORCEMENT=optional` (how the infra sets production), and never outside `off` (local/test only). A code is accepted once, so a second
+sign-in inside the same 30 seconds needs the next code.
 
 ## Things found in the API while doing this (for Ancel)
 

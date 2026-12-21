@@ -73,7 +73,7 @@ test("staging runs the API in its strict staging mode, allowed from and linking 
   const api = (Object.values(defs)[0]!.Properties.ContainerDefinitions as { Name: string; Environment: { Name: string; Value: unknown }[] }[]).find((c) => c.Name === "api")!;
   const env = (name: string) => api.Environment.find((e) => e.Name === name)?.Value;
   assert.equal(env("APP_ENV"), "staging");
-  assert.equal(env("MFA_ENFORCEMENT"), "enforce");
+  assert.equal(env("MFA_ENFORCEMENT"), "optional");
   assert.equal(env("CORS_ALLOWED_ORIGINS"), ORIGIN);
   assert.equal(env("ACCOUNT_LINK_BASE_URL"), ORIGIN);
   assert.equal(env("API_TRUST_PROXY_CIDRS"), "10.10.0.0/16");

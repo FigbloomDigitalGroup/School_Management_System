@@ -69,7 +69,7 @@ Needs:
    curl -X POST https://sms-api.figbloom.org/v1/auth/password-reset/complete \
      -H 'content-type: application/json' -d '{"token":"<token>","password":"<a long password>"}'
    ```
-   Then sign in and enrol two-step (required for platform administrators). The token is also in the
+   Then sign in and, if you want it, turn on two-step from the avatar menu (optional since 2026-12-21; `MFA_ENFORCEMENT=optional`). The token is also in the
    `/figbloom/schools-api/ops` log group for 7 days; once used it is worthless.
 
 ## The web app (S3 + CloudFront)
@@ -183,7 +183,8 @@ An operator command runs once in the **ops task**, as the database owner:
   Each entry is `{role, name, login_id?, email?, areas?, title?}`; `role` is `school_admin`, `teacher`, `staff`, `driver`, `parent`, `student` or `org_admin`. A parent's
   guardian must already be linked to a learner. Up to 60 entries (the task override is limited to about 8 KB). Read the `TOKEN` lines in the ops log stream, call
   `POST /v1/auth/password-reset/complete` for each at once, then run a plain `cdk.sh deploy` to remove the one-off resource. Administrators, a group owner and anyone
-  holding the Fees area are always asked for two-step sign-in (an authenticator app). For a demo school that is the wrong ask, so add `DEMO_STEP_CODE=123456` (exactly
+  holding the Fees area are asked for two-step sign-in (an authenticator app) once they have set it up (it is optional since 2026-12-21, `MFA_ENFORCEMENT=optional`;
+  under `enforce` they are always asked). For a demo school that is the wrong ask, so add `DEMO_STEP_CODE=123456` (exactly
   six digits) to the run: each entry the API would ask for a code (it asks the database itself) gets that ONE fixed code instead, the sign-in screens show the code
   prompt, and the same code works every time. It also applies to accounts made by an earlier run, active or not, and never touches a password (so re-run the same
   entries with just this variable to add it to logins that already exist). It refuses an account that reaches anything outside the one demo school (a platform role, a
@@ -210,7 +211,7 @@ An operator command runs once in the **ops task**, as the database owner:
   Read the ops log stream, then run a plain `cdk.sh deploy` to remove the one-off resource. **The hash passes through the deploy**, the one deliberate
   exception to "never a secret" above: it is salted and is not the password, but it stays in the CDK template copy in the bootstrap bucket and in the
   CloudFormation and ECS records of that run, so use it for one school and one run, and treat those places as you treat the database. The new administrator is
-  asked to set up two-step sign-in at the first sign-in (every school administrator and organization administrator is), which the old system did not ask.
+  asked to set up two-step sign-in at the first sign-in only where the API runs with `MFA_ENFORCEMENT=enforce`; under `optional` (production since 2026-12-21) they choose.
 - `session-hmac status`: keys and replay nonces.
 - `session-hmac verify`: does the secret store's key match the database?
 - `release`: run the release step by hand.
