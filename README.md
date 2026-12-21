@@ -496,15 +496,16 @@ the signed-in app.
 - **Metadata lives in `apps/web/index.html`** (title, description, canonical, Open
   Graph, Twitter, Organization/WebSite/SoftwareApplication JSON-LD) so crawlers and
   link-preview bots that don't run JS still see it. `RouteSeo` swaps in a title and
-  `noindex` for app routes at runtime; `vercel.json` sends the same `X-Robots-Tag`.
+  `noindex` for app routes at runtime; CloudFront sends the same `X-Robots-Tag` (`infra/lib/web-headers.ts`).
 - **The FAQ and its FAQPage markup share one list** in `landing/Faq.tsx`. Keep
   structured data true to what's on the page: no `offers`/`aggregateRating` until
   there is real pricing or review data.
 - **The production origin is hard-coded** in `index.html`, `public/robots.txt` and
   `public/sitemap.xml`. If the domain changes, search for `schoolmanagement.figbloom.org`.
-- **Adding an app route? Add a rewrite to `vercel.json`.** The SPA fallback only
-  covers known prefixes, so unknown URLs get a real 404 (`public/404.html`) instead
-  of the homepage shell. A new route without a rewrite will 404 in production.
+- **Adding an app route? It needs no rewrite.** CloudFront sends every path with no file
+  extension to `index.html` and the app routes on the client; a path with an extension that
+  does not exist is a real 404 (`public/404.html`). If the page must not be found on Google,
+  add its path to `NOINDEX_PATTERNS` in `infra/lib/web-headers.ts`.
 - **Adding a public page?** Give it its own title, description and canonical, and add
   it to `public/sitemap.xml` (update `<lastmod>` when content changes).
 - `/` boots from its own entry (`main.tsx`) without loading the app bundle; keep
