@@ -19658,6 +19658,119 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/imports/guardians/preview:
+    post:
+      tags:
+        - import
+      summary: Preview a guardian CSV import
+      description: >-
+        One row is one guardian-to-learner link. Required columns are admission_no (the learner, who must already exist),
+        guardian_name and relationship (mother, father or guardian); optional columns are phone, alt_phone, email and pays_fees
+        (yes/no, true/false or 1/0; a blank cell means no). A guardian with several children is listed on several rows and becomes
+        one guardian linked to each of them. A row is the same guardian as another row, or as a guardian already on file, when the
+        name matches (ignoring case and extra spaces) and they share an e-mail address or a phone number (compared by digits). The
+        import only adds: a guardian already on file is not changed, and a link that already exists is counted in
+        `summary.already_linked` and left as it is. Needs `resource.import.write` together with `resource.guardian.write`,
+        `resource.guardian.read` and `resource.learner.read` (a full school administrator holds all four).
+      operationId: importGuardiansPreview
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.import.write
+        - resource.guardian.write
+        - resource.guardian.read
+        - resource.learner.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GuardianImportPreviewRequest"
+      responses:
+        "200":
+          description: Preview with row errors and what an apply would do
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - preview
+                properties:
+                  preview:
+                    $ref: "#/components/schemas/GuardianImportPreview"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /v1/tenants/{tenantId}/imports/guardians/apply:
+    post:
+      tags:
+        - import
+      summary: Apply a previously previewed guardian CSV import
+      description: >-
+        Checks the rows again against the school's records as they are now (a learner archived, or a guardian added, since the
+        preview) and answers 409 when they no longer apply cleanly. Applying a batch twice returns the first result with
+        `replayed: true`. Only the person who previewed the file may apply it. Needs the same four permissions as the preview.
+      operationId: importGuardiansApply
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.import.write
+        - resource.guardian.write
+        - resource.guardian.read
+        - resource.learner.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GuardianImportApplyRequest"
+      responses:
+        "200":
+          description: Applied
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - result
+                properties:
+                  result:
+                    $ref: "#/components/schemas/GuardianImportApplyResult"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/vehicles/{vehicleId}/locations:
     post:
       tags:
@@ -45303,6 +45416,182 @@ components:
         import_id:
           type: string
           format: uuid
+        replayed:
+          type: boolean
+    GuardianImportPreviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - csv
+      properties:
+        csv:
+          type: string
+          minLength: 1
+          maxLength: 1000000
+    GuardianImportRowError:
+      type: object
+      additionalProperties: false
+      required:
+        - line
+        - message
+      properties:
+        line:
+          type: integer
+          minimum: 1
+        message:
+          type: string
+    GuardianImportSampleRow:
+      type: object
+      additionalProperties: false
+      required:
+        - line
+        - admission_no
+        - learner_name
+        - guardian_name
+        - relationship
+        - phone
+        - alt_phone
+        - email
+        - is_primary_payer
+        - outcome
+      properties:
+        line:
+          type: integer
+          minimum: 1
+        admission_no:
+          type: string
+        learner_name:
+          type: string
+        guardian_name:
+          type: string
+        relationship:
+          type: string
+          enum:
+            - mother
+            - father
+            - guardian
+        phone:
+          type:
+            - string
+            - "null"
+        alt_phone:
+          type:
+            - string
+            - "null"
+        email:
+          type:
+            - string
+            - "null"
+        is_primary_payer:
+          type: boolean
+        outcome:
+          type: string
+          description: >-
+            `create` makes the guardian; `link_new` links another learner to a guardian created by an earlier row;
+            `link_existing` links a guardian already on file; `already_linked` is already there and is left as it is.
+          enum:
+            - create
+            - link_new
+            - link_existing
+            - already_linked
+    GuardianImportSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - guardians_to_create
+        - links_to_create
+        - existing_guardians_linked
+        - already_linked
+        - without_email
+        - without_any_contact
+      properties:
+        guardians_to_create:
+          type: integer
+          minimum: 0
+        links_to_create:
+          type: integer
+          minimum: 0
+        existing_guardians_linked:
+          type: integer
+          minimum: 0
+        already_linked:
+          type: integer
+          minimum: 0
+        without_email:
+          type: integer
+          minimum: 0
+          description: New guardians with no e-mail address, who cannot be invited by e-mail.
+        without_any_contact:
+          type: integer
+          minimum: 0
+          description: New guardians with neither an e-mail address nor a phone number.
+    GuardianImportPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - import_id
+        - row_count
+        - valid_count
+        - error_count
+        - errors_truncated
+        - errors
+        - summary
+        - sample_valid
+      properties:
+        import_id:
+          type: string
+          format: uuid
+        row_count:
+          type: integer
+          minimum: 0
+        valid_count:
+          type: integer
+          minimum: 0
+        error_count:
+          type: integer
+          minimum: 0
+        errors_truncated:
+          type: boolean
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/GuardianImportRowError"
+        summary:
+          $ref: "#/components/schemas/GuardianImportSummary"
+        sample_valid:
+          type: array
+          items:
+            $ref: "#/components/schemas/GuardianImportSampleRow"
+    GuardianImportApplyRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - import_id
+      properties:
+        import_id:
+          type: string
+          format: uuid
+    GuardianImportApplyResult:
+      type: object
+      additionalProperties: false
+      required:
+        - import_id
+        - guardians_created
+        - links_created
+        - already_linked
+      properties:
+        import_id:
+          type: string
+          format: uuid
+        guardians_created:
+          type: integer
+          minimum: 0
+        links_created:
+          type: integer
+          minimum: 0
+        already_linked:
+          type: integer
+          minimum: 0
         replayed:
           type: boolean
     PostAttendanceCoverageRequest:

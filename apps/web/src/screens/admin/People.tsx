@@ -30,6 +30,8 @@ import { HealthEditor, OptionalHealthSection, type PaperConsent } from "../../co
 import { LearnerActivitiesView } from "../../components/learners/Activities";
 import { BioDataEditor, BioRequestsPanel, GuardianContacts } from "../../components/learners/BioData";
 import { InviteGuardiansApiModal, StaffSignInSection } from "./SignInInvitations";
+import { ImportGuardiansModal } from "./ImportGuardiansModal";
+import { resultMessage as guardianImportResultMessage } from "./GuardianImportView";
 import { StudentEarlySignOuts } from "../../components/learners/EarlySignOuts";
 import { emptyHealth, isHealthEmpty, saveStudentHealth, setHealthConsent, type StudentHealthInput } from "@figbloom/shared";
 import { CallButton } from "../../components/calls/CallButton";
@@ -75,6 +77,7 @@ export function People() {
   const [manage, setManage] = useState<{ kind: "students" | "staff"; id: string } | null>(null);
   const [avatarOverrides, setAvatarOverrides] = useState<Record<string, string>>({});
   const [importOpen, setImportOpen] = useState(false);
+  const [importGuardiansOpen, setImportGuardiansOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addStaffOpen, setAddStaffOpen] = useState(false);
   const [inviteGuardiansOpen, setInviteGuardiansOpen] = useState(false);
@@ -262,6 +265,7 @@ export function People() {
             <>
               <Button onClick={() => navigate("../admin/operations?tab=nemis")}>NEMIS</Button>
               {mayImport && <Button onClick={() => setImportOpen(true)}>Import from CSV</Button>}
+              {mayImport && <Button onClick={() => setImportGuardiansOpen(true)}>Import guardians from CSV</Button>}
               <Button variant="accent" onClick={() => setAddOpen(true)}>Add a learner</Button>
             </>
           ) : (
@@ -620,6 +624,17 @@ export function People() {
             if (warning) toast(warning, "error"); else toast(`Imported ${count} learner${count === 1 ? "" : "s"}.`);
           }}
           toast={toast}
+        />
+      )}
+
+      {importGuardiansOpen && (
+        <ImportGuardiansModal
+          tenantId={tenant.id}
+          onClose={() => setImportGuardiansOpen(false)}
+          onImported={(result) => {
+            setImportGuardiansOpen(false);
+            toast(guardianImportResultMessage(result));
+          }}
         />
       )}
 

@@ -67,6 +67,8 @@ const LABELS: Record<string, string> = {
   "finance.proof.rejected": "Payment proof rejected",
   "import.learners.applied": "Learner import applied",
   "import.learners.previewed": "Learner import previewed",
+  "import.guardians.applied": "Guardian import applied",
+  "import.guardians.previewed": "Guardian import previewed",
   "rbac.staff_areas.changed": "Admin areas changed",
   "rbac.school_role.changed": "School role changed",
   "rbac.guardian_access.granted": "Guardian access granted",

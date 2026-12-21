@@ -5752,6 +5752,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/imports/guardians/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a guardian CSV import
+         * @description One row is one guardian-to-learner link. Required columns are admission_no (the learner, who must already exist), guardian_name and relationship (mother, father or guardian); optional columns are phone, alt_phone, email and pays_fees (yes/no, true/false or 1/0; a blank cell means no). A guardian with several children is listed on several rows and becomes one guardian linked to each of them. A row is the same guardian as another row, or as a guardian already on file, when the name matches (ignoring case and extra spaces) and they share an e-mail address or a phone number (compared by digits). The import only adds: a guardian already on file is not changed, and a link that already exists is counted in `summary.already_linked` and left as it is. Needs `resource.import.write` together with `resource.guardian.write`, `resource.guardian.read` and `resource.learner.read` (a full school administrator holds all four).
+         */
+        post: operations["importGuardiansPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/imports/guardians/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply a previously previewed guardian CSV import
+         * @description Checks the rows again against the school's records as they are now (a learner archived, or a guardian added, since the preview) and answers 409 when they no longer apply cleanly. Applying a batch twice returns the first result with `replayed: true`. Only the person who previewed the file may apply it. Needs the same four permissions as the preview.
+         */
+        post: operations["importGuardiansApply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/vehicles/{vehicleId}/locations": {
         parameters: {
             query?: never;
@@ -14478,6 +14518,63 @@ export interface components {
             created_count: number;
             /** Format: uuid */
             import_id: string;
+            replayed?: boolean;
+        };
+        GuardianImportPreviewRequest: {
+            csv: string;
+        };
+        GuardianImportRowError: {
+            line: number;
+            message: string;
+        };
+        GuardianImportSampleRow: {
+            line: number;
+            admission_no: string;
+            learner_name: string;
+            guardian_name: string;
+            /** @enum {string} */
+            relationship: "mother" | "father" | "guardian";
+            phone: string | null;
+            alt_phone: string | null;
+            email: string | null;
+            is_primary_payer: boolean;
+            /**
+             * @description `create` makes the guardian; `link_new` links another learner to a guardian created by an earlier row; `link_existing` links a guardian already on file; `already_linked` is already there and is left as it is.
+             * @enum {string}
+             */
+            outcome: "create" | "link_new" | "link_existing" | "already_linked";
+        };
+        GuardianImportSummary: {
+            guardians_to_create: number;
+            links_to_create: number;
+            existing_guardians_linked: number;
+            already_linked: number;
+            /** @description New guardians with no e-mail address, who cannot be invited by e-mail. */
+            without_email: number;
+            /** @description New guardians with neither an e-mail address nor a phone number. */
+            without_any_contact: number;
+        };
+        GuardianImportPreview: {
+            /** Format: uuid */
+            import_id: string;
+            row_count: number;
+            valid_count: number;
+            error_count: number;
+            errors_truncated: boolean;
+            errors: components["schemas"]["GuardianImportRowError"][];
+            summary: components["schemas"]["GuardianImportSummary"];
+            sample_valid: components["schemas"]["GuardianImportSampleRow"][];
+        };
+        GuardianImportApplyRequest: {
+            /** Format: uuid */
+            import_id: string;
+        };
+        GuardianImportApplyResult: {
+            /** Format: uuid */
+            import_id: string;
+            guardians_created: number;
+            links_created: number;
+            already_linked: number;
             replayed?: boolean;
         };
         PostAttendanceCoverageRequest: {
@@ -29245,6 +29342,77 @@ export interface operations {
                 content: {
                     "application/json": {
                         result: components["schemas"]["LearnerImportApplyResult"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    importGuardiansPreview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardianImportPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Preview with row errors and what an apply would do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        preview: components["schemas"]["GuardianImportPreview"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    importGuardiansApply: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardianImportApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Applied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        result: components["schemas"]["GuardianImportApplyResult"];
                     };
                 };
             };

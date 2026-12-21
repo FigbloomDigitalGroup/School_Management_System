@@ -318,6 +318,8 @@ export type SecurityEventType =
   | "curriculum.catalogue.entry_superseded"
   | "import.learners.previewed"
   | "import.learners.applied"
+  | "import.guardians.previewed"
+  | "import.guardians.applied"
   | "finance.invoice.sent"
   | "finance.bank_statement.imported"
   | "finance.bank_line.matched"
