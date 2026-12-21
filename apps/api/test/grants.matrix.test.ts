@@ -98,6 +98,8 @@ const EXPECTED: Record<string, string[]> = {
   finance_fee_choices: ["DELETE", "INSERT", "SELECT"],
   // Migration 184 (transport fare bands): the price list is added and edited (column-level UPDATE below), never deleted.
   transport_fare_bands: ["INSERT", "SELECT"],
+  // Migration 190 (a band's price in one term): added, and its two prices changed or emptied (column-level UPDATE), never deleted.
+  transport_fare_band_terms: ["INSERT", "SELECT"],
   finance_invoices: ["INSERT", "SELECT"],
   finance_invoice_lines: ["INSERT", "SELECT"],
   finance_charges: ["INSERT", "SELECT"],

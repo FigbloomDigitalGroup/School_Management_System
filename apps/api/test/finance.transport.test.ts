@@ -62,6 +62,11 @@ describe("transport fare bands and transport fees", () => {
     }
     return { year, t: t as [string, string, string], tag };
   }
+  /** A term of school B (its own academic year), for the tests that name another school's term. */
+  async function foreignTerm(tag: string) {
+    const year = (await owner<{ id: string }>(`INSERT INTO academic_years (tenant_id, label, starts_on, ends_on) VALUES ($1, $2, '2020-01-01', '2035-12-31') RETURNING id`, [ids.tenantB, `TRB${tag}`]))[0]!.id;
+    return (await owner<{ id: string }>(`INSERT INTO academic_terms (tenant_id, academic_year_id, index, label, starts_on, ends_on) VALUES ($1, $2, 1, $3, '2020-01-01', '2035-12-31') RETURNING id`, [ids.tenantB, year, `TRB${tag} T1`]))[0]!.id;
+  }
   async function learner(s: { tag: string }, no: string, o: { boarding?: boolean; newAdmission?: boolean; active?: boolean } = {}) {
     const id = (await owner<{ id: string }>(
       `INSERT INTO learners (tenant_id, admission_no, full_name, gender, boarding, new_admission) VALUES ($1, $2, $3, 'female', $4, $5) RETURNING id`,
@@ -592,4 +597,155 @@ describe("transport fare bands and transport fees", () => {
     // the preview that lists unpriced riders is finance too (a teacher is refused, as before)
     expect((await api("GET", `/terms/${s.t[0]}/billing-preview`, undefined, teacher)).statusCode).toBe(403);
   });
+  it("a band names a different price for a term: billing, its preview and the report use that term's price, every other term the usual one, and a price left empty is the usual price", async () => {
+    const s = await school(3);
+    const created = (await ok("POST", "/transport/fare-bands", {
+      name: `Zone T ${s.tag}`, two_way_minor: ksh(3_500), one_way_minor: ksh(2_000), term_prices: [{ term_id: s.t[1], two_way_minor: ksh(3_800) }],
+    }, 201)).fare_band as Json;
+    // read back: only the terms that differ, oldest term first, a price left out is null (the usual price), the term and its year are named
+    expect(created.term_prices).toEqual([{ term_id: s.t[1], term_label: expect.stringContaining("T2"), academic_year_id: s.year, academic_year_label: expect.stringContaining("TR"), two_way_minor: ksh(3_800), one_way_minor: null }]);
+    // the usual price is still the band's own
+    expect(created).toMatchObject({ two_way_minor: ksh(3_500), one_way_minor: ksh(2_000) });
+    // a change adds Term 3 with both prices; Term 2 is not named, so it stays
+    const patched = (await ok("PATCH", `/transport/fare-bands/${created.id}`, { term_prices: [{ term_id: s.t[2], two_way_minor: ksh(3_200), one_way_minor: ksh(1_800) }] })).fare_band as Json;
+    expect(patched.term_prices.map((p: Json) => [p.term_id, p.two_way_minor, p.one_way_minor])).toEqual([[s.t[1], ksh(3_800), null], [s.t[2], ksh(3_200), ksh(1_800)]]);
+    const listed = (await ok("GET", "/transport/fare-bands")).fare_bands.find((b: Json) => b.id === created.id) as Json;
+    expect(listed.term_prices).toEqual(patched.term_prices);
+
+    const r = await route(s, [{ name: "Zone T stop", band: created.id }]);
+    const two = await learner(s, "two");
+    const one = await learner(s, "one");
+    await ride(two, r.id, r.stops[0]);
+    await ride(one, r.id, r.stops[0], "one_way");
+    await transportFee(s, "Transport", [0, 0, 0]);
+
+    // Term 1 has no price of its own: the usual 3,500 and 2,000
+    expect(await preview(s.t[0])).toMatchObject({ would_create: 2, problems: [], total_minor: ksh(5_500) });
+    await bill(s.t[0]);
+    expect(await totals(s.t[0])).toEqual({ two: ksh(3_500), one: ksh(2_000) });
+    // Term 2: the two-way price is 3,800, the one-way price is left empty so it is the usual 2,000. The preview says what billing then writes.
+    expect(await preview(s.t[1])).toMatchObject({ would_create: 2, problems: [], total_minor: ksh(5_800) });
+    await bill(s.t[1]);
+    expect(await totals(s.t[1])).toEqual({ two: ksh(3_800), one: ksh(2_000) });
+    expect(await lineNames(s.t[1], "two")).toEqual([`Transport, ${created.name} (two way)`]);
+    // Term 3: both prices differ
+    await bill(s.t[2]);
+    expect(await totals(s.t[2])).toEqual({ two: ksh(3_200), one: ksh(1_800) });
+    // the transport report prices the term the same way (what each term billed, and no rider left without a price)
+    for (const [i, billed] of [ksh(5_500), ksh(5_800), ksh(5_000)].entries()) {
+      const rep = (await ok("GET", `/reports/transport?term_id=${s.t[i]}`)).transport_report as Json;
+      expect(rep.totals).toMatchObject({ riders: 2, billed_learners: 2, billed_minor: billed });
+      expect(rep.unpriced_count).toBe(0);
+    }
+    // a later change to a term's price reaches the terms billed afterwards, never an invoice already written
+    await ok("PATCH", `/transport/fare-bands/${created.id}`, { term_prices: [{ term_id: s.t[1], two_way_minor: ksh(9_000) }] });
+    expect(await totals(s.t[1])).toEqual({ two: ksh(3_800), one: ksh(2_000) });
+    // an entry with both prices empty goes back to the usual prices (the row is emptied, not deleted) and the band lists only the other term
+    const cleared = (await ok("PATCH", `/transport/fare-bands/${created.id}`, { term_prices: [{ term_id: s.t[1], two_way_minor: null, one_way_minor: null }] })).fare_band as Json;
+    expect(cleared.term_prices.map((p: Json) => p.term_id)).toEqual([s.t[2]]);
+    expect((await owner(`SELECT 1 FROM transport_fare_band_terms WHERE band_id = $1 AND term_id = $2 AND two_way_minor IS NULL AND one_way_minor IS NULL`, [created.id, s.t[1]]))).toHaveLength(1);
+    // an empty entry for a term that never had a price writes no row at all
+    await ok("PATCH", `/transport/fare-bands/${created.id}`, { term_prices: [{ term_id: s.t[0] }] });
+    expect(await owner(`SELECT 1 FROM transport_fare_band_terms WHERE band_id = $1 AND term_id = $2`, [created.id, s.t[0]])).toHaveLength(0);
+
+    // audit: created with its term price, updated with before and after per term; a change that changes nothing writes nothing
+    expect((await audit("finance.transport_fare_band.created", `AND detail->>'bandId' = '${created.id}'`))[0]!.detail).toMatchObject({
+      termPrices: [{ termId: s.t[1], from: { twoWayMinor: null, oneWayMinor: null }, to: { twoWayMinor: ksh(3_800), oneWayMinor: null } }],
+    });
+    const updates = await audit("finance.transport_fare_band.updated", `AND detail->>'bandId' = '${created.id}'`);
+    expect(updates).toHaveLength(3);
+    expect(updates[1]!.detail).toMatchObject({ termPrices: [{ termId: s.t[1], from: { twoWayMinor: ksh(3_800) }, to: { twoWayMinor: ksh(9_000) } }] });
+    await ok("PATCH", `/transport/fare-bands/${created.id}`, { term_prices: [{ term_id: s.t[2], two_way_minor: ksh(3_200), one_way_minor: ksh(1_800) }] });
+    expect(await audit("finance.transport_fare_band.updated", `AND detail->>'bandId' = '${created.id}'`)).toHaveLength(3);
+  });
+
+  it("a term price can give a one-way price a band does not have, and the preview lists a one-way rider only in the terms that cannot price them", async () => {
+    const s = await school(2);
+    const a = await band(s, "Zone Q", 3_500); // no usual one-way price
+    await ok("PATCH", `/transport/fare-bands/${a.id}`, { term_prices: [{ term_id: s.t[1], one_way_minor: ksh(2_100) }] });
+    const r = await route(s, [{ name: "Q stop", band: a.id }]);
+    const one = await learner(s, "one");
+    await ride(one, r.id, r.stops[0], "one_way");
+    await transportFee(s, "Transport", [0, 0]);
+    // Term 1 has no one-way price: the preview names the rider, billing is refused and writes nothing
+    const p1 = await preview(s.t[0]);
+    expect(p1.problems).toMatchObject([{ code: "transport_no_one_way_price", count: 1 }]);
+    expect((await refusal(s.t[0])).message).toContain("no one-way price");
+    expect(await invoiceCount(s.t[0])).toBe(0);
+    // Term 2 has one: 2,100
+    expect(await preview(s.t[1])).toMatchObject({ would_create: 1, problems: [], total_minor: ksh(2_100) });
+    await bill(s.t[1]);
+    expect(await totals(s.t[1])).toEqual({ one: ksh(2_100) });
+    // the transport report lists the same rider for the term that cannot price them, and nobody for the term that can
+    expect(((await ok("GET", `/reports/transport?term_id=${s.t[0]}`)).transport_report as Json).unpriced_riders.map((x: Json) => x.code)).toEqual(["transport_no_one_way_price"]);
+    expect(((await ok("GET", `/reports/transport?term_id=${s.t[1]}`)).transport_report as Json).unpriced_count).toBe(0);
+  });
+
+  it("term prices are checked: one entry per term, a term of this school, whole shillings above 0, nothing unknown, and a refused request changes nothing", async () => {
+    const s = await school(2);
+    const a = await band(s, "Zone V", 3_500, 2_000);
+    const bTerm = await foreignTerm(s.tag);
+    const refused = async (term_prices: unknown, status: number, path = `/transport/fare-bands/${a.id}`) => {
+      const res = await api("PATCH", path, { term_prices });
+      expect(res.statusCode, `${JSON.stringify(term_prices)} ${res.body}`).toBe(status);
+    };
+    await refused([{ term_id: s.t[0], two_way_minor: ksh(4_000) }, { term_id: s.t[0], two_way_minor: ksh(4_100) }], 400); // the same term twice
+    await refused([{ term_id: randomUUID(), two_way_minor: ksh(4_000) }], 400); // no such term
+    await refused([{ term_id: bTerm, two_way_minor: ksh(4_000) }], 400); // another school's term
+    await refused([{ term_id: s.t[0], two_way_minor: 150 }], 400); // not whole shillings
+    await refused([{ term_id: s.t[0], two_way_minor: 0 }], 400); // not more than 0
+    await refused([{ term_id: s.t[0], one_way_minor: -100 }], 400);
+    await refused([{ term_id: s.t[0], two_way_minor: ksh(60_000_000) }], 400); // above the most a band may charge
+    await refused([{ term_id: s.t[0], two_way_minor: ksh(4_000), price: 1 }], 400); // an unknown field
+    await refused([{ two_way_minor: ksh(4_000) }], 400); // no term
+    await refused([{ term_id: "not-a-uuid", two_way_minor: ksh(4_000) }], 400);
+    await refused("everything", 400);
+    await refused(Array.from({ length: 49 }, () => ({ term_id: randomUUID() })), 400);
+    // a valid entry beside a bad one: the whole request is refused, nothing is written (the band's own change included)
+    const mixed = await api("PATCH", `/transport/fare-bands/${a.id}`, { two_way_minor: ksh(4_400), term_prices: [{ term_id: s.t[0], two_way_minor: ksh(4_000) }, { term_id: bTerm, two_way_minor: ksh(4_000) }] });
+    expect(mixed.statusCode, mixed.body).toBe(400);
+    const after = (await ok("GET", "/transport/fare-bands")).fare_bands.find((b: Json) => b.id === a.id) as Json;
+    expect(after).toMatchObject({ two_way_minor: ksh(3_500), term_prices: [] });
+    // the same checks on create, and a refused create leaves no band behind
+    const bad = await api("POST", "/transport/fare-bands", { name: `Zone W ${s.tag}`, two_way_minor: ksh(3_500), term_prices: [{ term_id: bTerm, two_way_minor: ksh(4_000) }] });
+    expect(bad.statusCode, bad.body).toBe(400);
+    expect(await owner(`SELECT 1 FROM transport_fare_bands WHERE tenant_id = $1 AND name = $2`, [A(), `Zone W ${s.tag}`])).toHaveLength(0);
+    // nothing in a band that does not exist, or in the band of another school
+    await refused([{ term_id: s.t[0], two_way_minor: ksh(4_000) }], 404, `/transport/fare-bands/${randomUUID()}`);
+  });
+
+  it("term prices belong to one school: another school cannot read or change them, row level security and the keys hold, and the application role cannot delete one", async () => {
+    const s = await school(1);
+    const a = await band(s, "Zone S", 3_500, 2_000);
+    await ok("PATCH", `/transport/fare-bands/${a.id}`, { term_prices: [{ term_id: s.t[0], two_way_minor: ksh(3_900) }] });
+    // through the API: school B's administrator gets 404 on A's band and 403 on A's school, and sees none of it in its own list
+    const body = { term_prices: [{ term_id: s.t[0], two_way_minor: ksh(1) }] };
+    expect((await api("PATCH", `/transport/fare-bands/${a.id}`, body, adminB, ids.tenantB)).statusCode).toBe(404);
+    expect((await api("PATCH", `/transport/fare-bands/${a.id}`, body, adminB, ids.tenantA)).statusCode).toBe(403);
+    expect(((await api("GET", "/transport/fare-bands", undefined, adminB, ids.tenantB)).json().fare_bands as Json[]).some((b) => b.id === a.id)).toBe(false);
+    // school B cannot name school A's term on its own band (a term of another school is refused)
+    const bBand = (await api("POST", "/transport/fare-bands", { name: `B band ${s.tag}`, two_way_minor: ksh(100) }, adminB, ids.tenantB)).json().fare_band.id as string;
+    expect((await api("PATCH", `/transport/fare-bands/${bBand}`, body, adminB, ids.tenantB)).statusCode).toBe(400);
+    // row level security: B's session reads none of A's rows, cannot write one for A, cannot change one
+    expect(await asApp(ids.tenantB, async (tx) => (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM transport_fare_band_terms WHERE tenant_id = $1`, [A()])).rows[0]!.n)).toBe(0);
+    await expect(asApp(ids.tenantB, (tx) => tx.query(`INSERT INTO transport_fare_band_terms (tenant_id, band_id, term_id, two_way_minor) VALUES ($1, $2, $3, 100)`, [A(), a.id, s.t[0]]))).rejects.toMatchObject({ code: "42501" });
+    expect(await asApp(ids.tenantB, async (tx) => (await tx.query(`UPDATE transport_fare_band_terms SET two_way_minor = 100 WHERE band_id = $1`, [a.id])).rowCount)).toBe(0);
+    // the composite keys: A's band cannot take a price for B's term, and B's band cannot take A's term
+    const bTermId = await foreignTerm(s.tag);
+    await expect(owner(`INSERT INTO transport_fare_band_terms (tenant_id, band_id, term_id, two_way_minor) VALUES ($1, $2, $3, 100)`, [A(), a.id, bTermId])).rejects.toMatchObject({ code: "23503" });
+    await expect(owner(`INSERT INTO transport_fare_band_terms (tenant_id, band_id, term_id, two_way_minor) VALUES ($1, $2, $3, 100)`, [ids.tenantB, bBand, s.t[0]])).rejects.toMatchObject({ code: "23503" });
+    // the money rules hold in the database too (whole shillings, more than 0), and the key is one row per band and term
+    await expect(owner(`UPDATE transport_fare_band_terms SET two_way_minor = 150 WHERE band_id = $1`, [a.id])).rejects.toMatchObject({ code: "23514" });
+    await expect(owner(`UPDATE transport_fare_band_terms SET one_way_minor = 0 WHERE band_id = $1`, [a.id])).rejects.toMatchObject({ code: "23514" });
+    await expect(owner(`INSERT INTO transport_fare_band_terms (tenant_id, band_id, term_id) VALUES ($1, $2, $3)`, [A(), a.id, s.t[0]])).rejects.toMatchObject({ code: "23505" });
+    // grants: the application role adds and changes the two prices, never deletes, never moves a row; the row survives an attempt
+    await expect(asApp(A(), (tx) => tx.query(`DELETE FROM transport_fare_band_terms WHERE band_id = $1`, [a.id]))).rejects.toMatchObject({ code: "42501" });
+    await expect(asApp(A(), (tx) => tx.query(`UPDATE transport_fare_band_terms SET term_id = $2 WHERE band_id = $1`, [a.id, s.t[0]]))).rejects.toMatchObject({ code: "42501" });
+    expect((await owner<Json>(`SELECT has_table_privilege('figbloom_app', 'transport_fare_band_terms', 'DELETE') AS del, has_column_privilege('figbloom_app', 'transport_fare_band_terms', 'two_way_minor', 'UPDATE') AS two, has_column_privilege('figbloom_app', 'transport_fare_band_terms', 'band_id', 'UPDATE') AS band`))[0]).toEqual({ del: false, two: true, band: false });
+    // a band with term prices cannot be removed from under them, and nor can their term
+    await expect(owner(`DELETE FROM transport_fare_bands WHERE id = $1`, [a.id])).rejects.toMatchObject({ code: "23503" });
+    await expect(owner(`DELETE FROM academic_terms WHERE id = $1`, [s.t[0]])).rejects.toMatchObject({ code: "23503" });
+    expect(await owner(`SELECT 1 FROM transport_fare_band_terms WHERE band_id = $1 AND two_way_minor = $2`, [a.id, ksh(3_900)])).toHaveLength(1);
+  });
+
 });

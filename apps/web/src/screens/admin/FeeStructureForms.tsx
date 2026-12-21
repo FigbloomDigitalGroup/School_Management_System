@@ -303,7 +303,7 @@ function TransportTerms({ form, terms, yearName, errors, onChange }: {
       </div>
       <p id="fee-transport-note" className="text-[11.5px] leading-snug text-ink-faint">
         No amount is typed here. Each rider is billed the price of their stop's fare band for their trip (two way or one way), set on the Transport prices page.
-        A rider with no priced stop blocks billing until it is fixed.
+        A band can charge a different price in a term; that is set there too. A rider with no priced stop blocks billing until it is fixed.
       </p>
     </fieldset>
   );

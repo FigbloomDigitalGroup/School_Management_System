@@ -6,7 +6,7 @@ const stop = (id: string, sequence: number, fare_band_id: string | null, name = 
   id, tenant_id: "t", route_id: "r", name, sequence, lat: null, lng: null, fare_band_id,
 });
 const band = (over: Partial<ApiFareBand> = {}): ApiFareBand => ({
-  id: "b1", name: "Zone A", areas: "", two_way_minor: 500000, one_way_minor: 300000, active: true, stop_count: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", ...over,
+  id: "b1", name: "Zone A", areas: "", two_way_minor: 500000, one_way_minor: 300000, active: true, stop_count: 1, term_prices: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", ...over,
 });
 
 describe("the riders of a route", () => {

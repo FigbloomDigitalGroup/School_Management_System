@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { ApiFareBand, ApiTransportStop } from "@figbloom/shared";
 import {
   assignmentMessage, assignmentPlan, bandChange, bandOptionLabel, bandPickerOptions, bandToSend, checkBandName, emptyBandForm, formFromBand, groupStops, newBandInput, priceLine, sortBands,
-  stopEntries, stopsWithoutBand, toggleGroup, transportProblemHint,
+  stopEntries, stopsWithoutBand, termPriceLines, termPriceOf, toggleGroup, transportProblemHint, withTermPrice,
 } from "./TransportPricesView";
 
 const money = (cents: number) => `KES ${(cents / 100).toLocaleString("en-US")}`;
 const band = (over: Partial<ApiFareBand> = {}): ApiFareBand => ({
-  id: "b-a", name: "Zone A", areas: "Westlands, Parklands", two_way_minor: 500000, one_way_minor: 300000, active: true, stop_count: 0,
+  id: "b-a", name: "Zone A", areas: "Westlands, Parklands", two_way_minor: 500000, one_way_minor: 300000, active: true, stop_count: 0, term_prices: [],
   created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", ...over,
 });
 const stop = (id: string, sequence: number, fare_band_id: string | null, name = `Stop ${id}`): ApiTransportStop => ({
@@ -54,6 +54,70 @@ describe("the fare band form", () => {
     expect(bandChange(original, { ...formFromBand(original), name: " Zone Z ", areas: "Karen" }, [original])).toEqual({ ok: true, change: { name: "Zone Z", areas: "Karen" } });
     const noOneWay = band({ one_way_minor: null });
     expect(bandChange(noOneWay, { ...formFromBand(noOneWay), oneWay: "3000" }, [noOneWay])).toEqual({ ok: true, change: { oneWayCents: 300000 } });
+  });
+});
+
+describe("a band's price in one term", () => {
+  const T2 = "term-2";
+  const T3 = "term-3";
+  const priced = (): ApiFareBand => band({
+    term_prices: [
+      { term_id: T2, term_label: "Term 2", academic_year_id: "y", academic_year_label: "2027", two_way_minor: 380000, one_way_minor: null },
+      { term_id: T3, term_label: "Term 3", academic_year_id: "y", academic_year_label: "2027", two_way_minor: null, one_way_minor: 180000 },
+    ],
+  });
+
+  it("reads a band's term prices into whole shillings, and a band without any adds nothing to its form", () => {
+    expect(formFromBand(priced()).termPrices).toEqual({ [T2]: { twoWay: "3800", oneWay: "" }, [T3]: { twoWay: "", oneWay: "1800" } });
+    expect("termPrices" in formFromBand(band())).toBe(false);
+    expect(termPriceOf(formFromBand(priced()), T2)).toEqual({ twoWay: "3800", oneWay: "" });
+    expect(termPriceOf(formFromBand(band()), T2)).toEqual({ twoWay: "", oneWay: "" });
+  });
+
+  it("changes one term's box without touching the others", () => {
+    const form = withTermPrice(withTermPrice(formFromBand(priced()), T2, { twoWay: "4,000" }), "term-1", { oneWay: "2500" });
+    expect(form.termPrices).toEqual({ [T2]: { twoWay: "4,000", oneWay: "" }, [T3]: { twoWay: "", oneWay: "1800" }, "term-1": { twoWay: "", oneWay: "2500" } });
+  });
+
+  it("sends a new band's term prices in cents, leaving out a term whose boxes are both blank", () => {
+    const form = { ...emptyBandForm(), name: "Zone B", twoWay: "6500", termPrices: { [T2]: { twoWay: "7,000", oneWay: "" }, [T3]: { twoWay: "", oneWay: "" } } };
+    expect(newBandInput(form, [])).toEqual({ ok: true, input: { name: "Zone B", twoWayCents: 650000, termPrices: [{ termId: T2, twoWayCents: 700000, oneWayCents: null }] } });
+    expect(newBandInput({ ...form, termPrices: { [T3]: { twoWay: "", oneWay: "" } } }, [])).toEqual({ ok: true, input: { name: "Zone B", twoWayCents: 650000 } });
+  });
+
+  it("says what is wrong in the term's own box: no cents, no zero, nothing too large", () => {
+    const form = { ...emptyBandForm(), name: "Zone B", twoWay: "6500", termPrices: { [T2]: { twoWay: "70.5", oneWay: "0" }, [T3]: { twoWay: "9000", oneWay: "" } } };
+    expect(newBandInput(form, [])).toEqual({
+      ok: false,
+      errors: { terms: { [T2]: { twoWay: "Enter whole shillings: cents can't be paid or recorded.", oneWay: "The price must be more than 0." } } },
+    });
+    expect(newBandInput({ ...form, termPrices: { [T3]: { twoWay: "2000000000", oneWay: "" } } }, [])).toEqual({ ok: false, errors: { terms: { [T3]: { twoWay: "That price is too large." } } } });
+  });
+
+  it("sends only the terms that differ from what the band holds, whole, and a term emptied goes back to the usual prices", () => {
+    const original = priced();
+    expect(bandChange(original, formFromBand(original), [original])).toEqual({ ok: true, change: null });
+    // one box changed in Term 2: Term 2 is sent whole (its one-way box is still blank), Term 3 is left out
+    expect(bandChange(original, withTermPrice(formFromBand(original), T2, { twoWay: "4000" }), [original])).toEqual({
+      ok: true, change: { termPrices: [{ termId: T2, twoWayCents: 400000, oneWayCents: null }] },
+    });
+    // both boxes of Term 3 emptied: sent as nulls
+    expect(bandChange(original, withTermPrice(formFromBand(original), T3, { oneWay: "" }), [original])).toEqual({
+      ok: true, change: { termPrices: [{ termId: T3, twoWayCents: null, oneWayCents: null }] },
+    });
+    // a price in a term the band had none for, together with a change to the usual price
+    expect(bandChange(original, withTermPrice({ ...formFromBand(original), twoWay: "5,500" }, "term-1", { twoWay: "5200" }), [original])).toEqual({
+      ok: true, change: { twoWayCents: 550000, termPrices: [{ termId: "term-1", twoWayCents: 520000, oneWayCents: null }] },
+    });
+    // a blank box for a term that never had a price is no change at all
+    expect(bandChange(band(), withTermPrice(formFromBand(band()), "term-1", {}), [band()])).toEqual({ ok: true, change: null });
+  });
+
+  it("lists the terms that differ, naming only the prices that do", () => {
+    expect(termPriceLines(priced(), money)).toEqual(["Term 2 · 2027: two way KES 3,800", "Term 3 · 2027: one way KES 1,800"]);
+    expect(termPriceLines(band(), money)).toEqual([]);
+    // a term the school labelled with its year is not given the year twice
+    expect(termPriceLines({ term_prices: [{ term_id: "x", term_label: "Term 3, 2027", academic_year_id: "y", academic_year_label: "2027", two_way_minor: 380000, one_way_minor: null }] }, money)).toEqual(["Term 3, 2027: two way KES 3,800"]);
   });
 });
 
