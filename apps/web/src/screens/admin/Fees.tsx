@@ -533,7 +533,12 @@ function FeeItemsCard({ title, loading, items, yearGroups, leftOut, totalsUnknow
                     <span className="block text-[13px] font-semibold">{b.label}</span>
                     <span className="block truncate text-[11.5px] text-ink-faint">{b.items.length} item{b.items.length === 1 ? "" : "s"} · {names.slice(0, 4).join(", ")}{names.length > 4 ? `, +${names.length - 4} more` : ""}</span>
                   </span>
-                  {!totalsUnknown && <Mono>{money(b.totalCents)}</Mono>}
+                  {!totalsUnknown && (b.byBoarding ? (
+                    <span className="shrink-0 text-right text-[12px] leading-snug">
+                      <span className="block"><span className="text-ink-faint">Day </span><Mono>{money(b.byBoarding.day)}</Mono></span>
+                      <span className="block"><span className="text-ink-faint">Boarder </span><Mono>{money(b.byBoarding.boarder)}</Mono></span>
+                    </span>
+                  ) : <Mono>{money(b.totalCents)}</Mono>)}
                 </button>
                 {isOpen && (
                   <ul className="bg-page/60 pb-1">
