@@ -13,8 +13,7 @@ import { Lazy } from "./pages/Lazy";
 const ParentHome = lazy(() => import("../screens/parent/Home").then((m) => ({ default: m.ParentHome })));
 
 /**
- * The console of a parent on the new API: the same menu and shell as the Supabase app's ParentShell (App.tsx), without the parts that
- * read Supabase (the bus-update listener; the Inbox badge comes from the API inbox's read_at, useApiNoticeUnread). Its pages are registered in `pages/parent.pages.tsx`, like every other
+ * The console of a parent on the new API (the Inbox badge comes from the API inbox's read_at, useApiNoticeUnread). Its pages are registered in `pages/parent.pages.tsx`, like every other
  * area's, and every parent menu entry that is not registered there is hidden and sends the parent home. The parent's children load
  * once for every page (ParentDataProvider) and the chosen child lives in the address (?child=). Which learners are a parent's own is
  * decided by the server on every read; a parent whose link was removed gets no children and each page says so.

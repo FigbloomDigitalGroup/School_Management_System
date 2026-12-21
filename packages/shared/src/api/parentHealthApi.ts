@@ -10,7 +10,7 @@ import type { components } from "./schema";
  * A parent's view of their child's health on apps/api (the API side of `fetchChildMedical` in medical.ts), from
  * `GET .../me/children/{learnerId}/health`.
  *
- * The API's model is not the Supabase app's. A medicine is a medication *authorization* that the school makes and the guardian
+ * A medicine is a medication *authorization* that the school makes and the guardian
  * consents to; the nurse's rounds are *administrations*. So:
  *  - visits, schedules and doses are mapped onto the types the Health page already shows;
  *  - the health profile and the authorizations (with the consent a guardian is asked for) come as `family`, which only the API has;

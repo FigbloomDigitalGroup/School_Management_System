@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { apiCountUnreadNotices, subscribeAnnouncements } from "@figbloom/shared";
 
 /**
- * The unread-notices count behind the menu badge on the API build (the Supabase shells keep their own in App.tsx).
+ * The unread-notices count behind the menu badge.
  *
  * Read once when the console mounts, and again whenever the inbox poll sees a notice come in or change
  * (`subscribeAnnouncements` polls the inbox on the API). `noticeRead` is what the Notices and Inbox screens call the moment a

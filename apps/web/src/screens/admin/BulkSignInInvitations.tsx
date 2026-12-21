@@ -18,7 +18,7 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { CountsStrip, KIND_TAB_LABEL, LearnerSlip, LinksOnce, PeopleToChase, ResultsTable, RunProgress, kindNoun } from "./BulkSignInInvitationsView";
 
 /**
- * Sign-in invitations (admin/sign-in-invitations, API build only): at the move from Supabase every person is invited again, because the old
+ * Sign-in invitations (admin/sign-in-invitations): at the move from Supabase every person is invited again, because the old
  * passwords cannot be carried over. Three tabs (staff, guardians, learners): where everyone is, who has not signed in yet, "Invite everyone
  * not invited" and "Send again", sent ONE batch at a time (the system counts people against its limits, so batches are never sent in
  * parallel, and a "wait" answer is waited out and the same batch sent again). A learner login comes with a one-time password that is shown

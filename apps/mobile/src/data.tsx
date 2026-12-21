@@ -7,7 +7,7 @@ import { useTheme } from "./ui/ThemeContext";
 import { PARENT_CACHE_KEY as CACHE_KEY } from "./lib/cacheKeys";
 
 /**
- * Real parent data — one Supabase query (shared with web), cached to
+ * Real parent data — one load (shared with web), cached to
  * AsyncStorage so the last-known balance and results stay readable with no
  * network. The cached copy is shown immediately; a fresh fetch replaces it
  * (and the cache) the moment it lands.

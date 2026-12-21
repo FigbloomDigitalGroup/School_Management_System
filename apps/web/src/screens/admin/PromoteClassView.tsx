@@ -6,7 +6,7 @@ import {
 } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
 
-/** The words under the title on the API build: what moving a learner does there, who is told in the app (the call sends the notices itself), and what it does not do. */
+/** The words under the title: what moving a learner does there, who is told in the app (the call sends the notices itself), and what it does not do. */
 export const PROMOTE_BLURB_API =
   "Pick where each learner goes next. A likely choice is already made for every row: check it, don't just trust it. "
   + "Learners you move are placed in a class of a later academic year. "
@@ -16,7 +16,7 @@ export const PROMOTE_BLURB_API =
 export interface PromoteViewRow { id: string; full_name: string; admission_no: string; target: string }
 
 /**
- * The body of the Promote window on the API build (PromoteClassOnApi). It only draws: the roster, the choices and what Apply would send are
+ * The body of the Promote window (PromoteClassOnApi). It only draws: the roster, the choices and what Apply would send are
  * the parent's. "Repeat" is a choice of next year's class of the SAME year-group (`repeatTargetFor`): its value is that class's id, so it sets
  * the very row value that picking the class from the list sets (and the select shows it as Repeat, being the first option with that value).
  * With no such class it is shown disabled with the reason, and no other year-group is offered in its place. There is no exam-mean control

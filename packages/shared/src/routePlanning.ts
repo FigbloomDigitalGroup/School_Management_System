@@ -1,7 +1,6 @@
 import { apiClient } from "./api/client";
 import { apiActiveRole } from "./api/ownLearner";
 import { activeTenantId } from "./api/peopleApi";
-import { NotOnApiError } from "./capabilities";
 
 /**
  * Planning bus routes from where learners live (students.home_lat/home_lng,
@@ -405,19 +404,4 @@ export interface RouteRider {
   home: (LatLngPoint & { landmark: string | null; address: string | null }) | null;
   /** home_landmark/home_address without a pin: needs placing on the map before it can plan anything */
   addressOnly: string | null;
-}
-
-/** Who rides a route, with their homes. Active learners only. */
-export async function listRouteRiders(routeId: string): Promise<RouteRider[]> {
-  // No list of a route's riders on the API (fleetCapabilities().routeRiders).
-  throw new NotOnApiError("Who rides a route");
-}
-
-/**
- * Save a rebuilt stop list and put each rider on their stop. Stops are saved
- * in place by id (replaceRouteStops), so riders with no home pin keep their
- * stop if it's still on the route.
- */
-export async function saveRebuiltStops(routeId: string, planned: PlannedStop[]): Promise<void> {
-  throw new NotOnApiError("Saving a route's stops");
 }

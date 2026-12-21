@@ -1,4 +1,3 @@
-import { NotOnApiError } from "./capabilities";
 import { WEEKDAYS } from "./timetable";
 import type { TimetableSlot, Weekday } from "./types";
 
@@ -344,53 +343,4 @@ export async function fetchOnlineDay(date: string, opts: { classIds?: string[]; 
 /** Standing links for some classes — the teacher's "your meeting rooms" list. */
 export async function fetchClassMeetingLinks(classIds: string[]): Promise<ClassMeetingLink[]> {
   return [];
-}
-
-/**
- * Sets (or replaces) a class's standing link for a subject, or its
- * class-wide room when subjectId is null. url null makes it the class's
- * Figbloom live class instead of a pasted link. Select-then-write rather than an
- * upsert: the unique key is NULLS NOT DISTINCT on a nullable column, which
- * isn't something to lean on ON CONFLICT inference for.
- */
-export async function saveClassMeetingLink(tenantId: string, classId: string, subjectId: string | null, url: string | null): Promise<void> {
-  throw new NotOnApiError("Online classes");
-}
-
-export async function deleteClassMeetingLink(id: string): Promise<void> {
-  throw new NotOnApiError("Online classes");
-}
-
-/** Makes one dated period online (url null = use the standing link; live = a Figbloom live class), or updates its link/note. */
-export async function saveOnlineLesson(row: {
-  tenantId: string; classId: string; onDate: string; startTime: string;
-  subjectId: string | null; url: string | null; note: string | null; live?: boolean;
-}): Promise<void> {
-  throw new NotOnApiError("Online classes");
-}
-
-export async function deleteOnlineLesson(id: string): Promise<void> {
-  throw new NotOnApiError("Online classes");
-}
-
-/**
- * Declares remote days and tells the whole school. The block is saved first
- * — a failed notice must never undo the switch itself — and the notice
- * failure comes back for the caller to show.
- */
-export async function declareRemoteDays(input: {
-  tenantId: string; authorId: string; startsOn: string; endsOn: string; reason: string;
-}): Promise<{ noticeError: string | null }> {
-  throw new NotOnApiError("Online classes");
-}
-
-/**
- * Ends a remote block so school is back in person from `backOn`. A block
- * that hasn't started yet by then is removed outright (cancelled); one
- * already under way is cut short to the day before. Tells everyone either way.
- */
-export async function endRemoteDays(input: {
-  remoteDay: RemoteDay; backOn: string; tenantId: string; authorId: string;
-}): Promise<{ noticeError: string | null }> {
-  throw new NotOnApiError("Online classes");
 }

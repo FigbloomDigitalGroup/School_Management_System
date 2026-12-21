@@ -224,20 +224,20 @@ export function grantNotice(p: { title: string; subjectName: string }, input: Pi
 }
 
 /** Every learner's own terms and excusal on one paper (staff who may set it only). */
-export async function fetchPaperOverrides(paperId: string): Promise<{ overrides: Map<string, ExamOverride>; excusals: Map<string, ExamExcusal> }> {
+export async function fetchPaperOverrides(_paperId: string): Promise<{ overrides: Map<string, ExamOverride>; excusals: Map<string, ExamExcusal> }> {
   throw new NotOnApiError("Exam extensions and excusals");
 }
 
 /** Gives these learners their own terms. Returns the logins of those who have one, to tell them. */
-export async function setExamOverride(paperId: string, studentIds: string[], input: OverrideInput): Promise<string[]> {
+export async function setExamOverride(_paperId: string, _studentIds: string[], _input: OverrideInput): Promise<string[]> {
   throw new NotOnApiError("Exam extensions and excusals");
 }
 
-export async function clearExamOverride(paperId: string, studentId: string): Promise<void> {
+export async function clearExamOverride(_paperId: string, _studentId: string): Promise<void> {
   throw new NotOnApiError("Exam extensions and excusals");
 }
 
-export async function setExamExcusal(paperId: string, studentId: string, excused: boolean, reason: string): Promise<void> {
+export async function setExamExcusal(_paperId: string, _studentId: string, _excused: boolean, _reason: string): Promise<void> {
   throw new NotOnApiError("Exam extensions and excusals");
 }
 
@@ -246,7 +246,7 @@ export async function setExamExcusal(paperId: string, studentId: string, excused
  * them, then a push. A push failure comes back for the caller to show; the
  * notice is already there.
  */
-export async function notifyExamGrant(input: {
+export async function notifyExamGrant(_input: {
   tenantId: string; authorId: string; profileIds: string[];
   paper: Pick<ExamPaperRow, "title" | "subjectName">; grant: OverrideInput;
 }): Promise<{ pushError: string | null }> {
@@ -256,7 +256,7 @@ export async function notifyExamGrant(input: {
 /** Missed / excused marks for one exam and subject, keyed by learner, for the Gradebook. */
 export async function fetchMarkAbsences(
   examId: string, subjectId: string, studentIds: string[],
-  /** Needed on the API (a paper belongs to a class); ignored on Supabase. */
+  /** Needed because a paper belongs to a class. */
   classId?: string,
 ): Promise<Record<string, MarkAbsence>> {
   return apiFetchMarkAbsences(examId, subjectId, studentIds, classId);
@@ -272,11 +272,6 @@ export interface LearnerExamState {
   submittedAt: string | null;
   deadline: string | null;
   status: LearnerPaperStatus;
-}
-
-/** One learner's standing on every published online paper for their class (learner_exam_states), by paper id. */
-export async function fetchLearnerExamStates(studentId: string): Promise<Map<string, LearnerExamState>> {
-  throw new NotOnApiError("Exam extensions and excusals");
 }
 
 /** Subjects of one exam this learner has no score in because they missed the paper or were excused (published only). */

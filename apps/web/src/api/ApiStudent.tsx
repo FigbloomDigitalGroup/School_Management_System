@@ -11,8 +11,7 @@ import { Lazy } from "./pages/Lazy";
 const StudentToday = lazy(() => import("../screens/student/Today").then((m) => ({ default: m.StudentToday })));
 
 /**
- * The console of a learner on the new API: the same menu and shell as the Supabase app's StudentShell (App.tsx), without the parts that
- * read Supabase (the unread chat badge). Its pages are registered in `pages/student*.pages.tsx`, like every other area's, and every
+ * The console of a learner on the new API: the menu and shell, with no unread chat badge. Its pages are registered in `pages/student*.pages.tsx`, like every other area's, and every
  * student menu entry that is not registered there is hidden and sends the learner home. The learner's own record, class, work, notices
  * and marks load once for every page (StudentDataProvider). Which learner is "me" is decided by the server on every read, from the
  * login: a login whose learner was archived or whose login was revoked gets no record and each page says so.

@@ -58,7 +58,7 @@ export const AI_COMMENT_BATCH = 15;
 
 /** Draft comments for up to AI_COMMENT_BATCH learners; split a class with chunk(). */
 export async function draftReportComments(
-  who: "teacher" | "principal" | "both", learners: AiLearner[],
+  _who: "teacher" | "principal" | "both", _learners: AiLearner[],
 ): Promise<{ ref: string; teacher: string; principal: string }[]> {
   throw new NotOnApiError("AI report card comment drafting");
 }
@@ -102,7 +102,7 @@ export function questionDraftsFromAi(questions: AiQuestion[]): QuestionDraft[] {
   });
 }
 
-export async function draftQuestions(req: QuestionRequest): Promise<QuestionDraft[]> {
+export async function draftQuestions(_req: QuestionRequest): Promise<QuestionDraft[]> {
   throw new NotOnApiError("AI question drafting");
 }
 
@@ -119,7 +119,7 @@ export interface PaperImportRequest {
 }
 
 /** Bloom reads an existing paper and returns it as builder drafts, flagged where the teacher should check. */
-export async function importPaperWithAi(req: PaperImportRequest): Promise<PaperImportDraft> {
+export async function importPaperWithAi(_req: PaperImportRequest): Promise<PaperImportDraft> {
   throw new NotOnApiError("AI paper import");
 }
 
@@ -134,7 +134,7 @@ export interface HomeworkDraftRequest {
   notes?: string;
 }
 
-export async function draftHomework(req: HomeworkDraftRequest): Promise<{ title: string; body: string; guide: ParentGuide }> {
+export async function draftHomework(_req: HomeworkDraftRequest): Promise<{ title: string; body: string; guide: ParentGuide }> {
   throw new NotOnApiError("AI homework drafting");
 }
 
@@ -143,13 +143,13 @@ export async function draftHomework(req: HomeworkDraftRequest): Promise<{ title:
 export type MessageTone = "warm" | "formal" | "brief";
 export type MessageLanguage = "en" | "sw" | "both";
 
-export async function draftMessage(input: {
+export async function draftMessage(_input: {
   notes: string; audience: string; tone: MessageTone; language: MessageLanguage; schoolName?: string;
 }): Promise<{ subject: string; body: string }> {
   throw new NotOnApiError("AI message drafting");
 }
 
-export async function translateMessage(subject: string, body: string, to: "sw" | "en"): Promise<{ subject: string; body: string }> {
+export async function translateMessage(_subject: string, _body: string, _to: "sw" | "en"): Promise<{ subject: string; body: string }> {
   throw new NotOnApiError("AI message translation");
 }
 

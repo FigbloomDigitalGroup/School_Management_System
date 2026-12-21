@@ -264,21 +264,6 @@ export interface PrepareInput {
   options: ReportCardOptions;
 }
 
-/** Works out every active learner's card for one class and term. Reads only — saveReportCards() stores them. */
-export async function prepareClassReportCards(p: PrepareInput): Promise<ReportCardData[]> {
-  throw new NotOnApiError("Preparing draft report cards");
-  // A card holds one term's marks. An exam of another term (a selection left over from the term that was on screen before, FIG-1387) is
-  // refused, not dropped: a card must never be stored with marks the office did not choose for this term.
-  // CBE classes are judged on a rubric (null for 8-4-4 Forms): their cards carry its key and the core competencies.
-
-
-  // A card counts only the marks published to the class for that subject, the same rule as the family's Results screen: a card that went
-  // out must not give families a mark their marks screen still hides, nor a mean or position worked out from it (FIG-1388).
-
-  // Columns in the order the exams went out, unpublished last, then by name.
-
-}
-
 /**
  * Each learner's attendance for the term, counted in the school's current mode (FIG-1514): both registers, an afternoon absence of a
  * learner signed out early left out. `days` is the number of counted units: register entries by session, learner-days by day.
@@ -313,8 +298,8 @@ export interface StoredReportCard {
   publishedAt: string | null;
   preparedAt: string;
   /**
-   * API build only (W2.9): whether the newest published card holds these comments. null = nothing published yet, true = it does,
-   * false = changed since it was sent (they reach families with the next publication). Left out on Supabase.
+   * (W2.9) Whether the newest published card holds these comments. null = nothing published yet, true = it does,
+   * false = changed since it was sent (they reach families with the next publication).
    */
   onPublishedCard?: boolean | null;
 }
@@ -352,12 +337,12 @@ export async function saveReportCardComments(
   return saveOnApi(id, card, comments);
 }
 
-/** The class teacher's comment, for a class teacher (admins may use it too). On the API build it sends the class teacher's text only, and pass the card as the third argument. */
+/** The class teacher's comment, for a class teacher (admins may use it too). It sends the class teacher's text only; pass the card as the third argument. */
 export async function saveTeacherComment(id: string, comment: string, card?: Pick<StoredReportCard, "termId" | "classId">): Promise<void> {
   return saveOnApi(id, card, { teacher: comment });
 }
 
-/** Sends cards out to families (or withdraws them on Supabase; withdrawing published cards is refused on the API per N11). */
+/** Sends cards out to families. Withdrawing published cards is refused (N11). */
 export async function setReportCardsPublished(ids: string[], published: boolean): Promise<void> {
   if (!published) throw new NotOnApiError("Withdrawing published report cards");
   if (!ids.length) return;
@@ -366,7 +351,7 @@ export async function setReportCardsPublished(ids: string[], published: boolean)
 }
 
 /** A family's (or learner's) published cards, newest term first. RLS returns only their own. */
-export async function fetchMyReportCards(studentIds: string[]): Promise<StoredReportCard[]> {
+export async function fetchMyReportCards(_studentIds: string[]): Promise<StoredReportCard[]> {
   throw new NotOnApiError("Family report cards");
 }
 
@@ -398,9 +383,9 @@ export async function fetchUnpublishedMarks(classId: string, examIds: string[]):
 }
 
 /**
- * One exam of the choice list. On the API build an exam is every assessment of the class that shares a title, so it also carries the
+ * One exam of the choice list. An exam is every assessment of the class that shares a title, so it also carries the
  * assessments behind it: `assessmentIds` all of them (for the unpublished-marks check), `publishedAssessmentIds` those that can count on a
- * card (what `POST /report-cards` takes). Supabase exams carry neither: the exam's own id is the id.
+ * card (what `POST /report-cards` takes).
  */
 export interface ExamChoice {
   id: string;
@@ -418,7 +403,7 @@ export function assessmentIdsOf(exams: ExamChoice[], chosen: string[], which: "c
   return [...new Set(ids)];
 }
 
-/** `classId` narrows the API build's list to that class and groups it by title; Supabase exams are not per class, so it is ignored there. */
+/** `classId` narrows the list to that class and groups it by title. */
 export async function fetchTermExams(termId: string, classId?: string): Promise<ExamChoice[]> {
   return apiFetchTermExams(termId, classId);
 }

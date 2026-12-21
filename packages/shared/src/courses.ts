@@ -63,7 +63,7 @@ export interface InstructorSectionRow extends CourseSection {
  * class_teacher_id-style homeroom-owner concept, since higher-ed has none.
  */
 export async function fetchInstructorSections(tenantId: string, instructorId: string): Promise<InstructorSectionRow[]> {
-  // On the API "mine" is decided by the server from the signed-in person's own staff record (GET /me/teaching/he-sections).
+  // "Mine" is decided by the server from the signed-in person's own staff record (GET /me/teaching/he-sections).
   return apiFetchInstructorSections(tenantId, instructorId);
 }
 
@@ -101,34 +101,34 @@ export async function setEnrollmentStatus(enrollmentId: string, status: Enrollme
 
 // ---------------------------------------------------------------- schedule
 
-/** API build only: a section's weekly meetings (weekday, start and end time, an optional kind and room) for the Schedule window. */
+/** A section's weekly meetings (weekday, start and end time, an optional kind and room) for the Schedule window. */
 export async function fetchSectionMeetings(sectionId: string): Promise<SectionMeeting[]> {
   return apiFetchSectionMeetings(sectionId);
 }
 
-/** API build only: adds one weekly meeting to a section. */
+/** Adds one weekly meeting to a section. */
 export async function addSectionMeeting(sectionId: string, meeting: NewSectionMeeting): Promise<SectionMeeting> {
   return apiAddSectionMeeting(sectionId, meeting);
 }
 
-/** API build only: changes one active weekly meeting of a section. */
+/** Changes one active weekly meeting of a section. */
 export async function updateSectionMeeting(meetingId: string, meeting: NewSectionMeeting): Promise<SectionMeeting> {
   return apiUpdateSectionMeeting(meetingId, meeting);
 }
 
-/** API build only: archives one weekly meeting of a section. */
+/** Archives one weekly meeting of a section. */
 export async function archiveSectionMeeting(meetingId: string): Promise<void> {
   return apiArchiveSectionMeeting(meetingId);
 }
 
-export async function fetchSectionTimetableSlots(sectionId: string): Promise<{ day: Weekday; start_time: string; label: string; room: string | null }[]> {
+export async function fetchSectionTimetableSlots(_sectionId: string): Promise<{ day: Weekday; start_time: string; label: string; room: string | null }[]> {
   throw new NotOnApiError("A section's schedule");
 }
 
 export async function saveSectionTimetable(
-  tenantId: string,
-  sectionId: string,
-  slots: { day: Weekday; start_time: string; label: string; room: string | null }[],
+  _tenantId: string,
+  _sectionId: string,
+  _slots: { day: Weekday; start_time: string; label: string; room: string | null }[],
 ): Promise<void> {
   throw new NotOnApiError("A section's schedule");
 }
@@ -138,7 +138,7 @@ export async function saveSectionTimetable(
  * the higher-ed equivalent of fetchClassTimetable(classId), except many
  * sections feed one grid instead of one class.
  */
-export async function fetchStudentSchedule(studentId: string): Promise<Record<Weekday, TimetableRow[]>> {
+export async function fetchStudentSchedule(_studentId: string): Promise<Record<Weekday, TimetableRow[]>> {
   // No read of a learner's own sections on the API (finding student-10): the page says so instead of asking (studentCapabilities().sectionTimetable).
   throw new NotOnApiError("A higher-education learner's timetable");
 

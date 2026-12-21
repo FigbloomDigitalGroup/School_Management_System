@@ -147,7 +147,7 @@ export async function apiSubmitPaymentProof(input: {
  * administrator may change them. Nothing here asks for the school profile, which a parent may not read. The record is read fresh each
  * time, not from the session's kept copy: a payer must never be shown a paybill the school has since changed.
  *
- * As on Supabase: null when the school has set no paybill, till or bank (a note alone is not a way to pay), and null when the school
+ * Null when the school has set no paybill, till or bank (a note alone is not a way to pay), and null when the school
  * cannot be read by this person (403 or 404, the way row security hides the row). Any other failure (offline, a server error) is thrown.
  */
 export async function apiFetchPaymentMethods(tenantId: string): Promise<PaymentMethods | null> {
@@ -194,10 +194,10 @@ export async function apiFetchMpesaPromptAvailable(tenantId: string): Promise<bo
  *
  * The API has no read of one invoice's proofs: they come with the invoice on the child's fees (`GET .../me/children/{learnerId}/fees`,
  * the `proofs` of each invoice), so the invoice is found among the caller's own children, as the M-Pesa read-back does. An invoice that
- * is not one of theirs has no proofs for them: an empty list, as Supabase's row security gives. Read fresh every time, so a proof just
+ * is not one of theirs has no proofs for them: an empty list. Read fresh every time, so a proof just
  * sent is in the list.
  *
- * Differences from Supabase: a proof never carries a stored file here (`file_path` is null; the API keeps the file's name only), and
+ * A proof never carries a stored file here (`file_path` is null; the API keeps the file's name only), and
  * `uploaded_at` is the API's `created_at`.
  */
 export async function apiListPaymentProofs(invoiceId: string): Promise<PaymentProof[]> {

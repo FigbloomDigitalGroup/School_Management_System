@@ -25,7 +25,7 @@ import type { components } from "./schema";
  * `GET /v1/tenants/{tenantId}/me/children...` and needs `resource.family.read`; which learners are "my children" is decided by the
  * server on every call (apps/api/docs/FAMILY-READS.md), so nothing here filters by guardian.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - Money is `*_minor`; mapped to `*_cents`.
  *  - The API has no "current term" for a parent: "this term's invoice" is the newest invoice that is not voided.
  *  - A mark has its own `max_score`; the screens work in percent, so a mark is turned into a percentage (and keeps the raw score).
@@ -173,7 +173,7 @@ export async function apiFetchExamAbsences(studentId: string, examId: string): P
 
 // ---------------------------------------------------------------- CBE results
 
-/** The child's published strand results, per learning area the latest assessment (as `loadPublishedCbeResults` does on Supabase). */
+/** The child's published strand results, per learning area the latest assessment. */
 export function cbeAreasFromResults(cbe: FamilyResults["cbe_results"], country: string, level: ClassLevel): CbeLearningAreaResult[] {
   const rubric = rubricFor(country, level) ?? [];
   const latest = new Map<string, { id: string; on: string }>();

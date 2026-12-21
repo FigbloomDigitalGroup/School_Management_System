@@ -47,7 +47,7 @@ export async function updateMyProfile(id: string, fields: { full_name?: string; 
  * Replace an admin-issued password with one of the person's own, and clear
  * the "choose your own password" prompt that came with it.
  */
-export async function setMyPassword(id: string, password: string): Promise<void> {
+export async function setMyPassword(_id: string, _password: string): Promise<void> {
   // On the API a new password needs the current one: screens call apiChangePassword (authApi.ts) instead.
   throw new NotOnApiError("Setting a password without the current one");
 }

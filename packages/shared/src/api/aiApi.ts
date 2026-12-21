@@ -13,7 +13,7 @@ import { currentAcademicYear, listAcademicTerms, listApiSubjects, listClasses } 
 /**
  * AI and Bloom on apps/api (contract bloom-school/1): the API side of ai.ts, aiChat.ts, aiHelper.ts and guide.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - `GET /v1/tenants/{tenantId}/ai/status` reports `enabled_for_school`, `provider_configured`, `circuit`, `allowed_scopes`
  *    and `tools` (empty). It has no monthly token allowance or search counters.
  *  - `POST /v1/tenants/{tenantId}/ai/query` is chat-only (`bloom-school/1`, 4,000-character prompts, no tools, no web search,

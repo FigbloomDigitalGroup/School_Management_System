@@ -19,6 +19,27 @@ Privileged actors: `super_admin`, `org_admin`, `school_admin`, and any holder of
 - No SMS OTP MFA (SMS provider absent).
 - No claim of MFA compliance in audits until enforcement ships.
 
+## Optional mode (`MFA_ENFORCEMENT=optional`, 2026-12-21)
+
+Production and staging are set to `MFA_ENFORCEMENT=optional` in `infra/lib/service-stack.ts` (it takes effect when the API stack is deployed). Nobody is forced to set up two-step; each person chooses.
+
+- **No migration, no database change.** `auth_mfa_state(uuid, uuid, text[])` still returns `(required, assured, enrolled)` as before (it is a live contract).
+  The API reads it and, in this mode, treats `required` as false (`loadMfaState`). The question the API asks is `mfaAsked(config, state)`: under `enforce` it is
+  `required` (the role decides), under `optional` it is `enrolled` (the person decides). `assertMfaAssurance` and `GET /v1/auth/mfa/status` (`next`) both use it.
+- **What a person sees.** Sign-in never sends anyone to enrol (`next` is `none` until they have a factor). On the web, the account page's "Two-step verification" card
+  has **Set up**; platform and organization administrators have no account page, so the same card is in the avatar menu ("Two-step verification"). The phone has no
+  set-up screen: it only shows the existing code prompt to someone who turned it on from the web.
+- **Once on, it is real.** An enrolled person is asked for a code on every new session (`403 mfa_required`, `next: "challenge"`); the session that finished the set-up
+  is already assured. A half-finished set-up (`mfa_factors.verified_at` still empty) asks for nothing. A recovery code opens a session; `POST /v1/auth/mfa/disable` turns it
+  off again (password confirmation needed) and leaves no session locked out.
+- **Already-enrolled administrators stay protected**: they are enrolled, so they are still asked. A demo-code account (migration 171) counts as enrolled, so it is
+  still asked for its fixed code.
+- **Lost phone and recovery codes** are unchanged: a school administrator's `POST /v1/auth/mfa/admin-reset`, a platform administrator's reset, and the operator command
+  `mfa-reset` all still work and do not depend on the mode.
+- **Config rules.** `MFA_ENFORCEMENT` is `enforce` (default), `optional` or `off`. `off` is refused outside local/test. `MFA_REQUIRED_ROLES` cannot be combined with
+  `optional` (optional means nobody is forced), and the API refuses to start with both. Going back to the role-based rule is one setting: `MFA_ENFORCEMENT=enforce`.
+- `GET /v1/auth/mfa/status` reports the mode in `enforcement`; the web card reads it, so the same web build is right in both modes.
+
 ## Demo step codes (migration 171, 2026-12-09)
 
 Enforcement shipped in migration 088: platform and organisation administrators, school administrators and anyone holding the Fees area are always asked

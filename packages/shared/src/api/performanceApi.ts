@@ -17,10 +17,9 @@ import { yearSortKey } from "../levels";
 /**
  * Performance over time on apps/api (the grades slice): the API side of performanceData.ts.
  *
- * Supabase worked these figures out in the database (class_exam_performance and friends). The API has no such report (its
- * academics summary is counts only), so they are worked out here from the papers (assessments of kind "exam") that are out
- * (published or closed) and their marks. Like Supabase, only published results count, so an exam still being entered never
- * pulls a mean down. A paper is out of its own `max_score`, so every mark is turned into a percentage first: a mean over
+ * The API has no such report (its academics summary is counts only), so the figures are worked out here from the papers
+ * (assessments of kind "exam") that are out (published or closed) and their marks. Only published results count, so an
+ * exam still being entered never pulls a mean down. A paper is out of its own `max_score`, so every mark is turned into a percentage first: a mean over
  * exams with different totals is then still a mean.
  *
  * What a person may read decides what they get: classes and papers of the classes a plain teacher teaches are readable,
@@ -259,7 +258,7 @@ export interface PerformanceInput {
   teachers: ReadonlyMap<string, { id: string; name: string | null }>;
 }
 
-/** When an exam first went out: the earliest publication of any of its papers (like Supabase's exam-level date). */
+/** When an exam first went out: the earliest publication of any of its papers. */
 function publishedAtByExam(papers: readonly ApiAssessment[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const p of papers) {

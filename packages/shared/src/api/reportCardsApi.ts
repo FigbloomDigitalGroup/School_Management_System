@@ -18,7 +18,7 @@ import { byYear, classGroupFromApi, listAcademicTerms, listAcademicYears, listAp
 /**
  * Report cards and core competencies on apps/api: the API side of reportCards.ts and competencies.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - `POST /v1/tenants/{tenantId}/report-cards` publishes one class-level snapshot immediately (no draft state, no
  *    withdraw/unpublish). W2.9 (apps/api/docs/REPORT-CARDS-OPTIONS.md) adds `assessment_ids` (which assessments count) and
  *    `options` (position, attendance, fees, next term date; `show_activities` is refused, so it is never sent), and the

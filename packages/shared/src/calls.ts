@@ -148,12 +148,12 @@ export async function joinCall(callId: string): Promise<RoomPass & { call: Call 
 }
 
 /** accepted / declined (the callee), missed (the caller giving up), ended (either). */
-export async function setCallStatus(callId: string, status: Exclude<CallStatus, "ringing">): Promise<Call> {
+export async function setCallStatus(_callId: string, _status: Exclude<CallStatus, "ringing">): Promise<Call> {
   throw new NotOnApiError("Calls");
 }
 
 /** Calls this person made or got, newest first. */
-export async function fetchCallLog(profileId: string, limit = 30): Promise<Call[]> {
+export async function fetchCallLog(_profileId: string, _limit = 30): Promise<Call[]> {
   throw new NotOnApiError("Calls");
 }
 
@@ -162,7 +162,7 @@ export async function fetchCallLog(profileId: string, limit = 30): Promise<Call[
  * and for how long, never anything said. calls_read lets in anyone with the
  * communication area.
  */
-export async function fetchSchoolCallLog(tenantId: string, limit = 500): Promise<Call[]> {
+export async function fetchSchoolCallLog(_tenantId: string, _limit = 500): Promise<Call[]> {
   throw new NotOnApiError("Calls");
 }
 
@@ -171,18 +171,18 @@ export async function fetchSchoolCallLog(tenantId: string, limit = 500): Promise
  * applies calls_read, so only their own calls arrive (an admin's would also
  * see the school's, hence the filter on their id).
  */
-export function subscribeMyCalls(profileId: string, onChange: (call: Call) => void): () => void {
+export function subscribeMyCalls(_profileId: string, _onChange: (call: Call) => void): () => void {
   // Calls are not in the API contract (C13): there is nothing to poll. Callers check `chatCapabilities().calls` first, or use the phone's subscribeSafely.
   throw new NotOnApiError("Calls");
 }
 
 /** Live classes running now in some classes (a learner's one, a parent's children's). */
-export async function fetchRunningLiveClasses(classIds?: string[]): Promise<LiveClass[]> {
+export async function fetchRunningLiveClasses(_classIds?: string[]): Promise<LiveClass[]> {
   throw new NotOnApiError("Live classes");
 }
 
 /** Any live class starting or ending in this school. */
-export function subscribeLiveClasses(tenantId: string, onChange: () => void): () => void {
+export function subscribeLiveClasses(_tenantId: string, _onChange: () => void): () => void {
   // Live classes are not in the API contract either (C13): nothing to poll. See subscribeMyCalls.
   throw new NotOnApiError("Live classes");
 }

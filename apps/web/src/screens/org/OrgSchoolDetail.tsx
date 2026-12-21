@@ -13,7 +13,7 @@ import { SchoolAccessPanel } from "./SchoolAccessPanel";
 
 /**
  * Aggregate figures (same organization_tenant_summary the schools list
- * reads) plus an "Open school console" entry point. On the API build, the
+ * reads) plus an "Open school console" entry point. The
  * school authorizes this with tenant.read and the console shows only delegated areas.
  */
 export function OrgSchoolDetail() {
@@ -86,7 +86,7 @@ export function OrgSchoolDetail() {
           caps.schoolKind
             ? `${school.institution_type === "higher_ed" ? (school.higher_ed_subtype ? HIGHER_ED_SUBTYPE_LABEL[school.higher_ed_subtype] : "Higher-ed institution") : "K-12 school"}${school.delivery_mode !== "in_person" ? ` · ${DELIVERY_MODE_LABEL[school.delivery_mode]}` : ""}`
             : null,
-          // Supabase: when the school was last updated. The API has no update time, so its page keeps the web address instead.
+          // When the school was last updated. The API has no update time, so the page keeps the web address instead.
           caps.schoolUpdated
             ? `last updated ${new Date(school.updated_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`
             : school.slug ? `schoolmanagement.figbloom.org/s/${school.slug}` : null,

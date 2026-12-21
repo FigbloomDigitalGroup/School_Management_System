@@ -5,7 +5,7 @@ import { accentFor } from "../../theme";
 import { useChild, useChildren, useTenantId } from "../../data";
 import { Skeleton } from "../../components/Skeleton";
 import { BusMap } from "../../components/BusMap";
-import { PHONE_POLL_MS, recheckMs } from "../../lib/pollEnv";
+import { PHONE_POLL_MS } from "../../lib/pollEnv";
 import { useRouteTrace } from "../../lib/useRouteTrace";
 import { useTheme } from "../../ui/ThemeContext";
 
@@ -15,14 +15,6 @@ const NO_STOPS: BusOnRoute["stops"] = [];
 interface Ride { childId: string; first: string; bus: BusOnRoute | null; routeName: string | null; stopName: string | null }
 
 const ICON: Record<BusUpdate["kind"], string> = { trip_started: "🚌", distance: "📍", arrived: "✅", delay: "⏱", boarded: "🟢", alighted: "🏠", absent: "⚠️", breakdown: "🛠" };
-/**
- * Positions arrive live (subscribeVehiclePositions); this slower refresh is the safety net for a
- * dropped connection or a missed event, and it re-reads which bus a child rides. On the API build
- * there is no live feed (and a family may not read the fleet): this read is how the bus moves, so it
- * runs at PHONE_POLL_MS.bus (10 s) there. It pauses while the app is in the background and asks once
- * more when the app is back in front (src/lib/pollEnv.ts).
- */
-const REFRESH_MS = 30_000;
 /** "Updated 2 min ago" and the on-the-road dot are re-worked this often between pings. */
 const CLOCK_MS = 15_000;
 
@@ -81,7 +73,7 @@ export function ParentBus() {
 
   useEffect(() => {
     void load();
-    const stopRefresh = startPolling(load, { intervalMs: recheckMs(REFRESH_MS, PHONE_POLL_MS.bus) });
+    const stopRefresh = startPolling(load, { intervalMs: PHONE_POLL_MS.bus });
     const off = subscribeBusUpdates(tenantId, (u) => {
       if (u.student_ids.some((id) => ids.includes(id))) setUpdates((prev) => [u, ...prev.filter((p) => p.id !== u.id)]);
     });

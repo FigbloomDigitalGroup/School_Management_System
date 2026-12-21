@@ -14,8 +14,8 @@ import type { components } from "./schema";
 /**
  * The teacher's CBE strand gradebook on apps/api: the API side of cbeData.ts (fetchCbeAssessments, createCbeAssessment,
  * fetchStrandsForGrade, addSchoolStrand, fetchCbeEntries, saveCbeEntries, publishCbeAssessment). The routes are in
- * apps/api/src/http/routes/academicsCbe.ts. The shared types stay the ones the screens already use; the differences
- * from Supabase are handled here, not in the screens:
+ * apps/api/src/http/routes/academicsCbe.ts. The shared types stay the ones the screens already use; where the API differs,
+ * that is handled here, not in the screens:
  *
  *  - An assessment belongs to a LEARNING AREA, not a subject. The screens pass a subject id, so it is turned into its
  *    learning area first (`apiLearningAreaOfSubject`). The API stores `subjects.learning_area_id` (migration 160) and
@@ -292,7 +292,7 @@ export async function apiSaveCbeEntries(input: {
 
 /**
  * Publishes an assessment. The API only checks that it is still a draft; the screens hold the "every cell judged" rule
- * themselves (Publish stays disabled until the grid is full), as they do on Supabase.
+ * themselves (Publish stays disabled until the grid is full).
  */
 export async function apiPublishCbeAssessment(assessmentId: string): Promise<void> {
   const tenantId = activeTenantId();

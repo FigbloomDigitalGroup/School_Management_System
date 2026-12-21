@@ -1,8 +1,8 @@
-import { groupFeeItems, targetYearLabel, totalCents, yearGroupKey, yearLabel, yearSortKey, type ApiFee, type ClassLevel, type FeeBand, type FeeItem, type YearGroup } from "@figbloom/shared";
+import { groupFeeItems, totalCents, yearGroupKey, yearLabel, yearSortKey, type ApiFee, type ClassLevel, type FeeBand, type FeeItem, type YearGroup } from "@figbloom/shared";
 import { yearNumberLabel } from "./FeeStructureView";
 
 /**
- * The Fees page's "fee items" card, on the API build: which of the term's fee items count towards what a learner pays EVERY TERM.
+ * The Fees page's "fee items" card: which of the term's fee items count towards what a learner pays EVERY TERM.
  *
  * The card used to add up every item of the term. With the fee structure that is no longer a learner's bill: a once-a-year fee is billed in one
  * term only, a new-comers-only fee once to a learner marked as a new admission, an optional fee only to the learners who chose it, an activity fee
@@ -143,11 +143,9 @@ function schoolWideBands(items: readonly FeeItem[]): CardBand[] {
  * The card's groups, youngest first. The school-wide items (every learner, boarders, day scholars) come first as one group. Year-group items form one
  * group per run of neighbouring years that pay the same, each listing one year's fees and totalling one year's amount.
  *
- * `groups` is the school's year groups on the API build (empty when they could not be read: the labels are then "Form N"), and null on the Supabase
- * build, whose items carry a level and keep the shared grouping in threes ("Grade 1–3") exactly as before.
+ * `groups` is the school's year groups (empty when they could not be read: the labels are then "Form N").
  */
-export function cardBands(items: readonly FeeItem[], groups: readonly YearGroup[] | null): CardBand[] {
-  if (groups === null) return groupFeeItems([...items]);
+export function cardBands(items: readonly FeeItem[], groups: readonly YearGroup[]): CardBand[] {
   // a fee that names a level (migration 187) is for one year group alone: Grade 1 and PP1 are then two groups, not one "PP1 / Grade 1"
   if (items.some((i) => i.applies_to === "form_level" && i.form_level != null && i.level)) return levelAwareBands(items, groups);
 
@@ -219,19 +217,18 @@ function levelAwareBands(items: readonly FeeItem[], groups: readonly YearGroup[]
 }
 
 /**
- * Who pays an item, said under its name when its group is opened: "Every learner", "Boarders only", "Grade 8–9 only". A year-group item on the API
- * build takes its group's name; on the Supabase build (`groups` null) its group is a third of the grades, so it names its own year.
+ * Who pays an item, said under its name when its group is opened: "Every learner", "Boarders only", "Grade 8–9 only". A year-group item
+ * takes its group's name.
  */
-export function audienceLine(item: FeeItem, band: Pick<FeeBand, "label">, groups: readonly YearGroup[] | null): string {
+export function audienceLine(item: FeeItem, band: Pick<FeeBand, "label">, groups?: readonly YearGroup[]): string {
   switch (item.applies_to) {
     case "all": return "Every learner";
     case "boarders": return "Boarders only";
     case "day": return "Day scholars only";
     default: {
-      if (groups === null) return `${targetYearLabel(item.level, item.form_level ?? 0)} only`;
       // a fee that names no level reaches every class at its number: said as all of them, whichever year group's list it is shown in
-      const sameNumber = item.level || item.form_level == null ? [] : groups.filter((g) => g.year === item.form_level);
-      return sameNumber.length > 1 ? `${yearNumberLabel(item.form_level!, groups)} only` : `${band.label} only`;
+      const sameNumber = !groups || item.level || item.form_level == null ? [] : groups.filter((g) => g.year === item.form_level);
+      return sameNumber.length > 1 ? `${yearNumberLabel(item.form_level!, groups!)} only` : `${band.label} only`;
     }
   }
 }

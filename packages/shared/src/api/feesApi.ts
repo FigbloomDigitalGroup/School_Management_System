@@ -13,7 +13,7 @@ import { classGroupFromApi, currentAcademicYear, listAcademicTerms, listAcademic
 /**
  * The office side of fees on apps/api (FIG-1891): the API side of adminFees.ts and feeStructure.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - Money is in `*_minor` (cents); mapped to `*_cents` for the screens.
  *  - Fee items are archived via POST .../archive rather than hard-deleted. Their `level` is the API's `education_level`: null on a fee that
  *    names no level (every fee made before migration 187), which then reaches every class at its year number.

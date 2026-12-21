@@ -41,19 +41,14 @@ export function ParentFees() {
 
   const [proofReload, setProofReload] = useState(0);
   const can = parentCapabilities();
-  // Whether this school can send a prompt: the capability, and on the API build the school's own connection (its answer arrives a moment after the page).
+  // Whether this school can send a prompt: the capability, and the school's own connection (its answer arrives a moment after the page).
   const prompt = useMpesaPrompt(tenant.id, can.mpesaPrompt);
-  // On the API the invoice and its proofs come with the child's fees (they are already in `child`); only Supabase asks again.
+  // The invoice and its proofs come with the child's fees (they are already in `child`).
 
-  const { data: sbInvoiceId, loading: sbInvoiceLoading } = useAsync(
-    () => (Promise.resolve(null)),
-    [child?.id, true],
-    { cache: false },
-  );
   const invoiceId = (child?.invoiceId ?? null);
   // Tagged with the invoice they belong to: after a child switch the previous
   // child's proofs must not show, but a reload after an upload keeps the list up.
-  const { data: proofsFor, loading: proofsLoading } = useAsync(
+  const { loading: proofsLoading } = useAsync(
     async () => ({ invoiceId, proofs: ([] as PaymentProof[]) }),
     [invoiceId, proofReload, true],
     { cache: false },
@@ -235,7 +230,7 @@ export function ParentFees() {
                   school={{ paybill: tenant.payment_paybill, till: tenant.payment_till }}
                   disabled={false}
                   files={can.paymentProofFiles}
-                  // On the API the proofs come with the child's fees, so they are read again with them; Supabase asks for the list.
+                  // The proofs come with the child's fees, so they are read again with them.
                   onSent={() => { setProofReload((n) => n + 1); reload(); }}
                 />
               ) : (

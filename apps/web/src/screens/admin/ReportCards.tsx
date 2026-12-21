@@ -172,18 +172,6 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
     setReloadKey((k) => k + 1);
   });
 
-  const fillComments = () => run("fill", async () => {
-    let n = 0;
-    for (const c of drafts) {
-      const first = c.data.learner.name.split(" ")[0] ?? "";
-      const patch: { teacher?: string; principal?: string } = {};
-      if (!c.teacherComment) patch.teacher = suggestComment(c.data.summary.grade, first, "teacher");
-      if (!c.principalComment) patch.principal = suggestComment(c.data.summary.grade, first, "principal");
-      if (patch.teacher || patch.principal) { await saveReportCardComments(c.id, patch); n++; }
-    }
-    toast(n ? `Suggested comments added to ${n} report cards. Edit any of them before publishing.` : "Every report card already has its comments.");
-    setReloadKey((k) => k + 1);
-  });
 
   const publish = (ids: string[], on: boolean) => run(on ? "publish" : "withdraw", async () => {
     const cards = `${ids.length} report card${ids.length === 1 ? "" : "s"}`;

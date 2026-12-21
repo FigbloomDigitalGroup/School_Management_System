@@ -235,8 +235,13 @@ const ConfigSchema = z.object({
   bloomAiTimeoutMs: z.coerce.number().int().positive().max(60_000).default(10_000),
   /** HMAC key shared with FigBloom AI to sign every request (contract bloom-school/1). Optional until provisioned. */
   bloomAiSigningSecret: z.string().min(32).max(256).optional(),
-  /** MFA enforcement (migration 088). `off` is refused in staging/production. */
-  mfaEnforcement: z.enum(["enforce", "off"]).default("enforce"),
+  /**
+   * MFA enforcement (migration 088). `enforce`: platform, organisation and school administrators and anyone holding the Fees area are
+   * always asked for a two-step code (they must set it up at their first sign-in). `optional`: nobody is forced; a person who has set
+   * two-step up (a verified authenticator, or a demo step code) is asked for it at every sign-in, a person who has not is never asked
+   * (apps/api/docs/MFA-DESIGN.md, "Optional mode"). `off` is refused in staging/production.
+   */
+  mfaEnforcement: z.enum(["enforce", "optional", "off"]).default("enforce"),
   /**
    * Extra school roles for which MFA is mandatory (platform/org/school admins and finance-area holders always are).
    * `student` is not accepted: learners never get two-step sign-in (owner decision 2026-11-25, docs/STUDENT-ACCOUNTS.md).
@@ -607,6 +612,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     config = { ...config, sessionMintHmacKey: LOCAL_SESSION_MINT_HMAC_KEY };
   }
 
+  // Optional two-step means nobody is forced, so a list of roles that are forced contradicts it (it would be silently ignored).
+  if (config.mfaEnforcement === "optional" && config.mfaRequiredRoles.length > 0) {
+    throw new Error("Invalid API config: MFA_REQUIRED_ROLES cannot be combined with MFA_ENFORCEMENT=optional (optional means nobody is forced).");
+  }
+
   if (isStrict(config.appEnv)) assertStrictApiConfig(config, env);
   return config;
 }
@@ -629,8 +639,9 @@ function assertVerifiedTls(url: string, variable: string, kind: "API" | "migrate
 
 /** Staging and production: refuse settings that weaken security instead of silently accepting them. */
 function assertStrictApiConfig(config: AppConfig, env: NodeJS.ProcessEnv): void {
-  if (config.mfaEnforcement !== "enforce") {
-    throw new Error("Invalid API config: MFA_ENFORCEMENT must be 'enforce' outside local/test.");
+  // `optional` is a product decision (nobody is forced, anyone who set it up is asked); only switching the check off is refused here.
+  if (config.mfaEnforcement === "off") {
+    throw new Error("Invalid API config: MFA_ENFORCEMENT must be 'enforce' or 'optional' outside local/test.");
   }
   // Tightening the two-step attempt limit is fine; loosening it is not. Compared as whole numbers
   // (refill per interval, cross-multiplied) so there is no rounding to argue about.

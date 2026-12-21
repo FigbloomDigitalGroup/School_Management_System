@@ -36,15 +36,25 @@ export function mfaRequired(enrolled: boolean): AppError {
   );
 }
 
+/**
+ * `required` is what the person's ROLE needs, and it is only ever true under `enforce`: under `off` (informational, refused in
+ * staging/production) and `optional` (nobody is forced) it is false whatever the role. Whether the person is actually asked for a
+ * code is `mfaAsked`, which under `optional` also follows what they chose.
+ */
 export async function loadMfaState(db: IdentityDb, config: AppConfig, sessionId: string, userId: string): Promise<MfaState> {
-  if (config.mfaEnforcement === "off") {
-    // Informational only: enforcement is disabled (refused in staging/production).
-    const r = await db.query<MfaState>(`SELECT required, assured, enrolled FROM public.auth_mfa_state($1::uuid, $2::uuid, $3::text[])`, [sessionId, userId, config.mfaRequiredRoles]);
-    const row = r.rows[0]!;
-    return { ...row, required: false };
-  }
   const r = await db.query<MfaState>(`SELECT required, assured, enrolled FROM public.auth_mfa_state($1::uuid, $2::uuid, $3::text[])`, [sessionId, userId, config.mfaRequiredRoles]);
-  return r.rows[0]!;
+  const row = r.rows[0]!;
+  return config.mfaEnforcement === "enforce" ? row : { ...row, required: false };
+}
+
+/**
+ * Whether this person has to answer a second step before anything else works. `enforce`: when their role needs it (a person who
+ * set it up without needing it is not asked: docs/web-on-api/account-and-access.md, finding 18). `optional`: when they have it set up
+ * (a verified authenticator, or a demo step code), so what a person chose is honoured and nothing is forced on anyone. `off`: never.
+ */
+export function mfaAsked(config: Pick<AppConfig, "mfaEnforcement">, state: MfaState): boolean {
+  if (config.mfaEnforcement === "optional") return state.enrolled;
+  return state.required;
 }
 
 /** Called from the one function every authenticated route uses (requireSessionAuth). */
@@ -55,7 +65,7 @@ export async function assertMfaAssurance(
 ): Promise<void> {
   if (config.mfaEnforcement === "off" || MFA_ALLOWLIST.has(input.routeKey)) return;
   const state = await loadMfaState(db, config, input.sessionId, input.userId);
-  if (state.required && !state.assured) throw mfaRequired(state.enrolled);
+  if (mfaAsked(config, state) && !state.assured) throw mfaRequired(state.enrolled);
 }
 
 // ---------------------------------------------------------------------------------------------------------

@@ -32,8 +32,7 @@ function figbloomErrorNotice(code: string | null): string {
 type Stage = "checking" | "credentials" | SignInStep;
 
 /**
- * Sign-in on the new API. It starts with a portal choice (Admin, Teacher, Student, Parent, Driver, Other staff: the same first step as the
- * Supabase build), then asks for email and password, or the school's address with a login ID and password (a learner's `ST-0001`, or any
+ * Sign-in on the new API. It starts with a portal choice (Admin, Teacher, Student, Parent, Driver, Other staff), then asks for email and password, or the school's address with a login ID and password (a learner's `ST-0001`, or any
  * login ID the school office hands out; schoolLookupApi.ts turns the address into the school), then whatever the server asks before
  * it lets the session do anything (a new password if the office handed one out, two-step verification), then the school's page.
  *

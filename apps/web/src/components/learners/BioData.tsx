@@ -260,7 +260,7 @@ export function BioDataEditor({ studentId, toast, mode, title = "Bio data", onRe
 }
 
 /**
- * The office's view of who looks after a learner and how to reach them; on Supabase parents keep it current from My account. On the new API a
+ * The office's view of who looks after a learner and how to reach them. A
  * guardian is a contact (a name, a phone, an email) the office adds here; there are no parent sign-ins to invite yet.
  */
 export function GuardianContacts({ studentId, schoolName, tenantId, toast }: { studentId: string; schoolName?: string; tenantId?: string; toast?: ToastFn }) {

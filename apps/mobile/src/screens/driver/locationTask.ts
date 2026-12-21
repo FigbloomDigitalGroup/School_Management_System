@@ -120,11 +120,11 @@ export async function ensureLocationPermissions(): Promise<PermissionResult> {
 }
 
 /**
- * API build: the session token is read from the keychain into memory at app start (lib/apiSwitch.ts `prepareApiSession`), and every ping
+ * The session token is read from the keychain into memory at app start (lib/apiSwitch.ts `prepareApiSession`), and every ping
  * is an authenticated call. The tracker runs in the app's own JavaScript (react-native-background-actions registers it as a headless task
  * of the same runtime), so it sees that same token store; but it must not take its first fix before the store has loaded, or the first
  * ping would go out with no token. `prepareApiSession` is the one shared promise the app's own start-up waits on, so this adds no second
- * read. It never rejects. Supabase builds have no such wait: the login library holds its own session.
+ * read. It never rejects.
  *
  * If the app's process is killed the tracker dies with it (the service is START_NOT_STICKY): nothing restarts it by itself, and opening the
  * app on a live trip starts it again (Trip.tsx, FIG-1488), after the same wait.

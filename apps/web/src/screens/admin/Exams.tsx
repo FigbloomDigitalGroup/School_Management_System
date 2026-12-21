@@ -17,7 +17,7 @@ import { confirmDialog } from "../../components/ui/Confirm";
  * in the Gradebook and publish each class and subject when they are ready, so
  * results go out teacher by teacher, not all at once.
  *
- * On the new system an exam is made of one paper for each class and subject that has a teacher, each out of the exam's total, and the
+ * An exam is made of one paper for each class and subject that has a teacher, each out of the exam's total, and the
  * school office (the Academics area) publishes the papers from here. Renaming an exam renames every paper. "Delete" is "Archive":
  * nothing is removed, the marks and published report cards are kept, and the exam leaves the lists and families' results. Both go paper
  * by paper, so a run that stops part way says how many papers went through and is finished by pressing the same button again.
@@ -37,7 +37,7 @@ export function Exams() {
     return { term, exams: term ? await fetchExamSummaries(term.id) : [] };
   }, [tenant.id, reloadKey]);
 
-  // On the new system "Delete" is Archive (owner decision N10): the exam is kept, with its marks, and leaves the lists.
+  // "Delete" is Archive (owner decision N10): the exam is kept, with its marks, and leaves the lists.
 
   async function remove(exam: ExamSummary) {
     const ok = await confirmDialog({
@@ -157,7 +157,7 @@ export function Exams() {
       {editing && term && (
         <ExamNameModal
           exam={editing.exam}
-          // On the new system the rename itself checks the name against the exam's own classes and subjects, so that pressing Rename
+          // The rename itself checks the name against the exam's own classes and subjects, so that pressing Rename
           // again after a part-way failure (when the exam is in two halves with two names) can join them.
           otherNames={editing.exam ? [] : exams.filter((e) => e.id !== editing.exam?.id).map((e) => e.name)}
           onClose={() => setEditing(null)}
@@ -203,7 +203,7 @@ function ExamNameModal({ exam, otherNames, onClose, onSave }: {
   async function save() {
     const checked = validateExamName(name, otherNames);
     if (!checked.ok) { setError(checked.message); return; }
-    // The paper's total is chosen on the new system only; Supabase exams are always out of 100.
+    // The paper's total is chosen when a new exam is made.
     const out = caps.examPapers && !exam ? validateExamOutOf(total) : { ok: true as const, outOf: 100 };
     if (!out.ok) { setError(out.message); return; }
     setSaving(true);
@@ -261,7 +261,7 @@ function ExamNameModal({ exam, otherNames, onClose, onSave }: {
 
 const STATUS_BADGE = { draft: ["muted", "Draft"], published: ["ok", "Published"], closed: ["muted", "Closed"] } as const;
 
-/** New system only: one exam's papers (a class and subject each), the state each is in, and publishing or closing them. */
+/** One exam's papers (a class and subject each), the state each is in, and publishing or closing them. */
 function PapersModal({ exam, canPublish, onClose, onChanged }: { exam: ExamSummary; canPublish: boolean; onClose: () => void; onChanged: () => void }) {
   const toast = useToast();
   const [reload, setReload] = useState(0);

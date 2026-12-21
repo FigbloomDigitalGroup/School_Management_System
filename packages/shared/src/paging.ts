@@ -1,5 +1,5 @@
 /**
- * PostgREST answers at most 1000 rows per request (Supabase's max_rows) and
+ * A paged read answers at most 1000 rows per request and
  * says nothing when it stops there, so anything that must see every row —
  * every learner in a large school — reads page by page until a short page
  * comes back. `page` gets an inclusive row range for .range(from, to); give

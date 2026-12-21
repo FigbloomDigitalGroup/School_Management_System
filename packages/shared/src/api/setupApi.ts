@@ -11,10 +11,10 @@ import type { components } from "./schema";
 import { permissionCodes } from "./sessionApi";
 
 /**
- * Setting a school up on the API (FIG-1890): the API side of schoolSetup.ts. The screens call the same functions; on an API
- * build they land here. The API's model is not Supabase's, and the differences are handled here, not in the screens:
+ * Setting a school up on the API (FIG-1890): the API side of schoolSetup.ts. The screens call the same functions; they land here.
+ * The API's model differs in places, and the differences are handled here, not in the screens:
  *
- *  - A class belongs to an academic year, and a term to a year. Supabase had neither link. "The classes" here means the
+ *  - A class belongs to an academic year, and a term to a year. "The classes" here means the
  *    classes of the current year; making a class needs a current year (School settings -> Start a term makes one).
  *  - A teacher is a staff record, not a login. Every teacher id on this side is a staff id, kept opaque by the screens.
  *  - A subject is a code, a name, a level, a year range and a core flag. It has no link to a KICD learning area.
@@ -214,7 +214,7 @@ export async function apiCreateClass(tenantId: string, c: ApiNewClass): Promise<
 }
 
 /**
- * The API has no batch, so these go one at a time and stop at the first the API refuses. Supabase did all or none; here
+ * The API has no batch, so these go one at a time and stop at the first the API refuses, so
  * the classes before the refused one exist, and the message says how many (running it again with the rest is safe: a name
  * already used is refused, not duplicated).
  */
@@ -724,7 +724,7 @@ async function listAssignments(tenantId: string, classId: string) {
 
 /**
  * The subjects a class takes, with who teaches each in this class. A subject whose level or years leave this class out is not listed
- * (Subjects > "which forms offer it"), as on Supabase, unless it already has a teacher here: that one stays so the teacher can be changed
+ * (Subjects > "which forms offer it"), unless it already has a teacher here: that one stays so the teacher can be changed
  * or cleared. The API keeps no list of which teacher "teaches" which subject, so none is marked qualified.
  */
 export async function apiFetchClassSubjects(tenantId: string, classId: string, classLevel: ClassLevel, formLevel: number): Promise<ApiClassSubjects> {

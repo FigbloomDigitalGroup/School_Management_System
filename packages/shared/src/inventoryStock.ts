@@ -12,8 +12,7 @@ import { todayIso } from "./inventory";
  * changed or deleted; the database keeps inventory_items.quantity in step and
  * refuses to take stock below zero.
  *
- * On the API build (`onApi()`) every read and write below goes to apps/api (api/stockApi.ts), which keeps Supabase's field names, so
- * the screens do not change. The AI briefing is the one thing that is not on the API.
+ * Every read and write below goes to apps/api (api/stockApi.ts). The AI briefing is the one thing that is not on the API.
  */
 
 export type MovementKind = "received" | "used" | "wasted" | "adjusted";
@@ -404,6 +403,6 @@ export interface StockInsights {
  * Not on the API (its Bloom contract has no structured briefing: apps/api/docs/INVENTORY-STOCK.md, "stock_insights"), so the
  * screen hides the panel (`inventoryCapabilities().stockInsights`) and this throws.
  */
-export async function fetchStockInsights(from: string, to: string): Promise<StockInsights> {
+export async function fetchStockInsights(_from: string, _to: string): Promise<StockInsights> {
   throw new NotOnApiError("The AI briefing on stock");
 }

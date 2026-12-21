@@ -12,18 +12,14 @@ export interface ExamSummary {
   marksEntered: number;
   /** How many class-and-subject results are out to families. */
   resultsOut: number;
-  /** API only: how many papers (one per class and subject) the exam is made of. */
+  /** How many papers (one per class and subject) the exam is made of. */
   papers?: number;
 }
 
 export type { ExamSetPaper, PaperActionResult, SetUpResult };
 
 /**
- * Exams are out of 100 on Supabase. The paper total is a column (exams.out_of) and the
- * database checks every mark against it, but the Gradebook and every family
- * result screen read a mark as a percentage, so a paper out of 30 would show
- * as 21/100 and be graded as a fail. Supporting other totals means those
- * screens converting to a percentage first; until then nothing creates one.
+ * The total a paper is made out of unless another is given (`createExam`'s `outOf`).
  */
 export const EXAM_OUT_OF = 100;
 
@@ -49,7 +45,7 @@ export async function fetchExamSummaries(termId: string): Promise<ExamSummary[]>
   return apiFetchExamSummaries(termId);
 }
 
-/** Checks what a person typed for the paper's total (API only: the API's `max_score`). A whole or decimal number above 0, up to 10,000. */
+/** Checks what a person typed for the paper's total (the API's `max_score`). A whole or decimal number above 0, up to 10,000. */
 export function validateExamOutOf(raw: string): { ok: true; outOf: number } | { ok: false; message: string } {
   const text = raw.trim();
   if (!/^\d{1,5}(\.\d{1,2})?$/.test(text)) return { ok: false, message: "Type the total as a number, for example 100 or 50." };
@@ -59,23 +55,23 @@ export function validateExamOutOf(raw: string): { ok: true; outOf: number } | { 
 }
 
 /**
- * Makes an exam. On the API the exam is one paper for each class and subject that has a teacher, out of `outOf`; the answer says how many
- * were made. On Supabase the exam is one row, always out of 100.
+ * Makes an exam: one paper for each class and subject that has a teacher, out of `outOf`; the answer says how many
+ * were made.
  */
 export async function createExam(tenantId: string, termId: string, name: string, outOf: number = EXAM_OUT_OF): Promise<SetUpResult | void> {
   return apiSetUpExam(termId, name, outOf, tenantId);
 }
 
 /**
- * Renames an exam. On the API the exam is one paper for each class and subject and the title is changed paper by paper: the answer says
- * how many went through (some may have failed; calling it again finishes the rest). Supabase renames the one row.
+ * Renames an exam. The exam is one paper for each class and subject and the title is changed paper by paper: the answer says
+ * how many went through (some may have failed; calling it again finishes the rest).
  */
 export async function renameExam(examId: string, name: string): Promise<PaperActionResult | void> {
   return apiRenameExam(examId, name);
 }
 
 /**
- * Supabase deletes the exam, which the database refuses once any mark has been entered. On the API nothing is deleted: every paper of
+ * Nothing is deleted: every paper of
  * the exam is archived (owner decision N10). Marks and published report cards are kept, the exam leaves the lists and families'
  * results, and it takes no more marks. The answer says how many papers were archived (calling it again finishes any that failed).
  */

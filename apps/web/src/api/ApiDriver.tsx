@@ -9,7 +9,7 @@ export const API_DRIVER_PAGES = ["driver", "driver/profile"] as const;
 
 /**
  * What a driver sees on the new API (FIG-1890 onwards): the trip screen and the profile, full width with the green header and no
- * console shell, as on the Supabase build (App.tsx). The trip screen holds a position or a child's mark on the phone while there is
+ * console shell. The trip screen holds a position or a child's mark on the phone while there is
  * no signal and sends it later (the offline queue, api/queueApi.ts), so this keeps the queue tied to the signed-in driver and drained.
  *
  * What a driver may do on the API is the `driver` role's one permission, `resource.transport.drive`: their own assignment, starting

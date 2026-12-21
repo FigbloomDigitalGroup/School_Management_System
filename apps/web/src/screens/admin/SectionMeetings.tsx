@@ -20,9 +20,9 @@ function formatTimeInput(raw: string): string {
 }
 
 /**
- * A higher-education section's weekly schedule on the API build: lists the active meetings by weekday, with add, inline edit
+ * A higher-education section's weekly schedule: lists the active meetings by weekday, with add, inline edit
  * (`PATCH`) and archive (`POST .../archive`). Each meeting has a start and an end time, so the API's no-overlap rule (409) can be
- * applied; the Supabase week grid, which has a start time only, is not used here.
+ * applied.
  */
 export function SectionMeetings({ sectionId, title, onClose }: { sectionId: string; title: string; onClose: () => void }) {
   const toast = useToast();

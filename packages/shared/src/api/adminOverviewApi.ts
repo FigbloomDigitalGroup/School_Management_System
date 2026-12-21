@@ -22,7 +22,7 @@ import type { components } from "./schema";
  * The admin home on apps/api (`AdminDashboard` and `AreasHome`): the API side of `adminOverview.ts` and
  * `fetchPmMissingLearners`.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - Fee totals are aggregated client-side from live term invoices (`listInvoicesForTerm`) matching the
  *    `term_fee_totals` SQL buckets.
  *  - A class records `class_teacher_staff_id` (a staff directory record id). `remindClassTeacher` and
@@ -36,7 +36,7 @@ import type { components } from "./schema";
 
 type ApiInvoice = components["schemas"]["FinanceInvoice"];
 
-/** Aggregates term fee totals matching Supabase's `term_fee_totals()` buckets. */
+/** Aggregates term fee totals into the buckets of the legacy `term_fee_totals()` SQL function. */
 export function feeTotalsFromInvoices(invoices: readonly Pick<ApiInvoice, "total_minor" | "paid_minor">[]): FeeTotals {
   let billed = 0;
   let paid = 0;
@@ -227,11 +227,11 @@ async function newestMorningRegister(tenantId: string): Promise<{ taken_on: stri
 
 /**
  * What the school overview adds to its basics on the API: the register day and each class's present, late and absent counts, read from the
- * morning registers (what the Supabase `attendance` table is). Asked for "today" the day is today in the school's time zone, taken or not;
+ * morning registers. Asked for "today" the day is today in the school's time zone, taken or not;
  * otherwise it is the newest day a class took a register this term, and null when none has.
  *
  * `activeLearnerIds` is who is on a roll now. A register row of a learner who has since been archived still marks its class as submitted
- * but is in no count, as on Supabase. An empty set (the learner list could not be read) leaves the counts unfiltered.
+ * but is in no count. An empty set (the learner list could not be read) leaves the counts unfiltered.
  */
 export async function apiFetchOverviewRegisters(
   tenantId: string,

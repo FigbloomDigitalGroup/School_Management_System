@@ -68,7 +68,7 @@ export function againstMean(score: number, classMean: number): string {
 /** Bulk entry: accepts "72", "72 ", "abs", "-" and rejects anything out of range. */
 export function parseScoreInput(
   raw: string, outOf = 100,
-  /** Marks with up to two decimals, and totals up to 99,999 (the new system's `max_score`); Supabase marks are whole numbers up to 999. */
+  /** Marks with up to two decimals, and totals up to 99,999 (`max_score`). */
   options: { decimals?: boolean } = {},
 ): { ok: true; score: number | null } | { ok: false; message: string } {
   const v = raw.trim().toLowerCase();

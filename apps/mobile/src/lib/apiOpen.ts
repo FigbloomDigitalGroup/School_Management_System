@@ -7,17 +7,15 @@ import { readSavedSession, type AppSession } from "./savedSession";
 import type { StaffSession } from "./staffSession";
 
 /**
- * Opening the phone on an API build (FIG-1907, M3 wave 2): the part of App.tsx's `readProfile` that reads who the person is and what
- * they hold. The Supabase build keeps its own body there; this is the same decision made from what the API answers, which differs
- * in three ways:
+ * Opening the phone on the API (FIG-1907, M3 wave 2): the part of App.tsx's `readProfile` that reads who the person is and what
+ * they hold, decided from what the API answers. Three things are particular to it:
  *
  *  - Every call is a 401 when the login is no longer good. The shared client has already forgotten the session and told the app
  *    (apiSessionEnd.ts), so the answer is "signed out", not "cannot reach the server" (which would open the saved copy).
  *  - While the school-issued password is still in use (`must_change_password`) the server refuses every call but the sign-in ones,
  *    so nothing about the school can be read. The person is opened on "choose a password", with what is not known left at its
  *    default, and App reads again once the password is chosen.
- *  - The school and the person's role in it have to be made active for the calls the screens make afterwards (apiSetActiveSchool),
- *    which the Supabase build never needed.
+ *  - The school and the person's role in it have to be made active for the calls the screens make afterwards (apiSetActiveSchool).
  */
 
 export type OpenedSession = AppSession | StaffSession | OrgSession | PlatformSession;
@@ -108,7 +106,7 @@ async function read(userId: string): Promise<ApiOpenRead> {
 }
 
 /**
- * The identity saved last time (savedSession.ts), for opening with no signal. On an API build the school and role it names are made
+ * The identity saved last time (savedSession.ts), for opening with no signal. The school and role it names are made
  * active too, so the reads the screens make once the signal is back go to the right school.
  */
 export async function readSavedForApi(userId: string): Promise<AppSession | null> {

@@ -9,7 +9,7 @@ import type { components } from "./schema";
 /**
  * Leave requests on apps/api: the API side of leave.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - The API names a rejected request "declined"; this maps it to/from the domain's "rejected".
  *  - Dates are named `start_on` / `end_on` on the API and `starts_on` / `ends_on` in the domain model.
  *  - `GET /leave-requests` returns only the caller's own requests without `resource.leave.read`, and every

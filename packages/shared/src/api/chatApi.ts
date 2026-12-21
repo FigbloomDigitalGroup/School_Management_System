@@ -40,7 +40,7 @@ type ApiConversation = components["schemas"]["ChatConversation"];
 type ApiMessage = components["schemas"]["ChatMessage"];
 
 export const UNKNOWN_PERSON = "Someone at the school";
-/** The thread opens on the newest this many messages, as Supabase's thread read stopped at 1,000. */
+/** The thread opens on the newest this many messages. */
 export const THREAD_MESSAGES = 1_000;
 /** A poll of an open thread asks for this many newest messages. */
 export const POLL_MESSAGES = 50;
@@ -123,7 +123,7 @@ export async function apiFetchMyConversations(role?: Role): Promise<Conversation
 }
 
 /**
- * The sidebar badge: every message the caller has not read, over all their chats (what Supabase's `my_chat_unread_count` counts).
+ * The sidebar badge: every message the caller has not read, over all their chats.
  * It is the sum of `unread_count` over every page of the list; the caller's own messages never count.
  */
 export async function apiFetchChatUnreadCount(): Promise<number> {

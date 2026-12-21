@@ -11,9 +11,11 @@ admins and teachers, and **Access & roles** for full admins. The shared account 
 - **Your details**: name, email, sign-in ID, role and school, read from `GET /v1/auth/me`. Read-only (see below).
 - **Password**: current password, new password twice, with the server's rule (10 or more characters, letters and numbers). The server
   ends the person's other sessions and keeps this one. The sidebar's "Change password" does the same call.
-- **Two-step verification**: its state from `GET /v1/auth/mfa/status`. A person who has it can make new recovery codes (a fresh code
-  from the app is needed) and, where their role does not require it, turn it off. Setting it up still happens at sign-in, when the server
-  asks for it.
+- **Two-step verification**: its state from `GET /v1/auth/mfa/status`. Where the server makes it optional (`enforcement: "optional"`, which is how
+  the infra sets production, once deployed), a person without it gets a **Set up** button (the app's QR code and setup key, recovery codes, then a 6-digit code) and a person
+  with it can make new recovery codes (a fresh code from the app is needed) or turn it off; once on, they are asked for the code at every sign-in. Platform
+  and organization administrators have no account page, so the same card is in the avatar menu. Where the server enforces it by role, setting it up still
+  happens at sign-in, and a person whose role requires it cannot turn it off.
 - **How we reach you**: the notification switches of `GET`/`PATCH /v1/me/notification-preferences`, saved when flipped. A staff
   member has "General school notices" and "Chat messages"; a family has all five.
 - Every call that needs the password again (`reauth_required`: new recovery codes, turning two-step off, giving access) opens the app's
@@ -24,8 +26,8 @@ admins and teachers, and **Access & roles** for full admins. The shared account 
 | Changing your own name, phone or second phone | no endpoint: `PATCH /v1/auth/me` does not exist, and `/v1/auth/me` carries no phone |
 | Your photo | needs file storage (A5, FIG-1873), and the API holds no photo |
 | "Call someone" (teacher) | calls are not on the API (C13) |
-| Setting up two-step from the account page | the server only asks for the code from people it requires it of, so a set-up on this page would never be used (finding 18) |
-| Turning two-step off, for a person whose role needs it | the server would only ask them to set it up again at the next sign-in |
+| Setting up two-step from the account page, where the server enforces it by role (`MFA_ENFORCEMENT=enforce`) | the server only asks for the code from people it requires it of, so a set-up on this page would never be used (finding 18). Where it is optional, the button is shown |
+| Turning two-step off, for a person whose role needs it (`enforce` only) | the server would only ask them to set it up again at the next sign-in |
 
 ## Access & roles
 
@@ -48,6 +50,8 @@ administrators** who were given access to the school are listed, with a way to t
 18. **Two-step is only asked of the people it is required of.** `auth_mfa_state` makes `required` true for admins, org admins, super
     admins, anyone with the Fees area (and `MFA_REQUIRED_ROLES`). A teacher who sets it up anyway is never asked for the code at
     sign-in, so it protects nothing. The account page therefore offers no set-up to people who are not required.
+    **Superseded 2026-12-21 for `MFA_ENFORCEMENT=optional`** (production and staging): the API then asks for the code of whoever has it set up
+    (`mfaAsked`), nobody is forced, and the page offers "Set up" to everyone. Under `enforce` this finding still describes the behaviour.
 19. **Nothing read another person's admin areas** (`GET /v1/rbac/permissions` is the caller's own), so `PUT /v1/rbac/staff-areas`, which
     replaces, could only be used blind. `GET /v1/rbac/staff-areas` is added in the API PR #362: one row per person with areas of their
     own, keyset-paged, for holders of `rbac.staff_areas.manage`.

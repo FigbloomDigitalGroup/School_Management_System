@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import { apiFetchPlatformInvoices, apiFetchPlatformSubscriptions, apiMarkPlatformInvoicePaid, type PlatformBillingInvoice, type PlatformPlanPrice, type PlatformSubscriptionItem, type PlatformSubscriptionRow } from "@figbloom/shared";
+import { apiFetchPlatformInvoices, apiFetchPlatformSubscriptions, apiMarkPlatformInvoicePaid, type PlatformBillingInvoice, type PlatformPlanPrice, type PlatformSubscriptionItem } from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { PlatformSession } from "../../lib/outsideSession";
 import { accentFor } from "../../theme";
@@ -17,7 +17,6 @@ export function PlatformSubscriptions({ session }: { session: PlatformSession })
   const a = accentFor(session.accent);
   const [apiItems, setApiItems] = useState<PlatformSubscriptionItem[]>([]);
   const [pricing, setPricing] = useState<PlatformPlanPrice[]>([]);
-  const [legacyItems, setLegacyItems] = useState<PlatformSubscriptionRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 

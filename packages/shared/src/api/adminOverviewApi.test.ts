@@ -6,7 +6,7 @@ import { today } from "../attendance";
 import { fetchPmMissingLearners } from "../attendanceSession";
 import { initBackend, resetBackend } from "../backend";
 import { NotOnApiError, dashboardCapabilities } from "../capabilities";
-import { assignCoverage, fetchCoverageForDate, fetchCoverageThisWeek } from "../coverage";
+import { assignCoverage, fetchCoverageThisWeek } from "../coverage";
 import { fetchMySignatureRequests } from "../signatures";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { feeTotalsFromInvoices } from "./adminOverviewApi";
@@ -315,7 +315,6 @@ describe("dashboardCapabilities and deferred API features", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(dashboardCapabilities()).toEqual({ pendingSignatures: false, periodCoverage: true });
 
-    await expect(fetchCoverageForDate(T, "Mon", "2026-05-11")).rejects.toThrow(NotOnApiError);
     await expect(fetchCoverageThisWeek(T)).rejects.toThrow(NotOnApiError);
     await expect(assignCoverage({
       tenantId: T,

@@ -71,6 +71,19 @@ describe("environment mode and production refusals", () => {
     expect(c.idempotencyTtlSeconds).toBe(86_400);
   });
 
+  it("two-step may be optional in production, not off, and a list of forced roles cannot be combined with optional", () => {
+    expect(loadConfig(prod()).mfaEnforcement).toBe("enforce"); // the default is unchanged
+    expect(loadConfig(prod({ MFA_ENFORCEMENT: "enforce" })).mfaEnforcement).toBe("enforce");
+    expect(loadConfig(prod({ MFA_ENFORCEMENT: "optional" })).mfaEnforcement).toBe("optional");
+    expect(() => loadConfig(prod({ MFA_ENFORCEMENT: "off" }))).toThrow(/MFA_ENFORCEMENT must be 'enforce' or 'optional'/);
+    expect(() => loadConfig(prod({ MFA_ENFORCEMENT: "sometimes" }))).toThrow(/mfaEnforcement/);
+    // forced roles under `enforce` are as before; under `optional` they contradict it, in production and locally
+    expect(loadConfig(prod({ MFA_ENFORCEMENT: "enforce", MFA_REQUIRED_ROLES: "teacher" })).mfaRequiredRoles).toEqual(["teacher"]);
+    expect(() => loadConfig(prod({ MFA_ENFORCEMENT: "optional", MFA_REQUIRED_ROLES: "teacher" }))).toThrow(/cannot be combined with MFA_ENFORCEMENT=optional/);
+    expect(() => loadConfig({ DATABASE_URL: loopback, MFA_ENFORCEMENT: "optional", MFA_REQUIRED_ROLES: "parent" })).toThrow(/cannot be combined/);
+    expect(loadConfig({ DATABASE_URL: loopback, MFA_ENFORCEMENT: "optional" }).mfaEnforcement).toBe("optional");
+  });
+
   it("the migrator also refuses unverified TLS to a remote database outside local/test", () => {
     const base = { APP_ENV: "production" };
     expect(() =>

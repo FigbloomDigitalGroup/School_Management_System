@@ -16,15 +16,15 @@ import type { ClassGroup, ClassLevel, Profile, Subject, Tenant, Term } from "./t
  * order and the same errors: a call that threw the database's own error still does, and one that threw
  * `new Error(message)` still does.
  *
- * On an API build (`onApi()`) each function answers from apps/api (api/setupApi.ts). What the API cannot do yet throws
+ * Each function answers from apps/api (api/setupApi.ts). What the API cannot do yet throws
  * NotOnApiError, and the screen does not offer it (capabilities.ts `setupCapabilities`).
  */
 
 interface TeacherOption { id: string; full_name: string }
 
 /**
- * The levels a person may pick when adding a class or a subject on THIS backend: the school's (`levelsForSchool`) less the ones the backend cannot
- * store. Playgroup is API only (`setupCapabilities().playgroupLevel`): the old Supabase database has no such level, so that build never offers it.
+ * The levels a person may pick when adding a class or a subject: the school's (`levelsForSchool`) less the ones the API cannot
+ * store. Playgroup is offered only where `setupCapabilities().playgroupLevel` is on.
  */
 export function pickableLevels(school: Pick<Tenant, "level" | "level_known">): ClassLevel[] {
   const caps = setupCapabilities();
@@ -79,17 +79,16 @@ export async function setClassTeacher(classId: string, teacherId: string | null)
 }
 
 /**
- * Sets a class's room, or clears it with null. The screens offer it only where `setupCapabilities().editClassRoom` is on (the API
- * build): the Supabase screens never edited a room once the class was made, and keep not doing so.
+ * Sets a class's room, or clears it with null. The screens offer it only where `setupCapabilities().editClassRoom` is on.
  */
 export async function setClassRoom(classId: string, room: string | null): Promise<void> {
   return apiSetClassRoom(classId, room);
 }
 
 /**
- * Takes a class off the list. On Supabase it is deleted. On the API it is ARCHIVED, not deleted: the API refuses (409, "The class still has
+ * Takes a class off the list. It is ARCHIVED, not deleted: the API refuses (409, "The class still has
  * N learners. Move them to another class first.") while an active learner is in the class, ends the class's teaching assignments, keeps its
- * timetable and history, and has no restore. The screens word it "Archive" on the API build.
+ * timetable and history, and has no restore. The screens word it "Archive".
  */
 export async function deleteClass(classId: string): Promise<void> {
   return apiArchiveClass(classId);
@@ -104,15 +103,14 @@ export interface TermSetupData {
   term: Term | null;
   classes: SetupClassRow[];
   subjectsCount: number;
-  /** Null (API only) when the person may not read fee items: the checklist says it cannot check, and never shows a 0. */
+  /** Null when the person may not read fee items: the checklist says it cannot check, and never shows a 0. */
   feeItemsCount: number | null;
   teacherOptions: Pick<Profile, "id" | "full_name">[];
   activeStudents: number;
 }
 
 /**
- * The setup checklist's figures. On Supabase a part that cannot be read counts as nothing (no error is raised), as the screen
- * always did. On the API the fee items are counted from the term's own list (`apiCountFeeItems`); where the person may not read
+ * The setup checklist's figures. The fee items are counted from the term's own list (`apiCountFeeItems`); where the person may not read
  * them the count is null, which the screen words as "cannot be checked here", never as 0.
  */
 export async function fetchTermSetup(tenantId: string): Promise<TermSetupData> {
@@ -145,8 +143,8 @@ export async function saveSchoolDetails(tenantId: string, details: { name: strin
 }
 
 /**
- * `paybillAccount` (the account number to give with the paybill) exists on the API build only (apps/api migration 181): the Supabase function has no
- * such parameter, so it is not sent there. Leave it out and the API keeps what it holds, unless the paybill itself changes (then it is cleared).
+ * `paybillAccount` (the account number to give with the paybill) was added in apps/api migration 181. Leave it out and the API keeps what it
+ * holds, unless the paybill itself changes (then it is cleared).
  */
 export async function saveSchoolPaymentMethods(
   tenantId: string,
@@ -155,7 +153,7 @@ export async function saveSchoolPaymentMethods(
   return apiSaveSchoolPaymentMethods(tenantId, methods);
 }
 
-export async function saveSchoolLogo(tenantId: string, logoUrl: string): Promise<void> {
+export async function saveSchoolLogo(_tenantId: string, _logoUrl: string): Promise<void> {
   throw new NotOnApiError("The school crest");
 }
 
@@ -163,7 +161,7 @@ export async function saveSchoolAccent(tenantId: string, accent: string): Promis
   return apiSaveSchoolAccent(tenantId, accent);
 }
 
-/** Sets the school's kind (primary, secondary or combined). API only (`setupCapabilities().schoolLevel`): Supabase has no call for it. */
+/** Sets the school's kind (primary, secondary or combined). */
 export async function saveSchoolLevel(tenantId: string, level: Tenant["level"]): Promise<void> {
   return apiSaveSchoolLevel(tenantId, level);
 }
@@ -173,38 +171,12 @@ export async function saveSchoolLevel(tenantId: string, level: Tenant["level"]):
 export interface PromotionRosterRow { id: string; full_name: string; admission_no: string; profile_id: string | null }
 
 /**
- * The class's active learners, by name. On the API (W2.15) it is the class's active memberships of active learners; `profile_id` is
- * null there. The rest of this section is Supabase's three separate writes: on the API a class is promoted by ONE call, `apiPromoteClass`
- * (api/setupApi.ts), which the screen makes itself, so the functions below say what they cannot do there.
+ * The class's active learners, by name (W2.15): the class's active memberships of active learners; `profile_id` is
+ * null. A class is promoted by ONE call, `apiPromoteClass` (api/setupApi.ts), which the screen makes itself, so the functions
+ * below say what they cannot do.
  */
 export async function fetchPromotionRoster(classId: string): Promise<PromotionRosterRow[]> {
   return apiFetchPromotionRoster(classId);
-}
-
-/**
- * Each learner's mean across every subject of the most recently published exam: what "promote if passing" judges
- * against. A learner with no marks on record has no entry, so the bulk action leaves them untouched rather than guessing.
- */
-export async function fetchLatestExamMeans(tenantId: string, studentIds: string[]): Promise<Map<string, number>> {
-  throw new NotOnApiError("Promoting by exam mean");
-
-
-}
-
-/** Takes learners off the roll (graduated, or withdrawn). A plain update: no archive stamp, as before (FIG-1420). */
-export async function markLearnersLeft(studentIds: string[]): Promise<void> {
-  throw new NotOnApiError("Taking learners off the roll in a separate step");
-}
-
-/** Moves learners to another class. */
-export async function moveLearnersToClass(classId: string, studentIds: string[]): Promise<void> {
-  throw new NotOnApiError("Moving learners to another class in a separate step");
-}
-
-/** Every guardian's profile id, by learner. */
-export async function fetchGuardianProfileIds(studentIds: string[]): Promise<Map<string, string[]>> {
-  throw new NotOnApiError("Finding the guardians to notify");
-
 }
 
 /** One in-app notice to one person. */
@@ -232,7 +204,7 @@ export interface NewSubject {
   level?: ClassLevel | null;
   minFormLevel: number | null;
   maxFormLevel: number | null;
-  /** The KICD learning area it was added from: a `learning_areas` id on Supabase, the school's own learning area's id on the API (linked once the subject is made). */
+  /** The KICD learning area it was added from: the school's own learning area's id (linked once the subject is made). */
   learningAreaId?: string;
 }
 
@@ -246,8 +218,7 @@ export async function createSubjects(tenantId: string, subjects: NewSubject[]): 
 }
 
 /**
- * Changes a subject's name, code and year range. `level` (null = any level) and `isCore` are changed only when given: the Supabase screens
- * never give them, the API screens do (`setupCapabilities().editSubjectLevelAndCore`). On the API a code another subject has is refused
+ * Changes a subject's name, code and year range. `level` (null = any level) and `isCore` are changed only when given (`setupCapabilities().editSubjectLevelAndCore`). A code another subject has is refused
  * (409), years outside the level are refused (400), and a subject that was archived cannot be changed.
  */
 export async function updateSubject(

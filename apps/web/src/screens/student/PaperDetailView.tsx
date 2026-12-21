@@ -11,7 +11,7 @@ const fmtTime = (iso: string) =>
 
 /**
  * The minutes a learner really has if they start now: the time allowed, or less when the paper closes sooner (the API's deadline is the
- * earlier of the two). API build only: on Supabase the closing time takes the learner's extra minutes too, and its screen says the plain time allowed.
+ * earlier of the two).
  */
 export function minutesIfStartedNow(view: Pick<StudentPaper, "paper" | "state" | "apiRules">, minutes: number | null, nowMs: number): number | null {
   if (!view.apiRules || !minutes) return minutes;
