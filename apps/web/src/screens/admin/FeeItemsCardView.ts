@@ -113,13 +113,36 @@ function spanLabel(from: number, to: number, groups: readonly YearGroup[]): stri
 }
 
 /**
+ * A group on the card. `byBoarding` is set on the school-wide group when some of its items are for boarders only or day scholars only: those go to
+ * different learners, so no one pays them all and the group has no single total. It then says what a day scholar and what a boarder each pay from
+ * the group, the way the year-group table below the card does, and `totalCents` is only what every learner pays.
+ */
+export interface CardBand extends FeeBand {
+  byBoarding?: { day: number; boarder: number };
+}
+
+/**
+ * The school-wide group: the items that are not aimed at a year. Boarders-only and day-scholars-only items are never added to each other (a learner is
+ * one or the other), so a group holding either reports a day figure and a boarder figure instead of one sum; the same rule as `itemsForStudent`.
+ */
+function schoolWideBands(items: readonly FeeItem[]): CardBand[] {
+  const [band] = groupFeeItems([...items]);
+  if (!band) return [];
+  const boardersOnly = items.filter((i) => i.applies_to === "boarders");
+  const dayOnly = items.filter((i) => i.applies_to === "day");
+  if (boardersOnly.length === 0 && dayOnly.length === 0) return [band];
+  const everyone = totalCents(items.filter((i) => i.applies_to !== "boarders" && i.applies_to !== "day"));
+  return [{ ...band, totalCents: everyone, byBoarding: { day: everyone + totalCents(dayOnly), boarder: everyone + totalCents(boardersOnly) } }];
+}
+
+/**
  * The card's groups, youngest first. The school-wide items (every learner, boarders, day scholars) come first as one group. Year-group items form one
  * group per run of neighbouring years that pay the same, each listing one year's fees and totalling one year's amount.
  *
  * `groups` is the school's year groups on the API build (empty when they could not be read: the labels are then "Form N"), and null on the Supabase
  * build, whose items carry a level and keep the shared grouping in threes ("Grade 1–3") exactly as before.
  */
-export function cardBands(items: readonly FeeItem[], groups: readonly YearGroup[] | null): FeeBand[] {
+export function cardBands(items: readonly FeeItem[], groups: readonly YearGroup[] | null): CardBand[] {
   if (groups === null) return groupFeeItems([...items]);
 
   const byYear = new Map<number, FeeItem[]>();
@@ -138,7 +161,7 @@ export function cardBands(items: readonly FeeItem[], groups: readonly YearGroup[
   }
 
   return [
-    ...groupFeeItems(schoolWide),
+    ...schoolWideBands(schoolWide),
     ...runs.map((r) => ({ key: `years-${r.from}-${r.to}`, label: spanLabel(r.from, r.to, groups), items: r.items, totalCents: totalCents(r.items) })),
   ];
 }

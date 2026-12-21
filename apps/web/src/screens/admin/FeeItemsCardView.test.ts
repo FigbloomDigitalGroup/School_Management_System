@@ -225,6 +225,62 @@ describe("cardBands: years that pay the same share a group", () => {
   });
 });
 
+describe("cardBands: the school-wide group does not add up fees nobody pays together", () => {
+  const schoolItem = (name: string, amount: number, applies_to: FeeItem["applies_to"]): FeeItem => ({
+    id: `item-${name}`, tenant_id: "t", term_id: TERM, name, amount_cents: shillings(amount), applies_to, form_level: null, level: null,
+  });
+  /** Kijani Ridge's school-wide fees: 44,500 when every item is added, which no learner pays. */
+  const KIJANI = [
+    schoolItem("Activity fee", 2_500, "all"), schoolItem("Boarding fee", 32_000, "boarders"), schoolItem("Development levy", 2_000, "all"),
+    schoolItem("Exam and assessment fee", 1_500, "all"), schoolItem("Lunch programme", 6_500, "day"),
+  ];
+
+  it("says what a day scholar and what a boarder pay, not the 44,500 of boarding and lunch together", () => {
+    const [band] = cardBands(KIJANI, GRADE_SCHOOL);
+    expect(totalCents(KIJANI)).toBe(shillings(44_500));
+    expect(band!.byBoarding).toEqual({ day: shillings(12_500), boarder: shillings(38_000) });
+    expect(band!.totalCents).toBe(shillings(6_000));
+    expect(band!.items).toHaveLength(5);
+  });
+
+  it("agrees with what the Fees page works out for a learner of each kind, which is what the year-group table adds a year to", () => {
+    const [band] = cardBands(KIJANI, GRADE_SCHOOL);
+    expect(band!.byBoarding!.day).toBe(totalCents(itemsForStudent(KIJANI, { boarding: false }, 3, "primary")));
+    expect(band!.byBoarding!.boarder).toBe(totalCents(itemsForStudent(KIJANI, { boarding: true }, 3, "primary")));
+  });
+
+  it("with only a boarding fee, a day scholar pays what everyone pays and a boarder pays that and the boarding fee", () => {
+    const items = [schoolItem("Tuition", 10_000, "all"), schoolItem("Boarding", 8_000, "boarders")];
+    expect(cardBands(items, GRADE_SCHOOL)[0]!.byBoarding).toEqual({ day: shillings(10_000), boarder: shillings(18_000) });
+  });
+
+  it("with only a day-scholar fee, a boarder pays what everyone pays and a day scholar pays that and the day fee", () => {
+    const items = [schoolItem("Tuition", 10_000, "all"), schoolItem("Lunch", 3_000, "day")];
+    expect(cardBands(items, GRADE_SCHOOL)[0]!.byBoarding).toEqual({ day: shillings(13_000), boarder: shillings(10_000) });
+  });
+
+  it("is one plain total, as before, when every school-wide fee is for every learner", () => {
+    const items = [schoolItem("Activity fee", 2_500, "all"), schoolItem("Development levy", 2_000, "all")];
+    const [band] = cardBands(items, GRADE_SCHOOL);
+    expect(band!.byBoarding).toBeUndefined();
+    expect(band!.totalCents).toBe(shillings(4_500));
+  });
+
+  it("leaves the year groups alone: they never carry a day and boarder pair, and their totals are unchanged", () => {
+    const bands = cardBands([...KIJANI, ...YEARS.map((y) => yearItem(y, "Tuition", 1_000 + y))], GRADE_SCHOOL);
+    expect(labels(bands)).toEqual(["Every learner, boarders and day scholars", "PP2", "Grade 3", "Grade 5", "Grade 8", "Grade 9", "Grade 10"]);
+    expect(bands.slice(1).every((b) => b.byBoarding === undefined)).toBe(true);
+    expect(bands.slice(1).map((b) => b.totalCents)).toEqual(YEARS.map((y) => shillings(1_000 + y)));
+  });
+
+  it("changes no item: the group lists every school-wide fee once and the items passed in are untouched", () => {
+    const before = JSON.stringify(KIJANI);
+    const [band] = cardBands(KIJANI, GRADE_SCHOOL);
+    expect(JSON.stringify(KIJANI)).toBe(before);
+    expect(band!.items.map((i) => i.name).sort()).toEqual(KIJANI.map((i) => i.name).sort());
+  });
+});
+
 describe("cardBands on the Supabase build (no year groups: null)", () => {
   it("is the shared grouping exactly as before: grades in threes, one group per pre-primary year", () => {
     const items: FeeItem[] = [
