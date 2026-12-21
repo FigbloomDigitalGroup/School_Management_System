@@ -4,8 +4,8 @@ import { noteSessionEnded } from "./apiSessionEnd";
 import { phoneTokenStore, type KeychainTokenStore } from "./keychainTokenStore";
 
 /**
- * First launch on an API build (FIG-1907). The two backends have separate accounts, so the login the phone kept from the
- * Supabase build (the login library's `sb-*-auth-token` keys, and who the phone last opened as) means nothing to the API:
+ * First launch on the API (FIG-1907). The two backends had separate accounts, so the login the phone kept from the
+ * old Supabase build (the login library's `sb-*-auth-token` keys, and who the phone last opened as) means nothing to the API:
  * the first launch after the update removes both, once, and people sign in again.
  */
 
@@ -33,7 +33,7 @@ export async function clearLegacySupabaseLogin(): Promise<boolean> {
 const started = new WeakMap<object, Promise<void>>();
 
 /**
- * Everything an API build needs done before its first API call: the keychain read into memory, and the old login cleared. The
+ * Everything that needs doing before the first API call: the keychain read into memory, and the old login cleared. The
  * app waits for this (App.tsx `load`, behind its loading screen). The same promise is returned to every caller. A session
  * that had run out while the app was closed is reported as ended, so the sign-in screen says why.
  */

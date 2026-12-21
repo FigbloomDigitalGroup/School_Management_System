@@ -1,11 +1,10 @@
 
 /**
- * What an area can do on the backend this build talks to (FIG-1890). On Supabase everything the screens offer works. On the
- * new API a screen can only offer what the API has an endpoint for: where it has none, the control is not shown, and the
- * shared function behind it throws NotOnApiError so a stray call fails loudly instead of doing nothing.
+ * What an area can do on the API (FIG-1890). A screen can only offer what the API has an endpoint for: where it has none, the
+ * control is not shown, and the shared function behind it throws NotOnApiError so a stray call fails loudly instead of doing nothing.
  *
- * Each flag is one missing endpoint (apps/api/openapi/openapi.yaml). When the API gains it, the flag turns true for the
- * API build, the shared function is given its API branch, and the screen needs no change.
+ * Each flag is one missing endpoint (apps/api/openapi/openapi.yaml). When the API gains it, the flag turns true, the shared
+ * function is given its API call, and the screen needs no change.
  */
 
 /** Thrown by a shared function that the API cannot do yet. Its message is written for the person using the app. */
@@ -21,7 +20,7 @@ export function isNotOnApiError(err: unknown): err is NotOnApiError {
 }
 
 /**
- * The school-setup screens: School settings, Classes, Subjects. A flag is true where that backend offers the control. The API side is
+ * The school-setup screens: School settings, Classes, Subjects. A flag is true where the API offers the control: it is
  * `PATCH` and `POST .../archive` on classes, `PATCH` on subjects, and `PATCH` and `POST .../archive` on teaching assignments (migration
  * 101); all need the Academics area, which is what opens these pages, so nobody who sees a control here is refused for lack of it.
  * What the API refuses for other reasons (a 400 or 409) reaches the person in the API's own words.
@@ -30,43 +29,42 @@ export interface SetupCapabilities {
   /** Change a class's teacher after it was made, in the Classes list and the setup checklist's "Assign class teachers" step. The new teacher must be an active member of staff (400 otherwise). */
   changeClassTeacher: boolean;
   /**
-   * Take a class off the list. On Supabase it is deleted. On the API it is ARCHIVED (`POST .../classes/{classId}/archive`): refused with 409
-   * while an active learner is in the class, its teaching assignments end, and there is no restore. The screen words it "Archive" on the API.
+   * Take a class off the list. It is ARCHIVED (`POST .../classes/{classId}/archive`): refused with 409
+   * while an active learner is in the class, its teaching assignments end, and there is no restore. The screen words it "Archive".
    */
   deleteClass: boolean;
   /** A class's room: the Room column of the Classes list, and the Room field when a class is made. */
   classRoom: boolean;
-  /** API only: change a class's room after it was made, in the Classes list. Supabase never offered it. */
+  /** Change a class's room after it was made, in the Classes list. */
   editClassRoom: boolean;
   /**
-   * Promote a class's learners at the year's end. On the API (W2.15, `POST .../classes/{classId}/promotion`) it is ONE call that places learners in a class
+   * Promote a class's learners at the year's end (W2.15, `POST .../classes/{classId}/promotion`). It is ONE call that places learners in a class
    * of a LATER academic year and takes the graduates and leavers off the roll (the reason is stored); "Repeat" is a move into next year's class of the same year-group (a learner
    * who stays is simply not moved), the exam-mean button is not offered, and the families are told by the call itself (`notify_families: true`, migration 149: each
-   * guardian account and the learner's own login gets an in-app notice, as Supabase's window sends them; the window always asks for them).
+   * guardian account and the learner's own login gets an in-app notice; the window always asks for them).
    */
   promoteClass: boolean;
   /**
-   * API only: "Set up next year" on the Classes page. A class belongs to one academic year there, and promotion moves learners into a class of a LATER
-   * year, so this makes next year's classes (and the year itself, not current) from this year's, before anyone is promoted. Supabase classes have no
-   * year, so there is nothing to set up: a class made there already serves any year.
+   * "Set up next year" on the Classes page. A class belongs to one academic year, and promotion moves learners into a class of a LATER
+   * year, so this makes next year's classes (and the year itself, not current) from this year's, before anyone is promoted.
    */
   nextYearClasses: boolean;
-  /** Editing a class's timetable: whole-week grid on Supabase, per-period add/edit/archive (`ClassPeriods`) on the API (W1.9). */
+  /** Editing a class's timetable: per-period add/edit/archive (`ClassPeriods`) (W1.9). */
   classTimetable: boolean;
   /** Edit a subject once made: its name, code and, where `subjectDetails` is on, its years. The API refuses a code another subject has (409) and changes nothing on an archived subject. */
   editSubject: boolean;
   /** A subject's level and year range, shown and entered when a subject is made, and its core flag read. */
   subjectDetails: boolean;
-  /** API only: change a subject's level and its core flag once made, in the Subjects list. Supabase never offered either on a subject that was made. */
+  /** Change a subject's level and its core flag once made, in the Subjects list. */
   editSubjectLevelAndCore: boolean;
   /**
-   * "Add from KICD": subjects made from KICD learning areas, linked to a learning area. Supabase picks from its KICD catalogue; the API picks from the short
-   * KICD reference list it serves and makes the school's OWN learning area from each choice before the subject (`kicdChoices.ts`).
+   * "Add from KICD": subjects made from KICD learning areas, linked to a learning area. It picks from the short
+   * KICD reference list the API serves and makes the school's OWN learning area from each choice before the subject (`kicdChoices.ts`).
    */
   kicdCatalogue: boolean;
   /**
-   * API only: a "Learning area" choice on each subject in the Subjects list, to link a subject to one of the school's learning areas (or make one from the
-   * subject), so the CBE gradebook can find its strands. Supabase links a subject when it is made from the KICD catalogue, so it has no such choice.
+   * A "Learning area" choice on each subject in the Subjects list, to link a subject to one of the school's learning areas (or make one from the
+   * subject), so the CBE gradebook can find its strands.
    */
   subjectLearningArea: boolean;
   /** Change or clear who teaches a subject in a class once one is set. The new teacher must be an active member of staff (400 otherwise). */
@@ -78,13 +76,12 @@ export interface SetupCapabilities {
   /** Upload the school's crest. */
   schoolCrest: boolean;
   /**
-   * API only: the "School type" card in School settings (primary, secondary or combined), which decides the levels offered for a class or subject. It is
-   * `PATCH .../school-profile` with `level`; a school administrator may save it. Supabase fixes the kind when the school is made and has no way to change it.
+   * The "School type" card in School settings (primary, secondary or combined), which decides the levels offered for a class or subject. It is
+   * `PATCH .../school-profile` with `level`; a school administrator may save it.
    */
   schoolLevel: boolean;
   /**
-   * API only: Playgroup, the year before PP1, can be picked when a class or subject is made (`pickableLevels`). The API database accepts it (migration 180);
-   * the old Supabase database keeps its levels in an enum with no such value, so that build never offers it.
+   * Playgroup, the year before PP1, can be picked when a class or subject is made (`pickableLevels`). The API database accepts it (migration 180).
    */
   playgroupLevel: boolean;
   /** The AI settings panel. */
@@ -101,7 +98,7 @@ export function setupCapabilities(): SetupCapabilities {
   return SETUP_ON_API;
 }
 
-/** The People screen: learners, staff and guardians. A flag is true where that backend offers the control. */
+/** The People screen: learners, staff and guardians. A flag is true where the API offers the control. */
 export interface PeopleCapabilities {
   /** Delete a learner for good (the API archives only). */
   deleteLearner: boolean;
@@ -109,17 +106,17 @@ export interface PeopleCapabilities {
   learnerLogins: boolean;
   /** "Invite guardians" from the selected learners (parents' sign-in accounts, made with a login ID and password). */
   inviteGuardians: boolean;
-  /** API only: invite a guardian record to sign in (one invitation per guardian and learner, by e-mail or SMS), send it again, cancel it. */
+  /** Invite a guardian record to sign in (one invitation per guardian and learner, by e-mail or SMS), send it again, cancel it. */
   guardianInvitations: boolean;
-  /** API only: invite a staff member to sign in by e-mail, and issue a one-time password-reset link for a staff member who has a sign-in. */
+  /** Invite a staff member to sign in by e-mail, and issue a one-time password-reset link for a staff member who has a sign-in. */
   staffSignIn: boolean;
   /**
-   * API only: the "Sign-in invitations" page (admin/sign-in-invitations, a school administrator): who has not been invited or has not signed in, and
+   * The "Sign-in invitations" page (admin/sign-in-invitations, a school administrator): who has not been invited or has not signed in, and
    * invitations or learner logins for everyone not yet invited, a batch at a time. It exists for the move from Supabase, whose passwords cannot
    * be carried over, so every person is invited again. The page itself still asks the API what the person may do.
    */
   signInInvitations: boolean;
-  /** The Guardian column (a placeholder on Supabase; guardians are read from a learner's own card on the API). */
+  /** The Guardian column (guardians are read from a learner's own card, so the list has no such column). */
   guardianColumn: boolean;
   /** Each learner's current-term fee status (Finance and Academics reads are required on the API). */
   learnerFees: boolean;
@@ -144,13 +141,13 @@ export interface PeopleCapabilities {
   staffSubjects: boolean;
   /** Calling a member of staff from the app. */
   staffCalls: boolean;
-  /** API only: staff are directory records that can be archived and restored (an Archived view on the Staff tab). */
+  /** Staff are directory records that can be archived and restored (an Archived view on the Staff tab). */
   staffArchive: boolean;
-  /** API only: add a guardian's contact details to a learner. */
+  /** Add a guardian's contact details to a learner. */
   guardianContactForm: boolean;
   /** Import learners from a spreadsheet as a holder of the People area (on the API only a full administrator may). */
   importByAreaHolders: boolean;
-  /** API only: a learner can be added with no class yet (placing one needs the Academics area, which People alone does not give). */
+  /** A learner can be added with no class yet (placing one needs the Academics area, which People alone does not give). */
   learnerWithoutClass: boolean;
   /** Take a learner out of their current class ("Unassigned"): the API archives the active membership and allows a later return. */
   unassignClass: boolean;
@@ -177,14 +174,14 @@ export interface AnnouncementsCapabilities {
   reachCounts: boolean;
   /**
    * "Parents / Learners / Both" for a class or a year group. The API's audience rule does not read it: an announcement to a class
-   * reaches its parents, its learners and its teachers alike, so the API build does not offer the choice.
+   * reaches its parents, its learners and its teachers alike, so the choice is not offered.
    */
   recipientsChoice: boolean;
   /** Attaching files to an announcement (waits on API file storage, A5 / FIG-1873). */
   attachments: boolean;
   /** Requiring guardian signatures on announcement attachments and showing signature status (waits on C12 / FIG-1880). */
   signatures: boolean;
-  /** AI writing helper (calls a Supabase edge function). */
+  /** AI writing helper. */
   aiHelper: boolean;
   /** SMS and email delivery channels (deferred on the API until B8 / FIG-1876). */
   smsAndEmail: boolean;
@@ -205,8 +202,8 @@ export interface FeesCapabilities {
   /** Opening uploaded proof files from object storage (API proofs carry file metadata only until A5 / FIG-1873). */
   proofFiles: boolean;
   /**
-   * API only: the "Connect M-Pesa" screen (admin/mpesa), where the school's finance administrator enters the school's OWN paybill and Daraja keys
-   * (apps/api migration 176). Supabase has one platform-wide Daraja setup and no such screen.
+   * The "Connect M-Pesa" screen (admin/mpesa), where the school's finance administrator enters the school's OWN paybill and Daraja keys
+   * (apps/api migration 176).
    */
   mpesaConnection: boolean;
 }
@@ -224,11 +221,11 @@ export interface AccountCapabilities {
   photo: boolean;
   /** Voice and video calls from the account page (not on the API: C13). */
   calls: boolean;
-  /** API only: change the password (asking for the current one) and manage two-step verification on the account page. */
+  /** Change the password (asking for the current one) and manage two-step verification on the account page. */
   security: boolean;
-  /** API only: real choices for how the school reaches you, saved on the server. */
+  /** Real choices for how the school reaches you, saved on the server. */
   notificationChoices: boolean;
-  /** API only: permanently deactivate and scrub your own login identity (`POST /v1/auth/me/delete`, FIG-1877). */
+  /** Permanently deactivate and scrub your own login identity (`POST /v1/auth/me/delete`, FIG-1877). */
   deleteOwnAccount: boolean;
 }
 const ACCOUNT_ON_API: AccountCapabilities = { editProfile: true, photo: true, calls: false, security: true, notificationChoices: true, deleteOwnAccount: true };
@@ -241,7 +238,7 @@ export function accountCapabilities(): AccountCapabilities {
 export interface AccessCapabilities {
   /** The school's own named roles ("Exams officer"): the API has no write path for them, so only areas given one by one exist. */
   schoolRoles: boolean;
-  /** API only: who holds which admin areas, edited per person (needs `GET /v1/rbac/staff-areas`). */
+  /** Who holds which admin areas, edited per person (needs `GET /v1/rbac/staff-areas`). */
   perPersonAreas: boolean;
 }
 const ACCESS_ON_API: AccessCapabilities = { schoolRoles: false, perPersonAreas: true };
@@ -266,23 +263,23 @@ export function leaveCapabilities(): LeaveCapabilities {
 /** The Report cards screens (admin/report-cards, teacher/report-cards). */
 export interface ReportCardsCapabilities {
   /**
-   * Choose which exams count and set the optional sections: position, attendance, fees and the next-term date. On the API build
-   * (W2.9, apps/api/docs/REPORT-CARDS-OPTIONS.md) `POST /report-cards` takes `assessment_ids` and `options`; an exam there is every
+   * Choose which exams count and set the optional sections: position, attendance, fees and the next-term date
+   * (W2.9, apps/api/docs/REPORT-CARDS-OPTIONS.md): `POST /report-cards` takes `assessment_ids` and `options`; an exam there is every
    * published assessment of the class that shares a title.
    */
   selectExamsAndOptions: boolean;
-  /** The "Clubs and achievements" option. Not on the API build: `POST /report-cards` refuses `show_activities` until the API has events and achievements (W2.22). */
+  /** The "Clubs and achievements" option. Off: `POST /report-cards` refuses `show_activities` until the API has events and achievements (W2.22). */
   activitiesOption: boolean;
   /** Draft, send-to-families, and withdraw workflow (POST /report-cards publishes immediately with no draft or withdraw endpoint; W2.10 is the draft design). */
   draftWorkflow: boolean;
   /**
-   * Per-learner class teacher and principal comments. On the API build (W2.9) they are kept per school, term, class and learner
+   * Per-learner class teacher and principal comments (W2.9). They are kept per school, term, class and learner
    * (`GET`/`PUT /report-card-comments`) and copied onto the card when it is published; the class teacher writes the class teacher's text only.
    */
   comments: boolean;
   /** Signing report cards and printing signatures on PDFs (waits on C12 / FIG-1880). */
   signatures: boolean;
-  /** Bloom AI comment drafting (calls a Supabase edge function). */
+  /** Bloom AI comment drafting. */
   aiComments: boolean;
   /** Clearing a competency rating back to unrated (`DELETE /competency-ratings/{id}`, W1.10c: the row is kept and marked cleared). */
   clearCompetencyRating: boolean;
@@ -298,7 +295,7 @@ export function reportCardsCapabilities(): ReportCardsCapabilities {
 
 /** The timetable screens: teacher/timetable, and the Timetable window of a class on admin/classes. */
 export interface TimetableCapabilities {
-  /** API only: a class's periods listed, with an "Add a period" form. */
+  /** A class's periods listed, with an "Add a period" form. */
   classPeriods: boolean;
   /** The "Live classes" panel on a teacher's timetable (calls are not in the API). */
   liveClasses: boolean;
@@ -319,18 +316,17 @@ export interface CoursesCapabilities {
   sectionInstructor: boolean;
   /** A section's room and capacity (migration 132). Capacity is shown as "enrolled / capacity" and is not enforced on enrolment. */
   sectionRoomAndCapacity: boolean;
-  /** A section's weekly schedule (the Schedule window): `he_section_meetings` on the API, the week grid on Supabase. */
+  /** A section's weekly schedule (the Schedule window): `he_section_meetings`. */
   sectionSchedule: boolean;
   /**
    * The Schedule window edits one meeting at a time (add, edit, archive; each has an end time and the API refuses an overlap)
-   * instead of saving a whole week. True on the API build only: the Supabase week grid (`TimetableEditor`) stays there.
+   * instead of saving a whole week.
    */
   sectionMeetings: boolean;
   /** Dropping a student from a section (`POST /he-enrolments/{id}/withdraw`, migration 132). */
   dropEnrolment: boolean;
   /**
-   * A drop is final: the learner cannot be put back or enrolled in that section again (finding he-3). False on Supabase, where a
-   * dropped learner can be enrolled again.
+   * A drop is final: the learner cannot be put back or enrolled in that section again (finding he-3).
    */
   dropIsFinal: boolean;
   /** "My sections" for a lecturer (`GET /me/teaching/he-sections`, which needs the instructor of a section). */
@@ -392,8 +388,7 @@ export interface InventoryCapabilities {
   reportMaxDays: number | null;
   /**
    * The current term's dates (for the "This term" period) are read from `GET /academic-terms`, which needs the Academics area (or
-   * teaching a class): a person with only Inventory is refused, so "This term" is left out when the dates are not known. On Supabase
-   * a member of staff reads them, and the period is always offered.
+   * teaching a class): a person with only Inventory is refused, so "This term" is left out when the dates are not known.
    */
   termDatesNeedAcademics: boolean;
 }
@@ -453,9 +448,8 @@ export function noticesCapabilities(): NoticesCapabilities {
 }
 
 /**
- * Whether a teacher may send a message to one of their classes (teacher/messages). On Supabase every teacher may. On the
- * API a notice is written by whoever holds `resource.announcement.write`: the school office and anyone with the
- * Communication area, not a teacher by being a teacher.
+ * Whether a teacher may send a message to one of their classes (teacher/messages). A notice is written by whoever holds
+ * `resource.announcement.write`: the school office and anyone with the Communication area, not a teacher by being a teacher.
  */
 export function canMessageClasses(adminAreas: readonly string[]): boolean {
   return adminAreas.includes("communication");
@@ -463,21 +457,21 @@ export function canMessageClasses(adminAreas: readonly string[]): boolean {
 
 /** Exams and marks: the admin Exams page, the teacher Gradebook, Performance and Reports. */
 export interface GradesCapabilities {
-  /** Rename an exam. On the API build every paper of the exam is renamed, one `PATCH /assessments/{id}` each (W1.5, migration 129). */
+  /** Rename an exam. Every paper of the exam is renamed, one `PATCH /assessments/{id}` each (W1.5, migration 129). */
   renameExam: boolean;
   /**
-   * Remove an exam. Supabase deletes it (refused once any mark is entered). On the API build the control is "Archive" (owner
+   * Remove an exam. The control is "Archive" (owner
    * decision N10): `POST /assessments/{id}/archive` on every paper keeps the marks and published report cards, takes the exam off the
    * lists and families' results, and refuses new marks. There is no DELETE and no restore (W1.5).
    */
   deleteExam: boolean;
-  /** "Marks entered" on each exam of the Exams page. On the API build it is the sum of the papers' `marks_entered` (W1.5). */
+  /** "Marks entered" on each exam of the Exams page. It is the sum of the papers' `marks_entered` (W1.5). */
   examMarkCounts: boolean;
   /** Take published marks back to draft (on the API a publication is final). */
   withdrawResults: boolean;
-  /** Change a mark after it was published: inline on Supabase; as a recorded correction on the API. */
+  /** Change a mark after it was published, as a recorded correction. */
   editPublishedMarks: boolean;
-  /** API only: replace a published mark through the append-only correction endpoint, with a reason and Academics write access. */
+  /** Replace a published mark through the append-only correction endpoint, with a reason and Academics write access. */
   recordPublishedMarkCorrections: boolean;
   /** The CBE strand gradebook (on the API a subject's learning area is its `learning_area_id`; no screen links a subject to one yet, so until one does the gradebook says "not linked"). */
   cbeGradebook: boolean;
@@ -485,9 +479,9 @@ export interface GradesCapabilities {
   gpaGradebook: boolean;
   /** The CBE rubric charts and band tables of Performance and Reports. */
   cbeReports: boolean;
-  /** API only: an exam is made of one paper per class and subject, each with its own status; the Exams page lists them and publishes them. */
+  /** An exam is made of one paper per class and subject, each with its own status; the Exams page lists them and publishes them. */
   examPapers: boolean;
-  /** API only: a mark may have decimals (the exam's `max_score` is a number, up to 10,000). */
+  /** A mark may have decimals (the exam's `max_score` is a number, up to 10,000). */
   fractionalMarks: boolean;
 }
 
@@ -502,8 +496,8 @@ export function gradesCapabilities(): GradesCapabilities {
 }
 
 /**
- * What the signed-in person may do with grades on this backend, from what the API lets them read (a plain teacher reads far less
- * than a school admin). On Supabase everyone may do everything the screens offer.
+ * What the signed-in person may do with grades, from what the API lets them read (a plain teacher reads far less
+ * than a school admin).
  */
 export interface GradesAccess {
   /** The Gradebook needs the school's terms, subjects, learners and the class's assessments. */
@@ -516,7 +510,7 @@ export interface GradesAccess {
 
 export const FULL_GRADES_ACCESS: GradesAccess = { gradebook: true, gradebookReason: null, publish: true };
 
-/** The parent pages (parent/*): what a parent can do on this backend. A flag is true where that backend offers the control. */
+/** The parent pages (parent/*): what a parent can do. A flag is true where the API offers the control. */
 export interface ParentCapabilities {
   /** Messages from the school: Home's "From the school" card and the Inbox (the notices read is not wired into the parent pages yet). */
   inbox: boolean;
@@ -545,7 +539,7 @@ export interface ParentCapabilities {
   examAbsences: boolean;
   /** Download a report card as a PDF (the family read gives a summary, not the subject rows). */
   reportCardPdf: boolean;
-  /** API only: report cards shown as a summary list. */
+  /** Report cards shown as a summary list. */
   familyReportCards: boolean;
   /** Fixtures, trips and awards under Sports & activities (the family read has clubs and teams only). */
   activityEvents: boolean;
@@ -553,16 +547,16 @@ export interface ParentCapabilities {
   medicationRequests: boolean;
   /** Notices from the sick bay: what the school told the family about a visit (written by the API since W2.4; the Health page, the badge). */
   sickBayNotices: boolean;
-  /** API only: the health details on file and the medicines waiting for a guardian's consent. */
+  /** The health details on file and the medicines waiting for a guardian's consent. */
   medicationConsent: boolean;
   /** The guardian's own transport notifications and mark-read action. */
   busUpdates: boolean;
-  /** Send a payment proof. On the API it is the pasted confirmation message only (`POST .../finance/proofs`; W2.20). */
+  /** Send a payment proof. It is the pasted confirmation message only (`POST .../finance/proofs`; W2.20). */
   paymentProofSubmit: boolean;
-  /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
+  /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). The form offers paste-only. */
   paymentProofFiles: boolean;
   /**
-   * Online M-Pesa: a prompt sent to the family's phone. True where the backend can send one. On the API build it is decided PER SCHOOL as well: the school must have
+   * Online M-Pesa: a prompt sent to the family's phone. True where the API can send one. It is decided PER SCHOOL as well: the school must have
    * connected its own paybill and tested it (apps/api migration 176), which a screen reads with `fetchMpesaPromptAvailable`; until that says yes the "Pay with M-Pesa"
    * button reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details (`mpesaPromptStart` is the starting answer).
    */
@@ -571,7 +565,7 @@ export interface ParentCapabilities {
   schoolPaymentDetails: boolean;
   /** Reset a child's learner login password from the parent's account page (learners have no sign-in accounts on the API yet: A4). */
   childLogins: boolean;
-  /** API only: the Timetable page (`parent/timetable`, the child's newest published timetable). The Supabase build has no such page, so its menu leaves the entry out. */
+  /** The Timetable page (`parent/timetable`, the child's newest published timetable). */
   timetablePage: boolean;
 }
 
@@ -615,32 +609,31 @@ export interface MedicalCapabilities {
   /** List visits in a date range, including discharged visits (`GET /health/sick-bay/visits`, W2.2; the board returns open visits only). */
   visitHistory: boolean;
   /**
-   * Changing a visit that has already left the sick bay needs a reason (`correction_reason`), asked for in the visit window. True on
-   * the API build only; on Supabase a visit can be edited without one.
+   * Changing a visit that has already left the sick bay needs a reason (`correction_reason`), asked for in the visit window.
    */
   closedVisitNeedsReason: boolean;
   /**
    * Changing the time a learner came in needs a reason (`correction_reason`), even for a visit still in the sick bay: the API keeps the
-   * old and the new time in the visit's correction history (W2.3). True on the API build only; on Supabase the time is just edited.
+   * old and the new time in the visit's correction history (W2.3).
    */
   timeInNeedsReason: boolean;
   /** Set a visit's time in when logging it, or correct it later (W2.3 on the API; with a reason, see `timeInNeedsReason`). */
   editVisitTimeIn: boolean;
   /**
    * Log medicine given at a visit, optionally off a Medical stock line (`POST .../visits/{id}/medications`, `GET .../medical-stock`; W2.3).
-   * On the API build only a visit still in the sick bay takes medicine: a discharged visit is final.
+   * Only a visit still in the sick bay takes medicine: a discharged visit is final.
    */
   visitMedications: boolean;
   /** Mark a learner excused or absent in that day's register from a visit (`POST .../visits/{id}/attendance`, W2.3). */
   markVisitAttendance: boolean;
   /**
    * School-wide medication round, schedules, doses and overdue banner. The API has the school-wide lists now (W2.2, administrators
-   * only), but the screen is the Supabase flow (it adds and stops schedules itself); it waits on the owner's decision on the flow.
+   * only), but the screen still adds and stops schedules itself (the old flow); it waits on the owner's decision on the flow.
    */
   medicationRound: boolean;
   /**
-   * School-wide pending guardian medication requests list and review. On Supabase the family asks and the nurse approves; on the API
-   * the school asks, the family consents and the office approves, so this waits on the owner's decision on the flow.
+   * School-wide pending guardian medication requests list and review. The school asks, the family consents and the office approves
+   * (the screen still has the old flow where the family asks and the nurse approves), so this waits on the owner's decision on the flow.
    */
   medicationRequests: boolean;
   /** The Reports tab: the visit numbers on the API (`GET /health/sick-bay/visits`, W2.2), plus medication compliance where `medicationCompliance` is true. */
@@ -658,7 +651,7 @@ export interface MedicalCapabilities {
   /** Whether opening a learner's medical record is written to the audit trail (on the API the server records the profile and dose-record reads). */
   recordOpenAudited: boolean;
   /**
-   * Whether the school's own audit log lists those reads. Supabase: yes. API: no, the server records them but hides `viewed` events from
+   * Whether the school's own audit log lists those reads. No: the server records them but hides `viewed` events from
    * the school's log by design, so the record window must not promise the school can see them (apps/api/docs/SICK-BAY-NOTICES.md).
    */
   recordOpenAuditVisibleToSchool: boolean;
@@ -677,7 +670,7 @@ export function medicalCapabilities(): MedicalCapabilities {
 /**
  * What the signed-in person may read on the sick bay screen, from the permissions the API gives them. The Medical area opens the
  * board and the visits, but not the learners' names or their health records: names need `resource.learner.read` (the People area)
- * and health records need `resource.medication.read` (school administrators only). On Supabase everyone with the page may read both.
+ * and health records need `resource.medication.read` (school administrators only).
  */
 export interface MedicalAccess {
   /** Learners' names (the board, the learner box). */
@@ -709,7 +702,7 @@ export interface AiCapabilities {
   webSearch: boolean;
   /** Attaching files from Google Drive to Bloom chat questions (bloom-school/1 takes text prompts only). */
   chatAttachments: boolean;
-  /** Maximum characters in one Bloom prompt (4,000 on bloom-school/1; 12,000 on Supabase). */
+  /** Maximum characters in one Bloom prompt (4,000 on bloom-school/1). */
   promptMaxChars: number;
   /** Structured School assistant setup plans (creating classes, subjects, terms, exams, fees; bloom-school/1 has tools: []). */
   guideSetupPlans: boolean;
@@ -740,7 +733,7 @@ export function aiCapabilities(): AiCapabilities {
 }
 
 /**
- * Buses, fleet and the driver's pages: admin/fleet, teacher/buses, driver, driver/profile. A flag is true where that backend
+ * Buses, fleet and the driver's pages: admin/fleet, teacher/buses, driver, driver/profile. A flag is true where the API
  * offers the control. The API can add a route and its stops but cannot list them, and it has no read of who drives which vehicle,
  * so most of what the maps and tables show about a route stays hidden (docs/WEB_ON_THE_NEW_API.md, "Buses, fleet and driver").
  */
@@ -764,7 +757,7 @@ export interface FleetCapabilities {
   assignments: boolean;
   /** Speeding and off-route alerts raised by the server (the API raises none). */
   speedAlerts: boolean;
-  /** API only: a driver's breakdown report (an "incident" on the trip) shown to the office as an alert. */
+  /** A driver's breakdown report (an "incident" on the trip) shown to the office as an alert. */
   tripIncidents: boolean;
   /** "Undo" on a child's "Dropped off" or "Not here" mark while the trip is in progress (`POST .../trips/{tripId}/events/{eventId}/undo`, W2.5). Needs a signal: an undo is not held offline. */
   undoRiderMark: boolean;
@@ -786,7 +779,7 @@ export function fleetCapabilities(): FleetCapabilities {
 }
 
 /**
- * The organisation console (S11, apps/api/docs/ORG-CONSOLE.md). On the API an org admin reads their organisations, the
+ * The organisation console (S11, apps/api/docs/ORG-CONSOLE.md). An org admin reads their organisations, the
  * schools in them (name, address, status), the other org admins and their own audit events, and gives or takes away a
  * co-admin's access inside one school. The rest waits on an owner decision or on the platform console.
  */
@@ -795,7 +788,7 @@ export interface OrgCapabilities {
   schoolFigures: boolean;
   /**
    * A school's kind (K-12 or higher-ed) in the Type column, the K-12 / Higher-ed filters and the school page's heading. The API
-   * list carries the kind (W1.10a) but not the higher-ed subtype or the delivery mode, so those never show on the API build.
+   * list carries the kind (W1.10a) but not the higher-ed subtype or the delivery mode, so those never show.
    */
   schoolKind: boolean;
   /** "Last updated" on the school page: the API's school list has no update time. */
@@ -812,9 +805,9 @@ export interface OrgCapabilities {
   inviteOrgAdmin: boolean;
   /** "+ Create new organization" from the workspace switcher (no self-service organisations on the API). */
   createOrganization: boolean;
-  /** Every console page view is logged and listed (Supabase). On the API the Audit log lists the person's own recorded actions. */
+  /** Every console page view is logged and listed. The Audit log lists the person's own recorded actions instead. */
   pageViewLog: boolean;
-  /** Give or take away a co-admin's access inside one school (API delegations; on Supabase an org admin already runs every school). */
+  /** Give or take away a co-admin's access inside one school (API delegations). */
   schoolAccess: boolean;
 }
 
@@ -843,21 +836,21 @@ export function dashboardCapabilities(): DashboardCapabilities {
 /** Online exam papers & tests (admin/papers, later teacher/exams). */
 export interface ExamPapersCapabilities {
   /**
-   * Read-only papers alongside online ones: the learner reads the paper and answers on paper. On the API build the paper is TYPED in
+   * Read-only papers alongside online ones: the learner reads the paper and answers on paper. The paper is TYPED in
    * (`mode: "read"` with a `body`, migration 156, W2.12); a PDF needs file storage and stays off (`fileAttachments`). `mode` can be
    * switched until a learner starts the paper (409 after).
    */
   readMode: boolean;
   /**
-   * Paper instructions, the open/close window, the time allowed and the paper kind (exam vs assessment). On the API build these are the
+   * Paper instructions, the open/close window, the time allowed and the paper kind (exam vs assessment). These are the
    * `instructions`, `opens_at`, `closes_at`, `duration_minutes` and `kind` fields of migration 156; the API enforces the window and the
    * time allowed on a learner's attempt (409 with a reason in `error.details[0].code`).
    */
   scheduling: boolean;
-  /** Reference sheet / PDF file uploads on papers. Off on the API build: the API stores no file bytes (roadmap F3). */
+  /** Reference sheet / PDF file uploads on papers. Off: the API stores no file bytes (roadmap F3). */
   fileAttachments: boolean;
   /**
-   * Linking a paper to a term exam ("Counts towards"). On the API build it is `assessment_id` (migration 156): a DRAFT exam of the paper's
+   * Linking a paper to a term exam ("Counts towards"). It is `assessment_id` (migration 156): a DRAFT exam of the paper's
    * class and subject in the current term.
    */
   examLink: boolean;
@@ -867,36 +860,35 @@ export interface ExamPapersCapabilities {
    */
   draftWorkflow: boolean;
   /**
-   * Taking a published paper back to a draft. Hidden on the API build by design, not for a missing screen: the API has no
+   * Taking a published paper back to a draft. Hidden by design, not for a missing screen: the API has no
    * unpublish, because a learner may already have started the paper (`publishOnlinePaper` in `apps/api/src/modules/academics/
    * higherEd.ts`; "Online exams" in `apps/api/docs/STUDENT-ACCOUNTS.md`).
    */
   unpublishPaper: boolean;
   /**
-   * Editing a saved paper. On the API build (`PATCH /online-exam-papers/{id}`, W1.3) that is the title, the total marks and a
+   * Editing a saved paper (`PATCH /online-exam-papers/{id}`, W1.3). That is the title, the total marks and a
    * replacement set of questions, never the class or subject. The total marks and the questions lock once a learner has started the
    * paper (409); the title stays editable. The API does not send a saved paper's questions to staff, so the editor cannot show the
    * current ones: it replaces them all or leaves them alone.
    */
   editPaper: boolean;
   /**
-   * Removing a paper. On the API build the control is "Archive" (`POST /online-exam-papers/{id}/archive`, owner decision N10): the
+   * Removing a paper. The control is "Archive" (`POST /online-exam-papers/{id}/archive`, owner decision N10): the
    * row is kept, the paper leaves the school, teacher and learner lists, and it can no longer be published, changed or started
    * (a learner already part-way through can finish). It is allowed at any time, with or without attempts, and there is no restore.
-   * Supabase still deletes, and only a paper nobody has started.
    */
   deletePaper: boolean;
   /** Short and long written questions with model answers (API accepts mcq and true_false only). */
   writtenQuestions: boolean;
   /** Viewing learner attempts/scripts, marking written answers, releasing results, extensions and excusals (no GET attempts endpoint). */
   scripts: boolean;
-  /** Maximum characters per question prompt (1,000 on API vs 4,000 on Supabase). */
+  /** Maximum characters per question prompt (1,000). */
   promptMaxChars: number;
   /**
-   * API only: the paper editor makes a paper in one call (`POST /online-exam-papers` carries the title, total marks and the
-   * multiple-choice questions), then publishes it if asked (so it needs `draftWorkflow`). The Supabase editor saves a paper in
-   * steps (details, typed text, file, questions) and can reopen it. Stays on after W1.3 because the API edits only the title, total
-   * marks and questions: it still takes no instructions, window, duration or mode, so there is no full paper form to save in steps.
+   * The paper editor makes a paper in one call (`POST /online-exam-papers` carries the title, total marks and the
+   * multiple-choice questions), then publishes it if asked (so it needs `draftWorkflow`). Stays on after W1.3 because the API edits
+   * only the title, total marks and questions: it still takes no instructions, window, duration or mode, so there is no full paper
+   * form to save in steps.
    * (Create is Save draft / Save and publish; opening a saved paper is the smaller edit form.)
    */
   oneStepCreate: boolean;
@@ -912,7 +904,7 @@ export function examPapersCapabilities(): ExamPapersCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and create online exam papers on `teacher/exams`. On the API build a school administrator and
+ * Whether the signed-in person may read and create online exam papers on `teacher/exams`. A school administrator and
  * a holder of the Academics area may for any class; a teacher may for the class and subject they are assigned to teach (the API
  * checks the assignment on every write, `apps/api/docs/TEACHER-READS.md` part 4; the page offers only their own classes and subjects).
  */
@@ -929,7 +921,7 @@ export interface MaterialsCapabilities {
   /** Attaching external HTTPS links (YouTube, Vimeo, Google Drive, web pages) to learning materials. */
   links: boolean;
   /**
-   * Draft / publish / unpublish workflow. On the API build a new material is a draft (migration 127) and families read only
+   * Draft / publish / unpublish workflow. A new material is a draft (migration 127) and families read only
    * published rows, so the screens offer Save draft, Save and publish, and Publish / Unpublish
    * (`POST /learning-materials/{id}/publish` and `/unpublish`).
    */
@@ -937,7 +929,7 @@ export interface MaterialsCapabilities {
   /** Editing a material's title, description, class and subject after creation (`PATCH /learning-materials/{id}`). */
   editMaterial: boolean;
   /**
-   * Removing a material. On the API build the control is "Archive" (`POST /learning-materials/{id}/archive`, owner decision N10):
+   * Removing a material. The control is "Archive" (`POST /learning-materials/{id}/archive`, owner decision N10):
    * the record is kept, leaves every list, and there is no restore.
    */
   deleteMaterial: boolean;
@@ -952,7 +944,7 @@ export function materialsCapabilities(): MaterialsCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and manage learning materials on `teacher/materials`. On the API build a school
+ * Whether the signed-in person may read and manage learning materials on `teacher/materials`. A school
  * administrator and a holder of the Academics area may for any class; a teacher may for the class and subject they are assigned to
  * teach (create, edit, publish, unpublish and archive; the API checks the assignment on every write, and a material shared with
  * every class stays office-only, `apps/api/docs/TEACHER-READS.md` part 4).
@@ -1005,8 +997,7 @@ export function homeworkCapabilities(): HomeworkCapabilities {
 }
 
 /**
- * Whether the signed-in person may read and set homework on `teacher/homework`. On Supabase every teacher may. On the API
- * build a school administrator and a holder of the Academics area may for any class, and a teacher for the class and subject
+ * Whether the signed-in person may read and set homework on `teacher/homework`. A school administrator and a holder of the Academics area may for any class, and a teacher for the class and subject
  * they are assigned to teach (the API checks the assignment on every write, `apps/api/docs/TEACHER-READS.md` part 4; a teacher
  * without the Academics area reads their classes' homework from `GET /me/teaching/homework-items`).
  */
@@ -1035,7 +1026,7 @@ export function auditCapabilities(): AuditCapabilities {
 
 /**
  * The Figbloom platform console (`/platform/*`, `super_admin`).
- * On the API build (slice P2 of `apps/api/docs/PLATFORM-CONSOLE.md`), only the Tenants directory + onboarding
+ * (Slice P2 of `apps/api/docs/PLATFORM-CONSOLE.md`.) Only the Tenants directory + onboarding
  * (`GET/POST /v1/platform/schools`) and System health (`GET /v1/platform/ops/status`) are backed; every other page
  * and every unbacked or invented widget is hidden until its API slice or owner decision lands.
  */
@@ -1063,7 +1054,7 @@ export interface PlatformCapabilities {
    */
   tenantFiguresAndBilling: boolean;
   /**
-   * MRR and learner seats (licensed against used) on `platform/tenants`. Hidden on the API build by decision, not by a missing read:
+   * MRR and learner seats (licensed against used) on `platform/tenants`. Hidden by decision, not by a missing read:
    * the API owns Figbloom's billing (Q2, 2026-11-25) but no plan has a seat count, and a revenue figure worked out from list prices
    * and trials would be an estimate shown as a fact ("do not invent MRR or seat counts", `docs/web-on-api/platform-console.md`).
    */
@@ -1072,9 +1063,9 @@ export interface PlatformCapabilities {
   tenantLifecycleActions: boolean;
   /** School administrators list/invite/remove on `platform/tenants` (slice P3). */
   tenantAdminsPanel: boolean;
-  /** Illustrative "Daily active users" and "Role adoption" widgets (risk R6: never shown on the API build). */
+  /** Illustrative "Daily active users" and "Role adoption" widgets (risk R6: never shown). */
   tenantIllustrativeCharts: boolean;
-  /** Live external provider pings (Supabase/M-Pesa/Resend/Storage/Bloom) on `platform/health` (Q7). */
+  /** Live external provider pings (M-Pesa/Resend/Storage/Bloom) on `platform/health` (Q7). */
   liveProviderChecks: boolean;
 }
 
@@ -1100,12 +1091,12 @@ export function platformCapabilities(): PlatformCapabilities {
 }
 
 /**
- * The student pages (student/*): what a learner can do on this backend. A flag is true where that backend offers the control. The
+ * The student pages (student/*): what a learner can do. A flag is true where the API offers the control. The
  * API serves a learner the same family reads a parent has, plus their own record, exams and chat (apps/api/docs/STUDENT-ACCOUNTS.md);
  * what it does not give is listed in docs/web-on-api/student-pages.md (findings student-web-N).
  */
 export interface StudentCapabilities {
-  /** "Mark as handed in", the Done tab and the done state (W2.1: `PUT .../homework/{id}/done`; no file is attached on the API build). */
+  /** "Mark as handed in", the Done tab and the done state (W2.1: `PUT .../homework/{id}/done`; no file is attached). */
   homeworkDone: boolean;
   /** The teacher's worksheets and videos on a piece of work, and attaching a file to hand in (file storage, A5 / FIG-1873). */
   homeworkFiles: boolean;
@@ -1123,16 +1114,16 @@ export interface StudentCapabilities {
   examAbsences: boolean;
   /** Download a report card as a PDF (the learner read gives a summary, not the subject rows; the PDF is made per class). */
   reportCardPdf: boolean;
-  /** API only: report cards shown as a summary list. */
+  /** Report cards shown as a summary list. */
   familyReportCards: boolean;
   /** Invoice and receipt signatures on Fees (signatures wait on C12 / FIG-1880). */
   signatures: boolean;
   /** Send a proof of payment. On the API it is the pasted confirmation message only (`POST .../finance/proofs`; W2.20). */
   paymentProofSubmit: boolean;
-  /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). Off on the API build: the form offers paste-only. */
+  /** A photo or PDF of the slip with a proof: needs object storage that is not set up (A5 / F2). The form offers paste-only. */
   paymentProofFiles: boolean;
   /**
-   * Online M-Pesa: a prompt sent to the family's phone. True where the backend can send one. On the API build it is decided PER SCHOOL as well: the school must have
+   * Online M-Pesa: a prompt sent to the family's phone. True where the API can send one. It is decided PER SCHOOL as well: the school must have
    * connected its own paybill and tested it (apps/api migration 176), which a screen reads with `fetchMpesaPromptAvailable`; until that says yes the "Pay with M-Pesa"
    * button reads "How to pay", is not the main button, and opens the school's own paybill, till and bank details (`mpesaPromptStart` is the starting answer).
    */

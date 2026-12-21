@@ -126,9 +126,9 @@ export interface ActivityInput {
   category: ActivityCategory;
   description: string;
   meetingSchedule: string;
-  /** API only. The activity fee to bill the members under; `null` takes the fee away (and the price with it). Left out = unchanged. Needs the Fees write permission. */
+  /** The activity fee to bill the members under; `null` takes the fee away (and the price with it). Left out = unchanged. Needs the Fees write permission. */
   feeId?: string | null;
-  /** API only. The activity's own price in cents (whole shillings, more than 0); `null` = the fee item's amount. Needs a fee. */
+  /** The activity's own price in cents (whole shillings, more than 0); `null` = the fee item's amount. Needs a fee. */
   priceMinor?: number | null;
 }
 
@@ -342,7 +342,7 @@ export async function fetchActivities(tenantId: string): Promise<ActivityRow[]> 
   return activitiesApi.apiFetchActivities(tenantId);
 }
 
-/** The activities this teacher is a patron of. On the API this is worked out from the patron lists (it has no "mine" read). */
+/** The activities this teacher is a patron of. This is worked out from the patron lists (it has no "mine" read). */
 export async function fetchMyPatronActivityIds(teacherId: string): Promise<Set<string>> {
   return activitiesApi.apiFetchMyPatronActivityIds(teacherId);
 }
@@ -413,7 +413,7 @@ export async function fetchActivityMembers(activityId: string): Promise<MemberRo
   return activitiesApi.apiFetchActivityMembers(activityId);
 }
 
-export async function fetchEventParticipants(eventId: string): Promise<ParticipantRow[]> {
+export async function fetchEventParticipants(_eventId: string): Promise<ParticipantRow[]> {
   throw new NotOnApiError("Event participants");
 }
 
@@ -445,14 +445,14 @@ export interface LearnerActivities {
   partial?: { searched: number; total: number };
 }
 
-/** The API only offers the office view to full administrators and Activities area holders. Supabase keeps its existing card. */
+/** The API only offers the office view to full administrators and Activities area holders. */
 export function mayReadLearnerActivities(access: AdminAccess): boolean {
   return access === "all" || access.includes("activities");
 }
 
 /** A learner's clubs, what's coming up for them, and what they've won. Works for staff and for the learner's own family. */
 export async function loadLearnerActivities(tenantId: string, studentId: string, now: Date = new Date()): Promise<LearnerActivities> {
-  // On the API this is the family read (clubs and teams only); the office reads a learner's activities another way (the Activities page).
+  // This is the family read (clubs and teams only); the office reads a learner's activities another way (the Activities page).
   return apiLoadLearnerActivities(studentId);
 
 
@@ -555,7 +555,7 @@ export async function updateActivity(id: string, patch: Partial<ActivityInput> &
   return activitiesApi.apiUpdateActivity(id, patch);
 }
 
-/** On the API this ARCHIVES the activity (owner decision N10): it leaves the lists and the family read, and is kept. */
+/** This ARCHIVES the activity (owner decision N10): it leaves the lists and the family read, and is kept. */
 export async function deleteActivity(id: string): Promise<void> {
   return activitiesApi.apiArchiveActivity(id);
 }
@@ -565,7 +565,7 @@ export async function setActivityPatrons(tenantId: string, activityId: string, c
 }
 
 /**
- * `opts.replace` (API only): a learner already in another activity charged the same fee is taken out of it and put in this one. Without it
+ * `opts.replace`: a learner already in another activity charged the same fee is taken out of it and put in this one. Without it
  * the API refuses (409) and this throws an ActivityFeeConflictError (api/activitiesApi) saying where they are.
  */
 export async function addActivityMembers(tenantId: string, activityId: string, studentIds: string[], opts: { replace?: boolean } = {}): Promise<void> {
@@ -581,19 +581,19 @@ export async function setMemberRole(activityId: string, studentId: string, role:
 }
 
 /** Saves a new event (no id) or changes one; returns its id. tenant_id is filled in by the database from the activity. */
-export async function saveActivityEvent(tenantId: string, input: EventInput, id?: string): Promise<string> {
+export async function saveActivityEvent(_tenantId: string, _input: EventInput, _id?: string): Promise<string> {
   throw new NotOnApiError("Activity events");
 }
 
-export async function deleteActivityEvent(id: string): Promise<void> {
+export async function deleteActivityEvent(_id: string): Promise<void> {
   throw new NotOnApiError("Deleting an activity event");
 }
 
-export async function setEventParticipants(tenantId: string, eventId: string, current: string[], wanted: string[]): Promise<void> {
+export async function setEventParticipants(_tenantId: string, _eventId: string, _current: string[], _wanted: string[]): Promise<void> {
   throw new NotOnApiError("Event participants");
 }
 
-export async function saveParticipantResult(eventId: string, studentId: string, r: { award: Award | null; position: number | null; achievement: string }): Promise<void> {
+export async function saveParticipantResult(_eventId: string, _studentId: string, _r: { award: Award | null; position: number | null; achievement: string }): Promise<void> {
   throw new NotOnApiError("Event participant results");
 }
 
@@ -603,7 +603,7 @@ export async function saveParticipantResult(eventId: string, studentId: string, 
  * push. The announcement is the part that matters; a push failure comes
  * back for the caller to show, it doesn't undo anything.
  */
-export async function notifyEventFamilies(input: {
+export async function notifyEventFamilies(_input: {
   tenantId: string; authorId: string; event: ActivityEventRow; activityName: string;
 }): Promise<{ reached: number; pushError: string | null }> {
   throw new NotOnApiError("Event family notifications");

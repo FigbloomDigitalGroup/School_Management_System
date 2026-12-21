@@ -311,7 +311,7 @@ export function windowLabel(p: { opensAt: string; closesAt: string | null }, now
 }
 
 /**
- * The "When" a staff list shows. Like `windowLabel`, except that a paper never given an opening time (API build) reads "Opens when it is
+ * The "When" a staff list shows. Like `windowLabel`, except that a paper never given an opening time reads "Opens when it is
  * published" until it is published, not a made-up date.
  */
 export function paperWhenLabel(p: Pick<ExamPaperRow, "opensAt" | "closesAt" | "publishedAt" | "opensWhenPublished">, nowMs: number): string {
@@ -365,9 +365,9 @@ export interface ExamPaperRow {
   attemptCount: number;
   /** Total marks on API online papers (where questions may be omitted). */
   maxScore?: number | null;
-  /** API build only: the paper was never given an opening time, so it opens when it is published (`opens_at` null, migration 156). `opensAt` is then the publication time, or the creation time of a draft. */
+  /** The paper was never given an opening time, so it opens when it is published (`opens_at` null, migration 156). `opensAt` is then the publication time, or the creation time of a draft. */
   opensWhenPublished?: boolean;
-  /** API build only: a read-only paper has its typed text (the text is read with `fetchPaperContent`). */
+  /** A read-only paper has its typed text (the text is read with `fetchPaperContent`). */
   hasBody?: boolean;
 }
 
@@ -391,7 +391,7 @@ export async function fetchCurrentTermExams(tenantId: string): Promise<{ id: str
 }
 
 /**
- * The exams "Counts towards" offers for a paper of this class and subject. Supabase: this term's exams (whatever the class). API build:
+ * The exams "Counts towards" offers for a paper of this class and subject:
  * only the DRAFT exams of this class and subject in the current term, because that is what the API lets a paper link to
  * (`apiFetchLinkableExams`).
  */
@@ -405,14 +405,14 @@ export interface StaffQuestion extends QuestionDraft {
 
 /** Everything the editor needs: the typed text, and the questions with their keys. */
 export async function fetchPaperContent(paperId: string): Promise<{ body: string; questions: StaffQuestion[] }> {
-  // API build: the typed text only. The API sends staff no questions and no answer keys (finding exam-papers-9), so there are none to return.
+  // The typed text only. The API sends staff no questions and no answer keys (finding exam-papers-9), so there are none to return.
   return { body: await apiFetchPaperBody(paperId), questions: [] };
 }
 
 /**
  * Why a paper already saved can't be published yet, or null. The typed text isn't in the list row,
  * so it is only looked up for a read-only paper that has no file.
- * On the API build the list does not carry a paper's questions (`questionCount` is always 0), so nothing can be said before
+ * The list does not carry a paper's questions (`questionCount` is always 0), so nothing can be said before
  * publishing. (A learner's Exams page leaves out a paper with no questions, so an empty one is never offered to them.)
  */
 export async function savedPaperPublishProblem(p: Pick<ExamPaperRow, "id" | "mode" | "filePath" | "questionCount">): Promise<string | null> {
@@ -427,40 +427,39 @@ export async function createOnlineExamPaper(
 }
 
 /**
- * API build only: changes a saved online paper's title, total marks, questions, kind, instructions, mode, typed text, window, time allowed
+ * Changes a saved online paper's title, total marks, questions, kind, instructions, mode, typed text, window, time allowed
  * or the exam it counts towards (`PATCH`). Giving `questions` replaces the whole set and sets the total marks from them. Once a learner has
  * started the paper the API refuses the marks, the questions and a change of mode (the rest still goes through): that is an
- * `ExamPaperChangeRefused` with `reason: "started"`. Supabase edits a paper through `updateExamPaper`,
- * `savePaperBody` and `saveExamQuestions` instead.
+ * `ExamPaperChangeRefused` with `reason: "started"`.
  */
 export async function updateOnlineExamPaper(paperId: string, changes: OnlinePaperChanges): Promise<void> {
   return apiUpdateOnlineExamPaper(activeTenantId(), paperId, changes);
 }
 
-export async function createExamPaper(tenantId: string, input: PaperInput): Promise<string> {
+export async function createExamPaper(_tenantId: string, _input: PaperInput): Promise<string> {
   throw new NotOnApiError("Scheduled exam papers");
 }
 
-export async function updateExamPaper(id: string, input: PaperInput): Promise<void> {
+export async function updateExamPaper(_id: string, _input: PaperInput): Promise<void> {
   throw new NotOnApiError("Editing an exam paper");
 }
 
 /** The typed read-mode paper; an empty body removes it. */
-export async function savePaperBody(paperId: string, body: string): Promise<void> {
+export async function savePaperBody(_paperId: string, _body: string): Promise<void> {
   throw new NotOnApiError("Typed exam papers");
 }
 
-export async function setPaperFile(paperId: string, file: { path: string; name: string } | null): Promise<void> {
+export async function setPaperFile(_paperId: string, _file: { path: string; name: string } | null): Promise<void> {
   throw new NotOnApiError("Exam paper files");
 }
 
 /** Replaces all of an online paper's questions and keys at once. Refused once anyone has started. */
-export async function saveExamQuestions(paperId: string, questions: QuestionDraft[]): Promise<void> {
+export async function saveExamQuestions(_paperId: string, _questions: QuestionDraft[]): Promise<void> {
   throw new NotOnApiError("Editing paper questions");
 }
 
 /**
- * Publishes a paper to its class, or takes it back to a draft. On the API build only publishing exists (`POST .../publish`,
+ * Publishes a paper to its class, or takes it back to a draft. Only publishing exists (`POST .../publish`,
  * which keeps the first time if repeated): the API has no unpublish, because a learner may already have started the paper.
  */
 export async function setPaperPublished(paperId: string, published: boolean): Promise<void> {
@@ -469,7 +468,7 @@ export async function setPaperPublished(paperId: string, published: boolean): Pr
 }
 
 /**
- * Removes a paper. On the API build nothing is deleted: this archives the paper (owner decision N10). The row is kept, it leaves the
+ * Removes a paper. Nothing is deleted: this archives the paper (owner decision N10). The row is kept, it leaves the
  * school, teacher and learner lists, and it can no longer be published or started; a learner already part-way through can finish.
  * There is no restore.
  */
@@ -496,30 +495,24 @@ export interface AttemptRow {
  * The class list against who has sat the paper. Attempts whose time ran out
  * without Submit are submitted first, so the list is complete.
  */
-export async function fetchPaperScripts(paper: Pick<ExamPaperRow, "id" | "classId" | "mode">): Promise<{
+export async function fetchPaperScripts(_paper: Pick<ExamPaperRow, "id" | "classId" | "mode">): Promise<{
   learners: { id: string; name: string; adm: string }[];
   attempts: AttemptRow[];
 }> {
   throw new NotOnApiError("Exam scripts");
 }
 
-export async function markExamAttempt(attemptId: string, marks: Record<string, number | null>, notes: Record<string, string>, feedback: string): Promise<void> {
+export async function markExamAttempt(_attemptId: string, _marks: Record<string, number | null>, _notes: Record<string, string>, _feedback: string): Promise<void> {
   throw new NotOnApiError("Marking exam scripts");
 }
 
-export async function releaseExamResults(paperId: string, release: boolean): Promise<void> {
+export async function releaseExamResults(_paperId: string, _release: boolean): Promise<void> {
   throw new NotOnApiError("Releasing exam results");
 }
 
 /** Writes the marked scores into the linked term exam's marks; returns how many learners. */
-export async function sendExamScoresToGradebook(paperId: string): Promise<number> {
+export async function sendExamScoresToGradebook(_paperId: string): Promise<number> {
   throw new NotOnApiError("Sending paper scores to the Gradebook");
-}
-
-// ---------------------------------------------------------------- data: learners and families
-/** Published papers for a class, as a learner or parent sees them. Question counts aren't visible to them. */
-export async function fetchClassPapers(classId: string): Promise<ExamPaperRow[]> {
-  throw new NotOnApiError("This exam paper read");
 }
 
 export interface MyAttemptStatus {
@@ -529,28 +522,9 @@ export interface MyAttemptStatus {
   deadline: string | null;
 }
 
-/** The signed-in learner's own attempts: started / submitted only, never the marks. */
-export async function fetchMyAttemptStatuses(): Promise<Map<string, MyAttemptStatus>> {
-  throw new NotOnApiError("This exam paper read");
-}
-
-/**
- * Released results for one learner (row-level security hides anything not yet
- * released), by paper id: the sitting that counts (is_counting, a computed
- * column) where a resit means there is more than one.
- */
-export async function fetchReleasedAttempts(studentId: string): Promise<Map<string, AttemptRow>> {
-  throw new NotOnApiError("This exam paper read");
-}
-
 /** A read-mode paper's typed text, once it has opened. */
 export async function fetchPaperText(paperId: string): Promise<string> {
   return apiFetchPaperText(paperId);
-}
-
-/** Each paper's total marks, for papers whose questions the caller can read (a family: once results are out). */
-export async function fetchPaperTotals(paperIds: string[]): Promise<Map<string, number>> {
-  throw new NotOnApiError("This exam paper read");
 }
 
 export interface SittingQuestion {

@@ -6,7 +6,6 @@ import {
 } from "./api/fleetApi";
 import { apiListBusUpdates, apiMyChildBus, apiPollBusUpdates } from "./api/parentBusApi";
 import { apiReplaceRouteStops } from "./api/modulesApi";
-import { NotOnApiError } from "./capabilities";
 import { type WriteQueue } from "./queue";
 import type { Route, RouteStop, Trip, TripDirection, Vehicle, VehicleAlert, VehicleAssignment } from "./types";
 
@@ -24,12 +23,9 @@ export async function listVehicles(tenantId: string): Promise<Vehicle[]> {
 }
 
 /**
- * Live position updates for every vehicle in the caller's tenant, via
- * Supabase Realtime (see supabase/migrations/20260903000006_fleet_realtime.sql
- * — `vehicles` is the only table added to the realtime publication).
- * Realtime enforces the same `vehicles_read` RLS policy per subscriber, so
- * this never needs its own access check. Returns an unsubscribe function —
- * call it on unmount.
+ * Live position updates for every vehicle in the caller's tenant: the API has
+ * no realtime, so the newest position of each bus on a trip is polled. Returns
+ * an unsubscribe function — call it on unmount.
  */
 export function subscribeVehiclePositions(tenantId: string, onUpdate: (vehicle: Vehicle) => void): () => void {
   // No realtime on the API: poll the newest position of each bus on a trip (about every 10 s).
@@ -40,10 +36,6 @@ export async function createVehicle(input: {
   tenantId: string; plateNumber: string; makeModel?: string; capacity?: number;
 }): Promise<Vehicle> {
   return apiCreateVehicle(input);
-}
-
-export async function setVehicleActive(id: string, active: boolean): Promise<void> {
-  throw new NotOnApiError("Changing a vehicle");
 }
 
 // ---------------------------------------------------------------- routes + stops
@@ -72,7 +64,7 @@ export async function listRouteStops(routeId: string): Promise<RouteStop[]> {
 export async function replaceRouteStops(
   tenantId: string,
   routeId: string,
-  /** `fare_band_id` (API only, ignored on Supabase): left out, a stop keeps its fare band; null takes it out of its band. */
+  /** `fare_band_id`: left out, a stop keeps its fare band; null takes it out of its band. */
   stops: { id?: string | null; name: string; lat: number; lng: number; fare_band_id?: string | null }[],
 ): Promise<void> {
   await apiReplaceRouteStops(
@@ -139,7 +131,7 @@ export interface LocationPingInput {
    *  to insert time, which is the fix time anyway. */
   recordedAt?: string;
   /**
-   * API build only: made once per fix by the caller, sent with the live attempt and kept with the held copy (`enqueueLocationPing`), so
+   * Made once per fix by the caller, sent with the live attempt and kept with the held copy (`enqueueLocationPing`), so
    * a live attempt that got no answer and the held retry of it are the same request. Left out, a held copy gets a key of its own.
    */
   idempotencyKey?: string;
@@ -169,7 +161,7 @@ export async function pingLocation(input: LocationPingInput): Promise<void> {
 export interface BusUpdate {
   id: string;
   trip_id: string;
-  /** null on the API build: the family's notification read does not say which vehicle. */
+  /** null: the family's notification read does not say which vehicle. */
   vehicle_id: string | null;
   /** null for a rider update about a child with no stop (see 20261025020000_bus_riders_and_homes.sql) */
   stop_id: string | null;
@@ -219,11 +211,11 @@ export interface TripRider {
   avatar_url?: string | null;
   /** Evening trips only: marked absent or excused in class today, so not expected at the bus. */
   absent_from_class: boolean;
-  /** API only: the name of the child's stop, from the trip's manifest. */
+  /** The name of the child's stop, from the trip's manifest. */
   stop_name?: string | null;
   /**
-   * API only: the id of the child's "got off" or "not here" mark in force, which "Undo" takes back (`undoRiderMark`). Null for any
-   * other state, and absent on Supabase, where Undo is just the earlier status written again.
+   * The id of the child's "got off" or "not here" mark in force, which "Undo" takes back (`undoRiderMark`). Null for any
+   * other state.
    */
   undo_event_id?: string | null;
 }
@@ -292,7 +284,7 @@ export interface RiderMarkInput {
   tenantId: string; tripId: string; studentId: string; stopId: string | null; status: RiderStatus;
   /** When the driver tapped it, so a mark queued in a dead zone keeps its real time. */
   markedAt: string;
-  /** API build only: made once per tap by the caller; the same use as `LocationPingInput.idempotencyKey`. */
+  /** Made once per tap by the caller; the same use as `LocationPingInput.idempotencyKey`. */
   idempotencyKey?: string;
 }
 
@@ -323,8 +315,8 @@ export async function markRider(input: RiderMarkInput): Promise<void> {
 }
 
 /**
- * API only: takes back a child's "Dropped off" or "Not here" mark (`TripRider.undo_event_id`) while the trip is in progress. The
- * original event is kept; the child can be marked again. On Supabase "Undo" is `markRider` with the earlier status, so this throws there.
+ * Takes back a child's "Dropped off" or "Not here" mark (`TripRider.undo_event_id`) while the trip is in progress. The
+ * original event is kept; the child can be marked again.
  */
 export async function undoRiderMark(input: { tenantId: string; tripId: string; eventId: string }): Promise<void> {
   return apiUndoRiderMark(input);
@@ -453,7 +445,7 @@ export function isLive(lastPingAt: string | null, now = Date.now()): boolean {
 /** What `myChildBus` answers. */
 export interface ChildBus {
   routeName: string; driverName: string | null; vehicle: Vehicle | null;
-  /** lat and lng are null on the API build: the family's read gives the stop's name, not where it is. */
+  /** lat and lng are null: the family's read gives the stop's name, not where it is. */
   stop: { id: string; name: string; lat: number | null; lng: number | null } | null;
   bus: BusOnRoute | null;
 }
@@ -511,7 +503,7 @@ export async function fetchTripPath(tripId: string): Promise<TripPoint[]> {
 // ---------------------------------------------------------------- what the driver's screen holds for later, and what it shows from the manifest
 
 /**
- * Holds a position for later. On Supabase it is the row to upsert; on the API it is the call to make, with the fix's own time
+ * Holds a position for later: the call to make, with the fix's own time
  * fixed now (the server refuses a fix older than 10 minutes, so a longer dead zone loses its history).
  */
 export async function enqueueLocationPing(queue: Pick<WriteQueue, "enqueue" | "enqueueApi">, input: LocationPingInput): Promise<unknown> {
@@ -540,7 +532,7 @@ export function busFromAssignment(a: AssignmentRow, direction: TripDirection | n
 }
 
 /**
- * The stops the children are at, in the order the trip reaches them, from the manifest (API only: the API cannot list a route's
+ * The stops the children are at, in the order the trip reaches them, from the manifest (the API cannot list a route's
  * stops). The manifest is in the route's stop order, sequence 1 being the school end, so a trip to school runs it backwards.
  */
 export function stopsOfRiders(riders: TripRider[], direction: TripDirection | null): { id: string; name: string; sequence: number }[] {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
-import { formatMoney, listPaymentProofs, parsePaymentSms, PAYMENT_PROOF_LABEL, PAYMENT_SMS_MAX, PAYMENT_SMS_SOURCE_LABEL, paymentSmsFlags, sendPaymentProof, uploadProblem, type PaymentProof, type PaymentSmsFlag } from "@figbloom/shared";
-import { pickFile, readPickedFile, type FileSource, type PickedFile } from "../lib/pickFile";
+import { formatMoney, listPaymentProofs, parsePaymentSms, PAYMENT_PROOF_LABEL, PAYMENT_SMS_MAX, PAYMENT_SMS_SOURCE_LABEL, paymentSmsFlags, sendPaymentProof, type PaymentProof, type PaymentSmsFlag } from "@figbloom/shared";
+import { readPickedFile, type PickedFile } from "../lib/pickFile";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { perScheme } from "../theme";
@@ -67,18 +67,6 @@ export function PaymentProofCard({ tenantId, invoiceId, uploadedBy, balanceCents
   // A photo or PDF on its own is enough; a pasted message that has no code is not (it would only be a note).
   const ready = (file !== null || usable) && (!sms.trim() || usable);
 
-  async function chooseFile(source: FileSource) {
-    setMessage(null);
-    try {
-      const picked = await pickFile(source);
-      if (!picked) return;
-      const problem = uploadProblem(picked);
-      if (problem) { setMessage({ text: problem, bad: true }); return; }
-      setFile(picked);
-    } catch (err) {
-      setMessage({ text: err instanceof Error ? err.message : "Could not add that file.", bad: true });
-    }
-  }
 
   async function send() {
     if (!ready || sending) return;

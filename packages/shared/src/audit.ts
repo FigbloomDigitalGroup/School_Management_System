@@ -6,8 +6,8 @@ import type { AuditEvent } from "./types";
  * (20261104000000); nobody can change or remove one. Readable by full admins
  * and by whoever holds the "audit" admin area (20261104200000).
  *
- * On the new API (`onApi()`) it is the school's business events only, newest first, with no detail behind each one
- * (docs/web-on-api/audit.md; `auditCapabilities()` says what the screen cannot offer there).
+ * It is the school's business events only, newest first, with no detail behind each one
+ * (docs/web-on-api/audit.md; `auditCapabilities()` says what the screen cannot offer).
  */
 
 export const AUDIT_CATEGORIES: { value: AuditEvent["category"]; label: string }[] = [

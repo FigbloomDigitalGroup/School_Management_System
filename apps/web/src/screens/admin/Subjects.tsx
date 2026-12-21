@@ -81,8 +81,8 @@ function rangeLabel(s: Subject, unit: string): string {
 export function AdminSubjects() {
   const toast = useToast();
   const { tenant } = useTenantSession();
-  // What the backend can do (capabilities.ts). On the new API a subject has a code, a name, a level, a year range and a core flag, and
-  // can be changed and linked to one of the school's own learning areas (`subjectLearningArea`); Supabase links a subject when it is made from the KICD catalogue.
+  // What the backend can do (capabilities.ts). A subject has a code, a name, a level, a year range and a core flag, and
+  // can be changed and linked to one of the school's own learning areas (`subjectLearningArea`).
   const caps = setupCapabilities();
   const unit = tenant.level === "primary" ? "Grade" : "Form";
   const [reloadKey, setReloadKey] = useState(0);
@@ -93,7 +93,7 @@ export function AdminSubjects() {
   if (!loading && loadedFor !== tenant.id) setLoadedFor(tenant.id);
   const pending = loading && (!subjects || loadedFor !== tenant.id);
   const reload = () => setReloadKey((k) => k + 1);
-  // API build: the school's learning areas, for the "Learning area" choice on each subject. A school with none still gets the choice to make one from
+  // The school's learning areas, for the "Learning area" choice on each subject. A school with none still gets the choice to make one from
   // a subject. If the read is refused (it needs Academics read) the choice is left out and the list is as it was.
   const { data: areas } = useAsync<SchoolLearningArea[] | null>(
     () => (caps.subjectLearningArea ? apiListSchoolLearningAreas(tenant.id).catch(() => null) : Promise.resolve(null)),
@@ -464,9 +464,9 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
 
 function SubjectRow({ subject, unit, editLevelAndCore, areas, onSaved, toast }: {
   subject: Subject; unit: string;
-  /** API build: the row also changes the subject's level and core flag (`setupCapabilities().editSubjectLevelAndCore`). */
+  /** The row also changes the subject's level and core flag (`setupCapabilities().editSubjectLevelAndCore`). */
   editLevelAndCore: boolean;
-  /** API build: the school's learning areas, for the "Learning area" choice; null = no such choice (Supabase, or the areas could not be read). */
+  /** The school's learning areas, for the "Learning area" choice; null = no such choice (the areas could not be read). */
   areas: SchoolLearningArea[] | null;
   onSaved: () => void; toast: ToastFn;
 }) {

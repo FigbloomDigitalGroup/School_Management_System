@@ -7,7 +7,7 @@ import type { components } from "./schema";
 /**
  * The school's audit log on apps/api: the API side of audit.ts (docs/web-on-api/audit.md).
  *
- * Differences from Supabase, handled here rather than in the screen:
+ * Handled here rather than in the screen:
  *  - The API pages by CURSOR (`page.next_cursor`); the screen pages by OFFSET (how many rows it already shows). This keeps, for each
  *    school and filter set, the cursor that starts each page boundary it has read, so "Show older events" is one request. A boundary
  *    it does not know (a fresh page load that asks for a later page) is found by reading the pages before it.
@@ -29,7 +29,7 @@ export const AUDIT_SYSTEM_ACTOR = "System";
 
 /**
  * Wording the web keeps for events the API words generically ("hr.handoff.opened" would read "Handoff opened"). These are the sentences
- * the Supabase build's `open-hr` function writes, so the same event reads the same on both builds (docs/web-on-api/hr-handoff.md, hr-handoff-6).
+ * the old `open-hr` function wrote, so the event reads the same as it always did (docs/web-on-api/hr-handoff.md, hr-handoff-6).
  * The API's own `label` is used for every other event.
  */
 const WORDING: Readonly<Record<string, string>> = {

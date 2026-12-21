@@ -4,8 +4,8 @@
 
 // Must be the first import: React Native's built-in URL implementation
 // doesn't implement .protocol (throws "URL.protocol is not implemented"),
-// which @supabase/supabase-js needs. This replaces the global with a
-// spec-compliant one before anything else — including Supabase client
+// which the API client's URL handling needs. This replaces the global with a
+// spec-compliant one before anything else — including the client
 // creation in ./src/lib/client — runs.
 import 'react-native-url-polyfill/auto';
 
@@ -23,7 +23,7 @@ registerGlobals();
 // Client error reporting: off unless the build's .env sets ERROR_REPORTING_DSN and a transport exists (FIG-1886).
 startPhoneErrorReporting();
 
-// Polling in place of realtime (the API build has no push channel): every poll pauses while the app is in the background.
+// Polling in place of realtime (the API has no push channel): every poll pauses while the app is in the background.
 installPhonePollEnvironment();
 
 AppRegistry.registerComponent(appName, () => App);

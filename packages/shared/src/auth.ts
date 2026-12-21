@@ -29,7 +29,7 @@ export function formatLoginId(prefix: string, n: number): string {
 
 /**
  * None of the login_id-based roles have a real email on file, so sign-in
- * derives a synthetic Supabase auth address from the assigned ID instead of
+ * derives a synthetic auth address from the assigned ID instead of
  * looking one up. Tenant-scoped for the same reason login_id itself is --
  * two schools can each have "TC-0001".
  */
@@ -64,7 +64,7 @@ export interface ResolvedLogin {
 /** The unified sign-in's login_id -> account lookup, once a school is
  *  picked — calls the anonymous resolve-login-id edge function. Never
  *  handles a password; the caller still authenticates via the returned
- *  email through Supabase's own signInWithPassword. */
+ *  email. */
 export async function resolveLoginId(tenantId: string, loginId: string): Promise<ResolvedLogin> {
   return invokeEdge<ResolvedLogin>("resolve-login-id", { tenant_id: tenantId, login_id: loginId }, { timeoutMs: LOOKUP_TIMEOUT_MS });
 }

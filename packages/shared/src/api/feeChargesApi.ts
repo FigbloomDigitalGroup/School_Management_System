@@ -13,9 +13,8 @@ import { permissionCodes } from "./sessionApi";
  * Charging a learner's family for a lost or damaged hand-out, on apps/api: the API side of feeCharges.ts (W1.7,
  * apps/api/docs/INVENTORY-ISSUES-FEES.md).
  *
- * Differences from Supabase, handled here rather than in the screens:
- *  - Supabase's `charge_learner(student, amount, reason, issue)` finds the learner's current-term invoice itself. The API's
- *    `POST /finance/invoices/{invoiceId}/charges` wants the invoice, so it is looked up first: the learner's invoice for the
+ * Handled here rather than in the screens:
+ *  - The API's `POST /finance/invoices/{invoiceId}/charges` wants the invoice, not the learner, so it is looked up first: the learner's invoice for the
  *    current term (`GET /finance/invoices?learnerId=&termId=`). No invoice yet is said in words (the term has to be billed first).
  *  - The route answers with the invoice, not the charge, so `apiChargeLearner` returns the invoice's id.
  *  - A charge is cancelled with `POST .../charges/{chargeId}/void`, which needs the invoice too: the charge read by

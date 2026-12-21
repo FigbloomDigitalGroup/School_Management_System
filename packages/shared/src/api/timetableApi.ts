@@ -8,7 +8,7 @@ import { apiListTeachingAssignments, apiMyStaffId, apiStaffNames, apiSubjectName
 /**
  * Class timetables on apps/api (the API side of timetable.ts and fetchTeacherClassTimetable in teacherData.ts).
  *
- * The API's timetable is not Supabase's, and the differences are handled here, not in the screens:
+ * How the API's timetable behaves is handled here, not in the screens:
  *  - A slot is a SUBJECT's period with a start and an end time and a day number (1 Monday ... 7 Sunday). It has no free-text
  *    label, so a period is named by its subject; "Games", "Library" or "Break" cannot be a period unless the school makes them
  *    subjects. Saturday and Sunday slots are not shown (the screens' week is Monday to Friday).
@@ -60,7 +60,7 @@ export const UNNAMED_PERIOD = "Lesson";
 // ---------------------------------------------------------------- a teacher's view
 
 /**
- * A class's timetable for one teacher, the same rule as on Supabase: a subject teacher sees only their own periods; the class
+ * A class's timetable for one teacher: a subject teacher sees only their own periods; the class
  * teacher sees the whole week, each period saying whose it is. "Mine" is found through the person's own staff id
  * (`GET .../staff/me`); a person with no staff record has no periods of their own. A colleague's name needs the staff list: a
  * plain teacher cannot read it, so their view of other teachers' periods has no name.

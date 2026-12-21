@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupFeeItems, itemsForStudent, totalCents, yearGroupsOf, type ApiFee, type ClassLevel, type FeeItem } from "@figbloom/shared";
+import { itemsForStudent, totalCents, yearGroupsOf, type ApiFee, type ClassLevel, type FeeItem } from "@figbloom/shared";
 import { LEFT_OUT_ORDER, audienceLine, cardBands, leftOutNote, leftOutReason, splitTermItems, totalsHeading } from "./FeeItemsCardView";
 
 const TERM = "term-1";
@@ -281,28 +281,13 @@ describe("cardBands: the school-wide group does not add up fees nobody pays toge
   });
 });
 
-describe("cardBands on the Supabase build (no year groups: null)", () => {
-  it("is the shared grouping exactly as before: grades in threes, one group per pre-primary year", () => {
-    const items: FeeItem[] = [
-      { ...yearItem(3), level: "primary" }, { ...yearItem(2, "Tuition", 90), level: "primary" }, { ...yearItem(2, "Tuition", 80), level: "pre_primary" },
-    ];
-    expect(cardBands(items, null)).toEqual(groupFeeItems(items));
-    expect(labels(cardBands(items, null))).toEqual(["PP2", "Grade 1–3"]);
-  });
-});
-
 describe("audienceLine", () => {
   it("says who pays; a year-group item takes its group's name", () => {
     const band = { label: "Grade 8–9" };
-    expect(audienceLine(wholeSchool(), band, GRADE_SCHOOL)).toBe("Every learner");
-    expect(audienceLine({ ...wholeSchool(), applies_to: "boarders" }, band, GRADE_SCHOOL)).toBe("Boarders only");
-    expect(audienceLine({ ...wholeSchool(), applies_to: "day" }, band, GRADE_SCHOOL)).toBe("Day scholars only");
-    expect(audienceLine(yearItem(8), band, GRADE_SCHOOL)).toBe("Grade 8–9 only");
-    expect(audienceLine(yearItem(3), { label: "Grade 3" }, GRADE_SCHOOL)).toBe("Grade 3 only");
-  });
-
-  it("on the Supabase build names the item's own year, not the third of the grades its group stands for", () => {
-    expect(audienceLine({ ...yearItem(3), level: "primary" }, { label: "Grade 1–3" }, null)).toBe("Grade 3 only");
-    expect(audienceLine(yearItem(3), { label: "Form 3" }, null)).toBe("Form 3 only");
+    expect(audienceLine(wholeSchool(), band)).toBe("Every learner");
+    expect(audienceLine({ ...wholeSchool(), applies_to: "boarders" }, band)).toBe("Boarders only");
+    expect(audienceLine({ ...wholeSchool(), applies_to: "day" }, band)).toBe("Day scholars only");
+    expect(audienceLine(yearItem(8), band)).toBe("Grade 8–9 only");
+    expect(audienceLine(yearItem(3), { label: "Grade 3" })).toBe("Grade 3 only");
   });
 });

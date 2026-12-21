@@ -3,12 +3,11 @@ import { queue } from "../storage";
 import { queuedRegister } from "./registerSession";
 
 /**
- * Holding a teacher's write on the phone when there is no signal. On Supabase a held write is the rows to upsert, as it always
- * was. On the API build it is the call to make (packages/shared/src/api/queueApi.ts): Supabase rows would never send there.
- * Either way the queue sends it by itself once there is signal.
+ * Holding a teacher's write on the phone when there is no signal. A held write is the call to make
+ * (packages/shared/src/api/queueApi.ts); the queue sends it by itself once there is signal.
  */
 
-/** A register: the session's table on Supabase, the `attendance` call on the API. */
+/** A register: the `attendance` call. */
 export async function holdRegister(reg: Register, tenantId: string, takenBy: string, session: AttendanceSession): Promise<void> {
   const q = queuedRegister(reg, tenantId, takenBy, session);
   await queue.enqueueApi(q.table, { op: "attendance", params: { tenantId }, body: { reg, session, markedAt: new Date().toISOString() } });
@@ -35,7 +34,7 @@ export interface HeldCbeGrid {
 }
 
 /**
- * A CBE grid's judged strands and comments. A cleared cell is never held: neither a Supabase upsert nor the API can take a strand
+ * A CBE grid's judged strands and comments. A cleared cell is never held: the API cannot take a strand
  * back to blank later, so it is left out here as it always was.
  */
 export async function holdCbeGrid(g: HeldCbeGrid): Promise<void> {

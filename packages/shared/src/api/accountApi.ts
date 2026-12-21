@@ -53,7 +53,7 @@ export async function apiUpdateMyProfile(fields: {
   });
 }
 
-/** Account summary for mobile/profile screens on the API build. */
+/** Account summary for mobile/profile screens. */
 export async function apiFetchMyAccountSummary(): Promise<{ fullName: string; phone: string | null; tenantName: string | null }> {
   const raw = await apiMe();
   const tenantId = apiClient().activeTenant();

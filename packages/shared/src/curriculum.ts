@@ -1,5 +1,4 @@
 import { apiClient } from "./api/client";
-import { NotOnApiError } from "./capabilities";
 import { activeTenantId } from "./api/peopleApi";
 import { csvLines, splitCsvLine } from "./csv";
 import type { Pathway } from "./levels";
@@ -96,15 +95,6 @@ export async function fetchOfficialStrandCoverage(): Promise<Map<string, { stran
 
 export const coverageKey = (learningAreaId: string, grade: number) => `${learningAreaId}:${grade}`;
 
-export async function updateLearningArea(id: string, patch: Partial<Pick<LearningArea, "name" | "code" | "is_core" | "source">>): Promise<void> {
-  throw new NotOnApiError("Curriculum catalogue editing");
-}
-
-/** Stamps (or clears) verified_at — "someone checked this against the official KICD design". */
-export async function setLearningAreaVerified(id: string, verified: boolean): Promise<void> {
-  throw new NotOnApiError("Curriculum catalogue verification");
-}
-
 // ---------------------------------------------------------------- CSV import
 
 export interface ParsedStrand {
@@ -172,16 +162,4 @@ export function parseStrandCsv(text: string, areas: Pick<LearningArea, "id" | "c
     byKey.set(key, strand);
   }
   return { strands: [...byKey.values()], errors };
-}
-
-/**
- * Adds parsed strands to the official catalogue. Existing strands (same area,
- * grade and name) are reused and only their missing sub-strands added, so
- * re-importing a corrected file never duplicates anything.
- */
-export async function importOfficialStrands(parsed: ParsedStrand[], source: string): Promise<{ strandsAdded: number; subStrandsAdded: number }> {
-  throw new NotOnApiError("Official strand import");
-
-
-
 }

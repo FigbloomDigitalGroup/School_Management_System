@@ -139,7 +139,7 @@ export interface SetupExisting {
   currentTermFeeItems: string[];
 }
 
-export async function fetchSetupExisting(tenantId: string): Promise<SetupExisting> {
+export async function fetchSetupExisting(_tenantId: string): Promise<SetupExisting> {
   throw new NotOnApiError("Assistant setup plans");
 }
 
@@ -258,7 +258,7 @@ export interface PlanResult { label: string; ok: boolean; message: string }
  * one insert, so the audit log has one line per kind. A kind that fails is
  * reported and the rest still run; exams and fee items wait for the term.
  */
-export async function applySetupPlan(tenantId: string, items: PlanItem[], existingTermId: string | null): Promise<PlanResult[]> {
+export async function applySetupPlan(_tenantId: string, _items: PlanItem[], _existingTermId: string | null): Promise<PlanResult[]> {
   throw new NotOnApiError("Assistant setup plans");
 
 

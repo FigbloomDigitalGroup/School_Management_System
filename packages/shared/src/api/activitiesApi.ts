@@ -12,7 +12,7 @@ import { assertMayRead } from "./sessionApi";
 /**
  * Sports and co-curricular activities on apps/api: the API side of activities.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * How the API behaves, handled here rather than in the screens:
  *  - `GET /activities` lists every activity that has not been archived (open and closed) and carries no patrons. Patrons come
  *    from `GET /activities/{id}/patrons`, one read per activity (four at a time), each patron by sign-in (user id) and name.
  *    `POST /activities/{id}/patrons` takes the sign-in of an active teacher or school administrator, so the picker lists the

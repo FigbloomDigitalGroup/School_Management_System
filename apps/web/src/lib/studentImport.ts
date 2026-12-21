@@ -17,7 +17,7 @@ export const OPTIONAL_IMPORT_COLUMNS = [
 ] as const;
 
 /**
- * API build only: an optional column saying a learner is new to the school (yes/no, true/false, 1/0 in any case; blank means no). The
+ * An optional column saying a learner is new to the school (yes/no, true/false, 1/0 in any case; blank means no). The
  * new-comers-only fees are charged to a learner who has it, once. The API reads the same words, so a row it would refuse is refused here first.
  */
 export const NEW_ADMISSION_COLUMN = "new_admission";
@@ -115,7 +115,7 @@ export interface ParseContext {
    * form is not a problem worth stopping a row for).
    */
   skipExtras?: boolean;
-  /** API build: read and check the `new_admission` column. Left out, the column is neither read nor checked (a backend that has no such tick). */
+  /** Read and check the `new_admission` column. Left out, the column is neither read nor checked. */
   newAdmission?: boolean;
 }
 
@@ -245,9 +245,9 @@ export function parseStudentCsv(text: string, ctx: ParseContext): ImportRow[] {
 }
 
 export function csvTemplate(): string {
-  // The API build also has the new_admission column (last): yes for a learner new to the school. Elsewhere the template is what it always was.
+  // The template has the new_admission column (last): yes for a learner new to the school.
   const withNew = (header: string, a: string, b: string): string[] => ([`${header},${NEW_ADMISSION_COLUMN}`, `${a},no`, `${b},yes`]);
-  // Only the columns the backend keeps: on the new API, no home or health columns.
+  // Only the columns the API keeps: no home or health columns.
   if (!peopleCapabilities().learnerHome) {
     return withNew(
       IMPORT_COLUMNS.join(","),
@@ -276,7 +276,7 @@ export function downloadCsvTemplate(): void {
 
 /**
  * Inserts every valid row in one call — a school admin can already write students in their own tenant (the students policies in supabase/migrations).
- * On the new API the API checks the file again and makes the learners, and each is then placed in their class (api/peopleApi.ts apiImportLearners);
+ * The API checks the file again and makes the learners, and each is then placed in their class (api/peopleApi.ts apiImportLearners);
  * `notify` says so when some could not be placed.
  */
 export async function importStudents(

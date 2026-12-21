@@ -1,6 +1,6 @@
 /**
  * Polling in place of realtime. apps/api has no push channel (no websocket, no server-sent events), so a screen that
- * wanted a live update on Supabase asks again every few seconds on the API build. This file is the one place that does
+ * wants a live update asks again every few seconds. This file is the one place that does
  * the asking, so every area waits the same way and a tab that nobody is using stops asking.
  *
  * The rules (docs/handoffs/WEB-ON-API-TODO.md, "Polling instead of realtime"):
@@ -18,7 +18,7 @@
  *
  * What to use:
  *  - `startPolling(tick, opts)` is the loop. `tick` makes one ask and does what it likes with the answer.
- *  - `pollNewItems(read, keyOf, onNew, opts)` has the same shape as the Supabase `subscribe*` helpers that deliver rows
+ *  - `pollNewItems(read, keyOf, onNew, opts)` has the shape of the `subscribe*` helpers that deliver rows
  *    as they arrive (`subscribeChatMessages`, `subscribeVisits`, `subscribeBusUpdates`): `read` answers the newest rows,
  *    and `onNew` is called once for each row not seen before, oldest first if `read` answers oldest first.
  *  - `pollChanges(read, onChange, opts)` has the shape of the ones that only say "something changed, load again"

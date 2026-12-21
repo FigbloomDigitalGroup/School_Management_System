@@ -87,9 +87,9 @@ export function TripRiders({ trip, tenantId, stops, tint }: {
   async function mark(r: ArrangedRider, status: RiderStatus) {
     setError(null);
     setBusy(r.student_id);
-    // One key per tap: the live attempt and the held copy of it are the same request (API build; Supabase ignores it).
+    // One key per tap: the live attempt and the held copy of it are the same request.
     const input = { tenantId, tripId: trip.id, studentId: r.student_id, stopId: r.stop_id, status, markedAt: new Date().toISOString(), idempotencyKey: newIdempotencyKey() };
-    // On the API build an Undo is not a new mark: it takes back the mark in force, which needs the server's answer, so it is never held.
+    // An Undo is not a new mark: it takes back the mark in force, which needs the server's answer, so it is never held.
     const undoing = ((r.status === "alighted" && status === "boarded") || (r.status === "absent" && status === "expected"));
     try {
       if (undoing) {

@@ -6,7 +6,7 @@
  * "Cannot reach the server" is not "signed out". Only an answer from the server (or no login stored on the
  * phone) means signed out. With no signal the app opens from the identity it saved last time it could.
  *
- * The parts are passed in (Supabase and AsyncStorage on the phone) so the decision can be tested once here.
+ * The parts are passed in (the API and AsyncStorage on the phone) so the decision can be tested once here.
  */
 
 /** Where the phone keeps who it last opened as, per person: `<key>.<profileId>`. Deleted on sign-out. */
@@ -20,7 +20,7 @@ export type WhoIsSignedIn = { id: string } | "signed-out" | "no-signal";
 
 /**
  * What reading the profile gave. `unsupported`: a role this app has no home for. `signed-out`: the server answered that the login
- * is no longer good, part-way through the read (the API build: a 401 on any of the calls; Supabase learns it from the first one).
+ * is no longer good, part-way through the read (a 401 on any of the calls).
  */
 export type ProfileRead<S, X> = { session: S; extra: X } | "unsupported" | "signed-out" | "no-signal";
 

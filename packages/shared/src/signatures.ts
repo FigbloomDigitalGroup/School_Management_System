@@ -191,13 +191,13 @@ export interface SignatureStatusRow {
  * same order as ids (fileHash() in the web app); rows are hashed by the database.
  * Returns how many were newly signed (already signed and unchanged are skipped).
  */
-export async function signDocuments(kind: SignedDocKind, ids: string[], capacity: SignerCapacity, mark: SignatureMark, hashes?: string[]): Promise<number> {
+export async function signDocuments(_kind: SignedDocKind, _ids: string[], _capacity: SignerCapacity, _mark: SignatureMark, _hashes?: string[]): Promise<number> {
   throw new NotOnApiError("Document signatures");
 }
 
 /**
- * The signatures on these documents. On the API build there are none (signing waits on C12 / FIG-1880), so this answers an empty list, as
- * fetchSignableAttachmentIds does: a report card then prints unsigned and a screen that lists cards loads, instead of failing on Supabase.
+ * The signatures on these documents. There are none (signing waits on C12 / FIG-1880), so this answers an empty list, as
+ * fetchSignableAttachmentIds does: a report card then prints unsigned and a screen that lists cards loads, instead of failing.
  */
 export async function fetchDocumentSignatures(kind: SignedDocKind, ids: string[]): Promise<StoredSignature[]> {
   return [];
@@ -207,16 +207,16 @@ export async function fetchMySignatureRequests(): Promise<SignatureRequest[]> {
   throw new NotOnApiError("Document signatures");
 }
 
-export async function fetchSignatureStatus(kind: SignedDocKind, ids: string[]): Promise<SignatureStatusRow[]> {
+export async function fetchSignatureStatus(_kind: SignedDocKind, _ids: string[]): Promise<SignatureStatusRow[]> {
   throw new NotOnApiError("Document signatures");
 }
 
 /** Asks guardians, the learner or staff to sign a learner's document. Returns how many were newly asked. */
-export async function requestSignatures(docId: string, signerIds: string[], note?: string): Promise<number> {
+export async function requestSignatures(_docId: string, _signerIds: string[], _note?: string): Promise<number> {
   throw new NotOnApiError("Document signatures");
 }
 
-export async function voidSignature(id: string, reason: string): Promise<void> {
+export async function voidSignature(_id: string, _reason: string): Promise<void> {
   throw new NotOnApiError("Document signatures");
 }
 
@@ -224,7 +224,7 @@ export async function voidSignature(id: string, reason: string): Promise<void> {
  * Marks a message's files as needing a signature. Call before sending: the
  * families it reaches are asked as it goes out.
  */
-export async function requireAttachmentSignatures(announcementId: string): Promise<void> {
+export async function requireAttachmentSignatures(_announcementId: string): Promise<void> {
   throw new NotOnApiError("Document signatures");
 }
 
@@ -246,7 +246,7 @@ export async function fetchSignableAttachmentIds(announcementId: string): Promis
 }
 
 /** All fee_invoice ids for a school and term, paged. */
-export async function fetchTermInvoiceIds(tenantId: string, termId: string): Promise<string[]> {
+export async function fetchTermInvoiceIds(_tenantId: string, _termId: string): Promise<string[]> {
   throw new NotOnApiError("Document signatures");
 }
 
@@ -258,8 +258,8 @@ export interface DocumentSignerOption {
 
 /** Guardians of a learner and school staff who can be asked to sign a learner's document. */
 export async function fetchDocumentSigners(
-  tenantId: string,
-  studentId: string,
+  _tenantId: string,
+  _studentId: string,
 ): Promise<{ guardians: DocumentSignerOption[]; staff: DocumentSignerOption[] }> {
   throw new NotOnApiError("Document signatures");
 }
@@ -273,7 +273,7 @@ export interface TermReceiptRow {
 }
 
 /** Successful payments for a term, newest first, for the bursar's receipt-signing list. */
-export async function fetchTermSignedReceipts(tenantId: string, termId: string): Promise<TermReceiptRow[]> {
+export async function fetchTermSignedReceipts(_tenantId: string, _termId: string): Promise<TermReceiptRow[]> {
   throw new NotOnApiError("Document signatures");
 }
 

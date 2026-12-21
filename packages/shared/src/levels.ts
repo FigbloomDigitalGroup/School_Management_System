@@ -6,7 +6,7 @@ import type { ClassLevel, Tenant } from "./types";
  * school, and that Form 4 leaves. Mirrors level_year_valid() in
  * supabase/migrations/20260924030000_cbe_level_keys.sql; keep the two in step,
  * EXCEPT Playgroup: the old Supabase database keeps its levels in an enum that
- * has no such value, so only the API build offers it (`setupCapabilities().playgroupLevel`).
+ * has no such value.
  * The API database enforces the same pairs with CHECK constraints (apps/api/migrations 079, 101, 180).
  *
  * A class's year is (level, form_level), never form_level alone: Grade 1,

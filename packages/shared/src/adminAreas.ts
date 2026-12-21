@@ -183,7 +183,7 @@ export const ADMIN_AREA_PAGES: Record<AdminArea, { to: string; label: string }[]
 export const ADMIN_PAGE_AREA: Record<string, AdminArea | "full" | null> = {
   "admin": null,
   "admin/people": "people",
-  // bulk sign-in invitations (API build): school administrators only; the page also needs identity.accounts.manage
+  // bulk sign-in invitations: school administrators only; the page also needs identity.accounts.manage
   "admin/sign-in-invitations": "full",
   "admin/classes": "academics",
   "admin/subjects": "academics",
@@ -232,8 +232,8 @@ export function mayOpenAdminPage(access: AdminAccess, page: string): boolean {
 }
 
 /**
- * The signed-in person's areas at their school: their own and those of every school role they hold. On the API (FIG-1907) they are the
- * `area.*` permissions in `tenantId`, or in the school the app has made active when it is not given; the Supabase path ignores it.
+ * The signed-in person's areas at their school: their own and those of every school role they hold. They are (FIG-1907) the
+ * `area.*` permissions in `tenantId`, or in the school the app has made active when it is not given.
  */
 export async function fetchMyAdminAreas(tenantId?: string): Promise<AdminArea[]> {
   return apiMyAdminAreas(tenantId);
@@ -276,17 +276,17 @@ export function effectiveAreas(direct: readonly AdminArea[], roles: readonly Sch
 }
 
 /** Creates a role (id null) or changes one; everyone holding it gets the new areas straight away. */
-export async function saveSchoolRole(tenantId: string, id: string | null, name: string, areas: readonly AdminArea[]): Promise<string> {
+export async function saveSchoolRole(_tenantId: string, _id: string | null, _name: string, _areas: readonly AdminArea[]): Promise<string> {
   throw new NotOnApiError("School roles");
 }
 
 /** Deletes a role, taking its areas from everyone who held it; answers how many people that was. */
-export async function deleteSchoolRole(id: string): Promise<number> {
+export async function deleteSchoolRole(_id: string): Promise<number> {
   throw new NotOnApiError("School roles");
 }
 
 /** Replaces the school roles a teacher or other staff member holds (full admins only, never your own). */
-export async function setStaffRoles(profileId: string, roleIds: readonly string[]): Promise<string[]> {
+export async function setStaffRoles(_profileId: string, _roleIds: readonly string[]): Promise<string[]> {
   throw new NotOnApiError("School roles");
 }
 

@@ -9,8 +9,8 @@ import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
 
 /**
- * Who is signed in, the school at the address, and their place in it, read from apps/api and shaped as the Supabase
- * path shaped them (the types in types.ts), so the screens that use `useSession` need no change (FIG-1890).
+ * Who is signed in, the school at the address, and their place in it, read from apps/api and shaped as the types in
+ * types.ts, so the screens that use `useSession` need no change (FIG-1890).
  *
  * The API names no school by its address, so the school at `/s/<slug>` is found by asking for each school the person
  * belongs to (a person has one, nearly always). The API's school record is also thinner than the one the screens

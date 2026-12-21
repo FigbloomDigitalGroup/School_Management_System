@@ -22,7 +22,7 @@ import { PagedList } from "../../components/ui/PagedList";
  * SMS costs real money per recipient, so the composer shows the reach and the
  * cost before the send button — an admin should never discover the bill after.
  */
-/** "1 person" / "2 people" (the Supabase build counts people) and "1 account" / "2 accounts" (the API build counts accounts). */
+/** "1 person" / "2 people", or "1 account" / "2 accounts" when `people` is false. */
 const reachNoun = (n: number, people: boolean) => (people ? (n === 1 ? "person" : "people") : n === 1 ? "account" : "accounts");
 
 export function Announcements() {
@@ -50,7 +50,7 @@ export function Announcements() {
   const effectiveClassId = classId || data?.classes[0]?.id || "";
   const reachFor = (id: AudienceChoice): number => (data ? announcementReach(data, id, recipients, formLevel, effectiveClassId) : 0);
   const reach = reachFor(audienceId);
-  // On the API build the number is accounts that would see it; if it could not be read, say nothing rather than 0.
+  // The number is accounts that would see it; if it could not be read, say nothing rather than 0.
   const showReach = caps.reachCounts && data?.reachKnown !== false;
 
   const smsCost = caps.smsAndEmail && channels.sms ? smsCostCents(reach) : 0;

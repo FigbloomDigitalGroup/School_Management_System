@@ -42,7 +42,7 @@ export function AdminCourses() {
 
   const { data: semesters, loading: semestersLoading } = useAsync(() => fetchSemesters(tenant.id), [reloadKey]);
   const { data: courses, loading: coursesLoading } = useAsync(() => fetchCourses(tenant.id), [reloadKey]);
-  // Teachers are only needed to name a section's instructor, which the API build does not offer.
+  // Teachers are only needed to name a section's instructor, which the API does not offer.
   const { data: teachers, loading: teachersLoading } = useAsync(
     () => (caps.sectionInstructor ? fetchTeachers(tenant.id) : Promise.resolve([] as { id: string; full_name: string }[])),
     [],
@@ -235,7 +235,7 @@ export function AdminCourses() {
         />
       )}
       {caps.sectionSchedule && scheduleFor && (
-        // The API build edits one meeting at a time (each has an end time and the API refuses an overlap); Supabase saves the whole week.
+        // Meetings are edited one at a time (each has an end time and the API refuses an overlap).
         caps.sectionMeetings ? (
           <SectionMeetings
             sectionId={scheduleFor.id}
