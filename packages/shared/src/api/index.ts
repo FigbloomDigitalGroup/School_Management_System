@@ -56,7 +56,8 @@ export {
 } from "./feesApi";
 export {
   apiListFareBands, apiCreateFareBand, apiUpdateFareBand, apiListStopsWithBands, apiAssignStopsToBand, apiSetRiderTrip, apiFetchTransportReport,
-  type ApiFareBand, type ApiTransportReport, type ApiTransportStop, type ApiRiderAssignment, type RiderTrip, type NewFareBand,
+  type ApiFareBand, type ApiBandTermPrice, type ApiTransportReport, type ApiTransportStop, type ApiRiderAssignment, type RiderTrip, type NewFareBand,
+  type BandTermPrice,
 } from "./transportPricesApi";
 export type { FeeUnitPeriodValue } from "./feesApi";
 export { earlySignOutFromApi, ATTENDANCE_WRITE_CONCURRENCY } from "./attendanceApi";

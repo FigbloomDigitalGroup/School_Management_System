@@ -79,7 +79,7 @@ const nullLast = (a: string | null, b: string | null) => Number(a === null) - Nu
 
 export async function transportReport(tx: Tx, input: { tenantId: string; termId: string }): Promise<TransportReport> {
   const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });
-  const riders = await loadRiders(tx, input.tenantId);
+  const riders = await loadRiders(tx, input.tenantId, term.id); // the term's own prices where a band has them (migration 190)
   const people = new Map<string, { admission_no: string; full_name: string; active: boolean }>();
   if (riders.size > 0) {
     const rows = await tx.query<{ id: string; admission_no: string; full_name: string; active: boolean }>(

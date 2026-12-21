@@ -3667,13 +3667,13 @@ export interface paths {
         };
         /**
          * List transport fare bands
-         * @description The school's transport price list: each band with its two-way and one-way price, the areas it covers and the number of active stops in it, cheapest first. `active=false` lists the bands that are switched off. Not paged: a school has a handful. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
+         * @description The school's transport price list: each band with its usual two-way and one-way price, the terms whose price differs from the usual one (`term_prices`), the areas it covers and the number of active stops in it, cheapest first. `active=false` lists the bands that are switched off. Not paged: a school has a handful. Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
          */
         get: operations["financeListTransportFareBands"];
         put?: never;
         /**
          * Create a transport fare band
-         * @description A band has a name (1-80 characters, unique in the school ignoring case and spacing), a two-way price and an optional one-way price (whole shillings, more than 0, at most KES 50 million) and the areas it covers. A stop is put in a band in the stop editor (`PUT /transport-routes/{routeId}/stops`, `fare_band_id`). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
+         * @description A band has a name (1-80 characters, unique in the school ignoring case and spacing), a usual two-way price and an optional usual one-way price (whole shillings, more than 0, at most KES 50 million) and the areas it covers. `term_prices` names the terms that charge a different price (the usual price applies to every other term). A stop is put in a band in the stop editor (`PUT /transport-routes/{routeId}/stops`, `fare_band_id`). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
          */
         post: operations["financeCreateTransportFareBand"];
         delete?: never;
@@ -3697,7 +3697,7 @@ export interface paths {
         head?: never;
         /**
          * Change a transport fare band
-         * @description Rename it, change its prices (`one_way_minor: null` removes the one-way price) or switch it off. A price change reaches the terms billed afterwards, never an invoice already written. A band that active stops or riders still use cannot be switched off (409). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
+         * @description Rename it, change its usual prices (`one_way_minor: null` removes the one-way price), set or clear the price of single terms (`term_prices`: each entry is the whole state of that term, both prices empty goes back to the usual prices) or switch it off. A price change reaches the terms billed afterwards, never an invoice already written. A band that active stops or riders still use cannot be switched off (409). Permissions: `resource.finance.read` to read, `resource.finance.write` to change (school administrators and holders of the Fees admin area): a price is money.
          */
         patch: operations["financePatchTransportFareBand"];
         trace?: never;
@@ -12895,13 +12895,26 @@ export interface components {
             name: string;
             /** @description The areas the band covers, as the school's fee sheet lists them (reference only). */
             areas: string;
-            /** @description The price for one unit (a term, or a month for a per-month fee) of a two-way rider. Whole shillings, in minor units. */
+            /** @description The band's usual price for one unit (a term, or a month for a per-month fee) of a two-way rider, charged in every term that has no price of its own in `term_prices`. Whole shillings, in minor units. */
             two_way_minor: number;
             /** @description The price for one unit of a one-way rider; `null`: the band has no one-way price, so a one-way rider on it cannot be billed (the run refuses and names them). */
             one_way_minor: number | null;
             active: boolean;
             /** @description Active stops in this band. */
             stop_count: number;
+            /** @description The terms whose price differs from the usual one, oldest term first. A term not listed here charges the usual price. A price that is `null` in an entry is the usual price for that way of travelling. */
+            term_prices: {
+                /** Format: uuid */
+                term_id: string;
+                term_label: string;
+                /** Format: uuid */
+                academic_year_id: string;
+                academic_year_label: string;
+                /** @description The two-way price in this term; `null`: the usual two-way price. */
+                two_way_minor: number | null;
+                /** @description The one-way price in this term; `null`: the band's usual one-way price (which may be none). */
+                one_way_minor: number | null;
+            }[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -12912,6 +12925,13 @@ export interface components {
             areas?: string;
             two_way_minor: number;
             one_way_minor?: number | null;
+            /** @description The terms whose price differs from the band's usual price. Each entry is the whole state of that term: a price left out or `null` is the usual price for that way of travelling, and an entry with both empty goes back to the usual prices. Terms not named are left as they are. */
+            term_prices?: {
+                /** Format: uuid */
+                term_id: string;
+                two_way_minor?: number | null;
+                one_way_minor?: number | null;
+            }[];
         };
         FinancePatchFareBandRequest: {
             name?: string;
@@ -12919,6 +12939,13 @@ export interface components {
             two_way_minor?: number;
             one_way_minor?: number | null;
             active?: boolean;
+            /** @description The terms whose price differs from the band's usual price. Each entry is the whole state of that term: a price left out or `null` is the usual price for that way of travelling, and an entry with both empty goes back to the usual prices. Terms not named are left as they are. */
+            term_prices?: {
+                /** Format: uuid */
+                term_id: string;
+                two_way_minor?: number | null;
+                one_way_minor?: number | null;
+            }[];
         };
         FinanceFeeChoicesRequest: {
             add?: string[];
