@@ -5,6 +5,7 @@ import type { AreaPages } from "./types";
 
 // The finance reports load when they are opened.
 const FeeBalancesReport = lazy(() => import("../../screens/admin/FeeBalancesReport").then((m) => ({ default: m.FeeBalancesReport })));
+const FeeStatementReport = lazy(() => import("../../screens/admin/FeeStatementReport").then((m) => ({ default: m.FeeStatementReport })));
 
 /**
  * The finance reports (fee balances, learner fee statement, collections). They are opened from the School reports page ("All reports") and from
@@ -14,9 +15,11 @@ const FeeBalancesReport = lazy(() => import("../../screens/admin/FeeBalancesRepo
 export const pages: AreaPages = {
   admin: [
     { path: "admin/fee-balances", menu: "admin/fees", inMenu: false, element: <Lazy><FeeBalancesReport /></Lazy> },
+    { path: "admin/fee-statement", menu: "admin/fees", inMenu: false, element: <Lazy><FeeStatementReport /></Lazy> },
   ],
 };
 
 export const reportEntries: ReportEntry[] = [
   { path: "admin/fee-balances", title: "Fee balances", blurb: "Who owes what for a term, by class, largest balance first. Print or download.", group: "Finance" },
+  { path: "admin/fee-statement", title: "Learner fee statement", blurb: "One learner's invoices and payments across all terms, with a running balance, to hand to a parent.", group: "Finance" },
 ];
