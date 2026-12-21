@@ -44,7 +44,7 @@ export function BulkSignInInvitations() {
   return (
     <>
       <PageHead
-        eyebrow="People"
+        eyebrow="School · access"
         title="Sign-in invitations"
         blurb="When a school moves to the new system, every person is invited again, because the old passwords cannot be carried over. Invite staff and guardians by e-mail and make learner logins here, a batch at a time, and see who has not signed in yet."
       />

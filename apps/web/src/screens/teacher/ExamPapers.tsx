@@ -106,8 +106,8 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
   return (
     <>
       <PageHead
-        eyebrow="Exams & tests"
-        title="Exams & tests"
+        eyebrow={admin ? "Exams" : "Exams & tests"}
+        title={admin ? "Exam papers" : "Exams & tests"}
         blurb={admin
           ? (caps.oneStepCreate
               ? "Online exam papers posted in the school for a class and subject. Learners see a paper only after you publish it."
