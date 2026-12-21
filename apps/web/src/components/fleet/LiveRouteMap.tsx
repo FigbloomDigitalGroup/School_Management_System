@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { APIProvider, Map as GoogleMap, Marker, Polyline, useApiIsLoaded, useMap, useMapsLibrary } from "@vis.gl/react-google-maps";
 import { activeDirections, DEFAULT_MAP_LOOK, distanceM, fmtEta, isLive, parseMapLook, roughEta, startPolling, stopsInTravelOrder, subscribeVehiclePositions, type BusOnRoute, type EtaResult, type MapLook, type RouteStop } from "@figbloom/shared";
 
+import { driveTime, MAX_ROAD_ROUTE_STOPS, roadPath } from "../../lib/roadRoutes";
+
 // The ETA wording and fallback guess are shared with the phone apps.
 export { fmtEta };
 export type { EtaResult };
@@ -11,7 +13,7 @@ export type { EtaResult };
  * routes drawn along real roads through their numbered stops, buses gliding
  * between position pings, and a slot (`children`) for each role's own bottom
  * sheet. Only discrete stops are stored, so the road path comes from the
- * Directions API — fetched once per route per browser and cached, not per ping.
+ * Routes API (`roadRoutes.ts`) — fetched once per route per browser and cached, not per ping.
  */
 
 const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
@@ -393,7 +395,7 @@ function writeCached(key: string, path: LatLng[]) {
   }
 }
 
-/** A route through its stops along real roads (Directions API), or straight lines if that's unavailable. */
+/** A route through its stops along real roads (Routes API), or straight lines if that's unavailable. */
 function RoutePath({ routeId, stops, color, dim }: { routeId: string; stops: RouteStop[]; color: string; dim: boolean }) {
   const routesLib = useMapsLibrary("routes");
   const key = pathKey(routeId, stops);
@@ -404,21 +406,14 @@ function RoutePath({ routeId, stops, color, dim }: { routeId: string; stops: Rou
     const cached = readCached(key);
     if (cached) { setPath(cached); return; }
     setPath(null);
-    // Directions allows 25 waypoints; a longer route just draws straight between stops.
-    if (!routesLib || stops.length < 2 || stops.length > 27) return;
+    // Google allows 25 stops between the two ends (MAX_ROAD_ROUTE_STOPS); a longer route just draws straight between stops.
+    if (!routesLib || stops.length < 2 || stops.length > MAX_ROAD_ROUTE_STOPS) return;
     let alive = true;
-    new routesLib.DirectionsService()
-      .route({
-        origin: straight[0]!,
-        destination: straight.at(-1)!,
-        waypoints: straight.slice(1, -1).map((location) => ({ location, stopover: true })),
-        travelMode: google.maps.TravelMode.DRIVING,
+    roadPath(routesLib, straight)
+      .then((p) => {
+        if (alive && p) { writeCached(key, p); setPath(p); }
       })
-      .then((res) => {
-        const p = res.routes[0]?.overview_path.map((ll) => ({ lat: ll.lat(), lng: ll.lng() }));
-        if (alive && p?.length) { writeCached(key, p); setPath(p); }
-      })
-      .catch(() => { /* Directions not enabled or over quota: straight lines below */ });
+      .catch(() => { /* Routes API not enabled or over quota: straight lines below */ });
     return () => { alive = false; };
   }, [routesLib, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -438,7 +433,7 @@ type EtaProps = { from: LatLng | null; to: LatLng | null; children: (eta: EtaRes
 
 /**
  * Drive time from `from` to `to`, handed to `children`. Real road time from
- * Directions when the map is loaded, a rough estimate otherwise. Must sit
+ * the Routes API when the map is loaded, a rough estimate otherwise. Must sit
  * inside <LiveRouteMap> (pass it as one of its children).
  */
 export function Eta(props: EtaProps) {
@@ -450,9 +445,9 @@ function GoogleEta({ from, to, children }: EtaProps) {
 }
 
 /**
- * Asks Directions at most once a minute, or sooner if the bus has moved 300m
+ * Asks the Routes API at most once a minute, or sooner if the bus has moved 300m
  * or the destination changed, so a bus pinging every 10s doesn't cost a
- * Directions call each time.
+ * Routes call each time.
  */
 function useGoogleEta(from: LatLng | null, to: LatLng | null): EtaResult | null {
   const routesLib = useMapsLibrary("routes");
@@ -467,13 +462,9 @@ function useGoogleEta(from: LatLng | null, to: LatLng | null): EtaResult | null 
     if (!routesLib) { setEta(roughEta(from, to)); return; }
     last.current = { at: Date.now(), from, to };
     let alive = true;
-    new routesLib.DirectionsService()
-      .route({ origin: from, destination: to, travelMode: google.maps.TravelMode.DRIVING })
-      .then((res) => {
-        const leg = res.routes[0]?.legs[0];
-        if (alive && leg?.duration && leg.distance) {
-          setEta({ minutes: Math.max(1, Math.round(leg.duration.value / 60)), km: leg.distance.value / 1000, estimated: false });
-        }
+    driveTime(routesLib, from, to)
+      .then((t) => {
+        if (alive && t) setEta({ minutes: t.minutes, km: t.km, estimated: false });
       })
       .catch(() => { if (alive) setEta(roughEta(from, to)); });
     return () => { alive = false; };
