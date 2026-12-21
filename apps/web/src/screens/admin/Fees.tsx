@@ -2,10 +2,10 @@ import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, apiListFees, balanceStanding, feesCapabilities, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances,
-  fetchSchoolYearGroups, fetchTenantCurrentTerm, fetchTermAmounts, fetchTermFeeItems, formatMoney, formatShortDate, groupFeeItems, itemsForStudent, onApi,
-  proofFlags, proofToConfirm, rejectPaymentProof, rejectionReason, targetYearLabel, termFigures, totalCents, yearLabel,
+  fetchSchoolYearGroups, fetchTenantCurrentTerm, fetchTermAmounts, fetchTermFeeItems, formatMoney, formatShortDate, itemsForStudent, onApi,
+  proofFlags, proofToConfirm, rejectPaymentProof, rejectionReason, termFigures, totalCents, yearLabel,
 } from "@figbloom/shared";
-import type { CollectionFilter, CollectionRow, FeeItem, OutstandingRow, OverpaidRow, PayableInvoice, PendingProof } from "@figbloom/shared";
+import type { CollectionFilter, CollectionRow, FeeItem, OutstandingRow, OverpaidRow, PayableInvoice, PendingProof, YearGroup } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { SectionError } from "../../components/ui/SectionError";
 import { Skeleton, TableSkeleton } from "../../components/ui/Skeleton";
@@ -27,7 +27,7 @@ import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
 import { SellUniformModal } from "./UniformSale";
 import { ArrearsCarryForwardModal, ArrearsImportModal } from "./SchoolOperations";
 import { MpesaConnectionStrip } from "./MpesaConnectionStrip";
-import { NO_REGULAR_FEES_NOTE, TOTALS_UNKNOWN_NOTE, leftOutNote, splitTermItems, totalsHeading, type LeftOutGroup } from "./FeeItemsCardView";
+import { NO_REGULAR_FEES_NOTE, TOTALS_UNKNOWN_NOTE, audienceLine, cardBands, leftOutNote, splitTermItems, totalsHeading, type LeftOutGroup } from "./FeeItemsCardView";
 
 const feesKey = (tenantId: string, ...parts: (string | number | null)[]) => [tenantId, "fees", ...parts].join(":");
 
@@ -179,8 +179,11 @@ export function Fees() {
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
           <FeeItemsCard
             title={`${term ? term.name : "Term"} fee items`}
-            loading={termPending || (!!termId && (items.loading || (onApi() && feeDetails.loading)))}
+            loading={termPending || (!!termId && (items.loading || (onApi() && (feeDetails.loading || groups.loading))))}
             items={cardItems}
+            // API build: a fee names its year by number only, so the card reads the school's year groups to say PP2 or Grade 3 and not "Form 2" or "Form 3",
+            // and groups the years that pay the same. Null on the Supabase build, which keeps its own grouping.
+            yearGroups={onApi() ? groups.data ?? [] : null}
             leftOut={leftOut}
             totalsUnknown={totalsUnknown}
             totalsByForm={totalsByForm}
@@ -480,15 +483,17 @@ function FeeWidgets({ figures, loading, money, active, onFilter }: {
 
 // ---------------------------------------------------------------- fee items by band
 
-function FeeItemsCard({ title, loading, items, leftOut, totalsUnknown, totalsByForm, money, onEdit, editLabel }: {
+function FeeItemsCard({ title, loading, items, yearGroups, leftOut, totalsUnknown, totalsByForm, money, onEdit, editLabel }: {
   title: string; loading: boolean; items: FeeItem[]; money: (c: number) => string; onEdit?: () => void; editLabel: string;
+  /** The school's year groups on the API build (empty if they could not be read); null on the Supabase build. */
+  yearGroups: readonly YearGroup[] | null;
   /** API build: what the totals leave out (optional, once a year, new comers, activity, transport), named under the list. */
   leftOut: LeftOutGroup[];
   /** API build: the fees' details could not be read, so no total is shown (the items are still listed). */
   totalsUnknown: boolean;
   totalsByForm: { key: string; label: string; day: number; boarder: number }[];
 }) {
-  const bands = groupFeeItems(items);
+  const bands = cardBands(items, yearGroups);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [showTotals, setShowTotals] = useState(false);
   const toggle = (k: string) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
@@ -536,9 +541,7 @@ function FeeItemsCard({ title, loading, items, leftOut, totalsUnknown, totalsByF
                       <li key={i.id} className="flex items-center justify-between gap-3 px-4 py-2 pl-10">
                         <div className="min-w-0">
                           <div className="truncate text-[13px] font-medium">{i.name}</div>
-                          <div className="mt-0.5 text-[11.5px] text-ink-faint">
-                            {i.applies_to === "all" ? "Every learner" : i.applies_to === "boarders" ? "Boarders only" : i.applies_to === "day" ? "Day scholars only" : `${targetYearLabel(i.level, i.form_level ?? 0)} only`}
-                          </div>
+                          <div className="mt-0.5 text-[11.5px] text-ink-faint">{audienceLine(i, b, yearGroups)}</div>
                         </div>
                         <Mono>{money(i.amount_cents)}</Mono>
                       </li>

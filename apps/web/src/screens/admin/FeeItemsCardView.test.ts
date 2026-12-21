@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { itemsForStudent, totalCents, type ApiFee, type FeeItem } from "@figbloom/shared";
-import { LEFT_OUT_ORDER, leftOutNote, leftOutReason, splitTermItems, totalsHeading } from "./FeeItemsCardView";
+import { groupFeeItems, itemsForStudent, totalCents, yearGroupsOf, type ApiFee, type ClassLevel, type FeeItem } from "@figbloom/shared";
+import { LEFT_OUT_ORDER, audienceLine, cardBands, leftOutNote, leftOutReason, splitTermItems, totalsHeading } from "./FeeItemsCardView";
 
 const TERM = "term-1";
 const shillings = (n: number) => n * 100;
@@ -116,5 +116,137 @@ describe("totalsHeading", () => {
   it("says regular fees only when something is left out", () => {
     expect(totalsHeading(false)).toBe("What each year group pays in total");
     expect(totalsHeading(true)).toBe("What each year group pays each term, regular fees");
+  });
+});
+
+// ---------------------------------------------------------------- year groups in the school's own words
+
+/** A year-group item as the API build reads it: the year NUMBER only, no level. */
+const yearItem = (year: number, name = "Tuition", amount = 100): FeeItem => ({
+  id: `item-${name}-${year}-${amount}`, tenant_id: "t", term_id: TERM, name, amount_cents: shillings(amount), applies_to: "form_level", form_level: year, level: null,
+});
+const wholeSchool = (): FeeItem => itemOf(fee("School fees", 12_500));
+const yearGroups = (...years: [ClassLevel, number][]) => yearGroupsOf(years.map(([level, form_level]) => ({ level, form_level })));
+const labels = (bands: { label: string }[]) => bands.map((b) => b.label);
+
+/** The school this came from: PP2 and Grade 3 to 10 (primary 3 to 6, junior 7 to 9, senior 10), no Form class. */
+const GRADE_SCHOOL = yearGroups(
+  ["pre_primary", 2], ["primary", 3], ["primary", 3], ["primary", 4], ["primary", 5], ["primary", 6],
+  ["junior_secondary", 7], ["junior_secondary", 8], ["junior_secondary", 9], ["senior_school", 10],
+);
+const YEARS = [2, 3, 5, 8, 9, 10];
+
+describe("cardBands: years named as the school names them", () => {
+  it("is not \"Form 2 / 3 / 5 / 8 / 9 / 10\" for a school with PP2 and Grade 3 to 10, and a year with its own fee is its own group", () => {
+    const items = YEARS.map((y) => yearItem(y, "Tuition", 1_000 + y));
+    const bands = cardBands([wholeSchool(), ...items], GRADE_SCHOOL);
+    expect(labels(bands)).toEqual(["Every learner, boarders and day scholars", "PP2", "Grade 3", "Grade 5", "Grade 8", "Grade 9", "Grade 10"]);
+    expect(labels(bands).some((l) => l.startsWith("Form"))).toBe(false);
+  });
+
+  it("names a year the classes cannot place the way the Fee structure sheet does", () => {
+    const school = yearGroups(["playgroup", 1], ["pre_primary", 1], ["pre_primary", 2], ["primary", 1]);
+    const bands = cardBands([yearItem(1, "Tuition", 100), yearItem(2, "Tuition", 200), yearItem(5, "Tuition", 300)], school);
+    expect(labels(bands)).toEqual(["Playgroup / PP1 / Grade 1", "PP2", "Year 5"]);
+  });
+
+  it("keeps Form for an 8-4-4 school", () => {
+    const school = yearGroups(["secondary", 1], ["secondary", 2], ["secondary", 3], ["secondary", 4]);
+    expect(labels(cardBands([yearItem(2, "Tuition", 100), yearItem(4, "Tuition", 200)], school))).toEqual(["Form 2", "Form 4"]);
+  });
+
+  it("says Form N when the year groups could not be read (an empty list)", () => {
+    expect(labels(cardBands([yearItem(2, "Tuition", 100), yearItem(5, "Tuition", 200)], []))).toEqual(["Form 2", "Form 5"]);
+  });
+});
+
+describe("cardBands: years that pay the same share a group", () => {
+  const junior = yearGroups(["junior_secondary", 7], ["junior_secondary", 8], ["junior_secondary", 9]);
+
+  it("Grade 7 different, Grades 8 and 9 the same: \"Grade 7\" and \"Grade 8–9\", each total what one learner there pays", () => {
+    const items = [yearItem(7, "Tuition", 10_000), yearItem(8, "Tuition", 12_000), yearItem(9, "Tuition", 12_000)];
+    const bands = cardBands(items, junior);
+    expect(labels(bands)).toEqual(["Grade 7", "Grade 8–9"]);
+    expect(bands.map((b) => b.totalCents)).toEqual([shillings(10_000), shillings(12_000)]);
+    expect(bands.map((b) => b.items.length)).toEqual([1, 1]);
+  });
+
+  it("joins a run of neighbours, and a fee that differs ends the run", () => {
+    const school = yearGroups(["senior_school", 10], ["senior_school", 11], ["senior_school", 12], ["junior_secondary", 9]);
+    const same = [9, 10, 11, 12].map((y) => yearItem(y));
+    expect(labels(cardBands(same, school))).toEqual(["Grade 9–12"]);
+    const lastDiffers = [yearItem(9), yearItem(10), yearItem(11), yearItem(12, "Tuition", 999)];
+    expect(labels(cardBands(lastDiffers, school))).toEqual(["Grade 9–11", "Grade 12"]);
+  });
+
+  it("does not join years that are not neighbours, so a group never names a year its fees do not cover", () => {
+    expect(labels(cardBands([yearItem(3), yearItem(5)], GRADE_SCHOOL))).toEqual(["Grade 3", "Grade 5"]);
+  });
+
+  it("needs the same fees, not just the same total: another name, another amount or another count keeps two years apart", () => {
+    const apart = (a: FeeItem[], b: FeeItem[]) => labels(cardBands([...a, ...b], junior)).length;
+    expect(apart([yearItem(8, "Tuition", 100)], [yearItem(9, "Tuition", 101)])).toBe(2);
+    expect(apart([yearItem(8, "Tuition", 100)], [yearItem(9, "Lunch", 100)])).toBe(2);
+    expect(apart([yearItem(8, "Tuition", 100), yearItem(8, "Lunch", 50)], [yearItem(9, "Tuition", 100)])).toBe(2);
+    expect(apart([yearItem(8, "Tuition", 100)], [yearItem(9, "Tuition", 50), yearItem(9, "Lunch", 50)])).toBe(2);
+    // the same name in another case or with spaces round it is the same fee
+    expect(apart([yearItem(8, "Tuition", 100)], [yearItem(9, " tuition ", 100)])).toBe(1);
+  });
+
+  it("totals one year, not the years added together, and lists that year's fees once", () => {
+    const items = [yearItem(8, "Tuition", 12_000), yearItem(8, "Exam", 500), yearItem(9, "Tuition", 12_000), yearItem(9, "Exam", 500)];
+    const [band] = cardBands(items, junior);
+    expect(band!.label).toBe("Grade 8–9");
+    expect(band!.totalCents).toBe(shillings(12_500));
+    expect(band!.items.map((i) => i.name).sort()).toEqual(["Exam", "Tuition"]);
+  });
+
+  it("names a run across levels and across pre-primary years", () => {
+    const school = yearGroups(["primary", 5], ["primary", 6], ["junior_secondary", 7], ["pre_primary", 1], ["pre_primary", 2]);
+    expect(labels(cardBands([yearItem(6), yearItem(7)], school))).toEqual(["Grade 6–7"]);
+    expect(labels(cardBands([yearItem(1), yearItem(2)], yearGroups(["pre_primary", 1], ["pre_primary", 2])))).toEqual(["PP1–PP2"]);
+    expect(labels(cardBands([yearItem(2), yearItem(3)], GRADE_SCHOOL))).toEqual(["PP2 to Grade 3"]);
+  });
+
+  it("puts the school-wide fees first, as one group, whatever the years do", () => {
+    const boarders: FeeItem = { ...wholeSchool(), id: "b", name: "Boarding", applies_to: "boarders" };
+    const bands = cardBands([yearItem(8), boarders, wholeSchool(), yearItem(9)], junior);
+    expect(labels(bands)).toEqual(["Every learner, boarders and day scholars", "Grade 8–9"]);
+    expect(bands[0]!.items.map((i) => i.name).sort()).toEqual(["Boarding", "School fees"]);
+  });
+
+  it("only regroups what it is given: no fee is added or changed, and the items passed in are untouched", () => {
+    const items = [wholeSchool(), ...YEARS.map((y) => yearItem(y))];
+    const before = JSON.stringify(items);
+    const bands = cardBands(items, GRADE_SCHOOL);
+    expect(JSON.stringify(items)).toBe(before);
+    const shown = new Set(bands.flatMap((b) => b.items.map((i) => i.id)));
+    for (const i of shown) expect(items.map((x) => x.id)).toContain(i);
+  });
+});
+
+describe("cardBands on the Supabase build (no year groups: null)", () => {
+  it("is the shared grouping exactly as before: grades in threes, one group per pre-primary year", () => {
+    const items: FeeItem[] = [
+      { ...yearItem(3), level: "primary" }, { ...yearItem(2, "Tuition", 90), level: "primary" }, { ...yearItem(2, "Tuition", 80), level: "pre_primary" },
+    ];
+    expect(cardBands(items, null)).toEqual(groupFeeItems(items));
+    expect(labels(cardBands(items, null))).toEqual(["PP2", "Grade 1–3"]);
+  });
+});
+
+describe("audienceLine", () => {
+  it("says who pays; a year-group item takes its group's name", () => {
+    const band = { label: "Grade 8–9" };
+    expect(audienceLine(wholeSchool(), band, GRADE_SCHOOL)).toBe("Every learner");
+    expect(audienceLine({ ...wholeSchool(), applies_to: "boarders" }, band, GRADE_SCHOOL)).toBe("Boarders only");
+    expect(audienceLine({ ...wholeSchool(), applies_to: "day" }, band, GRADE_SCHOOL)).toBe("Day scholars only");
+    expect(audienceLine(yearItem(8), band, GRADE_SCHOOL)).toBe("Grade 8–9 only");
+    expect(audienceLine(yearItem(3), { label: "Grade 3" }, GRADE_SCHOOL)).toBe("Grade 3 only");
+  });
+
+  it("on the Supabase build names the item's own year, not the third of the grades its group stands for", () => {
+    expect(audienceLine({ ...yearItem(3), level: "primary" }, { label: "Grade 1–3" }, null)).toBe("Grade 3 only");
+    expect(audienceLine(yearItem(3), { label: "Form 3" }, null)).toBe("Form 3 only");
   });
 });
