@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { isNotOnApiError, platformCapabilities } from "../capabilities";
 import {
   activateTenant,
@@ -76,7 +76,7 @@ const rawSchool = (id: string, name: string, slug: string, status = "active") =>
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("platformApi mapping", () => {
@@ -439,13 +439,6 @@ describe("platform.ts on API backend & platformCapabilities", () => {
     expect(apiCaps.tenantFiguresAndBilling).toBe(true);
     expect(apiCaps.tenantMrrAndSeats).toBe(false);
     expect(apiCaps.tenantLifecycleActions).toBe(false);
-
-    initBackend({ kind: "supabase" });
-    const sbCaps = platformCapabilities();
-    expect(sbCaps.organizationsPage).toBe(true);
-    expect(sbCaps.liveProviderChecks).toBe(true);
-    expect(sbCaps.tenantFiguresAndBilling).toBe(true);
-    expect(sbCaps.tenantMrrAndSeats).toBe(true);
   });
 
   it("routes platform incident list, declare and resolve calls through identity-scoped API endpoints", async () => {

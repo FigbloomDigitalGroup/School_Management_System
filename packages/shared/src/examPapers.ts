@@ -7,9 +7,7 @@ import { activeTenantId } from "./api/peopleApi";
 export { ExamPaperChangeRefused, apiPaperFieldChanges, apiPaperFieldsProblem, type ApiPaperFields, type OnlinePaperChanges } from "./api/examPapersApi";
 import { apiFetchPaperText, apiFetchSittingQuestions, apiSaveExamAttempt, apiStartExamAttempt } from "./api/studentExamsApi";
 export { ExamRefusal, EXAM_REFUSAL_MESSAGE, examRefusalOf, type ExamRefusalCode } from "./api/studentExamsApi";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
-import { supabase } from "./supabase";
 
 /**
  * Exam papers and assessments (supabase/migrations/20261025030000_exam_papers.sql).
@@ -373,66 +371,23 @@ export interface ExamPaperRow {
   hasBody?: boolean;
 }
 
-interface PaperDbRow {
-  id: string; kind: PaperKind; title: string; instructions: string;
-  class_id: string; subject_id: string; exam_id: string | null; mode: PaperMode;
-  file_path: string | null; file_name: string | null;
-  opens_at: string; closes_at: string | null; duration_minutes: number | null;
-  published_at: string | null; results_released_at: string | null;
-  classes: { name: string } | null; subjects: { name: string } | null; exams: { name: string } | null;
-  exam_questions?: { count: number }[]; exam_attempts?: { count: number }[];
-}
-
-const PAPER_COLS = "id, kind, title, instructions, class_id, subject_id, exam_id, mode, file_path, file_name, opens_at, closes_at, duration_minutes, published_at, results_released_at, classes(name), subjects(name), exams(name)";
-
-function toPaper(p: PaperDbRow): ExamPaperRow {
-  return {
-    id: p.id, kind: p.kind, title: p.title, instructions: p.instructions,
-    classId: p.class_id, className: p.classes?.name ?? "—",
-    subjectId: p.subject_id, subjectName: p.subjects?.name ?? "—",
-    examId: p.exam_id, examName: p.exams?.name ?? null,
-    mode: p.mode, filePath: p.file_path, fileName: p.file_name,
-    opensAt: p.opens_at, closesAt: p.closes_at, durationMinutes: p.duration_minutes,
-    publishedAt: p.published_at, resultsReleasedAt: p.results_released_at,
-    questionCount: p.exam_questions?.[0]?.count ?? 0,
-    attemptCount: p.exam_attempts?.[0]?.count ?? 0,
-  };
-}
-
 /**
  * Every paper in the school, newest opening first. Staff can read them all;
  * a teacher's screen narrows this to the classes and subjects they teach
  * (fetchMyTeachingPairs).
  */
 export async function fetchExamPapers(tenantId: string): Promise<ExamPaperRow[]> {
-  if (onApi()) return apiFetchExamPapers(tenantId);
-  const { data, error } = await supabase()
-    .from("exam_papers")
-    .select(`${PAPER_COLS}, exam_questions(count), exam_attempts(count)`)
-    .eq("tenant_id", tenantId)
-    .order("opens_at", { ascending: false })
-    .returns<PaperDbRow[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map(toPaper);
+  return apiFetchExamPapers(tenantId);
 }
 
 /** "classId:subjectId" for every class and subject this teacher is assigned. */
 export async function fetchMyTeachingPairs(teacherId: string): Promise<Set<string>> {
-  if (onApi()) return apiFetchMyTeachingPairs();
-  const { data, error } = await supabase().from("teaching_assignments").select("class_id, subject_id").eq("teacher_id", teacherId);
-  if (error) throw new Error(error.message);
-  return new Set(((data ?? []) as { class_id: string; subject_id: string }[]).map((r) => `${r.class_id}:${r.subject_id}`));
+  return apiFetchMyTeachingPairs();
 }
 
 /** This term's exams in the school, for "Counts towards". */
 export async function fetchCurrentTermExams(tenantId: string): Promise<{ id: string; name: string; outOf: number }[]> {
-  if (onApi()) return [];
-  const { data: term, error: e1 } = await supabase().from("terms").select("id").eq("tenant_id", tenantId).eq("is_current", true).maybeSingle<{ id: string }>();
-  if (e1) throw new Error(e1.message);
-  if (!term) return [];
-  const { data, error } = await supabase().from("exams").select("id, name, out_of").eq("term_id", term.id).order("name");
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as { id: string; name: string; out_of: number }[]).map((e) => ({ id: e.id, name: e.name, outOf: e.out_of }));
+  return [];
 }
 
 /**
@@ -441,8 +396,7 @@ export async function fetchCurrentTermExams(tenantId: string): Promise<{ id: str
  * (`apiFetchLinkableExams`).
  */
 export async function fetchLinkableExams(tenantId: string, classId: string, subjectId: string): Promise<{ id: string; name: string; outOf: number }[]> {
-  if (onApi()) return apiFetchLinkableExams(tenantId, classId, subjectId);
-  return fetchCurrentTermExams(tenantId);
+  return apiFetchLinkableExams(tenantId, classId, subjectId);
 }
 
 export interface StaffQuestion extends QuestionDraft {
@@ -452,31 +406,7 @@ export interface StaffQuestion extends QuestionDraft {
 /** Everything the editor needs: the typed text, and the questions with their keys. */
 export async function fetchPaperContent(paperId: string): Promise<{ body: string; questions: StaffQuestion[] }> {
   // API build: the typed text only. The API sends staff no questions and no answer keys (finding exam-papers-9), so there are none to return.
-  if (onApi()) return { body: await apiFetchPaperBody(paperId), questions: [] };
-  const [{ data: text, error: e1 }, { data: qs, error: e2 }] = await Promise.all([
-    supabase().from("exam_paper_texts").select("body").eq("paper_id", paperId).maybeSingle<{ body: string }>(),
-    supabase()
-      .from("exam_questions")
-      .select("id, position, kind, prompt, options, points, exam_question_keys(correct_option, model_answer)")
-      .eq("paper_id", paperId)
-      .order("position")
-      .returns<{
-        id: string; position: number; kind: QuestionKind; prompt: string; options: string[] | null; points: number;
-        exam_question_keys: { correct_option: number | null; model_answer: string | null } | { correct_option: number | null; model_answer: string | null }[] | null;
-      }[]>(),
-  ]);
-  if (e1) throw new Error(e1.message);
-  if (e2) throw new Error(e2.message);
-  return {
-    body: text?.body ?? "",
-    questions: (qs ?? []).map((q) => {
-      const key = Array.isArray(q.exam_question_keys) ? q.exam_question_keys[0] : q.exam_question_keys;
-      return {
-        id: q.id, kind: q.kind, prompt: q.prompt, options: q.options ?? [], points: q.points,
-        correctOption: key?.correct_option ?? null, modelAnswer: key?.model_answer ?? "",
-      };
-    }),
-  };
+  return { body: await apiFetchPaperBody(paperId), questions: [] };
 }
 
 /**
@@ -486,29 +416,14 @@ export async function fetchPaperContent(paperId: string): Promise<{ body: string
  * publishing. (A learner's Exams page leaves out a paper with no questions, so an empty one is never offered to them.)
  */
 export async function savedPaperPublishProblem(p: Pick<ExamPaperRow, "id" | "mode" | "filePath" | "questionCount">): Promise<string | null> {
-  if (onApi()) return null;
-  const hasContent = !!p.filePath || (p.mode === "read" && !!(await fetchPaperContent(p.id)).body);
-  return publishProblem({ mode: p.mode, hasContent, questionCount: p.questionCount });
+  return null;
 }
-
-function paperColumns(input: PaperInput) {
-  return {
-    kind: input.kind, title: input.title, instructions: input.instructions,
-    class_id: input.classId, subject_id: input.subjectId, exam_id: input.examId, mode: input.mode,
-    opens_at: input.opensAt, closes_at: input.closesAt,
-    duration_minutes: input.mode === "online" ? input.durationMinutes : null,
-  };
-}
-
-/** A change row-level security filters out is "0 rows", not an error; say so rather than report success. */
-const NOT_YOURS = "You can only change papers for a class and subject you teach.";
 
 export async function createOnlineExamPaper(
   tenantId: string,
   input: { classId: string; subjectId: string; title: string; maxScore: number; questions: QuestionDraft[] } & ApiPaperFields,
 ): Promise<string> {
-  if (onApi()) return apiCreateOnlineExamPaper(tenantId, input);
-  throw new Error("createOnlineExamPaper is for the API build only.");
+  return apiCreateOnlineExamPaper(tenantId, input);
 }
 
 /**
@@ -519,50 +434,29 @@ export async function createOnlineExamPaper(
  * `savePaperBody` and `saveExamQuestions` instead.
  */
 export async function updateOnlineExamPaper(paperId: string, changes: OnlinePaperChanges): Promise<void> {
-  if (onApi()) return apiUpdateOnlineExamPaper(activeTenantId(), paperId, changes);
-  throw new Error("updateOnlineExamPaper is for the API build only.");
+  return apiUpdateOnlineExamPaper(activeTenantId(), paperId, changes);
 }
 
 export async function createExamPaper(tenantId: string, input: PaperInput): Promise<string> {
-  if (onApi()) throw new NotOnApiError("Scheduled exam papers");
-  const { data, error } = await supabase().from("exam_papers").insert({ tenant_id: tenantId, ...paperColumns(input) }).select("id").single<{ id: string }>();
-  if (error) throw new Error(error.message);
-  return data.id;
+  throw new NotOnApiError("Scheduled exam papers");
 }
 
 export async function updateExamPaper(id: string, input: PaperInput): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Editing an exam paper");
-  const { data, error } = await supabase().from("exam_papers").update(paperColumns(input)).eq("id", id).select("id");
-  if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error(NOT_YOURS);
+  throw new NotOnApiError("Editing an exam paper");
 }
 
 /** The typed read-mode paper; an empty body removes it. */
 export async function savePaperBody(paperId: string, body: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Typed exam papers");
-  const { error } = body
-    ? await supabase().from("exam_paper_texts").upsert({ paper_id: paperId, body })
-    : await supabase().from("exam_paper_texts").delete().eq("paper_id", paperId);
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Typed exam papers");
 }
 
 export async function setPaperFile(paperId: string, file: { path: string; name: string } | null): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Exam paper files");
-  const { error } = await supabase().from("exam_papers").update({ file_path: file?.path ?? null, file_name: file?.name ?? null }).eq("id", paperId);
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Exam paper files");
 }
 
 /** Replaces all of an online paper's questions and keys at once. Refused once anyone has started. */
 export async function saveExamQuestions(paperId: string, questions: QuestionDraft[]): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Editing paper questions");
-  const { error } = await supabase().rpc("replace_exam_questions", {
-    p_paper_id: paperId,
-    p_questions: questions.map((q) => ({
-      kind: q.kind, prompt: q.prompt, options: q.kind === "choice" ? q.options : null, points: q.points,
-      correct_option: q.kind === "choice" ? q.correctOption : null, model_answer: q.modelAnswer || null,
-    })),
-  });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Editing paper questions");
 }
 
 /**
@@ -570,13 +464,8 @@ export async function saveExamQuestions(paperId: string, questions: QuestionDraf
  * which keeps the first time if repeated): the API has no unpublish, because a learner may already have started the paper.
  */
 export async function setPaperPublished(paperId: string, published: boolean): Promise<void> {
-  if (onApi()) {
-    if (!published) throw new NotOnApiError("Unpublishing an exam paper");
-    return apiPublishOnlineExamPaper(paperId);
-  }
-  const { data, error } = await supabase().from("exam_papers").update({ published_at: published ? new Date().toISOString() : null }).eq("id", paperId).select("id");
-  if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error(NOT_YOURS);
+  if (!published) throw new NotOnApiError("Unpublishing an exam paper");
+  return apiPublishOnlineExamPaper(paperId);
 }
 
 /**
@@ -585,10 +474,7 @@ export async function setPaperPublished(paperId: string, published: boolean): Pr
  * There is no restore.
  */
 export async function deleteExamPaper(paperId: string): Promise<void> {
-  if (onApi()) return apiArchiveOnlineExamPaper(paperId);
-  const { data, error } = await supabase().from("exam_papers").delete().eq("id", paperId).select("id");
-  if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error(NOT_YOURS);
+  return apiArchiveOnlineExamPaper(paperId);
 }
 
 export interface AttemptRow {
@@ -606,20 +492,6 @@ export interface AttemptRow {
   feedback: string | null;
 }
 
-interface AttemptDbRow {
-  id: string; student_id: string; attempt_no: number; started_at: string; submitted_at: string | null; answers: Answers;
-  question_marks: Record<string, number>; question_notes: Record<string, string>;
-  auto_score: number | null; final_score: number | null; feedback: string | null;
-}
-
-const ATTEMPT_COLS = "id, student_id, attempt_no, started_at, submitted_at, answers, question_marks, question_notes, auto_score, final_score, feedback";
-
-const toAttempt = (a: AttemptDbRow): AttemptRow => ({
-  id: a.id, studentId: a.student_id, attemptNo: a.attempt_no ?? 1, startedAt: a.started_at, submittedAt: a.submitted_at, answers: a.answers ?? {},
-  questionMarks: a.question_marks ?? {}, questionNotes: a.question_notes ?? {},
-  autoScore: a.auto_score, finalScore: a.final_score, feedback: a.feedback,
-});
-
 /**
  * The class list against who has sat the paper. Attempts whose time ran out
  * without Submit are submitted first, so the list is complete.
@@ -628,55 +500,26 @@ export async function fetchPaperScripts(paper: Pick<ExamPaperRow, "id" | "classI
   learners: { id: string; name: string; adm: string }[];
   attempts: AttemptRow[];
 }> {
-  if (onApi()) throw new NotOnApiError("Exam scripts");
-  if (paper.mode === "online") {
-    const { error } = await supabase().rpc("close_overdue_exam_attempts", { p_paper_id: paper.id });
-    if (error) throw new Error(error.message);
-  }
-  const [{ data: kids, error: e1 }, { data: rows, error: e2 }] = await Promise.all([
-    supabase().from("students").select("id, full_name, admission_no").eq("class_id", paper.classId).eq("active", true).order("full_name"),
-    supabase().from("exam_attempts").select(ATTEMPT_COLS).eq("paper_id", paper.id).returns<AttemptDbRow[]>(),
-  ]);
-  if (e1) throw new Error(e1.message);
-  if (e2) throw new Error(e2.message);
-  return {
-    learners: ((kids ?? []) as { id: string; full_name: string; admission_no: string }[]).map((k) => ({ id: k.id, name: k.full_name, adm: k.admission_no })),
-    attempts: (rows ?? []).map(toAttempt),
-  };
+  throw new NotOnApiError("Exam scripts");
 }
 
 export async function markExamAttempt(attemptId: string, marks: Record<string, number | null>, notes: Record<string, string>, feedback: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Marking exam scripts");
-  const { error } = await supabase().rpc("mark_exam_attempt", { p_attempt_id: attemptId, p_marks: marks, p_notes: notes, p_feedback: feedback });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Marking exam scripts");
 }
 
 export async function releaseExamResults(paperId: string, release: boolean): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Releasing exam results");
-  const { error } = await supabase().rpc("release_exam_results", { p_paper_id: paperId, p_release: release });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Releasing exam results");
 }
 
 /** Writes the marked scores into the linked term exam's marks; returns how many learners. */
 export async function sendExamScoresToGradebook(paperId: string): Promise<number> {
-  if (onApi()) throw new NotOnApiError("Sending paper scores to the Gradebook");
-  const { data, error } = await supabase().rpc("send_exam_scores_to_gradebook", { p_paper_id: paperId });
-  if (error) throw new Error(error.message);
-  return (data as number | null) ?? 0;
+  throw new NotOnApiError("Sending paper scores to the Gradebook");
 }
 
 // ---------------------------------------------------------------- data: learners and families
 /** Published papers for a class, as a learner or parent sees them. Question counts aren't visible to them. */
 export async function fetchClassPapers(classId: string): Promise<ExamPaperRow[]> {
-  const { data, error } = await supabase()
-    .from("exam_papers")
-    .select(PAPER_COLS)
-    .eq("class_id", classId)
-    .not("published_at", "is", null)
-    .order("opens_at", { ascending: false })
-    .returns<PaperDbRow[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map(toPaper);
+  throw new NotOnApiError("This exam paper read");
 }
 
 export interface MyAttemptStatus {
@@ -688,10 +531,7 @@ export interface MyAttemptStatus {
 
 /** The signed-in learner's own attempts: started / submitted only, never the marks. */
 export async function fetchMyAttemptStatuses(): Promise<Map<string, MyAttemptStatus>> {
-  const { data, error } = await supabase().rpc("my_exam_attempts");
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as { paper_id: string; started_at: string; submitted_at: string | null; deadline: string | null }[];
-  return new Map(rows.map((r) => [r.paper_id, { paperId: r.paper_id, startedAt: r.started_at, submittedAt: r.submitted_at, deadline: r.deadline }]));
+  throw new NotOnApiError("This exam paper read");
 }
 
 /**
@@ -700,31 +540,17 @@ export async function fetchMyAttemptStatuses(): Promise<Map<string, MyAttemptSta
  * column) where a resit means there is more than one.
  */
 export async function fetchReleasedAttempts(studentId: string): Promise<Map<string, AttemptRow>> {
-  const { data, error } = await supabase().from("exam_attempts").select(`paper_id, ${ATTEMPT_COLS}, is_counting`).eq("student_id", studentId)
-    .order("attempt_no")
-    .returns<(AttemptDbRow & { paper_id: string; is_counting: boolean })[]>();
-  if (error) throw new Error(error.message);
-  const out = new Map<string, AttemptRow>();
-  for (const a of data ?? []) if (a.is_counting) out.set(a.paper_id, toAttempt(a));
-  return out;
+  throw new NotOnApiError("This exam paper read");
 }
 
 /** A read-mode paper's typed text, once it has opened. */
 export async function fetchPaperText(paperId: string): Promise<string> {
-  if (onApi()) return apiFetchPaperText(paperId);
-  const { data, error } = await supabase().from("exam_paper_texts").select("body").eq("paper_id", paperId).maybeSingle<{ body: string }>();
-  if (error) throw new Error(error.message);
-  return data?.body ?? "";
+  return apiFetchPaperText(paperId);
 }
 
 /** Each paper's total marks, for papers whose questions the caller can read (a family: once results are out). */
 export async function fetchPaperTotals(paperIds: string[]): Promise<Map<string, number>> {
-  const totals = new Map<string, number>();
-  if (!paperIds.length) return totals;
-  const { data, error } = await supabase().from("exam_questions").select("paper_id, points").in("paper_id", paperIds);
-  if (error) throw new Error(error.message);
-  for (const q of (data ?? []) as { paper_id: string; points: number }[]) totals.set(q.paper_id, (totals.get(q.paper_id) ?? 0) + q.points);
-  return totals;
+  throw new NotOnApiError("This exam paper read");
 }
 
 export interface SittingQuestion {
@@ -737,11 +563,7 @@ export interface SittingQuestion {
 
 /** The questions, without keys: readable by a learner only once they've started. */
 export async function fetchSittingQuestions(paperId: string): Promise<SittingQuestion[]> {
-  if (onApi()) return apiFetchSittingQuestions(paperId);
-  const { data, error } = await supabase().from("exam_questions").select("id, kind, prompt, options, points").eq("paper_id", paperId).order("position");
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as { id: string; kind: QuestionKind; prompt: string; options: string[] | null; points: number }[])
-    .map((q) => ({ ...q, options: q.options ?? [] }));
+  return apiFetchSittingQuestions(paperId);
 }
 
 export interface AttemptSession {
@@ -758,26 +580,12 @@ export interface AttemptSession {
   timedOut: boolean;
 }
 
-function toSession(raw: unknown): AttemptSession {
-  const r = raw as { id: string; paper_id: string; attempt_no?: number; started_at: string; submitted_at: string | null; deadline: string | null; answers: Answers; server_now: string; timed_out?: boolean };
-  return {
-    id: r.id, paperId: r.paper_id, attemptNo: r.attempt_no ?? 1, startedAt: r.started_at, submittedAt: r.submitted_at, deadline: r.deadline,
-    answers: r.answers ?? {}, skewMs: Date.parse(r.server_now) - Date.now(), timedOut: !!r.timed_out,
-  };
-}
-
 /** Starts the clock, or picks up an attempt already under way. */
 export async function startExamAttempt(paperId: string): Promise<AttemptSession> {
-  if (onApi()) return apiStartExamAttempt(paperId);
-  const { data, error } = await supabase().rpc("start_exam_attempt", { p_paper_id: paperId });
-  if (error) throw new Error(error.message);
-  return toSession(data);
+  return apiStartExamAttempt(paperId);
 }
 
 /** Autosave (submit = false) or hand in (submit = true). */
 export async function saveExamAttempt(paperId: string, answers: Answers, submit: boolean): Promise<AttemptSession> {
-  if (onApi()) return apiSaveExamAttempt(paperId, answers, submit);
-  const { data, error } = await supabase().rpc("save_exam_attempt", { p_paper_id: paperId, p_answers: answers, p_submit: submit });
-  if (error) throw new Error(error.message);
-  return toSession(data);
+  return apiSaveExamAttempt(paperId, answers, submit);
 }

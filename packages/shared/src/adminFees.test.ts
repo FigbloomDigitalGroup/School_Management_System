@@ -1,83 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-/**
- * A stand-in for the Supabase client with a few tables in memory. `eq` filters really filter (a dotted column reaches
- * into the joined row, as PostgREST's embedded filters do), `order` and `range` really order and cut, `update` really
- * changes the rows it matched, so what the loaders ask for (this term, that status) changes what they find.
- */
-type Row = Record<string, unknown>;
-const db: { tables: Record<string, Row[]>; error: Record<string, string>; rpcError: string | null } = { tables: {}, error: {}, rpcError: null };
-const calls: { queries: { table: string; filters: [string, unknown][] }[]; rpc: { name: string; args: Row }[]; or: { filter: string; options: unknown }[]; terms: number } = {
-  queries: [], rpc: [], or: [], terms: 0,
-};
-
-/** Numbers by size, anything else by text: "300" is more than "50". */
-const compare = (a: unknown, b: unknown): number =>
-  typeof a === "number" && typeof b === "number" ? a - b : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
-
-const pathValue = (row: Row, col: string): unknown => col.split(".").reduce<unknown>((v, key) => (v && typeof v === "object" ? (v as Row)[key] : undefined), row);
-
-function builder(table: string) {
-  const filters: [string, unknown][] = [];
-  let sort: { col: string; ascending: boolean } | null = null;
-  let window: [number, number] | null = null;
-  let cut: number | null = null;
-  let patch: Row | null = null;
-  const matching = () => (db.tables[table] ?? []).filter((r) => filters.every(([col, value]) => pathValue(r, col) === value));
-  const rows = () => {
-    let out = matching();
-    if (sort) {
-      const { col, ascending } = sort;
-      out = [...out].sort((a, b) => compare(pathValue(a, col), pathValue(b, col)) * (ascending ? 1 : -1));
-    }
-    if (window) out = out.slice(window[0], window[1] + 1);
-    return cut === null ? out : out.slice(0, cut);
-  };
-  const answer = () => (db.error[table] ? { data: null, error: { message: db.error[table] } } : { data: rows(), error: null });
-  const proxy: unknown = new Proxy({}, {
-    get(_t, method: string) {
-      if (method === "then") return (resolve: (v: unknown) => unknown) => {
-        calls.queries.push({ table, filters: [...filters] });
-        if (patch && !db.error[table]) {
-          const hit = matching();
-          hit.forEach((r) => Object.assign(r, patch));
-          return resolve({ data: hit.map((r) => ({ id: r.id })), error: null });
-        }
-        return resolve(answer());
-      };
-      if (method === "maybeSingle") return () => {
-        if (table === "terms") calls.terms += 1;
-        calls.queries.push({ table, filters: [...filters] });
-        const a = answer();
-        return Promise.resolve(a.error ? a : { data: rows()[0] ?? null, error: null });
-      };
-      return (...args: unknown[]) => {
-        if (method === "eq") filters.push([String(args[0]), args[1]]);
-        if (method === "order") sort = { col: String(args[0]), ascending: (args[1] as { ascending?: boolean } | undefined)?.ascending !== false };
-        if (method === "range") window = [Number(args[0]), Number(args[1])];
-        if (method === "limit") cut = Number(args[0]);
-        if (method === "or") calls.or.push({ filter: String(args[0]), options: args[1] });
-        if (method === "update") patch = args[0] as Row;
-        return proxy;
-      };
-    },
-  });
-  return proxy;
-}
-
-vi.mock("./supabase", () => ({
-  supabase: () => ({
-    from: (table: string) => builder(table),
-    rpc: (name: string, args: Row) => { calls.rpc.push({ name, args }); return Promise.resolve({ error: db.rpcError ? { message: db.rpcError } : null }); },
-  }),
-}));
-
+import { describe, expect, it } from "vitest";
 import {
-  PAYMENT_METHODS, balanceStanding, feeFigures, fetchFeesCollection, learnerNameOf, paymentFormStart, proofFlags, proofToConfirm, readPaymentEntry, recordPayment,
-  rejectionReason, rejectPaymentProof, searchPayableInvoices, shapeFeesCollection, type PendingProof, type RawInvoiceRow, type RawProofRow,
+  PAYMENT_METHODS, balanceStanding, feeFigures, learnerNameOf, paymentFormStart, proofFlags, proofToConfirm, readPaymentEntry,
+  rejectionReason, rejectPaymentProof, shapeFeesCollection, type PendingProof, type RawInvoiceRow, type RawProofRow,
 } from "./adminFees";
 
-const TERM = { id: "term-3", tenant_id: "school-1", name: "Term 3, 2026", is_current: true };
 const invoice = (id: string, total: number, paid: number, name = `Learner ${id}`, cls = "Form 1A", charges = 0): RawInvoiceRow => ({
   id, total_cents: total, charges_cents: charges, paid_cents: paid, students: { full_name: name, classes: { name: cls } },
 });
@@ -86,12 +12,6 @@ const rawProof = (id: string, over: Partial<RawProofRow> = {}): RawProofRow => (
   txn_at: null, txn_payee: null, txn_payee_number: null, txn_account: null,
   fee_invoices: { id: "inv-1", total_cents: 1_000_000, paid_cents: 400_000, students: { full_name: "Ann Wanjiru", classes: { name: "Form 1A" } } },
   ...over,
-});
-
-beforeEach(() => {
-  calls.queries.length = 0; calls.rpc.length = 0; calls.or.length = 0; calls.terms = 0;
-  db.error = {}; db.rpcError = null;
-  db.tables = {};
 });
 
 describe("the largest balances, the proofs and the totals, from what the queries answered", () => {
@@ -265,142 +185,9 @@ describe("the reason a proof is rejected with", () => {
   });
 });
 
-describe("recording a payment", () => {
-  it("asks the database to record it, with the reference trimmed (none for cash with no number) and the proof it confirms", async () => {
-    await recordPayment({ invoiceId: "inv-1", cents: 1_500_000, method: "mpesa", reference: " SFC1234ABC ", proofId: "p1" });
-    await recordPayment({ invoiceId: "inv-2", cents: 500_000, method: "cash", reference: "  " });
-    expect(calls.rpc).toEqual([
-      { name: "record_payment", args: { p_invoice_id: "inv-1", p_amount_cents: 1_500_000, p_method: "mpesa", p_reference: "SFC1234ABC", p_proof_id: "p1" } },
-      { name: "record_payment", args: { p_invoice_id: "inv-2", p_amount_cents: 500_000, p_method: "cash", p_reference: null, p_proof_id: null } },
-    ]);
-  });
-
-  it("says what the database said when it refuses, such as a receipt recorded before", async () => {
-    db.rpcError = "M-Pesa receipt SFC1234ABC has already been recorded.";
-    await expect(recordPayment({ invoiceId: "inv-1", cents: 100, method: "mpesa", reference: "SFC1234ABC" })).rejects.toThrow("M-Pesa receipt SFC1234ABC has already been recorded.");
-  });
-});
-
 describe("rejecting a proof", () => {
-  beforeEach(() => {
-    db.tables = { payment_proofs: [{ id: "p1", status: "pending" }, { id: "p2", status: "confirmed" }] };
-  });
-
-  it("saves the reason, who rejected it and when, on a proof still waiting", async () => {
-    await rejectPaymentProof({ proofId: "p1", reviewerId: "grace", reason: "  The amount on the statement is different.  " });
-    expect(db.tables.payment_proofs![0]).toMatchObject({ status: "rejected", reviewed_by: "grace", rejection_reason: "The amount on the statement is different." });
-    expect(typeof db.tables.payment_proofs![0]!.reviewed_at).toBe("string");
-  });
-
-  it("does not turn a proof a colleague already confirmed into a rejection", async () => {
-    await expect(rejectPaymentProof({ proofId: "p2", reviewerId: "grace", reason: "This payment is for a different learner." })).rejects.toThrow("That payment proof is no longer waiting for review.");
-    expect(db.tables.payment_proofs![1]).toMatchObject({ status: "confirmed" });
-  });
-
+  // No backend is set up here: a rejection that reached the API would fail with "initBackend ... must run" instead of asking for a reason.
   it("wants a reason before it asks the database anything", async () => {
     await expect(rejectPaymentProof({ proofId: "p1", reviewerId: "grace", reason: "no" })).rejects.toThrow("Say why, in a few words: the family will read it.");
-    expect(calls.queries).toHaveLength(0);
-    expect(db.tables.payment_proofs![0]).toMatchObject({ status: "pending" });
-  });
-
-  it("says what the database said when it cannot save", async () => {
-    db.error.payment_proofs = "permission denied for table payment_proofs";
-    await expect(rejectPaymentProof({ proofId: "p1", reviewerId: "grace", reason: "The file or message can't be read." })).rejects.toThrow("permission denied for table payment_proofs");
-  });
-});
-
-describe("finding an invoice to record a payment on", () => {
-  beforeEach(() => {
-    db.tables = { fee_invoices: [
-      { id: "i1", term_id: "term-3", total_cents: 1_000_000, paid_cents: 250_000, students: { full_name: "Ann Wanjiru", admission_no: "1042", classes: { name: "Form 1A" } } },
-      { id: "i2", term_id: "term-2", total_cents: 1_000_000, paid_cents: 0, students: { full_name: "Ann Wanjiru", admission_no: "1042", classes: null } },
-      { id: "i3", term_id: "term-3", total_cents: 100_000, paid_cents: 150_000, students: null },
-    ] };
-  });
-
-  it("looks in this term only, and gives the learner's name and admission number, class and what is owed (never below nothing)", async () => {
-    const found = await searchPayableInvoices("term-3", "Ann");
-    expect(found).toEqual([
-      { id: "i1", studentName: "Ann Wanjiru · 1042", cls: "Form 1A", balanceCents: 750_000 },
-      { id: "i3", studentName: "Unknown learner", cls: "—", balanceCents: 0 },
-    ]);
-  });
-
-  it("takes the characters out of what was typed that would cut the filter short", async () => {
-    await searchPayableInvoices("term-3", "Ann,(Wan)%jiru");
-    expect(calls.or[0]).toEqual({ filter: "full_name.ilike.%Ann  Wan  jiru%,admission_no.ilike.%Ann  Wan  jiru%", options: { referencedTable: "students" } });
-  });
-
-  it("says what the database said when it cannot search", async () => {
-    db.error.fee_invoices = "boom";
-    await expect(searchPayableInvoices("term-3", "Ann")).rejects.toThrow("boom");
-  });
-});
-
-describe("the term's collection, read from the database", () => {
-  const invoices = (n: number): Row[] => Array.from({ length: n }, (_, i) => ({
-    id: `i${String(i).padStart(5, "0")}`, tenant_id: "school-1", term_id: "term-3", total_cents: 100_000, charges_cents: 0, paid_cents: i % 2 === 0 ? 100_000 : 0,
-    students: { full_name: `Learner ${i}`, classes: { name: "Form 1A" } },
-  }));
-
-  beforeEach(() => {
-    db.tables = {
-      terms: [TERM, { ...TERM, id: "term-2", is_current: false }],
-      fee_invoices: [...invoices(3), { id: "other-term", tenant_id: "school-1", term_id: "term-2", total_cents: 1, charges_cents: 0, paid_cents: 0, students: null }, { id: "other-school", tenant_id: "school-2", term_id: "term-3", total_cents: 1, charges_cents: 0, paid_cents: 0, students: null }],
-      payment_proofs: [
-        { ...rawProof("p1"), tenant_id: "school-1", status: "pending", fee_invoices: { ...rawProof("p1").fee_invoices, term_id: "term-3" } },
-        { ...rawProof("p-old"), tenant_id: "school-1", status: "pending", fee_invoices: { ...rawProof("p-old").fee_invoices, term_id: "term-2" } },
-        { ...rawProof("p-done"), tenant_id: "school-1", status: "confirmed", fee_invoices: { ...rawProof("p-done").fee_invoices, term_id: "term-3" } },
-        { ...rawProof("p-else"), tenant_id: "school-2", status: "pending", fee_invoices: { ...rawProof("p-else").fee_invoices, term_id: "term-3" } },
-      ],
-      overpaid_invoices: [
-        { id: "o1", tenant_id: "school-1", total_cents: 100, paid_cents: 150, overpaid_cents: 50, students: null, terms: { name: "Term 1, 2026" } },
-        { id: "o2", tenant_id: "school-1", total_cents: 100, paid_cents: 400, overpaid_cents: 300, students: null, terms: null },
-        { id: "o-else", tenant_id: "school-2", total_cents: 1, paid_cents: 2, overpaid_cents: 1, students: null, terms: null },
-      ],
-      tenants: [{ id: "school-1", payment_paybill: "522522", payment_till: null }],
-    };
-  });
-
-  it("is this school's current term: its invoices, the proofs still waiting on them, what was overpaid (biggest first), and the school's own paybill", async () => {
-    const c = await fetchFeesCollection("school-1");
-    expect(c.term?.id).toBe("term-3");
-    expect(c.invoices).toHaveLength(3);
-    expect(c.outstanding.map((r) => r.id)).toEqual(["i00001"]);
-    expect(c.pendingProofs.map((p) => p.id)).toEqual(["p1"]);
-    expect(c.overpaid.map((o) => o.id)).toEqual(["o2", "o1"]);
-    expect(c.school).toEqual({ paybill: "522522", till: null });
-  });
-
-  it("reads every page of invoices, not the first thousand", async () => {
-    db.tables.fee_invoices = invoices(2_350);
-    const c = await fetchFeesCollection("school-1");
-    expect(c.invoices).toHaveLength(2_350);
-    expect(feeFigures(c.invoices).owingCount).toBe(1_175);
-  });
-
-  it("does not ask for the term again when the caller has it", async () => {
-    await fetchFeesCollection("school-1", TERM as never);
-    expect(calls.terms).toBe(0);
-    await fetchFeesCollection("school-1");
-    expect(calls.terms).toBe(1);
-  });
-
-  it("has nothing to list between terms, and does not read invoices or proofs for no term", async () => {
-    db.tables.terms = [{ ...TERM, is_current: false }];
-    const c = await fetchFeesCollection("school-1");
-    expect(c.term).toBeNull();
-    expect(c.invoices).toEqual([]);
-    expect(c.pendingProofs).toEqual([]);
-    expect(calls.queries.some((q) => q.table === "fee_invoices" || q.table === "payment_proofs")).toBe(false);
-  });
-
-  it("says so when the proofs or the overpayments could not be read, rather than showing nothing to review", async () => {
-    db.error.payment_proofs = "proofs unavailable";
-    await expect(fetchFeesCollection("school-1")).rejects.toThrow("proofs unavailable");
-    db.error = { overpaid_invoices: "overpaid unavailable" };
-    await expect(fetchFeesCollection("school-1")).rejects.toThrow("overpaid unavailable");
-    db.error = { fee_invoices: "invoices unavailable" };
-    await expect(fetchFeesCollection("school-1")).rejects.toThrow("invoices unavailable");
   });
 });

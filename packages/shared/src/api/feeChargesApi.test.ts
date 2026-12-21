@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { canChargeToFees, chargeLearner, fetchIssueCharges, voidFeeCharge } from "../feeCharges";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
@@ -62,15 +62,10 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("who may charge families (canChargeToFees)", () => {
-  it("is always true on Supabase, and asks nothing", async () => {
-    initBackend({ kind: "supabase" });
-    expect(await canChargeToFees(T)).toBe(true);
-  });
-
   it("on the API needs both the Fees read and administer permissions", async () => {
     boot({ ["GET /v1/rbac/permissions"]: permissions(["resource.finance.read", "resource.finance.administer", "resource.inventory.read"]) });
     expect(await canChargeToFees(T)).toBe(true);

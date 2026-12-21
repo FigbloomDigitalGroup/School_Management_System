@@ -1,14 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  ExamPaperChangeRefused, PAPER_KIND_LABEL, PAPER_MODE_LABEL, QUESTION_KIND_LABEL, addOption, aiCapabilities, apiPaperFieldChanges, apiPaperFieldsProblem, applyPaperImport, blankQuestion, canAddOption, canManageExamPapers, canRemoveOption, changeQuestionKind,
-  createExamPaper, createOnlineExamPaper, deleteExamPaper, examPapersCapabilities,
-  fetchClassSizes, fetchExamPapers, fetchHomeworkSubjectsForClass, fetchLinkableExams, fetchMyTeachingPairs, fetchPaperContent, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses,
-  fromLocalInput, moveQuestion, onApi, paperStatus, paperWhenLabel, paperWindow, publishProblem, questionsToCheck, removeOption,
-  flaggedQuestionsBanner, flaggedQuestionsProblem, saveExamQuestions, savePaperBody, savedPaperPublishProblem,
-  setPaperFile, setPaperPublished, toLocalInput, totalPoints, updateExamPaper, updateOnlineExamPaper, validatePaper,
-  validateQuestions,
-  type ExamPaperRow, type OnlinePaperChanges, type PaperImportDraft, type PaperKind, type PaperMode, type QuestionDraft, type QuestionKind, type ReviewQuestion,
-} from "@figbloom/shared";
+import { ExamPaperChangeRefused, PAPER_KIND_LABEL, PAPER_MODE_LABEL, QUESTION_KIND_LABEL, addOption, aiCapabilities, apiPaperFieldChanges, apiPaperFieldsProblem, applyPaperImport, blankQuestion, canAddOption, canManageExamPapers, canRemoveOption, changeQuestionKind, createExamPaper, createOnlineExamPaper, deleteExamPaper, examPapersCapabilities, fetchClassSizes, fetchExamPapers, fetchHomeworkSubjectsForClass, fetchLinkableExams, fetchMyTeachingPairs, fetchPaperContent, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses, fromLocalInput, moveQuestion, paperStatus, paperWhenLabel, paperWindow, publishProblem, questionsToCheck, removeOption, flaggedQuestionsBanner, flaggedQuestionsProblem, saveExamQuestions, savePaperBody, savedPaperPublishProblem, setPaperFile, setPaperPublished, toLocalInput, totalPoints, updateExamPaper, updateOnlineExamPaper, validatePaper, validateQuestions, type ExamPaperRow, type OnlinePaperChanges, type PaperImportDraft, type PaperKind, type PaperMode, type QuestionDraft, type QuestionKind, type ReviewQuestion } from "@figbloom/shared";
 import { AiPaperImportModal } from "../../components/AiPaperImport";
 import { AiQuestionsModal } from "../../components/AiQuestions";
 import { useAiStatus } from "../../lib/useAi";
@@ -96,30 +87,27 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
 
   /** Supabase deletes a paper nobody has started. On the API build "Delete" is Archive: the paper is kept and hidden (owner decision N10). */
   async function remove(p: ExamPaperRow) {
-    const archive = onApi();
     const confirmed = await confirmDialog({
-      title: `${archive ? "Archive" : "Delete"} "${p.title}" for ${p.className}?`,
-      body: archive
-        ? "The paper is kept, but it leaves the lists for the school, teachers and learners, and can't be published, changed or sat again. It can't be restored from here. A learner who is already part-way through it can still finish."
-        : undefined,
-      confirmLabel: archive ? "Archive" : "Delete",
+      title: `${"Archive"} "${p.title}" for ${p.className}?`,
+      body: "The paper is kept, but it leaves the lists for the school, teachers and learners, and can't be published, changed or sat again. It can't be restored from here. A learner who is already part-way through it can still finish.",
+      confirmLabel: "Archive",
       danger: true,
     });
     if (!confirmed) return;
     try {
       await deleteExamPaper(p.id);
-      toast(archive ? "Paper archived" : "Paper deleted");
+      toast("Paper archived");
       reload();
     } catch (err) {
-      toast(err instanceof Error ? err.message : archive ? "Could not archive the paper." : "Could not delete the paper.", "error");
+      toast(err instanceof Error ? err.message : "Could not archive the paper.", "error");
     }
   }
 
   return (
     <>
       <PageHead
-        eyebrow="Exams & tests"
-        title="Exams & tests"
+        eyebrow={admin ? "Exams" : "Exams & tests"}
+        title={admin ? "Exam papers" : "Exams & tests"}
         blurb={admin
           ? (caps.oneStepCreate
               ? "Online exam papers posted in the school for a class and subject. Learners see a paper only after you publish it."
@@ -198,7 +186,7 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
                       {caps.scripts && p.mode === "online" && p.publishedAt && <Button onClick={() => setScripts(p)}>Scripts</Button>}
                       {caps.editPaper && <Button onClick={() => setEditing({ paper: p })}>Edit</Button>}
                       {caps.draftWorkflow && (!p.publishedAt || caps.unpublishPaper) && <Button onClick={() => void togglePublish(p)}>{p.publishedAt ? "Unpublish" : "Publish"}</Button>}
-                      {caps.deletePaper && (onApi() || p.attemptCount === 0) && <Button onClick={() => void remove(p)}>{onApi() ? "Archive" : "Delete"}</Button>}
+                      {caps.deletePaper && (true) && <Button onClick={() => void remove(p)}>{"Archive"}</Button>}
                     </div>
                   ) }]
                 : []),
@@ -231,14 +219,6 @@ function PaperBadge({ paper, now }: { paper: ExamPaperRow; now: number }) {
   return <Badge tone={tone}>{label}</Badge>;
 }
 
-/** Tomorrow 08:00 on this device, as a `datetime-local` value: a sensible default opening time. */
-function tomorrowMorning(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  d.setHours(8, 0, 0, 0);
-  return toLocalInput(d.toISOString());
-}
-
 function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSaved }: {
   paper?: ExamPaperRow;
   startImport?: boolean;
@@ -250,7 +230,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
   const { tenant } = useTenantSession();
   const caps = examPapersCapabilities();
   // API build: the class and subject of a saved paper cannot be changed (PATCH takes the title, total marks and questions only).
-  const fixedPlace = !!paper && onApi();
+  const fixedPlace = !!paper;
   // The API does not say whether anyone has started a paper (no attempt count on its reads), so it is learnt from the 409 it answers
   // when the total marks or questions are changed: from then on those controls stay locked in this editor.
   const [startedOnApi, setStartedOnApi] = useState(false);
@@ -266,7 +246,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
   const [mode, setMode] = useState<PaperMode>(paper?.mode ?? "online");
   const [body, setBody] = useState("");
   // API build: a paper never given an opening time opens when it is published, so the field starts empty (a new paper too).
-  const [opensAt, setOpensAt] = useState(paper ? (paper.opensWhenPublished ? "" : toLocalInput(paper.opensAt)) : onApi() ? "" : tomorrowMorning());
+  const [opensAt, setOpensAt] = useState(paper ? (paper.opensWhenPublished ? "" : toLocalInput(paper.opensAt)) : "");
   const [closesAt, setClosesAt] = useState(toLocalInput(paper?.closesAt ?? null));
   const [duration, setDuration] = useState(paper?.durationMinutes ? String(paper.durationMinutes) : paper ? "" : "60");
   const [maxScore, setMaxScore] = useState(paper?.maxScore ? String(paper.maxScore) : "100");
@@ -297,15 +277,15 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
   }, [content]);
 
   // On the API build the exams on offer depend on the paper's class and subject; Supabase lists the term's exams whatever they are.
-  const examClassId = onApi() ? classId : "";
-  const examSubjectId = onApi() ? subjectId : "";
+  const examClassId = classId;
+  const examSubjectId = subjectId;
   const { data: exams, loading: examsLoading } = useAsync(
     () => (caps.examLink ? fetchLinkableExams(tenant.id, examClassId, examSubjectId) : Promise.resolve([])),
     [tenant.id, caps.examLink, examClassId, examSubjectId],
   );
   // A new API paper's exam belonged to the class and subject chosen before: changing either clears it.
   useEffect(() => {
-    if (!paper && onApi()) setExamId("");
+    if (!paper) setExamId("");
   }, [paper, classId, subjectId]);
 
   const { data: subjectList } = useAsync(
@@ -560,7 +540,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
       }
     >
       <div className="grid gap-3.5">
-        <div {...colsProps(caps.scheduling ? "1fr 1fr 1fr" : "1fr 1fr", onApi())}>
+        <div {...colsProps(caps.scheduling ? "1fr 1fr 1fr" : "1fr 1fr", true)}>
           {caps.scheduling && (
             <SelectField id="ep-kind" label="Type" value={kind} onChange={(e) => setKind(e.target.value as PaperKind)}
               options={(Object.keys(PAPER_KIND_LABEL) as PaperKind[]).map((k) => ({ value: k, label: PAPER_KIND_LABEL[k] }))} />
@@ -580,9 +560,9 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
         {caps.readMode && (
           <ModeSwitch
             mode={mode}
-            api={onApi()}
+            api={true}
             locked={locked}
-            note={onApi() ? modeLockNote({ saved: !!paper, published, locked }) : undefined}
+            note={modeLockNote({ saved: !!paper, published, locked })}
             onChange={(m) => {
               setMode(m);
               // A saved read-only paper has no questions to keep: switching it to online goes straight to the question builder.
@@ -603,13 +583,13 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
 
         {caps.scheduling && (
           <ScheduleFields
-            mode={mode} api={onApi()} opensAt={opensAt} closesAt={closesAt} duration={duration}
+            mode={mode} api={true} opensAt={opensAt} closesAt={closesAt} duration={duration}
             onOpens={setOpensAt} onCloses={setClosesAt} onDuration={setDuration}
           />
         )}
 
         {caps.examLink && (
-          <LinkField examId={examId} onChange={setExamId} exams={exams ?? undefined} mode={mode} api={onApi()} loading={examsLoading} />
+          <LinkField examId={examId} onChange={setExamId} exams={exams ?? undefined} mode={mode} api={true} loading={examsLoading} />
         )}
 
         {caps.oneStepCreate && (fixedPlace ? !replacing : mode === "read" || questions.length === 0) && (

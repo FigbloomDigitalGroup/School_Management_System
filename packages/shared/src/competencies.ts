@@ -1,5 +1,3 @@
-import { supabase } from "./supabase";
-import { onApi } from "./backend";
 import { apiFetchCompetencyRatings, apiSaveCompetencyRating } from "./api/reportCardsApi";
 import { CBC_RUBRIC_4 } from "./gradingSchemes";
 
@@ -65,35 +63,12 @@ export function ratedCount(levels: Map<string, string> | undefined): number {
 
 /** Every rating for these learners in a term: student id -> (kind:code -> level). */
 export async function fetchCompetencyRatings(termId: string, studentIds: string[]): Promise<Map<string, Map<string, string>>> {
-  if (onApi()) return apiFetchCompetencyRatings(termId, studentIds);
-  const out = new Map<string, Map<string, string>>();
-  if (!studentIds.length) return out;
-  const { data, error } = await supabase().from("learner_competencies")
-    .select("student_id, kind, item, level_code").eq("term_id", termId).in("student_id", studentIds)
-    .returns<{ student_id: string; kind: CompetencyKind; item: string; level_code: string }[]>();
-  if (error) throw new Error(error.message);
-  for (const r of data ?? []) {
-    const m = out.get(r.student_id) ?? new Map<string, string>();
-    m.set(competencyKey(r.kind, r.item), r.level_code);
-    out.set(r.student_id, m);
-  }
-  return out;
+  return apiFetchCompetencyRatings(termId, studentIds);
 }
 
 /** Sets one rating, or clears it with level null. Only the class teacher or the office may. */
 export async function saveCompetencyRating(
   tenantId: string, termId: string, studentId: string, kind: CompetencyKind, item: string, level: string | null,
 ): Promise<void> {
-  if (onApi()) return apiSaveCompetencyRating(tenantId, termId, studentId, kind, item, level);
-  if (level === null) {
-    const { error } = await supabase().from("learner_competencies").delete()
-      .eq("term_id", termId).eq("student_id", studentId).eq("kind", kind).eq("item", item);
-    if (error) throw new Error(error.message);
-    return;
-  }
-  const { data, error } = await supabase().from("learner_competencies")
-    .upsert({ tenant_id: tenantId, term_id: termId, student_id: studentId, kind, item, level_code: level }, { onConflict: "term_id,student_id,kind,item" })
-    .select("id");
-  if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error("Only the class teacher or the office can rate this learner.");
+  return apiSaveCompetencyRating(tenantId, termId, studentId, kind, item, level);
 }

@@ -1,7 +1,5 @@
+import { NotOnApiError } from "./capabilities";
 import { apiFetchExamSubjects } from "./api/parentApi";
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
-import { fetchAllPages } from "./paging";
 
 /**
  * What a parent or learner can see of an exam, one learner at a time.
@@ -70,19 +68,7 @@ export function newestExamNote(exams: PublishedExam[]): string {
 
 /** Every exam each of these learners has results out for, newest first. A learner with none has no entry. */
 export async function fetchPublishedExams(studentIds: string[]): Promise<Map<string, PublishedExam[]>> {
-  if (studentIds.length === 0) return new Map();
-  const rows = await fetchAllPages<VisibleMark>((from, to) =>
-    supabase()
-      .from("marks")
-      .select("student_id, exam_id, score, exams(name, published_at)")
-      .in("student_id", studentIds)
-      .order("exam_id")
-      .order("student_id")
-      .order("subject_id")
-      .range(from, to)
-      .returns<VisibleMark[]>(),
-  );
-  return groupPublishedExams(rows);
+  throw new NotOnApiError("Exam results");
 }
 
 /** The real class-wide mean for every subject of one exam, computed server
@@ -90,9 +76,7 @@ export async function fetchPublishedExams(studentIds: string[]): Promise<Map<str
  *  own child's marks rows, so this can never be derived from a client-side
  *  SELECT without exposing other students' individual scores. */
 export async function fetchClassMeans(examId: string, classId: string): Promise<Map<string, number>> {
-  const { data, error } = await supabase().rpc("class_means_for_exam", { p_exam_id: examId, p_class_id: classId });
-  if (error) throw error;
-  return new Map((data as { subject_id: string; mean_score: number }[] ?? []).map((r) => [r.subject_id, r.mean_score]));
+  throw new NotOnApiError("Exam results");
 }
 
 /**
@@ -100,14 +84,5 @@ export async function fetchClassMeans(examId: string, classId: string): Promise<
  * isn't one). A higher-ed learner has no class, so no means.
  */
 export async function fetchExamSubjects(studentId: string, classId: string | null | undefined, examId: string): Promise<ExamSubject[]> {
-  if (onApi()) return apiFetchExamSubjects(studentId, examId);
-  const [{ data, error }, means] = await Promise.all([
-    supabase().from("marks").select("score, subject_id, subjects(name)").eq("exam_id", examId).eq("student_id", studentId)
-      .returns<{ score: number | null; subject_id: string; subjects: { name: string } | null }[]>(),
-    classId ? fetchClassMeans(examId, classId) : Promise.resolve(new Map<string, number>()),
-  ]);
-  if (error) throw new Error(error.message);
-  return (data ?? [])
-    .filter((m) => m.score !== null)
-    .map((m) => ({ name: m.subjects?.name ?? "Subject", score: m.score as number, classMean: means.get(m.subject_id) ?? null }));
+  return apiFetchExamSubjects(studentId, examId);
 }

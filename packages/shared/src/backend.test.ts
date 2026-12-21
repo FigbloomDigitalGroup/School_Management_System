@@ -1,18 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { apiBaseUrl, backendKind, backendKindFrom, initBackend, normaliseApiUrl, onApi } from "./backend";
+import { apiBaseUrl, initBackend, normaliseApiUrl, resetBackend } from "./backend";
 
-afterEach(() => initBackend({ kind: "supabase" }));
-
-describe("backendKindFrom", () => {
-  it("is the API only when the setting says api", () => {
-    expect(backendKindFrom("api")).toBe("api");
-    expect(backendKindFrom(" API ")).toBe("api");
-    expect(backendKindFrom("supabase")).toBe("supabase");
-    expect(backendKindFrom("")).toBe("supabase");
-    expect(backendKindFrom(undefined)).toBe("supabase");
-    expect(backendKindFrom("apis")).toBe("supabase");
-  });
-});
+afterEach(() => resetBackend());
 
 describe("normaliseApiUrl", () => {
   it("trims and drops trailing slashes", () => {
@@ -33,24 +22,21 @@ describe("normaliseApiUrl", () => {
 });
 
 describe("initBackend", () => {
-  it("starts on Supabase and has no API address", () => {
-    expect(backendKind()).toBe("supabase");
-    expect(onApi()).toBe(false);
+  it("has no API address until it runs", () => {
     expect(() => apiBaseUrl()).toThrow(/initBackend/);
   });
-  it("switches to the API with its address", () => {
+  it("sets the API's address, normalised", () => {
     initBackend({ kind: "api", apiUrl: "https://api.example.com/" });
-    expect(onApi()).toBe(true);
     expect(apiBaseUrl()).toBe("https://api.example.com");
   });
-  it("refuses the API without an address, and stays as it was", () => {
-    expect(() => initBackend({ kind: "api" })).toThrow(/not set/);
-    expect(onApi()).toBe(false);
-  });
-  it("goes back to Supabase", () => {
+  it("refuses an address that is missing, and keeps the one it had", () => {
     initBackend({ kind: "api", apiUrl: "https://api.example.com" });
-    initBackend({ kind: "supabase" });
-    expect(onApi()).toBe(false);
-    expect(() => apiBaseUrl()).toThrow();
+    expect(() => initBackend({ kind: "api" })).toThrow(/not set/);
+    expect(apiBaseUrl()).toBe("https://api.example.com");
+  });
+  it("forgets the address on reset", () => {
+    initBackend({ kind: "api", apiUrl: "https://api.example.com" });
+    resetBackend();
+    expect(() => apiBaseUrl()).toThrow(/initBackend/);
   });
 });

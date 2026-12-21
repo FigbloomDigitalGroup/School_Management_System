@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { formatMoney, formatPhone, itemsForStudent, loadStudentFeeData, onApi, studentCapabilities, type Receipt } from "@figbloom/shared";
+import { formatMoney, formatPhone, loadStudentFeeData, studentCapabilities, type Receipt } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { StatRow } from "../../components/ui/StatCard";
 import { Skeleton } from "../../components/ui/Skeleton";
@@ -11,7 +11,7 @@ import { useToast } from "../../components/ui/Toast";
 import { useMpesaPrompt } from "../../lib/useMpesaPrompt";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
-import { listPaymentProofs, privateDocUrl, type PaymentProof } from "../../lib/uploads";
+import { privateDocUrl, type PaymentProof } from "../../lib/uploads";
 import { PaymentProofForm, ProofLabel } from "../../components/PaymentProofForm";
 import { FeeChargeLines } from "../../components/FeeChargeLines";
 import { FeeLineList } from "../../components/FeeLineList";
@@ -36,7 +36,6 @@ export function StudentFees() {
   // Whether this school can send a prompt: the capability, and on the API build the school's own connection (its answer arrives a moment after the page).
   const prompt = useMpesaPrompt(tenant.id, can.mpesaPrompt);
   // On the API the proofs on the invoice come with the fees; only Supabase asks again.
-  const api = onApi();
 
   const [open, setOpen] = useState(false);
 
@@ -47,10 +46,10 @@ export function StudentFees() {
   // invoice yet" (while fees load) never read as "none uploaded" — but a
   // reload after an upload keeps the list up.
   const { data: proofsFor, loading: proofsLoading } = useAsync(
-    async () => ({ invoiceId, proofs: invoiceId && !api ? await listPaymentProofs(invoiceId) : ([] as PaymentProof[]) }),
-    [invoiceId, proofReload, api],
+    async () => ({ invoiceId, proofs: ([] as PaymentProof[]) }),
+    [invoiceId, proofReload, true],
   );
-  const proofs = api ? (data?.proofs ?? []) : proofsFor?.invoiceId === invoiceId ? proofsFor.proofs : null;
+  const proofs = (data?.proofs ?? []);
   const proofsPending = !proofs && proofsLoading;
 
   async function openProof(path: string) {
@@ -69,7 +68,7 @@ export function StudentFees() {
   const receiptSigs = useReceiptSignatures(can.signatures ? (data?.receipts.map((r) => r.id) ?? []) : []);
 
   // On the API every line of the invoice is this learner's (and carries its heading); the filter is the Supabase build's.
-  const feeItems = data ? (api ? data.feeItems : itemsForStudent(data.feeItems as never, { boarding: data.boarding }, data.formLevel, data.classLevel)) : [];
+  const feeItems = data ? (data.feeItems) : [];
 
   return (
     <>
@@ -198,7 +197,7 @@ export function StudentFees() {
                   school={{ paybill: tenant.payment_paybill, till: tenant.payment_till }}
                   files={can.paymentProofFiles}
                   // On the API the proofs come with the learner's fees, so they are read again with them; Supabase asks for the list.
-                  onSent={() => { setProofReload((n) => n + 1); if (api) setReloadKey((k) => k + 1); }}
+                  onSent={() => { setProofReload((n) => n + 1); setReloadKey((k) => k + 1); }}
                 />
               ) : (
                 <p role="note" className="border-b border-line-soft bg-page px-4 py-3 text-[12.5px] leading-relaxed text-ink-muted">

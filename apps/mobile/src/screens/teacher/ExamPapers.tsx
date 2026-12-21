@@ -1,11 +1,7 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
-import {
-  PAPER_KIND_LABEL, PAPER_MODE_LABEL, deleteExamPaper, examPapersCapabilities, fetchClassSizes, fetchExamPapers, fetchMyTeachingPairs, fetchTeacherClasses, onApi, paperStatus,
-  savedPaperPublishProblem, setPaperPublished, windowLabel,
-  type ExamPaperRow, type PaperStatusTone,
-} from "@figbloom/shared";
+import { PAPER_KIND_LABEL, PAPER_MODE_LABEL, deleteExamPaper, examPapersCapabilities, fetchClassSizes, fetchExamPapers, fetchMyTeachingPairs, fetchTeacherClasses, paperStatus, savedPaperPublishProblem, setPaperPublished, windowLabel, type ExamPaperRow, type PaperStatusTone } from "@figbloom/shared";
 import { accentFor } from "../../theme";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { TeacherSession } from "../../teacherNavigation";
@@ -77,13 +73,12 @@ export function TeacherExamPapers({ session }: { session: TeacherSession }) {
   }
 
   function remove(p: ExamPaperRow) {
-    const archive = onApi();
     Alert.alert(
-      archive ? "Archive this paper?" : "Delete this?",
-      archive ? `"${p.title}" for ${p.className} will leave every list. This can't be undone.` : `"${p.title}" for ${p.className}. Its questions are deleted too.`,
+      "Archive this paper?",
+      `"${p.title}" for ${p.className} will leave every list. This can't be undone.`,
       [
         { text: "Keep it", style: "cancel" },
-        { text: archive ? "Archive" : "Delete", style: "destructive", onPress: () => void run(p, () => deleteExamPaper(p.id), archive ? "Archived." : "Deleted.") },
+        { text: "Archive", style: "destructive", onPress: () => void run(p, () => deleteExamPaper(p.id), "Archived.") },
       ],
     );
   }
@@ -132,8 +127,8 @@ export function TeacherExamPapers({ session }: { session: TeacherSession }) {
                       {(!p.publishedAt || caps.unpublishPaper) && (
                         <Button variant="quiet" tint={a.deep} label={p.publishedAt ? "Unpublish" : "Publish"} loading={busy} onPress={() => void togglePublish(p)} style={{ paddingHorizontal: 10 }} />
                       )}
-                      {(p.attemptCount === 0 || onApi()) && caps.deletePaper && (
-                        <Button variant="quiet" tint={t.status.warnInk} label={onApi() ? "Archive" : "Delete"} disabled={busy} onPress={() => remove(p)} style={{ paddingHorizontal: 10 }} />
+                      {caps.deletePaper && (
+                        <Button variant="quiet" tint={t.status.warnInk} label={"Archive"} disabled={busy} onPress={() => remove(p)} style={{ paddingHorizontal: 10 }} />
                       )}
                     </View>
                   </View>

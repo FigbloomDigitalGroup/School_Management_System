@@ -1,8 +1,5 @@
 import { useState } from "react";
-import {
-  actOnPapers, countPaperMarks, createExam, deleteExam, fetchCurrentTerm, fetchExamSetPapers, fetchExamSummaries, fetchGradesAccess, gradesCapabilities, onApi, renameExam, topUpExam,
-  validateExamName, validateExamOutOf, type ExamSetPaper, type ExamSummary, type SetUpResult,
-} from "@figbloom/shared";
+import { actOnPapers, countPaperMarks, createExam, deleteExam, fetchCurrentTerm, fetchExamSetPapers, fetchExamSummaries, fetchGradesAccess, gradesCapabilities, renameExam, topUpExam, validateExamName, validateExamOutOf, type ExamSetPaper, type ExamSummary, type SetUpResult } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -41,29 +38,26 @@ export function Exams() {
   }, [tenant.id, reloadKey]);
 
   // On the new system "Delete" is Archive (owner decision N10): the exam is kept, with its marks, and leaves the lists.
-  const archives = onApi();
 
   async function remove(exam: ExamSummary) {
-    const ok = archives
-      ? await confirmDialog({
+    const ok = await confirmDialog({
         title: `Archive "${exam.name}"?`,
         body: `The exam leaves this list, the Gradebook and the results learners and parents see, and nobody can enter or change marks for it any more. `
           + `Nothing is deleted: its ${exam.marksEntered.toLocaleString()} mark${exam.marksEntered === 1 ? "" : "s"} and any report cards already published are kept. There is no restore yet.`,
         confirmLabel: "Archive",
         danger: true,
-      })
-      : await confirmDialog({ title: `Delete "${exam.name}"?`, body: "Nothing has been entered for it yet.", confirmLabel: "Delete", danger: true });
+      });
     if (!ok) return;
     try {
       const res = await deleteExam(exam.id);
-      if (archives && res && res.failed > 0) {
+      if (res && res.failed > 0) {
         toast(`Archived ${res.done} of ${res.done + res.failed} papers of "${exam.name}" (${res.failed} failed: ${res.firstError ?? "refused"}). Press Archive again to finish the rest.`, "error");
       } else {
-        toast(archives ? `"${exam.name}" archived. Its marks and published report cards are kept.` : `"${exam.name}" deleted`);
+        toast(`"${exam.name}" archived. Its marks and published report cards are kept.`);
       }
       setReloadKey((k) => k + 1);
     } catch (err) {
-      toast(err instanceof Error ? err.message : archives ? "Could not archive the exam." : "Could not delete the exam.", "error");
+      toast(err instanceof Error ? err.message : "Could not archive the exam.", "error");
     }
   }
 
@@ -86,7 +80,7 @@ export function Exams() {
     <>
       <PageHead
         eyebrow={term ? `Exams · ${term.name.toLowerCase()}` : "Exams"}
-        title="Exams"
+        title="Term exams"
         blurb={caps.examPapers
           ? "Set up each exam once a term: it makes a paper for every class and subject that has a teacher. Teachers enter marks for their own classes in the Gradebook; the school office publishes each paper here when it is ready."
           : "Set up each exam once a term. Teachers then enter marks for their own classes in the Gradebook and publish each class and subject when they are ready: one teacher publishing never releases another teacher's marks."}
@@ -142,12 +136,10 @@ export function Exams() {
                     {caps.deleteExam && (
                       <Button
                         onClick={() => void remove(e)}
-                        disabled={!archives && e.marksEntered > 0}
-                        title={archives
-                          ? "Keeps the marks and published report cards; the exam leaves the lists."
-                          : e.marksEntered > 0 ? "Marks have been entered, so this exam can't be deleted." : undefined}
+                        disabled={false}
+                        title={"Keeps the marks and published report cards; the exam leaves the lists."}
                       >
-                        {archives ? "Archive" : "Delete"}
+                        {"Archive"}
                       </Button>
                     )}
                   </div>
@@ -167,7 +159,7 @@ export function Exams() {
           exam={editing.exam}
           // On the new system the rename itself checks the name against the exam's own classes and subjects, so that pressing Rename
           // again after a part-way failure (when the exam is in two halves with two names) can join them.
-          otherNames={onApi() && editing.exam ? [] : exams.filter((e) => e.id !== editing.exam?.id).map((e) => e.name)}
+          otherNames={editing.exam ? [] : exams.filter((e) => e.id !== editing.exam?.id).map((e) => e.name)}
           onClose={() => setEditing(null)}
           onSave={async (name, outOf) => {
             if (editing.exam) {

@@ -146,7 +146,7 @@ describe("the phone's storage", () => {
       expect(JSON.parse((await AsyncStorage.getItem("figbloom.deviceTokenIds")) ?? "{}")).toEqual({ "fcm-token-one-0000000": id });
     } finally {
       actual.resetApiClient();
-      actual.initBackend({ kind: "supabase" });
+      actual.resetBackend();
     }
   });
 });

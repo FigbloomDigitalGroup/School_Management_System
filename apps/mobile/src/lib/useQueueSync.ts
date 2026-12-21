@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { AppState } from "react-native";
-import { onApi, startPolling } from "@figbloom/shared";
+import { startPolling } from "@figbloom/shared";
 import { queue } from "../storage";
 
 /** How often to try again while something is waiting and the phone still believes it has signal. */
@@ -28,11 +28,7 @@ export function useQueueSync(userId: string): void {
     const drain = () => { void queue.flush().catch(() => {}); };
     drain();
     const sub = AppState.addEventListener("change", (state) => { if (state === "active") drain(); });
-    if (onApi()) {
-      const stop = startPolling(() => queue.flush(), { intervalMs: RETRY_MS });
-      return () => { sub.remove(); stop(); };
-    }
-    const timer = setInterval(drain, RETRY_MS);
-    return () => { sub.remove(); clearInterval(timer); };
+    const stop = startPolling(() => queue.flush(), { intervalMs: RETRY_MS });
+    return () => { sub.remove(); stop(); };
   }, [userId]);
 }

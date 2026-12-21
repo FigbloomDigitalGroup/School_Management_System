@@ -1,27 +1,16 @@
 /**
- * Which backend the app talks to (FIG-1890). The whole app is on one or the other: Supabase (the demo, and everything
- * until each area is ported) or the new API in apps/api. The two have separate accounts, so a build never mixes them.
- *
- * The web decides at build time from VITE_BACKEND (apps/web/src/lib/client.ts); the phone will do the same from its
- * own config. Shared code asks `onApi()`; a function not yet ported keeps its Supabase body and is not reachable on an
- * API build (see capabilities.ts).
+ * Where the API is (FIG-1890). The apps talk to the API in apps/api and to nothing else: each build sets the address once at
+ * start-up (apps/web/src/lib/client.ts, apps/mobile/src/lib/client.ts) and the shared API client reads it from here.
  */
 
-export type BackendKind = "supabase" | "api";
-
 export interface BackendConfig {
-  kind: BackendKind;
-  /** The API's address with no trailing slash, e.g. https://api.example.com. Required when kind is "api". */
+  /** Only "api" exists; the field stays so `initBackend({ kind: "api", apiUrl })` reads as it always did. */
+  kind?: "api";
+  /** The API's address with no trailing slash, e.g. https://api.example.com. */
   apiUrl?: string;
 }
 
-let current: BackendKind = "supabase";
 let url = "";
-
-/** Reads a backend name from a build setting. Anything but "api" (including nothing) is Supabase. */
-export function backendKindFrom(value: string | undefined | null): BackendKind {
-  return value?.trim().toLowerCase() === "api" ? "api" : "supabase";
-}
 
 /** Normalises the API's address: trimmed, no trailing slashes, and only http(s). Throws on anything else. */
 export function normaliseApiUrl(value: string | undefined | null): string {
@@ -35,26 +24,16 @@ export function normaliseApiUrl(value: string | undefined | null): string {
 }
 
 export function initBackend(cfg: BackendConfig): void {
-  if (cfg.kind === "api") {
-    url = normaliseApiUrl(cfg.apiUrl);
-    current = "api";
-  } else {
-    url = "";
-    current = "supabase";
-  }
+  url = normaliseApiUrl(cfg.apiUrl);
 }
 
-export function backendKind(): BackendKind {
-  return current;
+/** Forgets the address, so a stray API call fails loudly until `initBackend` runs again. For tests. */
+export function resetBackend(): void {
+  url = "";
 }
 
-/** True on an API build. */
-export function onApi(): boolean {
-  return current === "api";
-}
-
-/** The API's address. Throws off an API build, so a stray call fails loudly instead of hitting the wrong place. */
+/** The API's address. Throws until `initBackend` has run, so a stray call fails loudly instead of hitting the wrong place. */
 export function apiBaseUrl(): string {
-  if (current !== "api") throw new Error("initBackend({ kind: \"api\" }) must run before the API is used.");
+  if (!url) throw new Error("initBackend({ kind: \"api\" }) must run before the API is used.");
   return url;
 }

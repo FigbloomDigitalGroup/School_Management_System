@@ -1,5 +1,5 @@
 import { Building2, Bus, CalendarOff, CalendarPlus, ClipboardCheck, Eye, HeartPulse, Megaphone, MessageSquare, Package, Phone, ScrollText, ShieldAlert, Trophy, UserCheck, Users, Wallet, type LucideIcon } from "lucide-react-native";
-import { chatCapabilities, mayOpenAdminPage, onApi, showsLeaveToApprove, showsStaffLeave, type AdminAccess, type HrLeaveAccess } from "@figbloom/shared";
+import { chatCapabilities, mayOpenAdminPage, showsLeaveToApprove, showsStaffLeave, type AdminAccess, type HrLeaveAccess } from "@figbloom/shared";
 import type { StaffSession } from "./lib/staffSession";
 
 /** What Figbloom HR says about this person's leave (hr_leave_access), for the screens that follow its answer instead of an admin area. */
@@ -66,7 +66,7 @@ export function adminScreensFor(access: AdminAccess | null, hr: HrScreens = {}):
   const hrAllows = (screen: AdminScreen) => screen.needs === undefined || (screen.needs === "hrApprover" ? !!hr.approver : !!hr.staffLeave);
   const callsAllow = (screen: AdminScreen) => !screen.onlyWithCalls || chatCapabilities().calls;
   const oversightAllows = (screen: AdminScreen) => !screen.onlyWithOversight || chatCapabilities().oversight;
-  const backendAllows = (screen: AdminScreen) => !screen.onlyOnApi || onApi();
+  const backendAllows = (screen: AdminScreen) => true;
   return access
     ? ADMIN_SCREENS.filter((screen) => mayOpenAdminPage(access, screen.page) && hrAllows(screen) && callsAllow(screen) && oversightAllows(screen) && backendAllows(screen))
     : [];

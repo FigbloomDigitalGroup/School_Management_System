@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ActivityIndicator, StatusBar, View } from "react-native";
-import { CONSOLE_INFO, askWhoIsSignedIn, consolesFor, fetchMyAdminAreas, fetchMyOrganizations, fetchPhoneProfile, fetchPhoneSchool, onApi, onSessionChange, openSession, sessionSchoolSuspended, type AdminArea, type PhoneSchool, type Role } from "@figbloom/shared";
+import { CONSOLE_INFO, askWhoIsSignedIn, consolesFor, onSessionChange, openSession, type Role } from "@figbloom/shared";
 import "./src/lib/client";
 import { AdminNavigation } from "./src/adminNavigation";
 import { FingerprintLock } from "./src/components/FingerprintLock";
@@ -12,7 +12,7 @@ import { clearSessionEnded, sessionEndedReason, subscribeSessionEnded } from "./
 import { prepareApiSession } from "./src/lib/apiSwitch";
 import { ConsoleSwitchProvider, type Console } from "./src/lib/consoleSwitch";
 import type { OrgSession, PlatformSession } from "./src/lib/outsideSession";
-import { readSavedSession, saveSession, type AppSession } from "./src/lib/savedSession";
+import { saveSession, type AppSession } from "./src/lib/savedSession";
 import { signOutOfThisPhone } from "./src/lib/signOut";
 import { storedUserId } from "./src/lib/storedLogin";
 import type { StaffSession } from "./src/lib/staffSession";
@@ -90,90 +90,25 @@ function AppContent() {
 
     async function load() {
       // API build: the keychain is read (and the Supabase-era login cleared) before anything asks the server who is signed in.
-      if (onApi()) await prepareApiSession();
+      await prepareApiSession();
       const opened = await openSession<Session, FreshExtra>({
         whoIsSignedIn: askWhoIsSignedIn,
         storedUserId,
         readProfile: async (userId) => {
           // API build: its own read (lib/apiOpen.ts: a 401 is signed out, the password-change gate, the active school). Supabase's is below.
-          if (onApi()) {
-            const { read, why } = await readApiProfile(userId);
-            if (why === "suspended") suspendedFound.current = true;
-            if (why === "unsupported") unsupportedFound.current = true;
-            return read;
-          }
-          const read = await fetchPhoneProfile(userId).then((row) => ({ row }), () => null);
-          if (!read) return "no-signal";
-          const profile = read.row;
-          const staffRole = profile ? staffRoleOf(profile.role) : null;
-          const isStaffRole = staffRole !== null;
-          const isOutsideRole = !!profile && (profile.role === "org_admin" || profile.role === "super_admin");
-          const isSupportedRole = profile && (isStaffRole || isOutsideRole || profile.role === "parent" || profile.role === "student" || profile.role === "driver");
-          if (!isSupportedRole || ((profile.role === "driver" || isStaffRole) && !profile.tenant_id)) {
-            // A driver or member of staff with no tenant is a data problem (each belongs to exactly one school),
-            // not a session this app can serve.
-            if (profile) unsupportedFound.current = true;
-            return "unsupported";
-          }
+          const { read, why } = await readApiProfile(userId);
+          if (why === "suspended") suspendedFound.current = true;
+          if (why === "unsupported") unsupportedFound.current = true;
+          return read;
 
           // An organization administrator and a platform administrator belong to no school: no school row to read, no school to be
           // suspended. They open their own console; the shell is live data only, so nothing is saved for them.
-          if (isOutsideRole) {
-            const extra = { fullName: profile.full_name, loginId: profile.login_id, mustChoose: profile.must_change_password };
-            if (profile.role === "super_admin") {
-              return { session: { role: "super_admin", accent: "#7A1F2B", profileId: userId, fullName: profile.full_name }, extra };
-            }
-            const read = await fetchMyOrganizations(userId).then((organizations) => ({ organizations }), () => null);
-            if (!read) return "no-signal";
-            // No organization to open: an account with no membership, the same as a teacher with no school.
-            if (read.organizations.length === 0) { unsupportedFound.current = true; return "unsupported"; }
-            const organizations = read.organizations.map((o) => ({ id: o.id, name: o.name, slug: o.slug, status: o.status }));
-            return { session: { role: "org_admin", accent: "#7A1F2B", profileId: userId, fullName: profile.full_name, organizations }, extra };
-          }
 
-          let accent = "#7A1F2B";
-          let country = "KE";
-          let tenant: PhoneSchool | null = null;
-          if (profile.tenant_id) {
-            tenant = await fetchPhoneSchool(profile.tenant_id);
-            if (tenant?.accent) accent = tenant.accent;
-            if (tenant?.country) country = tenant.country;
-          }
           // The school row can't be read: if that is because the school was just suspended (my_tenant()
           // hides it until the Auth ban ends the session), this phone is signed out and sign-in says so.
-          if (await sessionSchoolSuspended(profile, !!tenant)) {
-            suspendedFound.current = true;
-            return "unsupported";
-          }
 
-          let fresh: Session;
-          if (staffRole) {
-            // Which admin screens a teacher or other staff member holds. A failed lookup leaves a teacher with their
-            // own console only, never more; other staff have nothing else to open, so it is "cannot reach", not "no".
-            let adminAreas: AdminArea[] = [];
-            if (profile.role !== "school_admin") {
-              try { adminAreas = await fetchMyAdminAreas(); } catch { if (profile.role === "staff") return "no-signal"; }
-            }
-            // Every teacher, school admin and other staff member holds a console (other staff their own staff console, which is
-            // what an account with no admin area or only the visitor log opens now); the list is empty only for a role with none.
-            if (consolesFor({ role: staffRole, adminAreas }).length === 0) { unsupportedFound.current = true; return "unsupported"; }
-            if (!tenant?.name || !tenant.slug) return "no-signal";
-            fresh = {
-              role: staffRole, accent, profileId: userId, tenantId: profile.tenant_id!, fullName: profile.full_name, country,
-              adminAreas, school: { name: tenant.name, slug: tenant.slug }, title: profile.staff_title ?? null,
-              // FIG-1514: the register's date and default session follow the school's own time zone.
-              timezone: tenant.timezone || "Africa/Nairobi",
-            };
-          } else if (profile.role === "driver") {
-            fresh = { role: "driver", accent, profileId: userId, tenantId: profile.tenant_id!, fullName: profile.full_name };
-          } else if (profile.role === "parent" || profile.role === "student") {
-            fresh = { role: profile.role, accent, profileId: userId, country, tenantId: profile.tenant_id! };
-          } else {
-            return "unsupported";
-          }
-          return { session: fresh, extra: { fullName: profile.full_name, loginId: profile.login_id, mustChoose: profile.must_change_password } };
         },
-        readSaved: onApi() ? readSavedForApi : readSavedSession,
+        readSaved: readSavedForApi,
         // A driver's screen (assignment, trip, riders) and staff's (rosters, registers, marks, the school's records) are
         // all live data: with nothing to show offline they get the "No connection" page, so nothing is saved for them.
         save: async (userId, saved) => { if (saved.role === "parent" || saved.role === "student") await saveSession(userId, saved); },
@@ -268,7 +203,7 @@ function AppContent() {
                 fullName={choosePassword.fullName}
                 loginId={choosePassword.loginId}
                 // API build: until the password was chosen the server refused every school read, so read again for the full session.
-                onDone={() => { passwordChosen.current = true; setChoosePassword(null); if (onApi()) retry.current(); }}
+                onDone={() => { passwordChosen.current = true; setChoosePassword(null); retry.current(); }}
                 // The way out is a prop since the API sign-in reuses this screen as a step (it has its own): see ChoosePassword.tsx.
                 onLeave={signOutOfThisPhone}
               />

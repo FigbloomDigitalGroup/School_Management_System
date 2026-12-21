@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deleteSchoolRole, fetchSchoolAdminAreas, fetchSchoolRoles, fetchSchoolStaffNames, saveSchoolRole, setStaffAreas, setStaffRoles } from "../adminAreas";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { accessCapabilities, isNotOnApiError } from "../capabilities";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import {
@@ -34,7 +34,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const staff = (o: Record<string, unknown>) => ({
@@ -43,9 +43,7 @@ const staff = (o: Record<string, unknown>) => ({
 });
 
 describe("access capabilities", () => {
-  it("has school roles on Supabase and per-person areas on the API", () => {
-    initBackend({ kind: "supabase" });
-    expect(accessCapabilities()).toEqual({ schoolRoles: true, perPersonAreas: false });
+  it("has per-person areas and no school roles on the API", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(accessCapabilities()).toEqual({ schoolRoles: false, perPersonAreas: true });
   });
@@ -105,7 +103,7 @@ describe("admin areas, one person at a time", () => {
   });
 });
 
-describe("the same shared functions the Supabase screens call", () => {
+describe("the shared functions the screens call", () => {
   it("land on the API on an API build: areas read and written, no school roles, names of people with a sign-in only", async () => {
     boot({
       "GET /v1/rbac/staff-areas": { body: { tenantId: T, items: [{ userId: U1, areas: ["fees"] }], page: page() } },

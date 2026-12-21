@@ -1,5 +1,3 @@
-import { supabase } from "./supabase";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import {
   apiFetchClassReportCards, apiFetchReportCardSetup, apiFetchTermExams, apiFetchUnpublishedMarks, apiSaveReportCardComments, apiSaveReportCards,
@@ -7,12 +5,10 @@ import {
   type ApiReportCardChoice,
 } from "./api/reportCardsApi";
 import { activeTenantId } from "./api/peopleApi";
-import { fetchAllPages } from "./paging";
 import { gradeFor, pointsFor, summarise } from "./grading";
-import { gradingSchemeFor, rubricFor, type GradingSchemeId } from "./gradingSchemes";
-import { loadPublishedCbeResults } from "./cbeData";
-import { fetchCompetencyRatings, ratedItems, type RatedItem } from "./competencies";
-import { loadTermActivities, type TermActivities } from "./activities";
+import { type GradingSchemeId } from "./gradingSchemes";
+import { type RatedItem } from "./competencies";
+import { type TermActivities } from "./activities";
 import { countAttendance, fetchAttendanceSettings, fetchSessionEntries, fetchSignOutDays } from "./attendanceSession";
 import type { ClassLevel } from "./types";
 
@@ -270,88 +266,17 @@ export interface PrepareInput {
 
 /** Works out every active learner's card for one class and term. Reads only — saveReportCards() stores them. */
 export async function prepareClassReportCards(p: PrepareInput): Promise<ReportCardData[]> {
-  if (onApi()) throw new NotOnApiError("Preparing draft report cards");
-  const sb = supabase();
-  const [{ data: term, error: tErr }, { data: cls, error: cErr }, { data: learners, error: lErr }, { data: exams, error: eErr }, { data: pubs, error: pErr }] = await Promise.all([
-    sb.from("terms").select("name, year, starts_on, ends_on").eq("id", p.termId).single<{ name: string; year: number; starts_on: string; ends_on: string }>(),
-    sb.from("classes").select("name, level, class_teacher:profiles!classes_class_teacher_id_fkey(full_name)").eq("id", p.classId)
-      .single<{ name: string; level: ClassLevel; class_teacher: { full_name: string } | null }>(),
-    sb.from("students").select("id, full_name, admission_no").eq("class_id", p.classId).eq("active", true).order("full_name")
-      .returns<{ id: string; full_name: string; admission_no: string }[]>(),
-    p.examIds.length
-      ? sb.from("exams").select("id, name, out_of, published_at").eq("term_id", p.termId).in("id", p.examIds)
-          .returns<{ id: string; name: string; out_of: number; published_at: string | null }[]>()
-      : Promise.resolve({ data: [] as { id: string; name: string; out_of: number; published_at: string | null }[], error: null }),
-    // Which of the chosen exams' subjects have been published to THIS class (publishing is per exam, class and subject).
-    p.examIds.length
-      ? sb.from("mark_publications").select("exam_id, subject_id").eq("class_id", p.classId).in("exam_id", p.examIds)
-          .returns<{ exam_id: string; subject_id: string }[]>()
-      : Promise.resolve({ data: [] as { exam_id: string; subject_id: string }[], error: null }),
-  ]);
-  for (const e of [tErr, cErr, lErr, eErr, pErr]) if (e) throw new Error(e.message);
+  throw new NotOnApiError("Preparing draft report cards");
   // A card holds one term's marks. An exam of another term (a selection left over from the term that was on screen before, FIG-1387) is
   // refused, not dropped: a card must never be stored with marks the office did not choose for this term.
-  if ((exams ?? []).length !== new Set(p.examIds).size) throw new Error("One of the chosen exams is not in this term. Choose this term's exams again.");
-  const ids = (learners ?? []).map((l) => l.id);
-  const scheme = gradingSchemeFor(p.school.country, cls!.level);
   // CBE classes are judged on a rubric (null for 8-4-4 Forms): their cards carry its key and the core competencies.
-  const rubric = rubricFor(p.school.country, cls!.level);
 
-  const [marks, cbe, attendance, fees, ratings, activities] = await Promise.all([
-    p.examIds.length && ids.length
-      ? fetchAllPages<{ student_id: string; exam_id: string; subject_id: string; score: number | null; subjects: { name: string; code: string } | null }>((from, to) =>
-          sb.from("marks").select("student_id, exam_id, subject_id, score, subjects(name, code)")
-            .in("exam_id", p.examIds).in("student_id", ids)
-            .order("exam_id").order("student_id").order("subject_id").range(from, to)
-            .returns<{ student_id: string; exam_id: string; subject_id: string; score: number | null; subjects: { name: string; code: string } | null }[]>())
-      : Promise.resolve([]),
-    loadClassCbe(ids, p.school.country, p.termId),
-    p.options.showAttendance ? loadAttendance(p.tenantId, ids, p.termId) : Promise.resolve(new Map()),
-    p.options.showFees ? loadFees(ids, p.termId) : Promise.resolve(new Map()),
-    rubric ? fetchCompetencyRatings(p.termId, ids) : Promise.resolve(new Map<string, Map<string, string>>()),
-    p.options.showActivities
-      ? loadTermActivities(p.tenantId, ids, { startsOn: term!.starts_on, endsOn: term!.ends_on })
-      : Promise.resolve(new Map<string, TermActivities>()),
-  ]);
 
   // A card counts only the marks published to the class for that subject, the same rule as the family's Results screen: a card that went
   // out must not give families a mark their marks screen still hides, nor a mean or position worked out from it (FIG-1388).
-  const publishedPairs = new Set((pubs ?? []).map((r) => `${r.exam_id}|${r.subject_id}`));
-  const counted = marks.filter((m) => publishedPairs.has(`${m.exam_id}|${m.subject_id}`));
 
   // Columns in the order the exams went out, unpublished last, then by name.
-  const ordered = [...(exams ?? [])].sort((a, b) =>
-    (a.published_at ?? "~").localeCompare(b.published_at ?? "~") || a.name.localeCompare(b.name));
 
-  return buildReportCards({
-    school: p.school,
-    term: { name: term!.name, year: term!.year, startsOn: term!.starts_on, endsOn: term!.ends_on },
-    className: cls!.name,
-    classTeacher: cls!.class_teacher?.full_name ?? null,
-    scheme,
-    exams: ordered.map((e) => ({ id: e.id, name: e.name, outOf: e.out_of })),
-    learners: (learners ?? []).map((l) => ({ id: l.id, name: l.full_name, admissionNo: l.admission_no })),
-    marks: counted.map((m) => ({
-      studentId: m.student_id, examId: m.exam_id, subjectId: m.subject_id,
-      subjectName: m.subjects?.name ?? "Subject", subjectCode: m.subjects?.code ?? "", score: m.score,
-    })),
-    cbe,
-    competencies: new Map([...ratings.entries()].map(([id, levels]) => [id, ratedItems(levels)])),
-    rubric: rubric?.map((l) => ({ code: l.code, label: l.label })) ?? null,
-    attendance,
-    fees,
-    activities,
-    options: p.options,
-    today: new Date().toISOString().slice(0, 10),
-  });
-}
-
-async function loadClassCbe(studentIds: string[], country: string, termId: string): Promise<Map<string, ReportCardCbeArea[]>> {
-  const results = await loadPublishedCbeResults(studentIds, country, { termId });
-  return new Map([...results.entries()].map(([id, areas]) => [id, areas.map((a) => ({
-    area: a.subjectName, assessment: a.assessmentTitle, level: a.overall?.code ?? null, label: a.overall?.label ?? null, comment: a.comment,
-    strands: a.strands.map((st) => ({ name: st.name, level: st.code, label: st.label })),
-  }))]));
 }
 
 /**
@@ -375,15 +300,6 @@ export async function loadAttendance(tenantId: string, studentIds: string[], ter
   return out;
 }
 
-async function loadFees(studentIds: string[], termId: string): Promise<Map<string, { billedCents: number; paidCents: number }>> {
-  if (!studentIds.length) return new Map();
-  const { data, error } = await supabase().from("fee_invoices").select("student_id, total_cents, paid_cents")
-    .eq("term_id", termId).in("student_id", studentIds)
-    .returns<{ student_id: string; total_cents: number; paid_cents: number }[]>();
-  if (error) throw new Error(error.message);
-  return new Map((data ?? []).map((f) => [f.student_id, { billedCents: f.total_cents, paidCents: f.paid_cents }]));
-}
-
 // ------------------------------------------------------------------ stored cards
 
 export interface StoredReportCard {
@@ -403,23 +319,9 @@ export interface StoredReportCard {
   onPublishedCard?: boolean | null;
 }
 
-interface CardRow {
-  id: string; term_id: string; student_id: string; class_id: string | null; data: ReportCardData;
-  teacher_comment: string | null; principal_comment: string | null; published_at: string | null; prepared_at: string;
-}
-const CARD_COLS = "id, term_id, student_id, class_id, data, teacher_comment, principal_comment, published_at, prepared_at";
-const toCard = (r: CardRow): StoredReportCard => ({
-  id: r.id, termId: r.term_id, studentId: r.student_id, classId: r.class_id, data: r.data,
-  teacherComment: r.teacher_comment, principalComment: r.principal_comment, publishedAt: r.published_at, preparedAt: r.prepared_at,
-});
-
 /** One class's cards for a term, as staff see them (drafts included), by learner name. */
 export async function fetchClassReportCards(termId: string, classId: string): Promise<StoredReportCard[]> {
-  if (onApi()) return apiFetchClassReportCards(termId, classId);
-  const { data, error } = await supabase().from("report_cards").select(CARD_COLS)
-    .eq("term_id", termId).eq("class_id", classId).returns<CardRow[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map(toCard).sort((a, b) => a.data.learner.name.localeCompare(b.data.learner.name));
+  return apiFetchClassReportCards(termId, classId);
 }
 
 /**
@@ -430,17 +332,7 @@ export async function fetchClassReportCards(termId: string, classId: string): Pr
 export async function saveReportCards(
   tenantId: string, termId: string, classId: string, cards: ReportCardData[], choice?: ApiReportCardChoice,
 ): Promise<{ saved: number; skippedPublished: number }> {
-  if (onApi()) return apiSaveReportCards(tenantId, termId, classId, choice);
-  const existing = await fetchClassReportCards(termId, classId);
-  const published = new Set(existing.filter((c) => c.publishedAt).map((c) => c.studentId));
-  const rows = cards.filter((c) => !published.has(c.learner.id)).map((c) => ({
-    tenant_id: tenantId, term_id: termId, student_id: c.learner.id, class_id: classId, data: c, prepared_at: new Date().toISOString(),
-  }));
-  if (rows.length) {
-    const { error } = await supabase().from("report_cards").upsert(rows, { onConflict: "term_id,student_id" });
-    if (error) throw new Error(error.message);
-  }
-  return { saved: rows.length, skippedPublished: cards.length - rows.length };
+  return apiSaveReportCards(tenantId, termId, classId, choice);
 }
 
 /**
@@ -457,45 +349,25 @@ async function saveOnApi(id: string, card: Pick<StoredReportCard, "termId" | "cl
 export async function saveReportCardComments(
   id: string, comments: { teacher?: string | null; principal?: string | null }, card?: Pick<StoredReportCard, "termId" | "classId">,
 ): Promise<void> {
-  if (onApi()) return saveOnApi(id, card, comments);
-  const patch: Record<string, string | null> = {};
-  if (comments.teacher !== undefined) patch.teacher_comment = comments.teacher?.trim() || null;
-  if (comments.principal !== undefined) patch.principal_comment = comments.principal?.trim() || null;
-  const { data, error } = await supabase().from("report_cards").update(patch).eq("id", id).select("id");
-  if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error("Only the school office can change this report card.");
+  return saveOnApi(id, card, comments);
 }
 
 /** The class teacher's comment, for a class teacher (admins may use it too). On the API build it sends the class teacher's text only, and pass the card as the third argument. */
 export async function saveTeacherComment(id: string, comment: string, card?: Pick<StoredReportCard, "termId" | "classId">): Promise<void> {
-  if (onApi()) return saveOnApi(id, card, { teacher: comment });
-  const { error } = await supabase().rpc("set_report_card_teacher_comment", { p_card_id: id, p_comment: comment });
-  if (error) throw new Error(error.message);
+  return saveOnApi(id, card, { teacher: comment });
 }
 
 /** Sends cards out to families (or withdraws them on Supabase; withdrawing published cards is refused on the API per N11). */
 export async function setReportCardsPublished(ids: string[], published: boolean): Promise<void> {
-  if (onApi()) {
-    if (!published) throw new NotOnApiError("Withdrawing published report cards");
-    if (!ids.length) return;
-    await apiSendReportCards(activeTenantId(), ids);
-    return;
-  }
+  if (!published) throw new NotOnApiError("Withdrawing published report cards");
   if (!ids.length) return;
-  const { error } = await supabase().from("report_cards")
-    .update({ published_at: published ? new Date().toISOString() : null }).in("id", ids);
-  if (error) throw new Error(error.message);
+  await apiSendReportCards(activeTenantId(), ids);
+  return;
 }
 
 /** A family's (or learner's) published cards, newest term first. RLS returns only their own. */
 export async function fetchMyReportCards(studentIds: string[]): Promise<StoredReportCard[]> {
-  if (onApi()) throw new NotOnApiError("Family report cards");
-  if (!studentIds.length) return [];
-  const { data, error } = await supabase().from("report_cards").select(CARD_COLS)
-    .in("student_id", studentIds).not("published_at", "is", null).returns<CardRow[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map(toCard)
-    .sort((a, b) => b.data.term.startsOn.localeCompare(a.data.term.startsOn));
+  throw new NotOnApiError("Family report cards");
 }
 
 /** "Term 2 2026 report card — Amani Otieno.pdf", safe as a file name. */
@@ -512,20 +384,7 @@ export interface ReportCardSetup {
 
 /** Terms newest first, and the classes this person prepares or comments on: every class for the office, their own for a class teacher. */
 export async function fetchReportCardSetup(tenantId: string, classTeacherId?: string): Promise<ReportCardSetup> {
-  if (onApi()) return apiFetchReportCardSetup(tenantId, classTeacherId);
-  let classes = supabase().from("classes").select("id, name, level, form_level").eq("tenant_id", tenantId);
-  if (classTeacherId) classes = classes.eq("class_teacher_id", classTeacherId);
-  const [{ data: terms, error: tErr }, { data: cls, error: cErr }] = await Promise.all([
-    supabase().from("terms").select("id, name, is_current, starts_on").eq("tenant_id", tenantId).order("starts_on", { ascending: false })
-      .returns<{ id: string; name: string; is_current: boolean }[]>(),
-    classes.order("form_level").order("name").returns<{ id: string; name: string; level: ClassLevel }[]>(),
-  ]);
-  if (tErr) throw new Error(tErr.message);
-  if (cErr) throw new Error(cErr.message);
-  return {
-    terms: (terms ?? []).map((t) => ({ id: t.id, name: t.name, isCurrent: t.is_current })),
-    classes: (cls ?? []).map((c) => ({ id: c.id, name: c.name, level: c.level })),
-  };
+  return apiFetchReportCardSetup(tenantId, classTeacherId);
 }
 
 /** A term's exams, oldest first, marking which have any results out. */
@@ -535,32 +394,7 @@ export async function fetchReportCardSetup(tenantId: string, classTeacherId?: st
  * cards screen lists them so the office can ask for them to be published and prepare again. A missed paper (no score) is not a mark.
  */
 export async function fetchUnpublishedMarks(classId: string, examIds: string[]): Promise<{ examId: string; examName: string; subjectId: string; subjectName: string }[]> {
-  if (onApi()) return apiFetchUnpublishedMarks(classId, examIds);
-  if (!examIds.length) return [];
-  const sb = supabase();
-  const { data: learners, error: lErr } = await sb.from("students").select("id").eq("class_id", classId).eq("active", true).returns<{ id: string }[]>();
-  if (lErr) throw new Error(lErr.message);
-  const ids = (learners ?? []).map((l) => l.id);
-  if (!ids.length) return [];
-  const [marks, pubs, exams] = await Promise.all([
-    fetchAllPages<{ exam_id: string; subject_id: string; subjects: { name: string } | null }>((from, to) =>
-      sb.from("marks").select("exam_id, subject_id, subjects(name)").in("exam_id", examIds).in("student_id", ids).not("score", "is", null)
-        .order("exam_id").order("student_id").order("subject_id").range(from, to)
-        .returns<{ exam_id: string; subject_id: string; subjects: { name: string } | null }[]>()),
-    sb.from("mark_publications").select("exam_id, subject_id").eq("class_id", classId).in("exam_id", examIds).returns<{ exam_id: string; subject_id: string }[]>(),
-    sb.from("exams").select("id, name").in("id", examIds).returns<{ id: string; name: string }[]>(),
-  ]);
-  if (pubs.error) throw new Error(pubs.error.message);
-  if (exams.error) throw new Error(exams.error.message);
-  const published = new Set((pubs.data ?? []).map((r) => `${r.exam_id}|${r.subject_id}`));
-  const examName = new Map((exams.data ?? []).map((e) => [e.id, e.name] as const));
-  const left = new Map<string, { examId: string; examName: string; subjectId: string; subjectName: string }>();
-  for (const m of marks) {
-    const key = `${m.exam_id}|${m.subject_id}`;
-    if (published.has(key) || left.has(key)) continue;
-    left.set(key, { examId: m.exam_id, examName: examName.get(m.exam_id) ?? "Exam", subjectId: m.subject_id, subjectName: m.subjects?.name ?? "Subject" });
-  }
-  return [...left.values()].sort((a, b) => a.examName.localeCompare(b.examName) || a.subjectName.localeCompare(b.subjectName));
+  return apiFetchUnpublishedMarks(classId, examIds);
 }
 
 /**
@@ -586,11 +420,5 @@ export function assessmentIdsOf(exams: ExamChoice[], chosen: string[], which: "c
 
 /** `classId` narrows the API build's list to that class and groups it by title; Supabase exams are not per class, so it is ignored there. */
 export async function fetchTermExams(termId: string, classId?: string): Promise<ExamChoice[]> {
-  if (onApi()) return apiFetchTermExams(termId, classId);
-  const { data, error } = await supabase().from("exams").select("id, name, out_of, published_at").eq("term_id", termId)
-    .returns<{ id: string; name: string; out_of: number; published_at: string | null }[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? [])
-    .sort((a, b) => (a.published_at ?? "~").localeCompare(b.published_at ?? "~") || a.name.localeCompare(b.name))
-    .map((e) => ({ id: e.id, name: e.name, outOf: e.out_of, published: !!e.published_at }));
+  return apiFetchTermExams(termId, classId);
 }

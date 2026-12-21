@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { fetchCbeBandReport, fetchCbeLevels, fetchClassLearnerMeans, fetchClassLearnerNames, fetchClassOptions, fetchClassPerformance, fetchLearnerTrend } from "../performanceData";
 import { examsOf, overallMeans, subjectStandings } from "../performance";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -72,7 +72,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   setApiActiveRole(null);
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 // Two published papers of Mock 1 (out of 50) in Form 2 East, and one of Opener (out of 100) in the earlier term.

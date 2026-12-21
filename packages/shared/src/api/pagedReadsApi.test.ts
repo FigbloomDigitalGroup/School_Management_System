@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordPayment } from "../adminFees";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { fetchCollectionPage, fetchFeesExtras, fetchLargestBalances, fetchTermAmounts } from "../feesPaging";
 import { fetchInventoryItem, fetchInventorySummary, fetchIssuesPage, fetchItemIssues, fetchRegisterPage } from "../inventoryPaging";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -74,7 +74,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const feesRoutes = (): Record<string, FakeRoute> => ({

@@ -1,11 +1,8 @@
 import { apiFetchClassSizes } from "./api/examPapersApi";
 import { apiArchiveHomework, apiCreateHomework, apiFetchHomeworkSubjectsForClass, apiFetchMyHomework, apiUpdateHomework } from "./api/homeworkApi";
 import { apiLoadParentHomework, apiSetHomeworkDone } from "./api/parentApi";
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
 import { formatShortDate } from "./parentData";
-import { fetchTeacherSubjectsForClass, sendClassMessage } from "./teacherData";
-import { removeAttachmentFilesFor } from "./materials";
+import { sendClassMessage } from "./teacherData";
 import type { ClassLevel, Subject } from "./types";
 
 /**
@@ -123,54 +120,14 @@ export interface HomeworkRow extends HomeworkInput {
   guide: ParentGuide | null;
 }
 
-interface HomeworkDbRow {
-  id: string;
-  class_id: string;
-  subject_id: string;
-  title: string;
-  body: string;
-  due_on: string;
-  hand_in: HandIn;
-  parent_guide: unknown;
-  classes: { name: string } | null;
-  subjects: { name: string } | null;
-  assignment_submissions: { count: number }[];
-}
-
 /** Homework this teacher has set, soonest due first. */
 export async function fetchMyHomework(teacherId: string): Promise<HomeworkRow[]> {
-  if (onApi()) return apiFetchMyHomework(teacherId);
-  const { data, error } = await supabase()
-    .from("assignments")
-    .select("id, class_id, subject_id, title, body, due_on, hand_in, parent_guide, classes(name), subjects(name), assignment_submissions(count)")
-    .eq("set_by", teacherId)
-    .order("due_on", { ascending: false })
-    .returns<HomeworkDbRow[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((a) => ({
-    id: a.id,
-    classId: a.class_id,
-    subjectId: a.subject_id,
-    title: a.title,
-    body: a.body,
-    dueOn: a.due_on,
-    handIn: a.hand_in,
-    className: a.classes?.name ?? "—",
-    subjectName: a.subjects?.name ?? "—",
-    handedIn: a.assignment_submissions[0]?.count ?? 0,
-    guide: normaliseGuide(a.parent_guide),
-  }));
+  return apiFetchMyHomework(teacherId);
 }
 
 /** Active learners per class, for "12 of 43 handed in". A learner who has left is archived and not counted. */
 export async function fetchClassSizes(classIds: string[]): Promise<Record<string, number>> {
-  if (onApi()) return apiFetchClassSizes(classIds);
-  if (!classIds.length) return {};
-  const { data, error } = await supabase()
-    .from("classes").select("id, students(count)").in("id", classIds).eq("students.active", true)
-    .returns<{ id: string; students: { count: number }[] }[]>();
-  if (error) throw new Error(error.message);
-  return Object.fromEntries((data ?? []).map((c) => [c.id, c.students[0]?.count ?? 0]));
+  return apiFetchClassSizes(classIds);
 }
 
 /**
@@ -181,50 +138,23 @@ export function handedInLabel(handedIn: number, classSize: number | undefined): 
   return classSize === undefined ? `${handedIn} of ?` : `${Math.min(handedIn, classSize)} of ${classSize}`;
 }
 
-/** The columns a save writes. parent_guide only when the caller sent one, so an older form can't wipe it. */
-function homeworkColumns(input: HomeworkInput) {
-  return {
-    class_id: input.classId, subject_id: input.subjectId,
-    title: input.title, body: input.body, due_on: input.dueOn, hand_in: input.handIn,
-    ...(input.guide !== undefined ? { parent_guide: input.guide ? cleanGuide(input.guide) : null } : {}),
-  };
-}
-
 /** Subjects this teacher teaches in a class for setting homework. */
 export async function fetchHomeworkSubjectsForClass(teacherId: string, classId: string): Promise<Subject[]> {
-  if (onApi()) return apiFetchHomeworkSubjectsForClass(classId);
-  return fetchTeacherSubjectsForClass(teacherId, classId);
+  return apiFetchHomeworkSubjectsForClass(classId);
 }
 
 /** Sets new homework. Returns its id. */
 export async function createHomework(tenantId: string, teacherId: string, input: HomeworkInput): Promise<string> {
-  if (onApi()) return apiCreateHomework(tenantId, input);
-  const { data, error } = await supabase()
-    .from("assignments")
-    .insert({ tenant_id: tenantId, set_by: teacherId, ...homeworkColumns(input) })
-    .select("id")
-    .single<{ id: string }>();
-  if (error) throw new Error(error.message);
-  return data.id;
+  return apiCreateHomework(tenantId, input);
 }
 
-/** A change row-level security filters out is "0 rows", not an error; say so rather than report success. */
-const NOT_YOURS = "You can only change homework you set.";
-
 export async function updateHomework(id: string, input: HomeworkInput): Promise<void> {
-  if (onApi()) return apiUpdateHomework(id, input);
-  const { data, error } = await supabase().from("assignments").update(homeworkColumns(input)).eq("id", id).select("id");
-  if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error(NOT_YOURS);
+  return apiUpdateHomework(id, input);
 }
 
 export async function deleteHomework(id: string): Promise<void> {
-  if (onApi()) return apiArchiveHomework(id);
+  return apiArchiveHomework(id);
   // Its attachments' rows go with it; their files in storage don't, so they go first.
-  await removeAttachmentFilesFor("homework", id);
-  const { data, error } = await supabase().from("assignments").delete().eq("id", id).select("id");
-  if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error(NOT_YOURS);
 }
 
 // ------------------------------------------------------------------ parent guide
@@ -498,9 +428,6 @@ export interface ChildHomework {
   items: HomeworkItem[];
 }
 
-/** How far back a parent's list reaches — older work is between the child and the teacher by now. */
-const PARENT_LOOKBACK_DAYS = 21;
-
 /**
  * Homework for each of a parent's children, keyed by student id. Separate
  * from loadParentData() so the Home card and Homework screen can load it on
@@ -508,74 +435,15 @@ const PARENT_LOOKBACK_DAYS = 21;
  */
 export async function loadParentHomework(profileId: string, studentIds: string[], now: Date = new Date()): Promise<Record<string, ChildHomework>> {
   if (!studentIds.length) return {};
-  if (onApi()) return apiLoadParentHomework(studentIds);
-  const { data: kids, error: kErr } = await supabase()
-    .from("students")
-    .select("id, class_id, profile_id, classes(level, form_level)")
-    .in("id", studentIds);
-  if (kErr) throw new Error(kErr.message);
+  return apiLoadParentHomework(studentIds);
 
-  const students = (kids ?? []) as unknown as { id: string; class_id: string | null; profile_id: string | null; classes: { level: ClassLevel; form_level: number } | null }[];
-  const classIds = [...new Set(students.map((s) => s.class_id).filter((c): c is string => !!c))];
 
-  const since = new Date(now);
-  since.setDate(since.getDate() - PARENT_LOOKBACK_DAYS);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const sinceIso = `${since.getFullYear()}-${pad(since.getMonth() + 1)}-${pad(since.getDate())}`;
 
-  const [{ data: rows, error: aErr }, { data: subs, error: sErr }] = await Promise.all([
-    classIds.length
-      ? supabase()
-          .from("assignments")
-          .select("id, class_id, set_by, title, body, due_on, hand_in, parent_guide, subjects(name)")
-          .in("class_id", classIds)
-          .gte("due_on", sinceIso)
-          .order("due_on", { ascending: true })
-      : Promise.resolve({ data: [], error: null }),
-    supabase().from("assignment_submissions").select("assignment_id, student_id, marked_by, file_path").in("student_id", studentIds),
-  ]);
-  if (aErr) throw new Error(aErr.message);
-  if (sErr) throw new Error(sErr.message);
 
-  const assignments = (rows ?? []) as unknown as {
-    id: string; class_id: string; set_by: string; title: string; body: string; due_on: string; hand_in: HandIn;
-    parent_guide: unknown; subjects: { name: string } | null;
-  }[];
 
   // A parent can't read a teacher's profile row; teacher_names() returns just the name.
-  const teacherIds = [...new Set(assignments.map((a) => a.set_by))];
-  const { data: names } = teacherIds.length
-    ? await supabase().rpc("teacher_names", { teacher_ids: teacherIds })
-    : { data: [] };
-  const teacherName = new Map(((names ?? []) as { id: string; full_name: string }[]).map((t) => [t.id, t.full_name]));
 
-  const subByKey = new Map(((subs ?? []) as { assignment_id: string; student_id: string; marked_by: string | null; file_path: string | null }[])
-    .map((s) => [`${s.assignment_id}:${s.student_id}`, s]));
 
-  const out: Record<string, ChildHomework> = {};
-  for (const s of students) {
-    out[s.id] = {
-      studentId: s.id,
-      parentMarksDone: parentMayMarkDone(s.classes?.level, s.classes?.form_level ?? 0),
-      items: assignments.filter((a) => a.class_id === s.class_id).map((a) => {
-        const sub = subByKey.get(`${a.id}:${s.id}`);
-        return {
-          id: a.id,
-          title: a.title,
-          body: a.body,
-          subject: a.subjects?.name ?? "Subject",
-          teacher: teacherName.get(a.set_by) ?? "The class teacher",
-          dueOn: a.due_on,
-          handIn: a.hand_in,
-          guide: normaliseGuide(a.parent_guide),
-          done: !!sub,
-          doneBy: !sub ? null : sub.marked_by === profileId ? "you" : sub.marked_by && sub.marked_by === s.profile_id ? "child" : "school",
-          hasFile: !!sub?.file_path,
-        };
-      }),
-    };
-  }
-  return out;
 }
 
 /** "Done — marked by you", for the parent's card. */
@@ -596,19 +464,5 @@ export function doneByWords(doneBy: HomeworkItem["doneBy"], childFirst: string):
  * an undo keeps the row and stamps it cleared, and no mark holds a file yet.
  */
 export async function setHomeworkDone(assignmentId: string, studentId: string, done: boolean): Promise<void> {
-  if (onApi()) return apiSetHomeworkDone(assignmentId, studentId, done);
-  if (done) {
-    const { error } = await supabase()
-      .from("assignment_submissions")
-      .upsert({ assignment_id: assignmentId, student_id: studentId }, { onConflict: "assignment_id,student_id", ignoreDuplicates: true });
-    if (error) throw new Error(error.message);
-    return;
-  }
-  const { error } = await supabase()
-    .from("assignment_submissions")
-    .delete()
-    .eq("assignment_id", assignmentId)
-    .eq("student_id", studentId)
-    .is("file_path", null);
-  if (error) throw new Error(error.message);
+  return apiSetHomeworkDone(assignmentId, studentId, done);
 }

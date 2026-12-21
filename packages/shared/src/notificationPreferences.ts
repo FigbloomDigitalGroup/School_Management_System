@@ -1,6 +1,4 @@
 import { apiFetchNotificationPreferences, apiSetNotificationPreferences } from "./api/accountApi";
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
 import type { Role } from "./types";
 
 /**
@@ -49,33 +47,8 @@ export function notificationTopicsFor(role: Role): NotificationTopic[] {
   return TOPICS.filter((t) => keys.includes(t.key));
 }
 
-interface Row {
-  fee_reminders: boolean;
-  absence_today: boolean;
-  results_published: boolean;
-  general_notices: boolean;
-  chat_messages: boolean;
-}
-
-function fromRow(row: Row): NotificationPreferences {
-  return {
-    feeReminders: row.fee_reminders,
-    absenceToday: row.absence_today,
-    resultsPublished: row.results_published,
-    generalNotices: row.general_notices,
-    chatMessages: row.chat_messages,
-  };
-}
-
 export async function fetchMyNotificationPreferences(profileId: string): Promise<NotificationPreferences> {
-  if (onApi()) return apiFetchNotificationPreferences();
-  const { data, error } = await supabase()
-    .from("notification_preferences")
-    .select("fee_reminders, absence_today, results_published, general_notices, chat_messages")
-    .eq("profile_id", profileId)
-    .maybeSingle<Row>();
-  if (error) throw error;
-  return data ? fromRow(data) : DEFAULT_NOTIFICATION_PREFERENCES;
+  return apiFetchNotificationPreferences();
 }
 
 /** Upserts just the one channel that changed, so two tabs flipping different switches never clobber each other. */
@@ -83,18 +56,5 @@ export async function setMyNotificationPreference(
   profileId: string,
   patch: Partial<Record<keyof NotificationPreferences, boolean>>,
 ): Promise<void> {
-  if (onApi()) { await apiSetNotificationPreferences(patch); return; }
-  const columns: Record<keyof NotificationPreferences, keyof Row> = {
-    feeReminders: "fee_reminders",
-    absenceToday: "absence_today",
-    resultsPublished: "results_published",
-    generalNotices: "general_notices",
-    chatMessages: "chat_messages",
-  };
-  const row: Record<string, boolean | string> = { profile_id: profileId, updated_at: new Date().toISOString() };
-  for (const [key, value] of Object.entries(patch) as [keyof NotificationPreferences, boolean | undefined][]) {
-    if (value !== undefined) row[columns[key]] = value;
-  }
-  const { error } = await supabase().from("notification_preferences").upsert(row, { onConflict: "profile_id" });
-  if (error) throw error;
+  await apiSetNotificationPreferences(patch); return;
 }

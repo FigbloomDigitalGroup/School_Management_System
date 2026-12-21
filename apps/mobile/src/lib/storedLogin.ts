@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { apiClient, isStoredLoginKey, onApi, userIdFromStoredLogin } from "@figbloom/shared";
+import { apiClient, isStoredLoginKey } from "@figbloom/shared";
 
 /** The keys under which the login library keeps the session on this phone. */
 export const storedLoginKeys = async (): Promise<string[]> => (await AsyncStorage.getAllKeys()).filter(isStoredLoginKey);
@@ -13,7 +13,5 @@ export const storedLoginKeys = async (): Promise<string[]> => (await AsyncStorag
  * this is only a question about who it was.
  */
 export async function storedUserId(): Promise<string | null> {
-  if (onApi()) return apiClient().store.get()?.userId ?? null;
-  const tokenKey = (await storedLoginKeys()).find((key) => key.endsWith("-auth-token"));
-  return userIdFromStoredLogin(tokenKey ? await AsyncStorage.getItem(tokenKey) : null);
+  return apiClient().store.get()?.userId ?? null;
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "./backend";
+import { initBackend, resetBackend } from "./backend";
 
 // askWhoIsSignedIn on an API build: the login is the API's own, so the answer comes from GET /v1/auth/me, not from Supabase.
 const apiMe = vi.fn();
@@ -14,7 +14,7 @@ beforeEach(() => {
   apiMe.mockReset();
   stored.mockReset();
 });
-afterEach(() => initBackend({ kind: "supabase" }));
+afterEach(() => resetBackend());
 
 describe("askWhoIsSignedIn on the API", () => {
   it("answers signed-out without asking the server when no login is kept", async () => {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { initBackend } from "./backend";
+import { initBackend, resetBackend } from "./backend";
 import {
   addOption, attemptDeadline, autoMark, blankQuestion, canAddOption, canRemoveOption, changeQuestionKind, formatTimeLeft, moveQuestion,
   paperStatus, paperWindow, publishProblem, removeOption, scaleToExam, scoreLabel,
@@ -221,7 +221,7 @@ describe("a paper's status badge", () => {
 });
 
 describe("the paper editor's question changes on the API build", () => {
-  afterEach(() => initBackend({ kind: "supabase" }));
+  afterEach(() => resetBackend());
 
   // The phone's QuestionEditor only uses these. They are plain functions of the question list: no Supabase client is started on an API
   // build, so one that reached for the backend would throw here.

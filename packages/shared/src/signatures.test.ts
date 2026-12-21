@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
-import { initBackend } from "./backend";
+import { initBackend, resetBackend } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { buildReportCards } from "./reportCards";
 import { renderReportCardsPdf } from "./reportCardPdf";
@@ -121,7 +121,7 @@ describe("signed report card PDF", () => {
 });
 
 describe("signatures on the API build", () => {
-  afterEach(() => initBackend({ kind: "supabase" }));
+  afterEach(() => resetBackend());
 
   it("finds no signatures on any document (nothing can be signed there yet), without asking Supabase", async () => {
     initBackend({ kind: "api", apiUrl: "https://api.test" });

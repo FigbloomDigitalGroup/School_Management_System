@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import {
-  apiFetchPlatformOpsStatus,
-  checkServices,
-  fetchServiceHistory,
-  onApi,
-  type PlatformOpsStatus,
-  type ServiceCheckResult,
-  type ServiceStatusRow,
-} from "@figbloom/shared";
+import { apiFetchPlatformOpsStatus, checkServices, fetchServiceHistory, type PlatformOpsStatus, type ServiceCheckResult, type ServiceStatusRow } from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { PlatformSession } from "../../lib/outsideSession";
 import { accentFor } from "../../theme";
@@ -30,7 +22,6 @@ function formatAge(sec: number | null): string {
 export function PlatformHealth({ session }: { session: PlatformSession }) {
   const { s } = useTheme();
   const a = accentFor(session.accent);
-  const apiMode = onApi();
   const [ops, setOps] = useState<PlatformOpsStatus | null>(null);
   const [history, setHistory] = useState<ServiceStatusRow[]>([]);
   const [liveChecks, setLiveChecks] = useState<ServiceCheckResult[] | null>(null);
@@ -42,17 +33,13 @@ export function PlatformHealth({ session }: { session: PlatformSession }) {
     setLoading(true);
     setError(null);
     try {
-      if (apiMode) {
-        setOps(await apiFetchPlatformOpsStatus());
-      } else {
-        setHistory(await fetchServiceHistory());
-      }
+      setOps(await apiFetchPlatformOpsStatus());
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not load system health.");
     } finally {
       setLoading(false);
     }
-  }, [apiMode]);
+  }, [true]);
 
   useEffect(() => {
     void load();
@@ -107,15 +94,15 @@ export function PlatformHealth({ session }: { session: PlatformSession }) {
       />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
         <Button
-          label={apiMode ? "Refresh health" : "Run live checks"}
+          label={"Refresh health"}
           tint={a.deep}
           loading={loading || checking}
-          onPress={() => void (apiMode ? load() : runLiveChecks())}
+          onPress={() => void (load())}
         />
 
         {error ? (
           <ErrorState title="Couldn't load system health" body={error} onRetry={() => void load()} />
-        ) : apiMode ? (
+        ) : (
           <>
             {ops && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
@@ -135,13 +122,6 @@ export function PlatformHealth({ session }: { session: PlatformSession }) {
               emptyBody="Background workers appear here once they report in."
             />
           </>
-        ) : (
-          <CardList
-            rows={legacyRows}
-            loading={loading}
-            emptyTitle="No service checks recorded"
-            emptyBody="Run live checks to test connected services."
-          />
         )}
       </ScrollView>
     </View>

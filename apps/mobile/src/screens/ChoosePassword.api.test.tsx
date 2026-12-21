@@ -23,10 +23,10 @@ beforeEach(() => {
   apiChangePassword.mockReset().mockResolvedValue({ ok: true });
   setMyPassword.mockReset().mockResolvedValue(undefined);
 });
-afterEach(() => shared.initBackend({ kind: "supabase" }));
+afterEach(() => shared.resetBackend());
 
-function open(onApiBuild: boolean) {
-  shared.initBackend(onApiBuild ? { kind: "api", apiUrl: "https://api.example.test" } : { kind: "supabase" });
+function open() {
+  shared.initBackend({ kind: "api", apiUrl: "https://api.example.test" });
   const onDone = jest.fn();
   const onLeave = jest.fn();
   render(<ThemeProvider><ChoosePassword profileId="user-1" fullName="Grace Wanjiru" loginId="TC-0001" onDone={onDone} onLeave={onLeave} /></ThemeProvider>);
@@ -42,7 +42,7 @@ const save = async () => { await act(async () => { fireEvent.press(screen.getByT
 
 describe("on an API build", () => {
   it("sends the given password and the new one, then says it is done", async () => {
-    const { onDone } = open(true);
+    const { onDone } = open();
     await fill("s3cret-pass", "Brand-new-pass-1", "Brand-new-pass-1");
     await save();
     expect(apiChangePassword).toHaveBeenCalledWith("s3cret-pass", "Brand-new-pass-1");
@@ -51,7 +51,7 @@ describe("on an API build", () => {
   });
 
   it("holds the button until the given password is typed", async () => {
-    open(true);
+    open();
     fireEvent.changeText(await find("New password"), "Brand-new-pass-1");
     fireEvent.changeText(screen.getByLabelText("Type it again"), "Brand-new-pass-1");
     await save();
@@ -64,7 +64,7 @@ describe("on an API build", () => {
     ["the same as the given one", "s3cret-pass", "s3cret-pass", "Choose a password different from the one you were given."],
     ["not typed the same twice", "Brand-new-pass-1", "Brand-new-pass-2", "The passwords don't match."],
   ])("refuses a new password that is %s, in words, without asking the server", async (_name, next, again, words) => {
-    const { onDone } = open(true);
+    const { onDone } = open();
     await fill("s3cret-pass", next, again);
     await save();
     expect(await screen.findByText(words)).toBeTruthy();
@@ -74,7 +74,7 @@ describe("on an API build", () => {
 
   it("says the given password is wrong, under that field", async () => {
     apiChangePassword.mockRejectedValue(apiErr(401, "unauthorized"));
-    const { onDone } = open(true);
+    const { onDone } = open();
     await fill("not-the-one", "Brand-new-pass-1", "Brand-new-pass-1");
     await save();
     expect(await screen.findByText("The password you were given is not right.")).toBeTruthy();
@@ -83,7 +83,7 @@ describe("on an API build", () => {
 
   it("says a server refusal or no signal in words and does not move on", async () => {
     apiChangePassword.mockRejectedValue(apiErr(0, "network_error"));
-    const { onDone } = open(true);
+    const { onDone } = open();
     await fill("s3cret-pass", "Brand-new-pass-1", "Brand-new-pass-1");
     await save();
     expect(await screen.findByText("Can't reach the server. Check your connection and try again.")).toBeTruthy();
@@ -91,27 +91,7 @@ describe("on an API build", () => {
   });
 
   it("the way out is the one it is given (the sign-in's own)", async () => {
-    const { onLeave } = open(true);
-    await find("New password");
-    await act(async () => { fireEvent.press(screen.getByText("Not you? Sign out")); });
-    expect(onLeave).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("on a Supabase build (unchanged)", () => {
-  it("asks only for the new password, with the 8-character rule, and sets it through setMyPassword", async () => {
-    const { onDone } = open(false);
-    fireEvent.changeText(await find("New password"), "eightchr");
-    fireEvent.changeText(screen.getByLabelText("Type it again"), "eightchr");
-    expect(screen.queryByLabelText("The password you were given")).toBeNull();
-    await save();
-    expect(setMyPassword).toHaveBeenCalledWith("user-1", "eightchr");
-    expect(apiChangePassword).not.toHaveBeenCalled();
-    expect(onDone).toHaveBeenCalledTimes(1);
-  });
-
-  it("the way out is the one it is given (App passes the phone's sign-out)", async () => {
-    const { onLeave } = open(false);
+    const { onLeave } = open();
     await find("New password");
     await act(async () => { fireEvent.press(screen.getByText("Not you? Sign out")); });
     expect(onLeave).toHaveBeenCalledTimes(1);

@@ -1,9 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import {
-  aiCapabilities, apiFetchBloomReadiness, askBloomChat, chatTitleFrom, createAiChat, deleteAiChat, deleteAiChatMessage, EdgeError, fetchAiChatMessages, fetchAiChats,
-  formatFileSize, homeRouteFor, onApi, renameAiChat, saveAiChatTurns, setAiChatWebSearch, sourceHost, type AiChat, type AiChatSource, type AiChatTurn,
-} from "@figbloom/shared";
+import { aiCapabilities, apiFetchBloomReadiness, askBloomChat, chatTitleFrom, createAiChat, deleteAiChat, deleteAiChatMessage, EdgeError, fetchAiChatMessages, fetchAiChats, formatFileSize, homeRouteFor, renameAiChat, saveAiChatTurns, setAiChatWebSearch, sourceHost, type AiChat, type AiChatSource, type AiChatTurn } from "@figbloom/shared";
 import type { BloomChatState, BloomConsole } from "../../components/BloomFab";
 import { Markdown } from "../../components/Markdown";
 import { Button } from "../../components/ui/Button";
@@ -73,7 +70,7 @@ export function BloomChat({ console }: { console: BloomConsole }) {
   const ai = useAiStatus();
   const caps = aiCapabilities();
   const { data: readiness } = useAsync(
-    () => (onApi() ? apiFetchBloomReadiness(tenant.id).catch(() => null) : Promise.resolve(null)),
+    () => (apiFetchBloomReadiness(tenant.id).catch(() => null)),
     [tenant.id],
   );
 
@@ -172,7 +169,7 @@ export function BloomChat({ console }: { console: BloomConsole }) {
       // the question's files, still in memory (a new question, or Regenerate in the same visit)
       const files = caps.chatAttachments ? history[history.length - 1]?.files : undefined;
       const reply = await askBloomChat(history.map(({ role, content }) => ({ role, content })), {
-        tenantId: actingForTenant || onApi() ? tenant.id : undefined,
+        tenantId: tenant.id,
         signal: controller.signal,
         webSearch: caps.webSearch && webSearch,
         attachments: files,

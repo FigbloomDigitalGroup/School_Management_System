@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { NotOnApiError, canManageMaterials, materialsCapabilities } from "../capabilities";
 import {
   createLearningMaterial, createMaterial, deleteMaterial, fetchClassMaterials, fetchMaterials, setMaterialPublished, updateMaterial,
@@ -49,7 +49,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("fetchMaterials and createLearningMaterial on API", () => {

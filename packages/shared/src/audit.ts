@@ -1,6 +1,4 @@
 import { apiFetchAuditEvents } from "./api/auditApi";
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
 import type { AuditEvent } from "./types";
 
 /**
@@ -35,21 +33,8 @@ export interface AuditFilters {
 
 /** One page of a school's events, newest first. `offset` is how many are already shown. */
 export async function fetchAuditEvents(tenantId: string, filters: AuditFilters = {}, offset = 0): Promise<AuditEvent[]> {
-  if (onApi()) return apiFetchAuditEvents(tenantId, filters, offset, AUDIT_PAGE_SIZE);
-  let q = supabase().from("audit_events")
-    .select("id, tenant_id, actor_id, actor_label, event, category, metadata, created_at")
-    .eq("tenant_id", tenantId);
-  if (filters.category) q = q.eq("category", filters.category);
+  return apiFetchAuditEvents(tenantId, filters, offset, AUDIT_PAGE_SIZE);
   // commas and brackets would break the or() filter; they never matter to a search
-  const search = filters.search?.trim().replace(/[%_,()*]/g, " ").trim();
-  if (search) q = q.or(`event.ilike.*${search}*,actor_label.ilike.*${search}*`);
-  if (filters.since) q = q.gte("created_at", filters.since);
-  const { data, error } = await q
-    .order("created_at", { ascending: false }).order("id", { ascending: false })
-    .range(offset, offset + AUDIT_PAGE_SIZE - 1)
-    .returns<AuditEvent[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
 }
 
 export interface AuditChange {

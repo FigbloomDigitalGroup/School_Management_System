@@ -1,17 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import {
-  ORG_SIGNUP_STATUS_LABEL,
-  apiApprovePlatformOrgSignup,
-  apiFetchPlatformOrgSignups,
-  apiFetchPlatformOrganizations,
-  apiRejectPlatformOrgSignup,
-  fetchOrganizations,
-  onApi,
-  type Organization,
-  type PlatformOrgSignup,
-  type PlatformOrganizationItem,
-} from "@figbloom/shared";
+import { ORG_SIGNUP_STATUS_LABEL, apiApprovePlatformOrgSignup, apiFetchPlatformOrgSignups, apiFetchPlatformOrganizations, apiRejectPlatformOrgSignup, type Organization, type PlatformOrgSignup, type PlatformOrganizationItem } from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { PlatformSession } from "../../lib/outsideSession";
 import { accentFor } from "../../theme";
@@ -30,7 +19,6 @@ type OrgTab = "orgs" | "signups";
 export function PlatformOrganizations({ session }: { session: PlatformSession }) {
   const { s, t } = useTheme();
   const a = accentFor(session.accent);
-  const apiMode = onApi();
   const [tab, setTab] = useState<OrgTab>("orgs");
   const [orgs, setOrgs] = useState<(Organization | PlatformOrganizationItem)[]>([]);
   const [signups, setSignups] = useState<PlatformOrgSignup[]>([]);
@@ -48,23 +36,18 @@ export function PlatformOrganizations({ session }: { session: PlatformSession })
     setLoading(true);
     setError(null);
     try {
-      if (apiMode) {
-        const [orgList, signupList] = await Promise.all([
-          apiFetchPlatformOrganizations(),
-          apiFetchPlatformOrgSignups(),
-        ]);
-        setOrgs(orgList);
-        setSignups(signupList);
-      } else {
-        setOrgs(await fetchOrganizations());
-        setSignups([]);
-      }
+      const [orgList, signupList] = await Promise.all([
+        apiFetchPlatformOrganizations(),
+        apiFetchPlatformOrgSignups(),
+      ]);
+      setOrgs(orgList);
+      setSignups(signupList);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not load organizations.");
     } finally {
       setLoading(false);
     }
-  }, [apiMode]);
+  }, [true]);
 
   useEffect(() => {
     void load();
@@ -141,13 +124,12 @@ export function PlatformOrganizations({ session }: { session: PlatformSession })
     <View style={s.screen}>
       <ScreenHeader
         title="Organizations"
-        sub={apiMode && pendingReview > 0 ? `${orgs.length} organizations · ${pendingReview} awaiting review` : `${orgs.length} organizations`}
+        sub={pendingReview > 0 ? `${orgs.length} organizations · ${pendingReview} awaiting review` : `${orgs.length} organizations`}
         color={a.deep}
         back
       />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-        {apiMode && (
-          <SegmentedControl
+        <SegmentedControl
             label="View"
             tint={a.deep}
             value={tab}
@@ -157,7 +139,6 @@ export function PlatformOrganizations({ session }: { session: PlatformSession })
               { value: "signups", label: `Sign-ups (${signups.length})` },
             ]}
           />
-        )}
 
         {!!setupNotice && (
           <View style={s.banner} accessibilityRole="alert">
@@ -167,7 +148,7 @@ export function PlatformOrganizations({ session }: { session: PlatformSession })
 
         {error ? (
           <ErrorState title="Couldn't load organizations" body={error} onRetry={() => void load()} />
-        ) : tab === "signups" && apiMode ? (
+        ) : tab === "signups" ? (
           <CardList
             rows={signupRows}
             loading={loading}

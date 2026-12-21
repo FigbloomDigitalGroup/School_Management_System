@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
-import { reportCardsCapabilities } from "../capabilities";
+import { initBackend, resetBackend } from "../backend";
 import { commentEdits, overlongComments, REPORT_CARD_COMMENT_MAX } from "../reportCardCommentEdits";
 import {
   assessmentIdsOf, defaultReportCardOptions, fetchClassReportCards, fetchTermExams, saveReportCardComments, saveReportCards, saveTeacherComment,
@@ -62,7 +61,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const chosen = (o: Partial<ReportCardOptions> = {}): ReportCardOptions => ({ ...defaultReportCardOptions("kcse"), ...o });
@@ -445,13 +444,5 @@ describe("working out what to send from edited boxes", () => {
     const after = new Map([[L1, { teacher: "x".repeat(601), principal: "" }], [L2, { teacher: "ok", principal: "y".repeat(601) }], ["c", { teacher: "fine", principal: "" }]]);
     expect(overlongComments(after)).toEqual([L1, L2]);
     expect(overlongComments(new Map([[L1, { teacher: "x".repeat(600), principal: "" }]]))).toEqual([]);
-  });
-});
-
-describe("the Supabase build", () => {
-  it("still offers every control, clubs and achievements included", () => {
-    initBackend({ kind: "supabase" });
-    const caps = reportCardsCapabilities();
-    expect([caps.activitiesOption, caps.selectExamsAndOptions, caps.comments, caps.draftWorkflow]).toEqual([true, true, true, true]);
   });
 });

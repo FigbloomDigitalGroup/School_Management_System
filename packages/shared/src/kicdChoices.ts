@@ -1,7 +1,6 @@
 import { apiAddSubjectsFromKicd, apiFetchKicdChoices } from "./api/kicdApi";
-import { onApi } from "./backend";
-import { fetchLearningAreas, type LearningArea } from "./curriculum";
-import { createSubjects, type NewSubject } from "./schoolSetup";
+import { type LearningArea } from "./curriculum";
+import { type NewSubject } from "./schoolSetup";
 
 /**
  * "Add from KICD" on the Subjects page: pick KICD learning areas and make a subject for each, linked to its learning area so the CBE
@@ -32,12 +31,10 @@ export interface KicdSubjectToAdd {
 }
 
 export async function fetchKicdChoices(): Promise<KicdChoice[]> {
-  if (onApi()) return apiFetchKicdChoices();
-  return (await fetchLearningAreas()).map((a) => ({ ...a, schoolAreaId: a.id }));
+  return apiFetchKicdChoices();
 }
 
 /** Makes the subjects (and, on the API, the learning areas they need) one at a time; a refusal part-way says how many were made. */
 export async function addSubjectsFromKicd(tenantId: string, items: KicdSubjectToAdd[]): Promise<void> {
-  if (onApi()) return apiAddSubjectsFromKicd(tenantId, items);
-  await createSubjects(tenantId, items.map(({ choice, subject }) => ({ ...subject, learningAreaId: choice.id })));
+  return apiAddSubjectsFromKicd(tenantId, items);
 }

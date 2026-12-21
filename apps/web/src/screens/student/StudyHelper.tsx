@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AI_HELPER_REFUSAL_TEXT, askTutor, EdgeError, fetchAiHelperStatus, fetchAiStatus, helperRefusal, onApi, studentCapabilities, type TutorTurn } from "@figbloom/shared";
+import { AI_HELPER_REFUSAL_TEXT, askTutor, EdgeError, fetchAiHelperStatus, fetchAiStatus, helperRefusal, studentCapabilities, type TutorTurn } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Button } from "../../components/ui/Button";
 import { Skeleton } from "../../components/ui/Skeleton";
@@ -30,8 +30,7 @@ const STARTERS = [
 export function StudyHelper() {
   const { tenant } = useTenantSession();
   const can = studentCapabilities();
-  const api = onApi();
-  const { data: ai, loading: aiLoading, error: aiError } = useAsync(() => (api ? fetchAiStatus(tenant.id) : Promise.resolve(null)), [api, tenant.id]);
+  const { data: ai, loading: aiLoading, error: aiError } = useAsync(() => (fetchAiStatus(tenant.id)), [true, tenant.id]);
   const [turns, setTurns] = useState<TutorTurn[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,10 +45,10 @@ export function StudyHelper() {
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns, busy]);
 
   const refusal = helperRefusal({
-    aiEnabled: api ? !!ai?.aiEnabled : !!tenant.ai_enabled, tutorEnabled: api ? !!ai?.tutorEnabled : !!tenant.ai_tutor_enabled,
+    aiEnabled: !!ai?.aiEnabled, tutorEnabled: !!ai?.tutorEnabled,
     access: optInMode ? "opt_in" : "all", optInActive: !!mine?.optInActive,
   });
-  if (api && (aiLoading || aiError)) {
+  if ((aiLoading || aiError)) {
     return (
       <>
         <PageHead eyebrow="Study helper" title="Ask Bloom" />

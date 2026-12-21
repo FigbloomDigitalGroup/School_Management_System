@@ -57,8 +57,8 @@ On the API a sign-in is made by an **invitation**, not by the school choosing a 
 
 Built for the move from Supabase to the API: Supabase passwords cannot move, so every person is invited again (staff, guardians with an
 e-mail, learners with office-made logins). The API half is `apps/api/docs/BULK-INVITATIONS.md` (migration 150). The page is **API build
-only** (`PEOPLE_ON_API.signInInvitations`; the Supabase build has no such page, and `App.tsx` hides its menu entry). Menu: People, after
-"Students & staff". It opens for a **full school administrator** only (`ADMIN_PAGE_AREA` = `full`), and the page itself shows nothing without
+only** (`PEOPLE_ON_API.signInInvitations`; the Supabase build has no such page, and `App.tsx` hides its menu entry). Menu: School, after
+"Access & roles". It opens for a **full school administrator** only (`ADMIN_PAGE_AREA` = `full`), and the page itself shows nothing without
 `identity.accounts.manage` (read from `GET /v1/rbac/permissions`; an unreadable list counts as no). Each tab needs its own rights: staff
 `resource.staff.read`, guardians `resource.guardian.read`, learners `resource.learner.write` + `resource.learner.read`
 (`signInAccess`). A teacher (even one holding admin areas) is sent back to their home, and the API refuses the read as well (403).

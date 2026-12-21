@@ -1,5 +1,5 @@
 import { AppState, type AppStateStatus } from "react-native";
-import { onApi, POLL_MS, setDefaultPollEnvironment, type PollEnvironment } from "@figbloom/shared";
+import { POLL_MS, setDefaultPollEnvironment, type PollEnvironment } from "@figbloom/shared";
 
 /**
  * How long the phone waits between asks on the API build, which has no push channel (apps/api: no websocket, no server-sent events), so
@@ -24,7 +24,7 @@ export const PHONE_POLL_MS = {
  * realtime), `apiMs` the wait on the API build, where asking is the only way news arrives. Supabase builds keep their old number.
  */
 export function recheckMs(supabaseMs: number, apiMs: number): number {
-  return onApi() ? apiMs : supabaseMs;
+  return apiMs;
 }
 
 /** What polling needs from AppState: the real one in the app, a stand-in in tests. */

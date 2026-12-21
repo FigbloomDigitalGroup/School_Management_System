@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchSchoolTeacherOptions } from "../adminAreas";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { coursesCapabilities, isNotOnApiError } from "../capabilities";
 import {
   addSectionMeeting, archiveSectionMeeting, assignSectionInstructor, createCourse, createCourseSection, createSemester, enrollStudents,
@@ -80,7 +80,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("semesters are academic terms", () => {
@@ -322,16 +322,11 @@ describe("My sections (a lecturer's own)", () => {
     expect(isApiError(err) && err.status === 400).toBe(true);
   });
 
-  it("the API build offers every courses control; its schedule is edited a meeting at a time and a drop is final, which the Supabase build is not", () => {
+  it("offers every courses control; the schedule is edited a meeting at a time and a drop is final", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(coursesCapabilities()).toEqual({
       courseDepartment: true, sectionInstructor: true, sectionRoomAndCapacity: true, sectionSchedule: true, sectionMeetings: true,
       dropEnrolment: true, dropIsFinal: true, mySections: true,
-    });
-    initBackend({ kind: "supabase" });
-    expect(coursesCapabilities()).toEqual({
-      courseDepartment: true, sectionInstructor: true, sectionRoomAndCapacity: true, sectionSchedule: true, sectionMeetings: false,
-      dropEnrolment: true, dropIsFinal: false, mySections: true,
     });
   });
 });
@@ -492,15 +487,6 @@ describe("a section's weekly meetings", () => {
     boot({ [`POST ${P}/he-section-meetings/${MEET1}/archive`]: { body: { meeting: { ...meeting(MEET1, 1, "08:00", "09:40"), active: false, archived_at: stamp.created_at } } } });
     await archiveSectionMeeting(MEET1);
     expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`POST ${P}/he-section-meetings/${MEET1}/archive`]);
-  });
-
-  it("is on the new system only: the Supabase build, which saves a whole week, refuses each call without asking anything", async () => {
-    initBackend({ kind: "supabase" });
-    const calls = [
-      fetchSectionMeetings(SEC_A), addSectionMeeting(SEC_A, { dayOfWeek: 1, startsAt: "08:00", endsAt: "09:00" }),
-      updateSectionMeeting(MEET1, { dayOfWeek: 1, startsAt: "08:00", endsAt: "09:00" }), archiveSectionMeeting(MEET1),
-    ];
-    for (const c of calls) expect(((await c.catch((e) => e)) as Error).message).toMatch(/new system only/);
   });
 });
 

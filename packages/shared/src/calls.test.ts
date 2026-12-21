@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { initBackend } from "./backend";
+import { initBackend, resetBackend } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { CALL_RING_SECONDS, callDuration, callOutcome, fetchSchoolCallLog, filterCallsByName, isRingExpired, liveClassNotice, liveClassSubtitle, liveClassTitle, otherParty, ringLeftMs } from "./calls";
 
@@ -102,7 +102,7 @@ describe("names", () => {
 });
 
 describe("the school's call log on the API build", () => {
-  afterEach(() => initBackend({ kind: "supabase" }));
+  afterEach(() => resetBackend());
 
   it("is not on the API yet: it says so instead of reaching for Supabase", async () => {
     initBackend({ kind: "api", apiUrl: "https://api.test" });

@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  chatCapabilities, chatRoleWord, conversationPreview, fetchChatContacts, fetchMyConversations, onApi, startConversation, subscribeChatMessages,
-  type ChatContact, type ConversationSummary, type Role,
-} from "@figbloom/shared";
+import { chatCapabilities, chatRoleWord, conversationPreview, fetchChatContacts, fetchMyConversations, startConversation, subscribeChatMessages, type ChatContact, type ConversationSummary, type Role } from "@figbloom/shared";
 import { Avatar } from "../Avatar";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/DataTable";
@@ -154,7 +151,7 @@ function ContactPicker({ open, role, onClose, onPick }: { open: boolean; role: R
   }, [contacts, query]);
 
   return (
-    <Modal open={open} onClose={onClose} eyebrow="Chats" title="Start a chat" blurb={onApi() ? (role === "student" ? "Your class teachers and the school office." : role === "teacher" ? "Staff with an account at the school, and the parents of the learners you teach." : "Staff with an account at the school.") : "Only people you're connected to through a learner are listed."} width={520}>
+    <Modal open={open} onClose={onClose} eyebrow="Chats" title="Start a chat" blurb={(role === "student" ? "Your class teachers and the school office." : role === "teacher" ? "Staff with an account at the school, and the parents of the learners you teach." : "Staff with an account at the school.")} width={520}>
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}

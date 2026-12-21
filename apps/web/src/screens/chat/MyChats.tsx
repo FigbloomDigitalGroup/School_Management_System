@@ -1,4 +1,3 @@
-import { onApi } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { ChatWorkspace } from "../../components/chat/ChatWorkspace";
 
@@ -29,8 +28,8 @@ const COPY = {
 /** Chats for a parent, a learner, a teacher or other staff; the office's version, with oversight, is admin/Chats. */
 export function MyChats({ role }: { role: keyof typeof COPY }) {
   const copy = COPY[role];
-  const blurb = onApi() && "apiBlurb" in copy ? copy.apiBlurb : copy.blurb;
-  const empty = onApi() && "apiEmpty" in copy ? copy.apiEmpty : copy.empty;
+  const blurb = "apiBlurb" in copy ? copy.apiBlurb : copy.blurb;
+  const empty = "apiEmpty" in copy ? copy.apiEmpty : copy.empty;
   return (
     <div className="flex h-full flex-col">
       <PageHead eyebrow="Chats" title="Chats" blurb={blurb} />

@@ -1,9 +1,4 @@
-import {
-  deleteFiles, examPaperFilePath, insertPaymentProofRecord, insertStudentDocument, listPaymentProofs as sharedListPaymentProofs,
-  listStudentDocuments as sharedListStudentDocuments, onApi, PAYMENT_PROOF_FILE_NOT_ON_API, paperImportPath, privateDocumentUrl, publicFileUrl,
-  sendPaymentProof, storeFile, upsertAssignmentSubmission,
-  type ParsedPaymentSms, type PaymentProof, type StudentDocumentRecord,
-} from "@figbloom/shared";
+import { deleteFiles, examPaperFilePath, insertStudentDocument, listPaymentProofs as sharedListPaymentProofs, listStudentDocuments as sharedListStudentDocuments, PAYMENT_PROOF_FILE_NOT_ON_API, paperImportPath, privateDocumentUrl, publicFileUrl, sendPaymentProof, storeFile, upsertAssignmentSubmission, type ParsedPaymentSms, type PaymentProof, type StudentDocumentRecord } from "@figbloom/shared";
 
 /**
  * Two buckets (see supabase/migrations/20260903000001_uploads.sql for the
@@ -101,32 +96,8 @@ export async function uploadPaymentProof(input: {
   sms?: { text: string; parsed: ParsedPaymentSms };
 }): Promise<void> {
   if (!input.file && !input.sms) throw new Error("Add a file or paste the confirmation message.");
-  if (onApi()) {
-    if (input.file) throw new Error(PAYMENT_PROOF_FILE_NOT_ON_API);
-    return sendPaymentProof({ tenantId: input.tenantId, invoiceId: input.invoiceId, uploadedBy: input.uploadedBy, note: input.note, sms: input.sms });
-  }
-  let path: string | null = null;
-  if (input.file) {
-    path = `${input.tenantId}/invoices/${input.invoiceId}/${Date.now()}-${input.file.name}`;
-    await uploadToBucket("private-documents", path, input.file);
-  }
-  try {
-    await insertPaymentProofRecord({
-      tenantId: input.tenantId,
-      invoiceId: input.invoiceId,
-      uploadedBy: input.uploadedBy,
-      filePath: path,
-      fileName: input.file?.name ?? null,
-      note: input.note,
-      sms: input.sms,
-    });
-  } catch (error) {
-    // The file went up but the proof was refused (most often a reused code). Staff
-    // can take the file back out; a family can't delete from the bucket, so theirs
-    // stays as an unlinked private file rather than a proof row with no evidence.
-    if (path) await deleteFiles("private-documents", [path]).catch(() => {});
-    throw error;
-  }
+  if (input.file) throw new Error(PAYMENT_PROOF_FILE_NOT_ON_API);
+  return sendPaymentProof({ tenantId: input.tenantId, invoiceId: input.invoiceId, uploadedBy: input.uploadedBy, note: input.note, sms: input.sms });
 }
 
 /**

@@ -1,4 +1,3 @@
-import { onApi } from "./backend";
 import {
   apiCloseInventoryIssue,
   apiFetchInventory,
@@ -12,7 +11,6 @@ import {
 } from "./api/inventoryApi";
 import { apiFetchLearnerInventory } from "./api/parentApi";
 import { apiFetchOwnLearnerInventory } from "./api/studentApi";
-import { supabase } from "./supabase";
 import { toCsv } from "./csv";
 
 /**
@@ -245,103 +243,31 @@ export function issuesCsv(issues: InventoryIssueRow[], now = new Date()): string
   );
 }
 
-// ---------------------------------------------------------------- data
-
-const PAGE = 1000; // PostgREST's default max-rows; a school issuing textbooks per learner passes that quickly
-
-/** Every row of a query, a page at a time. */
-async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await page(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
-    out.push(...(data ?? []));
-    if (!data || data.length < PAGE) return out;
-  }
-}
-
-const ISSUE_SELECT =
-  "*, inventory_items(name, category, asset_tag), students(full_name, admission_no), " +
-  "holder:profiles!inventory_issues_profile_id_fkey(full_name, staff_title), " +
-  "issuer:profiles!inventory_issues_issued_by_fkey(full_name)";
-
-type IssueJoin = InventoryIssue & {
-  inventory_items: { name: string; category: InventoryCategory; asset_tag: string | null } | null;
-  students: { full_name: string; admission_no: string } | null;
-  holder: { full_name: string; staff_title: string | null } | null;
-  issuer: { full_name: string } | null;
-};
-
-function toIssueRow(r: IssueJoin): InventoryIssueRow {
-  const { inventory_items: item, students: student, holder, issuer, ...issue } = r;
-  return {
-    ...issue,
-    itemName: item?.name ?? "Unknown item",
-    itemCategory: item?.category ?? "other",
-    assetTag: item?.asset_tag ?? null,
-    holderName: student?.full_name ?? holder?.full_name ?? "Unknown",
-    holderKind: issue.student_id ? "learner" : "staff",
-    holderDetail: student ? `ADM ${student.admission_no}` : holder?.staff_title ?? null,
-    issuedByName: issuer?.full_name ?? null,
-  };
-}
-
 /** The whole register, each item with its out and available counts. */
 export async function fetchInventory(tenantId: string): Promise<InventoryItemRow[]> {
-  if (onApi()) return apiFetchInventory(tenantId);
-  const sb = supabase();
-  const [items, out] = await Promise.all([
-    allRows<InventoryItem>((from, to) =>
-      sb.from("inventory_items").select("*").eq("tenant_id", tenantId).order("name").order("id").range(from, to).returns<InventoryItem[]>()),
-    allRows<{ item_id: string; quantity: number }>((from, to) =>
-      sb.from("inventory_issues").select("item_id, quantity").eq("tenant_id", tenantId).eq("status", "out")
-        .order("id").range(from, to).returns<{ item_id: string; quantity: number }[]>()),
-  ]);
-  const outBy = new Map<string, number>();
-  for (const r of out) outBy.set(r.item_id, (outBy.get(r.item_id) ?? 0) + r.quantity);
-  return items.map((i) => {
-    const n = outBy.get(i.id) ?? 0;
-    return { ...i, out: n, available: availableCount(i, n) };
-  });
+  return apiFetchInventory(tenantId);
 }
 
 /** Every issue in the school (out and closed), with names. */
 export async function fetchInventoryIssues(tenantId: string): Promise<InventoryIssueRow[]> {
-  if (onApi()) return apiFetchInventoryIssues(tenantId);
-  const rows = await allRows<IssueJoin>((from, to) =>
-    supabase().from("inventory_issues").select(ISSUE_SELECT).eq("tenant_id", tenantId)
-      .order("issued_at", { ascending: false }).order("id").range(from, to).returns<IssueJoin[]>());
-  return rows.map(toIssueRow);
+  return apiFetchInventoryIssues(tenantId);
 }
 
 /** What a member of staff has been issued, out and returned. */
 export async function fetchMyInventory(profileId: string): Promise<InventoryIssueRow[]> {
-  if (onApi()) return apiFetchMyInventory(profileId);
-  const { data, error } = await supabase()
-    .from("inventory_issues").select(ISSUE_SELECT).eq("profile_id", profileId)
-    .order("issued_at", { ascending: false }).returns<IssueJoin[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map(toIssueRow);
+  return apiFetchMyInventory(profileId);
 }
 
 /** What these learners have been issued: a parent's children, or a learner themself. */
 export async function fetchLearnerInventory(studentIds: string[]): Promise<InventoryIssueRow[]> {
   if (studentIds.length === 0) return [];
-  if (onApi()) return apiFetchLearnerInventory(studentIds);
-  const { data, error } = await supabase()
-    .from("inventory_issues").select(ISSUE_SELECT).in("student_id", studentIds)
-    .order("issued_at", { ascending: false }).returns<IssueJoin[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map(toIssueRow);
+  return apiFetchLearnerInventory(studentIds);
 }
 
 /** A learner's own issues; RLS narrows the query to the signed-in learner's record. */
 export async function fetchOwnLearnerInventory(profileId: string): Promise<InventoryIssueRow[]> {
   // The API knows who is asking: the learner's own issues, read with the learner id of `GET /me/learner` (api/studentApi.ts).
-  if (onApi()) return apiFetchOwnLearnerInventory();
-  const { data, error } = await supabase().from("students").select("id").eq("profile_id", profileId).returns<{ id: string }[]>();
-  if (error) throw new Error(error.message);
-  return fetchLearnerInventory((data ?? []).map((s) => s.id));
+  return apiFetchOwnLearnerInventory();
 }
 
 export type InventoryItemInput = Pick<
@@ -350,57 +276,30 @@ export type InventoryItemInput = Pick<
 > & Partial<Pick<InventoryItem, "unit" | "consumable" | "reorder_level">>;
 
 export async function saveInventoryItem(tenantId: string, input: InventoryItemInput, id?: string): Promise<void> {
-  if (onApi()) return apiSaveInventoryItem(tenantId, input, id);
-  const row = { ...input, quantity: input.tracking === "asset" ? 1 : input.quantity };
+  return apiSaveInventoryItem(tenantId, input, id);
   // An asset is one thing: it has no unit, is never used up and has no reorder level.
-  if (input.tracking === "asset") Object.assign(row, { unit: null, consumable: false, reorder_level: null });
   // A consumable's count moves only with deliveries, use and stock-takes (recordStockMovement), so an
   // edit never writes back a count that was read before someone recorded today's use.
-  const patch: Partial<typeof row> = { ...row };
-  if (id && input.consumable) delete patch.quantity;
-  const { error } = id
-    ? await supabase().from("inventory_items").update(patch).eq("id", id)
-    : await supabase().from("inventory_items").insert({ ...row, tenant_id: tenantId });
-  if (error) throw new Error(friendlyInventoryError(error.message));
 }
 
 /** Writes an item off (disposed of, beyond repair), or brings it back. */
 export async function setItemRetired(id: string, retired: boolean): Promise<void> {
-  if (onApi()) return apiSetItemRetired(id, retired);
-  const { error } = await supabase().from("inventory_items").update({ retired_at: retired ? new Date().toISOString() : null }).eq("id", id);
-  if (error) throw new Error(error.message);
+  return apiSetItemRetired(id, retired);
 }
 
 export async function issueInventoryItem(input: {
   tenantId: string; itemId: string; holder: IssueHolder; quantity: number; dueOn: string | null; note: string;
 }): Promise<void> {
-  if (onApi()) return apiIssueInventoryItem(input);
-  const { error } = await supabase().from("inventory_issues").insert({
-    tenant_id: input.tenantId,
-    item_id: input.itemId,
-    student_id: input.holder.kind === "learner" ? input.holder.studentId : null,
-    profile_id: input.holder.kind === "staff" ? input.holder.profileId : null,
-    quantity: input.quantity,
-    due_on: input.dueOn,
-    note: input.note.trim() || null,
-  });
-  if (error) throw new Error(friendlyInventoryError(error.message));
+  return apiIssueInventoryItem(input);
 }
 
 /** One copy to every learner in the class who hasn't got one. Returns how many were issued. */
 export async function issueInventoryToClass(itemId: string, classId: string, dueOn: string | null): Promise<number> {
-  if (onApi()) return apiIssueInventoryToClass(itemId, classId, dueOn);
-  const { data, error } = await supabase().rpc("issue_item_to_class", { p_item_id: itemId, p_class_id: classId, p_due_on: dueOn });
-  if (error) throw new Error(error.message);
-  return (data as number | null) ?? 0;
+  return apiIssueInventoryToClass(itemId, classId, dueOn);
 }
 
 export async function closeInventoryIssue(id: string, status: Exclude<IssueStatus, "out">, returnedCondition: ItemCondition | null, note: string): Promise<void> {
-  if (onApi()) return apiCloseInventoryIssue(id, status, returnedCondition, note);
-  const patch: Record<string, unknown> = { status, returned_condition: status === "lost" ? null : returnedCondition };
-  if (note.trim()) patch.note = note.trim();
-  const { error } = await supabase().from("inventory_issues").update(patch).eq("id", id);
-  if (error) throw new Error(error.message);
+  return apiCloseInventoryIssue(id, status, returnedCondition, note);
 }
 
 export interface InventoryPeople {
@@ -411,21 +310,7 @@ export interface InventoryPeople {
 
 /** Who something can be issued to: the school's active learners and staff, and its classes. */
 export async function fetchInventoryPeople(tenantId: string): Promise<InventoryPeople> {
-  if (onApi()) return apiFetchInventoryPeople(tenantId);
-  const sb = supabase();
-  const [learners, staff, classes] = await Promise.all([
-    allRows<InventoryPeople["learners"][number]>((from, to) =>
-      sb.from("students").select("id, full_name, admission_no, class_id").eq("tenant_id", tenantId).eq("active", true)
-        .order("full_name").order("id").range(from, to).returns<InventoryPeople["learners"]>()),
-    sb.from("profiles").select("id, full_name, role, staff_title").eq("tenant_id", tenantId).not("role", "in", "(parent,student)").order("full_name"),
-    sb.from("classes").select("id, name").eq("tenant_id", tenantId).order("form_level").order("name"),
-  ]);
-  for (const r of [staff, classes]) if (r.error) throw new Error(r.error.message);
-  return {
-    learners,
-    staff: (staff.data ?? []) as InventoryPeople["staff"],
-    classes: (classes.data ?? []) as InventoryPeople["classes"],
-  };
+  return apiFetchInventoryPeople(tenantId);
 }
 
 /** The unique tag index's raw error means nothing to an office user. */

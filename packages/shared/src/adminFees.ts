@@ -1,9 +1,6 @@
 import { apiFetchFeesCollection, apiFetchTenantCurrentTerm, apiRecordPayment, apiRejectPaymentProof, apiSearchPayableInvoices } from "./api/feesApi";
-import { onApi } from "./backend";
 import { formatMoney, parseShillings } from "./fees";
-import { fetchAllPages } from "./paging";
 import { paymentSmsFlags, type PaymentSmsFlag, type PaymentSmsSource } from "./paymentSms";
-import { supabase } from "./supabase";
 import type { Term } from "./types";
 
 /**
@@ -140,10 +137,7 @@ export function shapeFeesCollection(raw: { invoices: RawInvoiceRow[]; proofs: Ra
 
 /** The current term of a school, or null between terms. */
 export async function fetchTenantCurrentTerm(tenantId: string): Promise<Term | null> {
-  if (onApi()) return apiFetchTenantCurrentTerm(tenantId);
-  const { data, error } = await supabase().from("terms").select("*").eq("tenant_id", tenantId).eq("is_current", true).maybeSingle<Term>();
-  if (error) throw new Error(error.message);
-  return data ?? null;
+  return apiFetchTenantCurrentTerm(tenantId);
 }
 
 /**
@@ -152,41 +146,10 @@ export async function fetchTenantCurrentTerm(tenantId: string): Promise<Term | n
  * school's own payee numbers. Give `term` when the caller already has it, to skip asking.
  */
 export async function fetchFeesCollection(tenantId: string, term?: Term | null): Promise<FeesCollection> {
-  if (onApi()) return apiFetchFeesCollection(tenantId, term);
-  const sb = supabase();
-  const current = term === undefined ? await fetchTenantCurrentTerm(tenantId) : term;
-  const termId = current?.id ?? null;
+  return apiFetchFeesCollection(tenantId, term);
 
-  const [invoices, proofs, overpaid, tenant] = await Promise.all([
-    termId
-      ? fetchAllPages<RawInvoiceRow>((from, to) =>
-          sb.from("fee_invoices").select("id,total_cents,charges_cents,paid_cents,students(full_name,classes(name))")
-            .eq("tenant_id", tenantId).eq("term_id", termId).order("id").range(from, to).returns<RawInvoiceRow[]>())
-      : Promise.resolve([] as RawInvoiceRow[]),
-    // Payment proofs are keyed by invoice, not term: reach the current term through fee_invoices.
-    termId
-      ? sb.from("payment_proofs")
-          .select("id,file_path,file_name,note,uploaded_at,sms_text,txn_source,txn_code,txn_amount_cents,txn_at,txn_payee,txn_payee_number,txn_account,fee_invoices!inner(id,total_cents,paid_cents,term_id,students(full_name,classes(name)))")
-          .eq("tenant_id", tenantId)
-          .eq("status", "pending")
-          .eq("fee_invoices.term_id", termId)
-          .order("uploaded_at", { ascending: true })
-          .returns<RawProofRow[]>()
-      : Promise.resolve({ data: [] as RawProofRow[], error: null }),
-    sb.from("overpaid_invoices").select("id,total_cents,paid_cents,overpaid_cents,students(full_name,classes(name)),terms(name)")
-      .eq("tenant_id", tenantId).order("overpaid_cents", { ascending: false }).returns<OverpaidRow[]>(),
-    sb.from("tenants").select("payment_paybill,payment_till").eq("id", tenantId).maybeSingle<{ payment_paybill: string | null; payment_till: string | null }>(),
-  ]);
   // A query that failed must not read as "nothing to review".
-  if (proofs.error) throw new Error(proofs.error.message);
-  if (overpaid.error) throw new Error(overpaid.error.message);
-  if (tenant.error) throw new Error(tenant.error.message);
 
-  return {
-    term: current,
-    ...shapeFeesCollection({ invoices, proofs: proofs.data ?? [], overpaid: overpaid.data ?? [] }),
-    school: { paybill: tenant.data?.payment_paybill ?? null, till: tenant.data?.payment_till ?? null },
-  };
 }
 
 export interface FeeFigures {
@@ -242,31 +205,10 @@ export type PaymentMethodValue = (typeof PAYMENT_METHODS)[number]["value"];
 /** A short name for a method, for a button or a confirmation ("M-Pesa", not the whole sentence). */
 export const PAYMENT_METHOD_SHORT: Record<PaymentMethodValue, string> = { cash: "Cash", mpesa: "M-Pesa", bank: "Bank", cheque: "Cheque" };
 
-interface InvoiceSearchRow {
-  id: string;
-  total_cents: number;
-  paid_cents: number;
-  students: { full_name: string; admission_no: string; classes: { name: string } | null } | null;
-}
-
 /** Invoices of the term whose learner's name or admission number matches what was typed (at most eight). */
 export async function searchPayableInvoices(termId: string, q: string): Promise<PayableInvoice[]> {
-  if (onApi()) return apiSearchPayableInvoices(termId, q);
+  return apiSearchPayableInvoices(termId, q);
   // These characters would end the filter early (PostgREST's or() splits on commas and brackets).
-  const term = q.replace(/[%,()]/g, " ").trim();
-  const { data, error } = await supabase().from("fee_invoices")
-    .select("id, total_cents, paid_cents, students!inner(full_name, admission_no, classes(name))")
-    .eq("term_id", termId)
-    .or(`full_name.ilike.%${term}%,admission_no.ilike.%${term}%`, { referencedTable: "students" })
-    .limit(8)
-    .returns<InvoiceSearchRow[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((r) => ({
-    id: r.id,
-    studentName: r.students ? `${r.students.full_name} · ${r.students.admission_no}` : "Unknown learner",
-    cls: r.students?.classes?.name ?? "—",
-    balanceCents: Math.max(r.total_cents - r.paid_cents, 0),
-  }));
 }
 
 /** The learner's name from a search result's "Name · admission no". */
@@ -296,15 +238,7 @@ export function readPaymentEntry(input: { amount: string; method: PaymentMethodV
  * The database's own refusals ("M-Pesa receipt X has already been recorded") come back as the error's message.
  */
 export async function recordPayment(input: { invoiceId: string; cents: number; method: PaymentMethodValue; reference: string; proofId?: string | null }): Promise<void> {
-  if (onApi()) return apiRecordPayment(input);
-  const { error } = await supabase().rpc("record_payment", {
-    p_invoice_id: input.invoiceId,
-    p_amount_cents: input.cents,
-    p_method: input.method,
-    p_reference: input.reference.trim() || null,
-    p_proof_id: input.proofId ?? null,
-  });
-  if (error) throw new Error(error.message);
+  return apiRecordPayment(input);
 }
 
 /** What a proof being confirmed brings to the payment form: the code and amount a pasted message showed, and how it was paid. */
@@ -362,15 +296,5 @@ export function rejectionReason(text: string): string | null {
  * still waiting is rejected: one a colleague confirmed a moment ago is not turned into a rejection.
  */
 export async function rejectPaymentProof(input: { proofId: string; reviewerId: string; reason: string }): Promise<void> {
-  if (onApi()) return apiRejectPaymentProof(input);
-  const reason = rejectionReason(input.reason);
-  if (!reason) throw new Error("Say why, in a few words: the family will read it.");
-  const { data, error } = await supabase()
-    .from("payment_proofs")
-    .update({ status: "rejected", reviewed_by: input.reviewerId, reviewed_at: new Date().toISOString(), rejection_reason: reason })
-    .eq("id", input.proofId)
-    .eq("status", "pending")
-    .select("id");
-  if (error) throw new Error(error.message);
-  if (!data || data.length === 0) throw new Error("That payment proof is no longer waiting for review.");
+  return apiRejectPaymentProof(input);
 }

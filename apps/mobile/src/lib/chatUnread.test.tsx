@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react-native";
 import * as shared from "@figbloom/shared";
 import { useChatUnread } from "./chatUnread";
-import { installPhonePollEnvironment, type AppStateLike } from "./pollEnv";
+import { installPhonePollEnvironment, PHONE_POLL_MS, type AppStateLike } from "./pollEnv";
 
 jest.mock("@figbloom/shared", () => ({
   ...jest.requireActual("@figbloom/shared"),
@@ -36,14 +36,14 @@ afterEach(() => {
 });
 
 describe("useChatUnread", () => {
-  it("rechecks every 20 s on Supabase, and stops the recheck and the live subscription on unmount", async () => {
+  it("rechecks on the badge interval, and stops the recheck and the live subscription on unmount", async () => {
     const stop = jest.fn();
     subscribeMock.mockReturnValue(stop);
     const { result, unmount } = renderHook(() => useChatUnread("t1"));
     await act(async () => { await jest.advanceTimersByTimeAsync(0); });
     expect(result.current).toBe(3);
     expect(countMock).toHaveBeenCalledTimes(1);
-    await act(async () => { await jest.advanceTimersByTimeAsync(20 * SECOND); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(PHONE_POLL_MS.badge); });
     expect(countMock).toHaveBeenCalledTimes(2);
 
     unmount();

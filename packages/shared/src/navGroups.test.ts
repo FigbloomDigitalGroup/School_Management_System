@@ -81,6 +81,27 @@ describe("the console menus", () => {
     expect(finance?.items.map((i) => i.to)).toEqual(["admin/fees", "admin/study-helper"]);
   });
 
+  it("keep the full administrators' pages together under School, sign-in invitations beside access", () => {
+    const school = groupNav(NAV.school_admin).find((s) => s.label === "School");
+    expect(school?.items.map((i) => i.to)).toEqual(["admin/reports", "admin/settings", "admin/access", "admin/sign-in-invitations", "admin/audit"]);
+  });
+
+  it("tell a school admin's two exam pages and two report pages apart by name", () => {
+    const label = (to: string) => NAV.school_admin.find((i) => i.to === to)?.label;
+    expect(label("admin/exams")).toBe("Term exams");
+    expect(label("admin/papers")).toBe("Exam papers");
+    expect(label("admin/reports")).toBe("School reports");
+    expect(label("admin/report-cards")).toBe("Report cards");
+    // The learner's and the teacher's own page of papers keeps the name they have always known it by.
+    expect(NAV.teacher.find((i) => i.to === "teacher/exams")?.label).toBe("Exams & tests");
+    expect(NAV.student.find((i) => i.to === "student/exams")?.label).toBe("Exams & tests");
+  });
+
+  it("keep a parent's child's clubs and teams with the rest of their child's pages", () => {
+    const myChild = groupNav(NAV.parent).find((s) => s.label === "My child");
+    expect(myChild?.items.map((i) => i.to)).toEqual(["parent/bus", "parent/health", "parent/items", "parent/behaviour", "parent/activities"]);
+  });
+
   it("never repeat a page within one menu", () => {
     for (const role of ROLES) {
       const tos = NAV[role].map((i) => i.to);

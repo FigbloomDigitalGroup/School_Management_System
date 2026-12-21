@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { canManageHomework, homeworkCapabilities } from "../capabilities";
 import {
   createHomework, deleteHomework, fetchHomeworkSubjectsForClass, fetchMyHomework, updateHomework,
@@ -67,7 +67,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   clearTeachingLookups();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("fetchMyHomework on API", () => {

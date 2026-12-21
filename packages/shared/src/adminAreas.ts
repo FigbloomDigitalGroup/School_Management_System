@@ -1,9 +1,7 @@
 import { apiFetchAccessPeople, apiFetchStaffAreas, apiSetStaffAreas } from "./api/accessApi";
 import { apiFetchSchoolTeacherOptions } from "./api/coursesApi";
 import { apiMyAdminAreas } from "./api/phoneOpenApi";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
-import { supabase } from "./supabase";
 import type { Role } from "./types";
 
 /**
@@ -161,7 +159,7 @@ export const ADMIN_AREA_PAGES: Record<AdminArea, { to: string; label: string }[]
   fees: [{ to: "admin/fees", label: "Fees" }],
   academics: [
     { to: "admin/classes", label: "Classes" }, { to: "admin/subjects", label: "Subjects" }, { to: "admin/courses", label: "Courses" },
-    { to: "admin/exams", label: "Exams" }, { to: "admin/papers", label: "Exams & tests" }, { to: "admin/report-cards", label: "Report cards" },
+    { to: "admin/exams", label: "Term exams" }, { to: "admin/papers", label: "Exam papers" }, { to: "admin/report-cards", label: "Report cards" },
     { to: "admin/performance", label: "Performance" }, { to: "admin/materials", label: "Learning materials" },
   ],
   attendance: [],
@@ -238,30 +236,17 @@ export function mayOpenAdminPage(access: AdminAccess, page: string): boolean {
  * `area.*` permissions in `tenantId`, or in the school the app has made active when it is not given; the Supabase path ignores it.
  */
 export async function fetchMyAdminAreas(tenantId?: string): Promise<AdminArea[]> {
-  if (onApi()) return apiMyAdminAreas(tenantId);
-  const { data, error } = await supabase().rpc("my_admin_areas");
-  if (error) throw new Error(error.message);
-  return sortAreas((data ?? []) as string[]);
+  return apiMyAdminAreas(tenantId);
 }
 
 /** Everyone's direct areas at a school, by profile (full admins only; RLS returns nothing to anyone else). */
 export async function fetchSchoolAdminAreas(tenantId: string): Promise<Map<string, AdminArea[]>> {
-  if (onApi()) return apiFetchStaffAreas();
-  const { data, error } = await supabase().from("staff_permissions").select("profile_id, area").eq("tenant_id", tenantId);
-  if (error) throw new Error(error.message);
-  const byProfile = new Map<string, string[]>();
-  for (const r of (data ?? []) as { profile_id: string; area: string }[]) {
-    byProfile.set(r.profile_id, [...(byProfile.get(r.profile_id) ?? []), r.area]);
-  }
-  return new Map([...byProfile].map(([id, areas]) => [id, sortAreas(areas)]));
+  return apiFetchStaffAreas();
 }
 
 /** Replaces a teacher's or other staff member's areas (set_staff_areas: full admins only, never your own). */
 export async function setStaffAreas(profileId: string, areas: readonly AdminArea[]): Promise<AdminArea[]> {
-  if (onApi()) return apiSetStaffAreas(profileId, areas);
-  const { data, error } = await supabase().rpc("set_staff_areas", { p_profile_id: profileId, p_areas: sortAreas(areas) });
-  if (error) throw new Error(error.message);
-  return sortAreas((data ?? []) as string[]);
+  return apiSetStaffAreas(profileId, areas);
 }
 
 // ---------------------------------------------------------------- school roles
@@ -277,19 +262,7 @@ export interface SchoolRole {
 /** The school's roles with who holds each (full admins only; RLS returns nothing to anyone else). */
 export async function fetchSchoolRoles(tenantId: string): Promise<SchoolRole[]> {
   // The API has no school roles (no write path): areas are given one person at a time.
-  if (onApi()) return [];
-  const [{ data: roles, error }, { data: held, error: heldError }] = await Promise.all([
-    supabase().from("school_roles").select("id, name, areas").eq("tenant_id", tenantId).order("name"),
-    supabase().from("staff_role_assignments").select("role_id, profile_id").eq("tenant_id", tenantId),
-  ]);
-  if (error) throw new Error(error.message);
-  if (heldError) throw new Error(heldError.message);
-  const holders = new Map<string, string[]>();
-  for (const a of (held ?? []) as { role_id: string; profile_id: string }[]) {
-    holders.set(a.role_id, [...(holders.get(a.role_id) ?? []), a.profile_id]);
-  }
-  return ((roles ?? []) as { id: string; name: string; areas: string[] }[])
-    .map((r) => ({ id: r.id, name: r.name, areas: sortAreas(r.areas), holderIds: holders.get(r.id) ?? [] }));
+  return [];
 }
 
 /** The role ids a person holds, from fetchSchoolRoles' answer. */
@@ -304,52 +277,26 @@ export function effectiveAreas(direct: readonly AdminArea[], roles: readonly Sch
 
 /** Creates a role (id null) or changes one; everyone holding it gets the new areas straight away. */
 export async function saveSchoolRole(tenantId: string, id: string | null, name: string, areas: readonly AdminArea[]): Promise<string> {
-  if (onApi()) throw new NotOnApiError("School roles");
-  const { data, error } = await supabase().rpc("save_school_role", { p_id: id, p_tenant_id: tenantId, p_name: name, p_areas: sortAreas(areas) });
-  if (error) throw new Error(error.message);
-  return data as string;
+  throw new NotOnApiError("School roles");
 }
 
 /** Deletes a role, taking its areas from everyone who held it; answers how many people that was. */
 export async function deleteSchoolRole(id: string): Promise<number> {
-  if (onApi()) throw new NotOnApiError("School roles");
-  const { data, error } = await supabase().rpc("delete_school_role", { p_id: id });
-  if (error) throw new Error(error.message);
-  return (data ?? 0) as number;
+  throw new NotOnApiError("School roles");
 }
 
 /** Replaces the school roles a teacher or other staff member holds (full admins only, never your own). */
 export async function setStaffRoles(profileId: string, roleIds: readonly string[]): Promise<string[]> {
-  if (onApi()) throw new NotOnApiError("School roles");
-  const { data, error } = await supabase().rpc("set_staff_roles", { p_profile_id: profileId, p_role_ids: [...roleIds] });
-  if (error) throw new Error(error.message);
-  return (data ?? []) as string[];
+  throw new NotOnApiError("School roles");
 }
 
 /** Names of teachers and other staff at a school, keyed by profile id. */
 export async function fetchSchoolStaffNames(tenantId: string): Promise<Map<string, string>> {
   // People with a sign-in only: the keys are sign-in ids, as areas are given to those.
-  if (onApi()) return new Map((await apiFetchAccessPeople(tenantId)).flatMap((p) => (p.userId ? [[p.userId, p.name] as const] : [])));
-  const { data, error } = await supabase()
-    .from("profiles")
-    .select("id, full_name")
-    .eq("tenant_id", tenantId)
-    .in("role", ["teacher", "staff"])
-    .returns<{ id: string; full_name: string }[]>();
-  if (error) throw new Error(error.message);
-  return new Map((data ?? []).map((p) => [p.id, p.full_name]));
+  return new Map((await apiFetchAccessPeople(tenantId)).flatMap((p) => (p.userId ? [[p.userId, p.name] as const] : [])));
 }
 
 /** Teachers at a school (`id`, `full_name`), ordered by name. On the API the id is the teacher's STAFF id (what a section's instructor is). */
 export async function fetchSchoolTeacherOptions(tenantId: string): Promise<{ id: string; full_name: string }[]> {
-  if (onApi()) return apiFetchSchoolTeacherOptions(tenantId);
-  const { data, error } = await supabase()
-    .from("profiles")
-    .select("id, full_name")
-    .eq("tenant_id", tenantId)
-    .eq("role", "teacher")
-    .order("full_name")
-    .returns<{ id: string; full_name: string }[]>();
-  if (error) throw error;
-  return data ?? [];
+  return apiFetchSchoolTeacherOptions(tenantId);
 }

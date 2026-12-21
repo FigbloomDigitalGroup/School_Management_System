@@ -1,8 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  arrangeRiders, breakdownAffected, enqueueRiderMark, fleetCapabilities, isApiError, onApi, riderMarkedAt, listTripRiders, markRider, pushRiderUpdates, reportBreakdown, stopsOfRiders, undoRiderMark,
-  type ArrangedRider, type RiderStatus, type Trip, type TripRider,
-} from "@figbloom/shared";
+import { arrangeRiders, breakdownAffected, enqueueRiderMark, fleetCapabilities, isApiError, riderMarkedAt, listTripRiders, markRider, pushRiderUpdates, reportBreakdown, stopsOfRiders, undoRiderMark, type ArrangedRider, type RiderStatus, type Trip, type TripRider } from "@figbloom/shared";
 import { queue } from "../../lib/queue";
 import { Avatar } from "../Avatar";
 
@@ -78,7 +75,7 @@ export function TripRiders({ trip, tenantId, stops, online, pos }: {
     setBusy(r.student_id);
     const input = { tenantId, tripId: trip.id, studentId: r.student_id, stopId: r.stop_id, status, markedAt: new Date().toISOString() };
     // On the new system an Undo is not a new mark: it takes back the mark in force, which needs the server's answer.
-    const undoing = onApi() && ((r.status === "alighted" && status === "boarded") || (r.status === "absent" && status === "expected"));
+    const undoing = ((r.status === "alighted" && status === "boarded") || (r.status === "absent" && status === "expected"));
     try {
       if (undoing) {
         if (!online) throw new Error("Undo needs a signal. Try again when you are back in range.");
@@ -95,7 +92,7 @@ export function TripRiders({ trip, tenantId, stops, online, pos }: {
         boarded_at: status === "boarded" ? p.boarded_at ?? at : status === "expected" ? null : p.boarded_at,
         alighted_at: status === "alighted" ? at : null,
         // the mark in force is a new one now (or none): its id is read again when an Undo needs it
-        ...(onApi() ? { undo_event_id: null } : {}),
+        ...({ undo_event_id: null }),
       } : p)) ?? prev);
     } catch (err) {
       setError(err instanceof Error ? `Could not mark ${r.full_name}: ${err.message}` : `Could not mark ${r.full_name}.`);

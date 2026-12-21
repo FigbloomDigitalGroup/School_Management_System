@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ADMIN_PAGE_AREA, mayOpenAdminPage } from "./adminAreas";
+import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./api/client";
+import { createMemoryTokenStore } from "./api/tokenStore";
 import { NAV } from "./auth";
+import { initBackend } from "./backend";
 import { PAGE_ABOUT } from "./guide";
 import { EdgeError } from "./edge";
 import {
@@ -9,9 +12,22 @@ import {
   readAccess, readApprovals, readLeaveForm, showsLeaveToApprove, showsStaffLeave, type LeaveApplicationDraft,
 } from "./hrLeave";
 
-// The calls go to the my-hr function; the answers are what HR's routes send.
-const mockInvoke = vi.hoisted(() => vi.fn());
-vi.mock("./edge", async (importOriginal) => ({ ...(await importOriginal<typeof import("./edge")>()), invokeEdge: mockInvoke }));
+import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "./testing/fakeApi";
+
+// The calls go to the API's HR leave routes; the answers are what HR's routes send.
+const T = "11111111-1111-4111-8111-111111111111";
+const U = "22222222-2222-4222-8222-222222222222";
+const APPROVALS = `/v1/tenants/${T}/me/hr/leave/approvals`;
+let api: FakeApi;
+function boot(routes: Record<string, FakeRoute>) {
+  api = createFakeApi(routes);
+  vi.stubGlobal("fetch", api.fetch);
+  initBackend({ kind: "api", apiUrl: BASE });
+  resetApiClient();
+  setApiTokenStore(createMemoryTokenStore({ token: "tok", expiresAt: "2099-01-01T00:00:00Z", userId: U }));
+  setApiActiveTenant(T);
+}
+afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); });
 
 describe("hr_leave_access, as the pages read it", () => {
   it("an unknown answer is off: the school's own form stays", () => {
@@ -124,27 +140,28 @@ describe("loading Leave to approve from HR", () => {
   const waiting = { approvals: [{ application_id: "a1", employee: { name: "Ann Wanjiru" }, leave_type: "Annual", start_date: "2026-11-09", end_date: "2026-11-11", days: 3 }] };
 
   it("asks HR's approvals route and returns what waits on this person", async () => {
-    mockInvoke.mockResolvedValue(waiting);
+    boot({ [`GET ${APPROVALS}`]: { body: waiting } });
     const state = await loadApprovals();
-    expect(mockInvoke).toHaveBeenCalledWith("my-hr", { route: "approvals" }, expect.anything());
+    expect(api.calls).toHaveLength(1);
+    expect(api.calls[0]).toMatchObject({ method: "GET", url: APPROVALS, headers: { "x-tenant-id": T } });
     expect(state).toMatchObject({ kind: "list", items: [{ id: "a1", employee: "Ann Wanjiru", type: "Annual", days: 3 }] });
   });
 
   it("says nothing is waiting when HR sends none", async () => {
-    mockInvoke.mockResolvedValue({ approvals: [] });
+    boot({ [`GET ${APPROVALS}`]: { body: { approvals: [] } } });
     expect(await loadApprovals()).toEqual({ kind: "empty" });
   });
 
   it("makes someone HR cannot match to one of its users a state of its own, not a failure", async () => {
-    mockInvoke.mockRejectedValue(new EdgeError(HR_CONNECT_ONCE, 409, false, "approver_not_linked"));
+    boot({ [`GET ${APPROVALS}`]: { status: 409, body: { error: { code: "approver_not_linked", message: HR_CONNECT_ONCE } } } });
     expect(await loadApprovals()).toEqual({ kind: "not_linked" });
   });
 
   it("passes any other refusal on in HR's own words", async () => {
-    mockInvoke.mockRejectedValue(new EdgeError("You can't approve leave for this school.", 403, false, "approver_no_access"));
+    boot({ [`GET ${APPROVALS}`]: { status: 403, body: { error: { code: "approver_no_access", message: "You can't approve leave for this school." } } } });
     await expect(loadApprovals()).rejects.toThrow("You can't approve leave for this school.");
-    mockInvoke.mockRejectedValue(new Error("Network request failed"));
-    await expect(loadApprovals()).rejects.toThrow("Network request failed");
+    boot({ [`GET ${APPROVALS}`]: { networkError: true } });
+    await expect(loadApprovals()).rejects.toThrow("Can't reach the server");
   });
 });
 

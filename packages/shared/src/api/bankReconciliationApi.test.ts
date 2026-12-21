@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import {
   apiGetBankStatement, apiIgnoreBankLine, apiImportBankStatement, apiListBankStatements, apiMatchBankLine,
@@ -31,7 +31,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const statement = { id: S1, bank_name: "KCB", account_number: "1102345678", row_count: 4, matched_count: 3, unmatched_count: 1, status: "open" };

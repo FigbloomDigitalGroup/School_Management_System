@@ -1,5 +1,5 @@
 ﻿import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { EdgeError } from "../edge";
 import { decideApproval, fetchApprovals, fetchHrLeaveAccess } from "../hrLeave";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
@@ -19,7 +19,7 @@ function boot(routes: Record<string, FakeRoute>) {
   setApiTokenStore(createMemoryTokenStore({ token: "tok", expiresAt: "2099-01-01T00:00:00Z", userId: U }));
   setApiActiveTenant(T);
 }
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); resetApiClient(); resetBackend(); });
 
 describe("HR leave approvals on the API build", () => {
   it("reads the caller's access in the active school's path", async () => {
@@ -48,7 +48,7 @@ describe("HR leave approvals on the API build", () => {
 
   it("keeps the Supabase path off the API client", async () => {
     boot({});
-    initBackend({ kind: "supabase" });
+    resetBackend();
     await expect(fetchHrLeaveAccess()).rejects.toThrow();
     expect(api.calls).toEqual([]);
   });

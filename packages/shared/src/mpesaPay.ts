@@ -1,7 +1,4 @@
 import { apiFetchMpesaPromptAvailable, apiFetchPaymentMethods, apiPayWithMpesa } from "./api/parentPayApi";
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
-import { EdgeError, invokeEdge } from "./edge";
 import { PAYMENT_FAILURES } from "./fees";
 import type { Payment } from "./types";
 
@@ -49,32 +46,6 @@ export interface PayOptions {
   timeoutMs?: number;
 }
 
-const START_TIMEOUT_MS = 30_000;
-/**
- * While waiting, once the prompt is this old, ask mpesa-stk-push to "check" the
- * payment every CHECK_EVERY_MS: it asks Daraja and settles a payment the callback
- * couldn't confirm (Daraja's sandbox throttles that query), exactly as the
- * callback would. Spaced out so the checks don't add to the throttling.
- */
-const CHECK_AFTER_MS = 25_000;
-const CHECK_EVERY_MS = 15_000;
-const CHECK_TIMEOUT_MS = 25_000;
-
-function aborted(): Error {
-  const err = new Error("Aborted");
-  err.name = "AbortError";
-  return err;
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(aborted()); return; }
-    const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
-    function onAbort() { clearTimeout(timer); reject(aborted()); }
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 type PaymentRow = Pick<Payment, "status" | "failure_reason" | "mpesa_receipt">;
 
 /** null while the payment is still pending. */
@@ -96,47 +67,10 @@ export function outcomeOf(row: PaymentRow): Exclude<PayResult, { kind: "unavaila
 
 /** Asks for the prompt, then waits for Safaricom's answer to appear on the payment row. */
 export async function payWithMpesa(input: PayInput, options: PayOptions = {}): Promise<PayResult> {
-  if (onApi()) return apiPayWithMpesa(input, options);
-  const { onPrompted, signal, intervalMs = 3000, timeoutMs = 90_000 } = options;
+  return apiPayWithMpesa(input, options);
 
-  let paymentId: string;
-  try {
-    const started = await invokeEdge<{ payment_id?: string }>(
-      "mpesa-stk-push",
-      { invoice_id: input.invoiceId, amount_cents: input.amountCents, msisdn: input.msisdn },
-      { timeoutMs: START_TIMEOUT_MS },
-    );
-    if (!started?.payment_id) return { kind: "rejected", message: "The payment could not be started. Try again." };
-    paymentId = started.payment_id;
-  } catch (err) {
-    // 503: the function says M-Pesa isn't set up for this school, or the gateway has nothing behind it.
-    if (err instanceof EdgeError && err.status === 503) return { kind: "unavailable" };
-    return { kind: "rejected", message: err instanceof Error ? err.message : "The payment could not be started. Try again." };
-  }
 
-  onPrompted?.();
 
-  const promptedAt = Date.now();
-  const deadline = promptedAt + timeoutMs;
-  let lastCheck = -Infinity;
-  for (;;) {
-    await sleep(intervalMs, signal);
-    if (Date.now() - promptedAt >= CHECK_AFTER_MS && Date.now() - lastCheck >= CHECK_EVERY_MS) {
-      lastCheck = Date.now();
-      // Best effort: whatever it answers, the payment row below is what counts.
-      await invokeEdge("mpesa-stk-push", { action: "check", payment_id: paymentId }, { timeoutMs: CHECK_TIMEOUT_MS, signal }).catch(() => undefined);
-      if (signal?.aborted) throw aborted();
-    }
-    // A lookup that fails (no signal for a moment) is not an answer: keep waiting.
-    const { data } = await supabase()
-      .from("payments")
-      .select("status, failure_reason, mpesa_receipt")
-      .eq("id", paymentId)
-      .maybeSingle<PaymentRow>();
-    const outcome = data ? outcomeOf(data) : null;
-    if (outcome) return outcome;
-    if (Date.now() >= deadline) return { kind: "unconfirmed" };
-  }
 }
 
 /**
@@ -147,7 +81,6 @@ export async function payWithMpesa(input: PayInput, options: PayOptions = {}): P
  */
 export function mpesaPromptState(backendOffers: boolean, answer: boolean | null | undefined): { offered: boolean; known: boolean } {
   if (!backendOffers) return { offered: false, known: true };
-  if (!onApi()) return { offered: true, known: true };
   if (answer === null || answer === undefined) return { offered: false, known: false };
   return { offered: answer, known: true };
 }
@@ -159,8 +92,7 @@ export function mpesaPromptState(backendOffers: boolean, answer: boolean | null 
  */
 export async function fetchMpesaPromptAvailable(tenantId: string, backendOffers: boolean): Promise<boolean> {
   if (!backendOffers) return false;
-  if (onApi()) return apiFetchMpesaPromptAvailable(tenantId);
-  return true;
+  return apiFetchMpesaPromptAvailable(tenantId);
 }
 
 export interface PaymentMethods {
@@ -174,13 +106,5 @@ export interface PaymentMethods {
 
 /** The school's own ways to pay (paybill, till, bank, a note), as set in admin Settings. null when none are set. On the API build they come from the school record (apiFetchPaymentMethods). */
 export async function fetchPaymentMethods(tenantId: string): Promise<PaymentMethods | null> {
-  if (onApi()) return apiFetchPaymentMethods(tenantId);
-  const { data } = await supabase()
-    .from("tenants")
-    .select("payment_paybill, payment_till, payment_bank_details, payment_notes")
-    .eq("id", tenantId)
-    .maybeSingle<{ payment_paybill: string | null; payment_till: string | null; payment_bank_details: string | null; payment_notes: string | null }>();
-  if (!data) return null;
-  const methods = { paybill: data.payment_paybill, till: data.payment_till, bank: data.payment_bank_details, notes: data.payment_notes };
-  return methods.paybill || methods.till || methods.bank ? methods : null;
+  return apiFetchPaymentMethods(tenantId);
 }

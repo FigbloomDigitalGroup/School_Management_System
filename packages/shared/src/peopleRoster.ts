@@ -2,10 +2,7 @@ import { apiClient } from "./api/client";
 import {
   apiAddLearner, apiFetchPeopleRoster, apiUpdateLearnerDetails, apiUpdateStaffDetails,
 } from "./api/peopleApi";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
-import { fetchAllRows } from "./paging";
-import { supabase } from "./supabase";
 import type { ClassGroup, Profile, Student, Subject } from "./types";
 
 /**
@@ -49,65 +46,16 @@ export interface PeopleRoster {
   subjectIdsByTeacher: Map<string, string[]>;
 }
 
-const STAFF_ROLES = ["school_admin", "teacher", "driver", "staff"] as const;
-
-type InvoiceRow = { student_id: string; total_cents: number; paid_cents: number };
-
 /** Everyone in the school, with what the People screen shows beside them. */
 export async function fetchPeopleRoster(tenantId: string): Promise<PeopleRoster> {
-  if (onApi()) return apiFetchPeopleRoster(tenantId);
-  const sb = supabase();
-  const { data: term, error: termError } = await sb.from("terms").select("id").eq("tenant_id", tenantId).eq("is_current", true).maybeSingle<{ id: string }>();
-  if (termError) throw new Error(termError.message);
+  return apiFetchPeopleRoster(tenantId);
 
-  const results = await Promise.all([
-    sb.from("classes").select("id,name").eq("tenant_id", tenantId).order("name").returns<Pick<ClassGroup, "id" | "name">[]>(),
-    // The API answers at most 1,000 rows and says nothing when it stops, so the learners, their invoices and their logins are read
-    // a page at a time (FIG-1416). A stable order (name, then id) keeps the pages from overlapping.
-    fetchAllRows<Omit<RosterLearner, "login_id">>((from, to) => sb
-      .from("students").select("id,admission_no,full_name,gender,class_id,boarding,avatar_url,profile_id").eq("tenant_id", tenantId).eq("active", true)
-      .order("full_name").order("id").range(from, to).returns<Omit<RosterLearner, "login_id">[]>()),
-    sb.from("profiles").select("id,full_name,role,staff_title,email,phone,login_id,avatar_url,photo_changed_at,handles_visitors")
-      .eq("tenant_id", tenantId).in("role", [...STAFF_ROLES]).order("full_name").returns<RosterStaff[]>(),
-    term
-      ? fetchAllRows<InvoiceRow>((from, to) => sb
-        .from("fee_invoices").select("student_id,total_cents,paid_cents").eq("tenant_id", tenantId).eq("term_id", term.id)
-        .order("id").range(from, to).returns<InvoiceRow[]>())
-      : Promise.resolve({ data: [] as InvoiceRow[], error: null }),
-    sb.from("subjects").select("*").eq("tenant_id", tenantId).order("name").returns<Subject[]>(),
-    sb.from("teacher_subjects").select("teacher_id, subject_id").eq("tenant_id", tenantId).returns<{ teacher_id: string; subject_id: string }[]>(),
-    fetchAllRows<{ id: string; login_id: string | null }>((from, to) => sb
-      .from("profiles").select("id,login_id").eq("tenant_id", tenantId).eq("role", "student")
-      .order("id").range(from, to).returns<{ id: string; login_id: string | null }[]>()),
-  ]);
   // A failed read must say so, not show up as an empty list: a column the database doesn't have yet (a migration not
   // pushed) otherwise looks like "no staff".
-  const failed = results.find((r) => r.error);
-  if (failed?.error) throw new Error(failed.error.message);
-  const [{ data: classRows }, { data: studentRows }, { data: staffRows }, { data: invoiceRows }, { data: subjectRows }, { data: teacherSubjectRows }, { data: studentProfileRows }] = results;
 
-  const feeByStudent = new Map<string, { total: number; paid: number }>();
-  for (const inv of invoiceRows ?? []) feeByStudent.set(inv.student_id, { total: inv.total_cents, paid: inv.paid_cents });
 
-  const loginIdByProfile = new Map<string, string | null>();
-  for (const p of studentProfileRows ?? []) loginIdByProfile.set(p.id, p.login_id);
 
-  const subjectIdsByTeacher = new Map<string, string[]>();
-  for (const row of teacherSubjectRows ?? []) {
-    const ids = subjectIdsByTeacher.get(row.teacher_id) ?? [];
-    ids.push(row.subject_id);
-    subjectIdsByTeacher.set(row.teacher_id, ids);
-  }
 
-  return {
-    classes: classRows ?? [],
-    students: (studentRows ?? []).map((s) => ({ ...s, login_id: s.profile_id ? loginIdByProfile.get(s.profile_id) ?? null : null })),
-    staff: staffRows ?? [],
-    feeByStudent,
-    feesReadable: true,
-    subjects: subjectRows ?? [],
-    subjectIdsByTeacher,
-  };
 }
 
 export interface LearnerDetailsChange {
@@ -137,46 +85,16 @@ export interface NewLearner {
 
 /** Admit a learner. Gives the new learner's id. */
 export async function addLearner(input: NewLearner): Promise<string> {
-  if (onApi()) return apiAddLearner(input);
-  const { data, error } = await supabase().from("students").insert({
-    tenant_id: input.tenantId,
-    admission_no: input.admissionNo,
-    full_name: input.fullName,
-    gender: input.gender,
-    class_id: input.classId,
-    boarding: input.boarding,
-    date_of_birth: input.dateOfBirth,
-    active: true,
-    home_address: input.home.address,
-    home_landmark: input.home.landmark,
-    home_lat: input.home.lat,
-    home_lng: input.home.lng,
-  }).select("id").single<{ id: string }>();
-  if (error) throw new Error(error.message);
-  return data.id;
+  return apiAddLearner(input);
 }
 
 /** A learner's details. `classId` left out (undefined) leaves their class as it is; null takes them out of it. */
 export async function updateLearnerDetails(studentId: string, change: LearnerDetailsChange): Promise<void> {
-  if (onApi()) return apiUpdateLearnerDetails(studentId, change);
-  const { error } = await supabase().from("students").update({
-    full_name: change.fullName,
-    admission_no: change.admissionNo,
-    gender: change.gender,
-    ...(change.classId !== undefined ? { class_id: change.classId } : {}),
-    boarding: change.boarding,
-  }).eq("id", studentId);
-  if (error) throw new Error(error.message);
+  return apiUpdateLearnerDetails(studentId, change);
 }
 
 export async function updateStaffDetails(profileId: string, change: { fullName: string; staffTitle: string | null; phone: string | null }): Promise<void> {
-  if (onApi()) return apiUpdateStaffDetails(profileId, change);
-  const { error } = await supabase().from("profiles").update({
-    full_name: change.fullName,
-    staff_title: change.staffTitle,
-    phone: change.phone,
-  }).eq("id", profileId);
-  if (error) throw new Error(error.message);
+  return apiUpdateStaffDetails(profileId, change);
 }
 
 /**
@@ -184,31 +102,22 @@ export async function updateStaffDetails(profileId: string, change: { fullName: 
  * photo clears the flag too, guard_profile_self_edit).
  */
 export async function reviewStaffPhoto(profileId: string, remove: boolean): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Reviewing a staff photo");
-  const { error } = await supabase().from("profiles")
-    .update(remove ? { avatar_url: null } : { photo_changed_at: null }).eq("id", profileId);
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Reviewing a staff photo");
 }
 
 /** Mark a teacher qualified, or no longer qualified, to teach a subject. */
 export async function setTeacherQualified(input: { tenantId: string; teacherId: string; subjectId: string; qualified: boolean }): Promise<void> {
-  if (onApi()) {
-    const cur = await apiClient().get("/v1/tenants/{tenantId}/staff/{staffId}/subjects", {
-      path: { tenantId: input.tenantId, staffId: input.teacherId },
-      tenantId: input.tenantId,
-    });
-    const next = new Set(cur.subject_ids);
-    if (input.qualified) next.add(input.subjectId);
-    else next.delete(input.subjectId);
-    await apiClient().put("/v1/tenants/{tenantId}/staff/{staffId}/subjects", {
-      path: { tenantId: input.tenantId, staffId: input.teacherId },
-      tenantId: input.tenantId,
-      body: { subject_ids: [...next] },
-    });
-    return;
-  }
-  const { error } = input.qualified
-    ? await supabase().from("teacher_subjects").insert({ tenant_id: input.tenantId, teacher_id: input.teacherId, subject_id: input.subjectId })
-    : await supabase().from("teacher_subjects").delete().eq("teacher_id", input.teacherId).eq("subject_id", input.subjectId);
-  if (error) throw new Error(error.message);
+  const cur = await apiClient().get("/v1/tenants/{tenantId}/staff/{staffId}/subjects", {
+    path: { tenantId: input.tenantId, staffId: input.teacherId },
+    tenantId: input.tenantId,
+  });
+  const next = new Set(cur.subject_ids);
+  if (input.qualified) next.add(input.subjectId);
+  else next.delete(input.subjectId);
+  await apiClient().put("/v1/tenants/{tenantId}/staff/{staffId}/subjects", {
+    path: { tenantId: input.tenantId, staffId: input.teacherId },
+    tenantId: input.tenantId,
+    body: { subject_ids: [...next] },
+  });
+  return;
 }

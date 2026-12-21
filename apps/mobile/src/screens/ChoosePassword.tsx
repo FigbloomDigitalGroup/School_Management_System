@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { ScrollView, Text, TextInput } from "react-native";
-import { apiChangePassword, apiPasswordProblem, isApiError, onApi, setMyPassword, userMessage } from "@figbloom/shared";
+import { apiChangePassword, apiPasswordProblem, isApiError, userMessage } from "@figbloom/shared";
 import { fontSize } from "../theme";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
@@ -31,7 +31,6 @@ export function ChoosePassword({ profileId, fullName, loginId, onDone, onLeave }
   onLeave: () => void | Promise<void>;
 }) {
   const { t, s } = useTheme();
-  const api = onApi();
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -48,18 +47,7 @@ export function ChoosePassword({ profileId, fullName, loginId, onDone, onLeave }
 
   async function submit() {
     setProblem(null);
-    if (api) return submitToApi();
-    if (password.length < 8) { setProblem({ on: "password", text: "At least 8 characters." }); return; }
-    if (password !== confirm) { setProblem({ on: "confirm", text: "The passwords don't match." }); return; }
-    setBusy(true);
-    try {
-      await setMyPassword(profileId, password);
-      onDone();
-    } catch (err) {
-      setProblem({ on: "form", text: err instanceof Error ? err.message : "Could not set the password." });
-    } finally {
-      setBusy(false);
-    }
+    return submitToApi();
   }
 
   /** The API's change: the given password and the new one. A wrong given password is a 401 that keeps the session. */
@@ -99,8 +87,7 @@ export function ChoosePassword({ profileId, fullName, loginId, onDone, onLeave }
         {loginId ? ` — you'll use it with ${loginId} from now on.` : "."}
       </Text>
 
-      {api && (
-        <Field
+      <Field
           label="The password you were given"
           secret
           autoComplete="current-password"
@@ -112,7 +99,6 @@ export function ChoosePassword({ profileId, fullName, loginId, onDone, onLeave }
           error={problem?.on === "current" ? problem.text : undefined}
           style={{ marginBottom: 14 }}
         />
-      )}
 
       <Field
         ref={passwordRef}
@@ -124,7 +110,7 @@ export function ChoosePassword({ profileId, fullName, loginId, onDone, onLeave }
         value={password}
         onChangeText={(v) => { setPassword(v); if (problem?.on === "password") setProblem(null); }}
         onSubmitEditing={() => confirmRef.current?.focus()}
-        hint={api ? "At least 10 characters, with letters and numbers." : "At least 8 characters."}
+        hint={"At least 10 characters, with letters and numbers."}
         error={problem?.on === "password" ? problem.text : undefined}
       />
 
@@ -136,7 +122,7 @@ export function ChoosePassword({ profileId, fullName, loginId, onDone, onLeave }
         returnKeyType="go"
         value={confirm}
         onChangeText={(v) => { setConfirm(v); if (problem?.on === "confirm") setProblem(null); }}
-        onSubmitEditing={() => { if (password && confirm && (!api || current) && !busy) void submit(); }}
+        onSubmitEditing={() => { if (password && confirm && (current) && !busy) void submit(); }}
         error={problem?.on === "confirm" ? problem.text : undefined}
         style={{ marginTop: 14 }}
       />
@@ -145,7 +131,7 @@ export function ChoosePassword({ profileId, fullName, loginId, onDone, onLeave }
         <Text accessibilityLiveRegion="polite" style={{ fontSize: fontSize.caption, color: t.status.warnInk, marginTop: 8 }}>{problem.text}</Text>
       )}
 
-      <Button label="Save and continue" loading={busy} disabled={!password || !confirm || (api && !current)} onPress={submit} style={{ marginTop: 20 }} />
+      <Button label="Save and continue" loading={busy} disabled={!password || !confirm || (!current)} onPress={submit} style={{ marginTop: 20 }} />
 
       <Button variant="quiet" tint={t.appSurface.inkMuted} label="Not you? Sign out" loading={leaving} onPress={leave} style={{ alignSelf: "center", marginTop: 12 }} />
     </ScrollView>

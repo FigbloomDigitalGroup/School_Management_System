@@ -6,10 +6,8 @@ import {
 } from "./api/fleetApi";
 import { apiListBusUpdates, apiMyChildBus, apiPollBusUpdates } from "./api/parentBusApi";
 import { apiReplaceRouteStops } from "./api/modulesApi";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
-import { writeErrorFrom, type WriteQueue } from "./queue";
-import { supabase } from "./supabase";
+import { type WriteQueue } from "./queue";
 import type { Route, RouteStop, Trip, TripDirection, Vehicle, VehicleAlert, VehicleAssignment } from "./types";
 
 /**
@@ -22,10 +20,7 @@ import type { Route, RouteStop, Trip, TripDirection, Vehicle, VehicleAlert, Vehi
 // ---------------------------------------------------------------- vehicles
 
 export async function listVehicles(tenantId: string): Promise<Vehicle[]> {
-  if (onApi()) return apiListVehicles(tenantId);
-  const { data, error } = await supabase().from("vehicles").select("*").eq("tenant_id", tenantId).order("plate_number");
-  if (error) throw error;
-  return (data ?? []) as Vehicle[];
+  return apiListVehicles(tenantId);
 }
 
 /**
@@ -38,61 +33,33 @@ export async function listVehicles(tenantId: string): Promise<Vehicle[]> {
  */
 export function subscribeVehiclePositions(tenantId: string, onUpdate: (vehicle: Vehicle) => void): () => void {
   // No realtime on the API: poll the newest position of each bus on a trip (about every 10 s).
-  if (onApi()) return apiPollVehiclePositions(tenantId, onUpdate);
-  const channel = supabase()
-    .channel(`fleet-positions-${tenantId}`)
-    .on(
-      "postgres_changes",
-      { event: "UPDATE", schema: "public", table: "vehicles", filter: `tenant_id=eq.${tenantId}` },
-      (payload) => onUpdate(payload.new as Vehicle),
-    )
-    .subscribe();
-  return () => { void supabase().removeChannel(channel); };
+  return apiPollVehiclePositions(tenantId, onUpdate);
 }
 
 export async function createVehicle(input: {
   tenantId: string; plateNumber: string; makeModel?: string; capacity?: number;
 }): Promise<Vehicle> {
-  if (onApi()) return apiCreateVehicle(input);
-  const { data, error } = await supabase().from("vehicles").insert({
-    tenant_id: input.tenantId, plate_number: input.plateNumber,
-    make_model: input.makeModel ?? null, capacity: input.capacity ?? null,
-  }).select("*").single<Vehicle>();
-  if (error) throw error;
-  return data;
+  return apiCreateVehicle(input);
 }
 
 export async function setVehicleActive(id: string, active: boolean): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Changing a vehicle");
-  const { error } = await supabase().from("vehicles").update({ active }).eq("id", id);
-  if (error) throw error;
+  throw new NotOnApiError("Changing a vehicle");
 }
 
 // ---------------------------------------------------------------- routes + stops
 
 export async function listRoutes(tenantId: string): Promise<Route[]> {
-  if (onApi()) return apiListRoutes(tenantId);
-  const { data, error } = await supabase().from("routes").select("*").eq("tenant_id", tenantId).order("name");
-  if (error) throw error;
-  return (data ?? []) as Route[];
+  return apiListRoutes(tenantId);
 }
 
 export async function createRoute(input: { tenantId: string; name: string; description?: string }): Promise<Route> {
-  if (onApi()) return apiCreateRoute(input);
-  const { data, error } = await supabase().from("routes").insert({
-    tenant_id: input.tenantId, name: input.name, description: input.description ?? null,
-  }).select("*").single<Route>();
-  if (error) throw error;
-  return data;
+  return apiCreateRoute(input);
 }
 
 export async function listRouteStops(routeId: string): Promise<RouteStop[]> {
   // On the API a route's stops are read in order (W2.5, `GET .../transport-routes/{routeId}/stops`); a stop with no position is left out,
   // because nothing can be drawn or steered to it. Saving them is not possible there (fleetCapabilities().routeStopEditor).
-  if (onApi()) return apiListRouteStops(routeId);
-  const { data, error } = await supabase().from("route_stops").select("*").eq("route_id", routeId).order("sequence");
-  if (error) throw error;
-  return (data ?? []) as RouteStop[];
+  return apiListRouteStops(routeId);
 }
 
 /**
@@ -108,20 +75,13 @@ export async function replaceRouteStops(
   /** `fare_band_id` (API only, ignored on Supabase): left out, a stop keeps its fare band; null takes it out of its band. */
   stops: { id?: string | null; name: string; lat: number; lng: number; fare_band_id?: string | null }[],
 ): Promise<void> {
-  if (onApi()) {
-    await apiReplaceRouteStops(
-      routeId,
-      stops.map((s) => ({ ...(s.id ? { id: s.id } : {}), name: s.name, lat: s.lat, lng: s.lng, ...(s.fare_band_id === undefined ? {} : { fare_band_id: s.fare_band_id }) })),
-      undefined,
-      tenantId,
-    );
-    return;
-  }
-  const { error } = await supabase().rpc("save_route_stops", {
-    p_route_id: routeId,
-    p_stops: stops.map((s) => ({ ...(s.id ? { id: s.id } : {}), name: s.name, lat: s.lat, lng: s.lng })),
-  });
-  if (error) throw error;
+  await apiReplaceRouteStops(
+    routeId,
+    stops.map((s) => ({ ...(s.id ? { id: s.id } : {}), name: s.name, lat: s.lat, lng: s.lng, ...(s.fare_band_id === undefined ? {} : { fare_band_id: s.fare_band_id }) })),
+    undefined,
+    tenantId,
+  );
+  return;
 }
 
 // ---------------------------------------------------------------- drivers + assignments
@@ -129,10 +89,7 @@ export async function replaceRouteStops(
 export interface DriverOption { id: string; full_name: string }
 
 export async function listDrivers(tenantId: string): Promise<DriverOption[]> {
-  if (onApi()) return apiListDrivers(tenantId);
-  const { data, error } = await supabase().from("profiles").select("id, full_name").eq("tenant_id", tenantId).eq("role", "driver").order("full_name");
-  if (error) throw error;
-  return (data ?? []) as DriverOption[];
+  return apiListDrivers(tenantId);
 }
 
 export interface AssignmentRow extends VehicleAssignment {
@@ -142,66 +99,36 @@ export interface AssignmentRow extends VehicleAssignment {
 }
 
 export async function listAssignments(tenantId: string): Promise<AssignmentRow[]> {
-  if (onApi()) return apiListAssignments(tenantId);
-  const { data, error } = await supabase()
-    .from("vehicle_assignments")
-    .select("*, vehicle:vehicles(plate_number), driver:profiles(id, full_name), route:routes(name)")
-    .eq("tenant_id", tenantId).eq("active", true);
-  if (error) throw error;
-  return (data ?? []) as unknown as AssignmentRow[];
+  return apiListAssignments(tenantId);
 }
 
 /** A vehicle may have only one active assignment (enforced by a DB constraint) — this replaces it. */
 export async function assignDriver(input: {
   tenantId: string; vehicleId: string; driverId: string; routeId: string | null;
 }): Promise<void> {
-  if (onApi()) return apiAssignDriver(input);
-  const { error: deactivateErr } = await supabase()
-    .from("vehicle_assignments").update({ active: false }).eq("vehicle_id", input.vehicleId).eq("active", true);
-  if (deactivateErr) throw deactivateErr;
-  const { error } = await supabase().from("vehicle_assignments").insert({
-    tenant_id: input.tenantId, vehicle_id: input.vehicleId, driver_id: input.driverId, route_id: input.routeId,
-  });
-  if (error) throw error;
+  return apiAssignDriver(input);
 }
 
 // ---------------------------------------------------------------- driver trip lifecycle
 
 /** The vehicle+route a signed-in driver is currently assigned to, if any. */
 export async function myAssignment(driverId: string): Promise<AssignmentRow | null> {
-  if (onApi()) return apiMyAssignment(driverId);
-  const { data, error } = await supabase()
-    .from("vehicle_assignments")
-    .select("*, vehicle:vehicles(plate_number), driver:profiles(id, full_name), route:routes(name)")
-    .eq("driver_id", driverId).eq("active", true).maybeSingle();
-  if (error) throw error;
-  return data as unknown as AssignmentRow | null;
+  return apiMyAssignment(driverId);
 }
 
 export async function myActiveTrip(driverId: string): Promise<Trip | null> {
-  if (onApi()) return apiMyActiveTrip(driverId);
-  const { data, error } = await supabase().from("trips").select("*").eq("driver_id", driverId).eq("status", "active").maybeSingle<Trip>();
-  if (error) throw error;
-  return data;
+  return apiMyActiveTrip(driverId);
 }
 
 export async function startTrip(input: {
   tenantId: string; vehicleId: string; routeId: string | null; driverId: string; direction: TripDirection;
 }): Promise<Trip> {
-  if (onApi()) return apiStartTrip(input);
-  const { data, error } = await supabase().from("trips").insert({
-    tenant_id: input.tenantId, vehicle_id: input.vehicleId, route_id: input.routeId,
-    driver_id: input.driverId, direction: input.direction,
-  }).select("*").single<Trip>();
-  if (error) throw error;
-  return data;
+  return apiStartTrip(input);
 }
 
 export async function endTrip(tripId: string, opts: { acknowledgeOpenRiders?: boolean } = {}): Promise<void> {
   // On the API an afternoon trip with children still marked on the bus is refused until the driver says so (OpenRidersError).
-  if (onApi()) return apiEndTrip(tripId, opts);
-  const { error } = await supabase().from("trips").update({ status: "completed", ended_at: new Date().toISOString() }).eq("id", tripId);
-  if (error) throw error;
+  return apiEndTrip(tripId, opts);
 }
 
 export interface LocationPingInput {
@@ -230,17 +157,10 @@ export function locationPingRow(input: LocationPingInput) {
 
 /** One GPS reading: recorded to history and mirrored onto vehicles.last_lat/last_lng for a cheap "where is it now" read. */
 export async function pingLocation(input: LocationPingInput): Promise<void> {
-  if (onApi()) return apiPingLocation(input);
-  const { error: insertErr } = await supabase().from("vehicle_locations").insert(locationPingRow(input));
-  if (insertErr) throw insertErr;
-  const { error: updateErr } = await supabase().from("vehicles").update({
-    last_lat: input.lat, last_lng: input.lng, last_ping_at: new Date().toISOString(),
-  }).eq("id", input.vehicleId);
-  if (updateErr) throw updateErr;
+  return apiPingLocation(input);
   // Families' "1 km away" / "running late" updates are worked out server-side
   // from this new position (supabase/functions/bus-tick). Fire and forget: a
   // missed tick only delays an update to the next ping, never the ping itself.
-  void supabase().functions.invoke("bus-tick", { body: { trip_id: input.tripId } }).catch(() => {});
 }
 
 // ---------------------------------------------------------------- bus updates
@@ -267,28 +187,13 @@ export interface BusUpdate {
 
 /** Today's updates for these children, newest first. RLS limits a family to their own. */
 export async function listBusUpdates(studentIds: string[], since: Date): Promise<BusUpdate[]> {
-  if (onApi()) return apiListBusUpdates(studentIds, since);
-  if (!studentIds.length) return [];
-  const { data, error } = await supabase().from("bus_updates").select("*")
-    .overlaps("student_ids", studentIds).gte("created_at", since.toISOString())
-    .order("created_at", { ascending: false }).limit(50).returns<BusUpdate[]>();
-  if (error) throw error;
-  return data ?? [];
+  return apiListBusUpdates(studentIds, since);
 }
 
 /** New updates as they're written. Realtime applies the same RLS, so only the family's own arrive. */
 export function subscribeBusUpdates(tenantId: string, onInsert: (u: BusUpdate) => void): () => void {
   // No realtime on the API: the family's newest notifications every 10 s (api/parentBusApi.ts, api/poll.ts).
-  if (onApi()) return apiPollBusUpdates(onInsert);
-  const channel = supabase()
-    .channel(`bus-updates-${tenantId}-${Date.now()}-${Math.random().toString(36).slice(2)}`)
-    .on(
-      "postgres_changes",
-      { event: "INSERT", schema: "public", table: "bus_updates", filter: `tenant_id=eq.${tenantId}` },
-      (payload) => onInsert(payload.new as BusUpdate),
-    )
-    .subscribe();
-  return () => { void supabase().removeChannel(channel); };
+  return apiPollBusUpdates(onInsert);
 }
 
 /** "Bus is 1 km away" -> "Amani's bus is 1 km away" (bus-tick's personalise, client side). */
@@ -325,10 +230,7 @@ export interface TripRider {
 
 /** Everyone on, or assigned to, this trip's bus. */
 export async function listTripRiders(tripId: string): Promise<TripRider[]> {
-  if (onApi()) return apiListTripRiders(tripId);
-  const { data, error } = await supabase().rpc("trip_rider_list", { p_trip_id: tripId });
-  if (error) throw error;
-  return (data ?? []) as TripRider[];
+  return apiListTripRiders(tripId);
 }
 
 /** Where a child stands on the driver's list. */
@@ -407,8 +309,7 @@ export function riderMarkRow(input: RiderMarkInput): {
 /** Pushes the trip's unsent rider and breakdown updates to families' phones. Fire and forget. */
 export function pushRiderUpdates(tripId: string): void {
   // On the API the server tells the families itself, in the same request as the mark.
-  if (onApi()) return;
-  void supabase().functions.invoke("rider-update", { body: { trip_id: tripId } }).catch(() => {});
+  return;
 }
 
 /**
@@ -418,10 +319,7 @@ export function pushRiderUpdates(tripId: string): void {
  * no" (the child isn't on this route), which holding would never fix.
  */
 export async function markRider(input: RiderMarkInput): Promise<void> {
-  if (onApi()) return apiMarkRider(input);
-  const { error, status } = await supabase().from("trip_riders").upsert(riderMarkRow(input), { onConflict: "trip_id,student_id" });
-  if (error) throw writeErrorFrom(error, status);
-  pushRiderUpdates(input.tripId);
+  return apiMarkRider(input);
 }
 
 /**
@@ -429,19 +327,12 @@ export async function markRider(input: RiderMarkInput): Promise<void> {
  * original event is kept; the child can be marked again. On Supabase "Undo" is `markRider` with the earlier status, so this throws there.
  */
 export async function undoRiderMark(input: { tenantId: string; tripId: string; eventId: string }): Promise<void> {
-  if (!onApi()) throw new NotOnApiError("Taking a mark back by event");
   return apiUndoRiderMark(input);
 }
 
 /** Tells the office and the affected families the bus has broken down. Returns how many children's families were told. */
 export async function reportBreakdown(input: { tripId: string; note: string; lat: number | null; lng: number | null }): Promise<number> {
-  if (onApi()) return apiReportBreakdown(input);
-  const { data, error } = await supabase().rpc("report_breakdown", {
-    p_trip_id: input.tripId, p_note: input.note, p_lat: input.lat, p_lng: input.lng,
-  });
-  if (error) throw error;
-  pushRiderUpdates(input.tripId);
-  return ((data ?? []) as { notified: number }[])[0]?.notified ?? 0;
+  return apiReportBreakdown(input);
 }
 
 // ---------------------------------------------------------------- live route maps
@@ -462,38 +353,17 @@ export interface BusOnRoute {
 export interface DriverProfile { id: string; name: string; avatarUrl: string | null; title: string | null }
 
 /**
- * Drivers by id, for anyone in the school -- via driver_profiles() (see
- * 20261007000000_driver_profiles.sql), since parents and students can't read a
- * driver's profile row directly. Name, photo and title only.
- */
-async function driverProfiles(ids: string[]): Promise<Map<string, DriverProfile>> {
-  const unique = [...new Set(ids)];
-  if (!unique.length) return new Map();
-  const { data, error } = await supabase().rpc("driver_profiles", { driver_ids: unique });
-  if (error) throw error;
-  const rows = (data ?? []) as { id: string; full_name: string; avatar_url: string | null; staff_title: string | null }[];
-  return new Map(rows.map((d) => [d.id, { id: d.id, name: d.full_name, avatarUrl: d.avatar_url, title: d.staff_title }]));
-}
-
-/**
  * Active trips' directions by vehicle — RLS limits a family to their own
  * child's route. trips isn't in the realtime publication, so live maps poll
  * this to notice a bus turning round.
  */
 export async function activeDirections(): Promise<Map<string, TripDirection>> {
-  if (onApi()) return apiActiveDirections();
-  const { data } = await supabase().from("trips").select("vehicle_id, direction").eq("status", "active")
-    .returns<{ vehicle_id: string; direction: TripDirection }[]>();
-  return new Map((data ?? []).map((t) => [t.vehicle_id, t.direction]));
+  return apiActiveDirections();
 }
 
 /** The trips on the road now, for the office's live rider lists (trips isn't in realtime, so it polls). */
 export async function listActiveTrips(tenantId: string): Promise<Trip[]> {
-  if (onApi()) return apiListActiveTrips(tenantId);
-  const { data, error } = await supabase().from("trips").select("*").eq("tenant_id", tenantId).eq("status", "active")
-    .order("started_at").returns<Trip[]>();
-  if (error) throw error;
-  return data ?? [];
+  return apiListActiveTrips(tenantId);
 }
 
 /**
@@ -508,30 +378,7 @@ export function stopsInTravelOrder<T extends { sequence: number }>(stops: T[], d
 
 /** Every active vehicle in the school with its current assignment — the admin and teacher fleet maps. */
 export async function listBusesOnRoutes(tenantId: string): Promise<BusOnRoute[]> {
-  if (onApi()) return apiListBusesOnRoutes(tenantId);
-  const [vehicles, directions, { data: assignments, error }] = await Promise.all([
-    listVehicles(tenantId),
-    activeDirections(),
-    supabase()
-      .from("vehicle_assignments")
-      .select("vehicle_id, driver_id, route:routes(id, name, route_stops(*))")
-      .eq("tenant_id", tenantId).eq("active", true)
-      .returns<{ vehicle_id: string; driver_id: string; route: { id: string; name: string; route_stops: RouteStop[] } | null }[]>(),
-  ]);
-  if (error) throw error;
-  const drivers = await driverProfiles((assignments ?? []).map((a) => a.driver_id));
-  const byVehicle = new Map((assignments ?? []).map((a) => [a.vehicle_id, a]));
-  return vehicles.filter((v) => v.active).map((vehicle) => {
-    const a = byVehicle.get(vehicle.id);
-    return {
-      vehicle,
-      driverName: (a && drivers.get(a.driver_id)?.name) ?? null,
-      driver: (a && drivers.get(a.driver_id)) ?? null,
-      route: a?.route ? { id: a.route.id, name: a.route.name } : null,
-      stops: [...(a?.route?.route_stops ?? [])].sort((x, y) => x.sequence - y.sequence),
-      direction: directions.get(vehicle.id) ?? null,
-    };
-  });
+  return apiListBusesOnRoutes(tenantId);
 }
 
 /** Metres between two points (haversine) — good to a few metres at bus-route scale. */
@@ -613,39 +460,10 @@ export interface ChildBus {
 
 /** The child's bus (as a BusOnRoute) and their own stop, via student_transport — null if not on a route. */
 export async function myChildBus(studentId: string): Promise<ChildBus | null> {
-  if (onApi()) return apiMyChildBus(studentId);
-  const { data: link, error: linkErr } = await supabase()
-    .from("student_transport")
-    .select("route_id, stop_id, routes(name), route_stops(id, name, lat, lng)")
-    .eq("student_id", studentId)
-    .maybeSingle<{ route_id: string; stop_id: string | null; routes: { name: string } | null; route_stops: { id: string; name: string; lat: number; lng: number } | null }>();
-  if (linkErr) throw linkErr;
-  if (!link) return null;
+  return apiMyChildBus(studentId);
 
-  const [{ data: assignments }, stops, directions] = await Promise.all([
-    supabase()
-      .from("vehicle_assignments")
-      .select("driver_id, vehicle:vehicles(*)")
-      .eq("route_id", link.route_id).eq("active", true)
-      .returns<{ driver_id: string; vehicle: Vehicle | null }[]>(),
-    listRouteStops(link.route_id),
-    activeDirections(),
-  ]);
 
-  const routeName = link.routes?.name ?? "Route";
   // A route can have more than one bus on it (a big route, a spare): follow the one most recently on the road.
-  const assignment = [...(assignments ?? [])].sort((a, b) =>
-    (b.vehicle?.last_ping_at ?? "").localeCompare(a.vehicle?.last_ping_at ?? ""))[0];
-  const vehicle = assignment?.vehicle ?? null;
-  const driver = assignment ? ((await driverProfiles([assignment.driver_id])).get(assignment.driver_id) ?? null) : null;
-  const driverName = driver?.name ?? null;
-  return {
-    routeName, driverName, vehicle,
-    stop: link.route_stops,
-    bus: vehicle
-      ? { vehicle, driverName, driver, route: { id: link.route_id, name: routeName }, stops, direction: directions.get(vehicle.id) ?? null }
-      : null,
-  };
 }
 
 // ---------------------------------------------------------------- alerts (phase 5)
@@ -657,34 +475,15 @@ export interface AlertRow extends VehicleAlert {
 /** Speeding or off-route alerts raised by the vehicle_locations trigger — see the fleet_alerts migration. */
 export async function listAlerts(tenantId: string, onlyOpen = true): Promise<AlertRow[]> {
   // On the API the alerts are the drivers' breakdown reports (incidents); there are no speeding or off-route alerts.
-  if (onApi()) return apiListAlerts(tenantId, onlyOpen);
-  let query = supabase().from("vehicle_alerts").select("*, vehicle:vehicles(plate_number)").eq("tenant_id", tenantId).order("created_at", { ascending: false });
-  if (onlyOpen) query = query.is("acknowledged_at", null);
-  const { data, error } = await query;
-  if (error) throw error;
-  return (data ?? []) as unknown as AlertRow[];
+  return apiListAlerts(tenantId, onlyOpen);
 }
 
 export async function acknowledgeAlert(alertId: string, byProfileId: string, tripId?: string | null): Promise<void> {
-  if (onApi()) return apiAcknowledgeAlert(alertId, tripId ?? undefined);
-  const { error } = await supabase()
-    .from("vehicle_alerts")
-    .update({ acknowledged_at: new Date().toISOString(), acknowledged_by: byProfileId })
-    .eq("id", alertId);
-  if (error) throw error;
+  return apiAcknowledgeAlert(alertId, tripId ?? undefined);
 }
 
 export function subscribeVehicleAlerts(tenantId: string, onInsert: (alert: VehicleAlert) => void): () => void {
-  if (onApi()) return apiPollAlerts(tenantId, onInsert);
-  const channel = supabase()
-    .channel(`fleet-alerts-${tenantId}`)
-    .on(
-      "postgres_changes",
-      { event: "INSERT", schema: "public", table: "vehicle_alerts", filter: `tenant_id=eq.${tenantId}` },
-      (payload) => onInsert(payload.new as VehicleAlert),
-    )
-    .subscribe();
-  return () => { void supabase().removeChannel(channel); };
+  return apiPollAlerts(tenantId, onInsert);
 }
 
 // ---------------------------------------------------------------- trip history / replay
@@ -699,31 +498,14 @@ export interface TripRow extends Trip {
 
 /** Most recent trips first, across the whole fleet or just one vehicle. */
 export async function listTrips(tenantId: string, vehicleId?: string, limitTo = 50): Promise<TripRow[]> {
-  if (onApi()) return apiListTrips(tenantId, vehicleId, limitTo);
-  let query = supabase()
-    .from("trips")
-    .select("*, vehicle:vehicles(plate_number), driver:profiles(full_name), route:routes(name), vehicle_alerts(count)")
-    .eq("tenant_id", tenantId)
-    .order("started_at", { ascending: false })
-    .limit(limitTo);
-  if (vehicleId) query = query.eq("vehicle_id", vehicleId);
-  const { data, error } = await query;
-  if (error) throw error;
-  return ((data ?? []) as unknown as (TripRow & { vehicle_alerts: { count: number }[] })[]).map((t) => ({
-    ...t, alertCount: t.vehicle_alerts[0]?.count ?? 0,
-  }));
+  return apiListTrips(tenantId, vehicleId, limitTo);
 }
 
 export interface TripPoint { lat: number; lng: number; speed_kmh: number | null; recorded_at: string }
 
 /** The recorded path for one trip, oldest first — what a replay scrubs across. */
 export async function fetchTripPath(tripId: string): Promise<TripPoint[]> {
-  if (onApi()) return apiFetchTripPath(tripId);
-  const { data, error } = await supabase()
-    .from("vehicle_locations").select("lat,lng,speed_kmh,recorded_at").eq("trip_id", tripId)
-    .order("recorded_at", { ascending: true }).returns<TripPoint[]>();
-  if (error) throw error;
-  return data ?? [];
+  return apiFetchTripPath(tripId);
 }
 
 // ---------------------------------------------------------------- what the driver's screen holds for later, and what it shows from the manifest
@@ -733,7 +515,6 @@ export async function fetchTripPath(tripId: string): Promise<TripPoint[]> {
  * fixed now (the server refuses a fix older than 10 minutes, so a longer dead zone loses its history).
  */
 export async function enqueueLocationPing(queue: Pick<WriteQueue, "enqueue" | "enqueueApi">, input: LocationPingInput): Promise<unknown> {
-  if (!onApi()) return queue.enqueue("vehicle_locations", [locationPingRow(input)]);
   return queue.enqueueApi("vehicle_locations", {
     op: "driver-location", params: { tenantId: input.tenantId, tripId: input.tripId }, body: locationBody(input), idempotencyKey: input.idempotencyKey,
   });
@@ -741,7 +522,6 @@ export async function enqueueLocationPing(queue: Pick<WriteQueue, "enqueue" | "e
 
 /** Holds a child's mark for later. An "Undo" is never held: it needs the server's answer, so it needs a signal. */
 export async function enqueueRiderMark(queue: Pick<WriteQueue, "enqueue" | "enqueueApi">, input: RiderMarkInput): Promise<unknown> {
-  if (!onApi()) return queue.enqueue("trip_riders", [riderMarkRow(input)]);
   return queue.enqueueApi("trip_riders", {
     op: "trip-event", params: { tenantId: input.tenantId, tripId: input.tripId }, body: riderMarkEventBody(input), idempotencyKey: input.idempotencyKey,
   });

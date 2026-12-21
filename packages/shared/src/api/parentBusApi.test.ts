@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { isNotOnApiError } from "../capabilities";
 import { fetchCallLog, fetchRunningLiveClasses, setCallStatus, subscribeLiveClasses, subscribeMyCalls } from "../calls";
 import { listBusUpdates, myChildBus, subscribeBusUpdates } from "../fleet";
@@ -30,7 +30,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const ride = (o: Record<string, unknown> = {}) => ({
