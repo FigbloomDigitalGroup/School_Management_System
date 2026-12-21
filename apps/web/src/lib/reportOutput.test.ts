@@ -1,0 +1,139 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { ReportSheet } from "../components/report/ReportSheet";
+import { ReportTable } from "../components/report/ReportTable";
+import { printedOnText, reportCsv, reportFileName, reportIsEmpty, reportPrintTitle, reportRowCount, type ReportSpec } from "./reportOutput";
+
+interface Row { name: string; owed: number; note?: string }
+
+const BOM = String.fromCharCode(0xfeff);
+
+const spec: ReportSpec<Row> = {
+  title: "Fee balances",
+  subtitle: "Term 2 2026",
+  columns: [
+    { key: "name", header: "Learner", text: (r) => r.name },
+    { key: "owed", header: "Owed (KSh)", align: "right", text: (r) => r.owed.toLocaleString("en-US") },
+  ],
+  groups: [
+    { heading: "Form 1 East", rows: [{ name: "Amina Ochieng", owed: 1200 }, { name: "Brian, Kamau", owed: 0 }], totals: ["2 learners", "1,200"] },
+    { heading: "Form 1 West", rows: [{ name: "=cmd|' /C calc'!A0", owed: 300 }], totals: ["1 learner", "300"] },
+  ],
+  totals: ["3 learners", "1,500"],
+  note: "Balances are for the term only.",
+};
+
+describe("reportCsv", () => {
+  it("puts the group heading in the first column and writes every row once", () => {
+    const lines = reportCsv(spec, "Class").split("\r\n");
+    expect(lines[0]).toBe(`${BOM}Class,Learner,Owed (KSh)`);
+    expect(lines[1]).toBe("Form 1 East,Amina Ochieng,\"1,200\"");
+    expect(lines[2]).toBe("Form 1 East,\"Brian, Kamau\",0");
+    expect(lines).toHaveLength(5); // the header, three rows, and the empty piece after the last CRLF
+  });
+
+  it("defuses a name that would run as a spreadsheet formula", () => {
+    expect(reportCsv(spec, "Class")).toContain("'=cmd|' /C calc'!A0");
+  });
+
+  it("leaves the totals lines out: a spreadsheet adds its own", () => {
+    const csv = reportCsv(spec, "Class");
+    expect(csv).not.toContain("2 learners");
+    expect(csv).not.toContain("1,500");
+  });
+
+  it("has no group column for an ungrouped report", () => {
+    const flat: ReportSpec<Row> = { ...spec, groups: [{ rows: [{ name: "Amina", owed: 5 }] }] };
+    expect(reportCsv(flat).split("\r\n").slice(0, 2)).toEqual([`${BOM}Learner,Owed (KSh)`, "Amina,5"]);
+  });
+});
+
+describe("reportIsEmpty and reportRowCount", () => {
+  it("counts rows across groups and is empty only when every group is", () => {
+    expect(reportRowCount(spec)).toBe(3);
+    expect(reportIsEmpty(spec)).toBe(false);
+    expect(reportIsEmpty({ groups: [] })).toBe(true);
+    expect(reportIsEmpty({ groups: [{ heading: "A", rows: [] }, { heading: "B", rows: [] }] })).toBe(true);
+  });
+});
+
+describe("reportFileName", () => {
+  it("makes a plain lower-case name from its parts and skips empty ones", () => {
+    expect(reportFileName(["Kijani Ridge", "Term 2", null, "fee balances"])).toBe("kijani-ridge-term-2-fee-balances.csv");
+  });
+
+  it("folds accents and drops anything that could be a path", () => {
+    expect(reportFileName(["../Étoile/School"], "csv")).toBe("etoile-school.csv");
+    expect(reportFileName(["a"], "x/../y")).toBe("a.xy");
+  });
+
+  it("never returns an empty stem", () => {
+    expect(reportFileName([null, "", "///"])).toBe("report.csv");
+  });
+});
+
+describe("print title and date", () => {
+  it("joins the non-empty parts", () => {
+    expect(reportPrintTitle(["Fee balances", " Kijani Ridge ", undefined, ""])).toBe("Fee balances · Kijani Ridge");
+  });
+
+  it("writes the printed-on date in full", () => {
+    expect(printedOnText(new Date(2026, 11, 22))).toMatch(/22 December 2026/);
+  });
+});
+
+describe("ReportSheet (the printed page)", () => {
+  const html = renderToStaticMarkup(createElement(ReportSheet<Row>, { spec, schoolName: "Kijani Ridge", printedOn: "22 December 2026", breakBetweenGroups: true, numbered: true }));
+
+  it("names the school, the report, the period and the date", () => {
+    expect(html).toContain("Kijani Ridge");
+    expect(html).toContain("Fee balances");
+    expect(html).toContain("Term 2 2026 · printed 22 December 2026");
+  });
+
+  it("draws a table per group with its heading and totals, and the report-wide totals as one line", () => {
+    expect(html).toContain("Form 1 East");
+    expect(html).toContain("Form 1 West");
+    expect(html).toContain("<tfoot>");
+    expect(html).toContain("Total — Learner: 3 learners · Owed (KSh): 1,500");
+    expect(html).toContain("Balances are for the term only.");
+  });
+
+  it("starts every group after the first on a new page, and numbers the rows from 1 in each group", () => {
+    expect(html.match(/report-print-break/g)).toHaveLength(1);
+    expect(html).toContain("No.");
+  });
+
+  it("does not break between groups unless asked to", () => {
+    const flat = renderToStaticMarkup(createElement(ReportSheet<Row>, { spec, schoolName: "S", printedOn: "d" }));
+    expect(flat).not.toContain("report-print-break");
+  });
+
+  it("says so when a group has nothing in it", () => {
+    const one: ReportSpec<Row> = { ...spec, totals: undefined, groups: [{ heading: "Empty class", rows: [] }] };
+    expect(renderToStaticMarkup(createElement(ReportSheet<Row>, { spec: one, schoolName: "S", printedOn: "d" }))).toContain("Nothing to list.");
+  });
+});
+
+describe("ReportTable (the screen)", () => {
+  it("draws the same rows, and a column's own render when it has one", () => {
+    const withRender: ReportSpec<Row> = {
+      ...spec,
+      columns: [{ ...spec.columns[0]!, render: (r) => createElement("b", null, `*${r.name}*`) }, spec.columns[1]!],
+    };
+    const html = renderToStaticMarkup(createElement(ReportTable<Row>, { spec: withRender, rowKey: (r) => r.name, empty: { title: "None" } }));
+    expect(html).toContain("<b>*Amina Ochieng*</b>");
+    expect(html).toContain("1,200");
+    expect(html).toContain("Form 1 West");
+  });
+
+  it("shows what to do about an empty report instead of an empty table", () => {
+    const html = renderToStaticMarkup(createElement(ReportTable<Row>, {
+      spec: { ...spec, groups: [] }, rowKey: (r) => r.name, empty: { title: "Nobody owes anything", body: "Every balance is cleared." },
+    }));
+    expect(html).toContain("Nobody owes anything");
+    expect(html).toContain("Every balance is cleared.");
+    expect(html).not.toContain("<table");
+  });
+});

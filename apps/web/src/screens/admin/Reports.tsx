@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { fetchTermReport, formatMoney, gradeFor, type TermReport } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
@@ -6,7 +7,9 @@ import { Skeleton, TableSkeleton } from "../../components/ui/Skeleton";
 import { DataTable, Mono } from "../../components/ui/DataTable";
 import { useAsync } from "../../lib/useAsync";
 import { useTenantSession } from "../../lib/sessionContext";
+import { ReportActions } from "../../components/report/ReportActions";
 import { CbeReport } from "./CbeReport";
+import { termSummarySpec } from "./TermSummaryReport";
 
 /**
  * Where a principal looks back over the term instead of at today — attendance
@@ -16,6 +19,8 @@ import { CbeReport } from "./CbeReport";
 export function AdminReports() {
   const { tenant } = useTenantSession();
   const { data, loading, error } = useAsync(() => fetchTermReport(tenant.id, tenant.country), [tenant.id, tenant.country]);
+
+  const summary = useMemo(() => termSummarySpec(data ?? null, tenant.country), [data, tenant.country]);
 
   const overallAttendance = data && data.attendanceOverall.total > 0
     ? Math.round((data.attendanceOverall.present / data.attendanceOverall.total) * 100)
@@ -30,6 +35,7 @@ export function AdminReports() {
         eyebrow="School · reports"
         title="School reports"
         blurb={data?.term ? `${data.term.name} so far — attendance, fee collection and the latest published exam.` : "Loading reports…"}
+        actions={<ReportActions spec={summary} schoolName={tenant.name} fileParts={[tenant.name, data?.term?.name, "term report"]} csvLabel="Download term report (CSV)" printLabel="Print term report" />}
       />
 
       <div className="px-7 py-6">
