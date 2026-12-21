@@ -1,6 +1,6 @@
 import {
-  parseShillings, targetYearLabel, yearLabel, yearSortKey,
-  type ApiFee, type ApiFeeCategory, type FeeAudienceValue, type FeeFrequencyValue, type FeeUnitPeriodValue, type NewStructuredFee, type YearGroup,
+  LEVEL_ORDER, isValidYear, parseShillings, targetYearLabel, yearGroupKey, yearLabel, yearSortKey,
+  type ApiFee, type ApiFeeCategory, type ClassLevel, type FeeAudienceValue, type FeeFrequencyValue, type FeeUnitPeriodValue, type NewStructuredFee, type YearGroup,
   type apiUpdateFee,
 } from "@figbloom/shared";
 
@@ -35,8 +35,9 @@ export const MAX_AMOUNT_MINOR = 100_000_000_000;
 // ---------------------------------------------------------------- who pays, how often
 
 /**
- * The year groups a fee can be aimed at: one per year NUMBER, because the API's year-group rule is the number alone (Grade 4 and Form 4
- * are both 4). Where a school runs two levels with the same number, the option names both so nobody is surprised.
+ * The year groups a fee can be aimed at when only the year NUMBER is known (Grade 4 and Form 4 are both 4): one per number. Where a school runs
+ * two levels with the same number, the option names both so nobody is surprised. A fee made before it could name a level (and the uniform price
+ * list) still means this: every class at that number. The Fee structure form now picks real year groups (`yearChoices`).
  */
 export function yearOptions(groups: readonly YearGroup[]): { value: string; label: string; year: number }[] {
   const byYear = new Map<number, YearGroup[]>();
@@ -46,18 +47,65 @@ export function yearOptions(groups: readonly YearGroup[]): { value: string; labe
   return [...byYear.entries()].map(([year, list]) => ({ value: String(year), year, label: list.map((g) => yearLabel(g.level, g.year)).join(" / ") }));
 }
 
+/** One year group a fee can name: a level and a year, so "Grade 1" is not "Playgroup", "PP1" or "Form 1" (all of which are year 1). */
+export interface YearChoice { value: string; level: ClassLevel; year: number; label: string }
+
+/** The school's year groups, youngest first, each by its own name ("Playgroup", "PP1", "Grade 1", "Form 1"). The value is `level:year`. */
+export function yearChoices(groups: readonly YearGroup[]): YearChoice[] {
+  return [...groups]
+    .sort((a, b) => yearSortKey(a.level, a.year) - yearSortKey(b.level, b.year))
+    .map((g) => ({ value: yearGroupKey(g.level, g.year), level: g.level, year: g.year, label: yearLabel(g.level, g.year) }));
+}
+
+/**
+ * What a year group value of the form stands for. `level:year` ("primary:1") is one year group: the fee reaches that level's classes at that
+ * year. A bare number ("1") is every class at that year number, whatever its level: what every fee made before levels could be named meant,
+ * and still means. Null when it is neither.
+ */
+export function readYearChoice(value: string): { formLevel: number; educationLevel: ClassLevel | null } | null {
+  const grouped = /^([a-z_]+):(\d{1,2})$/.exec(value);
+  if (grouped) {
+    const level = LEVEL_ORDER.find((l) => l === grouped[1]);
+    const year = Number(grouped[2]);
+    return level && isValidYear(level, year) ? { formLevel: year, educationLevel: level } : null;
+  }
+  const year = Number(value);
+  return /^\d{1,2}$/.test(value) && year >= 1 && year <= 12 ? { formLevel: year, educationLevel: null } : null;
+}
+
+/** The form value of a year group a fee names (see `readYearChoice`). */
+export const yearValueOf = (formLevel: number, educationLevel: ClassLevel | null | undefined): string =>
+  educationLevel ? yearGroupKey(educationLevel, formLevel) : String(formLevel);
+
+/**
+ * The options of the Year group select when a fee is changed: the school's year groups, and, while the fee names no level, "every class at that
+ * year number" (what it means now: saving the form untouched changes nothing), and the fee's own year group if the school has no class there any
+ * more (so changing the fee never moves it silently).
+ */
+export function yearSelectOptions(groups: readonly YearGroup[], current: string): { value: string; label: string }[] {
+  const options = yearChoices(groups).map((c) => ({ value: c.value, label: c.label }));
+  const read = readYearChoice(current);
+  if (read === null || options.some((o) => o.value === current)) return options;
+  if (read.educationLevel !== null) return [...options, { value: current, label: yearLabel(read.educationLevel, read.formLevel) }];
+  const here = yearOptions(groups).find((o) => o.year === read.formLevel);
+  return [{ value: current, label: `Every class at year ${read.formLevel}${here ? ` (${here.label})` : ""}` }, ...options];
+}
+
 /** A year number in words, from the school's year groups; "Year 4" when the school has no class at that number. */
 export function yearNumberLabel(year: number, groups: readonly YearGroup[]): string {
   const hit = yearOptions(groups).find((o) => o.year === year);
   return hit ? hit.label : groups.length === 0 ? targetYearLabel(null, year) : `Year ${year}`;
 }
 
-export function audienceLabel(fee: Pick<ApiFee, "applies_to" | "form_level">, groups: readonly YearGroup[]): string {
+export function audienceLabel(fee: Pick<ApiFee, "applies_to" | "form_level" | "education_level">, groups: readonly YearGroup[]): string {
   switch (fee.applies_to) {
     case "all": return "Every learner";
     case "boarders": return "Boarders only";
     case "day": return "Day scholars only";
-    case "form_level": return fee.form_level == null ? "One year group" : `${yearNumberLabel(fee.form_level, groups)} only`;
+    case "form_level":
+      if (fee.form_level == null) return "One year group";
+      // a fee that names a level reaches that year group alone; one that does not reaches every class at the number
+      return fee.education_level ? `${yearLabel(fee.education_level, fee.form_level)} only` : `${yearNumberLabel(fee.form_level, groups)} only`;
   }
 }
 
@@ -135,6 +183,13 @@ export interface Sheet {
 const byName = (a: { name: string; id: string }, b: { name: string; id: string }) =>
   a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id);
 
+/** Where a fee's audience sorts among fees of one name: school-wide first, then the year groups youngest first, then a year number with no level. */
+const audienceOrder = (f: Pick<ApiFee, "applies_to" | "form_level" | "education_level">): number =>
+  f.applies_to !== "form_level" || f.form_level == null ? -1000 : f.education_level ? yearSortKey(f.education_level, f.form_level) : 1000 + f.form_level;
+
+/** Fees in reading order: by name, then (several fees of one name, one per year group) by year group, then by id. */
+const byNameThenYear = (a: ApiFee, b: ApiFee) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || audienceOrder(a) - audienceOrder(b) || a.id.localeCompare(b.id);
+
 /**
  * The fee sheet: a section per heading (the school's own order, headings with no fee included while they are in use; "Other" for fees with
  * no heading, last, only when it has any) and a row per fee, with its amount for each term.
@@ -152,7 +207,7 @@ export function buildSheet(fees: readonly ApiFee[], categories: readonly ApiFeeC
     };
   };
   const ordered = [...categories].sort((a, b) => a.sort_order - b.sort_order || byName(a, b));
-  const feesOf = (categoryId: string | null) => fees.filter((f) => f.category_id === categoryId).sort(byName).map(rowOf);
+  const feesOf = (categoryId: string | null) => fees.filter((f) => f.category_id === categoryId).sort(byNameThenYear).map(rowOf);
 
   const sections: SheetSection[] = [];
   const known = new Set<string>();
@@ -190,7 +245,10 @@ export interface FeeForm {
   categoryId: string;
   frequency: FeeFrequencyValue;
   appliesTo: FeeAudienceValue;
-  /** The year number as typed in the select ("4"), used when appliesTo is form_level. */
+  /**
+   * The year group as chosen in the select, used when appliesTo is form_level: "primary:4" (Grade 4 alone) or "4" (every class at year 4, as a
+   * fee made before levels means). Adding a fee ticks several year groups instead (`newFeeInputs`).
+   */
   year: string;
   optional: boolean;
   newLearnersOnly: boolean;
@@ -256,7 +314,7 @@ export function formFromFee(fee: ApiFee, terms: readonly SheetTerm[]): FeeForm {
     categoryId: fee.category_id ?? "",
     frequency: fee.frequency,
     appliesTo: fee.applies_to,
-    year: fee.form_level == null ? "" : String(fee.form_level),
+    year: fee.form_level == null ? "" : yearValueOf(fee.form_level, fee.education_level),
     optional: fee.optional,
     newLearnersOnly: fee.new_learners_only,
     amounts: Object.fromEntries(terms.map((t) => {
@@ -296,19 +354,22 @@ export function readAmounts(form: Pick<FeeForm, "amounts">, terms: readonly Shee
 }
 
 /** The fee's identity as the API takes it, or what is wrong. Shared by creating and changing. */
-function readIdentity(form: FeeForm): { ok: true; name: string; formLevel: number | null } | { ok: false; errors: FeeFormErrors } {
+function readIdentity(form: FeeForm): { ok: true; name: string; formLevel: number | null; educationLevel: ClassLevel | null } | { ok: false; errors: FeeFormErrors } {
   const errors: FeeFormErrors = {};
   const name = form.name.trim();
   if (name.length === 0) errors.name = "Give the fee a name.";
   else if (name.length > 120) errors.name = "Keep the name to 120 characters.";
   let formLevel: number | null = null;
+  let educationLevel: ClassLevel | null = null;
   if (form.appliesTo === "form_level") {
-    const year = Number(form.year);
-    if (!Number.isInteger(year) || year < 1 || year > 12) errors.year = "Pick which year group pays this fee.";
-    else formLevel = year;
+    const year = readYearChoice(form.year);
+    if (year === null) errors.year = PICK_YEAR_GROUP;
+    else { formLevel = year.formLevel; educationLevel = year.educationLevel; }
   }
-  return Object.keys(errors).length > 0 ? { ok: false, errors } : { ok: true, name, formLevel };
+  return Object.keys(errors).length > 0 ? { ok: false, errors } : { ok: true, name, formLevel, educationLevel };
 }
+
+const PICK_YEAR_GROUP = "Pick which year group pays this fee.";
 
 /** What one transport bill covers, as the API takes it: a term (one), or 1 to 12 months. */
 export function readUnit(form: Pick<FeeForm, "unitPeriod" | "unitCount">): { ok: true; unitPeriod: FeeUnitPeriodValue; unitCount: number } | { ok: false; message: string } {
@@ -345,6 +406,7 @@ function newTransportInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeRe
       optional: false,
       appliesTo: form.appliesTo,
       formLevel: identity.formLevel,
+      ...(identity.educationLevel ? { educationLevel: identity.educationLevel } : {}),
       source: "transport",
       unitPeriod: unit.unitPeriod,
       unitCount: unit.unitCount,
@@ -380,21 +442,107 @@ export function newFeeInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeR
       optional: activity ? false : form.optional,
       appliesTo: form.appliesTo,
       formLevel: identity.formLevel,
+      ...(identity.educationLevel ? { educationLevel: identity.educationLevel } : {}),
       ...(activity ? { source: "activity" as const } : {}),
       amounts,
     },
   };
 }
 
+export type NewFeesResult = { ok: true; inputs: NewStructuredFee[] } | { ok: false; errors: FeeFormErrors };
+
+/**
+ * The fees to add from the form: one, or, for "One year group", one per year group ticked (`yearKeys`, values of `yearChoices`). Each has the
+ * same name, heading, flags and amounts and names its own level and year, so the sheet shows a row per year group and one can be changed later
+ * without touching the others. Youngest year group first. Anything wrong is reported once, for the form as a whole.
+ */
+export function newFeeInputs(form: FeeForm, yearKeys: readonly string[], terms: readonly SheetTerm[]): NewFeesResult {
+  if (form.appliesTo !== "form_level") {
+    const one = newFeeInput(form, terms);
+    return one.ok ? { ok: true, inputs: [one.input] } : one;
+  }
+  const keys = [...new Set(yearKeys)];
+  const parsed = keys.map((key) => ({ key, year: readYearChoice(key) }));
+  if (parsed.length === 0 || parsed.some((p) => p.year === null)) {
+    const rest = newFeeInput({ ...form, appliesTo: "all" }, terms); // what else is wrong, said together with the year group
+    return { ok: false, errors: { ...(rest.ok ? {} : rest.errors), year: PICK_YEAR_GROUP } };
+  }
+  const order = (p: { year: { formLevel: number; educationLevel: ClassLevel | null } | null }) =>
+    p.year!.educationLevel ? yearSortKey(p.year!.educationLevel, p.year!.formLevel) : 1000 + p.year!.formLevel;
+  const inputs: NewStructuredFee[] = [];
+  for (const p of [...parsed].sort((a, b) => order(a) - order(b))) {
+    const one = newFeeInput({ ...form, year: p.key }, terms);
+    if (!one.ok) return one;
+    inputs.push(one.input);
+  }
+  return { ok: true, inputs };
+}
+
+/** What `createFees` did: the fees added, and those the API refused (with its words), each still to be added. */
+export interface CreateFeesOutcome {
+  added: NewStructuredFee[];
+  failed: { input: NewStructuredFee; message: string }[];
+}
+
+/**
+ * Adds the fees one after another. A fee the API refuses does not stop the others: the ones that went in stay in, and the ones that did not are
+ * returned with the API's reason so the form can keep exactly those ticked (adding again then never makes a second copy of one that went in).
+ */
+export async function createFees(
+  inputs: readonly NewStructuredFee[],
+  create: (input: NewStructuredFee) => Promise<unknown>,
+  messageOf: (err: unknown) => string,
+): Promise<CreateFeesOutcome> {
+  const outcome: CreateFeesOutcome = { added: [], failed: [] };
+  for (const input of inputs) {
+    try { await create(input); outcome.added.push(input); }
+    catch (err) { outcome.failed.push({ input, message: messageOf(err) }); }
+  }
+  return outcome;
+}
+
+/** The year group a new fee names, in words ("Grade 1"); null for a fee that is not aimed at one. */
+function yearWords(input: Pick<NewStructuredFee, "formLevel" | "educationLevel">, groups: readonly YearGroup[]): string | null {
+  if (input.formLevel == null) return null;
+  return input.educationLevel ? yearLabel(input.educationLevel, input.formLevel) : yearNumberLabel(input.formLevel, groups);
+}
+
+const listOf = (words: string[]): string => (words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
+
+/** What is said when every fee went in: "School fees added." or "School fees added for PP2, Grade 1 and Grade 2." */
+export function addedMessage(added: readonly NewStructuredFee[], groups: readonly YearGroup[]): string {
+  const name = added[0]?.name ?? "The fee";
+  const years = added.flatMap((i) => yearWords(i, groups) ?? []);
+  return years.length > 1 ? `${name} added for ${listOf(years)}.` : `${name} added.`;
+}
+
+/**
+ * What is said when some fees went in and some did not: which year groups are in, which are not and why. The form stays open with the
+ * ones that did not go in still ticked.
+ */
+export function partlyAddedMessage(outcome: CreateFeesOutcome, groups: readonly YearGroup[]): string {
+  const yearsOf = (inputs: readonly NewStructuredFee[]) => inputs.flatMap((i) => yearWords(i, groups) ?? []);
+  const reasons = [...new Set(outcome.failed.map((f) => f.message))].join(" ");
+  const left = yearsOf(outcome.failed.map((f) => f.input));
+  // a fee that is not aimed at a year group has nothing to name: the API's own words, as when one fee is added
+  if (outcome.added.length === 0) return left.length === 0 ? reasons : `Could not add the fee for ${listOf(left)}: ${reasons}`;
+  return `Added for ${listOf(yearsOf(outcome.added))}. Could not add it for ${listOf(left)}: ${reasons} Those are still ticked: fix the problem and add again.`;
+}
+
 type FeeChange = Parameters<typeof apiUpdateFee>[1];
+
+/** Whether the form names another audience than the fee has: another kind of learner, another year number or another level. */
+function audienceChanged(original: ApiFee, appliesTo: FeeAudienceValue, identity: { formLevel: number | null; educationLevel: ClassLevel | null }): boolean {
+  return appliesTo !== original.applies_to || identity.formLevel !== original.form_level || identity.educationLevel !== (original.education_level ?? null);
+}
 
 export type FeeChangeResult = { ok: true; change: FeeChange | null } | { ok: false; errors: FeeFormErrors };
 
 /**
  * What to send to change a fee: only what differs from the fee as it is (`change: null` when nothing does, so no call is made).
  * A term's amount that was set and is now blank is sent as null: the API archives that term's amount (the fee is no longer billed that
- * term). Terms of other academic years are not on the form and are never touched. Who pays always travels with its year group number
- * (or null), because the API checks the pair together.
+ * term). Terms of other academic years are not on the form and are never touched. Who pays always travels with its year group number and
+ * level (or null), because the API checks them together: a change of the year number that names no level would clear it.
  */
 export function feeChange(original: ApiFee, form: FeeForm, terms: readonly SheetTerm[]): FeeChangeResult {
   if (original.source === "transport") return transportChange(original, form, terms);
@@ -412,9 +560,10 @@ export function feeChange(original: ApiFee, form: FeeForm, terms: readonly Sheet
   if (form.newLearnersOnly !== original.new_learners_only) change.newLearnersOnly = form.newLearnersOnly;
   // an activity fee cannot be optional, so the flag is never sent for one (nor is `source`: it never changes after creation)
   if (original.source === "fixed" && form.optional !== original.optional) change.optional = form.optional;
-  if (form.appliesTo !== original.applies_to || identity.formLevel !== original.form_level) {
+  if (audienceChanged(original, form.appliesTo, identity)) {
     change.appliesTo = form.appliesTo;
     change.formLevel = identity.formLevel;
+    change.educationLevel = identity.educationLevel;
   }
   const before = new Map(original.items.map((i) => [i.term_id, i.amount_minor]));
   const amounts = read.amounts.filter((a) => (before.get(a.termId) ?? null) !== a.amountCents);
@@ -440,9 +589,10 @@ function transportChange(original: ApiFee, form: FeeForm, terms: readonly SheetT
   if (categoryId !== original.category_id) change.categoryId = categoryId;
   if (form.frequency !== original.frequency) change.frequency = form.frequency;
   if (form.newLearnersOnly !== original.new_learners_only) change.newLearnersOnly = form.newLearnersOnly;
-  if (form.appliesTo !== original.applies_to || identity.formLevel !== original.form_level) {
+  if (audienceChanged(original, form.appliesTo, identity)) {
     change.appliesTo = form.appliesTo;
     change.formLevel = identity.formLevel;
+    change.educationLevel = identity.educationLevel;
   }
   if (unit.unitPeriod !== original.unit_period) change.unitPeriod = unit.unitPeriod;
   if (unit.unitCount !== original.unit_count) change.unitCount = unit.unitCount;

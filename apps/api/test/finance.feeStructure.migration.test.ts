@@ -82,7 +82,7 @@ describe("migration 183 on a database that already has fee items", () => {
     await add("bsf2", tB, b2, "School fees", 800_000);
     await add("bold", tB, b1, "Old fee", 10_000, "all", null, false);
     const snapshot = async () =>
-      (await q(`SELECT md5(string_agg((to_jsonb(i) - 'fee_id')::text, '|' ORDER BY i.id)) AS h, count(*)::int AS n FROM finance_fee_items i`)).rows[0] as { h: string; n: number };
+      (await q(`SELECT md5(string_agg((to_jsonb(i) - 'fee_id' - 'education_level')::text, '|' ORDER BY i.id)) AS h, count(*)::int AS n FROM finance_fee_items i`)).rows[0] as { h: string; n: number };
     const itemsBefore = await snapshot();
     expect(itemsBefore.n).toBe(15);
 
@@ -123,7 +123,10 @@ describe("migration 183 on a database that already has fee items", () => {
     const sf = (await q(`SELECT name, frequency, new_learners_only, optional, source, applies_to, form_level, category_id FROM finance_fees WHERE id = $1`, [await feeOf("sf1")])).rows[0];
     expect(sf).toEqual({ name: "SCHOOL FEES", frequency: "term", new_learners_only: false, optional: false, source: "fixed", applies_to: "all", form_level: null, category_id: null });
     expect((await q(`SELECT applies_to, form_level FROM finance_fees WHERE id = $1`, [await feeOf("l4a")])).rows[0]).toEqual({ applies_to: "form_level", form_level: 4 });
-    // no item was renamed, re-priced, re-stamped or archived by the migration (only fee_id was added)
+    // no item was renamed, re-priced, re-stamped or archived by the migration (only fee_id and, from migration 187, education_level were added)
+    // migration 187: every fee and item that existed keeps the old number-only meaning (no level)
+    expect((await q(`SELECT count(*)::int AS n FROM finance_fee_items WHERE education_level IS NOT NULL`)).rows[0].n).toBe(0);
+    expect((await q(`SELECT count(*)::int AS n FROM finance_fees WHERE education_level IS NOT NULL`)).rows[0].n).toBe(0);
     expect(await snapshot()).toEqual(itemsBefore);
     // the invoice line still hangs off its item
     expect((await q(`SELECT count(*)::int AS n FROM finance_invoice_lines WHERE fee_item_id = $1`, [items.get("sf1")])).rows[0].n).toBe(1);

@@ -15,7 +15,8 @@ import { classGroupFromApi, currentAcademicYear, listAcademicTerms, listAcademic
  *
  * Differences from Supabase, handled here rather than in the screens:
  *  - Money is in `*_minor` (cents); mapped to `*_cents` for the screens.
- *  - Fee items are archived via POST .../archive rather than hard-deleted, and have `form_level` without `level`.
+ *  - Fee items are archived via POST .../archive rather than hard-deleted. Their `level` is the API's `education_level`: null on a fee that
+ *    names no level (every fee made before migration 187), which then reaches every class at its year number.
  *  - Billing runs are computed server-side by POST /finance/billing-runs with `{ term_id, due_on }`; the modal's client-side
  *    preview still uses active learners + memberships + classes + existing invoices.
  *  - Invoices and proofs are joined client-side with learners, class memberships, and classes (all read with graceful 403
@@ -46,7 +47,8 @@ export function feeItemFromApi(f: ApiFeeItem): FeeItem {
     amount_cents: f.amount_minor,
     applies_to: f.applies_to,
     form_level: f.form_level,
-    level: null,
+    // the level of the year group a fee names (migration 187); null on a fee made before that or made without one: every class at that year number
+    level: f.education_level ?? null,
   };
 }
 
@@ -552,6 +554,11 @@ export interface NewStructuredFee {
   /** Required with `appliesTo: "form_level"`; the year group number, 1 to 12. */
   formLevel?: number | null;
   /**
+   * With `formLevel`: the level of the year group, so the fee reaches that level's classes at that year and no other ("Grade 1 only"). Left
+   * out or null: every class at that year number, whatever its level. A change of `formLevel` that sends no level clears it.
+   */
+  educationLevel?: ClassLevel | null;
+  /**
    * `fixed` (the default): the amounts below. `transport`: billed to every learner who rides, at the price of their stop's fare band for their
    * trip type (transportPricesApi.ts); its amounts are 0. `activity`: billed to the members of the activities linked to the fee (see
    * activitiesApi), at the activity's own price or else this fee's amount. Only a `fixed` fee can be `optional`; the source cannot be changed afterwards.
@@ -574,6 +581,7 @@ function feeIdentityBody(input: Partial<Omit<NewStructuredFee, "amounts">>) {
     ...(input.optional === undefined ? {} : { optional: input.optional }),
     ...(input.appliesTo === undefined ? {} : { applies_to: input.appliesTo }),
     ...(input.formLevel === undefined ? {} : { form_level: input.formLevel }),
+    ...(input.educationLevel === undefined ? {} : { education_level: input.educationLevel }),
     ...(input.unitPeriod === undefined ? {} : { unit_period: input.unitPeriod }),
     ...(input.unitCount === undefined ? {} : { unit_count: input.unitCount }),
     ...(input.source === undefined ? {} : { source: input.source }),

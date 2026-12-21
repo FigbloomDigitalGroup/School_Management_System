@@ -69,6 +69,8 @@ type ItemRow = {
   amount_minor: string;
   applies_to: FeeScope;
   form_level: number | null;
+  /** The level a "one year group" fee names (migration 187); null = every class at that year number. */
+  education_level: string | null;
   frequency: "term" | "year";
   new_learners_only: boolean;
   optional: boolean;
@@ -202,7 +204,7 @@ export function billingProblemsError(problems: BillingProblem[]): AppError {
 export async function planTermBilling(tx: Tx, input: { tenantId: string; termId: string }): Promise<TermBillingPlan> {
   const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });
   const items = await tx.query<ItemRow>(
-    `SELECT i.id, i.fee_id, i.name, i.amount_minor, i.applies_to, i.form_level,
+    `SELECT i.id, i.fee_id, i.name, i.amount_minor, i.applies_to, i.form_level, i.education_level,
             f.frequency, f.new_learners_only, f.optional, f.source, f.unit_period, f.unit_count, f.category_id,
             c.name AS category_name, COALESCE(c.sort_order, 0) AS category_order
        FROM finance_fee_items i
@@ -212,16 +214,24 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
     [input.tenantId, input.termId],
   );
   if (items.rowCount === 0) throw validationError("This term has no active fee items to bill");
-  const learners = await tx.query<{ id: string; full_name: string; boarding: boolean; new_admission: boolean; form_level: number | null; billed: boolean }>(
-    `SELECT l.id, l.full_name, l.boarding, l.new_admission,
-            (SELECT c.form_level FROM class_memberships cm
-               JOIN classes c ON c.tenant_id = cm.tenant_id AND c.id = cm.class_id
-              WHERE cm.tenant_id = l.tenant_id AND cm.learner_id = l.id AND cm.active
-                AND cm.academic_year_id = $2
-              LIMIT 1) AS form_level,
+  const learners = await tx.query<{
+    id: string;
+    full_name: string;
+    boarding: boolean;
+    new_admission: boolean;
+    form_level: number | null;
+    education_level: string | null;
+    billed: boolean;
+  }>(
+    `SELECT l.id, l.full_name, l.boarding, l.new_admission, cls.form_level, cls.education_level,
             EXISTS (SELECT 1 FROM finance_invoices i WHERE i.tenant_id = l.tenant_id AND i.learner_id = l.id
                      AND i.term_id = $3 AND i.voided_at IS NULL) AS billed
        FROM learners l
+       LEFT JOIN LATERAL (SELECT c.form_level, c.education_level FROM class_memberships cm
+                            JOIN classes c ON c.tenant_id = cm.tenant_id AND c.id = cm.class_id
+                           WHERE cm.tenant_id = l.tenant_id AND cm.learner_id = l.id AND cm.active
+                             AND cm.academic_year_id = $2
+                           LIMIT 1) cls ON true
       WHERE l.tenant_id = $1 AND l.active
       ORDER BY l.id`,
     [input.tenantId, term.academic_year_id, input.termId],
