@@ -5,6 +5,7 @@ import type { AreaPages } from "./types";
 
 // The attendance reports load when they are opened.
 const AbsenteesReport = lazy(() => import("../../screens/admin/AbsenteesReport").then((m) => ({ default: m.AbsenteesReport })));
+const AttendanceByClassReport = lazy(() => import("../../screens/admin/AttendanceByClassReport").then((m) => ({ default: m.AttendanceByClassReport })));
 
 /**
  * The attendance reports (the reports library, attendance slice). They have routes and no menu entry of their own: they are listed under
@@ -14,9 +15,11 @@ const AbsenteesReport = lazy(() => import("../../screens/admin/AbsenteesReport")
 export const pages: AreaPages = {
   admin: [
     { path: "admin/attendance-absentees", menu: "admin", inMenu: false, element: <Lazy><AbsenteesReport /></Lazy> },
+    { path: "admin/attendance-by-class", menu: "admin", inMenu: false, element: <Lazy><AttendanceByClassReport /></Lazy> },
   ],
 };
 
 export const reportEntries: ReportEntry[] = [
   { path: "admin/attendance-absentees", title: "Daily absentee list", blurb: "Who was absent, late or excused on a day, by class, and which registers were not taken.", group: "Attendance" },
+  { path: "admin/attendance-by-class", title: "Attendance by class", blurb: "Each learner's days present, late, absent and excused over the dates you pick, with the attendance percentage.", group: "Attendance" },
 ];
