@@ -222,6 +222,13 @@ describe("the year groups ticked when adding a fee", () => {
     expect(text(out)).toContain("2 year groups ticked: each gets its own fee with this name and these amounts");
   });
 
+  it("words the notes for what is being added: the Uniform prices form says item, price and size, not fee and amounts", () => {
+    const notes = { none: "Tick every year group this item is sold to.", many: (n: number) => `${n} year groups ticked: each gets its own item.` };
+    expect(text(picker([], { notes }))).toContain("Tick every year group this item is sold to.");
+    expect(text(picker([], { notes }))).not.toContain("fee");
+    expect(text(picker(["primary:1", "playgroup:1"], { notes }))).toContain("2 year groups ticked: each gets its own item.");
+  });
+
   it("offers Clear all once every year group is ticked", () => {
     const out = picker(yearChoices(SCHOOL).map((c) => c.value));
     expect(text(out)).toContain("Clear all");

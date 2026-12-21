@@ -16,11 +16,18 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useToast } from "../../components/ui/Toast";
 import { invalidate, useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
-import { yearOptions } from "./FeeStructureView";
+import { YearGroupPicker, type YearGroupNotes } from "./FeeStructureForms";
+import { createEach, yearChoices, yearSelectOptions, yearValueOf } from "./FeeStructureView";
 import {
-  AUDIENCE_CHOICES, PRICE_LIST_NOTE, UNIFORM_INVOICE_NOTE, emptyItemForm, filterItems, formFromItem, itemAudience, itemChange, itemLabel, listSummary,
-  newItemInput, splitByActive, uniformKey, type ItemForm, type ItemFormErrors,
+  AUDIENCE_CHOICES, PRICE_LIST_NOTE, UNIFORM_INVOICE_NOTE, addedItemsMessage, emptyItemForm, filterItems, formFromItem, itemAudience, itemChange, itemLabel, listSummary,
+  newItemInputs, partlyAddedItemsMessage, splitByActive, uniformKey, type ItemForm, type ItemFormErrors,
 } from "./UniformPricesView";
+
+/** The sentences under the year group tick list on the Add item form. */
+const ITEM_YEAR_NOTES: YearGroupNotes = {
+  none: "Tick every year group this item is sold to. Each one gets its own item that is sold to that year group only.",
+  many: (n) => `${n} year groups ticked: each gets its own item with this name, size and price, so one price can be changed later without touching the others.`,
+};
 
 /**
  * Uniform prices (admin/uniform-prices, API build; opened from Fees): the school's uniform price list, by item and size, with the price in
@@ -154,6 +161,7 @@ export function UniformPrices() {
           groups={groups}
           onClose={() => setEditing(null)}
           onSaved={(message) => { setEditing(null); refresh(); toast(message); }}
+          onAdded={refresh}
         />
       )}
     </>
@@ -164,31 +172,39 @@ export function UniformPrices() {
  * Add an item to the price list, or change one: its name, size, price and who it is for. What is checked here is what the API checks as well;
  * its answer (a duplicate, a refusal) is shown in the form when it still refuses.
  */
-function UniformItemModal({ tenantId, item, groups, onClose, onSaved }: {
+export function UniformItemModal({ tenantId, item, groups, onClose, onSaved, onAdded }: {
   tenantId: string;
   /** The item being changed; null adds a new one. */
   item: ApiUniformItem | null;
   groups: YearGroup[];
   onClose: () => void;
   onSaved: (message: string) => void;
+  /** Some items were added but the form stays open (a year group the API refused): the list behind it reads again. */
+  onAdded: () => void;
 }) {
   const [form, setForm] = useState<ItemForm>(() => (item ? formFromItem(item) : emptyItemForm()));
+  /** Adding: the year groups ticked for "One year group" (each gets its own item). Changing an item keeps the single select. */
+  const [ticked, setTicked] = useState<string[]>([]);
   const [errors, setErrors] = useState<ItemFormErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const change = (patch: Partial<ItemForm>) => setForm((f) => ({ ...f, ...patch }));
-  const years = yearOptions(groups);
+  const choices = yearChoices(groups);
 
   async function save() {
     setFailure(null);
     setSaving(true);
     try {
       if (item === null) {
-        const made = newItemInput(form);
+        const made = newItemInputs(form, ticked);
         if (!made.ok) { setErrors(made.errors); return; }
         setErrors({});
-        await apiCreateUniformItem(made.input, tenantId);
-        onSaved(`${itemLabel({ name: made.input.name, size_label: made.input.sizeLabel ?? null })} added to the price list.`);
+        // one item per year group ticked: one that is refused does not undo the others, and stays ticked
+        const outcome = await createEach(made.inputs, (input) => apiCreateUniformItem(input, tenantId), userMessage);
+        if (outcome.failed.length === 0) { onSaved(addedItemsMessage(outcome.added, groups)); return; }
+        if (outcome.added.length > 0) onAdded();
+        setTicked(outcome.failed.flatMap((f) => (f.input.formLevel == null ? [] : [yearValueOf(f.input.formLevel, f.input.educationLevel)])));
+        setFailure(partlyAddedItemsMessage(outcome, groups));
         return;
       }
       const changed = itemChange(item, form);
@@ -245,17 +261,18 @@ function UniformItemModal({ tenantId, item, groups, onClose, onSaved }: {
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <SelectField id="uniform-audience" label="Who it is for" value={form.appliesTo} options={AUDIENCE_CHOICES} onChange={(e) => change({ appliesTo: e.target.value as ItemForm["appliesTo"] })} />
-          {form.appliesTo === "form_level" && (
+          {form.appliesTo === "form_level" && item !== null && (
             <SelectField
               id="uniform-year"
               label="Year group"
               value={form.year}
               error={errors.year}
-              options={[{ value: "", label: years.length === 0 ? "No classes yet" : "Choose…" }, ...years.map((y) => ({ value: y.value, label: y.label }))]}
+              options={[{ value: "", label: choices.length === 0 ? "No classes yet" : "Choose…" }, ...yearSelectOptions(groups, form.year)]}
               onChange={(e) => change({ year: e.target.value })}
             />
           )}
         </div>
+        {form.appliesTo === "form_level" && item === null && <YearGroupPicker choices={choices} ticked={ticked} error={errors.year} onChange={setTicked} notes={ITEM_YEAR_NOTES} />}
       </div>
     </Modal>
   );

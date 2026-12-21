@@ -97,6 +97,27 @@ describe("the uniform price list on the API", () => {
     ]);
   });
 
+  it("sends the level of the year group beside the year number, only when there is one (a null is sent as it is, to take a level off)", async () => {
+    boot({
+      [`POST ${F}/uniform/items`]: { status: 201, body: { uniform_item: item({ applies_to: "form_level", form_level: 1, education_level: "primary" }) } },
+      [`PATCH ${F}/uniform/items/${IT1}`]: { body: { uniform_item: item() } },
+    });
+    expect((await apiCreateUniformItem({ name: "Jersey", priceCents: 90_000, appliesTo: "form_level", formLevel: 1, educationLevel: "primary" })).education_level).toBe("primary");
+    await apiCreateUniformItem({ name: "Jersey", priceCents: 90_000, appliesTo: "form_level", formLevel: 1 }); // no level: every class at that year number
+    await apiUpdateUniformItem(IT1, { appliesTo: "form_level", formLevel: 2, educationLevel: "pre_primary" });
+    await apiUpdateUniformItem(IT1, { educationLevel: null });
+    await apiUpdateUniformItem(IT1, { priceCents: 100_000 });
+    expect(api.callsTo(`POST ${F}/uniform/items`).map((c) => c.body)).toEqual([
+      { name: "Jersey", price_minor: 90_000, applies_to: "form_level", form_level: 1, education_level: "primary" },
+      { name: "Jersey", price_minor: 90_000, applies_to: "form_level", form_level: 1 },
+    ]);
+    expect(api.callsTo(`PATCH ${F}/uniform/items/${IT1}`).map((c) => c.body)).toEqual([
+      { applies_to: "form_level", form_level: 2, education_level: "pre_primary" },
+      { education_level: null },
+      { price_minor: 100_000 },
+    ]);
+  });
+
   it("says in words when the item is a duplicate, and when the person may not change prices", async () => {
     boot({
       [`POST ${F}/uniform/items`]: refused("conflict", 409, "This item and size is already on the price list for this audience"),

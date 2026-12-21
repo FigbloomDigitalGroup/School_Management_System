@@ -15484,6 +15484,8 @@ export interface components {
             /** @enum {string} */
             applies_to: "all" | "form_level";
             form_level: number | null;
+            /** @description The level of the year group a `form_level` item names (migration 189): the item is sold to that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every item made before the level existed). */
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             /** @description An item is deactivated instead of deleted; it can no longer be sold, past sales keep their own snapshot. */
             active: boolean;
             /** Format: date-time */
@@ -15581,6 +15583,8 @@ export interface components {
             /** @enum {string} */
             applies_to: "all" | "form_level";
             form_level?: number | null;
+            /** @description With `form_level`: the level of the year group, so the item is sold to that level only. Omitted or `null`: every class at that year number. A request that changes who it is for and names no level clears it. */
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
         };
         FinancePatchUniformItemRequest: {
             name?: string;
@@ -15589,6 +15593,8 @@ export interface components {
             /** @enum {string} */
             applies_to?: "all" | "form_level";
             form_level?: number | null;
+            /** @description With `form_level`: the level of the year group, so the item is sold to that level only. Omitted or `null`: every class at that year number. A request that changes who it is for and names no level clears it. */
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             active?: boolean;
         };
         FinanceSellUniformRequest: {
