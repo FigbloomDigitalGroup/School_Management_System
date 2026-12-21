@@ -12,10 +12,10 @@ This covers the school bus feature: the live map for drivers, parents, teachers 
 ## Web map components
 
 **`components/fleet/LiveRouteMap.tsx`** is the Uber-style map everyone shares.
-- Routes are drawn along real roads through their numbered stops. Only discrete stops are stored, so the road path comes from the Maps JavaScript API's Directions service (`routes` library). It is fetched **once per route per browser** and cached, in memory and in `localStorage` (key `fb-route:<routeId>:<stop coordinates>`), so it re-fetches only if the stops change, not on every ping. Routes with more than 27 stops are drawn as straight lines between stops (Directions allows 25 waypoints).
+- Routes are drawn along real roads through their numbered stops. Only discrete stops are stored, so the road path comes from the Maps JavaScript API's `routes` library, `Route.computeRoutes` (the **Routes API**; `lib/roadRoutes.ts`). It replaced the old `DirectionsService`, which Google marks Legacy and no longer lets a new Google Cloud project enable. It is fetched **once per route per browser** and cached, in memory and in `localStorage` (key `fb-route:<routeId>:<stop coordinates>`), so it re-fetches only if the stops change, not on every ping. Routes with more than 27 stops are drawn as straight lines between stops (the Routes API allows 25 stops between the two ends). When Google refuses (the Routes API is not enabled on the project or the key, or billing is off) the route is drawn as straight lines and nothing throws.
 - Buses glide between position pings. A bus counts as **live** if it pinged within the last 2 minutes (`isLive`, `LIVE_WITHIN_MS`).
 - `children` is a slot for each role's own bottom sheet (`MapSheet`). `selfPos` puts a point of interest on top of a bus marker: a driver's own GPS fix, and the scrubber position in a trip replay.
-- `Eta` gives the drive time between two points: Directions when the map is loaded (asked at most once a minute, or sooner if the bus has moved 300 m or the destination changed, so a bus pinging every 10 s doesn't cost a call per ping), a rough estimate otherwise.
+- `Eta` gives the drive time between two points: the Routes API when the map is loaded (asked at most once a minute, or sooner if the bus has moved 300 m or the destination changed, so a bus pinging every 10 s doesn't cost a call per ping), a rough estimate otherwise.
 - The map remembers the Map / Satellite and Traffic choices (`localStorage` key `fb-map-view`). What is saved is a `MapLook`, read back by `parseMapLook` (`packages/shared/src/mapLook.ts`), which the phone's map uses too.
 - With no `VITE_GOOGLE_MAPS_API_KEY` the map area shows a "not configured" notice and ETAs fall back to estimates; nothing throws.
 - Helpers it exports: `useLiveBuses(tenantId, initial)` merges the initial fetch with realtime position updates; `useNow`, `busPosition`, `fmtAgo`, `fmtEta`, `ROUTE_COLORS`.
@@ -50,7 +50,7 @@ This covers the school bus feature: the live map for drivers, parents, teachers 
 
 | Key | Where it lives | Used for | Restrict it to |
 |---|---|---|---|
-| `VITE_GOOGLE_MAPS_API_KEY` | `.env` / the web host's env (public: it ships in the web bundle) | Maps JavaScript API + Directions on web, plus Places (New) and Geocoding for the place search and "Find on map" when placing a learner's home | HTTP referrers (our domains), Maps JavaScript API, Directions, Places API (New) and Geocoding only |
+| `VITE_GOOGLE_MAPS_API_KEY` | `.env` / the web host's env (public: it ships in the web bundle) | Maps JavaScript API + the Routes API on web (road routes and drive times), plus Places (New) and Geocoding for the place search and "Find on map" when placing a learner's home | HTTP referrers (our domains), Maps JavaScript API, Routes API, Places API (New) and Geocoding only |
 | `GOOGLE_MAPS_SERVER_KEY` | Supabase edge-function secret: `supabase secrets set GOOGLE_MAPS_SERVER_KEY=...` | `bus-tick`'s Routes API calls | The Routes API only |
 | `MAPS_API_KEY` | `apps/mobile/android/local.properties` (gitignored) and the `MAPS_API_KEY` GitHub secret | Maps SDK for Android in the parent app | The app's package name + signing SHA-1s |
 
