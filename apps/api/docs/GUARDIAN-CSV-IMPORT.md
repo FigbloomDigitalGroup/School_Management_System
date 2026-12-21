@@ -3,7 +3,7 @@
 A school adds its guardians from a spreadsheet, after its learners. People page, **Import guardians from CSV**
 (`apps/web/src/screens/admin/ImportGuardiansModal.tsx`). It is the guardian twin of the learner CSV import
 (`apps/api/src/modules/imports/learnersCsv.ts`): the same preview-then-apply shape, the same ledger table
-(`import_batches`, kind `guardians_csv`, migration 187), the same seven-day retention of a preview.
+(`import_batches`, kind `guardians_csv`, migration 188), the same seven-day retention of a preview.
 
 Until this, guardians were added one learner at a time (**Manage** on a learner, **Guardians**, **Add a guardian**), and
 the learner CSV has no guardian columns.

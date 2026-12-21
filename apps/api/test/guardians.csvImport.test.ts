@@ -5,7 +5,7 @@ import { createTestApp, type FixtureIds } from "./support.js";
 const PASSWORD = "correct-horse-battery";
 const HEADER = "admission_no,guardian_name,relationship,phone,alt_phone,email,pays_fees";
 
-/** Guardian CSV import (migration 187): preview, apply, matching, and who may do it. */
+/** Guardian CSV import (migration 188): preview, apply, matching, and who may do it. */
 describe("guardian CSV import", () => {
   let ctx: Awaited<ReturnType<typeof createTestApp>>;
   let ids: FixtureIds;

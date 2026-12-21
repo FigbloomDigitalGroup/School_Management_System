@@ -58,7 +58,7 @@ export async function registerImportRoutes(app: FastifyInstance, pool: AppPool):
     });
   });
 
-  // Guardian CSV import (migration 187). A guardian file creates guardians and links them to learners, and it reads the guardians
+  // Guardian CSV import (migration 188). A guardian file creates guardians and links them to learners, and it reads the guardians
   // already on file to avoid making a person twice, so on top of the import right it needs what those routes need.
   const requireGuardianImportRights = async (
     tx: Parameters<typeof requirePermission>[0],
