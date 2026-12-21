@@ -28,7 +28,7 @@ export function AdminReports() {
     <>
       <PageHead
         eyebrow="School · reports"
-        title="Reports"
+        title="School reports"
         blurb={data?.term ? `${data.term.name} so far — attendance, fee collection and the latest published exam.` : "Loading reports…"}
       />
 

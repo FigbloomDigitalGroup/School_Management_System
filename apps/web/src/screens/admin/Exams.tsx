@@ -86,7 +86,7 @@ export function Exams() {
     <>
       <PageHead
         eyebrow={term ? `Exams · ${term.name.toLowerCase()}` : "Exams"}
-        title="Exams"
+        title="Term exams"
         blurb={caps.examPapers
           ? "Set up each exam once a term: it makes a paper for every class and subject that has a teacher. Teachers enter marks for their own classes in the Gradebook; the school office publishes each paper here when it is ready."
           : "Set up each exam once a term. Teachers then enter marks for their own classes in the Gradebook and publish each class and subject when they are ready: one teacher publishing never releases another teacher's marks."}

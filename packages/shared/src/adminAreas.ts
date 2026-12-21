@@ -161,7 +161,7 @@ export const ADMIN_AREA_PAGES: Record<AdminArea, { to: string; label: string }[]
   fees: [{ to: "admin/fees", label: "Fees" }],
   academics: [
     { to: "admin/classes", label: "Classes" }, { to: "admin/subjects", label: "Subjects" }, { to: "admin/courses", label: "Courses" },
-    { to: "admin/exams", label: "Exams" }, { to: "admin/papers", label: "Exams & tests" }, { to: "admin/report-cards", label: "Report cards" },
+    { to: "admin/exams", label: "Term exams" }, { to: "admin/papers", label: "Exam papers" }, { to: "admin/report-cards", label: "Report cards" },
     { to: "admin/performance", label: "Performance" }, { to: "admin/materials", label: "Learning materials" },
   ],
   attendance: [],
