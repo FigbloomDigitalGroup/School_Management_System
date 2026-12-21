@@ -1,19 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import {
-  apiFetchPlatformInvoices,
-  apiFetchPlatformSubscriptions,
-  apiMarkPlatformInvoicePaid,
-  fetchPlatformInvoices,
-  fetchPlatformSubscriptions,
-  markPlatformInvoicePaid,
-  onApi,
-  type PlatformBillingInvoice,
-  type PlatformInvoiceRow,
-  type PlatformPlanPrice,
-  type PlatformSubscriptionItem,
-  type PlatformSubscriptionRow,
-} from "@figbloom/shared";
+import { apiFetchPlatformInvoices, apiFetchPlatformSubscriptions, apiMarkPlatformInvoicePaid, type PlatformBillingInvoice, type PlatformPlanPrice, type PlatformSubscriptionItem, type PlatformSubscriptionRow } from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { PlatformSession } from "../../lib/outsideSession";
 import { accentFor } from "../../theme";
@@ -28,7 +15,6 @@ import { StatTile, StatusPill, kesFromCents, shortDateTime } from "../console/co
 export function PlatformSubscriptions({ session }: { session: PlatformSession }) {
   const { s } = useTheme();
   const a = accentFor(session.accent);
-  const apiMode = onApi();
   const [apiItems, setApiItems] = useState<PlatformSubscriptionItem[]>([]);
   const [pricing, setPricing] = useState<PlatformPlanPrice[]>([]);
   const [legacyItems, setLegacyItems] = useState<PlatformSubscriptionRow[]>([]);
@@ -39,26 +25,21 @@ export function PlatformSubscriptions({ session }: { session: PlatformSession })
     setLoading(true);
     setError(null);
     try {
-      if (apiMode) {
-        const res = await apiFetchPlatformSubscriptions();
-        setApiItems(res.items);
-        setPricing(res.pricing);
-      } else {
-        setLegacyItems(await fetchPlatformSubscriptions());
-      }
+      const res = await apiFetchPlatformSubscriptions();
+      setApiItems(res.items);
+      setPricing(res.pricing);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not load subscriptions.");
     } finally {
       setLoading(false);
     }
-  }, [apiMode]);
+  }, [true]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const rows: CardRow[] = apiMode
-    ? apiItems.map((item) => ({
+  const rows: CardRow[] = apiItems.map((item) => ({
         key: item.tenantId,
         title: item.name,
         subtitle: `/${item.slug} · ${item.plan} · ${kesFromCents(item.priceCents)}`,
@@ -67,13 +48,6 @@ export function PlatformSubscriptions({ session }: { session: PlatformSession })
           ...(item.trialEndsAt ? [`Trial ends ${shortDateTime(item.trialEndsAt)}`] : []),
         ],
         trailing: <StatusPill label={item.status} />,
-      }))
-    : legacyItems.map((row) => ({
-        key: row.tenant.id,
-        title: row.tenant.name,
-        subtitle: `/${row.tenant.slug} · ${row.tenant.plan} · ${kesFromCents(row.priceCents)}`,
-        meta: row.tenant.renews_on ? [`Renews ${row.tenant.renews_on}`] : undefined,
-        trailing: <StatusPill label={row.tenant.status} />,
       }));
 
   return (
@@ -84,7 +58,7 @@ export function PlatformSubscriptions({ session }: { session: PlatformSession })
           <ErrorState title="Couldn't load subscriptions" body={error} onRetry={() => void load()} />
         ) : (
           <>
-            {apiMode && pricing.length > 0 && (
+            {pricing.length > 0 && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
                 {pricing.map((p) => (
                   <StatTile key={p.plan} label={`${p.plan} plan`} value={kesFromCents(p.priceCents)} />
@@ -125,22 +99,10 @@ function normalizeApiInvoice(inv: PlatformBillingInvoice): NormalizedInvoice {
   };
 }
 
-function normalizeLegacyInvoice(inv: PlatformInvoiceRow): NormalizedInvoice {
-  return {
-    id: inv.id,
-    tenantName: inv.tenant_name ?? inv.tenant_id,
-    amountCents: inv.amount_cents,
-    dueDate: inv.due_date,
-    status: inv.status,
-    paidAt: inv.paid_at,
-  };
-}
-
 /** Platform billing invoices with mark-paid confirmation sheet (FIG-1904 M4). */
 export function PlatformInvoices({ session }: { session: PlatformSession }) {
   const { s, t } = useTheme();
   const a = accentFor(session.accent);
-  const apiMode = onApi();
   const [invoices, setInvoices] = useState<NormalizedInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -152,18 +114,13 @@ export function PlatformInvoices({ session }: { session: PlatformSession }) {
     setLoading(true);
     setError(null);
     try {
-      if (apiMode) {
-        setInvoices((await apiFetchPlatformInvoices()).map(normalizeApiInvoice));
-      } else {
-        const res = await fetchPlatformInvoices();
-        setInvoices(res.invoices.map(normalizeLegacyInvoice));
-      }
+      setInvoices((await apiFetchPlatformInvoices()).map(normalizeApiInvoice));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not load invoices.");
     } finally {
       setLoading(false);
     }
-  }, [apiMode]);
+  }, [true]);
 
   useEffect(() => {
     void load();
@@ -174,8 +131,7 @@ export function PlatformInvoices({ session }: { session: PlatformSession }) {
     setBusy(true);
     setActionError(null);
     try {
-      if (apiMode) await apiMarkPlatformInvoicePaid(selected.id);
-      else await markPlatformInvoicePaid(selected.id);
+      await apiMarkPlatformInvoicePaid(selected.id);
       setSelected(null);
       await load();
     } catch (err: unknown) {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import {
@@ -29,7 +29,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const draft: TeacherReportDraft = { reportType: "daily", reportDate: "2026-12-14", title: "  Grade 5 summary ", body: " Good day. ", submit: false };

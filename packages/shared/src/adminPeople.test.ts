@@ -1,72 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./api/client";
+import { createMemoryTokenStore } from "./api/tokenStore";
+import { callUrl, guardianCalls, learnerLine, MIN_SEARCH_LENGTH, RELATIONSHIP_WORD, searchLearners, searchStaff, searchText, staffLine } from "./adminPeople";
+import { initBackend, resetBackend } from "./backend";
+import { BASE, createFakeApi } from "./testing/fakeApi";
 
-/**
- * A stand-in for the Supabase client with a few tables in memory. `eq`, `in` and `ilike` filter, `or` takes
- * PostgREST's "column.ilike.%text%,column.ilike.%text%" and keeps a row matching either, `order` and `limit` really
- * order and cut, so what a search asks for (this school, active learners, staff roles, what was typed) decides what it finds.
- */
-type Row = Record<string, unknown>;
-const db: { tables: Record<string, Row[]>; error: Record<string, string> } = { tables: {}, error: {} };
-const asked: { table: string; select: string }[] = [];
+const T = "11111111-1111-4111-8111-111111111111";
 
-const likes = (value: unknown, pattern: string) => String(value ?? "").toLowerCase().includes(pattern.replace(/%/g, "").toLowerCase());
-
-function builder(table: string) {
-  const tests: ((r: Row) => boolean)[] = [];
-  let sortBy: string | null = null;
-  let cut: number | null = null;
-  const proxy: unknown = new Proxy({}, {
-    get(_t, method: string) {
-      if (method === "then") {
-        return (resolve: (v: unknown) => unknown) => {
-          if (db.error[table]) return resolve({ data: null, error: { message: db.error[table] } });
-          let rows = (db.tables[table] ?? []).filter((r) => tests.every((t) => t(r)));
-          if (sortBy) { const col = sortBy; rows = [...rows].sort((a, b) => String(a[col]).localeCompare(String(b[col]))); }
-          return resolve({ data: cut === null ? rows : rows.slice(0, cut), error: null });
-        };
-      }
-      return (...args: unknown[]) => {
-        if (method === "select") asked.push({ table, select: String(args[0]) });
-        if (method === "eq") tests.push((r) => r[String(args[0])] === args[1]);
-        if (method === "in") tests.push((r) => (args[1] as unknown[]).includes(r[String(args[0])]));
-        if (method === "ilike") tests.push((r) => likes(r[String(args[0])], String(args[1])));
-        if (method === "or") {
-          const parts = String(args[0]).split(",").map((p) => p.split(".ilike."));
-          tests.push((r) => parts.some(([col, pattern]) => likes(r[col!], pattern!)));
-        }
-        if (method === "order") sortBy = String(args[0]);
-        if (method === "limit") cut = Number(args[0]);
-        return proxy;
-      };
-    },
-  });
-  return proxy;
-}
-
-vi.mock("./supabase", () => ({ supabase: () => ({ from: (table: string) => builder(table) }) }));
-
-import { callUrl, guardianCalls, learnerLine, MIN_SEARCH_LENGTH, RELATIONSHIP_WORD, SEARCH_LIMIT, searchLearners, searchStaff, searchText, staffLine } from "./adminPeople";
-
-const learner = (id: string, name: string, admission: string, over: Row = {}): Row => ({
-  id, tenant_id: "school-1", active: true, full_name: name, admission_no: admission, boarding: false, classes: { name: "Form 1A" }, ...over,
-});
-const person = (id: string, name: string, role: string, over: Row = {}): Row => ({ id, tenant_id: "school-1", full_name: name, role, staff_title: null, phone: null, email: null, ...over });
-
-beforeEach(() => {
-  asked.length = 0;
-  db.error = {};
-  db.tables = {
-    students: [
-      learner("s1", "Ann Wanjiru", "1042"), learner("s2", "Annette Mwangi", "1043", { boarding: true, classes: { name: "Form 2B" } }),
-      learner("s3", "Dan Otieno", "2042", { classes: null }), learner("s4", "Ann Left", "1044", { active: false }),
-      learner("s5", "Ann Elsewhere", "1045", { tenant_id: "school-2" }),
-    ],
-    profiles: [
-      person("p1", "Grace Njeri", "school_admin", { staff_title: "Principal", phone: "0712 345 678", email: "grace@school.example" }),
-      person("p2", "Joan Anne", "teacher"), person("p3", "Mary Anne", "parent", { phone: "0700 000 000" }), person("p4", "Leo Anne", "student"),
-      person("p5", "Sam Anne", "driver"), person("p6", "Ivy Anne", "staff", { staff_title: "  " }), person("p7", "Zed Anne", "teacher", { tenant_id: "school-2" }),
-    ],
-  };
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetApiClient();
+  resetBackend();
 });
 
 describe("what was typed", () => {
@@ -78,52 +22,29 @@ describe("what was typed", () => {
 
 describe("finding a learner", () => {
   it("asks nothing until there are two letters", async () => {
+    const api = createFakeApi({});
+    vi.stubGlobal("fetch", api.fetch);
+    initBackend({ kind: "api", apiUrl: BASE });
+    resetApiClient();
+    setApiTokenStore(createMemoryTokenStore({ token: "tok", expiresAt: "2099-01-01T00:00:00Z", userId: "u1" }));
+    setApiActiveTenant(T);
     expect(await searchLearners("school-1", "A")).toEqual([]);
     expect(await searchLearners("school-1", "  ,  ")).toEqual([]);
     expect(MIN_SEARCH_LENGTH).toBe(2);
-    expect(asked).toHaveLength(0);
-  });
-
-  it("finds this school's active learners whose name or admission number contains it, by name, whatever the case", async () => {
-    const byName = await searchLearners("school-1", "ann");
-    expect(byName.map((l) => l.name)).toEqual(["Ann Wanjiru", "Annette Mwangi"]);
-    const byNumber = await searchLearners("school-1", "042");
-    expect(byNumber.map((l) => l.name)).toEqual(["Ann Wanjiru", "Dan Otieno"]);
-  });
-
-  it("gives the admission number, the class (none for a learner with no class) and whether they board", async () => {
-    const found = await searchLearners("school-1", "ann");
-    expect(found[1]).toEqual({ id: "s2", name: "Annette Mwangi", admissionNo: "1043", className: "Form 2B", boarding: true });
-    expect((await searchLearners("school-1", "Dan"))[0]).toMatchObject({ className: null, boarding: false });
-  });
-
-  it("lists no more than twenty-five", async () => {
-    db.tables.students = Array.from({ length: 40 }, (_, i) => learner(`s${i}`, `Ann ${String(i).padStart(2, "0")}`, `9${i}`));
-    expect(await searchLearners("school-1", "Ann")).toHaveLength(SEARCH_LIMIT);
-  });
-
-  it("says what the database said when it cannot search", async () => {
-    db.error.students = "boom";
-    await expect(searchLearners("school-1", "Ann")).rejects.toThrow("boom");
+    expect(api.calls).toHaveLength(0);
   });
 });
 
 describe("finding a member of staff", () => {
-  it("finds this school's admins, teachers, drivers and other staff by name, and nobody else (not a parent, not a learner, not another school's)", async () => {
-    const found = await searchStaff("school-1", "anne");
-    expect(found.map((p) => p.name)).toEqual(["Ivy Anne", "Joan Anne", "Sam Anne"]);
-  });
-
-  it("gives their role, title, phone and email as the school has them", async () => {
-    expect(await searchStaff("school-1", "Grace")).toEqual([
-      { id: "p1", name: "Grace Njeri", role: "school_admin", title: "Principal", phone: "0712 345 678", email: "grace@school.example" },
-    ]);
-  });
-
-  it("asks nothing for one letter, and says what the database said when it cannot search", async () => {
+  it("asks nothing for one letter", async () => {
+    const api = createFakeApi({});
+    vi.stubGlobal("fetch", api.fetch);
+    initBackend({ kind: "api", apiUrl: BASE });
+    resetApiClient();
+    setApiTokenStore(createMemoryTokenStore({ token: "tok", expiresAt: "2099-01-01T00:00:00Z", userId: "u1" }));
+    setApiActiveTenant(T);
     expect(await searchStaff("school-1", "G")).toEqual([]);
-    db.error.profiles = "denied";
-    await expect(searchStaff("school-1", "Grace")).rejects.toThrow("denied");
+    expect(api.calls).toHaveLength(0);
   });
 });
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiTokenStore } from "./client";
 import { forgetApiSchools } from "./sessionApi";
@@ -46,7 +46,7 @@ function boot(routes: Record<string, FakeRoute>) {
   return api;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); resetBackend(); });
 
 const user = (over: Record<string, unknown> = {}) => ({ id: USER, full_name: "Wanjiru", email: "w@school.test", must_change_password: false, platform_role: null, ...over });
 const me = (over: Record<string, unknown> = {}) => ({ body: { user: user(), session: {}, memberships: [{ tenantId: SCHOOL, role: "school_admin", loginId: null, tenantStatus: "active" }], membershipsComplete: true, authz: { role: "school_admin", tenantId: SCHOOL, isSuperAdmin: false }, ...over } });

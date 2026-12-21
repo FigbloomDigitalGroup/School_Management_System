@@ -1,11 +1,7 @@
 import { apiListPaymentProofs, apiSubmitPaymentProof } from "./api/parentPayApi";
-import { onApi } from "./backend";
 import { safeFileName } from "./materials";
 import type { ParsedPaymentSms } from "./paymentSms";
-import { deleteFiles } from "./files";
-import { uploadFile } from "./storageUpload";
-import { supabase } from "./supabase";
-import { PRIVATE_DOCS_BUCKET, type UploadableFile } from "./uploads";
+import { type UploadableFile } from "./uploads";
 
 /**
  * A family's proof of payment for an invoice (payment_proofs): a photo or
@@ -38,14 +34,7 @@ export const PAYMENT_PROOF_LABEL: Record<PaymentProof["status"], string> = {
 
 /** Newest first. On the API build they are read off the invoice on the family's fees (apiListPaymentProofs). */
 export async function listPaymentProofs(invoiceId: string): Promise<PaymentProof[]> {
-  if (onApi()) return apiListPaymentProofs(invoiceId);
-  const { data, error } = await supabase()
-    .from("payment_proofs")
-    .select("id, invoice_id, file_path, file_name, note, status, uploaded_at, txn_code, txn_amount_cents, rejection_reason")
-    .eq("invoice_id", invoiceId)
-    .order("uploaded_at", { ascending: false });
-  if (error) throw new Error(error.message);
-  return (data ?? []) as PaymentProof[];
+  return apiListPaymentProofs(invoiceId);
 }
 
 /** Where a proof's file lives: the invoice's own folder, which the database checks. */
@@ -73,38 +62,10 @@ export async function sendPaymentProof(input: {
 }): Promise<void> {
   if (!input.file && !input.sms) throw new Error("Add a photo or paste the confirmation message.");
   if (input.sms && !input.sms.parsed.code) throw new Error("There is no transaction code in that message.");
-  if (onApi()) {
-    if (input.file) throw new Error(PAYMENT_PROOF_FILE_NOT_ON_API);
-    return apiSubmitPaymentProof({ invoiceId: input.invoiceId, note: input.note, sms: input.sms! });
-  }
+  if (input.file) throw new Error(PAYMENT_PROOF_FILE_NOT_ON_API);
+  return apiSubmitPaymentProof({ invoiceId: input.invoiceId, note: input.note, sms: input.sms! });
 
-  let path: string | null = null;
-  if (input.file) {
-    path = paymentProofFilePath(input.tenantId, input.invoiceId, input.file.name);
-    await uploadFile(PRIVATE_DOCS_BUCKET, path, input.file);
-  }
 
-  const p = input.sms?.parsed;
-  const { error } = await supabase().from("payment_proofs").insert({
-    tenant_id: input.tenantId,
-    invoice_id: input.invoiceId,
-    uploaded_by: input.uploadedBy,
-    file_path: path,
-    file_name: input.file?.name ?? null,
-    note: input.note ?? null,
-    sms_text: input.sms?.text.trim() ?? null,
-    txn_source: p?.source ?? null,
-    txn_code: p?.code ?? null,
-    txn_amount_cents: p?.amountCents ?? null,
-    txn_at: p?.paidAt ?? null,
-    txn_payee: p?.payee ?? null,
-    txn_payee_number: p?.payeeNumber ?? null,
-    txn_account: p?.account ?? null,
-  });
-  if (error) {
-    if (path) await deleteFiles(PRIVATE_DOCS_BUCKET, [path]).catch(() => {});
-    throw new Error(error.message);
-  }
 }
 
 /** Sends just the pasted confirmation message (no photo). */

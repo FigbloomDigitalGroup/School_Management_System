@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchMpesaPromptAvailable, mpesaPromptState, onApi } from "@figbloom/shared";
+import { fetchMpesaPromptAvailable, mpesaPromptState } from "@figbloom/shared";
 
 /**
  * Whether this school can send its families an M-Pesa prompt, for the "Pay with M-Pesa" button and the pay dialog.
@@ -11,7 +11,7 @@ import { fetchMpesaPromptAvailable, mpesaPromptState, onApi } from "@figbloom/sh
  */
 export function useMpesaPrompt(tenantId: string, backendOffers: boolean): { offered: boolean; known: boolean } {
   const [answer, setAnswer] = useState<{ tenantId: string; offered: boolean } | null>(null);
-  const ask = backendOffers && onApi();
+  const ask = backendOffers;
 
   useEffect(() => {
     if (!ask) return;

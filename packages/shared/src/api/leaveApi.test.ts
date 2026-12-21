@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { leaveCapabilities } from "../capabilities";
 import { fetchHrLeaveAccess } from "../hrLeave";
 import {
@@ -70,13 +70,11 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("capabilities & mappers", () => {
   it("keeps HR staff applications off on API while enabling the approvals page", () => {
-    initBackend({ kind: "supabase" });
-    expect(leaveCapabilities()).toEqual({ hrLeave: true, optionalReason: true });
     initBackend({ kind: "api", apiUrl: BASE });
     expect(leaveCapabilities()).toEqual({ hrLeave: false, optionalReason: false });
   });

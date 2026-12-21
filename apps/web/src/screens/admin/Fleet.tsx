@@ -1,30 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Route, Vehicle } from "@figbloom/shared";
-import {
-  acknowledgeAlert,
-  apiListStopsWithBands,
-  assignDriver,
-  FLEET_ALERT_LABEL,
-  createRoute,
-  createVehicle,
-  fleetCapabilities,
-  formatMoney,
-  listAlerts,
-  listAssignments,
-  listDrivers,
-  listRouteStops,
-  listRoutes,
-  listVehicles,
-  listBusesOnRoutes,
-  onApi,
-  type BusOnRoute,
-  replaceRouteStops,
-  subscribeVehicleAlerts,
-  type AlertRow,
-  type AssignmentRow,
-  type DriverOption,
-} from "@figbloom/shared";
+import { acknowledgeAlert, apiListStopsWithBands, assignDriver, FLEET_ALERT_LABEL, createRoute, createVehicle, fleetCapabilities, formatMoney, listAlerts, listAssignments, listDrivers, listRouteStops, listRoutes, listVehicles, listBusesOnRoutes, type BusOnRoute, replaceRouteStops, subscribeVehicleAlerts, type AlertRow, type AssignmentRow, type DriverOption } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { FleetLiveMap } from "../../components/fleet/FleetLiveMap";
 import { Badge } from "../../components/ui/Badge";
@@ -38,7 +15,6 @@ import { useToast, type ToastFn } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
 import { TripHistory } from "./TripHistory";
-import { RouteRiders } from "../../components/fleet/RouteRiders";
 import { RouteRiderTrips } from "../../components/fleet/RouteRiderTrips";
 import { loadAllFareBands } from "../../components/fleet/fareBandLoad";
 import { LiveBusRiders } from "../../components/fleet/LiveBusRiders";
@@ -135,7 +111,7 @@ export function Fleet() {
         blurb="Vehicles, routes and who's driving them, plus every bus currently on the road."
         actions={
           <>
-            {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/transport-prices`)}>Transport prices</Button>}
+            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/transport-prices`)}>Transport prices</Button>
             <Button onClick={() => setAddRouteOpen(true)}>+ Add route</Button>
             <Button variant="accent" onClick={() => setAddVehicleOpen(true)}>+ Add vehicle</Button>
           </>
@@ -336,9 +312,7 @@ function RouteCard({ route, tenantId, open, canEditStops, canSeeStops, onToggle,
             <>
               <StopsEditor key={`stops-${version}`} routeId={route.id} tenantId={tenantId} toast={toast} onSaved={saved} />
               <div className="mt-4 border-t border-line-soft pt-3.5">
-                {onApi()
-                  ? <RouteRiderTrips key={`riders-${version}`} routeId={route.id} tenantId={tenantId} toast={toast} />
-                  : <RouteRiders key={`riders-${version}`} routeId={route.id} toast={toast} onSaved={saved} />}
+                <RouteRiderTrips key={`riders-${version}`} routeId={route.id} tenantId={tenantId} toast={toast} />
               </div>
             </>
           ) : canSeeStops ? (
@@ -403,7 +377,7 @@ function StopsEditor({ routeId, tenantId, toast, onSaved }: {
   const { tenant } = useTenantSession();
   const { data: stops, loading, error } = useAsync(() => listRouteStops(routeId), [routeId]);
   // On the API build each stop also has a fare band, which sets what its riders are billed for transport.
-  const { data: fare, loading: fareLoading } = useAsync(() => (onApi() ? loadStopBands(tenantId, routeId) : Promise.resolve(null)), [routeId, tenantId]);
+  const { data: fare, loading: fareLoading } = useAsync(() => (loadStopBands(tenantId, routeId)), [routeId, tenantId]);
   const [rows, setRows] = useState<StopRow[] | null>(null);
   const [saving, setSaving] = useState(false);
   const money = (cents: number) => formatMoney(cents, tenant.country);

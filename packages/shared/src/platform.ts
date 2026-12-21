@@ -1,4 +1,3 @@
-import type { FunctionInvokeOptions } from "@supabase/supabase-js";
 import {
   apiDeclarePlatformIncident,
   apiFetchPlatformAuditEvents,
@@ -13,12 +12,8 @@ import {
   platformSchoolToTenant,
 } from "./api/platformApi";
 import { apiClient } from "./api/client";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import type { EmailOutcome } from "./passwordReset";
-import { currentUserId } from "./session";
-import { supabase } from "./supabase";
-import { effectivePriceCents } from "./tenancy";
 import type { IncidentSeverity, Organization, PlatformIncident, PlatformInvoice, Tenant } from "./types";
 
 /**
@@ -39,25 +34,8 @@ import type { IncidentSeverity, Organization, PlatformIncident, PlatformInvoice,
  * response on `error.context`, so this reads `{ error: "..." }` from it and throws that as a plain Error. (invokeEdge
  * in edge.ts does the same job with a timeout and an EdgeError; these calls never had either, and keep not having them.)
  */
-async function callFunction<T>(name: string, body?: NonNullable<FunctionInvokeOptions["body"]>): Promise<T> {
-  const { data, error } = await (body === undefined
-    ? supabase().functions.invoke<T | { error: string }>(name)
-    : supabase().functions.invoke<T | { error: string }>(name, { body }));
-  if (error) {
-    // supabase-js puts a non-2xx function response on error.context (a Response), not `data`.
-    const ctx = (error as { context?: Response }).context;
-    if (ctx && typeof ctx.json === "function") {
-      try {
-        const answer = (await ctx.json()) as { error?: string };
-        if (answer?.error) throw new Error(answer.error);
-      } catch (e) {
-        if (e instanceof Error && e.message) throw e;
-      }
-    }
-    throw new Error(error.message);
-  }
-  if (data && "error" in (data as object)) throw new Error((data as { error: string }).error);
-  return data as T;
+async function callFunction<T>(name: string, body?: object): Promise<T> {
+  throw new NotOnApiError("This platform action");
 }
 
 // ---------------------------------------------------------------- schools
@@ -87,20 +65,11 @@ export interface NewSchoolInput {
  * owning organization's admin, org_activate_school) activates them.
  */
 export async function activateTenant(tenantId: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Activating a school manually");
-  const { error } = await supabase().from("tenants").update({ status: "active" }).eq("id", tenantId);
-  if (error) throw error;
+  throw new NotOnApiError("Activating a school manually");
 }
 
 export async function createTenant(input: NewSchoolInput): Promise<Tenant> {
-  const { data, error } = await supabase()
-    .from("tenants")
-    // live straight away, the same as a school an organization adds itself
-    .insert({ ...input, status: "active" })
-    .select("*")
-    .single<Tenant>();
-  if (error) throw error;
-  return data;
+  throw new NotOnApiError("This platform action");
 }
 
 /**
@@ -124,30 +93,7 @@ export async function createTenant(input: NewSchoolInput): Promise<Tenant> {
  * organization, never the school's status.
  */
 export async function createTenantSelfService(input: NewSchoolInput): Promise<Tenant> {
-  // This file also compiles for the mobile apps (lib ES2022, no DOM), where `crypto` has no type. Browsers have it; the
-  // phone does not build schools yet (organization self-service is web only), so there is no phone fallback here.
-  const id = (globalThis as unknown as { crypto: { randomUUID(): string } }).crypto.randomUUID();
-  const created_at = new Date().toISOString();
-  const row: Tenant = {
-    id,
-    created_at,
-    status: "active",
-    logo_url: null,
-    payment_paybill: null,
-    payment_till: null,
-    payment_bank_details: null,
-    payment_notes: null,
-    price_cents_override: null,
-    trial_ends_at: null,
-    renews_on: null,
-    role_labels: {},
-    ...input,
-    organization_id: input.organization_id ?? null,
-  };
-
-  const { error } = await supabase().from("tenants").insert(row);
-  if (error) throw error;
-  return row;
+  throw new NotOnApiError("This platform action");
 }
 
 /**
@@ -157,8 +103,7 @@ export async function createTenantSelfService(input: NewSchoolInput): Promise<Te
  * org_activate_school in 20261025040000_open_signup_and_password_resets.sql.
  */
 export async function activateOrgSchool(tenantId: string): Promise<void> {
-  const { error } = await supabase().rpc("org_activate_school", { p_tenant_id: tenantId });
-  if (error) throw error;
+  throw new NotOnApiError("This platform action");
 }
 
 /**
@@ -166,21 +111,14 @@ export async function activateOrgSchool(tenantId: string): Promise<void> {
  * exists either way and the wizard carries on without the crest, so this answers null instead of throwing.
  */
 export async function saveNewSchoolLogo(tenantId: string, logoUrl: string): Promise<Tenant | null> {
-  const { data, error } = await supabase()
-    .from("tenants").update({ logo_url: logoUrl }).eq("id", tenantId).select("*").single<Tenant>();
-  return !error && data ? data : null;
+  throw new NotOnApiError("This platform action");
 }
 
 /** A school's address (its slug) from its id, for an organization's admin opening that school's console. */
 export async function fetchTenantSlug(tenantId: string): Promise<string> {
-  if (onApi()) {
-    const tenant = await apiClient().get("/v1/tenants/{tenantId}", { path: { tenantId }, tenantId });
-    if (typeof tenant.slug !== "string" || tenant.slug.length === 0) throw new Error("This school's address could not be found.");
-    return tenant.slug;
-  }
-  const { data, error } = await supabase().from("tenants").select("slug").eq("id", tenantId).maybeSingle();
-  if (error || !data) throw error ?? new Error("This school's address could not be found.");
-  return (data as { slug: string }).slug;
+  const tenant = await apiClient().get("/v1/tenants/{tenantId}", { path: { tenantId }, tenantId });
+  if (typeof tenant.slug !== "string" || tenant.slug.length === 0) throw new Error("This school's address could not be found.");
+  return tenant.slug;
 }
 
 // ---------------------------------------------------------------- accounts a school's administrators hand out
@@ -311,19 +249,8 @@ export interface SchoolAdmin {
  * which also lets the school's own admin read them; this list is shown to the first two).
  */
 export async function fetchSchoolAdmins(tenantId: string): Promise<SchoolAdmin[]> {
-  if (onApi()) {
-    const admins = await apiFetchPlatformSchoolAdmins(tenantId);
-    return admins.map((a) => ({ id: a.userId, full_name: a.fullName, email: a.email, staff_title: null }));
-  }
-  const { data, error } = await supabase()
-    .from("profiles")
-    .select("id, full_name, email, staff_title")
-    .eq("tenant_id", tenantId)
-    .eq("role", "school_admin")
-    .order("full_name")
-    .returns<SchoolAdmin[]>();
-  if (error) throw error;
-  return data ?? [];
+  const admins = await apiFetchPlatformSchoolAdmins(tenantId);
+  return admins.map((a) => ({ id: a.userId, full_name: a.fullName, email: a.email, staff_title: null }));
 }
 
 // ---------------------------------------------------------------- organizations (FIG-331)
@@ -340,22 +267,11 @@ export interface NewOrganizationInput {
 
 /** Org creation is staff-only, same as tenant creation — RLS (organization_write_super) allows a super_admin to insert directly. */
 export async function createOrganization(input: NewOrganizationInput): Promise<Organization> {
-  if (onApi()) throw new NotOnApiError("Creating an organization");
-  const userId = await currentUserId();
-  const { data, error } = await supabase()
-    .from("organizations")
-    .insert({ ...input, created_by: userId })
-    .select("*")
-    .single<Organization>();
-  if (error) throw error;
-  return data;
+  throw new NotOnApiError("Creating an organization");
 }
 
 export async function fetchOrganizations(): Promise<Organization[]> {
-  if (onApi()) return (await apiFetchPlatformOrganizations()).map(platformOrganizationToOrg);
-  const { data, error } = await supabase().from("organizations").select("*").order("name").returns<Organization[]>();
-  if (error) throw error;
-  return data ?? [];
+  return (await apiFetchPlatformOrganizations()).map(platformOrganizationToOrg);
 }
 
 /**
@@ -364,52 +280,35 @@ export async function fetchOrganizations(): Promise<Organization[]> {
  * give it its own (giveSchoolOwnOrganization), never none.
  */
 export async function assignTenantOrganization(tenantId: string, organizationId: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Moving a school between organizations");
-  const { error } = await supabase().from("tenants").update({ organization_id: organizationId }).eq("id", tenantId);
-  if (error) throw error;
+  throw new NotOnApiError("Moving a school between organizations");
 }
 
 /** Moves a school into a new organisation of its own, named after it (Figbloom staff only). Returns its id. */
 export async function giveSchoolOwnOrganization(tenantId: string): Promise<string> {
-  if (onApi()) throw new NotOnApiError("Moving a school to its own organization");
-  const { data, error } = await supabase().rpc("give_school_own_organization", { p_tenant_id: tenantId });
-  if (error) throw error;
-  return data as string;
+  throw new NotOnApiError("Moving a school to its own organization");
 }
 
 /** One-click approve (FIG-375): a self-registered organization sits 'pending' until staff do this. */
 export async function approveOrganization(organizationId: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Approving an organization");
-  const { error } = await supabase().from("organizations").update({ status: "active" }).eq("id", organizationId);
-  if (error) throw error;
+  throw new NotOnApiError("Approving an organization");
 }
 
 /** The schools in one organization, by name. */
 export async function fetchOrganizationMemberSchools(organizationId: string): Promise<Tenant[]> {
-  if (onApi()) return (await apiFetchPlatformSchools({ organizationId })).map(platformSchoolToTenant);
-  const { data, error } = await supabase().from("tenants").select("*").eq("organization_id", organizationId).order("name").returns<Tenant[]>();
-  if (error) throw error;
-  return data ?? [];
+  return (await apiFetchPlatformSchools({ organizationId })).map(platformSchoolToTenant);
 }
 
 export interface OrganizationAdminProfile { id: string; full_name: string; email: string | null }
 
 /** The people who administer one organization. */
 export async function fetchOrganizationAdminProfiles(organizationId: string): Promise<OrganizationAdminProfile[]> {
-  if (onApi()) {
-    const admins = await apiFetchPlatformOrganizationAdmins(organizationId);
-    return admins.map((a) => ({ id: a.userId, full_name: a.fullName, email: a.email }));
-  }
+  const admins = await apiFetchPlatformOrganizationAdmins(organizationId);
+  return admins.map((a) => ({ id: a.userId, full_name: a.fullName, email: a.email }));
   // organization_admins has two FKs into profiles (profile_id, added_by), so
   // the embed is ambiguous without a hint — PostgREST rejects it (PGRST201)
   // rather than guessing, and that rejection was previously going unnoticed
   // (useAsync's caught error left the list silently empty, read as "no admins
   // invited yet" instead of "the query failed").
-  const { data, error } = await supabase()
-    .from("organization_admins").select("profiles!organization_admins_profile_id_fkey(id, full_name, email)").eq("organization_id", organizationId)
-    .returns<{ profiles: OrganizationAdminProfile | null }[]>();
-  if (error) throw error;
-  return (data ?? []).map((r) => r.profiles).filter((p): p is OrganizationAdminProfile => p !== null);
 }
 
 export interface OrgAdminInviteInput {
@@ -499,20 +398,14 @@ export type SlugKind = "school" | "organization";
  * filling in these forms can't read the tables themselves.
  */
 export async function fetchTakenSlugs(kind: SlugKind, slugs: string[]): Promise<Set<string>> {
-  const fn = kind === "school" ? "tenant_slugs_taken" : "organization_slugs_taken";
-  const { data, error } = await supabase().rpc(fn, { p_slugs: slugs });
-  if (error) throw error;
-  return new Set((data ?? []) as string[]);
+  throw new NotOnApiError("This platform action");
 }
 
 // ---------------------------------------------------------------- the console's schools and their figures
 
 /** Every school, by name (Figbloom staff read them all). */
 export async function fetchAllTenants(): Promise<Tenant[]> {
-  if (onApi()) return (await apiFetchPlatformSchools()).map(platformSchoolToTenant);
-  const { data, error } = await supabase().from("tenants").select("*").order("name", { ascending: true });
-  if (error) throw error;
-  return (data ?? []) as Tenant[];
+  return (await apiFetchPlatformSchools()).map(platformSchoolToTenant);
 }
 
 export interface PlatformTenantSummary {
@@ -523,18 +416,7 @@ export interface PlatformTenantSummary {
 /** MRR needs the plan price list; learner seats need the real roster — neither
  *  lives on the tenant row itself, so this is its own fetch alongside it. */
 export async function fetchPlatformTenantSummary(): Promise<PlatformTenantSummary> {
-  if (onApi()) throw new NotOnApiError("Platform billing and seat totals");
-  const sb = supabase();
-  const [{ data: pricing, error: e1 }, { count: activeStudents, error: e2 }] = await Promise.all([
-    sb.from("plan_pricing").select("plan,price_cents").returns<{ plan: string; price_cents: number }[]>(),
-    sb.from("students").select("id", { count: "exact", head: true }).eq("active", true),
-  ]);
-  if (e1) throw e1;
-  if (e2) throw e2;
-  return {
-    listPrice: new Map((pricing ?? []).map((p) => [p.plan, p.price_cents])),
-    activeStudents: activeStudents ?? 0,
-  };
+  throw new NotOnApiError("Platform billing and seat totals");
 }
 
 export interface PlatformTenantOverview {
@@ -547,46 +429,22 @@ export interface PlatformTenantOverview {
 
 /** One school's headcounts and what it owes Figbloom. A failed count reads as 0, as it always did. */
 export async function fetchPlatformTenantOverview(tenantId: string): Promise<PlatformTenantOverview> {
-  if (onApi()) throw new NotOnApiError("Per-school headcounts and billing");
-  const sb = supabase();
-  const [{ count: learners }, { count: staff }, { count: parents }, { data: due }] = await Promise.all([
-    sb.from("students").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).eq("active", true),
-    sb.from("profiles").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).in("role", ["school_admin", "teacher"]),
-    sb.from("profiles").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).eq("role", "parent"),
-    sb.from("platform_invoices").select("amount_cents,due_date").eq("tenant_id", tenantId).eq("status", "due").order("due_date"),
-  ]);
-  const rows = (due ?? []) as { amount_cents: number; due_date: string }[];
-  return {
-    learners: learners ?? 0,
-    staff: staff ?? 0,
-    parents: parents ?? 0,
-    outstandingCents: rows.reduce((a, i) => a + i.amount_cents, 0),
-    nextDueOn: rows[0]?.due_date ?? null,
-  };
+  throw new NotOnApiError("Per-school headcounts and billing");
 }
 
 export interface PlatformNavCounts { tenants: number; openIncidents: number; dueInvoices: number }
 
 /** The console's sidebar figures. A failed count reads as 0 (so no badge), as it always did. */
 export async function fetchPlatformNavCounts(): Promise<PlatformNavCounts> {
-  if (onApi()) {
-    try {
-      const [schools, openIncidents] = await Promise.all([
-        apiFetchPlatformSchools(),
-        apiFetchPlatformIncidents("open"),
-      ]);
-      return { tenants: schools.length, openIncidents: openIncidents.length, dueInvoices: 0 };
-    } catch {
-      return { tenants: 0, openIncidents: 0, dueInvoices: 0 };
-    }
+  try {
+    const [schools, openIncidents] = await Promise.all([
+      apiFetchPlatformSchools(),
+      apiFetchPlatformIncidents("open"),
+    ]);
+    return { tenants: schools.length, openIncidents: openIncidents.length, dueInvoices: 0 };
+  } catch {
+    return { tenants: 0, openIncidents: 0, dueInvoices: 0 };
   }
-  const sb = supabase();
-  const [{ count: tenantCount }, { count: openIncidents }, { count: dueInvoices }] = await Promise.all([
-    sb.from("tenants").select("id", { count: "exact", head: true }),
-    sb.from("platform_incidents").select("id", { count: "exact", head: true }).neq("status", "resolved"),
-    sb.from("platform_invoices").select("id", { count: "exact", head: true }).eq("status", "due"),
-  ]);
-  return { tenants: tenantCount ?? 0, openIncidents: openIncidents ?? 0, dueInvoices: dueInvoices ?? 0 };
 }
 
 // ---------------------------------------------------------------- system health
@@ -600,8 +458,7 @@ export interface ServiceCheckResult {
 
 /** Triggers a fresh, live check of the services the Health page tracks — see supabase/functions/check-services. */
 export async function checkServices(): Promise<ServiceCheckResult[]> {
-  if (onApi()) throw new NotOnApiError("Live provider checks");
-  return (await callFunction<{ results: ServiceCheckResult[] }>("check-services")).results;
+  throw new NotOnApiError("Live provider checks");
 }
 
 export interface ServiceStatusRow {
@@ -615,15 +472,7 @@ export interface ServiceStatusRow {
 
 /** The last 200 checks, newest first. */
 export async function fetchServiceHistory(): Promise<ServiceStatusRow[]> {
-  if (onApi()) throw new NotOnApiError("Service check history");
-  const { data, error } = await supabase()
-    .from("service_status")
-    .select("*")
-    .order("checked_at", { ascending: false })
-    .limit(200)
-    .returns<ServiceStatusRow[]>();
-  if (error) throw error;
-  return data ?? [];
+  throw new NotOnApiError("Service check history");
 }
 
 // ---------------------------------------------------------------- usage and capacity
@@ -635,47 +484,24 @@ export interface PlatformUsageRow {
 }
 
 export async function fetchPlatformUsage(): Promise<PlatformUsageRow[]> {
-  if (onApi()) {
-    const usage = await apiFetchPlatformUsage();
-    return usage.items.map((r) => ({
-      tenant: { id: r.tenantId, name: r.name, slug: r.slug, licensed_seats: 0, status: r.status },
-      inUse: r.activeLearners + r.activeStaff,
-    }));
-  }
-  const sb = supabase();
-  const [{ data: tenants, error: e1 }, { data: counts, error: e2 }] = await Promise.all([
-    sb.from("tenants").select("id,name,slug,licensed_seats,status").order("name").returns<PlatformUsageRow["tenant"][]>(),
-    // Counted in the database: the API answers at most 1,000 rows and says nothing when it stops (FIG-1450).
-    sb.rpc("platform_usage_counts"),
-  ]);
-  if (e1) throw e1;
-  if (e2) throw e2;
+  const usage = await apiFetchPlatformUsage();
+  return usage.items.map((r) => ({
+    tenant: { id: r.tenantId, name: r.name, slug: r.slug, licensed_seats: 0, status: r.status },
+    inUse: r.activeLearners + r.activeStaff,
+  }));
 
-  const inUseByTenant = new Map<string, number>();
-  for (const c of (counts ?? []) as { tenant_id: string; learners: number; staff: number }[]) inUseByTenant.set(c.tenant_id, c.learners + c.staff);
 
-  return (tenants ?? []).map((tenant) => ({ tenant, inUse: inUseByTenant.get(tenant.id) ?? 0 }));
 }
 
 // ---------------------------------------------------------------- incidents
 
 /** Newest first. */
 export async function fetchPlatformIncidents(): Promise<PlatformIncident[]> {
-  if (onApi()) return apiFetchPlatformIncidents();
-  const { data, error } = await supabase()
-    .from("platform_incidents")
-    .select("*")
-    .order("opened_at", { ascending: false })
-    .returns<PlatformIncident[]>();
-  if (error) throw error;
-  return data ?? [];
+  return apiFetchPlatformIncidents();
 }
 
 export async function resolvePlatformIncident(id: string): Promise<void> {
-  if (onApi()) return apiResolvePlatformIncident(id);
-  const { error } = await supabase()
-    .from("platform_incidents").update({ status: "resolved", resolved_at: new Date().toISOString() }).eq("id", id);
-  if (error) throw error;
+  return apiResolvePlatformIncident(id);
 }
 
 export interface NewPlatformIncident {
@@ -686,12 +512,7 @@ export interface NewPlatformIncident {
 }
 
 export async function declarePlatformIncident(input: NewPlatformIncident): Promise<void> {
-  if (onApi()) return apiDeclarePlatformIncident(input);
-  const { error } = await supabase().from("platform_incidents").insert({
-    severity: input.severity, title: input.title, summary: input.summary,
-    affected_schools: input.affected_schools,
-  });
-  if (error) throw error;
+  return apiDeclarePlatformIncident(input);
 }
 
 // ---------------------------------------------------------------- subscriptions
@@ -702,23 +523,8 @@ export interface PlatformSubscriptionRow {
 }
 
 export async function fetchPlatformSubscriptions(): Promise<PlatformSubscriptionRow[]> {
-  if (onApi()) throw new NotOnApiError("Platform subscriptions");
-  const sb = supabase();
-  const [{ data: tenants, error: e1 }, { data: pricing, error: e2 }] = await Promise.all([
-    sb.from("tenants")
-      .select("id,name,slug,plan,status,price_cents_override,trial_ends_at,renews_on")
-      .order("name")
-      .returns<PlatformSubscriptionRow["tenant"][]>(),
-    sb.from("plan_pricing").select("plan,price_cents").returns<{ plan: string; price_cents: number }[]>(),
-  ]);
-  if (e1) throw e1;
-  if (e2) throw e2;
+  throw new NotOnApiError("Platform subscriptions");
 
-  const listPrice = new Map((pricing ?? []).map((p) => [p.plan, p.price_cents]));
-  return (tenants ?? []).map((tenant) => ({
-    tenant,
-    priceCents: effectivePriceCents(tenant, listPrice),
-  }));
 }
 
 // ---------------------------------------------------------------- invoices
@@ -728,38 +534,17 @@ export interface PlatformInvoicesData { invoices: PlatformInvoiceRow[]; tenants:
 
 /** Every invoice by due date, and the school list the "New invoice" form picks from. */
 export async function fetchPlatformInvoices(): Promise<PlatformInvoicesData> {
-  if (onApi()) throw new NotOnApiError("Platform invoices");
-  const sb = supabase();
-  const [{ data: invoices, error: e1 }, { data: tenants, error: e2 }] = await Promise.all([
-    sb.from("platform_invoices")
-      .select("*,tenants(name)")
-      .order("due_date")
-      .returns<(PlatformInvoice & { tenants: { name: string } | null })[]>(),
-    sb.from("tenants").select("id,name").order("name").returns<{ id: string; name: string }[]>(),
-  ]);
-  if (e1) throw e1;
-  if (e2) throw e2;
-  return {
-    invoices: (invoices ?? []).map((r) => ({ ...r, tenant_name: r.tenants?.name ?? null })),
-    tenants: tenants ?? [],
-  };
+  throw new NotOnApiError("Platform invoices");
 }
 
 export async function markPlatformInvoicePaid(id: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Platform invoices");
-  const { error } = await supabase()
-    .from("platform_invoices").update({ status: "paid", paid_at: new Date().toISOString() }).eq("id", id);
-  if (error) throw error;
+  throw new NotOnApiError("Platform invoices");
 }
 
 export interface NewPlatformInvoice { tenant_id: string; amount_cents: number; due_date: string }
 
 export async function createPlatformInvoice(input: NewPlatformInvoice): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Platform invoices");
-  const { error } = await supabase().from("platform_invoices").insert({
-    tenant_id: input.tenant_id, amount_cents: input.amount_cents, due_date: input.due_date,
-  });
-  if (error) throw error;
+  throw new NotOnApiError("Platform invoices");
 }
 
 // ---------------------------------------------------------------- impersonation log and audit trail
@@ -771,41 +556,20 @@ export interface ImpersonationLogRow {
 
 /** The last 100 sessions, newest first. */
 export async function fetchImpersonationLog(): Promise<ImpersonationLogRow[]> {
-  if (onApi()) throw new NotOnApiError("Impersonation log");
-  const { data, error } = await supabase()
-    .from("impersonation_sessions")
-    .select("id,started_at,ended_at,reason,scope,tenants(name),profiles(full_name)")
-    .order("started_at", { ascending: false })
-    .limit(100)
-    .returns<{ id: string; started_at: string; ended_at: string | null; reason: string; scope: string; tenants: { name: string } | null; profiles: { full_name: string } | null }[]>();
-  if (error) throw error;
-  return (data ?? []).map((r) => ({
-    id: r.id, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, scope: r.scope,
-    tenant_name: r.tenants?.name ?? null, staff_name: r.profiles?.full_name ?? null,
-  }));
+  throw new NotOnApiError("Impersonation log");
 }
 
 export interface PlatformAuditRow { id: string; created_at: string; actor_label: string; event: string; category: string; tenant_name: string | null }
 
 /** The last 200 events across every school, newest first. */
 export async function fetchPlatformAudit(): Promise<PlatformAuditRow[]> {
-  if (onApi()) {
-    const page = await apiFetchPlatformAuditEvents({ limit: 200 });
-    return page.items.map((e) => ({
-      id: e.id,
-      created_at: e.occurredAt,
-      actor_label: e.actorName ?? e.actorUserId ?? "system",
-      event: e.eventType,
-      category: e.eventType.split(".")[0] ?? "platform",
-      tenant_name: e.schoolName,
-    }));
-  }
-  const { data, error } = await supabase()
-    .from("audit_events")
-    .select("id,created_at,actor_label,event,category,tenants(name)")
-    .order("created_at", { ascending: false })
-    .limit(200)
-    .returns<{ id: string; created_at: string; actor_label: string; event: string; category: string; tenants: { name: string } | null }[]>();
-  if (error) throw error;
-  return (data ?? []).map((r) => ({ id: r.id, created_at: r.created_at, actor_label: r.actor_label, event: r.event, category: r.category, tenant_name: r.tenants?.name ?? null }));
+  const page = await apiFetchPlatformAuditEvents({ limit: 200 });
+  return page.items.map((e) => ({
+    id: e.id,
+    created_at: e.occurredAt,
+    actor_label: e.actorName ?? e.actorUserId ?? "system",
+    event: e.eventType,
+    category: e.eventType.split(".")[0] ?? "platform",
+    tenant_name: e.schoolName,
+  }));
 }

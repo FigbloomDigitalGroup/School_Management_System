@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { apiListMySessions, apiLoginWithEmail, apiLoginWithLoginId, apiRevokeMySession } from "./authApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
@@ -40,7 +40,7 @@ function boot(routes: Record<string, FakeRoute>, withToken = true) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("authApi device sessions", () => {

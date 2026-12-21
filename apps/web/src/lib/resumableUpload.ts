@@ -1,8 +1,4 @@
-import { Upload, type DetailedError } from "tus-js-client";
-import {
-  LEARNING_MEDIA_BUCKET, RESUMABLE_THRESHOLD_BYTES, addAttachment, attachmentFilePath, draftTitle, filesOnS3, kindForLink, kindForMime,
-  currentAccessToken, mimeForFile, onApi, removeMediaFiles, storeFile, type AttachmentOwner, type MediaDraft,
-} from "@figbloom/shared";
+import { LEARNING_MEDIA_BUCKET, addAttachment, attachmentFilePath, draftTitle, kindForLink, kindForMime, mimeForFile, removeMediaFiles, storeFile, type AttachmentOwner, type MediaDraft } from "@figbloom/shared";
 
 /**
  * Uploads to the learning-media bucket (supabase/migrations/20261026020000_learning_materials.sql).
@@ -28,93 +24,19 @@ export interface UploadHandle {
   cancel: () => void;
 }
 
-/** Supabase's TUS server only takes 6 MB chunks. */
-const CHUNK_BYTES = 6 * 1024 * 1024;
-
-async function accessToken(): Promise<string> {
-  const token = await currentAccessToken();
-  if (!token) throw new Error("You've been signed out. Sign in again and retry.");
-  return token;
-}
-
-/** What the TUS server said, in words a teacher can act on. */
-function tusMessage(err: Error): string {
-  const res = (err as DetailedError).originalResponse;
-  const status = res?.getStatus();
-  const body = res?.getBody() ?? "";
-  if (status === 413 || /too large|maximum size|exceeded/i.test(body)) {
-    return "That file is bigger than this school's upload limit allows.";
-  }
-  if (status === 415 || /mime type/i.test(body)) return "That type of file can't be uploaded here.";
-  if (status === 401 || status === 403) return "You don't have permission to upload this here.";
-  if (status === 409) return "A file with that name is already there. Try again.";
-  return body ? `Upload failed: ${body.slice(0, 200)}` : `Upload failed: ${err.message}`;
-}
-
 /**
  * Starts uploading one file to `path` in learning-media. `onProgress` gets
  * 0 to 1. Nothing is overwritten: paths carry a timestamp.
  */
 export function uploadLearningMedia(path: string, file: File, contentType: string, onProgress: (fraction: number) => void): UploadHandle {
-  if (onApi() || filesOnS3()) {
-    // S3, through the files API: big files go in parts (each retried), with progress, and cancelling stops the upload
-    // and throws away the parts already sent.
-    const abort = new AbortController();
-    const done = storeFile(LEARNING_MEDIA_BUCKET, path, file, contentType, { onProgress, signal: abort.signal })
-      .catch((err: unknown) => { throw abort.signal.aborted ? new UploadCancelled() : err; });
-    return { done, cancel: () => abort.abort() };
-  }
+  // S3, through the files API: big files go in parts (each retried), with progress, and cancelling stops the upload
+  // and throws away the parts already sent.
+  const abort = new AbortController();
+  const done = storeFile(LEARNING_MEDIA_BUCKET, path, file, contentType, { onProgress, signal: abort.signal })
+    .catch((err: unknown) => { throw abort.signal.aborted ? new UploadCancelled() : err; });
+  return { done, cancel: () => abort.abort() };
 
-  if (file.size <= RESUMABLE_THRESHOLD_BYTES) {
-    // The ordinary upload has no progress events and can't be aborted; a
-    // cancel that arrives while it's in flight removes the file afterwards.
-    let cancelled = false;
-    const done = (async () => {
-      onProgress(0);
-      await storeFile(LEARNING_MEDIA_BUCKET, path, file, contentType);
-      if (cancelled) {
-        await removeMediaFiles([path]).catch(() => {});
-        throw new UploadCancelled();
-      }
-      onProgress(1);
-    })();
-    return { done, cancel: () => { cancelled = true; } };
-  }
 
-  let upload: Upload | null = null;
-  let rejectDone: (e: Error) => void = () => {};
-  const done = new Promise<void>((resolve, reject) => {
-    rejectDone = reject;
-    upload = new Upload(file, {
-      endpoint: `${import.meta.env.VITE_SUPABASE_URL ?? ""}/storage/v1/upload/resumable`,
-      retryDelays: [0, 3000, 5000, 10000, 20000],
-      chunkSize: CHUNK_BYTES,
-      uploadDataDuringCreation: true,
-      // Resuming happens within this upload (a dropped connection retries
-      // from the last chunk). Nothing is kept for a later visit: every
-      // upload goes to a new path, and tus would otherwise match a past
-      // upload of the same file and finish it at the old path.
-      storeFingerprintForResuming: false,
-      headers: { apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? "", "x-upsert": "false" },
-      metadata: { bucketName: LEARNING_MEDIA_BUCKET, objectName: path, contentType, cacheControl: "3600" },
-      // A big video can outlast the hour a sign-in token lasts: fetch the current one for every chunk.
-      onBeforeRequest: async (req) => {
-        req.setHeader("Authorization", `Bearer ${await accessToken()}`);
-      },
-      onProgress: (sent, total) => onProgress(total ? sent / total : 0),
-      onError: (err) => reject(new Error(tusMessage(err))),
-      onSuccess: () => { onProgress(1); resolve(); },
-    });
-    upload.start();
-  });
-  return {
-    done,
-    cancel: () => {
-      // true: tell the server to throw away what it has so far.
-      void (upload as Upload | null)?.abort(true).catch(() => {});
-      rejectDone(new UploadCancelled());
-    },
-  };
 }
 
 /** A file or link picked in the form, with the browser File it came from. */

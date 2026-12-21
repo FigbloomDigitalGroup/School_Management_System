@@ -2,7 +2,6 @@ import { Alert, PermissionsAndroid, Platform } from "react-native";
 import BackgroundService from "react-native-background-actions";
 import Geolocation from "react-native-geolocation-service";
 import { PERMISSIONS, RESULTS, check, request } from "react-native-permissions";
-import { onApi } from "@figbloom/shared";
 import { prepareApiSession } from "../../lib/apiSwitch";
 
 /**
@@ -131,7 +130,7 @@ export async function ensureLocationPermissions(): Promise<PermissionResult> {
  * app on a live trip starts it again (Trip.tsx, FIG-1488), after the same wait.
  */
 export function sessionReadyForPings(): Promise<void> {
-  return onApi() ? prepareApiSession().catch(() => {}) : Promise.resolve();
+  return prepareApiSession().catch(() => {});
 }
 
 function sleep(ms: number): Promise<void> {

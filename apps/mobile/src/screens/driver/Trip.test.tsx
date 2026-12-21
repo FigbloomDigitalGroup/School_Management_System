@@ -23,10 +23,9 @@ jest.mock("@figbloom/shared", () => ({
   pingLocation: jest.fn(),
   locationPingRow: jest.fn(),
   stopsInTravelOrder: jest.fn(() => []),
-  supabase: jest.fn(),
 }));
 jest.mock("../../storage", () => ({
-  queue: { setUser: jest.fn(), flush: jest.fn(() => Promise.resolve()), pendingFor: jest.fn(() => Promise.resolve([])), enqueue: jest.fn() },
+  queue: { setUser: jest.fn(), flush: jest.fn(() => Promise.resolve()), pendingFor: jest.fn(() => Promise.resolve([])), enqueue: jest.fn(), enqueueApi: jest.fn() },
 }));
 // Signing out reaches for Firebase and the phone's storage; lib/signOut.test.ts covers it.
 jest.mock("../../lib/signOut", () => ({ signOutOfThisPhone: jest.fn(() => Promise.resolve()) }));
@@ -315,7 +314,7 @@ describe("a live trip when the session ends", () => {
     api.pingLocation.mockRejectedValue(new shared.ApiError({ status: 401, code: "unauthorized", message: "Session expired" }));
     flush.mockClear();
     place.stopLocationTracking.mockClear();
-    mocked(queue.enqueue).mockClear();
+    mocked(queue.enqueueApi).mockClear();
 
     await act(async () => { onTick(tick); });
 
@@ -323,14 +322,14 @@ describe("a live trip when the session ends", () => {
     expect(screen.getByText(TRACKING_NOT_RUNNING)).toBeTruthy();
     expect(screen.queryByText(RESUME_TRACKING)).toBeNull();
     expect(place.stopLocationTracking).toHaveBeenCalledTimes(1);
-    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+    expect(queue.enqueueApi).toHaveBeenCalledTimes(1);
     expect(flush).not.toHaveBeenCalled();
 
     // A fix the tracker was still reading is kept, not sent: no second call to the server, no loop.
     api.pingLocation.mockClear();
     await act(async () => { onTick({ ...tick, lat: -1.3 }); });
     expect(api.pingLocation).not.toHaveBeenCalled();
-    expect(queue.enqueue).toHaveBeenCalledTimes(2);
+    expect(queue.enqueueApi).toHaveBeenCalledTimes(2);
   });
 
   it("a ping that merely cannot get through is held and the held pings are sent, with tracking left running", async () => {
@@ -338,12 +337,12 @@ describe("a live trip when the session ends", () => {
     api.pingLocation.mockRejectedValue(new shared.ApiError({ status: 0, code: "network_error", message: "Can't reach the server." }));
     flush.mockClear();
     place.stopLocationTracking.mockClear();
-    mocked(queue.enqueue).mockClear();
+    mocked(queue.enqueueApi).mockClear();
 
     await act(async () => { onTick(tick); });
 
     await waitFor(() => expect(flush).toHaveBeenCalledTimes(1));
-    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+    expect(queue.enqueueApi).toHaveBeenCalledTimes(1);
     expect(place.stopLocationTracking).not.toHaveBeenCalled();
     expect(screen.queryByText(SIGNED_OUT_MID_TRIP)).toBeNull();
   });

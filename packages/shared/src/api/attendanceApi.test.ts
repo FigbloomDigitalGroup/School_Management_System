@@ -3,7 +3,7 @@ import { today, type Register } from "../attendance";
 import {
   DEFAULT_ATTENDANCE_SETTINGS, fetchAttendanceSettings, fetchMyAttendanceSettings, fetchSessionEntries, fetchSignOutDays, saveAttendanceSettings, sessionsOffered,
 } from "../attendanceSession";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import {
   fetchCollectorDetails, fetchEarlySignOuts, fetchEarlySignOutsForStudents, fetchStudentEarlySignOuts, pushEarlySignOut, recordEarlySignOut, voidEarlySignOut,
 } from "../earlySignOut";
@@ -67,7 +67,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   clearTeachingLookups(); // "does the person teach a class" is kept for a few seconds
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("attendance settings on API", () => {

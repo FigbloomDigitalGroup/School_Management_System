@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { canReadMyItems, inventoryCapabilities } from "../capabilities";
 import {
   closeInventoryIssue, fetchInventory, fetchInventoryIssues, fetchInventoryPeople, fetchMyInventory,
@@ -98,16 +98,11 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("capabilities, mappers, and feeCharges guards", () => {
-  it("turns item editing, restoring, cost and notes, issue history, hand-out notes and charging to fees on for the API, and leaves Supabase as it was", () => {
-    initBackend({ kind: "supabase" });
-    expect(inventoryCapabilities()).toEqual({
-      editItem: true, unretireItem: true, itemCostAndNotes: true, issueHistory: true, issueNote: true, chargeToFees: true, stockMovements: true,
-      stockInsights: true, sickBayUsesStock: true, reportMaxDays: null, termDatesNeedAcademics: false,
-    });
+  it("turns item editing, restoring, cost and notes, issue history, hand-out notes and charging to fees on for the API", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(inventoryCapabilities()).toEqual({
       editItem: true, unretireItem: true, itemCostAndNotes: true, issueHistory: true, issueNote: true, chargeToFees: true, stockMovements: true,
@@ -589,9 +584,7 @@ describe("issueInventoryToClass and fetchInventoryPeople on API", () => {
     expect(people.classes).toEqual([{ id: C1, name: "Form 1 East" }]);
   });
 
-  it("checks canReadMyItems on Supabase vs API", () => {
-    expect(canReadMyItems([], "teacher")).toBe(true);
-
+  it("checks canReadMyItems on the API", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(canReadMyItems([], "teacher")).toBe(false);
     expect(canReadMyItems(["inventory"], "teacher")).toBe(true);

@@ -88,7 +88,7 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   shared.resetApiClient();
-  shared.initBackend({ kind: "supabase" });
+  shared.resetBackend();
 });
 
 const options = { ownerType: "payment_proof" as const, ownerId: INVOICE };

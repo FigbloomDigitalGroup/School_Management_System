@@ -1,7 +1,5 @@
 import { useState } from "react";
-import {
-  AI_HELPER_BILLING_AVAILABLE, aiCapabilities, fetchAiHelperStatus, formatMoney, onApi, optInOutcomeText, setAiHelperOptIn, type AiHelperStatus,
-} from "@figbloom/shared";
+import { AI_HELPER_BILLING_AVAILABLE, aiCapabilities, fetchAiHelperStatus, formatMoney, optInOutcomeText, setAiHelperOptIn, type AiHelperStatus } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/DataTable";
@@ -103,7 +101,7 @@ function Choice({ s, first, saving, showUsage, onChange, country }: {
   s: AiHelperStatus; first: string; saving: boolean; showUsage: boolean; onChange: (on: boolean) => void; country: string;
 }) {
   const priced = AI_HELPER_BILLING_AVAILABLE && s.billingEnabled && s.priceCents > 0 && s.access === "opt_in";
-  const noOpenTermOnApi = onApi() && !s.termName;
+  const noOpenTermOnApi = !s.termName;
   const who = s.status === "on"
     ? s.turnedOnBy
       ? `Turned on by ${s.turnedOnBy}${s.turnedOnAt ? ` on ${when(s.turnedOnAt)}` : ""}.`

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { runChunks, type BulkMode } from "../bulkInvitations";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import {
@@ -33,7 +33,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const invitations = (mode: BulkMode, results: unknown[]) => ({ status: 200, body: { mode, counts: {}, results } });

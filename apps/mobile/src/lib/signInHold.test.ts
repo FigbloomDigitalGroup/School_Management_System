@@ -1,4 +1,4 @@
-import { apiClient, apiLoginWithEmail, createMemoryTokenStore, initBackend, resetApiClient, setApiTokenStore, type StoredSession } from "@figbloom/shared";
+import { apiClient, apiLoginWithEmail, createMemoryTokenStore, initBackend, resetBackend, resetApiClient, setApiTokenStore, type StoredSession } from "@figbloom/shared";
 import { createHoldingTokenStore } from "./signInHold";
 
 // FIG-1907: a sign-in with steps left is kept in memory only. Nothing reaches the keychain store, and nobody (the app) is told,
@@ -96,7 +96,7 @@ describe("with the shared API client (the real sign-in call)", () => {
   afterEach(() => {
     globalThis.fetch = realFetch;
     resetApiClient();
-    initBackend({ kind: "supabase" });
+    resetBackend();
   });
 
   it("a login made during a hold sends the token on the next call, but only commit opens the app", async () => {

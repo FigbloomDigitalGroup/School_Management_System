@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { isNotOnApiError, setupCapabilities } from "../capabilities";
 import { PROMOTION_GRADUATE, PROMOTION_WITHDRAWN, describePromotionError, planPromotion, promotionCallInput } from "../promotion";
 import {
@@ -55,7 +55,7 @@ function boot(routes: Record<string, FakeRoute>) {
   return api;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); resetBackend(); });
 
 const P = `/v1/tenants/${T}`;
 const refused = (code: string, status: number, message = "no") => ({ status, body: { error: { code, message } } });
@@ -463,11 +463,9 @@ describe("the term and the school's details", () => {
       await expect(saveSchoolLevel(T, "primary")).rejects.toMatchObject({ code: "forbidden" });
     });
 
-    it("is offered on the API build only", () => {
+    it("is offered", () => {
       boot({});
       expect(setupCapabilities().schoolLevel).toBe(true);
-      initBackend({ kind: "supabase" });
-      expect(setupCapabilities().schoolLevel).toBe(false);
     });
   });
 
@@ -1013,17 +1011,6 @@ describe("what the API cannot do yet", () => {
 });
 
 describe("setupCapabilities", () => {
-  it("offers every control on Supabase except the six that only the API has", () => {
-    initBackend({ kind: "supabase" });
-    const caps = setupCapabilities();
-    expect(Object.entries(caps).filter(([, on]) => !on).map(([name]) => name).sort()).toEqual(["editClassRoom", "editSubjectLevelAndCore", "nextYearClasses", "playgroupLevel", "schoolLevel", "subjectLearningArea"]);
-    // The Supabase screens keep the KICD catalogue and every wording they had, and both fee steps.
-    expect(caps.kicdCatalogue).toBe(true);
-    expect(caps.feeSetup).toBe(true);
-    expect(caps.paymentMethods).toBe(true);
-    expect(caps.deleteClass).toBe(true);
-  });
-
   it("offers on the API what the API does, and nothing it cannot", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     const caps = setupCapabilities();
@@ -1054,12 +1041,6 @@ describe("pickableLevels (what a person may pick when adding a class or a subjec
   it("offers Playgroup, Pre-primary, Primary and Junior school to a primary school on the API build", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(pickableLevels(primary)).toEqual(["playgroup", "pre_primary", "primary", "junior_secondary"]);
-  });
-
-  it("never offers Playgroup on the Supabase build, whose database has no such level, and changes nothing else", () => {
-    initBackend({ kind: "supabase" });
-    expect(pickableLevels(primary)).toEqual(["pre_primary", "primary", "junior_secondary"]);
-    expect(pickableLevels({ level: "combined" })).toEqual(["pre_primary", "primary", "junior_secondary", "senior_school", "secondary"]);
   });
 
   it("never offers a known secondary school Playgroup, and lists every level for a school whose kind is not on record", () => {

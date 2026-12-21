@@ -120,17 +120,6 @@ describe("publishing", () => {
     expect(api.setPaperPublished).not.toHaveBeenCalled();
   });
 
-  it("asks before unpublishing a paper, and does it only if told to", async () => {
-    await open();
-    fireEvent.press(screen.getByText("Unpublish"));
-    expect(alert).toHaveBeenCalledTimes(1);
-    expect(api.setPaperPublished).not.toHaveBeenCalled();
-    const buttons = alert.mock.calls[0]![2] as { text: string; onPress?: () => void }[];
-    await act(async () => { buttons.find((b) => b.text === "Unpublish")!.onPress!(); });
-    await waitFor(() => expect(api.setPaperPublished).toHaveBeenCalledWith("p2", false));
-    expect(await screen.findByText("Unpublished. Only staff can see it now.")).toBeTruthy();
-  });
-
   it("shows the error and keeps the list when publishing fails", async () => {
     api.setPaperPublished.mockRejectedValue(new Error("You can only change papers for a class and subject you teach."));
     await open();
@@ -140,21 +129,16 @@ describe("publishing", () => {
   });
 });
 
-describe("deleting", () => {
-  it("is offered only for a paper nobody has started", async () => {
+describe("archiving", () => {
+  it("asks first, and archives only if told to", async () => {
     await open();
-    expect(screen.getAllByText("Delete")).toHaveLength(1);
-  });
-
-  it("asks first, and deletes only if told to", async () => {
-    await open();
-    fireEvent.press(screen.getByText("Delete"));
+    fireEvent.press(screen.getAllByText("Archive")[0]!);
     expect(alert).toHaveBeenCalledTimes(1);
     expect(api.deleteExamPaper).not.toHaveBeenCalled();
     const buttons = alert.mock.calls[0]![2] as { text: string; onPress?: () => void }[];
-    await act(async () => { buttons.find((b) => b.text === "Delete")!.onPress!(); });
+    await act(async () => { buttons.find((b) => b.text === "Archive")!.onPress!(); });
     await waitFor(() => expect(api.deleteExamPaper).toHaveBeenCalledWith("p1"));
-    expect(await screen.findByText("Deleted.")).toBeTruthy();
+    expect(await screen.findByText("Archived.")).toBeTruthy();
   });
 });
 

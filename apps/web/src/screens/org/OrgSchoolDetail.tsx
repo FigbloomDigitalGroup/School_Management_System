@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { apiFetchMySchoolAccess, apiFetchOrgSchoolAdmins, fetchOrganizationTenantSummaries, fetchTenantSlug, logOrganizationAccess, formatMoney, onApi, orgCapabilities } from "@figbloom/shared";
+import { apiFetchMySchoolAccess, apiFetchOrgSchoolAdmins, fetchOrganizationTenantSummaries, fetchTenantSlug, logOrganizationAccess, formatMoney, orgCapabilities } from "@figbloom/shared";
 import { Badge, DELIVERY_MODE_LABEL, HIGHER_ED_SUBTYPE_LABEL } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { PageHead } from "../../components/ConsoleShell";
-import { SchoolAdmins } from "../../components/SchoolAdmins";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { StatRow } from "../../components/ui/StatCard";
 import { EmptyState } from "../../components/ui/DataTable";
@@ -23,16 +22,15 @@ export function OrgSchoolDetail() {
   const nav = useNavigate();
   const { data: summaries, loading, error } = useAsync(() => fetchOrganizationTenantSummaries(organization.id), [organization.id]);
   const school = summaries?.find((s) => s.tenant_id === tenantId) ?? null;
-  const apiBuild = onApi();
   const { data: mySchoolAccess, loading: accessLoading, error: accessError } = useAsync(
-    () => apiBuild && school ? apiFetchMySchoolAccess(school.tenant_id) : Promise.resolve([] as string[]),
-    [apiBuild, school?.tenant_id],
+    () => school ? apiFetchMySchoolAccess(school.tenant_id) : Promise.resolve([] as string[]),
+    [true, school?.tenant_id],
   );
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   // On the API: name, address and status, delegated access, and console entry when tenant.read is held.
   const caps = orgCapabilities();
-  const hasTenantRead = !apiBuild || !!mySchoolAccess?.includes("tenant.read");
+  const hasTenantRead = !!mySchoolAccess?.includes("tenant.read");
 
   useEffect(() => {
     if (tenantId && orgCapabilities().pageViewLog) void logOrganizationAccess(organization.id, profile.id, "viewed_tenant_detail", tenantId);
@@ -43,7 +41,7 @@ export function OrgSchoolDetail() {
     setOpening(true);
     setOpenError(null);
     try {
-      if (apiBuild && !(await apiFetchMySchoolAccess(tenantId)).includes("tenant.read")) {
+      if (!(await apiFetchMySchoolAccess(tenantId)).includes("tenant.read")) {
         setOpenError("This school must grant you tenant.read before you can open its console.");
         return;
       }
@@ -131,9 +129,7 @@ export function OrgSchoolDetail() {
 
         {caps.schoolAdmins && (
           <div className="mt-5 max-w-[760px]">
-            {apiBuild
-              ? <OrgSchoolAdminsApiPanel organizationId={organization.id} schoolId={school.tenant_id} />
-              : <SchoolAdmins tenantId={school.tenant_id} tenantName={school.name} />}
+            <OrgSchoolAdminsApiPanel organizationId={organization.id} schoolId={school.tenant_id} />
           </div>
         )}
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { NotOnApiError, orgCapabilities } from "../capabilities";
 import {
   fetchAllMyOrganizationTenantSummaries, fetchMyOrganizations, fetchOrganizationAccessLog, fetchOrganizationTenantSummaries,
@@ -39,7 +39,7 @@ function boot(routes: Record<string, FakeRoute>, signedIn = true) {
   setApiTokenStore(createMemoryTokenStore(signedIn ? { token: "tok", expiresAt: "2099-01-01T00:00:00Z", userId: USER } : null));
 }
 
-afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); resetBackend(); });
 
 describe("mapping", () => {
   it("an organisation keeps what the API says; an unknown kind or status is never read as active", () => {
@@ -90,11 +90,6 @@ describe("capabilities", () => {
       schoolFigures: false, schoolKind: true, schoolUpdated: true, addSchool: false, openForSignIn: false, schoolAdmins: true, openSchoolConsole: true,
       inviteOrgAdmin: false, createOrganization: true, pageViewLog: false, schoolAccess: true,
     });
-  });
-
-  it("on Supabase: everything the console had, and no API school access", () => {
-    initBackend({ kind: "supabase" });
-    expect(orgCapabilities()).toMatchObject({ schoolFigures: true, schoolKind: true, schoolUpdated: true, addSchool: true, inviteOrgAdmin: true, pageViewLog: true, schoolAccess: false });
   });
 });
 

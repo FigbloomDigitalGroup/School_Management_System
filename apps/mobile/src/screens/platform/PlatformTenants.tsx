@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
-import {
-  apiProvisionSchool,
-  fetchAllTenants,
-  fetchSchoolAdmins,
-  onApi,
-  type ProvisionSchoolResult,
-  type SchoolAdmin,
-  type Tenant,
-} from "@figbloom/shared";
+import { apiProvisionSchool, fetchAllTenants, fetchSchoolAdmins, type ProvisionSchoolResult, type SchoolAdmin, type Tenant } from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { PlatformSession } from "../../lib/outsideSession";
 import { accentFor } from "../../theme";
@@ -136,7 +128,7 @@ export function PlatformTenants({ session }: { session: PlatformSession }) {
     <View style={s.screen}>
       <ScreenHeader title="Schools" sub={`${tenants.length} school${tenants.length === 1 ? "" : "s"}`} color={a.deep} back />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-        {onApi() && <Button label="+ Onboard school" tint={a.deep} onPress={openOnboard} />}
+        <Button label="+ Onboard school" tint={a.deep} onPress={openOnboard} />
         <Field label="Find a school" value={query} onChangeText={setQuery} placeholder="Search by name or slug" />
         {error ? (
           <ErrorState title="Couldn't load schools" body={error} onRetry={() => void load()} />

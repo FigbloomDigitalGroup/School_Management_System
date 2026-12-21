@@ -1,13 +1,13 @@
 import { Alert } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { endLoginEvenOffline, onApi, signOutCleanly, signOutThisDevice, unsentWarning, type SignOutParts } from "@figbloom/shared";
+import { signOutCleanly, signOutThisDevice, unsentWarning, type SignOutParts } from "@figbloom/shared";
 import { queue } from "../storage";
 import { forgetPushToken } from "../pushNotifications";
 import { clearSessionEnded, forgetSavedSessions } from "./apiSessionEnd";
 import { CACHE_KEYS } from "./cacheKeys";
 import { phoneTokenStore } from "./keychainTokenStore";
 import { forgetLastLogin } from "./lastLogin";
-import { storedLoginKeys, storedUserId } from "./storedLogin";
+import { storedUserId } from "./storedLogin";
 
 /**
  * Deletes every cached copy of family and learner data on this phone, and who it last opened as, whoever it
@@ -39,10 +39,7 @@ const parts: SignOutParts = {
   queue,
   forgetDevice: forgetPushToken,
   forgetCachedData,
-  endSession: () => onApi() ? endApiSession() : endLoginEvenOffline({
-    signOut: signOutThisDevice,
-    removeStoredLogin: async () => { await AsyncStorage.multiRemove(await storedLoginKeys()); },
-  }),
+  endSession: () => endApiSession(),
 };
 
 /**

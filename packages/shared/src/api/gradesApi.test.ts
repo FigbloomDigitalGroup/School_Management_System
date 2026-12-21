@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { isNotOnApiError } from "../capabilities";
 import { actOnPapers, countPaperMarks, createExam, deleteExam, fetchExamSetPapers, fetchExamSummaries, renameExam, topUpExam, validateExamOutOf } from "../exams";
 import { fetchMarkAbsences } from "../examExtensions";
@@ -56,7 +56,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const term = { id: TERM, tenantId: T, academic_year_id: YEAR, index: 2, label: "Term 2, 2026", starts_on: "2026-05-01", ends_on: "2026-08-01", is_current: true, ...stamp };
@@ -637,13 +637,6 @@ describe("what a person may do with grades", () => {
     expect(access.publish).toBe(false);
     boot(perms("resource.academics.read"));
     expect((await fetchGradesAccess()).gradebook).toBe(false);
-  });
-
-  it("is everything on Supabase, and asks nothing", async () => {
-    boot({});
-    initBackend({ kind: "supabase" });
-    expect(await fetchGradesAccess()).toEqual({ gradebook: true, gradebookReason: null, publish: true });
-    expect(api.calls).toHaveLength(0);
   });
 });
 

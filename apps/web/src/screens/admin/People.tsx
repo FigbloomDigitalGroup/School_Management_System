@@ -23,8 +23,8 @@ import { useAsync } from "../../lib/useAsync";
 import { useLearnerLoginStatuses } from "../../lib/useLearnerLoginStatuses";
 import { LearnerDocumentSignatures } from "../../components/signatures/LearnerDocumentSignatures";
 import { listStudentDocuments, privateDocUrl, uploadStudentDocument, type StudentDocument } from "../../lib/uploads";
-import { buildClassIndex, downloadCsvTemplate, ignoredImportColumns, ignoredNewAdmissionColumn, importStudents, parseStudentCsv, type ImportRow } from "../../lib/studentImport";
-import { deleteAccount, inviteStaff, provisionGuardian, provisionStudent, type InviteStaffInput, type InviteStaffResult, type ProvisionGuardianResult, type ProvisionStudentResult } from "@figbloom/shared";
+import { buildClassIndex, downloadCsvTemplate, ignoredImportColumns, importStudents, parseStudentCsv, type ImportRow } from "../../lib/studentImport";
+import { deleteAccount, inviteStaff, provisionGuardian, type InviteStaffInput, type InviteStaffResult, type ProvisionGuardianResult, type ProvisionStudentResult } from "@figbloom/shared";
 import { EMPTY_HOME_BUS, HomeAndBusEditor, HomeAndBusFields, planBus, saveBus, useSchoolRoutes, type HomeBusValue } from "../../components/learners/HomeAndBus";
 import { HealthEditor, OptionalHealthSection, type PaperConsent } from "../../components/learners/Health";
 import { LearnerActivitiesView } from "../../components/learners/Activities";
@@ -36,7 +36,7 @@ import { CallButton } from "../../components/calls/CallButton";
 import { AdminAccessEditor } from "../../components/AdminAccess";
 import { adminAccessFor, describeAreas, effectiveAreas, fetchSchoolAdminAreas, fetchSchoolRoles, mayHoldAdminAreas, mayReadLearnerActivities, maySeeLearnerSignOuts, rolesHeldBy, type AdminArea, type SchoolRole } from "@figbloom/shared";
 import { confirmDialog } from "../../components/ui/Confirm";
-import { LearnerPlacementError, apiAddStaff, apiArchiveStaff, apiCreateStudentAccount, apiFetchArchivedStaff, apiFetchStudentAccountStatuses, apiRestoreStaff, onApi, peopleCapabilities } from "@figbloom/shared";
+import { LearnerPlacementError, apiAddStaff, apiArchiveStaff, apiCreateStudentAccount, apiFetchArchivedStaff, apiFetchStudentAccountStatuses, apiRestoreStaff, peopleCapabilities } from "@figbloom/shared";
 
 type StudentRow = RosterLearner;
 type StaffRow = RosterStaff;
@@ -61,7 +61,6 @@ export function People() {
   // Admin access (20261031000000) is managed by full admins only; someone here through the people area manages records, not access.
   const myAccess = adminAccessFor(profile.role, adminAreas, actingForTenant, delegatedOrgConsole);
   const fullAdmin = myAccess === "all";
-  const apiBuild = onApi();
   // API-backed People controls are gated by the shared capability flags and the viewer's area permissions.
   const caps = peopleCapabilities();
   const mayImport = caps.importByAreaHolders || fullAdmin;
@@ -86,7 +85,7 @@ export function People() {
   const [view, setView] = useState<"current" | "archived">("current");
   const canManageApiStudentAccounts = profile.role === "school_admin" || profile.role === "super_admin" ||
     ((profile.role === "teacher" || profile.role === "staff") && Array.isArray(myAccess) && myAccess.includes("people"));
-  const showLearnerLogins = caps.learnerLogins && (!apiBuild || (view === "current" && canManageApiStudentAccounts));
+  const showLearnerLogins = caps.learnerLogins && ((view === "current" && canManageApiStudentAccounts));
   const [working, setWorking] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
@@ -145,14 +144,14 @@ export function People() {
   // One `student-account` read per learner on screen, kept when the roster refreshes or the page changes (see lib/learnerLoginStatuses.ts).
   const loginIdsOnScreen = useMemo(() => pagedRows.map((s) => s.id), [pagedRows]);
   const { logins: apiLoginIds, error: loginStatusError, retry: retryLoginStatuses } = useLearnerLoginStatuses({
-    enabled: apiBuild && showLearnerLogins && tab === "students" && !pending,
+    enabled: showLearnerLogins && tab === "students" && !pending,
     scope: loginScope,
     ids: loginIdsOnScreen,
     readMany: (ids) => apiFetchStudentAccountStatuses(tenant.id, ids),
   });
 
   const studentsWithoutLogin = useMemo(() => (data?.students ?? []).filter((s) => picked.has(s.id) &&
-    (apiBuild ? apiLoginIds.get(s.id) === null : !s.login_id)), [data, picked, apiBuild, apiLoginIds]);
+    (apiLoginIds.get(s.id) === null)), [data, picked, true, apiLoginIds]);
 
   const classesById = useMemo(() => new Map((data?.classes ?? []).map((c) => [c.id, c.name])), [data]);
   const subjectsById = useMemo(() => new Map((data?.subjects ?? []).map((s) => [s.id, s])), [data]);
@@ -261,7 +260,7 @@ export function People() {
         actions={
           tab === "students" ? (
             <>
-              {apiBuild && <Button onClick={() => navigate("../admin/operations?tab=nemis")}>NEMIS</Button>}
+              <Button onClick={() => navigate("../admin/operations?tab=nemis")}>NEMIS</Button>
               {mayImport && <Button onClick={() => setImportOpen(true)}>Import from CSV</Button>}
               <Button variant="accent" onClick={() => setAddOpen(true)}>Add a learner</Button>
             </>
@@ -384,7 +383,7 @@ export function People() {
               ) },
               ...(caps.guardianColumn ? [{ key: "guardian", header: "Guardian", width: "1.2fr", render: () => <Mono>+254 7·· ··· ···</Mono> }] : []),
               ...(showLearnerLogins ? [{ key: "login", header: "Login", render: (s: StudentRow) => {
-                const loginId = apiBuild ? apiLoginIds.get(s.id) : s.login_id;
+                const loginId = apiLoginIds.get(s.id);
                 if (loginId === undefined) return <Badge tone="muted">{loginStatusError ? "Unavailable" : "Loading…"}</Badge>;
                 return loginId ? <Mono>{loginId}</Mono> : <Badge tone="muted">No login</Badge>;
               } }] : []),
@@ -711,7 +710,7 @@ function AddStudentModal({ tenantId, classes, existingAdmissionNos, onClose, onA
           gender,
           classId,
           boarding,
-          ...(onApi() ? { newAdmission } : {}),
+          ...({ newAdmission }),
           dateOfBirth: dob || null,
           home: {
             address: homeBus.address.trim() || null,
@@ -826,12 +825,10 @@ function AddStudentModal({ tenantId, classes, existingAdmissionNos, onClose, onA
             <span className="text-[13px]">Boarder</span>
           </label>
         </div>
-        {onApi() && (
-          <label className="flex items-start gap-2">
+        <label className="flex items-start gap-2">
             <input type="checkbox" checked={newAdmission} onChange={(e) => setNewAdmission(e.target.checked)} style={{ accentColor: "#17402A" }} className="mt-0.5" />
             <span className="text-[13px]">New admission <span className="text-ink-faint">— new to the school: the new-comers-only fees (admission, interview) are charged once at the next billing</span></span>
           </label>
-        )}
         {caps.learnerHome && (
           <div className="border-t border-line-soft pt-3">
             <h3 className="mb-2 text-[13px] font-semibold">Home and bus</h3>
@@ -868,8 +865,8 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
     const reader = new FileReader();
     reader.onload = () => {
       const text = String(reader.result ?? "");
-      setRows(parseStudentCsv(text, { classIdByName, existingAdmissionNos, skipExtras: !caps.learnerHome, newAdmission: onApi() }));
-      setIgnored([...(caps.learnerHome ? [] : ignoredImportColumns(text)), ...(onApi() ? [] : ignoredNewAdmissionColumn(text))]);
+      setRows(parseStudentCsv(text, { classIdByName, existingAdmissionNos, skipExtras: !caps.learnerHome, newAdmission: true }));
+      setIgnored([...(caps.learnerHome ? [] : ignoredImportColumns(text)), ...([])]);
     };
     reader.readAsText(file);
   }
@@ -882,9 +879,7 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
   const unpinned = validRows.filter((r) => (r.home_address || r.home_landmark) && r.home_lat == null).length;
   const newAdmissions = validRows.filter((r) => r.new_admission).length;
   // API build: the optional new_admission column, in the words the screen already uses for the other columns.
-  const newAdmissionHelp = onApi()
-    ? " An optional new_admission column (yes or no, blank means no) marks a learner new to the school: the new-comers-only fees are charged to them once."
-    : "";
+  const newAdmissionHelp = " An optional new_admission column (yes or no, blank means no) marks a learner new to the school: the new-comers-only fees are charged to them once.";
 
   async function handleImport() {
     if (!rows) return;
@@ -1209,9 +1204,7 @@ function CreateStudentLoginsModal({ tenantId, students, onClose, onCreated, toas
     try {
       for (const s of students) {
         try {
-          const r: ProvisionStudentResult = onApi()
-            ? await apiCreateStudentAccount(tenantId, s.id)
-            : await provisionStudent({ tenant_id: tenantId, student_id: s.id });
+          const r: ProvisionStudentResult = await apiCreateStudentAccount(tenantId, s.id);
           done.push({ name: s.name, login_id: r.login_id, password: r.password });
         } catch (err) {
           toast(err instanceof Error ? `${s.name}: ${err.message}` : `Could not create a login for ${s.name}.`, "error");
@@ -1292,7 +1285,7 @@ function StudentProfileEditor({ student, classes, onSaved, toast }: {
         ...(classId !== (student.class_id ?? "") ? { classId: classId || null } : {}),
         boarding,
         // left out when unchanged, so a tick billing cleared meanwhile is not put back by a save that never touched it
-        ...(onApi() && newAdmission !== (student.new_admission ?? false) ? { newAdmission } : {}),
+        ...(newAdmission !== (student.new_admission ?? false) ? { newAdmission } : {}),
       });
       toast("Details saved.");
       onSaved();
@@ -1338,12 +1331,10 @@ function StudentProfileEditor({ student, classes, onSaved, toast }: {
           <input type="checkbox" checked={boarding} onChange={(e) => setBoarding(e.target.checked)} style={{ accentColor: "#17402A" }} />
           <span className="text-[13px]">Boarder</span>
         </label>
-        {onApi() && (
-          <label className="col-span-2 flex items-start gap-2">
+        <label className="col-span-2 flex items-start gap-2">
             <input type="checkbox" checked={newAdmission} onChange={(e) => setNewAdmission(e.target.checked)} style={{ accentColor: "#17402A" }} className="mt-0.5" />
             <span className="text-[13px]">New admission <span className="text-ink-faint">— the new-comers-only fees are charged once at the next billing, then this is cleared</span></span>
           </label>
-        )}
       </div>
       <Button variant="primary" className="mt-3" onClick={() => void save()} disabled={saving}>
         {saving ? "Saving…" : "Save details"}

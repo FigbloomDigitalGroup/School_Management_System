@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiTokenStore } from "./client";
 import { userMessage } from "./errors";
@@ -23,7 +23,7 @@ function boot(routes: Record<string, FakeRoute>) {
   resetApiClient();
   setApiTokenStore(store);
 }
-afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); resetBackend(); });
 
 describe("what a person types for the school", () => {
   it("takes the plain address in any case, with stray spaces", () => {

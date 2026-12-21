@@ -1,10 +1,8 @@
 import { apiClient } from "./api/client";
 import { NotOnApiError } from "./capabilities";
 import { activeTenantId } from "./api/peopleApi";
-import { onApi } from "./backend";
 import { csvLines, splitCsvLine } from "./csv";
 import type { Pathway } from "./levels";
-import { supabase } from "./supabase";
 import type { ClassLevel } from "./types";
 
 /**
@@ -54,77 +52,57 @@ export const TRACK_LABEL: Record<string, string> = {
 };
 
 export async function fetchLearningAreas(): Promise<LearningArea[]> {
-  if (onApi()) {
-    let tenantId: string;
-    try {
-      tenantId = activeTenantId();
-    } catch {
-      return [];
-    }
-    const res = await apiClient().get("/v1/tenants/{tenantId}/learning-areas", {
-      path: { tenantId },
-      query: { limit: 200 },
-      tenantId,
-    });
-    const list = (res as { learning_areas?: Array<{
-      id: string;
-      code: string;
-      name: string;
-      education_level: string | null;
-      min_grade: number | null;
-      max_grade: number | null;
-      is_core: boolean;
-      pathway: string | null;
-    }> }).learning_areas ?? [];
-    return list.map((a, idx) => ({
-      id: a.id,
-      code: a.code,
-      name: a.name,
-      level: (a.education_level ?? "primary") as ClassLevel,
-      min_grade: a.min_grade ?? 1,
-      max_grade: a.max_grade ?? 12,
-      is_core: a.is_core,
-      pathway: (a.pathway ?? null) as Pathway | null,
-      track: null,
-      sort_order: (idx + 1) * 10,
-      source: null,
-      verified_at: null,
-    }));
+  let tenantId: string;
+  try {
+    tenantId = activeTenantId();
+  } catch {
+    return [];
   }
-  const { data, error } = await supabase().from("learning_areas").select("*").order("sort_order").returns<LearningArea[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  const res = await apiClient().get("/v1/tenants/{tenantId}/learning-areas", {
+    path: { tenantId },
+    query: { limit: 200 },
+    tenantId,
+  });
+  const list = (res as { learning_areas?: Array<{
+    id: string;
+    code: string;
+    name: string;
+    education_level: string | null;
+    min_grade: number | null;
+    max_grade: number | null;
+    is_core: boolean;
+    pathway: string | null;
+  }> }).learning_areas ?? [];
+  return list.map((a, idx) => ({
+    id: a.id,
+    code: a.code,
+    name: a.name,
+    level: (a.education_level ?? "primary") as ClassLevel,
+    min_grade: a.min_grade ?? 1,
+    max_grade: a.max_grade ?? 12,
+    is_core: a.is_core,
+    pathway: (a.pathway ?? null) as Pathway | null,
+    track: null,
+    sort_order: (idx + 1) * 10,
+    source: null,
+    verified_at: null,
+  }));
 }
 
 /** Official strand counts per learning area and grade: "strands/sub-strands". */
 export async function fetchOfficialStrandCoverage(): Promise<Map<string, { strands: number; subStrands: number }>> {
-  if (onApi()) return new Map();
-  const { data, error } = await supabase().from("strands").select("learning_area_id, grade, parent_id").is("tenant_id", null)
-    .returns<{ learning_area_id: string; grade: number; parent_id: string | null }[]>();
-  if (error) throw new Error(error.message);
-  const out = new Map<string, { strands: number; subStrands: number }>();
-  for (const s of data ?? []) {
-    const k = coverageKey(s.learning_area_id, s.grade);
-    const cur = out.get(k) ?? { strands: 0, subStrands: 0 };
-    if (s.parent_id) cur.subStrands += 1; else cur.strands += 1;
-    out.set(k, cur);
-  }
-  return out;
+  return new Map();
 }
 
 export const coverageKey = (learningAreaId: string, grade: number) => `${learningAreaId}:${grade}`;
 
 export async function updateLearningArea(id: string, patch: Partial<Pick<LearningArea, "name" | "code" | "is_core" | "source">>): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Curriculum catalogue editing");
-  const { error } = await supabase().from("learning_areas").update(patch).eq("id", id);
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Curriculum catalogue editing");
 }
 
 /** Stamps (or clears) verified_at — "someone checked this against the official KICD design". */
 export async function setLearningAreaVerified(id: string, verified: boolean): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Curriculum catalogue verification");
-  const { error } = await supabase().from("learning_areas").update({ verified_at: verified ? new Date().toISOString() : null }).eq("id", id);
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Curriculum catalogue verification");
 }
 
 // ---------------------------------------------------------------- CSV import
@@ -202,54 +180,8 @@ export function parseStrandCsv(text: string, areas: Pick<LearningArea, "id" | "c
  * re-importing a corrected file never duplicates anything.
  */
 export async function importOfficialStrands(parsed: ParsedStrand[], source: string): Promise<{ strandsAdded: number; subStrandsAdded: number }> {
-  if (onApi()) throw new NotOnApiError("Official strand import");
-  if (!parsed.length) return { strandsAdded: 0, subStrandsAdded: 0 };
-  const sb = supabase();
-  const areaIds = [...new Set(parsed.map((p) => p.learningAreaId))];
-  const { data: existing, error: e1 } = await sb.from("strands").select("id, learning_area_id, grade, parent_id, name")
-    .is("tenant_id", null).in("learning_area_id", areaIds)
-    .returns<Pick<Strand, "id" | "learning_area_id" | "grade" | "parent_id" | "name">[]>();
-  if (e1) throw new Error(e1.message);
+  throw new NotOnApiError("Official strand import");
 
-  const strandKey = (areaId: string, grade: number, name: string) => `${areaId}:${grade}:${name.toLowerCase()}`;
-  const strandIds = new Map<string, string>();
-  for (const s of existing ?? []) if (!s.parent_id) strandIds.set(strandKey(s.learning_area_id, s.grade, s.name), s.id);
-  const subsByParent = new Map<string, Set<string>>();
-  for (const s of existing ?? []) {
-    if (!s.parent_id) continue;
-    const set = subsByParent.get(s.parent_id) ?? new Set<string>();
-    set.add(s.name.toLowerCase());
-    subsByParent.set(s.parent_id, set);
-  }
 
-  const newStrands = parsed
-    .map((p, i) => ({ p, i }))
-    .filter(({ p }) => !strandIds.has(strandKey(p.learningAreaId, p.grade, p.name)));
-  let strandsAdded = 0;
-  if (newStrands.length) {
-    const { data: inserted, error: e2 } = await sb.from("strands").insert(newStrands.map(({ p, i }) => ({
-      tenant_id: null, learning_area_id: p.learningAreaId, grade: p.grade, parent_id: null,
-      code: p.code, name: p.name, sort_order: (i + 1) * 10, source,
-    }))).select("id, learning_area_id, grade, name").returns<Pick<Strand, "id" | "learning_area_id" | "grade" | "name">[]>();
-    if (e2) throw new Error(e2.message);
-    for (const s of inserted ?? []) strandIds.set(strandKey(s.learning_area_id, s.grade, s.name), s.id);
-    strandsAdded = inserted?.length ?? 0;
-  }
 
-  const subRows = parsed.flatMap((p) => {
-    const parentId = strandIds.get(strandKey(p.learningAreaId, p.grade, p.name))!;
-    const have = subsByParent.get(parentId) ?? new Set<string>();
-    return p.subStrands
-      .map((name, j) => ({ name, j }))
-      .filter(({ name }) => !have.has(name.toLowerCase()))
-      .map(({ name, j }) => ({
-        tenant_id: null, learning_area_id: p.learningAreaId, grade: p.grade, parent_id: parentId,
-        code: null, name, sort_order: (j + 1) * 10, source,
-      }));
-  });
-  if (subRows.length) {
-    const { error: e3 } = await sb.from("strands").insert(subRows);
-    if (e3) throw new Error(e3.message);
-  }
-  return { strandsAdded, subStrandsAdded: subRows.length };
 }

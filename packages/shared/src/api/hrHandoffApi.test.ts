@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { EdgeError } from "../edge";
 import {
   fetchHrHandoffStatus, fetchHrStatus, HR_STATUS_HIDDEN, hrHandoffStatusFrom, hrItemMode, hrLaunchProblem, isHttpsLink, mayOfferHr, requestFigbloomHr,
@@ -36,7 +36,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const failure = <A,>(run: () => Promise<A>) => run().then(() => null, (e: unknown) => e as EdgeError);
@@ -94,7 +94,7 @@ describe("fetchHrStatus on the API build", () => {
 
   it("is the Supabase path (no API call) on a Supabase build", async () => {
     boot({});
-    initBackend({ kind: "supabase" });
+    resetBackend();
     await expect(fetchHrStatus(T)).rejects.toThrow(); // no Supabase client in a test: it got as far as asking for it
     expect(api.calls).toEqual([]);
   });
@@ -152,7 +152,7 @@ describe("requestFigbloomHr on the API build", () => {
 
   it("is the Supabase path (no API call) on a Supabase build", async () => {
     boot({});
-    initBackend({ kind: "supabase" });
+    resetBackend();
     await expect(requestFigbloomHr(T)).rejects.toThrow();
     expect(api.calls).toEqual([]);
   });
@@ -201,7 +201,7 @@ describe("requestHrLink on the API build", () => {
 
   it("is the Supabase path (no API call) on a Supabase build", async () => {
     boot({});
-    initBackend({ kind: "supabase" });
+    resetBackend();
     await expect(requestHrLink(T)).rejects.toThrow();
     expect(api.calls).toEqual([]);
   });

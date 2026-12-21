@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { fleetCapabilities, NotOnApiError } from "../capabilities";
 import {
   acknowledgeAlert, activeDirections, assignDriver, busFromAssignment, createRoute, createVehicle, endTrip, enqueueLocationPing, enqueueRiderMark,
@@ -79,16 +79,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
   resetDirectory();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("capabilities and mappers", () => {
-  it("offers everything on Supabase and hides what the API cannot read or undo", () => {
-    initBackend({ kind: "supabase" });
-    expect(fleetCapabilities()).toEqual({
-      routeStops: true, routeStopEditor: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: false, undoRiderMark: true,
-      breakdownTellsFamilies: true, driverLiveFeed: true, tripAlertCounts: true,
-    });
+  it("offers what the API can read and undo, and hides the families' breakdown notice and the driver's live feed", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(fleetCapabilities()).toEqual({
       // W2.5: a route's stops can be read, who drives which vehicle is known, and "Dropped off" and "Not here" can be taken back; the
@@ -442,11 +437,6 @@ describe("a route's stops, who drives which vehicle, and taking a mark back (W2.
       expect(err).toMatchObject({ status, code });
     }
   });
-
-  it("is API only: on Supabase an Undo is the earlier status written again", async () => {
-    initBackend({ kind: "supabase" });
-    await expect(undoRiderMark({ tenantId: T, tripId: TRIP, eventId: "x" })).rejects.toBeInstanceOf(NotOnApiError);
-  });
 });
 
 describe("live positions by polling", () => {
@@ -702,7 +692,7 @@ describe("what the driver's screen holds for later", () => {
     return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } };
   };
 
-  it("holds a position and a mark as calls with their own keys on the API, and as rows on Supabase", async () => {
+  it("holds a position and a mark as calls with their own keys", async () => {
     const q = new WriteQueue(memory(), sendQueuedWrite);
     q.setUser(DRIVER);
     initBackend({ kind: "api", apiUrl: BASE });
@@ -715,12 +705,6 @@ describe("what the driver's screen holds for later", () => {
     expect(held[0]!.api!.idempotencyKey).not.toBe(held[1]!.api!.idempotencyKey);
     expect(held[0]!.api!.idempotencyKey).toMatch(/^[A-Za-z0-9._-]{8,64}$/);
     expect((await q.pendingFor("vehicle_locations")).length).toBe(1);
-
-    initBackend({ kind: "supabase" });
-    await enqueueLocationPing(q, { tenantId: T, vehicleId: V1, tripId: TRIP, lat: 1, lng: 2 });
-    const rows = (await q.pending()).at(-1)!;
-    expect(rows.api).toBeUndefined();
-    expect(rows.rows).toHaveLength(1);
   });
 
   it("will not hold a mark taken back", async () => {

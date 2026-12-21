@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadLearnerActivities } from "../activities";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { loadPublishedCbeResults } from "../cbeData";
 import { NotOnApiError, parentCapabilities } from "../capabilities";
 import { fetchChildrenEarlySignOuts } from "../earlySignOut";
@@ -87,7 +87,7 @@ const per = (learner: string, tail: string) => `GET ${P}/me/children/${learner}/
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("the class level of a child", () => {
@@ -704,11 +704,8 @@ describe("sending a payment proof from a parent's account (the pasted message on
   });
 });
 
-describe("what a parent can do on each backend", () => {
+describe("what a parent can do on the API", () => {
   it("hides on the API only what it still has no endpoint for", () => {
-    initBackend({ kind: "supabase" });
-    const sb = parentCapabilities();
-    expect(sb).toMatchObject({ homeworkDone: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true, signatures: true, calls: true, childLogins: true, familyReportCards: false, medicationConsent: false, timetablePage: false });
     initBackend({ kind: "api", apiUrl: BASE });
     const on = parentCapabilities();
     // File storage, the child's profile (bio, home, health), exam papers and the report card PDF are on the API now. Signatures, calls, live classes, medicine requests and learner logins are not. M-Pesa prompts are offered by the API, but per school (fetchMpesaPromptAvailable).
@@ -845,17 +842,7 @@ describe("whether the school can send this family an M-Pesa prompt", () => {
     expect(api.calls).toHaveLength(0);
   });
 
-  it("on Supabase is the capability alone, with no call: its one platform-wide setup answers 503 to the attempt where a school is not set up", async () => {
-    initBackend({ kind: "supabase" });
-    expect(await fetchMpesaPromptAvailable(T, true)).toBe(true);
-    expect(await fetchMpesaPromptAvailable(T, false)).toBe(false);
-  });
-
-  it("what the button shows: the capability alone on Supabase (right the first time), and on the API How to pay until the school's own answer is in", () => {
-    initBackend({ kind: "supabase" });
-    expect(mpesaPromptState(true, undefined)).toEqual({ offered: true, known: true });
-    expect(mpesaPromptState(true, false)).toEqual({ offered: true, known: true }); // the answer is not asked for on Supabase
-    expect(mpesaPromptState(false, true)).toEqual({ offered: false, known: true });
+  it("what the button shows: How to pay until the school's own answer is in", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(mpesaPromptState(true, undefined)).toEqual({ offered: false, known: false });
     expect(mpesaPromptState(true, null)).toEqual({ offered: false, known: false });

@@ -61,7 +61,7 @@ beforeEach(async () => {
   onSessionChange.mockReset().mockImplementation((listener: () => void) => { sessionChanged = listener; return () => {}; });
 });
 afterEach(() => {
-  shared.initBackend({ kind: "supabase" });
+  shared.resetBackend();
   clearSessionEnded();
 });
 
@@ -131,14 +131,5 @@ describe("when the session ends while the app is open", () => {
       sessionChanged();
     });
     expect(await screen.findAllByText("SIGN-IN SCREEN, ENDED: unauthorized")).toHaveLength(1);
-  });
-});
-
-describe("on a Supabase build", () => {
-  it("does not wait for, or even call, the API start-up", async () => {
-    shared.initBackend({ kind: "supabase" });
-    render(<App />);
-    expect(await screen.findByText("HOME OF THE PARENT")).toBeTruthy();
-    expect(prepare).not.toHaveBeenCalled();
   });
 });

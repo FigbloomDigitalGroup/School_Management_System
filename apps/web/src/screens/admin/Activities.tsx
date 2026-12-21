@@ -1,16 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  activitiesCapabilities, ACTIVITY_CATEGORY_LABEL, AWARD_LABEL, EVENT_KIND_LABEL, EVENT_LEVEL_LABEL, EVENT_STATUS_LABEL,
-  adminAccessFor, formatMoney, isActivityFeeConflict, isApiError, onApi, OUTCOME_LABEL,
-  addActivityMembers, createActivity, deleteActivity, deleteActivityEvent, eventResultLabel, eventToForm,
-  fetchActiveLearners, fetchActivities, fetchActivityEvents, fetchActivityMembers, fetchEventParticipants, fetchMemberCounts,
-  fetchMyPatronActivityIds, fetchTeachers, formatEventWhen, notifyEventFamilies, removeActivityMember, saveActivityEvent,
-  saveParticipantResult, setActivityPatrons, setEventParticipants, setMemberRole, splitEvents, updateActivity,
-  validateActivity, validateEvent,
-  type ActivityCategory, type ActivityEventRow, type ActivityRow, type Award, type EventForm, type EventKind,
-  type EventLevel, type EventOutcome, type EventStatus, type LearnerOption, type ParticipantRow,
-} from "@figbloom/shared";
+import { activitiesCapabilities, ACTIVITY_CATEGORY_LABEL, AWARD_LABEL, EVENT_KIND_LABEL, EVENT_LEVEL_LABEL, EVENT_STATUS_LABEL, adminAccessFor, formatMoney, isActivityFeeConflict, isApiError, OUTCOME_LABEL, addActivityMembers, createActivity, deleteActivity, deleteActivityEvent, eventResultLabel, eventToForm, fetchActiveLearners, fetchActivities, fetchActivityEvents, fetchActivityMembers, fetchEventParticipants, fetchMemberCounts, fetchMyPatronActivityIds, fetchTeachers, formatEventWhen, notifyEventFamilies, removeActivityMember, saveActivityEvent, saveParticipantResult, setActivityPatrons, setEventParticipants, setMemberRole, splitEvents, updateActivity, validateActivity, validateEvent, type ActivityCategory, type ActivityEventRow, type ActivityRow, type Award, type EventForm, type EventKind, type EventLevel, type EventOutcome, type EventStatus, type LearnerOption, type ParticipantRow } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -46,7 +36,7 @@ export function Activities({ admin = false }: { admin?: boolean }) {
   const [filter, setFilter] = useState("");
   // Fees (API build, office only): each activity's fee and price in the table, and the report of what the activities billed.
   const navigate = useNavigate();
-  const feesOn = onApi() && admin;
+  const feesOn = admin;
   const feeList = useActivityFeeList(feesOn);
   const money = (minor: number) => formatMoney(minor, tenant.country);
   const mayOpenReport = feesOn && mayOpenActivityReport(adminAccessFor(profile.role, adminAreas, actingForTenant, delegatedOrgConsole));
@@ -285,7 +275,7 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
   const [saving, setSaving] = useState(false);
   const { data: teachers } = useAsync(() => (showPatrons ? fetchTeachers(tenant.id) : Promise.resolve([])), [showPatrons, tenant.id]);
   // The activity's fee and price (API build, office only): the form, what is saved, and the fees to pick from.
-  const feesOn = onApi() && admin;
+  const feesOn = admin;
   const feeList = useActivityFeeList(feesOn);
   const [feeForm, setFeeForm] = useState(() => feeFormOf(activity));
   const [savedFee, setSavedFee] = useState(() => ({ feeId: activity?.feeId ?? null, priceMinor: activity?.priceMinor ?? null }));
@@ -329,16 +319,13 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
   }
 
   // On the API "delete" archives: the activity is kept, but leaves the lists and the family pages, and cannot be brought back here.
-  const archives = onApi();
   // A member or patron can be added only to an open activity there (the API answers "Activity not found" for a closed one).
-  const closedOnApi = onApi() && !!activity && !activity.active;
+  const closedOnApi = !!activity && !activity.active;
 
   async function toggleActive() {
     if (!activity) return;
     const closing = activity.active;
-    const body = archives
-      ? "It stays on learners' records, but no new members or patrons can be added until you reopen it."
-      : "It stays on learners' records but no new events can be added.";
+    const body = "It stays on learners' records, but no new members or patrons can be added until you reopen it.";
     if (closing && !(await confirmDialog({ title: `Close ${activity.name}?`, body, confirmLabel: "Close activity" }))) return;
     try {
       await updateActivity(activity.id, { active: !activity.active });
@@ -351,21 +338,19 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
 
   async function remove() {
     if (!activity) return;
-    const confirmed = archives
-      ? await confirmDialog({
+    const confirmed = await confirmDialog({
         title: `Archive ${activity.name}?`,
         body: "It leaves the activity lists and the pages families see. Nothing is deleted: its members and patrons stay on record, but it cannot be brought back from here. To pause it instead, close it.",
         confirmLabel: "Archive",
         danger: true,
-      })
-      : await confirmDialog({ title: `Delete ${activity.name} for good?`, body: "Its members, events and every learner's results from it are deleted too. To keep the record, close it instead.", confirmLabel: "Delete", danger: true });
+      });
     if (!confirmed) return;
     try {
       await deleteActivity(activity.id);
-      toast(archives ? `${activity.name} archived` : `${activity.name} deleted`);
+      toast(`${activity.name} archived`);
       onClose();
     } catch (err) {
-      toast(err instanceof Error ? err.message : archives ? "Could not archive it." : "Could not delete it.", "error");
+      toast(err instanceof Error ? err.message : "Could not archive it.", "error");
     }
   }
 
@@ -384,7 +369,7 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
       width={720}
       actions={
         <>
-          {activity && admin && caps.deleteActivity && <Button onClick={() => void remove()}>{archives ? "Archive" : "Delete"}</Button>}
+          {activity && admin && caps.deleteActivity && <Button onClick={() => void remove()}>{"Archive"}</Button>}
           {activity && admin && caps.editActivity && <Button onClick={() => void toggleActive()}>{activity.active ? "Close activity" : "Reopen"}</Button>}
           <Button onClick={onClose}>{activity ? "Done" : "Cancel"}</Button>
           {canEditDetails && <Button variant="accent" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : activity ? "Save details" : "Add activity"}</Button>}
@@ -439,7 +424,7 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
 function MembersEditor({ activity, admin }: { activity: ActivityRow; admin: boolean }) {
   const caps = activitiesCapabilities();
   // On the API a member can be added only to an open activity; roles and removals still work on a closed one.
-  const closedOnApi = onApi() && !activity.active;
+  const closedOnApi = !activity.active;
   const toast = useToast();
   const { tenant } = useTenantSession();
   const [reloadKey, setReloadKey] = useState(0);

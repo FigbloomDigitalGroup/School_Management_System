@@ -11,6 +11,8 @@ import { NO_CONNECTION_TITLE, SAVED_COPY_MESSAGE, TRY_AGAIN } from "./components
 // Everything the App renders around the sign-in decision is replaced by a marker: what is tested is which one shows.
 jest.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: ({ children }: { children: unknown }) => children, SafeAreaInsetsContext: jest.requireActual("react").createContext(null) }));
 jest.mock("./lib/client", () => ({}));
+// The keychain read and the clearing of the Supabase-era login are tested in lib/apiSwitch.test.ts; here the test stands in for the keychain.
+jest.mock("./lib/apiSwitch", () => ({ prepareApiSession: jest.fn(() => Promise.resolve()) }));
 jest.mock("./lib/signOut", () => ({ signOutOfThisPhone: jest.fn(() => Promise.resolve()) }));
 const { signOutOfThisPhone } = jest.requireMock("./lib/signOut") as { signOutOfThisPhone: jest.Mock };
 jest.mock("./pushNotifications", () => ({ registerPushToken: jest.fn() }));
@@ -124,14 +126,17 @@ const profileRead = async () => {
   return server.profile;
 };
 
-const LOGIN_KEY = "sb-127-auth-token";
 const SAVED_KEY = "figbloom.session.v1.ann";
 const savedParent = { role: "parent", accent: "#7A1F2B", profileId: "ann", country: "KE", tenantId: "school-1" };
-const storeLogin = () => AsyncStorage.setItem(LOGIN_KEY, JSON.stringify({ access_token: "a.b.c", user: { id: "ann" } }));
+/** A session in the keychain's token store (the API build's login), with the person's user id stored at sign-in. */
+const storeLogin = () => shared.setApiTokenStore(shared.createMemoryTokenStore({ token: "t", expiresAt: "2999-01-01T00:00:00Z", userId: "ann" }));
 const savePhoneIdentity = () => AsyncStorage.setItem(SAVED_KEY, JSON.stringify(savedParent));
 
 beforeEach(async () => {
   await AsyncStorage.clear();
+  shared.resetApiClient();
+  shared.initBackend({ kind: "api", apiUrl: "https://api.example.test" });
+  shared.setApiTokenStore(shared.createMemoryTokenStore(null)); // nobody signed in until a test calls storeLogin()
   server.down = false;
   server.refuses = null;
   server.profile = parentProfile;

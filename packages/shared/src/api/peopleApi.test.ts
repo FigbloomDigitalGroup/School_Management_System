@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { isNotOnApiError, peopleCapabilities } from "../capabilities";
 import { fetchLearnerGuardians } from "../learnerBio";
 import { archiveLearners, deleteLearners, fetchArchivedLearners, restoreLearners } from "../learners";
@@ -60,7 +60,7 @@ function boot(routes: Record<string, FakeRoute>) {
   return api;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); resetBackend(); });
 
 const writes = () => api.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path.replace(P, "")}`);
 
@@ -754,12 +754,6 @@ describe("importing learners", () => {
 });
 
 describe("peopleCapabilities", () => {
-  it("offers on Supabase everything it had, and not the API-only extras", () => {
-    initBackend({ kind: "supabase" });
-    const c = peopleCapabilities();
-    expect(c).toMatchObject({ deleteLearner: true, learnerLogins: true, inviteGuardians: true, guardianInvitations: false, staffSignIn: false, signInInvitations: false, staffAccounts: true, learnerHome: true, staffArchive: false, guardianContactForm: false, learnerWithoutClass: false, importByAreaHolders: true, unassignClass: true });
-  });
-
   it("offers on the API the learner record reads and writes it supports, and hides only what it has no endpoint for", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     const c = peopleCapabilities();

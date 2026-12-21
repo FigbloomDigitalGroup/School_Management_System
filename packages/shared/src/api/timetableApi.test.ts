@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { isNotOnApiError } from "../capabilities";
 import {
   addClassPeriod, archiveClassPeriod, fetchClassPeriods, fetchPublishedTimetable, publishClassTimetable, saveClassTimetable, timetableIsPublished, updateClassPeriod,
@@ -82,7 +82,7 @@ beforeEach(() => clearTeachingLookups());
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("a teacher's class timetable on the API", () => {
@@ -344,15 +344,5 @@ describe("what the API cannot do", () => {
     const err = await saveClassTimetable(T, C1, []).catch((e) => e);
     expect(isNotOnApiError(err)).toBe(true);
     expect(api.calls).toHaveLength(0);
-  });
-
-  it("lists, adds, edits and archives single periods on the API build only", async () => {
-    initBackend({ kind: "supabase" });
-    await expect(fetchClassPeriods(C1)).rejects.toThrow(/new system only/);
-    await expect(addClassPeriod({ classId: C1, day: "Mon", startsAt: "08:00", endsAt: "08:40", subjectId: MATH, room: null })).rejects.toThrow(/new system only/);
-    await expect(updateClassPeriod("s1", { classId: C1, day: "Mon", startsAt: "08:00", endsAt: "08:40", subjectId: MATH, room: null })).rejects.toThrow(/new system only/);
-    await expect(archiveClassPeriod("s1")).rejects.toThrow(/new system only/);
-    await expect(fetchPublishedTimetable(C1)).rejects.toThrow(/new system only/);
-    await expect(publishClassTimetable(C1)).rejects.toThrow(/new system only/);
   });
 });

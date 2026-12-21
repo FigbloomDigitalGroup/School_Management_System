@@ -1,6 +1,4 @@
 import { NotOnApiError } from "./capabilities";
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
 import { WEEKDAYS } from "./timetable";
 import type { TimetableSlot, Weekday } from "./types";
 
@@ -328,11 +326,7 @@ export function backInPersonAnnouncement(fromDate: string): { subject: string; b
 
 /** Remote-day blocks that haven't finished yet (today included), soonest first. */
 export async function fetchUpcomingRemoteDays(fromDate: string = localIsoDate()): Promise<RemoteDay[]> {
-  if (onApi()) return [];
-  const { data, error } = await supabase()
-    .from("remote_days").select("*").gte("ends_on", fromDate).order("starts_on").returns<RemoteDay[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  return [];
 }
 
 /**
@@ -341,48 +335,15 @@ export async function fetchUpcomingRemoteDays(fromDate: string = localIsoDate())
  * narrows it for an org admin who can read several).
  */
 export async function fetchOnlineDay(date: string, opts: { classIds?: string[]; tenantId?: string } = {}): Promise<OnlineDay> {
-  if (onApi()) return resolveOnlineDay({ date, slots: [], remoteDays: [], links: [], lessons: [] });
-  const { classIds, tenantId } = opts;
-  if (classIds && classIds.length === 0) return resolveOnlineDay({ date, slots: [], remoteDays: [], links: [], lessons: [] });
-  const sb = supabase();
-  const weekday = weekdayOfDate(date);
+  return resolveOnlineDay({ date, slots: [], remoteDays: [], links: [], lessons: [] });
 
-  let slotsQ = sb.from("timetable_slots").select("class_id, day, start_time, label, room, subject_id").eq("day", weekday ?? "Mon");
-  let linksQ = sb.from("class_meeting_links").select("class_id, subject_id, url, room");
-  let lessonsQ = sb.from("online_lessons").select("id, class_id, on_date, start_time, subject_id, url, room, note").eq("on_date", date);
-  let remoteQ = sb.from("remote_days").select("*").lte("starts_on", date).gte("ends_on", date);
-  if (classIds) {
-    slotsQ = slotsQ.in("class_id", classIds);
-    linksQ = linksQ.in("class_id", classIds);
-    lessonsQ = lessonsQ.in("class_id", classIds);
-  }
-  if (tenantId) {
-    slotsQ = slotsQ.eq("tenant_id", tenantId);
-    linksQ = linksQ.eq("tenant_id", tenantId);
-    lessonsQ = lessonsQ.eq("tenant_id", tenantId);
-    remoteQ = remoteQ.eq("tenant_id", tenantId);
-  }
 
-  const [slots, links, lessons, remote] = await Promise.all([
-    weekday ? slotsQ.returns<SlotLike[]>() : Promise.resolve({ data: [] as SlotLike[], error: null }),
-    linksQ.returns<LinkLike[]>(),
-    lessonsQ.returns<LessonLike[]>(),
-    remoteQ.returns<RemoteDay[]>(),
-  ]);
-  for (const r of [slots, links, lessons, remote]) if (r.error) throw new Error(r.error.message);
 
-  return resolveOnlineDay({
-    date, slots: slots.data ?? [], remoteDays: remote.data ?? [], links: links.data ?? [], lessons: lessons.data ?? [],
-  });
 }
 
 /** Standing links for some classes — the teacher's "your meeting rooms" list. */
 export async function fetchClassMeetingLinks(classIds: string[]): Promise<ClassMeetingLink[]> {
-  if (onApi() || !classIds.length) return [];
-  const { data, error } = await supabase()
-    .from("class_meeting_links").select("*").in("class_id", classIds).returns<ClassMeetingLink[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  return [];
 }
 
 /**
@@ -393,23 +354,11 @@ export async function fetchClassMeetingLinks(classIds: string[]): Promise<ClassM
  * isn't something to lean on ON CONFLICT inference for.
  */
 export async function saveClassMeetingLink(tenantId: string, classId: string, subjectId: string | null, url: string | null): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Online classes");
-  const room: MeetingRoom = url === null ? "live" : "link";
-  const sb = supabase();
-  let q = sb.from("class_meeting_links").select("id").eq("class_id", classId);
-  q = subjectId ? q.eq("subject_id", subjectId) : q.is("subject_id", null);
-  const { data: existing, error: findErr } = await q.maybeSingle<{ id: string }>();
-  if (findErr) throw new Error(findErr.message);
-  const { error } = existing
-    ? await sb.from("class_meeting_links").update({ url, room, updated_at: new Date().toISOString() }).eq("id", existing.id)
-    : await sb.from("class_meeting_links").insert({ tenant_id: tenantId, class_id: classId, subject_id: subjectId, url, room });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Online classes");
 }
 
 export async function deleteClassMeetingLink(id: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Online classes");
-  const { error } = await supabase().from("class_meeting_links").delete().eq("id", id);
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Online classes");
 }
 
 /** Makes one dated period online (url null = use the standing link; live = a Figbloom live class), or updates its link/note. */
@@ -417,35 +366,11 @@ export async function saveOnlineLesson(row: {
   tenantId: string; classId: string; onDate: string; startTime: string;
   subjectId: string | null; url: string | null; note: string | null; live?: boolean;
 }): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Online classes");
-  const { error } = await supabase().from("online_lessons").upsert({
-    tenant_id: row.tenantId, class_id: row.classId, on_date: row.onDate, start_time: row.startTime,
-    subject_id: row.subjectId, url: row.live ? null : row.url, room: row.live ? "live" : "link", note: row.note?.trim() || null,
-  }, { onConflict: "class_id,on_date,start_time" });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Online classes");
 }
 
 export async function deleteOnlineLesson(id: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Online classes");
-  const { error } = await supabase().from("online_lessons").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-}
-
-/** Posts a whole-school in-app + push notice, the same way the Announcements composer sends one. */
-async function announceToSchool(tenantId: string, authorId: string, notice: { subject: string; body: string }): Promise<string | null> {
-  const sb = supabase();
-  const { data: created, error } = await sb.from("announcements").insert({
-    tenant_id: tenantId,
-    author_id: authorId,
-    subject: notice.subject,
-    body: notice.body,
-    audience: { kind: "whole_school" },
-    channels: ["in_app", "push"],
-    published_at: new Date().toISOString(),
-  }).select("id").single<{ id: string }>();
-  if (error) return error.message;
-  const { error: pushErr } = await sb.functions.invoke("send-push", { body: { announcement_id: created.id } });
-  return pushErr ? pushErr.message : null;
+  throw new NotOnApiError("Online classes");
 }
 
 /**
@@ -456,15 +381,7 @@ async function announceToSchool(tenantId: string, authorId: string, notice: { su
 export async function declareRemoteDays(input: {
   tenantId: string; authorId: string; startsOn: string; endsOn: string; reason: string;
 }): Promise<{ noticeError: string | null }> {
-  if (onApi()) throw new NotOnApiError("Online classes");
-  const { error } = await supabase().from("remote_days").insert({
-    tenant_id: input.tenantId, starts_on: input.startsOn, ends_on: input.endsOn, reason: input.reason.trim(),
-  });
-  if (error) throw new Error(error.message);
-  const noticeError = await announceToSchool(
-    input.tenantId, input.authorId, remoteDaysAnnouncement(input.startsOn, input.endsOn, input.reason),
-  );
-  return { noticeError };
+  throw new NotOnApiError("Online classes");
 }
 
 /**
@@ -475,13 +392,5 @@ export async function declareRemoteDays(input: {
 export async function endRemoteDays(input: {
   remoteDay: RemoteDay; backOn: string; tenantId: string; authorId: string;
 }): Promise<{ noticeError: string | null }> {
-  if (onApi()) throw new NotOnApiError("Online classes");
-  const { remoteDay, backOn } = input;
-  const sb = supabase();
-  const { error } = backOn <= remoteDay.starts_on
-    ? await sb.from("remote_days").delete().eq("id", remoteDay.id)
-    : await sb.from("remote_days").update({ ends_on: addDays(backOn, -1) }).eq("id", remoteDay.id);
-  if (error) throw new Error(error.message);
-  const noticeError = await announceToSchool(input.tenantId, input.authorId, backInPersonAnnouncement(backOn));
-  return { noticeError };
+  throw new NotOnApiError("Online classes");
 }

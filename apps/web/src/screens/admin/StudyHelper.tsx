@@ -1,6 +1,4 @@
-import {
-  AI_HELPER_BILLING_AVAILABLE, aiCapabilities, fetchAiHelperRoster, fetchAiHelperSettings, fetchAiStatus, formatMoney, onApi, rosterSummary, type AiHelperRosterRow,
-} from "@figbloom/shared";
+import { AI_HELPER_BILLING_AVAILABLE, aiCapabilities, fetchAiHelperRoster, fetchAiHelperSettings, fetchAiStatus, formatMoney, rosterSummary, type AiHelperRosterRow } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Cell, DataTable, type Column } from "../../components/ui/DataTable";
 import { TableSkeleton } from "../../components/ui/Skeleton";
@@ -24,18 +22,16 @@ export function AdminStudyHelper() {
   const { data, loading, error } = useAsync(() => fetchAiHelperRoster(tenant.id), [tenant.id]);
   // On the API build the school's switches are not on the session: the access mode and whether Bloom is on are read here.
   const { data: apiSettings, loading: settingsLoading } = useAsync(
-    () => (onApi() ? fetchAiHelperSettings(tenant.id).catch(() => null) : Promise.resolve(null)),
+    () => (fetchAiHelperSettings(tenant.id).catch(() => null)),
     [tenant.id],
   );
   const { data: apiStatus, loading: statusLoading } = useAsync(
-    () => (onApi() ? fetchAiStatus(tenant.id).catch(() => null) : Promise.resolve(null)),
+    () => (fetchAiStatus(tenant.id).catch(() => null)),
     [tenant.id],
   );
-  const optIn = onApi() ? apiSettings?.access === "opt_in" : tenant.ai_tutor_access === "opt_in";
-  const helperOff = onApi()
-    ? apiStatus !== null && (!apiStatus.aiEnabled || !apiStatus.tutorEnabled)
-    : !tenant.ai_enabled || !tenant.ai_tutor_enabled;
-  const waiting = loading || !data || (onApi() && (settingsLoading || statusLoading));
+  const optIn = apiSettings?.access === "opt_in";
+  const helperOff = apiStatus !== null && (!apiStatus.aiEnabled || !apiStatus.tutorEnabled);
+  const waiting = loading || !data || ((settingsLoading || statusLoading));
   // On the API build there is no usage to list: when every learner may use the helper, nobody's choice matters, so there is no table.
   const noList = !caps.studyHelperUsage && !optIn;
   const summary = rosterSummary(data ?? []);

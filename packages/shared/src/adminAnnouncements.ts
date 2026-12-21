@@ -1,10 +1,7 @@
 import { apiFetchAnnouncementsData, apiInsertAnnouncement } from "./api/announcementsApi";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
-import { supabase } from "./supabase";
-import { fetchAllPages } from "./paging";
 import { STAFF_ROLES, type AudienceRecipients } from "./audience";
-import { yearGroupKey, yearGroupsOf, type YearGroup } from "./levels";
+import { type YearGroup } from "./levels";
 import type { Audience, ClassGroup } from "./types";
 
 /**
@@ -85,61 +82,13 @@ export interface AnnouncementsData {
   reachKnown?: boolean;
 }
 
-/** Distinct parent and learner accounts behind a set of learners. */
-function reachOf(students: { id: string; profile_id: string | null }[], parentsOf: Map<string, string[]>): Reach {
-  const learners = new Set(students.map((s) => s.profile_id).filter((p): p is string => !!p));
-  const parents = new Set(students.flatMap((s) => parentsOf.get(s.id) ?? []));
-  return { guardians: parents.size, students: learners.size, both: parents.size + learners.size };
-}
-
 /** What the composer needs before it can say who a notice reaches: the classes, the headcounts, and what was sent lately. */
 export async function fetchAnnouncementsData(tenantId: string): Promise<AnnouncementsData> {
-  if (onApi()) return apiFetchAnnouncementsData(tenantId);
-  const sb = supabase();
-  const count = (roles: string[]) =>
-    sb.from("profiles").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId).in("role", roles);
+  return apiFetchAnnouncementsData(tenantId);
 
-  const [{ data: classRows }, students, guardians, everyone, parents, learners, teachers, staff, { data: recent }] = await Promise.all([
-    sb.from("classes").select("id,name,level,form_level").eq("tenant_id", tenantId).order("form_level").order("name").returns<Pick<ClassGroup, "id" | "name" | "level" | "form_level">[]>(),
-    fetchAllPages<{ id: string; class_id: string; profile_id: string | null }>((from, to) =>
-      sb.from("students").select("id,class_id,profile_id").eq("tenant_id", tenantId).eq("active", true).order("id").range(from, to)
-        .returns<{ id: string; class_id: string; profile_id: string | null }[]>()),
-    fetchAllPages<{ profile_id: string; student_id: string }>((from, to) =>
-      sb.from("guardians").select("profile_id,student_id").eq("tenant_id", tenantId).order("id").range(from, to)
-        .returns<{ profile_id: string; student_id: string }[]>()),
-    sb.from("profiles").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId),
-    count(["parent"]),
-    count(["student"]),
-    count(["teacher"]),
-    count(STAFF_ROLES),
-    sb.from("announcements").select("id,subject,published_at").eq("tenant_id", tenantId).not("published_at", "is", null)
-      .order("published_at", { ascending: false }).limit(5).returns<RecentAnnouncement[]>(),
-  ]);
 
-  const classes = classRows ?? [];
-  const classById = new Map(classes.map((c) => [c.id, c]));
-  const parentsOf = new Map<string, string[]>();
-  for (const g of guardians) parentsOf.set(g.student_id, [...(parentsOf.get(g.student_id) ?? []), g.profile_id]);
 
-  const byClass = new Map<string, typeof students>();
-  const byYear = new Map<string, typeof students>();
-  for (const s of students) {
-    byClass.set(s.class_id, [...(byClass.get(s.class_id) ?? []), s]);
-    const cls = classById.get(s.class_id);
-    if (cls) { const k = yearGroupKey(cls.level, cls.form_level); byYear.set(k, [...(byYear.get(k) ?? []), s]); }
-  }
 
-  return {
-    classes,
-    byRole: {
-      everyone: everyone.count ?? 0, parents: parents.count ?? 0, students: learners.count ?? 0,
-      teachers: teachers.count ?? 0, staff: staff.count ?? 0,
-    },
-    reachByYear: new Map([...byYear.entries()].map(([k, list]) => [k, reachOf(list, parentsOf)])),
-    years: yearGroupsOf(classRows ?? []),
-    reachByClass: new Map([...byClass.entries()].map(([k, list]) => [k, reachOf(list, parentsOf)])),
-    recent: recent ?? [],
-  };
 }
 
 /** How many people this choice reaches. `yearKey` is a year group's key, `classId` a class's id; both only matter for their own choice. */
@@ -182,32 +131,17 @@ export interface AnnouncementDraft {
  * while a notice's files go up, and publishes it after). Answers its id.
  */
 export async function insertAnnouncement(tenantId: string, authorId: string, draft: AnnouncementDraft, publishNow: boolean): Promise<string> {
-  if (onApi()) return apiInsertAnnouncement(tenantId, draft, publishNow);
-  const { data, error } = await supabase().from("announcements").insert({
-    tenant_id: tenantId,
-    author_id: authorId,
-    subject: draft.subject.trim(),
-    body: draft.body.trim(),
-    audience: draft.audience,
-    channels: activeChannels(draft.channels),
-    published_at: publishNow ? new Date().toISOString() : null,
-  }).select("id").single<{ id: string }>();
-  if (error) throw new Error(error.message);
-  return data.id;
+  return apiInsertAnnouncement(tenantId, draft, publishNow);
 }
 
 /** Asks the push service to notify the announcement's audience. The announcement is already sent; a failure here is only the push. */
 export async function sendAnnouncementPush(announcementId: string): Promise<void> {
   // On apps/api, POST .../announcements/{id}/publish already enqueues the push job on the server.
-  if (onApi()) return;
-  const { error } = await supabase().functions.invoke("send-push", { body: { announcement_id: announcementId } });
-  if (error) throw new Error(error.message);
+  return;
 }
 
 /** Removes an unpublished announcement draft (e.g. when its attachment upload fails or is cancelled). */
 export async function deleteAnnouncement(announcementId: string): Promise<void> {
   // Only a screen that attaches files saves a draft first, and the API build has none (announcementsCapabilities().attachments).
-  if (onApi()) throw new NotOnApiError("Deleting an announcement draft");
-  const { error } = await supabase().from("announcements").delete().eq("id", announcementId);
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Deleting an announcement draft");
 }

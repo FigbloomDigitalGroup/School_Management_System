@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { announcementsCapabilities, fetchTeacherNotices, markNoticeRead, onApi, subscribeAnnouncements, type NoticeInfo } from "@figbloom/shared";
+import { announcementsCapabilities, fetchTeacherNotices, markNoticeRead, subscribeAnnouncements, type NoticeInfo } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { OwnerAttachments } from "../../components/Media";
 import { EmptyState } from "../../components/ui/DataTable";
@@ -7,8 +7,6 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useNoticeRead } from "../../lib/teacherNoticesContext";
 import { PendingSignatures } from "../../components/signatures/PendingSignatures";
-
-const NOTICE_POLL_MS = 20_000;
 
 /**
  * Master-detail, same pattern as parent/Inbox.tsx and student/Notices.tsx —
@@ -44,39 +42,29 @@ export function TeacherNotices({ load: fetchNotices = fetchTeacherNotices }: { l
         .then((fresh) => {
           if (!alive) return;
           loadedOnce.current = true;
-          setNotices(onApi() ? fresh.map((n) => (toldOnApi.current.has(n.id) ? { ...n, unread: false } : n)) : fresh);
+          setNotices(fresh.map((n) => (toldOnApi.current.has(n.id) ? { ...n, unread: false } : n)));
           setError(null);
         })
         .catch((err: Error) => { if (alive && !loadedOnce.current) setError(err); });
     };
     load();
-    const id = onApi() ? null : window.setInterval(load, NOTICE_POLL_MS);
+    const id = null;
     const unsubscribe = subscribeAnnouncements(tenant.id, load);
     return () => { alive = false; if (id !== null) window.clearInterval(id); unsubscribe(); };
   }, [profile.id, tenant.id, fetchNotices]);
 
   function open(id: string) {
     setSelectedId(id);
-    if (onApi()) {
-      // Tell the server the first time a notice is opened (one that is already read costs nothing: the read is idempotent),
-      // and drop the badge only when this opening is what cleared an unread notice.
-      if (toldOnApi.current.has(id)) return;
-      toldOnApi.current.add(id);
-      void markNoticeRead(profile.id, id).catch(() => {});
-      if (notices?.find((n) => n.id === id)?.unread) {
-        notifyRead();
-        setNotices((ns) => ns && ns.map((n) => (n.id === id ? { ...n, unread: false } : n)));
-      }
-      return;
-    }
-    setNotices((ns) => {
-      if (!ns) return ns;
-      const target = ns.find((n) => n.id === id);
-      if (!target?.unread) return ns;
-      void markNoticeRead(profile.id, id).catch(() => {});
+    // Tell the server the first time a notice is opened (one that is already read costs nothing: the read is idempotent),
+    // and drop the badge only when this opening is what cleared an unread notice.
+    if (toldOnApi.current.has(id)) return;
+    toldOnApi.current.add(id);
+    void markNoticeRead(profile.id, id).catch(() => {});
+    if (notices?.find((n) => n.id === id)?.unread) {
       notifyRead();
-      return ns.map((n) => (n.id === id ? { ...n, unread: false } : n));
-    });
+      setNotices((ns) => ns && ns.map((n) => (n.id === id ? { ...n, unread: false } : n)));
+    }
+    return;
   }
 
   if (error) {

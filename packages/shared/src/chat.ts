@@ -2,13 +2,9 @@ import {
   apiFetchChatContacts, apiFetchChatMessages, apiFetchChatUnreadCount, apiFetchConversationPeople, apiFetchMyConversations, apiMarkConversationRead, apiPollActivity,
   apiPollThread, apiSendChatMessage, apiStartConversation,
 } from "./api/chatApi";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
-import { deleteFiles, fileLink } from "./files";
-import { supabase } from "./supabase";
 import { mimeForFile, safeFileName } from "./materials";
 import type { Role } from "./types";
-import { uploadFile } from "./storageUpload";
 import type { UploadableFile } from "./uploads";
 
 /**
@@ -91,8 +87,6 @@ interface MessageRow {
   size_bytes: number | null;
   created_at: string;
 }
-
-const MESSAGE_COLUMNS = "id, conversation_id, sender_id, body, file_path, file_name, mime_type, size_bytes, created_at";
 
 export function messageFromRow(r: MessageRow): ChatMessage {
   return {
@@ -197,81 +191,30 @@ export function mergeMessage(list: ChatMessage[], m: ChatMessage): ChatMessage[]
 // ---------------------------------------------------------------- data
 
 export async function fetchChatContacts(role?: Role): Promise<ChatContact[]> {
-  if (onApi()) {
-    return (await apiFetchChatContacts(role)).map((c) => ({ profileId: c.userId, name: c.name, role: c.role, avatarUrl: null, detail: c.title ?? chatRoleWord(c.role) }));
-  }
-  const { data, error } = await supabase().rpc("my_chat_contacts");
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as { profile_id: string; full_name: string; role: Role; avatar_url: string | null; detail: string }[])
-    .map((r) => ({ profileId: r.profile_id, name: r.full_name, role: r.role, avatarUrl: r.avatar_url, detail: r.detail }));
+  return (await apiFetchChatContacts(role)).map((c) => ({ profileId: c.userId, name: c.name, role: c.role, avatarUrl: null, detail: c.title ?? chatRoleWord(c.role) }));
 }
 
 export async function fetchMyConversations(role?: Role): Promise<ConversationSummary[]> {
-  if (onApi()) return apiFetchMyConversations(role);
-  const { data, error } = await supabase().rpc("my_conversations");
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as {
-    conversation_id: string; other_id: string; other_name: string; other_role: Role; other_avatar_url: string | null;
-    last_message_at: string | null; last_body: string | null; last_sender_id: string | null; unread: number; can_reply: boolean;
-  }[]).map((r) => ({
-    id: r.conversation_id,
-    otherId: r.other_id,
-    otherName: r.other_name,
-    otherRole: r.other_role,
-    otherAvatarUrl: r.other_avatar_url,
-    lastMessageAt: r.last_message_at,
-    lastBody: r.last_body,
-    lastSenderId: r.last_sender_id,
-    unread: r.unread,
-    canReply: r.can_reply,
-  }));
+  return apiFetchMyConversations(role);
 }
 
 /** The caller's chat with this person, created the first time. Refused unless the pair may talk. */
 export async function startConversation(otherProfileId: string): Promise<string> {
-  if (onApi()) return apiStartConversation(otherProfileId);
-  const { data, error } = await supabase().rpc("start_conversation", { p_other: otherProfileId });
-  if (error) throw new Error(error.message);
-  return data as string;
+  return apiStartConversation(otherProfileId);
 }
 
 export async function fetchConversationPeople(conversationId: string, role?: Role): Promise<ChatPerson[]> {
-  if (onApi()) return apiFetchConversationPeople(conversationId, role);
-  const { data, error } = await supabase().rpc("conversation_people", { p_conversation_id: conversationId });
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as { profile_id: string; full_name: string; role: Role; avatar_url: string | null }[])
-    .map((r) => ({ profileId: r.profile_id, name: r.full_name, role: r.role, avatarUrl: r.avatar_url }));
+  return apiFetchConversationPeople(conversationId, role);
 }
 
 export async function fetchChatMessages(conversationId: string): Promise<ChatMessage[]> {
-  if (onApi()) return apiFetchChatMessages(conversationId);
-  const { data, error } = await supabase()
-    .from("chat_messages").select(MESSAGE_COLUMNS)
-    .eq("conversation_id", conversationId)
-    .order("created_at")
-    .limit(1000);
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as MessageRow[]).map(messageFromRow);
+  return apiFetchChatMessages(conversationId);
 }
 
 export interface ChatFileDraft { path: string; name: string; mimeType: string; sizeBytes: number }
 
 export async function sendChatMessage(conversationId: string, body: string | null, file?: ChatFileDraft): Promise<ChatMessage> {
-  if (onApi()) return apiSendChatMessage(conversationId, body, file !== undefined);
-  const { data, error } = await supabase()
-    .from("chat_messages")
-    .insert({
-      conversation_id: conversationId,
-      body,
-      file_path: file?.path ?? null,
-      file_name: file?.name ?? null,
-      mime_type: file?.mimeType ?? null,
-      size_bytes: file?.sizeBytes ?? null,
-    })
-    .select(MESSAGE_COLUMNS)
-    .single<MessageRow>();
-  if (error) throw new Error(error.message);
-  return messageFromRow(data);
+  return apiSendChatMessage(conversationId, body, file !== undefined);
 }
 
 /** Puts a file in the conversation's folder before its message is sent. */
@@ -281,42 +224,31 @@ export async function uploadChatFile(tenantId: string, conversationId: string, f
 
 /** The same, for a file the phone has read into a Blob (React Native has no File to give a name). */
 export async function uploadChatBlob(tenantId: string, conversationId: string, file: UploadableFile): Promise<ChatFileDraft> {
-  if (onApi()) throw new NotOnApiError("Sending a file in a chat");
-  const path = chatFilePath(tenantId, conversationId, file.name);
-  await uploadFile(CHAT_FILES_BUCKET, path, file);
-  return { path, name: file.name, mimeType: file.mimeType, sizeBytes: file.blob.size };
+  throw new NotOnApiError("Sending a file in a chat");
 }
 
 /** Takes back a file whose message never got sent. */
 export async function removeUnsentChatFile(path: string): Promise<void> {
-  if (onApi()) return;
-  await deleteFiles(CHAT_FILES_BUCKET, [path]);
+  return;
 }
 
 export async function chatFileUrl(path: string, download?: string): Promise<string> {
-  if (onApi()) throw new NotOnApiError("Opening a file from a chat");
-  return fileLink(CHAT_FILES_BUCKET, path, 3600, download);
+  throw new NotOnApiError("Opening a file from a chat");
 }
 
 export async function markConversationRead(conversationId: string): Promise<void> {
-  if (onApi()) return apiMarkConversationRead(conversationId);
-  const { error } = await supabase().rpc("mark_conversation_read", { p_conversation_id: conversationId });
-  if (error) throw new Error(error.message);
+  return apiMarkConversationRead(conversationId);
 }
 
 export async function fetchChatUnreadCount(): Promise<number> {
   // On the API it is the sum of every chat's `unread_count` (W1.10e), the same total as `my_chat_unread_count`.
-  if (onApi()) return apiFetchChatUnreadCount();
-  const { data, error } = await supabase().rpc("my_chat_unread_count");
-  if (error) throw new Error(error.message);
-  return (data as number | null) ?? 0;
+  return apiFetchChatUnreadCount();
 }
 
 /** Asks the chat-push edge function to tell the other person's phone. Best effort: a chat still works without push. */
 export async function pushChatMessage(messageId: string): Promise<void> {
   // On the API the server does the push (not wired to a provider yet): nothing for the client to ask.
-  if (onApi()) return;
-  await supabase().functions.invoke("chat-push", { body: { message_id: messageId } }).catch(() => {});
+  return;
 }
 
 /** "Amani Wanjiku and Mary Otieno": who a chat in the office's oversight list is between. */
@@ -331,20 +263,7 @@ export function filterSchoolConversations<T extends Pick<SchoolConversation, "a"
 }
 
 export async function fetchSchoolConversations(tenantId: string, studentId?: string | null): Promise<SchoolConversation[]> {
-  if (onApi()) throw new NotOnApiError("Reading every chat in the school");
-  const { data, error } = await supabase().rpc("school_conversations", { p_tenant_id: tenantId, p_student_id: studentId ?? null });
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as {
-    conversation_id: string; a_id: string; a_name: string; a_role: Role; b_id: string; b_name: string; b_role: Role;
-    last_message_at: string; message_count: number; last_body: string | null;
-  }[]).map((r) => ({
-    id: r.conversation_id,
-    a: { profileId: r.a_id, name: r.a_name, role: r.a_role },
-    b: { profileId: r.b_id, name: r.b_name, role: r.b_role },
-    lastMessageAt: r.last_message_at,
-    messageCount: r.message_count,
-    lastBody: r.last_body,
-  }));
+  throw new NotOnApiError("Reading every chat in the school");
 }
 
 /**
@@ -358,11 +277,5 @@ export function subscribeChatMessages(
   scope: { conversationId: string } | { tenantId: string },
   onInsert: (m: ChatMessage) => void,
 ): () => void {
-  if (onApi()) return "conversationId" in scope ? apiPollThread(scope.conversationId, onInsert) : apiPollActivity(scope.tenantId, onInsert);
-  const filter = "conversationId" in scope ? `conversation_id=eq.${scope.conversationId}` : `tenant_id=eq.${scope.tenantId}`;
-  const channel = supabase()
-    .channel(`chat-${filter}-${Date.now()}-${Math.random().toString(36).slice(2)}`)
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_messages", filter }, (payload) => onInsert(messageFromRow(payload.new as MessageRow)))
-    .subscribe();
-  return () => { void supabase().removeChannel(channel); };
+  return "conversationId" in scope ? apiPollThread(scope.conversationId, onInsert) : apiPollActivity(scope.tenantId, onInsert);
 }

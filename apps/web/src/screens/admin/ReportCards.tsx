@@ -1,12 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  AI_COMMENT_BATCH, chunk, draftReportComments, learnerForAi,
-  apiCanWriteCompetencyRatings, apiPublishClassReportCard, apiReportCardRights, assessmentIdsOf, onApi, reportCardsCapabilities,
-  defaultReportCardOptions, fetchClassReportCards, fetchReportCardSetup, fetchTermExams, fetchUnpublishedMarks, gradingSchemeFor, rubricFor,
-  prepareClassReportCards, reportCardFileName, saveReportCardComments, saveReportCards, saveTeacherComment,
-  setReportCardsPublished, suggestComment, type ReportCardOptions, type StoredReportCard,
-  CAPACITY_LABEL, fetchDocumentSignatures, signatureDate, signatureFor, signDocuments, type StoredSignature,
-} from "@figbloom/shared";
+import { AI_COMMENT_BATCH, chunk, draftReportComments, learnerForAi, apiCanWriteCompetencyRatings, apiPublishClassReportCard, apiReportCardRights, assessmentIdsOf, reportCardsCapabilities, defaultReportCardOptions, fetchClassReportCards, fetchReportCardSetup, fetchTermExams, fetchUnpublishedMarks, gradingSchemeFor, rubricFor, reportCardFileName, saveReportCardComments, saveTeacherComment, setReportCardsPublished, suggestComment, type ReportCardOptions, type StoredReportCard, CAPACITY_LABEL, fetchDocumentSignatures, signatureDate, signatureFor, signDocuments, type StoredSignature } from "@figbloom/shared";
 import { CompetencyRatings } from "../../components/CompetencyRatings";
 import { ReportCardCommentsDialog } from "./ReportCardCommentsDialog";
 import { ReportCardOptionsView } from "./ReportCardOptionsView";
@@ -51,7 +44,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
   const terms = setup.data?.terms ?? [];
   const classes = setup.data?.classes ?? [];
   const canRateCompetencies = useAsync(
-    () => (onApi() ? apiCanWriteCompetencyRatings(tenant.id) : Promise.resolve(true)),
+    () => (apiCanWriteCompetencyRatings(tenant.id)),
     [tenant.id],
   );
 
@@ -70,8 +63,8 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
 
   // On the API build the exams are the class's (an API assessment is one class and one subject), so the list follows the class too; and a
   // class teacher is not offered the choice at all, so the exam and subject lists (refused to them) are not asked for.
-  const apiScope = onApi() ? classId : "";
-  const noExamList = teacher && onApi();
+  const apiScope = classId;
+  const noExamList = teacher;
   const exams = useAsync(() => (termId && !noExamList ? fetchTermExams(termId, classId) : Promise.resolve([])), [termId, apiScope, noExamList]);
   // Every exam with results out counts by default; options start from the class's grading scheme. The default is worked out from the exams
   // of the term that is chosen, once they have arrived: useAsync keeps the previous term's list in `data` while the next one loads, so
@@ -81,7 +74,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
     if (examIds === null && !exams.loading && exams.data) setExamIds(exams.data.filter((e) => e.published).map((e) => e.id));
   }, [exams.data, exams.loading, examIds]);
   // What the person may do on the API build: the card carries attendance only for someone who may read it, and fees likewise.
-  const rights = useAsync(() => (onApi() ? apiReportCardRights(tenant.id) : Promise.resolve(null)), [tenant.id]);
+  const rights = useAsync(() => (apiReportCardRights(tenant.id)), [tenant.id]);
   const attendanceAllowed = rights.data ? rights.data.attendance : true;
   const feesAllowed = rights.data ? rights.data.fees : true;
   useEffect(() => {
@@ -92,7 +85,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
   // A card counts only the marks published to the class for that subject (FIG-1388), like the family's Results screen. These are the marks
   // the class has entered but not published, which the cards leave off: listed here so the office can ask for them to be published first.
   const unpublishedExamIds = caps.selectExamsAndOptions
-    ? (onApi() ? assessmentIdsOf(exams.data ?? [], examIds ?? [], "all") : (examIds ?? []))
+    ? (assessmentIdsOf(exams.data ?? [], examIds ?? [], "all"))
     : (exams.data ?? []).map((e) => e.id);
   const unpublished = useAsync(
     () => (classId && unpublishedExamIds.length && !noExamList ? fetchUnpublishedMarks(classId, unpublishedExamIds) : Promise.resolve([])),
@@ -130,37 +123,23 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
   }
 
   const prepare = () => run("prepare", async () => {
-    if (onApi()) {
-      if (!termId || !classId) return;
-      if (caps.selectExamsAndOptions && (!options || !examIds)) return;
-      // The assessments behind the chosen exams, and the options as ticked: `showActivities` is never sent (the API refuses it).
-      const choice = caps.selectExamsAndOptions && options && examIds
-        ? { assessmentIds: assessmentIdsOf(exams.data ?? [], examIds, "counted"), options }
-        : undefined;
-      const asDraft = caps.draftWorkflow;
-      const { learnerCount } = await apiPublishClassReportCard(tenant.id, termId, classId, choice, asDraft ? { draft: true } : undefined);
-      toast(learnerCount
-        ? (asDraft
-          ? `${learnerCount} draft report card${learnerCount === 1 ? "" : "s"} prepared. Review comments and press Send to families when ready.`
-          : `Report cards published for ${learnerCount} learner${learnerCount === 1 ? "" : "s"}.`)
-        : (asDraft
-          ? "Draft prepared. No learners had published marks, CBE results, or competency ratings in this class yet."
-          : "Published. No learners had published marks, CBE results, or competency ratings in this class yet."));
-      setReloadKey((k) => k + 1);
-      return;
-    }
-    if (!options || !examIds) return;
-    const prepared = await prepareClassReportCards({
-      tenantId: tenant.id,
-      school: { name: tenant.name, county: tenant.county, country: tenant.country, logoUrl: tenant.logo_url, accent: tenant.accent },
-      termId, classId, examIds, options,
-    });
-    if (!prepared.length) { toast("This class has no learners to prepare report cards for.", "error"); return; }
-    const { saved, skippedPublished } = await saveReportCards(tenant.id, termId, classId, prepared);
-    toast(skippedPublished
-      ? `${saved} report cards prepared. ${skippedPublished} already sent to families were left as issued.`
-      : `${saved} report cards prepared.`);
+    if (!termId || !classId) return;
+    if (caps.selectExamsAndOptions && (!options || !examIds)) return;
+    // The assessments behind the chosen exams, and the options as ticked: `showActivities` is never sent (the API refuses it).
+    const choice = caps.selectExamsAndOptions && options && examIds
+      ? { assessmentIds: assessmentIdsOf(exams.data ?? [], examIds, "counted"), options }
+      : undefined;
+    const asDraft = caps.draftWorkflow;
+    const { learnerCount } = await apiPublishClassReportCard(tenant.id, termId, classId, choice, asDraft ? { draft: true } : undefined);
+    toast(learnerCount
+      ? (asDraft
+        ? `${learnerCount} draft report card${learnerCount === 1 ? "" : "s"} prepared. Review comments and press Send to families when ready.`
+        : `Report cards published for ${learnerCount} learner${learnerCount === 1 ? "" : "s"}.`)
+      : (asDraft
+        ? "Draft prepared. No learners had published marks, CBE results, or competency ratings in this class yet."
+        : "Published. No learners had published marks, CBE results, or competency ratings in this class yet."));
     setReloadKey((k) => k + 1);
+    return;
   });
 
   const ai = useAiStatus(caps.aiComments);
@@ -245,9 +224,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
         title="Report cards"
         blurb={teacher
           ? (caps.comments
-            ? (onApi()
-              ? "Write the class teacher's comment for each learner, and download your class's report cards once the office has published them. The comments go onto the cards when the office publishes the class."
-              : "Your class's report cards for the term. Write the class teacher's comment for each learner and download them. The office prepares and sends them to families.")
+            ? ("Write the class teacher's comment for each learner, and download your class's report cards once the office has published them. The comments go onto the cards when the office publishes the class.")
             : "Your class's published report cards for the term. Download individual cards or the class results sheet. The office publishes report cards.")
           : (caps.draftWorkflow
             ? "Prepare a class's report cards from the term's exams, add comments, download them to print, and send them to families, who can then download their own from Results."
@@ -353,7 +330,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
               </section>
             )}
 
-            {onApi() && caps.comments && termId && classId && (
+            {caps.comments && termId && classId && (
               <section className="rounded-lg border border-line bg-white p-4">
                 <h2 className="text-[14px] font-semibold">Comments</h2>
                 <p className="mt-0.5 text-[12px] text-ink-faint">
@@ -383,7 +360,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
             ) : (
               <DataTable
                 title={`${cls?.name ?? "Class"} · ${rows.length} report card${rows.length === 1 ? "" : "s"}`}
-                filters={rows.length && (caps.signatures || (caps.aiComments && ai?.aiEnabled) || (!teacher && ((caps.comments && !onApi()) || caps.draftWorkflow))) ? (
+                filters={rows.length && (caps.signatures || (caps.aiComments && ai?.aiEnabled) || (!teacher && (caps.draftWorkflow))) ? (
                   <div className="flex flex-wrap items-center gap-2">
                     {caps.signatures && (
                       <Button disabled={!!busy || !unsigned.length} onClick={() => setSigning(true)}
@@ -396,9 +373,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
                         {busy === "ai" ? "Drafting…" : "Draft comments with Bloom"}
                       </Button>
                     )}
-                    {caps.comments && !teacher && !onApi() && <Button disabled={!!busy || !drafts.length} onClick={fillComments}>{busy === "fill" ? "Filling…" : "Suggest missing comments"}</Button>}
                     {caps.draftWorkflow && !teacher && drafts.length > 0 && <Button variant="accent" disabled={!!busy} onClick={() => publish(drafts.map((c) => c.id), true)}>Send {drafts.length} to families</Button>}
-                    {caps.draftWorkflow && !teacher && !onApi() && published.length > 0 && <Button disabled={!!busy} onClick={() => publish(published.map((c) => c.id), false)}>Withdraw all</Button>}
                   </div>
                 ) : undefined}
                 columns={[
@@ -429,7 +404,7 @@ export function ReportCards({ teacher = false }: { teacher?: boolean }) {
                   { key: "status", header: "Status", render: (c: StoredReportCard) => (c.publishedAt ? <Badge tone="ok">{caps.draftWorkflow ? "Sent" : "Published"}</Badge> : <Badge tone="muted">Draft</Badge>) },
                   { key: "actions", header: "", align: "right", width: "1.3fr", render: (c: StoredReportCard) => (
                     <div className="flex justify-end gap-1.5">
-                      {caps.comments && <Button onClick={() => (onApi() ? setClassComments({ focus: c.studentId }) : setCommenting(c))}>Comments</Button>}
+                      {caps.comments && <Button onClick={() => (setClassComments({ focus: c.studentId }))}>Comments</Button>}
                       <Button disabled={!!busy} onClick={() => download([c], "cards")}>PDF</Button>
                     </div>
                   ) },

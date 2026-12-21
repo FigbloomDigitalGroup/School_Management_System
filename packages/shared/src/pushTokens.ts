@@ -1,8 +1,6 @@
 import { apiClient } from "./api/client";
 import { ApiError } from "./api/errors";
-import { onApi } from "./backend";
 import type { KeyValueStore } from "./queue";
-import { supabase } from "./supabase";
 
 /**
  * This phone's notification token on the signed-in person's account (device_tokens): what the phone app keeps current so the
@@ -68,13 +66,7 @@ const inFlight = new Map<string, Promise<void>>();
  * revoked once the new one is in.
  */
 export async function registerDeviceToken(token: string, platform: "android" | "ios"): Promise<void> {
-  if (onApi()) return registerOnApi(token, platform);
-  const { data: { user } } = await supabase().auth.getUser();
-  if (!user) return;
-  await supabase().from("device_tokens").upsert(
-    { profile_id: user.id, token, platform },
-    { onConflict: "token" },
-  );
+  return registerOnApi(token, platform);
 }
 
 function registerOnApi(token: string, platform: "android" | "ios"): Promise<void> {
@@ -118,9 +110,7 @@ async function revokeId(id: string): Promise<void> {
  * (404) is done too. Any other failure throws and keeps the id.
  */
 export async function deleteDeviceToken(token: string): Promise<void> {
-  if (onApi()) return deleteOnApi(token);
-  const { error } = await supabase().from("device_tokens").delete().eq("token", token);
-  if (error) throw new Error(error.message);
+  return deleteOnApi(token);
 }
 
 async function deleteOnApi(token: string): Promise<void> {

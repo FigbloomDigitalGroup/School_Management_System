@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { fetchMyClasses, onApi, setupCapabilities, type MyClassRow } from "@figbloom/shared";
+import { fetchMyClasses, setupCapabilities, type MyClassRow } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge } from "../../components/ui/Badge";
 import { Cell, DataTable, Mono } from "../../components/ui/DataTable";
@@ -22,7 +22,7 @@ export function TeacherClasses() {
   const [reloadKey, setReloadKey] = useState(0);
   const { data, loading, error } = useAsync(() => fetchMyClasses(profile.id), [profile.id, reloadKey]);
   const [promotingFrom, setPromotingFrom] = useState<MyClassRow | null>(null);
-  const canPromote = onApi() && setupCapabilities().promoteClass;
+  const canPromote = setupCapabilities().promoteClass;
 
   return (
     <>

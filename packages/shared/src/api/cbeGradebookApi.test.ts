@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   addSchoolStrand, createCbeAssessment, fetchCbeAssessments, fetchCbeEntries, fetchStrandsForGrade, publishCbeAssessment, saveCbeEntries,
 } from "../cbeData";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { NotOnApiError } from "../capabilities";
 import { WriteError } from "../queue";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -66,7 +66,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const RESULTS = `POST ${P}/cbe-assessments/${A1}/results`;

@@ -15,22 +15,12 @@ function onApi() {
 
 beforeEach(() => {
   askMock.mockReset();
-  shared.initBackend({ kind: "supabase" });
 });
-afterEach(() => shared.initBackend({ kind: "supabase" }));
 
 /** Lets a resolved promise land in the hook's state. */
 const settle = () => act(async () => { await Promise.resolve(); });
 
 describe("useMpesaPrompt (the Pay with M-Pesa button's rule)", () => {
-  it("on Supabase the capability is the whole answer, right on the first render, and nothing is asked", async () => {
-    const { result } = renderHook(() => useMpesaPrompt("t1", true));
-    expect(result.current).toEqual({ offered: true, known: true });
-    await settle();
-    expect(askMock).not.toHaveBeenCalled();
-    expect(renderHook(() => useMpesaPrompt("t1", false)).result.current).toEqual({ offered: false, known: true });
-  });
-
   it("on the API it shows How to pay until the school's own answer is in, then follows it (yes)", async () => {
     onApi();
     askMock.mockResolvedValue(true);

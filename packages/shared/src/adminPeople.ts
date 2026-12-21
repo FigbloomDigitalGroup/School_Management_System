@@ -1,9 +1,6 @@
 import { apiClient } from "./api/client";
-import { STAFF_ROLES } from "./audience";
-import { onApi } from "./backend";
 import type { LearnerGuardianContact } from "./learnerBio";
 import { normalisePhoneForCountry } from "./phone";
-import { supabase } from "./supabase";
 import type { Role } from "./types";
 
 /**
@@ -44,56 +41,37 @@ export interface FoundStaff {
 export async function searchLearners(tenantId: string, q: string): Promise<FoundLearner[]> {
   const text = searchText(q);
   if (text.length < MIN_SEARCH_LENGTH) return [];
-  if (onApi()) {
-    const res = await apiClient().get("/v1/tenants/{tenantId}/learners", {
-      path: { tenantId },
-      query: { q: text, active: true, limit: SEARCH_LIMIT },
-      tenantId,
-    });
-    return res.learners.map((l) => ({
-      id: l.id,
-      name: l.full_name,
-      admissionNo: l.admission_no,
-      className: null,
-      boarding: l.boarding,
-    }));
-  }
-  const { data, error } = await supabase().from("students")
-    .select("id, full_name, admission_no, boarding, classes(name)")
-    .eq("tenant_id", tenantId).eq("active", true)
-    .or(`full_name.ilike.%${text}%,admission_no.ilike.%${text}%`)
-    .order("full_name").limit(SEARCH_LIMIT)
-    .returns<{ id: string; full_name: string; admission_no: string; boarding: boolean | null; classes: { name: string } | null }[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((s) => ({ id: s.id, name: s.full_name, admissionNo: s.admission_no, className: s.classes?.name ?? null, boarding: s.boarding === true }));
+  const res = await apiClient().get("/v1/tenants/{tenantId}/learners", {
+    path: { tenantId },
+    query: { q: text, active: true, limit: SEARCH_LIMIT },
+    tenantId,
+  });
+  return res.learners.map((l) => ({
+    id: l.id,
+    name: l.full_name,
+    admissionNo: l.admission_no,
+    className: null,
+    boarding: l.boarding,
+  }));
 }
 
 /** The school's staff (admins, teachers, drivers, other staff) whose name contains what was typed, by name. */
 export async function searchStaff(tenantId: string, q: string): Promise<FoundStaff[]> {
   const text = searchText(q);
   if (text.length < MIN_SEARCH_LENGTH) return [];
-  if (onApi()) {
-    const res = await apiClient().get("/v1/tenants/{tenantId}/staff", {
-      path: { tenantId },
-      query: { q: text, active: true, limit: SEARCH_LIMIT },
-      tenantId,
-    });
-    return res.staff.map((s) => ({
-      id: s.id,
-      name: s.full_name,
-      role: (s.classification as Role) ?? "staff",
-      title: s.staff_title ?? null,
-      phone: s.phone ?? null,
-      email: s.email ?? null,
-    }));
-  }
-  const { data, error } = await supabase().from("profiles")
-    .select("id, full_name, role, staff_title, phone, email")
-    .eq("tenant_id", tenantId).in("role", STAFF_ROLES).ilike("full_name", `%${text}%`)
-    .order("full_name").limit(SEARCH_LIMIT)
-    .returns<{ id: string; full_name: string; role: Role; staff_title: string | null; phone: string | null; email: string | null }[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((p) => ({ id: p.id, name: p.full_name, role: p.role, title: p.staff_title, phone: p.phone, email: p.email }));
+  const res = await apiClient().get("/v1/tenants/{tenantId}/staff", {
+    path: { tenantId },
+    query: { q: text, active: true, limit: SEARCH_LIMIT },
+    tenantId,
+  });
+  return res.staff.map((s) => ({
+    id: s.id,
+    name: s.full_name,
+    role: (s.classification as Role) ?? "staff",
+    title: s.staff_title ?? null,
+    phone: s.phone ?? null,
+    email: s.email ?? null,
+  }));
 }
 
 /** "ADM 1042 · Form 1A · Boarder": the line under a learner's name. */

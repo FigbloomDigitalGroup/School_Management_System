@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./api/client";
 import { createMemoryTokenStore } from "./api/tokenStore";
-import { initBackend } from "./backend";
+import { initBackend, resetBackend } from "./backend";
 import { enqueueLocationPing, enqueueRiderMark, pingLocation } from "./fleet";
 import { WriteQueue, type KeyValueStore, type QueuedWrite } from "./queue";
 import { sendQueuedWrite } from "./queueSend";
@@ -47,7 +47,7 @@ function boot() {
 }
 
 beforeEach(boot);
-afterEach(() => { vi.unstubAllGlobals(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); resetBackend(); });
 
 const ping = (over: Record<string, unknown> = {}) => ({ tenantId: T, vehicleId: V1, tripId: TRIP, lat: -1.2, lng: 36.8, recordedAt: "2026-11-24T05:40:00.000Z", ...over });
 
@@ -251,25 +251,5 @@ describe("what the API answers to a replay", () => {
     fake.on(LOCATION, { status: 409, body: { error: { code: "conflict", message: "The trip is not active" } } });
     await q.flush();
     expect((await q.rejected()).map((w) => w.rejected?.message)).toEqual(["The trip is not active"]);
-  });
-});
-
-describe("the Supabase send path", () => {
-  it("is not touched: a held write is upserted on its natural key, with no key sent anywhere", async () => {
-    vi.resetModules();
-    const upsert = vi.fn(async () => ({ error: null, status: 201 }));
-    const from = vi.fn(() => ({ upsert }));
-    vi.doMock("./supabase", () => ({ supabase: () => ({ from }) }));
-    const backend = await import("./backend");
-    backend.initBackend({ kind: "supabase" });
-    const { sendQueuedWrite: send } = await import("./queueSend");
-    const { WriteQueue: Queue } = await import("./queue");
-    const q = new Queue(disk(), send);
-    await q.enqueue("attendance", [{ student_id: "s1", taken_on: "2026-11-24" }]);
-    expect(await q.flush()).toEqual({ sent: 1, remaining: 0 });
-    expect(from).toHaveBeenCalledWith("attendance");
-    expect(upsert).toHaveBeenCalledWith([{ student_id: "s1", taken_on: "2026-11-24" }], { onConflict: "student_id,taken_on" });
-    expect(fake.calls).toHaveLength(0);
-    vi.doUnmock("./supabase");
   });
 });

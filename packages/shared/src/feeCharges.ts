@@ -1,6 +1,5 @@
+import { NotOnApiError } from "./capabilities";
 import { apiCanChargeToFees, apiChargeLearner, apiFetchIssueCharges, apiVoidFeeCharge } from "./api/feeChargesApi";
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
 import type { IssueStatus } from "./inventory";
 
 /**
@@ -30,16 +29,6 @@ export interface FeeCharge {
   voidedAt: string | null;
   voidReason: string | null;
 }
-
-interface ChargeRow {
-  id: string; invoice_id: string; student_id: string; amount_cents: number; reason: string; issue_id: string | null;
-  created_at: string; voided_at: string | null; void_reason: string | null;
-}
-const CHARGE_COLS = "id, invoice_id, student_id, amount_cents, reason, issue_id, created_at, voided_at, void_reason";
-const toCharge = (r: ChargeRow): FeeCharge => ({
-  id: r.id, invoiceId: r.invoice_id, studentId: r.student_id, amountCents: r.amount_cents, reason: r.reason,
-  issueId: r.issue_id, createdAt: r.created_at, voidedAt: r.voided_at, voidReason: r.void_reason,
-});
 
 // ------------------------------------------------------------------ pure
 
@@ -73,20 +62,12 @@ export function suggestedCharge(issue: {
 
 /** Charges on these invoices, cancelled ones included, oldest first. RLS gives each reader only what they may see. */
 export async function fetchInvoiceCharges(invoiceIds: string[]): Promise<FeeCharge[]> {
-  if (!invoiceIds.length) return [];
-  const { data, error } = await supabase().from("fee_charges").select(CHARGE_COLS)
-    .in("invoice_id", invoiceIds).order("created_at").returns<ChargeRow[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map(toCharge);
+  throw new NotOnApiError("Invoice charges");
 }
 
 /** The school's charges made for inventory hand-outs, keyed by issue: the Inventory screen's "Charged" marks. Standing ones only. */
 export async function fetchIssueCharges(tenantId: string): Promise<Map<string, FeeCharge>> {
-  if (onApi()) return apiFetchIssueCharges(tenantId);
-  const { data, error } = await supabase().from("fee_charges").select(CHARGE_COLS)
-    .eq("tenant_id", tenantId).not("issue_id", "is", null).is("voided_at", null).returns<ChargeRow[]>();
-  if (error) throw new Error(error.message);
-  return new Map((data ?? []).map((r) => [r.issue_id!, toCharge(r)]));
+  return apiFetchIssueCharges(tenantId);
 }
 
 /**
@@ -95,7 +76,6 @@ export async function fetchIssueCharges(tenantId: string): Promise<Map<string, F
  * offered a button that always fails.
  */
 export async function canChargeToFees(tenantId: string): Promise<boolean> {
-  if (!onApi()) return true;
   return apiCanChargeToFees(tenantId);
 }
 
@@ -103,17 +83,10 @@ export async function canChargeToFees(tenantId: string): Promise<boolean> {
 
 /** Adds a charge to the learner's invoice for the current term. Returns the charge's id (on the API, the invoice's: the route answers with the invoice). */
 export async function chargeLearner(input: { studentId: string; amountCents: number; reason: string; issueId?: string | null }): Promise<string> {
-  if (onApi()) return apiChargeLearner(input);
-  const { data, error } = await supabase().rpc("charge_learner", {
-    p_student_id: input.studentId, p_amount_cents: input.amountCents, p_reason: input.reason, p_issue_id: input.issueId ?? null,
-  });
-  if (error) throw new Error(error.message);
-  return data as string;
+  return apiChargeLearner(input);
 }
 
 /** Cancels a charge; the invoice total comes down by its amount. Refused once it has been paid for. `invoiceId` is the invoice the charge is on: the API's route needs it, Supabase's does not. */
 export async function voidFeeCharge(chargeId: string, reason: string, invoiceId?: string): Promise<void> {
-  if (onApi()) return apiVoidFeeCharge(chargeId, reason, invoiceId);
-  const { error } = await supabase().rpc("void_fee_charge", { p_charge_id: chargeId, p_reason: reason });
-  if (error) throw new Error(error.message);
+  return apiVoidFeeCharge(chargeId, reason, invoiceId);
 }

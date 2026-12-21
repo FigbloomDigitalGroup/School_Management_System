@@ -33,7 +33,7 @@ beforeEach(() => {
   m(shared.enqueueRiderMark).mockReset().mockResolvedValue({});
   m(queue.flush).mockClear();
 });
-afterEach(() => shared.initBackend({ kind: "supabase" }));
+afterEach(() => shared.resetBackend());
 
 const open = async () => {
   render(<TripRiders trip={trip} tenantId="school-1" stops={[{ id: "stop-1", name: "Kahawa" }]} tint="#17402A" />);
@@ -85,15 +85,6 @@ describe("taking a mark back on the API build", () => {
     await open();
     fireEvent.press(screen.getByLabelText("Undo: Amani Otieno"));
     expect(await screen.findByText(/That mark could not be found/)).toBeTruthy();
-    expect(shared.undoRiderMark).not.toHaveBeenCalled();
-  });
-
-  it("on Supabase an Undo is still the earlier status written again", async () => {
-    m(shared.listTripRiders).mockResolvedValue([rider({ status: "alighted", alighted_at: "2026-12-06T07:00:00Z" })]);
-    await open();
-    fireEvent.press(screen.getByLabelText("Undo: Amani Otieno"));
-    await waitFor(() => expect(shared.markRider).toHaveBeenCalledTimes(1));
-    expect(m(shared.markRider).mock.calls[0]![0]).toMatchObject({ status: "boarded" });
     expect(shared.undoRiderMark).not.toHaveBeenCalled();
   });
 });

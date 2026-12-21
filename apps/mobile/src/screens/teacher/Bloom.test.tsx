@@ -23,11 +23,9 @@ const session: TeacherSession = {
 };
 
 beforeEach(() => {
-  initBackend({ kind: "supabase" });
   fetchAiStatus.mockResolvedValue({ aiEnabled: true, tutorEnabled: true, webSearchEnabled: true, monthlyTokens: 0, usedTokens: 0, usedSearches: 0 });
   fetchAiChats.mockResolvedValue([]);
 });
-afterEach(() => initBackend({ kind: "supabase" }));
 
 describe("TeacherBloom capability gates", () => {
   it("hides web search switch and attachment button on API", async () => {
@@ -37,12 +35,5 @@ describe("TeacherBloom capability gates", () => {
     expect(await screen.findByLabelText("Your question")).toBeTruthy();
     expect(screen.queryByLabelText("Search the web")).toBeNull();
     expect(screen.queryByLabelText("Add a PDF, Word or text file for Bloom to read")).toBeNull();
-  });
-
-  it("shows web search switch and attachment button on Supabase", async () => {
-    await renderIn("light", <TeacherBloom session={session} />);
-    fireEvent.press(await screen.findByText("New chat"));
-    expect(await screen.findByLabelText("Search the web")).toBeTruthy();
-    expect(screen.getByLabelText("Add a PDF, Word or text file for Bloom to read")).toBeTruthy();
   });
 });

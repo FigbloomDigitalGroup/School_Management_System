@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUDIT_PAGE_SIZE, fetchAuditEvents } from "../audit";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { auditCapabilities } from "../capabilities";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { API_AUDIT_SEARCH_MAX, AUDIT_SYSTEM_ACTOR, apiFetchAuditEvents, auditEventFromApi, resetAuditCursors } from "./auditApi";
@@ -60,13 +60,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
   resetAuditCursors();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("capabilities and the mapping", () => {
-  it("offers everything on Supabase, and neither field changes nor the whole log on the API", () => {
-    initBackend({ kind: "supabase" });
-    expect(auditCapabilities()).toEqual({ fieldChanges: true, everyChange: true });
+  it("offers neither field changes nor the whole log on the API", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(auditCapabilities()).toEqual({ fieldChanges: false, everyChange: false });
   });

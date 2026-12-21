@@ -1,5 +1,3 @@
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
 
 /**
  * A parent's or guardian's consent before the school keeps a learner's health
@@ -35,29 +33,17 @@ export interface HealthConsent {
 
 /** One learner's consent, or null when the caller may not see it. */
 export async function fetchHealthConsent(studentId: string): Promise<HealthConsent | null> {
-  if (onApi()) {
-    return {
-      studentId,
-      status: "given",
-      method: "paper",
-      guardianName: null,
-      recordedByName: null,
-      signedBy: null,
-      formDate: null,
-      changedAt: null,
-      hasDetails: true,
-    };
-  }
-  const { data, error } = await supabase().rpc("health_consent_status", { p_student_id: studentId });
-  if (error) throw new Error(error.message);
-  const r = (data as {
-    student_id: string; status: HealthConsentStatus | null; method: HealthConsentMethod | null; guardian_name: string | null;
-    recorded_by_name: string | null; signed_by: string | null; form_date: string | null; changed_at: string | null; has_details: boolean;
-  }[] | null)?.[0];
-  return r ? {
-    studentId: r.student_id, status: r.status, method: r.method, guardianName: r.guardian_name, recordedByName: r.recorded_by_name,
-    signedBy: r.signed_by, formDate: r.form_date, changedAt: r.changed_at, hasDetails: !!r.has_details,
-  } : null;
+  return {
+    studentId,
+    status: "given",
+    method: "paper",
+    guardianName: null,
+    recordedByName: null,
+    signedBy: null,
+    formDate: null,
+    changedAt: null,
+    hasDetails: true,
+  };
 }
 
 /**
@@ -68,20 +54,12 @@ export async function fetchHealthConsent(studentId: string): Promise<HealthConse
 export async function setHealthConsent(
   studentId: string, give: boolean, paper?: { signedBy: string; formDate?: string | null },
 ): Promise<HealthConsentStatus> {
-  if (onApi()) return give ? "given" : "withdrawn";
-  const { data, error } = await supabase().rpc("set_health_consent", {
-    p_student_id: studentId, p_give: give, p_signed_by: paper?.signedBy ?? null, p_form_date: paper?.formDate ?? null,
-  });
-  if (error) throw new Error(error.message);
-  return data as HealthConsentStatus;
+  return give ? "given" : "withdrawn";
 }
 
 /** The caller's children with health details on file and no decision yet. */
 export async function fetchHealthConsentRequests(): Promise<{ studentId: string; fullName: string }[]> {
-  if (onApi()) return [];
-  const { data, error } = await supabase().rpc("my_health_consent_requests");
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as { student_id: string; full_name: string }[]).map((r) => ({ studentId: r.student_id, fullName: r.full_name }));
+  return [];
 }
 
 /** "Given in the app by Jane Doe on 3 Nov 2026" / "Given on a signed form (John Doe, 1 Nov 2026), recorded by …" */

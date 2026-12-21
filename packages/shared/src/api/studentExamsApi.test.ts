@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { fetchSittingQuestions, saveExamAttempt, startExamAttempt } from "../examPapers";
 import { canStartPaper, loadStudentPapers, paperStanding } from "../studentExams";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -57,7 +57,7 @@ afterEach(() => {
   forgetOwnLearner();
   forgetSittings();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("a published paper as the Exams screen reads it", () => {

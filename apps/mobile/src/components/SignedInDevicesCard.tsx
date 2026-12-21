@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
-import { apiListMySessions, apiRevokeMySession, onApi, userMessage, type ApiUserSession } from "@figbloom/shared";
+import { apiListMySessions, apiRevokeMySession, userMessage, type ApiUserSession } from "@figbloom/shared";
 import { Tap } from "../ui/Tap";
 import { useTheme } from "../ui/ThemeContext";
 
@@ -22,10 +22,6 @@ export function SignedInDevicesCard({ tint }: { tint: string }) {
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!onApi()) {
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     setError(null);
     try {
@@ -42,7 +38,6 @@ export function SignedInDevicesCard({ tint }: { tint: string }) {
     void load();
   }, [load]);
 
-  if (!onApi()) return null;
 
   async function signOutDevice(sessionId: string) {
     setRevokingId(sessionId);

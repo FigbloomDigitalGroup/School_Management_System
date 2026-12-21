@@ -1,71 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetApiClient, setApiTokenStore } from "./api/client";
 import { createMemoryTokenStore } from "./api/tokenStore";
-import { initBackend } from "./backend";
+import { initBackend, resetBackend } from "./backend";
 import { deleteDeviceToken, initDeviceTokenStore, registerDeviceToken, resetDeviceTokenStore } from "./pushTokens";
-import * as client from "./supabase";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "./testing/fakeApi";
 
 /**
  * The phone's notification token on the signed-in person's account (FIG-1904, milestone M2: it used to be two Supabase
- * calls inside the phone app). On Supabase these do what those calls did; on the API (M3) they register with
- * POST /v1/me/device-tokens, keep the id the API answers, and revoke by that id.
+ * calls inside the phone app). The phone registers with POST /v1/me/device-tokens, keeps the id the API answers, and
+ * revokes by that id.
  */
 
-interface Calls { table?: string; upsert?: { row: unknown; options: unknown }; deleteEq?: [string, unknown] }
-
-function fakeSupabase(options: { user?: { id: string } | null; deleteError?: { message: string } | null } = {}) {
-  const calls: Calls = {};
-  const auth = { getUser: vi.fn(async () => ({ data: { user: options.user === undefined ? { id: "u1" } : options.user }, error: null })) };
-  const from = (table: string) => {
-    calls.table = table;
-    return {
-      upsert: vi.fn(async (row: unknown, opts: unknown) => { calls.upsert = { row, options: opts }; return { error: null }; }),
-      delete: () => ({ eq: async (column: string, value: unknown) => { calls.deleteEq = [column, value]; return { error: options.deleteError ?? null }; } }),
-    };
-  };
-  vi.spyOn(client, "supabase").mockReturnValue({ auth, from } as unknown as ReturnType<typeof client.supabase>);
-  return calls;
-}
-
-beforeEach(() => { initBackend({ kind: "supabase" }); resetDeviceTokenStore(); });
+beforeEach(() => { resetDeviceTokenStore(); });
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   resetApiClient();
   resetDeviceTokenStore();
-  initBackend({ kind: "supabase" });
-});
-
-describe("registerDeviceToken", () => {
-  it("puts the token on the signed-in person's account, moving it if another account held it", async () => {
-    const calls = fakeSupabase({ user: { id: "u1" } });
-    await registerDeviceToken("fcm-token", "android");
-    expect(calls.table).toBe("device_tokens");
-    expect(calls.upsert).toEqual({ row: { profile_id: "u1", token: "fcm-token", platform: "android" }, options: { onConflict: "token" } });
-  });
-
-  it("does nothing when nobody is signed in", async () => {
-    const calls = fakeSupabase({ user: null });
-    await registerDeviceToken("fcm-token", "android");
-    expect(calls.upsert).toBeUndefined();
-  });
-
-});
-
-describe("deleteDeviceToken", () => {
-  it("deletes the row holding that token", async () => {
-    const calls = fakeSupabase();
-    await deleteDeviceToken("fcm-token");
-    expect(calls.table).toBe("device_tokens");
-    expect(calls.deleteEq).toEqual(["token", "fcm-token"]);
-  });
-
-  it("throws the database's message when it cannot (no signal): the phone signs out anyway", async () => {
-    fakeSupabase({ deleteError: { message: "Network request failed" } });
-    await expect(deleteDeviceToken("fcm-token")).rejects.toThrow("Network request failed");
-  });
-
+  resetBackend();
 });
 
 // ---------------------------------------------------------------- on the API
@@ -95,8 +47,7 @@ const registered = (id: string): FakeReply => ({ status: 201, body: { device_tok
 const REVOKE = (id: string) => `POST /v1/me/device-tokens/${id}/revoke`;
 
 describe("registerDeviceToken on the API", () => {
-  it("posts the token and platform, with no school, and asks Supabase nothing", async () => {
-    const spy = vi.spyOn(client, "supabase");
+  it("posts the token and platform, with no school", async () => {
     const api = bootApi({ "POST /v1/me/device-tokens": registered(ID1) });
     await registerDeviceToken(TOKEN_A, "android");
     expect(api.callsTo("POST /v1/me/device-tokens")).toHaveLength(1);
@@ -104,7 +55,6 @@ describe("registerDeviceToken on the API", () => {
     expect(call.body).toEqual({ token: TOKEN_A, platform: "android" });
     expect(call.headers["x-tenant-id"]).toBeUndefined();
     expect(call.headers.authorization).toBe("Bearer tok");
-    expect(spy).not.toHaveBeenCalled();
   });
 
   it("sends platform ios as ios", async () => {
@@ -210,12 +160,10 @@ describe("deleteDeviceToken on the API", () => {
     const disk = diskStore();
     disk.data.set("figbloom.deviceTokenIds", JSON.stringify({ [TOKEN_A]: ID1 }));
     initDeviceTokenStore(disk);
-    const spy = vi.spyOn(client, "supabase");
     const api = bootApi({ [REVOKE(ID1)]: { status: 204 } });
     await deleteDeviceToken(TOKEN_A);
     expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`POST /v1/me/device-tokens/${ID1}/revoke`]);
     expect(JSON.parse(disk.data.get("figbloom.deviceTokenIds")!)).toEqual({});
-    expect(spy).not.toHaveBeenCalled();
   });
 
   it("is a harmless nothing for a token this phone never registered: no call, no error", async () => {

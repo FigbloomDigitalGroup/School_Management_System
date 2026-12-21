@@ -1,33 +1,23 @@
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { apiListMySessions, apiRevokeMySession, onApi } from "@figbloom/shared";
+import { apiListMySessions, apiRevokeMySession } from "@figbloom/shared";
 import { SignedInDevicesCard } from "./SignedInDevicesCard";
 
 jest.mock("@figbloom/shared", () => {
   const actual = jest.requireActual("@figbloom/shared");
   return {
     ...actual,
-    onApi: jest.fn(() => true),
     apiListMySessions: jest.fn(),
     apiRevokeMySession: jest.fn(),
   };
 });
 
-const mockedOnApi = onApi as jest.MockedFunction<typeof onApi>;
 const mockedList = apiListMySessions as jest.MockedFunction<typeof apiListMySessions>;
 const mockedRevoke = apiRevokeMySession as jest.MockedFunction<typeof apiRevokeMySession>;
 
 describe("SignedInDevicesCard", () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockedOnApi.mockReturnValue(true);
-  });
-
-  it("renders nothing off the API build", () => {
-    mockedOnApi.mockReturnValue(false);
-    const view = render(<SignedInDevicesCard tint="#17402A" />);
-    expect(view.toJSON()).toBeNull();
-    expect(mockedList).not.toHaveBeenCalled();
   });
 
   it("lists sessions, marks this phone, and signs out other sessions", async () => {

@@ -3,28 +3,34 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as shared from "@figbloom/shared";
 import { forgetPushToken } from "../pushNotifications";
 import { queue } from "../storage";
+import { phoneTokenStore } from "./keychainTokenStore";
 import { forgetCachedData, signOutOfThisPhone } from "./signOut";
 
 // FIG-1489: signing out left the phone's notification token on the person's account, and their cached data and
 // unsent writes on the phone.
 
 jest.mock("../pushNotifications", () => ({ forgetPushToken: jest.fn() }));
+jest.mock("react-native-keychain", () => ({
+  ACCESSIBLE: { AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: "AccessibleAfterFirstUnlockThisDeviceOnly" },
+  setGenericPassword: jest.fn(async () => ({ service: "s", storage: "fake" })),
+  getGenericPassword: jest.fn(),
+  resetGenericPassword: jest.fn(async () => true),
+}));
 jest.mock("@figbloom/shared", () => ({
   ...jest.requireActual("@figbloom/shared"),
   signOutThisDevice: jest.fn(),
-  // The two shared reads that ask the login library who is signed in (and would stall, with no signal and an expired token).
-  currentUserId: jest.fn(),
-  storedSessionUserId: jest.fn(),
 }));
 
 const forgetToken = forgetPushToken as unknown as jest.Mock;
-// The login library's "sign out on this device" call, as the shared package wraps it (packages/shared/src/session.ts).
+// The shared client's "sign out on this device" call (packages/shared).
 const endLogin = shared.signOutThisDevice as unknown as jest.Mock;
-const askLibraryWho = [shared.currentUserId, shared.storedSessionUserId] as unknown as jest.Mock[];
 
-/** What the login library keeps on the phone for a signed-in person (it removes it when it signs them out). */
-const LOGIN_KEY = "sb-127-auth-token";
-const storeLogin = () => AsyncStorage.setItem(LOGIN_KEY, JSON.stringify({ access_token: "a.b.c", user: { id: "ann" } }));
+/** What the phone's keychain holds for a signed-in person; the sign-out removes it. */
+const SESSION = { token: "api-token", expiresAt: "2999-01-01T00:00:00Z", userId: "ann" };
+const storeLogin = async () => {
+  phoneTokenStore().set(SESSION);
+  await phoneTokenStore().flush();
+};
 
 /** What happened, in order, across the phone's token, the login and the phone's storage. */
 let log: string[];
@@ -37,13 +43,19 @@ async function storedKeys() {
 beforeEach(async () => {
   await AsyncStorage.clear();
   log = [];
+  shared.initBackend({ kind: "api", apiUrl: "https://api.example.test" });
+  shared.resetApiClient();
+  shared.setApiTokenStore(phoneTokenStore());
   await storeLogin();
   forgetToken.mockReset().mockImplementation(async () => { log.push("token removed"); });
-  endLogin.mockReset().mockImplementation(async () => { log.push("login ended"); await AsyncStorage.removeItem(LOGIN_KEY); return { error: null }; });
-  for (const ask of askLibraryWho) ask.mockReset().mockResolvedValue(null);
+  endLogin.mockReset().mockImplementation(async () => { log.push("login ended"); phoneTokenStore().clear(); return { error: null }; });
   queue.setUser("ann");
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.restoreAllMocks();
+  shared.resetBackend();
+  shared.resetApiClient();
+});
 
 /** Answers the "Not sent yet" question by pressing its button: 0 is "Stay signed in", 1 is "Sign out and lose them". */
 const pressButton = (index: number) =>
@@ -67,7 +79,7 @@ describe("forgetCachedData", () => {
   it("deletes every parent and learner copy on the phone, whoever's, and nothing else", async () => {
     await seedPhone();
     await forgetCachedData();
-    expect(await storedKeys()).toEqual([...SURVIVORS, LOGIN_KEY]);
+    expect(await storedKeys()).toEqual(SURVIVORS);
   });
   it("is fine with nothing stored", async () => {
     await expect(forgetCachedData()).resolves.toBeUndefined();
@@ -96,49 +108,22 @@ describe("signOutOfThisPhone", () => {
 
   it("signs out when no login can be read, and still deletes the cached data", async () => {
     await seedPhone();
-    await AsyncStorage.removeItem(LOGIN_KEY);
+    phoneTokenStore().clear();
     await signOutOfThisPhone();
     expect(forgetToken).not.toHaveBeenCalled();
     expect(endLogin).toHaveBeenCalledTimes(1);
     expect(await storedKeys()).toEqual(SURVIVORS);
   });
 
-  it("signs out with no signal and an expired access token, when the library fails and keeps the login", async () => {
-    await seedPhone();
-    await queue.enqueue("attendance", [{}]);
-    forgetToken.mockRejectedValue(new Error("Network request failed"));
-    // The library cannot refresh the expired token, answers with an error and leaves the login stored, the first time.
-    endLogin.mockImplementationOnce(async () => ({ error: { name: "AuthRetryableFetchError", message: "Network request failed" } }));
-    pressButton(1);
-
-    await signOutOfThisPhone();
-
-    expect(endLogin).toHaveBeenCalledTimes(2);
-    expect(await AsyncStorage.getItem(LOGIN_KEY)).toBeNull();
-    expect(log).toEqual(["login ended"]);
-    expect(await storedKeys()).toEqual(SURVIVORS);
-    expect(await queue.unsentFor("ann")).toEqual([]);
-  });
-
-  it("reads who is signed in from the phone's storage, so a stalled token refresh cannot hold the sign-out up", async () => {
-    await seedPhone();
-    await queue.enqueue("attendance", [{}]);
-    // Nothing to ask the library: if it were asked, it would never answer.
-    for (const ask of askLibraryWho) ask.mockReturnValue(new Promise(() => {}));
-    pressButton(1);
-
-    await signOutOfThisPhone();
-
-    expect(endLogin).toHaveBeenCalledTimes(1);
-    expect(await queue.unsentFor("ann")).toEqual([]);
-  });
-
   describe("with writes that could not be sent", () => {
     async function queueTwoForAnnAndOneForBen() {
-      await queue.enqueue("attendance", [{}]);
-      await queue.enqueue("marks", [{}]);
+      // No signal: the queue cannot send, so what was held stays unsent.
+      jest.spyOn(queue, "flush").mockResolvedValue(undefined as never);
+      const hold = (table: string) => queue.enqueueApi(table, { op: table, params: { tenantId: "t1" } });
+      await hold("attendance");
+      await hold("marks");
       queue.setUser("ben");
-      await queue.enqueue("announcements", [{}]);
+      await hold("announcements");
       queue.setUser("ann");
     }
     it("asks first, in plain words, and changes nothing while the person stays signed in", async () => {

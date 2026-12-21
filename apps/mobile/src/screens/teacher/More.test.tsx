@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { initBackend } from "@figbloom/shared";
+import { initBackend, resetBackend } from "@figbloom/shared";
 import { ConsoleSwitchProvider } from "../../lib/consoleSwitch";
 import { ThemeProvider } from "../../ui/ThemeContext";
 import { TeacherMore } from "./More";
@@ -16,7 +16,7 @@ jest.mock("../../lib/useDayVisits", () => ({ useDayVisits: () => ({ visits: null
 const session = { profileId: "ann", tenantId: "school-1", fullName: "Ann Wanjiru", accent: "#7A1F2B", country: "KE" };
 
 afterEach(() => {
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 /** The theme shows nothing until it has read the person's saved choice, so each test waits for the screen's title. */
@@ -37,7 +37,6 @@ describe("the teacher's More list", () => {
     expect(screen.getByText("Leave")).toBeTruthy();
     expect(screen.getByText("Behaviour")).toBeTruthy();
     expect(screen.getByText("Sports & activities")).toBeTruthy();
-    expect(screen.getByText("Live class")).toBeTruthy();
     expect(screen.queryByText("Admin screens")).toBeNull();
   });
 

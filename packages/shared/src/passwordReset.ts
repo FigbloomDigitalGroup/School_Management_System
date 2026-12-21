@@ -1,9 +1,7 @@
 import type { Role } from "./types";
 import { ROLE_ID_PREFIX } from "./auth";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { invokeEdge } from "./edge";
-import { supabase } from "./supabase";
 
 /**
  * Forgotten passwords for accounts that sign in with a school ID.
@@ -104,18 +102,7 @@ export interface PasswordResetRequest {
 
 /** Open "Forgot password?" requests at a school, oldest first. Readable by the school's admins and its org admins. */
 export async function fetchOpenPasswordResetRequests(tenantId: string): Promise<PasswordResetRequest[]> {
-  if (onApi()) throw new NotOnApiError("Password reset requests");
-  const { data, error } = await supabase()
-    .from("password_reset_requests")
-    .select("id, profile_id, created_at, profiles!password_reset_requests_profile_id_fkey(full_name, role, login_id)")
-    .eq("tenant_id", tenantId)
-    .is("resolved_at", null)
-    .order("created_at")
-    .returns<{ id: string; profile_id: string; created_at: string; profiles: { full_name: string; role: Role; login_id: string | null } | null }[]>();
-  if (error) throw error;
-  return (data ?? []).flatMap((r) => r.profiles
-    ? [{ id: r.id, profile_id: r.profile_id, created_at: r.created_at, full_name: r.profiles.full_name, role: r.profiles.role, login_id: r.profiles.login_id }]
-    : []);
+  throw new NotOnApiError("Password reset requests");
 }
 
 /**
@@ -153,11 +140,5 @@ export function roleFromLoginId(loginId: string): Role | null {
  * a login for has nothing to reset.
  */
 export async function fetchChildLogins(studentIds: string[]): Promise<Map<string, string>> {
-  if (onApi()) throw new NotOnApiError("Learner sign-in accounts");
-  if (studentIds.length === 0) return new Map();
-  const { data, error } = await supabase()
-    .from("students").select("id, profile_id").in("id", studentIds)
-    .returns<{ id: string; profile_id: string | null }[]>();
-  if (error) throw error;
-  return new Map((data ?? []).flatMap((s) => (s.profile_id ? [[s.id, s.profile_id] as [string, string]] : [])));
+  throw new NotOnApiError("Learner sign-in accounts");
 }

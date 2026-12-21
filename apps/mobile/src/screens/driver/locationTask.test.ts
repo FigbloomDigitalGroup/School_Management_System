@@ -149,7 +149,7 @@ describe("the tracker on an API build waits for the session", () => {
     const promise = new Promise<void>((r) => { resolve = r; });
     return { promise, resolve };
   }
-  afterEach(() => { initBackend({ kind: "supabase" }); prepare.mockReset(); background.start.mockReset(); background.isRunning.mockReset().mockReturnValue(false); });
+  afterEach(() => { prepare.mockReset(); background.start.mockReset(); background.isRunning.mockReset().mockReturnValue(false); });
 
   /** Starts tracking and runs the task the way the background service does: the task function, with the parameters it was given. */
   async function runTask(onTick: (t: LocationTick) => void): Promise<{ done: Promise<void> }> {
@@ -208,15 +208,5 @@ describe("the tracker on an API build waits for the session", () => {
     await flushPromises();
     expect(onTick).toHaveBeenCalledTimes(1);
     expect(onTick.mock.calls[0]![0]).toMatchObject({ lat: -1.2, lng: 36.8 });
-  });
-
-  it("on a Supabase build does not wait for anything, and does not touch the API session", async () => {
-    asAndroid();
-    initBackend({ kind: "supabase" });
-    geo.mockImplementation(fixAt);
-    const onTick = jest.fn();
-    await (await runTask(onTick)).done;
-    expect(prepare).not.toHaveBeenCalled();
-    expect(onTick).toHaveBeenCalledTimes(1);
   });
 });

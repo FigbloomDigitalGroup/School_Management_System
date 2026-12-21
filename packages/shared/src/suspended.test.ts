@@ -1,22 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The suspended-school check itself is the API's (`GET /v1/auth/me`, tested in api/phoneOpenApi.test.ts); here it answers as given.
+vi.mock("./api/phoneOpenApi", () => ({ apiMySchoolSuspended: vi.fn(async () => true) }));
+
+import { apiMySchoolSuspended } from "./api/phoneOpenApi";
 import { EdgeError } from "./edge";
-import * as client from "./supabase";
 import {
-  isBannedAuthError, isSchoolSuspendedError, isSuspendedSignInError, mySchoolSuspended, sessionSchoolSuspended,
+  isBannedAuthError, isSchoolSuspendedError, isSuspendedSignInError, sessionSchoolSuspended,
   SUSPENDED_SCHOOL_BODY, SUSPENDED_SCHOOL_CONTACT, SUSPENDED_SCHOOL_MESSAGE, SUSPENDED_SCHOOL_TITLE,
 } from "./suspended";
 
-/** A stand-in Supabase client whose rpc() answers as given. */
-function rpcAnswers(answer: { data?: unknown; error?: unknown } | Error) {
-  const rpc = vi.fn(async () => {
-    if (answer instanceof Error) throw answer;
-    return { data: answer.data ?? null, error: answer.error ?? null };
-  });
-  vi.spyOn(client, "supabase").mockReturnValue({ rpc } as unknown as ReturnType<typeof client.supabase>);
-  return rpc;
-}
-
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => vi.mocked(apiMySchoolSuspended).mockClear());
 
 describe("the message", () => {
   it("says the school's account is suspended and who to contact, in Mike's words", () => {
@@ -59,37 +53,15 @@ describe("isSchoolSuspendedError", () => {
   });
 });
 
-describe("mySchoolSuspended", () => {
-  it("asks my_school_suspended() and answers what it says", async () => {
-    const rpc = rpcAnswers({ data: true });
-    expect(await mySchoolSuspended()).toBe(true);
-    expect(rpc).toHaveBeenCalledWith("my_school_suspended");
-    rpcAnswers({ data: false });
-    expect(await mySchoolSuspended()).toBe(false);
-  });
-  it("never invents a suspension when the check fails", async () => {
-    rpcAnswers({ error: { message: "connection refused" } });
-    expect(await mySchoolSuspended()).toBe(false);
-    rpcAnswers(new Error("offline"));
-    expect(await mySchoolSuspended()).toBe(false);
-  });
-  it("counts a refusal that is itself the Auth ban as suspended", async () => {
-    rpcAnswers({ error: { code: "user_banned", message: "User is banned" } });
-    expect(await mySchoolSuspended()).toBe(true);
-  });
-});
-
 describe("sessionSchoolSuspended", () => {
   it("only asks about someone who belongs to a school they can't see", async () => {
-    const rpc = rpcAnswers({ data: true });
     expect(await sessionSchoolSuspended({ tenant_id: "t1" }, false)).toBe(true);
-    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(apiMySchoolSuspended).toHaveBeenCalledTimes(1);
   });
   it("doesn't ask when the school is visible, or for someone with no school", async () => {
-    const rpc = rpcAnswers({ data: true });
     expect(await sessionSchoolSuspended({ tenant_id: "t1" }, true)).toBe(false);
     expect(await sessionSchoolSuspended({ tenant_id: null }, false)).toBe(false);
     expect(await sessionSchoolSuspended(null, false)).toBe(false);
-    expect(rpc).not.toHaveBeenCalled();
+    expect(apiMySchoolSuspended).not.toHaveBeenCalled();
   });
 });

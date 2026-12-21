@@ -70,7 +70,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   jest.restoreAllMocks();
-  shared.initBackend({ kind: "supabase" });
+  shared.resetBackend();
   shared.resetApiClient();
 });
 

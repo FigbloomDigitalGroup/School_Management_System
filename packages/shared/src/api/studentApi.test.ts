@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { loadPublishedCbeResults } from "../cbeData";
 import { NotOnApiError, parentCapabilities, studentCapabilities } from "../capabilities";
 import { fetchStudentSchedule } from "../courses";
@@ -69,7 +69,7 @@ afterEach(() => {
   setApiActiveRole(null);
   forgetOwnLearner();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("the learner's own record", () => {
@@ -231,12 +231,7 @@ describe("what a learner cannot do on the API", () => {
     });
     // A pasted payment proof can be sent on the API, and so can a file with it (storage); an M-Pesa prompt is offered per school (fetchMpesaPromptAvailable).
     expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true });
-    initBackend({ kind: "supabase" });
-    expect(studentCapabilities()).toMatchObject({ paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true });
-    expect(Object.values(studentCapabilities()).filter((v) => v === false)).toEqual([false]);
-    expect(studentCapabilities().familyReportCards).toBe(false);
     // The student flags mirror the parent's for the same reads.
-    initBackend({ kind: "api", apiUrl: BASE });
     expect(studentCapabilities().homeworkDone).toBe(parentCapabilities().homeworkDone);
     expect(studentCapabilities().materialFiles).toBe(parentCapabilities().materialFiles);
     expect(studentCapabilities().paymentProofSubmit).toBe(parentCapabilities().paymentProofSubmit);
