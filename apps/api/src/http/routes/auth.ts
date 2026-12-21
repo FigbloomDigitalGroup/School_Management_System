@@ -9,7 +9,7 @@ import { buildAuthzContext } from "../../modules/rbac/authorize.js";
 import { clientIp } from "../clientIp.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
 import { challengeMfa, disableTotp, enrollTotp, regenerateRecoveryCodes, verifyAndActivateTotp } from "../../modules/auth/mfa.js";
-import { guardMfaAttempt, loadMfaState, recordMfaFailure } from "../../modules/auth/mfaPolicy.js";
+import { guardMfaAttempt, loadMfaState, mfaAsked, recordMfaFailure } from "../../modules/auth/mfaPolicy.js";
 import type { IdentityDb } from "../../db/sql.js";
 import {
   buildFigbloomSignOutUrl,
@@ -405,7 +405,7 @@ export async function registerAuthRoutes(
   app.get("/v1/auth/mfa/status", async (request) => {
     const auth = await withIdentityAccess(pool, (db) => requireSessionAuth(db, request), { acquireTimeoutMs: config.poolAcquireTimeoutMs });
     const state = await withIdentityAccess(pool, (db) => loadMfaState(db, config, auth.session.id, auth.user.id), { acquireTimeoutMs: config.poolAcquireTimeoutMs });
-    return { ...state, enforcement: config.mfaEnforcement, next: state.required && !state.assured ? (state.enrolled ? "challenge" : "enroll") : "none" };
+    return { ...state, enforcement: config.mfaEnforcement, next: mfaAsked(config, state) && !state.assured ? (state.enrolled ? "challenge" : "enroll") : "none" };
   });
 
   app.post("/v1/auth/mfa/recovery-codes/regenerate", async (request) => {

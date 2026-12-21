@@ -8,20 +8,24 @@ import { Modal } from "../ui/Modal";
 import { Skeleton } from "../ui/Skeleton";
 import { useToast } from "../ui/Toast";
 import { AccountCard } from "./AccountCard";
+import { twoStepView } from "../../lib/twoStepView";
+import { TwoStepSetupModal } from "./TwoStepSetupModal";
 
 /**
  * Two-step verification on the account page, from `GET /v1/auth/mfa/status`.
  *
- * Setting it up happens at sign-in, when the server asks for it (admins, org admins and anyone holding the Fees area): the
- * server only ever asks for the code from people it requires it of, so this page does not offer a set-up to anyone else.
- * What it offers is what the server allows afterwards: new recovery codes, and turning it off where it is not required.
- * Both need a fresh code from the app and the password confirmed again; the password prompt is the app's own
+ * Where the server forces it (`enforcement: "enforce"`: admins, org admins and anyone holding the Fees area), setting it up happens at
+ * sign-in and this page does not offer a set-up: the server only ever asks for the code from people it requires it of. Where the server
+ * makes it optional (`enforcement: "optional"`) nobody is forced, so this page is where a person turns it on (Set up) and off, and a
+ * person who turned it on is asked for the code at every sign-in. What is shown and offered is `twoStepView`. New recovery codes and
+ * turning it off need a fresh code from the app and the password confirmed again; the password prompt is the app's own
  * (ApiSessionGuard) and the call is retried once it is confirmed.
  */
 export function TwoStepCard() {
   const [reloadKey, setReloadKey] = useState(0);
   const { data: status, error } = useAsync(() => apiMfaStatus(), [reloadKey]);
-  const [action, setAction] = useState<"codes" | "off" | null>(null);
+  const [action, setAction] = useState<"setup" | "codes" | "off" | null>(null);
+  const toast = useToast();
   const reload = () => setReloadKey((k) => k + 1);
 
   return (
@@ -31,7 +35,13 @@ export function TwoStepCard() {
       ) : !status ? (
         <Skeleton className="h-16 w-full" />
       ) : (
-        <Body status={status} onCodes={() => setAction("codes")} onOff={() => setAction("off")} />
+        <Body status={status} onSetUp={() => setAction("setup")} onCodes={() => setAction("codes")} onOff={() => setAction("off")} />
+      )}
+      {action === "setup" && (
+        <TwoStepSetupModal
+          onClose={() => setAction(null)}
+          onDone={() => { setAction(null); toast("Two-step verification is on."); reload(); }}
+        />
       )}
       {action === "codes" && <NewCodesModal onClose={() => setAction(null)} />}
       {action === "off" && <TurnOffModal onClose={() => setAction(null)} onDone={() => { setAction(null); reload(); }} />}
@@ -39,31 +49,19 @@ export function TwoStepCard() {
   );
 }
 
-function Body({ status, onCodes, onOff }: { status: MfaStatus; onCodes: () => void; onOff: () => void }) {
-  if (!status.enrolled) {
-    return (
-      <div className="grid gap-2">
-        <div><Badge tone="muted">Not set up</Badge></div>
-        <p className="text-[12.5px] leading-relaxed text-ink-muted">
-          {status.required
-            ? "Your role needs it. You will be asked to set it up the next time you sign in."
-            : "Your role is not asked for a second step, so there is nothing to set up. If you are given an admin area that handles money (Fees), you will be asked to set it up when you next sign in."}
-        </p>
-      </div>
-    );
-  }
+function Body({ status, onSetUp, onCodes, onOff }: { status: MfaStatus; onSetUp: () => void; onCodes: () => void; onOff: () => void }) {
+  const view = twoStepView(status);
   return (
     <div className="grid gap-3">
-      <div><Badge tone="ok">On</Badge></div>
-      <p className="text-[12.5px] leading-relaxed text-ink-muted">
-        {status.required
-          ? "Your role needs it, so it cannot be turned off. If you lose your phone, use a recovery code, then make new codes here."
-          : "You have it set up, but your role is not asked for the code when you sign in."}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={onCodes}>New recovery codes</Button>
-        {!status.required && <Button variant="danger" onClick={onOff}>Turn off…</Button>}
-      </div>
+      <div><Badge tone={view.badge === "On" ? "ok" : "muted"}>{view.badge}</Badge></div>
+      <p className="text-[12.5px] leading-relaxed text-ink-muted">{view.text}</p>
+      {(view.canSetUp || view.canMakeNewCodes || view.canTurnOff) && (
+        <div className="flex flex-wrap gap-2">
+          {view.canSetUp && <Button variant="primary" onClick={onSetUp}>Set up…</Button>}
+          {view.canMakeNewCodes && <Button onClick={onCodes}>New recovery codes</Button>}
+          {view.canTurnOff && <Button variant="danger" onClick={onOff}>Turn off…</Button>}
+        </div>
+      )}
     </div>
   );
 }
