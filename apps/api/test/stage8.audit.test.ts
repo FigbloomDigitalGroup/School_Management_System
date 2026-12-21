@@ -737,7 +737,7 @@ describe("Stage 8 adversarial audit", () => {
       ),
       `unexpected download routes: ${downloadHits.join(", ")}`,
     ).toBe(true);
-    // Stage 16 deterministic learner CSV import, Stage 6 curriculum catalogue import-batches and the FIG-1883
+    // Stage 16 deterministic learner CSV import and its guardian twin (migration 187), Stage 6 curriculum catalogue import-batches and the FIG-1883
     // finance arrears import (one JSON body of 1 to 200 items, finance administer + recent sign-in) are intentional;
     // all other /import* surfaces remain forbidden.
     const importHits = urls.filter((u) => /\/import/i.test(u));
@@ -745,6 +745,7 @@ describe("Stage 8 adversarial audit", () => {
       importHits.every(
         (u) =>
           u.includes("/imports/learners/") ||
+          u.includes("/imports/guardians/") ||
           u.includes("/academics/cbe/curriculum-catalogue/import-batches") ||
           u === "POST /v1/tenants/:tenantId/finance/arrears/import",
       ),

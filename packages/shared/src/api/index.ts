@@ -28,6 +28,8 @@ export { apiEnsureAcademicYear, apiCreateClassesInYear, apiFetchNextYearSetup, a
 export {
   LearnerPlacementError, apiAddStaff, apiArchiveStaff, apiRestoreStaff, apiFetchArchivedStaff, apiAddGuardian, ImportRejectedError, apiImportLearners,
   IMPORT_BATCH_ROWS, peopleErrorText, readableApiError, type NewStaffMember, type NewGuardianContact, type ImportLearnerRow, type ImportOutcome, type ImportProblem,
+  GUARDIAN_IMPORT_COLUMNS, guardianImportTemplate, apiPreviewGuardianImport, apiApplyGuardianImport,
+  type GuardianImportPreview, type GuardianImportResult, type GuardianImportRow,
 } from "./peopleApi";
 export {
   apiInviteStaff, apiRevokeStaffInvitation, apiInviteGuardian, apiListGuardianInvitations, apiRevokeGuardianInvitation, apiIssueMemberReset,

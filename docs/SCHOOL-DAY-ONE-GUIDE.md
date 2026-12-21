@@ -23,7 +23,8 @@ Each step runs in the web console; no developer is needed once your school exist
    - Assign **Teaching assignments** (who teaches which subject in which class): teachers can only take registers, set homework, upload materials, and create exam papers for their assigned classes and subjects.
    - Under **Access & roles**, grant admin areas per person (e.g. `Fees` for the bursar, `People`, `Academics`, `Medical`, `Transport`, `Communication`, `Visitors`, `Leave`, `Inventory`, `Activities`).
 5. **Import learners and guardians (`Students & staff`)**
-   - Import learners via CSV or add them individually (include guardian names, e-mails where available, or phone numbers).
+   - Import learners via CSV or add them individually. The learner file has no guardian columns.
+   - Then import their guardians from a second CSV (`Import guardians from CSV`: one row per guardian per learner, found by admission number; a parent with two children goes on two rows and is added once), or add them one learner at a time from **Manage**. Include an e-mail address wherever you can: that is how a guardian is invited.
 6. **Invite everyone to sign in (`Sign-in invitations`)**
    - **Staff** tab: send e-mail invitations (or copy one-time links if e-mail is unavailable).
    - **Guardians** tab: send e-mail invitations to parents with e-mail addresses; for parents without e-mail, use **Create phone links** (batches of 25) to generate one-time shareable links/codes.

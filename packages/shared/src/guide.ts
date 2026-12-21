@@ -23,7 +23,7 @@ import type { ClassLevel, Tenant } from "./types";
 export const PAGE_ABOUT: Record<string, string> = {
   // the school's admin console
   "admin": "The overview for full admins: what needs you, attendance by class today and fee collection this term. Someone holding only some admin areas sees a list of their areas instead.",
-  "admin/people": "Learners, staff and parents: add a learner, import learners from a CSV file, add staff and guardians, open anyone's card to edit their details, documents and sign-in, give a staff member admin areas, archive a learner who has left.",
+  "admin/people": "Learners, staff and parents: add a learner, import learners and their guardians from CSV files, add staff and guardians, open anyone's card to edit their details, documents and sign-in, give a staff member admin areas, archive a learner who has left.",
   "admin/classes": "Create classes (every year crossed with every stream you list), set each class's teacher, and promote a class to the next year at the end of the year.",
   "admin/subjects": "Tick the learning areas the school teaches (each becomes a subject for the right grades), add a subject of your own, and pick who teaches each subject in each class.",
   "admin/courses": "Higher education only: semesters, the course catalogue and section rosters.",
@@ -337,7 +337,7 @@ export function setupSteps(c: SetupCounts): SetupStep[] {
     },
     {
       key: "learners", title: "Add learners and parents", to: "admin/people", done: c.learners > 0,
-      detail: c.learners ? `${count(c.learners, "learner")} and ${count(c.guardians, "parent or guardian", "parents and guardians")}.` : "Add learners one by one or import a CSV file, with their parents or guardians.",
+      detail: c.learners ? `${count(c.learners, "learner")} and ${count(c.guardians, "parent or guardian", "parents and guardians")}.` : "Add learners one by one or import a CSV file, then add their parents or guardians one by one or import them from a second CSV file.",
       ask: "How do I import our learners from a spreadsheet?",
     },
     {

@@ -566,3 +566,39 @@ export async function apiImportLearners(tenantId: string, rows: readonly ImportL
   const unplaced = results.flatMap((res, i) => (res.ok ? [] : [{ admissionNo: wanted[i]!.admissionNo, reason: peopleErrorText(res.error) }]));
   return { created, placed: wanted.length - unplaced.length, unplaced };
 }
+
+// ---------------------------------------------------------------- importing guardians from a spreadsheet
+
+/** What checking a guardian file found, and what applying it would do (nothing is made by checking). */
+export type GuardianImportPreview = components["schemas"]["GuardianImportPreview"];
+/** What applying a guardian file did. */
+export type GuardianImportResult = components["schemas"]["GuardianImportApplyResult"];
+/** One row of a checked file: who, for which learner, and what the import would do with it. */
+export type GuardianImportRow = components["schemas"]["GuardianImportSampleRow"];
+
+/** The columns of the guardian file. The first three are required; a row is one guardian for one learner. */
+export const GUARDIAN_IMPORT_COLUMNS = ["admission_no", "guardian_name", "relationship", "phone", "alt_phone", "email", "pays_fees"] as const;
+
+/**
+ * The file the "Download template" button gives: the header and three example rows, the first two being one mother with two
+ * children (she is made once and linked to both).
+ */
+export function guardianImportTemplate(): string {
+  return toCsv([...GUARDIAN_IMPORT_COLUMNS], [
+    ["4501", "Grace Wanjiku", "mother", "0712 345 678", "", "grace@example.com", "yes"],
+    ["4502", "Grace Wanjiku", "mother", "0712 345 678", "", "grace@example.com", "yes"],
+    ["4501", "Peter Kamau", "father", "0722 000 111", "", "", "no"],
+  ]);
+}
+
+/** Has the API check a guardian file against the school's learners and guardians. The file is kept for `apiApplyGuardianImport`. */
+export async function apiPreviewGuardianImport(tenantId: string, csv: string): Promise<GuardianImportPreview> {
+  const { preview } = await guarded(() => apiClient().post("/v1/tenants/{tenantId}/imports/guardians/preview", { path: { tenantId }, body: { csv }, tenantId }));
+  return preview;
+}
+
+/** Makes the guardians of a checked file (the API checks the file again against the school as it is now). */
+export async function apiApplyGuardianImport(tenantId: string, importId: string): Promise<GuardianImportResult> {
+  const { result } = await guarded(() => apiClient().post("/v1/tenants/{tenantId}/imports/guardians/apply", { path: { tenantId }, body: { import_id: importId }, tenantId }));
+  return result;
+}
