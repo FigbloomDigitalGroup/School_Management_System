@@ -3,7 +3,7 @@ import { initBackend, resetBackend } from "../backend";
 import { NotOnApiError, orgCapabilities } from "../capabilities";
 import {
   fetchAllMyOrganizationTenantSummaries, fetchMyOrganizations, fetchOrganizationAccessLog, fetchOrganizationTenantSummaries,
-  fetchOrgAdminsForOwnOrg, fetchTenantOrgAccessLog, logOrganizationAccess,
+  fetchOrgAdminsForOwnOrg, logOrganizationAccess,
 } from "../organizations";
 import { loadMyWorkspaces, loadOrgSession } from "../session";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
@@ -157,10 +157,9 @@ describe("organizations.ts on the API", () => {
     expect(api.callsTo(`GET /v1/org/organizations/${ORG_A}/audit-events`)[0]!.query.get("limit")).toBe("200");
   });
 
-  it("page-view logging and a school's view of its organisation's visits are not on the API", async () => {
+  it("page-view logging is not on the API", async () => {
     boot({});
     await expect(logOrganizationAccess(ORG_A, USER, "viewed_dashboard")).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(fetchTenantOrgAccessLog(S1)).rejects.toBeInstanceOf(NotOnApiError);
     expect(api.calls).toHaveLength(0);
   });
 });

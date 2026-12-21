@@ -17,7 +17,7 @@ import type { Organization, OrganizationAccessLog, OrganizationTenantSummary } f
  * more than one to choose from.
  */
 export async function fetchMyOrganizations(profileId: string): Promise<Organization[]> {
-  // On the API the signed-in person's own organisations; there is no asking about someone else's.
+  // The signed-in person's own organisations; there is no asking about someone else's.
   return apiFetchMyOrganizations();
 }
 
@@ -42,7 +42,7 @@ export async function fetchOrgAdminsForOwnOrg(organizationId: string): Promise<O
   // rather than guessing.
 }
 
-/** On the API: name, address and status only (the figures are 0 there and hidden, see orgCapabilities). */
+/** Name, address and status only (the figures are 0 and hidden, see orgCapabilities). */
 export async function fetchOrganizationTenantSummaries(organizationId: string): Promise<OrganizationTenantSummary[]> {
   return apiFetchOrgSchools(organizationId);
 }
@@ -58,28 +58,12 @@ export async function fetchAllMyOrganizationTenantSummaries(): Promise<Organizat
 }
 
 /** Every /org/* page view logs itself — the same trust-but-verify pattern impersonation_sessions already gives Figbloom staff, extended to an owning organization. */
-export async function logOrganizationAccess(organizationId: string, profileId: string, action: string, tenantId: string | null = null): Promise<void> {
+export async function logOrganizationAccess(_organizationId: string, _profileId: string, _action: string, _tenantId: string | null = null): Promise<void> {
   // The API records what a person does, not which pages they open (orgCapabilities().pageViewLog).
   throw new NotOnApiError("Logging each page view");
 }
 
-/** An org-admin's own view of their access history. On the API: their own recorded actions in the organisation (S11). */
+/** An org-admin's own view of their access history: their own recorded actions in the organisation (S11). */
 export async function fetchOrganizationAccessLog(organizationId: string): Promise<OrganizationAccessLog[]> {
   return apiFetchMyOrgAuditLog(organizationId);
-}
-
-/** A school's own view of who from its owning organization looked at it — the same idea as the platform's impersonation log, one layer up. */
-export async function fetchTenantOrgAccessLog(tenantId: string): Promise<OrganizationAccessLog[]> {
-  throw new NotOnApiError("A school's view of its organisation's visits");
-}
-
-/**
- * Whether organisation status is decided on the Figbloom platform
- * (PLATFORM_DECISIONS_ENABLED, 20261104900000). Once it is, Schools' staff
- * console shows the status instead of changing it: the database refuses any
- * change that isn't the platform's decision. A failed check answers false,
- * which only means the console offers a button the database would refuse.
- */
-export async function platformDecisionsEnabled(): Promise<boolean> {
-  throw new NotOnApiError("This organisation read");
 }

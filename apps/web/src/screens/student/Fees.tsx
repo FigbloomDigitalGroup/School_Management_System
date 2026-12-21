@@ -33,9 +33,9 @@ export function StudentFees() {
   const { data, loading, error } = useAsync(() => loadStudentFeeData(profile.id), [profile.id, reloadKey]);
   const toast = useToast();
   const can = studentCapabilities();
-  // Whether this school can send a prompt: the capability, and on the API build the school's own connection (its answer arrives a moment after the page).
+  // Whether this school can send a prompt: the capability, and the school's own connection (its answer arrives a moment after the page).
   const prompt = useMpesaPrompt(tenant.id, can.mpesaPrompt);
-  // On the API the proofs on the invoice come with the fees; only Supabase asks again.
+  // The proofs on the invoice come with the fees.
 
   const [open, setOpen] = useState(false);
 
@@ -45,7 +45,7 @@ export function StudentFees() {
   // Tagged with the invoice they belong to, so the proofs fetched for "no
   // invoice yet" (while fees load) never read as "none uploaded" — but a
   // reload after an upload keeps the list up.
-  const { data: proofsFor, loading: proofsLoading } = useAsync(
+  const { loading: proofsLoading } = useAsync(
     async () => ({ invoiceId, proofs: ([] as PaymentProof[]) }),
     [invoiceId, proofReload, true],
   );
@@ -67,7 +67,7 @@ export function StudentFees() {
 
   const receiptSigs = useReceiptSignatures(can.signatures ? (data?.receipts.map((r) => r.id) ?? []) : []);
 
-  // On the API every line of the invoice is this learner's (and carries its heading); the filter is the Supabase build's.
+  // Every line of the invoice is this learner's (and carries its heading).
   const feeItems = data ? (data.feeItems) : [];
 
   return (
@@ -196,7 +196,7 @@ export function StudentFees() {
                   country={tenant.country}
                   school={{ paybill: tenant.payment_paybill, till: tenant.payment_till }}
                   files={can.paymentProofFiles}
-                  // On the API the proofs come with the learner's fees, so they are read again with them; Supabase asks for the list.
+                  // The proofs come with the learner's fees, so they are read again with them.
                   onSent={() => { setProofReload((n) => n + 1); setReloadKey((k) => k + 1); }}
                 />
               ) : (

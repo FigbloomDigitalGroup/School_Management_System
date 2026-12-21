@@ -14,9 +14,8 @@ import { platformRoutes } from "./ApiPlatformRoutes";
 import { signupRoutes } from "./ApiSignupRoutes";
 
 /**
- * The web app on a build made for the new API (VITE_BACKEND=api, FIG-1890). It is deliberately not the Supabase app with
- * a switch inside: most screens of that one still read the database directly, so on this build they would fail one by one.
- * This has only what runs on the API today (src/api/ApiConsole.tsx lists the admin pages), and grows as each area is ported.
+ * The web app on the API (FIG-1890). It has only what runs on the API today (src/api/ApiConsole.tsx lists the admin pages),
+ * and grows as each area is ported.
  */
 export function ApiApp() {
   return (

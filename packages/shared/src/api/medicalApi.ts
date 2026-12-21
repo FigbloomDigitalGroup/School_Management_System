@@ -32,7 +32,7 @@ import { permissionCodes } from "./sessionApi";
 /**
  * Sick bay and learner health on apps/api: the API side of medical.ts and studentHealth.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - `GET /health/sick-bay/board` returns open visits (`time_out IS NULL`) only. The visits of a range of school days, discharged
  *    ones included, come from `GET /health/sick-bay/visits` (W2.2: `visitHistory` and the visit half of `reports`). A visit that
  *    has left the sick bay is final: changing one needs a reason (`correction_reason`, at least three characters), asked for in the
@@ -46,7 +46,7 @@ import { permissionCodes } from "./sessionApi";
  *    and needs `resource.medication.read`/`write`, which only school administrators hold (not the Medical area).
  *  - The medication workflow is different (an authorization the family consents to, an office approval, a schedule, then a record of
  *    each dose). The school-wide lists exist now (W2.2, school administrators only), but the round and the requests screens are
- *    built on the Supabase flow (the family asks and the nurse approves), so they stay hidden until the owner decides the flow, and
+ *    built on a flow where the family asks and the nurse approves, so they stay hidden until the owner decides the flow, and
  *    the medication compliance report is not built on the API lists yet. `GET /health/learners/{id}/medications/mar` gives one
  *    learner's dose records, shown in the learner's medical record.
  */
@@ -226,7 +226,7 @@ export async function apiFetchOpenVisits(tenantId: string): Promise<SickBayVisit
 
 /** The API's visit list answers whole school days, 366 at most (docs/SICK-BAY-LISTS.md). */
 const MAX_VISIT_RANGE_DAYS = 366;
-/** The same ceiling the Supabase read has: the newest 2,000 visits. */
+/** The ceiling on a visit read: the newest 2,000 visits. */
 const MAX_VISITS = 2000;
 /**
  * Names are one read each (and need the People area), so a visit list names every learner in it only while it is short; a longer one

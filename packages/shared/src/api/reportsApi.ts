@@ -13,15 +13,15 @@ import { classGroupFromApi } from "./setupApi";
 /**
  * The admin Reports page on apps/api (the grades slice): the API side of `fetchTermReport` in adminOverview.ts.
  *
- * Supabase added the term up in the database (`term_class_figures`). The API's reports are whole-school counts (`/reports/overview`,
+ * The API's reports are whole-school counts (`/reports/overview`,
  * `/reports/finance-summary`, `/reports/academics-summary`), with nothing by class, so the figures are worked out here from the term's
  * own rows: `/attendance-counted` for attendance, the term's invoices for fees, and the marks of the latest published exam. Each is
- * read a page of 200 at a time, so a big school waits longer than it did on Supabase (finding 25 in docs/WEB_ON_THE_NEW_API.md).
+ * read a page of 200 at a time, so a big school waits longer (finding 25 in docs/WEB_ON_THE_NEW_API.md).
  *
- * Differences from Supabase worth knowing:
+ * Worth knowing:
  *  - Attendance counts the school's own way (`/attendance-counted` follows the attendance setting: one entry per register entry, or
  *    one per learner and day), and a live early sign-out drops an afternoon absence, which the register itself does not.
- *  - A class mean is made from published papers only (Supabase's counted any entered mark, FIG-1441), as percentages of each paper's
+ *  - A class mean is made from published papers only (FIG-1441), as percentages of each paper's
  *    own total.
  */
 
@@ -44,7 +44,7 @@ export function termFigures(input: {
   classIds: readonly string[];
   attendance: readonly CountedEntry[];
   invoices: readonly { learner_id: string; total_minor: number; paid_minor: number }[];
-  /** The class each active learner is in now; invoices of anyone else count for no class (as Supabase counted only active learners'). */
+  /** The class each active learner is in now; invoices of anyone else count for no class. */
   classOfLearner: ReadonlyMap<string, string>;
 }): { attendance: Map<string, { present: number; total: number }>; fees: Map<string, { billed: number; paid: number }> } {
   const attendance = new Map<string, { present: number; total: number }>(input.classIds.map((id) => [id, { present: 0, total: 0 }]));

@@ -20,15 +20,15 @@ export interface StudentPaper {
   /** Total marks, known once results are out. */
   total: number | undefined;
   /**
-   * API build only: how that server judges the paper. `skewMs` is its clock minus this device's (so a slow or fast device still shows the
+   * How that server judges the paper. `skewMs` is its clock minus this device's (so a slow or fast device still shows the
    * window the server will enforce); `graceMs` is how long after an attempt's deadline it still takes answers. Present means "this server
    * refuses late answers and has no recorded 'missed'": a closed paper nobody started is just Closed, and an attempt left under way past
-   * its deadline and grace is Time's up. Absent on Supabase, where nothing here changes.
+   * its deadline and grace is Time's up.
    */
   apiRules?: { skewMs: number; graceMs: number };
 }
 
-/** This device's time as the server sees it, for papers judged by the server's clock (API build); the plain device time otherwise. */
+/** This device's time as the server sees it, for papers judged by the server's clock; the plain device time otherwise. */
 export const studentNow = (v: Pick<StudentPaper, "apiRules">, nowMs: number): number => nowMs + (v.apiRules?.skewMs ?? 0);
 
 export type StandingTone = "ok" | "info" | "warn" | "muted";
@@ -58,7 +58,7 @@ export function canStartPaper(v: Pick<StudentPaper, "paper" | "state" | "apiRule
   });
 }
 
-/** API build: an attempt left under way past its deadline and the server's grace. It can take no more answers; what was saved in time is kept. */
+/** An attempt left under way past its deadline and the server's grace. It can take no more answers; what was saved in time is kept. */
 export function attemptTimeUp(v: Pick<StudentPaper, "state" | "apiRules">, nowMs: number): boolean {
   const d = v.state?.deadline;
   return !!v.apiRules && v.state?.status === "in_progress" && !!d && studentNow(v, nowMs) > Date.parse(d) + v.apiRules.graceMs;

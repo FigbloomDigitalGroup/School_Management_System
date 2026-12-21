@@ -12,13 +12,13 @@ import { confirmDialog } from "../../components/ui/Confirm";
 import { PROMOTE_BLURB_API, PromoteClassView, type PromoteViewRow } from "./PromoteClassView";
 
 /**
- * The Promote window on the API build (W2.15, apps/api/docs/CLASS-PROMOTION.md). ONE call per class: learners are moved into classes of a
+ * The Promote window (W2.15, apps/api/docs/CLASS-PROMOTION.md). ONE call per class: learners are moved into classes of a
  * later academic year (a learner who repeats goes to next year's class of the same year-group: the row holds that class's id, exactly as if
  * the class had been picked from the list), Graduating rows are sent as `graduates` and Leaving rows as `leavers` (both taken off the roll,
  * the reason stored), and a learner left at "Stay" is not named at all. The call ALWAYS asks the API to tell the families (`notifyFamilies`,
- * `promotionCallInput`: each guardian account and the learner's own login gets an in-app notice, the same notices Supabase's window sends; the owner
+ * `promotionCallInput`: each guardian account and the learner's own login gets an in-app notice; the owner
  * chose that on 5 Dec 2026, so there is no opt-out) and the toast says how many notices were sent. There is no exam-mean control, because the API has
- * none. The Supabase window (PromoteClass.tsx) is unchanged and sends its notices its own way.
+ * none.
  *
  * It is built from ONE read, the class's promotion roster (`apiFetchPromotionRosterRead`), so it works for an Academics-only administrator and
  * for the class teacher of the class, neither of whom can build it from the lists of classes, memberships and learners. Someone without the

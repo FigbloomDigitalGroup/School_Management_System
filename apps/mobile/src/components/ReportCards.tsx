@@ -12,8 +12,7 @@ import { useTheme } from "../ui/ThemeContext";
 
 /**
  * The report cards the school has sent out for one learner, newest term first.
- * On Supabase each opens to the full printable card and PDF download; on apps/api
- * it shows the published term summary, CBE strand levels and competencies.
+ * Each opens to the published term summary, CBE strand levels and competencies (from apps/api).
  * Says nothing at all until there is a card, or if they can't be loaded (offline).
  */
 export function ReportCards({ studentId, tint }: { studentId: string; tint: string }) {
@@ -56,7 +55,7 @@ export function ReportCards({ studentId, tint }: { studentId: string; tint: stri
     return () => { alive = false; };
   }, [studentId, apiMode]);
 
-  // Who has signed a card is read when it is opened (Supabase cards only).
+  // Who has signed a card is read when it is opened (not on the API: signatures wait on C12).
   useEffect(() => {
     if (apiMode || !openId) return;
     let alive = true;

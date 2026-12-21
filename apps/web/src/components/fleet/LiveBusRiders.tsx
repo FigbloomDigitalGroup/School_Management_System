@@ -44,7 +44,7 @@ export function LiveBusRiders({ tenantId, vehicles, routes, drivers }: {
     const tick = () => load(tenantId)
       .then((t) => { if (alive) { setTrips(t); setError(null); } })
       .catch((err: unknown) => { if (alive) setError(err instanceof Error ? err.message : String(err)); });
-    // Supabase: as before. The new system pauses while the tab is hidden or unused, so a tab left open does not keep the session alive (poll.ts).
+    // Pauses while the tab is hidden or unused, so a tab left open does not keep the session alive (poll.ts).
     const stop = startPolling(tick, { intervalMs: POLL_MS, immediate: true });
     return () => { alive = false; stop(); };
   }, [tenantId]);

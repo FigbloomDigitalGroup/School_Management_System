@@ -4,8 +4,7 @@ import { fetchMpesaPromptAvailable, mpesaPromptState } from "@figbloom/shared";
 /**
  * Whether this school can send its families an M-Pesa prompt, for the "Pay with M-Pesa" button (the same rule as the web: apps/web/src/lib/useMpesaPrompt.ts).
  *
- * `backendOffers` is the capability (`parentCapabilities().mpesaPrompt`). On Supabase that is the whole answer and it is right on the first render. On the API
- * build the school's own connection decides (it has to have connected its own paybill and tested it), read once per school: until it arrives the family sees
+ * `backendOffers` is the capability (`parentCapabilities().mpesaPrompt`). The school's own connection decides (it has to have connected its own paybill and tested it), read once per school: until it arrives the family sees
  * "How to pay". A read that fails counts as "not offered", so nobody is invited to pay by a prompt that may not work and the school's own paybill is shown.
  */
 export function useMpesaPrompt(tenantId: string, backendOffers: boolean): { offered: boolean; known: boolean } {

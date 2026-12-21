@@ -59,8 +59,7 @@ export interface InvoiceAmounts {
   paid_cents: number;
   status: InvoiceStatus;
   /**
-   * Set on the API build only: the API read already holds the learner, so the largest balances need no second read
-   * (Supabase reads the names for the top ten only, in fetchLargestBalances).
+   * The API read already holds the learner, so the largest balances need no second read.
    */
   api?: { studentName: string; cls: string; chargesCents: number };
 }

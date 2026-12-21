@@ -8,7 +8,7 @@ const ACTION_LABEL: Record<string, string> = {
   viewed_dashboard: "Viewed dashboard",
   viewed_schools_list: "Viewed schools list",
   viewed_tenant_detail: "Viewed a school",
-  // On the new API the log is the person's own recorded actions (audit event types, S11).
+  // The log is the person's own recorded actions (audit event types, S11).
   "rbac.org_delegation.granted": "Gave an admin access in a school",
   "rbac.org_delegation.revoked": "Took away an admin's access in a school",
   "rbac.org_delegation.denied": "Was refused giving access in a school",
@@ -29,7 +29,7 @@ function fmtWhen(iso: string): string {
  */
 export function OrgAudit() {
   const { organization } = useOrgSessionCtx();
-  // Supabase logs every console page view; the new API lists what the person did (orgCapabilities().pageViewLog).
+  // The API lists what the person did, not each console page view (orgCapabilities().pageViewLog).
   const views = orgCapabilities().pageViewLog;
   const { data, loading, error } = useAsync(() => fetchOrganizationAccessLog(organization.id), [organization.id]);
 

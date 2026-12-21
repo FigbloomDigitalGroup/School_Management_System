@@ -9,7 +9,7 @@ const LeaveToApprove = lazy(() => import("../../screens/leave/LeaveToApprove").t
  * HR & Payroll (docs/web-on-api/hr-handoff.md): the connect page the sidebar's "HR & Payroll" item opens while HR is not yet there for
  * the school (it shows the school's state and "Request Figbloom HR"). It has no menu entry of its own: the item is a side action of the
  * console shell (lib/useHrItem.ts), which appears only for people who may be offered it and only while the API says the hand-off is on.
- * The address is gated like the Supabase build's (`ADMIN_PAGE_AREA["admin/hr"]` is the Fees area), and the page itself shows "isn't
+ * The address is gated by `ADMIN_PAGE_AREA["admin/hr"]` (the Fees area), and the page itself shows "isn't
  * available for your account" when the API's status is off or refuses the person.
  *
  * The launch tab (`/hr/launch`) is not a page of a school's console: it is a route of the app (`ApiHrRoutes.tsx`).

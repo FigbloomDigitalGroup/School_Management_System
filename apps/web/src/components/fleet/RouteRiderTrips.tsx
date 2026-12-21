@@ -10,9 +10,9 @@ import { TRIP_OPTIONS, riderChange, riderWarning, ridersFromDetail, stopChoices,
 const SELECT = "rounded-md border border-[#D3DAD5] bg-white px-2 py-1 text-[12.5px]";
 
 /**
- * Who rides a route, on the API build: each rider's stop and whether they take the bus both ways or one way. The stop and the trip decide what
+ * Who rides a route: each rider's stop and whether they take the bus both ways or one way. The stop and the trip decide what
  * a transport fee bills the rider (the price of the stop's fare band for the trip), so a rider with no stop, or at a stop with no band, is
- * marked here. (The Supabase build keeps the older RouteRiders list, with "Rebuild stops from riders' homes", which the API cannot do yet.)
+ * marked here.
  * A change is saved at once with the API's assignment call; the office needs the Transport right to make it.
  */
 export function RouteRiderTrips({ routeId, tenantId, toast }: { routeId: string; tenantId: string; toast: ToastFn }) {

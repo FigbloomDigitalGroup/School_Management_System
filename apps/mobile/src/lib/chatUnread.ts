@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchChatUnreadCount, startPolling, subscribeChatMessages } from "@figbloom/shared";
-import { PHONE_POLL_MS, recheckMs } from "./pollEnv";
-
-/** The recheck behind realtime on Supabase; on the API build the badge is asked for this often (polling is all there is). */
-const POLL_MS = 20_000;
+import { PHONE_POLL_MS } from "./pollEnv";
 
 const readListeners = new Set<() => void>();
 
@@ -29,7 +26,7 @@ export function useChatUnread(tenantId: string | null): number {
         .catch(() => {});
     };
     load();
-    const stopPolling = startPolling(load, { intervalMs: recheckMs(POLL_MS, PHONE_POLL_MS.badge) });
+    const stopPolling = startPolling(load, { intervalMs: PHONE_POLL_MS.badge });
     const unsubscribe = subscribeChatMessages({ tenantId }, load);
     readListeners.add(load);
     return () => { alive = false; stopPolling(); unsubscribe(); readListeners.delete(load); };

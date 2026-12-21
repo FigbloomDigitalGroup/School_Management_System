@@ -10,7 +10,7 @@ import type { components } from "./schema";
 /**
  * Gate & reception visitor log on apps/api: the API side of `visitors.ts`.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - `GET /gate-visits` has no `since`/`until` date query parameters, so `apiListVisits` pages
  *    newest-first and stops as soon as a page reaches visits older than `since`.
  *  - Advancing status uses `POST /gate-visits/{visitId}/advance` with `{ status }`.
@@ -188,7 +188,7 @@ export async function apiFindVisitLearners(tenantId: string, query: string): Pro
     }));
 }
 
-/** Polls `/gate-visits` every 10 seconds in place of Supabase realtime, emitting new and updated visits. */
+/** Polls `/gate-visits` every 10 seconds, emitting new and updated visits. */
 export function apiSubscribeVisits(
   tenantId: string,
   onChange: (v: Visit, isNew: boolean) => void,

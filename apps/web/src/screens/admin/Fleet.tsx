@@ -360,12 +360,12 @@ function StopsList({ routeId }: { routeId: string }) {
 }
 
 /**
- * id: the saved stop this row is, so saving keeps its riders on it. band / was (API build): the fare band picked ("" for none) and the one the row
+ * id: the saved stop this row is, so saving keeps its riders on it. band / was: the fare band picked ("" for none) and the one the row
  * was loaded with; the band is only sent when they differ, so a stop the person did not touch keeps its band.
  */
 interface StopRow { id?: string; name: string; lat: string; lng: string; band: string; was: string }
 
-/** The fare bands and each stop's band (API build only; null where they cannot be read, and then no band picker is drawn). */
+/** The fare bands and each stop's band (null where they cannot be read, and then no band picker is drawn). */
 async function loadStopBands(tenantId: string, routeId: string) {
   const [bands, stops] = await Promise.all([loadAllFareBands(tenantId), apiListStopsWithBands(routeId, tenantId).catch(() => null)]);
   return bands === null || stops === null ? null : { bands, stopBand: new Map(stops.map((s) => [s.id, s.fare_band_id ?? ""])) };
@@ -376,7 +376,7 @@ function StopsEditor({ routeId, tenantId, toast, onSaved }: {
 }) {
   const { tenant } = useTenantSession();
   const { data: stops, loading, error } = useAsync(() => listRouteStops(routeId), [routeId]);
-  // On the API build each stop also has a fare band, which sets what its riders are billed for transport.
+  // Each stop also has a fare band, which sets what its riders are billed for transport.
   const { data: fare, loading: fareLoading } = useAsync(() => (loadStopBands(tenantId, routeId)), [routeId, tenantId]);
   const [rows, setRows] = useState<StopRow[] | null>(null);
   const [saving, setSaving] = useState(false);

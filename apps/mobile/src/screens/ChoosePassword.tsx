@@ -15,7 +15,7 @@ type Problem = { on: "current" | "password" | "confirm" | "form"; text: string }
  * Every account created on someone's behalf starts with
  * must_change_password set (supabase/functions/_shared/tempPassword.ts).
  *
- * On an API build (FIG-1907) this is a step of the sign-in (ApiSignIn.tsx): the API wants the password that was handed out
+ * This is a step of the sign-in (FIG-1907, ApiSignIn.tsx): the API wants the password that was handed out
  * as well as the new one (POST /v1/auth/password/change), enforces its own rule (10 characters, letters and numbers), ends the
  * person's OTHER sessions and keeps this one, so `onDone` just asks what comes next.
  *

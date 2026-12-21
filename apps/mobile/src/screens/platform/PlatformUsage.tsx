@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import { apiFetchPlatformUsage, type PlatformUsageRow, type PlatformUsageSummary } from "@figbloom/shared";
+import { apiFetchPlatformUsage, type PlatformUsageSummary } from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { PlatformSession } from "../../lib/outsideSession";
 import { accentFor } from "../../theme";
@@ -14,7 +14,6 @@ export function PlatformUsage({ session }: { session: PlatformSession }) {
   const { s } = useTheme();
   const a = accentFor(session.accent);
   const [apiUsage, setApiUsage] = useState<PlatformUsageSummary | null>(null);
-  const [legacyRows, setLegacyRows] = useState<PlatformUsageRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 

@@ -31,8 +31,6 @@ export interface AdminScreen {
   onlyWithCalls?: true;
   /** Listed only where the backend supports school-wide chat oversight. */
   onlyWithOversight?: true;
-  /** Listed only on the API build. */
-  onlyOnApi?: true;
 }
 
 /** Each admin screen the phone has, in the order they are listed. A screen is added here, and to the stack in adminNavigation.tsx, as it lands. */
@@ -45,7 +43,7 @@ export const ADMIN_SCREENS: readonly AdminScreen[] = [
   { to: "Visitors", label: "Visitors", blurb: "Today's gate and reception visitor log", page: "admin/visitors", icon: UserCheck },
   { to: "Activities", label: "Sports & activities", blurb: "Clubs, teams, member counts and events", page: "admin/activities", icon: Trophy },
   { to: "Inventory", label: "Inventory", blurb: "School stock, issued items and returns", page: "admin/inventory", icon: Package },
-  { to: "Operations", label: "School operations", blurb: "Exeats, library loans and boarding houses", page: "admin/operations", icon: Building2, onlyOnApi: true },
+  { to: "Operations", label: "School operations", blurb: "Exeats, library loans and boarding houses", page: "admin/operations", icon: Building2 },
   { to: "Audit", label: "Audit log", blurb: "Who changed what across the school", page: "admin/audit", icon: ScrollText },
   { to: "Announcements", label: "Announcements", blurb: "Send a notice to the school, a year group or a class", page: "admin/announcements", icon: Megaphone },
   { to: "Chats", label: "Chats", blurb: "Your chats with parents and staff", page: "admin/chats", icon: MessageSquare },
@@ -66,8 +64,7 @@ export function adminScreensFor(access: AdminAccess | null, hr: HrScreens = {}):
   const hrAllows = (screen: AdminScreen) => screen.needs === undefined || (screen.needs === "hrApprover" ? !!hr.approver : !!hr.staffLeave);
   const callsAllow = (screen: AdminScreen) => !screen.onlyWithCalls || chatCapabilities().calls;
   const oversightAllows = (screen: AdminScreen) => !screen.onlyWithOversight || chatCapabilities().oversight;
-  const backendAllows = (screen: AdminScreen) => true;
   return access
-    ? ADMIN_SCREENS.filter((screen) => mayOpenAdminPage(access, screen.page) && hrAllows(screen) && callsAllow(screen) && oversightAllows(screen) && backendAllows(screen))
+    ? ADMIN_SCREENS.filter((screen) => mayOpenAdminPage(access, screen.page) && hrAllows(screen) && callsAllow(screen) && oversightAllows(screen))
     : [];
 }

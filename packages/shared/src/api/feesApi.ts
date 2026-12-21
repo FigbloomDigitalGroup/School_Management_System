@@ -13,7 +13,7 @@ import { classGroupFromApi, currentAcademicYear, listAcademicTerms, listAcademic
 /**
  * The office side of fees on apps/api (FIG-1891): the API side of adminFees.ts and feeStructure.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - Money is in `*_minor` (cents); mapped to `*_cents` for the screens.
  *  - Fee items are archived via POST .../archive rather than hard-deleted, and have `form_level` without `level`.
  *  - Billing runs are computed server-side by POST /finance/billing-runs with `{ term_id, due_on }`; the modal's client-side

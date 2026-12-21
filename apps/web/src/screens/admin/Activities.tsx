@@ -34,7 +34,7 @@ export function Activities({ admin = false }: { admin?: boolean }) {
   const [editingEvent, setEditingEvent] = useState<{ event?: ActivityEventRow } | null>(null);
   const [results, setResults] = useState<ActivityEventRow | null>(null);
   const [filter, setFilter] = useState("");
-  // Fees (API build, office only): each activity's fee and price in the table, and the report of what the activities billed.
+  // Fees (office only): each activity's fee and price in the table, and the report of what the activities billed.
   const navigate = useNavigate();
   const feesOn = admin;
   const feeList = useActivityFeeList(feesOn);
@@ -42,7 +42,7 @@ export function Activities({ admin = false }: { admin?: boolean }) {
   const mayOpenReport = feesOn && mayOpenActivityReport(adminAccessFor(profile.role, adminAreas, actingForTenant, delegatedOrgConsole));
 
   // A teacher's page shows only the activities they are patron of. Where nothing says who the patrons are, every activity is shown to
-  // whoever can open the page at all. On the API build the patron lists are read (see activitiesApi.ts), so the scope holds there too.
+  // whoever can open the page at all. The patron lists are read (see activitiesApi.ts), so the scope holds.
   const patronScope = !admin && caps.listPatrons;
 
   const { data, loading, error } = useAsync(async () => {
@@ -274,7 +274,7 @@ function ActivityEditor({ admin, activity, onClose, onSaved }: {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const { data: teachers } = useAsync(() => (showPatrons ? fetchTeachers(tenant.id) : Promise.resolve([])), [showPatrons, tenant.id]);
-  // The activity's fee and price (API build, office only): the form, what is saved, and the fees to pick from.
+  // The activity's fee and price (office only): the form, what is saved, and the fees to pick from.
   const feesOn = admin;
   const feeList = useActivityFeeList(feesOn);
   const [feeForm, setFeeForm] = useState(() => feeFormOf(activity));

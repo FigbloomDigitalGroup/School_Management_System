@@ -15,9 +15,8 @@ const CHANNELS: { label: string; note: string; on: boolean }[] = [
 ];
 
 /**
- * A parent's own account page (`parent/settings`). On the new API it reuses `AccountSections` (read-only profile details,
+ * A parent's own account page (`parent/settings`). It reuses `AccountSections` (read-only profile details,
  * password change, two-step verification status, and persisted notification switches) plus the linked children summary.
- * On Supabase it keeps the editable profile fields, child learner password resets, and channel preview.
  */
 export function ParentSettings() {
   const { tenant } = useTenantSession();

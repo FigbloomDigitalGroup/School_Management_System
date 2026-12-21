@@ -102,17 +102,8 @@ export interface BulkStudentImportRow {
   health_consent: { signedBy: string; formDate: string } | null;
 }
 
-/**
- * Inserts a batch of imported learners into `students` and, for rows with allergies or conditions,
- * records their signed health consent forms and upserts `student_health`. Still on Supabase (the API
- * path uses `apiImportLearners` in `api/peopleApi.ts`).
- */
-export async function bulkInsertStudentsWithHealth(tenantId: string, rows: BulkStudentImportRow[]): Promise<number> {
-  throw new NotOnApiError("This learner read");
-}
-
 /** A profile's full name and role, e.g. for "last updated by" stamps. */
-export async function fetchProfileDisplayName(profileId: string): Promise<{ full_name: string; role: string } | null> {
+export async function fetchProfileDisplayName(_profileId: string): Promise<{ full_name: string; role: string } | null> {
   throw new NotOnApiError("This learner read");
 }
 

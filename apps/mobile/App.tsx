@@ -79,7 +79,7 @@ function AppContent() {
   // sign-in says why instead of just coming back.
   const unsupportedFound = useRef(false);
   const [unsupportedNotice, setUnsupportedNotice] = useState(false);
-  // API build only (null on Supabase): why the session ended since the person last signed in -- the server refused it, or its own
+  // Why the session ended since the person last signed in -- the server refused it, or its own
   // expiry passed (lib/apiSessionEnd.ts). Sign-in says so, with the school and ID filled in.
   const endedReason = useSyncExternalStore(subscribeSessionEnded, sessionEndedReason);
   // Which console is on screen, for someone who holds more than one. Anyone not on it (or whose first console is another) is on their first.
@@ -89,24 +89,17 @@ function AppContent() {
     let alive = true;
 
     async function load() {
-      // API build: the keychain is read (and the Supabase-era login cleared) before anything asks the server who is signed in.
+      // The keychain is read (and the Supabase-era login cleared) before anything asks the server who is signed in.
       await prepareApiSession();
       const opened = await openSession<Session, FreshExtra>({
         whoIsSignedIn: askWhoIsSignedIn,
         storedUserId,
         readProfile: async (userId) => {
-          // API build: its own read (lib/apiOpen.ts: a 401 is signed out, the password-change gate, the active school). Supabase's is below.
+          // The profile read (lib/apiOpen.ts: a 401 is signed out, the password-change gate, the active school).
           const { read, why } = await readApiProfile(userId);
           if (why === "suspended") suspendedFound.current = true;
           if (why === "unsupported") unsupportedFound.current = true;
           return read;
-
-          // An organization administrator and a platform administrator belong to no school: no school row to read, no school to be
-          // suspended. They open their own console; the shell is live data only, so nothing is saved for them.
-
-          // The school row can't be read: if that is because the school was just suspended (my_tenant()
-          // hides it until the Auth ban ends the session), this phone is signed out and sign-in says so.
-
         },
         readSaved: readSavedForApi,
         // A driver's screen (assignment, trip, riders) and staff's (rosters, registers, marks, the school's records) are
@@ -202,7 +195,7 @@ function AppContent() {
                 profileId={session.profileId}
                 fullName={choosePassword.fullName}
                 loginId={choosePassword.loginId}
-                // API build: until the password was chosen the server refused every school read, so read again for the full session.
+                // Until the password was chosen the server refused every school read, so read again for the full session.
                 onDone={() => { passwordChosen.current = true; setChoosePassword(null); retry.current(); }}
                 // The way out is a prop since the API sign-in reuses this screen as a step (it has its own): see ChoosePassword.tsx.
                 onLeave={signOutOfThisPhone}

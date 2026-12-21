@@ -13,7 +13,7 @@ import type { ClassGroup, Profile, Student, Subject } from "./types";
  *
  * Every function throws on a failed query: a read that failed must not look like an empty roster.
  *
- * On an API build (`onApi()`) each answers from apps/api (api/peopleApi.ts). What the API cannot do yet throws NotOnApiError, and the
+ * Each answers from apps/api (api/peopleApi.ts). What the API cannot do yet throws NotOnApiError, and the
  * screen does not offer it (capabilities.ts `peopleCapabilities`).
  */
 
@@ -23,14 +23,14 @@ export type RosterLearner = Pick<Student, "id" | "admission_no" | "full_name" | 
   profile_id: string | null;
   login_id: string | null;
   archived_at?: string | null;
-  /** API only: ticked for a learner new to the school (the new-comers-only fees are charged once, then it is cleared). */
+  /** Ticked for a learner new to the school (the new-comers-only fees are charged once, then it is cleared). */
   new_admission?: boolean;
 };
 
 /** A staff member on the roster: school admins, teachers, drivers and other staff. */
 export type RosterStaff = Pick<Profile, "id" | "full_name" | "role" | "staff_title" | "email" | "phone" | "login_id" | "photo_changed_at" | "handles_visitors"> & {
   avatar_url: string | null;
-  /** API only: the sign-in this record is linked to, if any (staff are directory records there). Supabase staff are their own profile. */
+  /** The sign-in this record is linked to, if any (staff are directory records). */
   user_id?: string | null;
 };
 
@@ -65,7 +65,7 @@ export interface LearnerDetailsChange {
   /** The class to put them in; null takes them out of it; left out, their class is left as it is (nothing about it is read or written). */
   classId?: string | null;
   boarding: boolean;
-  /** The "new admission" tick (API build only: the new-comers-only fees are charged once). Left out, the tick is left as it is. */
+  /** The "new admission" tick (the new-comers-only fees are charged once). Left out, the tick is left as it is. */
   newAdmission?: boolean;
 }
 
@@ -76,7 +76,7 @@ export interface NewLearner {
   gender: "male" | "female";
   classId: string;
   boarding: boolean;
-  /** New to the school: the new-comers-only fees are charged once at the next billing run (API build only). Left out, not ticked. */
+  /** New to the school: the new-comers-only fees are charged once at the next billing run. Left out, not ticked. */
   newAdmission?: boolean;
   /** yyyy-mm-dd, or null when not known. */
   dateOfBirth: string | null;
@@ -101,7 +101,7 @@ export async function updateStaffDetails(profileId: string, change: { fullName: 
  * An admin's answer to a photo a staff member changed themselves: keep it (clears the flag) or take it down (removing the
  * photo clears the flag too, guard_profile_self_edit).
  */
-export async function reviewStaffPhoto(profileId: string, remove: boolean): Promise<void> {
+export async function reviewStaffPhoto(_profileId: string, _remove: boolean): Promise<void> {
   throw new NotOnApiError("Reviewing a staff photo");
 }
 

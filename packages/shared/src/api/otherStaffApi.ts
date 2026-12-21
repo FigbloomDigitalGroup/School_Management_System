@@ -4,7 +4,7 @@ import { isApiError } from "./errors";
 import type { components } from "./schema";
 
 /**
- * Other staff (role "staff") on apps/api: the staff home's own record, and which menu pages the build can open for them.
+ * Other staff (role "staff") on apps/api: the staff home's own record, and which menu pages can be opened for them.
  *
  * The session's `profile.staff_title` is always null on the API (`GET /v1/auth/me` carries no job title), so the title comes from the
  * signed-in person's own staff directory record, `GET /v1/tenants/{tenantId}/staff/me`. The API says any member of the school may read
@@ -57,7 +57,7 @@ export function staffMayReadItems(areas: readonly AdminArea[]): boolean {
 /**
  * Whether the visitor log (`staff/visitors`) is for a person holding these admin areas. It is the Visitors area that gives
  * `resource.visitor.read` and `.write` (the gate's and reception's work); without it the API would answer a person's own hosted
- * visits only, which is the teacher's page, not the desk's. The Supabase app uses the same rule (App.tsx, `StaffVisitors`).
+ * visits only, which is the teacher's page, not the desk's.
  */
 export function staffMayKeepVisitors(areas: readonly AdminArea[]): boolean {
   return areas.includes("visitors");

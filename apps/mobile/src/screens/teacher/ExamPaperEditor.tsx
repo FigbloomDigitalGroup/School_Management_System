@@ -2,15 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import { CircleAlert } from "lucide-react-native";
-import { PAPER_KIND_LABEL, PHONE_UPLOAD_LIMIT_BYTES, aiCapabilities, applyPaperImport, createOnlineExamPaper, examPapersCapabilities, fetchAiStatus, fetchCurrentTermExams, fetchPaperContent, fetchTeacherClasses, fetchTeacherSubjectsForClass, flaggedQuestionsBanner, flaggedQuestionsProblem, formatFileSize, fromLocalInput, publishProblem, questionsToCheck, setPaperPublished, updateOnlineExamPaper, validatePaper, validateQuestions, type ClassGroup, type ExamPaperRow, type PaperImportDraft, type PaperKind, type PaperMode, type QuestionDraft, type ReviewQuestion, type Subject } from "@figbloom/shared";
+import { PAPER_KIND_LABEL, aiCapabilities, applyPaperImport, createOnlineExamPaper, fetchAiStatus, fetchCurrentTermExams, fetchPaperContent, fetchTeacherClasses, fetchTeacherSubjectsForClass, flaggedQuestionsBanner, flaggedQuestionsProblem, fromLocalInput, publishProblem, questionsToCheck, setPaperPublished, updateOnlineExamPaper, validatePaper, validateQuestions, type ClassGroup, type ExamPaperRow, type PaperImportDraft, type PaperKind, type PaperMode, type QuestionDraft, type ReviewQuestion, type Subject } from "@figbloom/shared";
 import { accentFor, HIT } from "../../theme";
 import { PaperImport } from "../../components/PaperImport";
 import { PillPicker } from "../../components/PillPicker";
 import { QuestionEditor } from "../../components/QuestionEditor";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import { formatDateInput, formatTimeInput, joinDateTime, splitDateTime } from "../../lib/dateInput";
-import { openExamFile } from "../../lib/examFile";
-import { PDF_OR_IMAGE, pickFile, type PickedFile } from "../../lib/pickFile";
 import type { TeacherSession } from "../../teacherNavigation";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
@@ -56,10 +54,7 @@ export function TeacherExamPaperEditor({ session, route }: { session: TeacherSes
   const [opens, setOpens] = useState(() => (paper ? splitDateTime(paper.opensAt) : tomorrowMorning()));
   const [closes, setCloses] = useState(() => splitDateTime(paper?.closesAt ?? null));
   const [duration, setDuration] = useState(paper?.durationMinutes ? String(paper.durationMinutes) : paper ? "" : "60");
-  const [picked, setPicked] = useState<PickedFile | null>(null);
-  const [removeFile, setRemoveFile] = useState(false);
   const [questions, setQuestions] = useState<ReviewQuestion[]>([]);
-  const paperCaps = examPapersCapabilities();
   const aiCaps = aiCapabilities();
   // Bloom's import is offered only where the school has switched AI on; unknown counts as off.
   const [aiOn, setAiOn] = useState(false);
@@ -131,34 +126,12 @@ export function TeacherExamPaperEditor({ session, route }: { session: TeacherSes
     );
   }), [nav]);
 
-  async function choose() {
-    setError("");
-    try {
-      const f = await pickFile("document", PDF_OR_IMAGE);
-      if (!f) return;
-      if (f.sizeBytes !== null && f.sizeBytes > PHONE_UPLOAD_LIMIT_BYTES) {
-        setError(`"${f.name}" is ${formatFileSize(f.sizeBytes)}. Files can be up to ${formatFileSize(PHONE_UPLOAD_LIMIT_BYTES)}.`);
-        return;
-      }
-      setPicked(f);
-      setRemoveFile(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open your files.");
-    }
-  }
-
-  async function openCurrentFile() {
-    if (!paper?.filePath) return;
-    try { await openExamFile(paper.filePath); }
-    catch (err) { setError(err instanceof Error ? err.message : "Could not open the file."); }
-  }
-
   async function save(publish: boolean) {
     const opensAt = joinDateTime(opens.date, opens.time);
     const closesAt = joinDateTime(closes.date, closes.time);
     if (opensAt === null) { setError("Type when the paper opens: the date as year-month-day (2026-11-09) and the time as hours:minutes (08:30)."); return; }
     if (closesAt === null) { setError("Type when it closes the same way, or empty both boxes to keep it open."); return; }
-    const hasFile = !!picked || (!!paper?.fileName && !removeFile);
+    const hasFile = !!paper?.fileName;
     const checked = validatePaper({
       kind, title, instructions, classId: classId ?? "", subjectId: subjectId ?? "", examId: examId || null, mode, body,
       opensAt: fromLocalInput(opensAt) ?? "", closesAt: fromLocalInput(closesAt),
@@ -400,7 +373,6 @@ export function TeacherExamPaperEditor({ session, route }: { session: TeacherSes
                   <Text style={{ flex: 1, fontSize: 12.5, lineHeight: 18, color: t.status.warnInk }}>{error}</Text>
                 </View>
               )}
-              {saving && !!picked && <Text accessibilityLiveRegion="polite" style={s.small}>Uploading {picked.name}. Keep the app open until it finishes.</Text>}
 
               <View style={{ gap: 8 }}>
                 {!published && (

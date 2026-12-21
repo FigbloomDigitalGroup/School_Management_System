@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchUnreadMedicalNotices, startPolling } from "@figbloom/shared";
-import { PHONE_POLL_MS, recheckMs } from "./pollEnv";
-
-const POLL_MS = 60_000;
+import { PHONE_POLL_MS } from "./pollEnv";
 
 const readListeners = new Set<() => void>();
 
@@ -27,7 +25,7 @@ export function useMedicalUnread(profileId: string): number {
         .catch(() => {});
     };
     load();
-    const stopPolling = startPolling(load, { intervalMs: recheckMs(POLL_MS, PHONE_POLL_MS.badge) });
+    const stopPolling = startPolling(load, { intervalMs: PHONE_POLL_MS.badge });
     readListeners.add(load);
     return () => { alive = false; stopPolling(); readListeners.delete(load); };
   }, [profileId]);

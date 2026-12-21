@@ -122,7 +122,7 @@ export function Gradebook() {
   const exam = examsData.find((e) => e.id === examId);
   const selectedClass = classesData.find((c) => c.id === classId);
   const scheme = gradingSchemeFor(tenant.country, selectedClass?.level ?? "secondary");
-  // The paper's total: always 100 on Supabase, the paper's own `max_score` on the new system. Grades and means are worked out as percentages.
+  // The paper's total: the paper's own `max_score`. Grades and means are worked out as percentages.
   const outOf = exam?.out_of ?? 100;
   const scoreOptions = { decimals: caps.fractionalMarks };
   const toPercent = (n: number) => (outOf === 100 ? n : Math.round((n * 1000) / outOf) / 10);

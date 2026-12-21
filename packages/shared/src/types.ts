@@ -29,8 +29,8 @@ export interface Tenant {
   country: string;           // ISO 3166-1 alpha-2, e.g. "KE" — keys the grading-scheme registry
   level: "primary" | "secondary" | "combined";
   /**
-   * False when `level` is only a stand-in: on the API build the school kind comes from the school profile, which only a school administrator may
-   * read and which may never have been filled in, so `level` then reads "secondary". Missing means it is the real value (every Supabase row).
+   * False when `level` is only a stand-in: the school kind comes from the school profile, which only a school administrator may
+   * read and which may never have been filled in, so `level` then reads "secondary". Missing means it is the real value.
    * Pickers of a class or subject level use `levelsForSchool`, which lists every level while this is false.
    */
   level_known?: boolean;
@@ -53,7 +53,7 @@ export interface Tenant {
   ai_tutor_access?: "all" | "opt_in";
   licensed_seats: number;
   payment_paybill: string | null;
-  /** The account number to give with the paybill (API build only: apps/api migration 181); optional so schools read before it existed, and the Supabase build, still type-check. */
+  /** The account number to give with the paybill (apps/api migration 181); optional so schools read before it existed still type-check. */
   payment_paybill_account?: string | null;
   payment_till: string | null;
   payment_bank_details: string | null;
@@ -112,7 +112,7 @@ export interface OrganizationTenantSummary {
   fees_billed_cents: number;
   fees_collected_cents: number;
   updated_at: string;
-  /** The school's web address. Only the new API gives it here (S11); on the API the figures above are 0 and hidden. */
+  /** The school's web address (S11); the figures above are 0 and hidden. */
   slug?: string;
 }
 
@@ -123,7 +123,7 @@ export interface OrganizationAccessLog {
   tenant_id: string | null; // null = an org-wide view, not one school
   action: string;
   accessed_at: string;
-  /** The school's name, when the new API gives it (S11: there `action` is an audit event type). */
+  /** The school's name, when the API gives it (S11: `action` is an audit event type). */
   school_name?: string | null;
 }
 
@@ -186,7 +186,7 @@ export interface Term {
   starts_on: string;
   ends_on: string;
   is_current: boolean;
-  /** API build only: the academic year the term belongs to (a screen that reads per-year data, such as the fee list, asks by it). */
+  /** The academic year the term belongs to (a screen that reads per-year data, such as the fee list, asks by it). */
   academic_year_id?: string;
 }
 
@@ -433,7 +433,7 @@ export interface Vehicle {
   last_lat: number | null;
   last_lng: number | null;
   last_ping_at: string | null;
-  /** Supabase only: the API's vehicle has no speed limit. Nothing reads it. */
+  /** The API's vehicle has no speed limit, so this is never set. Nothing reads it. */
   speed_limit_kmh?: number;
   created_at: string;
 }

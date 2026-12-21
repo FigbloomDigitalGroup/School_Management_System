@@ -42,7 +42,7 @@ export async function fetchTeacherSubjectsForClass(teacherId: string, classId: s
 
 /** Whole-school announcements, plus anything addressed to this teacher personally (e.g. a principal's reminder). */
 export async function fetchTeacherNotices(teacherId: string): Promise<NoticeInfo[]> {
-  // On the API the inbox is the signed-in person's own: it holds what reaches them and what they wrote.
+  // The inbox is the signed-in person's own: it holds what reaches them and what they wrote.
   return apiFetchNotices();
 
 
@@ -123,7 +123,7 @@ export async function fetchExamsForTerm(termId: string): Promise<Exam[]> {
 /** Existing scores for one exam+subject, keyed by student — only students with a saved row appear. */
 export async function fetchMarksForExamSubject(
   examId: string, subjectId: string, studentIds: string[],
-  /** Needed on the API (a paper belongs to a class); ignored on Supabase. */
+  /** Needed because a paper belongs to a class. */
   classId?: string,
 ): Promise<Record<string, number | null>> {
   return apiFetchMarksForExamSubject(examId, subjectId, studentIds, classId);
@@ -145,7 +145,7 @@ export async function saveExamMarks(rows: MarkRow[], classId?: string): Promise<
   return apiSaveExamMarks(rows, classId);
 }
 
-/** Records a reasoned, append-only correction to one published API mark. Supabase continues to use its existing inline edit path. */
+/** Records a reasoned, append-only correction to one published mark. */
 export async function correctPublishedMark(input: {
   examId: string; classId: string; subjectId: string; learnerId: string; score: number; reason: string;
 }): Promise<void> {
@@ -174,7 +174,7 @@ export async function fetchPublishedSubjects(examId: string, classId: string): P
   return apiFetchPublishedSubjects(examId, classId);
 }
 
-/** What the person may do with grades on this backend (on the API a plain teacher cannot open the Gradebook, and only the office publishes). */
+/** What the person may do with grades (a plain teacher cannot open the Gradebook, and only the office publishes). */
 export async function fetchGradesAccess(): Promise<GradesAccess> {
   return apiFetchGradesAccess();
 }

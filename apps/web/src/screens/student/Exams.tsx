@@ -70,7 +70,7 @@ export function StudentExams() {
         ) : !student?.classId ? (
           <EmptyState title="No class yet" body="This login is not yet linked to a class. Contact the school office." />
         ) : (
-          // On the API build the list and the paper stack on a phone-sized screen; the Supabase page keeps its two fixed columns.
+          // The list and the paper stack on a phone-sized screen.
           <div className={"grid grid-cols-1 gap-4 lg:[grid-template-columns:minmax(0,1.5fr)_minmax(0,1fr)]"} style={undefined}>
             <DataTable
               filters={

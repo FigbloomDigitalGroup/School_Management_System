@@ -46,7 +46,7 @@ interface Who {
 }
 
 /**
- * Sign-in on an API build (FIG-1907). The same two ways in as the Supabase screen: a school with a login ID and a password (every
+ * Sign-in (FIG-1907). Two ways in: a school with a login ID and a password (every
  * role but a school admin), or an e-mail and a password (school admins, organization and platform administrators). Two things
  * differ, because the API differs: it has no school search (a school is found by its exact address, the `alliance` of
  * `/s/alliance`, so the person types it; the API answers an address it does not know, and one that is suspended, the same way),

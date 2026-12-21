@@ -8,9 +8,8 @@ import { useAsync } from "../../lib/useAsync";
 import { ChildSwitcher } from "./ChildSwitcher";
 
 /**
- * The selected child's weekly timetable on the API build: the newest timetable the school has PUBLISHED for the child's class, the same
- * grid the child sees (`GET .../me/children/{learnerId}/timetable`, `apiFetchChildTimetable`). It is not on the Supabase build (its menu
- * leaves the entry out: `parentCapabilities().timetablePage`).
+ * The selected child's weekly timetable: the newest timetable the school has PUBLISHED for the child's class, the same
+ * grid the child sees (`GET .../me/children/{learnerId}/timetable`, `apiFetchChildTimetable`).
  */
 export function ParentTimetable() {
   const { child, loading: kidsLoading, error: kidsError } = useParentData();

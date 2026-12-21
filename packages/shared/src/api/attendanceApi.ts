@@ -18,7 +18,7 @@ import { apiMyStaffId, apiTeachesAClass } from "./teachingLookups";
  * Attendance on apps/api (FIG-1891): the API side of attendanceSession.ts, earlySignOut.ts, and the attendance
  * functions in teacherData.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - The API writes registers one learner per request until A4 adds a bulk write; we fan out with settlePool at
  *    concurrency 4 (max 4 requests in flight, per FIG-1891) and classify network/5xx errors as retryable WriteErrors.
  *  - Early sign-outs return `{ sign_out, collector }` together on list/get; `collector` is null for callers without
@@ -403,7 +403,7 @@ function whenForbidden<T>(fallback: T): (err: unknown) => T {
 }
 
 /**
- * Classes this teacher may act on, on the API. The same rule as the Supabase path and as the API's own
+ * Classes this teacher may act on, on the API. The same rule as the API's own
  * `teacherClassIds`: classes where the person's active staff record is the class teacher or holds an active
  * teaching assignment. Someone who teaches nothing gets no classes, and the screens say so. Never the whole
  * school: that would offer registers the API then refuses.

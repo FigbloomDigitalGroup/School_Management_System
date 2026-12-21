@@ -1,42 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
-import { setMyPassword, signOutHere, type Profile } from "@figbloom/shared";
+import { useState, type FormEvent } from "react";
+import { setMyPassword } from "@figbloom/shared";
 import { Button } from "./ui/Button";
 import { TextField } from "./ui/Field";
-
-/**
- * The password an admin handed over is only for getting in the first time:
- * until the person chooses their own, that's the only thing on screen. Every
- * account created on someone's behalf starts with must_change_password set
- * (supabase/functions/_shared/tempPassword.ts), whatever the role.
- */
-export function PasswordGate({ profile, children }: { profile: Profile; children: ReactNode }) {
-  const navigate = useNavigate();
-  const [done, setDone] = useState(false);
-  if (!profile.must_change_password || done) return <>{children}</>;
-
-  return (
-    <div className="grid min-h-screen place-items-center bg-page p-6">
-      <div className="w-full max-w-[420px] rounded-xl border border-line bg-white p-5">
-        <h1 className="text-[17px] font-semibold">Welcome, {profile.full_name.split(" ")[0]}</h1>
-        <p className="mb-4 mt-1 text-small leading-relaxed text-ink-muted">
-          The password you were given is only for signing in the first time. Choose one only you know — you'll use it with{" "}
-          {profile.login_id
-            ? <>your login ID <span className="font-mono">{profile.login_id}</span></>
-            : <span className="font-mono">{profile.email}</span>}{" "}
-          from now on.
-        </p>
-        <PasswordForm profileId={profile.id} submitLabel="Save and continue" onDone={() => setDone(true)} />
-        <button
-          onClick={() => void signOutHere().then(() => navigate("/signin", { replace: true }))}
-          className="hit mt-3 text-small font-semibold text-ink-muted"
-        >
-          Not you? Sign out
-        </button>
-      </div>
-    </div>
-  );
-}
 
 export function PasswordForm({ profileId, submitLabel, onDone }: { profileId: string; submitLabel: string; onDone: () => void }) {
   const [password, setPassword] = useState("");

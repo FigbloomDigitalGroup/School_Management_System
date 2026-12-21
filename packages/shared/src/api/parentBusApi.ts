@@ -134,7 +134,7 @@ export function rideStatusText(ride: FamilyRide): string {
   }
 }
 
-// ---------------------------------------------------------------- the phone's Bus screen, in the shapes the Supabase path gives
+// ---------------------------------------------------------------- the phone's Bus screen, in the shapes it reads
 
 let familyRidesInFlight: Promise<FamilyRide[]> | null = null;
 
@@ -146,7 +146,7 @@ function sharedFamilyRides(): Promise<FamilyRide[]> {
 
 /**
  * `myChildBus` on the API: the child's route, their own stop, the bus and where it is, from `GET .../me/transport`. Null when the child has no
- * route, as on Supabase. What the family read does not carry is left empty or null, not made up: no stops of the route (`bus.stops` is
+ * route. What the family read does not carry is left empty or null, not made up: no stops of the route (`bus.stops` is
  * empty), no coordinates for the child's stop, no driver photo or title (`bus.driver` is null), no vehicle id (the trip's id stands in for it,
  * as on the web's family page, and nothing on the family screens looks a vehicle up by it), no make, capacity or creation time.
  */
@@ -204,7 +204,7 @@ async function newestNotifications(limit: number, signal?: AbortSignal, poll = f
 const TODAY_NOTIFICATIONS = 100;
 const FEED_NOTIFICATIONS = 50;
 
-/** `listBusUpdates` on the API: today's updates for these children, newest first, at most 50 (as the Supabase read). */
+/** `listBusUpdates` on the API: today's updates for these children, newest first, at most 50. */
 export async function apiListBusUpdates(studentIds: string[], since: Date): Promise<BusUpdate[]> {
   if (!studentIds.length) return [];
   const mine = new Set(studentIds);

@@ -7,7 +7,7 @@ import { ApiParentBus } from "./ApiBus";
  * Only their own children's buses: other buses' routes would show where other
  * families' children are picked up. RLS enforces that too, not just this page.
  */
-/** On the new API the page is ApiBus.tsx (the family read has no route stops or live feed); on Supabase it is the live map below. */
+/** The page is ApiBus.tsx (the family read has no route stops or live feed). */
 export function ParentBus() {
   return <ApiParentBus />;
 }

@@ -199,7 +199,7 @@ export function registerCsv(items: InventoryItemRow[]): string {
 }
 
 /**
- * An item's price is stored in cents (a bigint on both backends; the API takes a whole number up to the largest safe integer) and
+ * An item's price is stored in cents (the API takes a whole number up to the largest safe integer) and
  * typed in major units with at most two decimals ("150", "149.50"), as the Receive form and the fee screens' money all are. These
  * two turn one into the other without floating-point arithmetic, so an unchanged box saves back the same cents.
  */
@@ -210,7 +210,7 @@ export function costInputFromCents(cents: number | null): string {
   return rest === 0 ? String(whole) : `${whole}.${String(rest).padStart(2, "0")}`;
 }
 
-/** The most characters an item's notes may hold (the API's limit; the Supabase column checks the same). */
+/** The most characters an item's notes may hold (the API's limit). */
 export const INVENTORY_NOTES_MAX = 2000;
 
 /** The most characters the note on a hand-out may hold on the API (the column's own limit; apps/api/docs/INVENTORY-ISSUES-FEES.md). */

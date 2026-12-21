@@ -9,7 +9,6 @@ import {
   apiUploadBlob,
   type StorageOwnerType,
 } from "./api/storageApi";
-import type { ParsedPaymentSms } from "./paymentSms";
 
 /** Maps logical bucket+path keys to API storage object ids created in this session. */
 const apiUploadedObjects = new Map<string, string>();
@@ -35,16 +34,13 @@ function ownerTypeForBucketPath(bucket: string, path: string): StorageOwnerType 
 }
 
 /**
- * Every stored file goes through here: upload, link, delete, download. One module, so moving Schools' files from Supabase
- * Storage to S3 is a setting, not a change in every screen.
+ * Every stored file goes through here: upload, link, delete, download. One module, so where files are kept is not a change
+ * in every screen.
  *
- * Where files are is the database's files_service row (supabase/migrations/20261110130000_files_service.sql), read once
- * when the app starts (loadFilesService) and before any file operation: no row, Supabase Storage as before; a row, S3
- * through the files API (figbloom-platform, SchoolsFiles-<env>). Web and phones switch together, with no rebuild.
- * initFiles() sets it directly (tests).
+ * Files are in S3, through the files API (figbloom-platform, SchoolsFiles-<env>; the files service is described in
+ * supabase/migrations/20261110130000_files_service.sql).
  *
- * Who may do what is the same either way: the database's rules (Supabase Storage's policies, or file_access() behind the
- * files API, which restates them). Paths and bucket names don't change.
+ * Who may do what is the database's rules (file_access() behind the files API). Paths and bucket names don't change.
  */
 
 export interface FilesConfig {
@@ -53,28 +49,6 @@ export interface FilesConfig {
   /** Where public-assets are read from (output PublicAssetsUrl) */
   publicBaseUrl: string;
 }
-
-let s3: FilesConfig | null = null;
-let loading: Promise<void> | null = null;
-
-export function initFiles(cfg: Partial<FilesConfig> | null | undefined): void {
-  s3 = cfg?.apiUrl && cfg.publicBaseUrl
-    ? { apiUrl: cfg.apiUrl.replace(/\/+$/, ""), publicBaseUrl: cfg.publicBaseUrl.replace(/\/+$/, "") }
-    : null;
-  loading = Promise.resolve();
-}
-
-/**
- * Reads where files are (the files_service row). The apps start it right after initSupabase(), so public file addresses
- * are right from the first screen; every file operation waits for it. A failed read is tried again on the next operation,
- * and that operation fails rather than guess: files put in the wrong place would be invisible to everyone else.
- */
-export function loadFilesService(): Promise<void> {
-  return Promise.resolve();
-}
-
-/** True when files are on S3 (the files API), false on Supabase Storage. */
-export const filesOnS3 = (): boolean => s3 !== null;
 
 export const PUBLIC_ASSETS_BUCKET = "public-assets";
 
@@ -111,7 +85,7 @@ export interface StoreOptions {
 }
 
 /**
- * Stores `blob` at `path` in `bucket`, as `contentType`. Nothing is overwritten unless `upsert`. On S3 the upload goes
+ * Stores `blob` at `path` in `bucket`, as `contentType`. Nothing is overwritten unless `upsert`. The upload goes
  * from the device straight to S3, on a link signed for exactly this file; big files go in parts.
  */
 export async function storeFile(bucket: string, path: string, blob: Blob, contentType: string, options: StoreOptions = {}): Promise<void> {
@@ -145,8 +119,7 @@ export async function fileLink(bucket: string, path: string, seconds = 3600, dow
 }
 
 /**
- * The address of a public file (a school's crest, an avatar). Anyone with it can see the file, as before. Synchronous, so
- * it uses what loadFilesService() has found so far (the apps start it with the client).
+ * The address of a public file (a school's crest, an avatar). Anyone with it can see the file. Synchronous.
  */
 export function publicFileUrl(path: string): string {
   const objectId = resolveApiObjectId(path);
@@ -164,7 +137,7 @@ export async function downloadFile(bucket: string, path: string): Promise<Blob> 
 // ---------------------------------------------------------------- deleting
 
 /**
- * Deletes files. As on Supabase Storage, a file the user may not delete is left alone without an error (the rules
+ * Deletes files. A file the user may not delete is left alone without an error (the rules
  * decide, e.g. payment proofs are kept); only a failure of the service itself throws.
  */
 export async function deleteFiles(bucket: string, paths: (string | null | undefined)[]): Promise<void> {
@@ -257,32 +230,5 @@ export async function upsertAssignmentSubmission(input: {
     title: input.fileName,
     original_filename: input.fileName,
   });
-  return;
-}
-
-/** Inserts a payment_proofs row after an optional file is uploaded to private-documents. */
-export async function insertPaymentProofRecord(input: {
-  tenantId: string;
-  invoiceId: string;
-  uploadedBy: string;
-  filePath: string | null;
-  fileName: string | null;
-  note?: string;
-  sms?: { text: string; parsed: ParsedPaymentSms };
-}): Promise<void> {
-  const objectId = input.filePath ? resolveApiObjectId(input.filePath) : null;
-  if (objectId) {
-    await apiCreateAttachment(
-      {
-        owner_type: "payment_proof",
-        owner_id: input.invoiceId,
-        storage_object_id: objectId,
-        kind: "document",
-        title: input.fileName ?? "Payment proof",
-        original_filename: input.fileName ?? "payment-proof",
-      },
-      input.tenantId,
-    );
-  }
   return;
 }
