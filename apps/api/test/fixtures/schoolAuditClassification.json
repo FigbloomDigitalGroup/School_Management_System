@@ -255,6 +255,8 @@
   "hr.leave.reviewed": "operations",
   "hr.leave.submitted": "operations",
   "identity.external.linked": "hidden",
+  "import.guardians.applied": "provisioning",
+  "import.guardians.previewed": "provisioning",
   "import.learners.applied": "provisioning",
   "import.learners.preview_expired": "hidden",
   "import.learners.previewed": "provisioning",

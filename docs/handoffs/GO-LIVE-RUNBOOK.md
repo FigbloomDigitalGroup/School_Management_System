@@ -107,7 +107,7 @@ The gate run did exactly this. Each step is a page on the web; nothing needs a d
 2. The school admin signs in, (optionally turns on two-step from My account), and sets up: school details, the term, classes (bulk add), subjects, class
    teachers and **teaching assignments** (who teaches which subject in which class: a teacher can only write homework, materials
    and papers for the class and subject they are assigned).
-3. **Import learners** (CSV). A guardian needs an **e-mail address** to be invited: for a guardian known only by phone, the
+3. **Import learners** (CSV), then **their guardians** (`Import guardians from CSV`, `apps/api/docs/GUARDIAN-CSV-IMPORT.md`). A guardian needs an **e-mail address** to be invited: for a guardian known only by phone, the
    office adds one on the learner's guardian row ("Add e-mail"). Then invite staff and guardians.
 4. **Timetable: add the periods, then press Publish** (class Timetable window). Until it is published, learners see no timetable.
 5. Fees: fee items, invoices, and the school's **payment details** (paybill, till or bank) so parents see how to pay.

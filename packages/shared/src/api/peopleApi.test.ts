@@ -8,8 +8,9 @@ import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type 
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { ApiError } from "./errors";
 import {
-  IMPORT_BATCH_ROWS, ImportRejectedError, LearnerPlacementError, apiAddGuardian, apiAddStaff, apiArchiveStaff, apiFetchArchivedStaff, apiImportLearners,
-  apiRestoreStaff, classOfLearners, learnersCsv, peopleErrorText, readableApiError, rosterLearnerFromApi, rosterStaffFromApi, type ImportLearnerRow,
+  GUARDIAN_IMPORT_COLUMNS, IMPORT_BATCH_ROWS, ImportRejectedError, LearnerPlacementError, apiAddGuardian, apiAddStaff, apiApplyGuardianImport, apiArchiveStaff,
+  apiFetchArchivedStaff, apiImportLearners, apiPreviewGuardianImport, apiRestoreStaff, classOfLearners, guardianImportTemplate, learnersCsv, peopleErrorText,
+  readableApiError, rosterLearnerFromApi, rosterStaffFromApi, type ImportLearnerRow,
 } from "./peopleApi";
 import { forgetApiSchools } from "./sessionApi";
 import { createMemoryTokenStore } from "./tokenStore";
@@ -770,5 +771,48 @@ describe("peopleCapabilities", () => {
     ];
     const off = Object.entries(c).filter(([k]) => !on.includes(k)).filter(([, v]) => v);
     expect(off).toEqual([]);
+  });
+});
+
+describe("importing guardians", () => {
+  const summary = { guardians_to_create: 2, links_to_create: 3, existing_guardians_linked: 0, already_linked: 0, without_email: 1, without_any_contact: 0 };
+  const checked = (over: Record<string, unknown> = {}): FakeReply => ({
+    body: { preview: { import_id: "gi-1", row_count: 3, valid_count: 3, error_count: 0, errors_truncated: false, errors: [], summary, sample_valid: [], ...over } },
+  });
+
+  it("sends the file as it is and hands back the API's reading of it", async () => {
+    const csv = "admission_no,guardian_name,relationship\n4501,Grace Wanjiku,mother";
+    boot({ [`POST ${P}/imports/guardians/preview`]: checked({ errors: [{ line: 3, message: "relationship must be mother, father or guardian" }], error_count: 1, valid_count: 2 }) });
+    const out = await apiPreviewGuardianImport(T, csv);
+    expect(api.callsTo(`POST ${P}/imports/guardians/preview`)[0]!.body).toEqual({ csv });
+    expect(out).toMatchObject({ import_id: "gi-1", error_count: 1, errors: [{ line: 3, message: "relationship must be mother, father or guardian" }], summary });
+    expect(writes()).toEqual(["POST /imports/guardians/preview"]);
+  });
+
+  it("applies a checked file by its id", async () => {
+    boot({ [`POST ${P}/imports/guardians/apply`]: { body: { result: { import_id: "gi-1", guardians_created: 2, links_created: 3, already_linked: 0, replayed: false } } } });
+    const out = await apiApplyGuardianImport(T, "gi-1");
+    expect(api.callsTo(`POST ${P}/imports/guardians/apply`)[0]!.body).toEqual({ import_id: "gi-1" });
+    expect(out).toEqual({ import_id: "gi-1", guardians_created: 2, links_created: 3, already_linked: 0, replayed: false });
+  });
+
+  it("reads a refused file in words, and a changed school as the API says it", async () => {
+    boot({ [`POST ${P}/imports/guardians/preview`]: refused("validation_error", 400, "CSV header missing required column: relationship") });
+    const err = await apiPreviewGuardianImport(T, "admission_no,guardian_name\n1,X").catch((e: unknown) => e);
+    expect(peopleErrorText(err)).toContain("CSV header missing required column: relationship");
+
+    boot({ [`POST ${P}/imports/guardians/apply`]: refused("conflict", 409, "The school's records changed since the preview (line 2: learner 4501 is archived); preview the file again") });
+    const changed = await apiApplyGuardianImport(T, "gi-1").catch((e: unknown) => e);
+    expect(changed).toMatchObject({ status: 409 });
+    expect(peopleErrorText(changed)).toContain("preview the file again");
+  });
+
+  it("gives a template with every column, in the order the API's file reads, and one mother on two rows", () => {
+    const lines = guardianImportTemplate().split("\n");
+    expect(lines[0]).toBe(GUARDIAN_IMPORT_COLUMNS.join(","));
+    expect(lines[0]).toBe("admission_no,guardian_name,relationship,phone,alt_phone,email,pays_fees");
+    expect(lines).toHaveLength(4);
+    expect(lines[1]!.split(",").slice(1, 3)).toEqual(lines[2]!.split(",").slice(1, 3));
+    expect(lines.every((l) => l.split(",").length === GUARDIAN_IMPORT_COLUMNS.length)).toBe(true);
   });
 });

@@ -286,6 +286,10 @@ export const BODY_FIXTURES: Record<string, unknown> = {
     csv: "admission_no,full_name,gender\nIM-9,Fixture,female\n",
   },
   "POST /v1/tenants/{tenantId}/imports/learners/apply": { import_id: randomUUID() },
+  "POST /v1/tenants/{tenantId}/imports/guardians/preview": {
+    csv: "admission_no,guardian_name,relationship\nIM-9,Fixture Parent,mother\n",
+  },
+  "POST /v1/tenants/{tenantId}/imports/guardians/apply": { import_id: randomUUID() },
   "POST /v1/tenants/{tenantId}/vehicles": { plate_number: "KDA123A" },
   "POST /v1/tenants/{tenantId}/transport-routes": { name: "West loop" },
   "POST /v1/auth/mfa/recovery-codes/regenerate": { code: "123456" },
