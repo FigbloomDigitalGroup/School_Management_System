@@ -1,0 +1,21 @@
+import { lazy } from "react";
+import type { ReportEntry } from "../../components/report/reportCatalog";
+import { Lazy } from "./Lazy";
+import type { AreaPages } from "./types";
+
+const ClassResultsSheet = lazy(() => import("../../screens/admin/ClassResultsSheet").then((m) => ({ default: m.ClassResultsSheet })));
+
+/**
+ * The academic reports (School reports > All reports): results as the office reads and prints them. They are opened from the School reports page,
+ * so each has a route and no menu entry of its own; Performance gates them (the Academics area), as it gates the other results screens. The API
+ * decides who may read the marks, and its refusal is shown on the page.
+ */
+export const pages: AreaPages = {
+  admin: [
+    { path: "admin/class-results", menu: "admin/performance", inMenu: false, element: <Lazy><ClassResultsSheet /></Lazy> },
+  ],
+};
+
+export const reportEntries: ReportEntry[] = [
+  { path: "admin/class-results", title: "Class results sheet", blurb: "One exam for a class: every learner's marks, total, mean, grade and position, to print or open in a spreadsheet.", group: "Academic" },
+];
