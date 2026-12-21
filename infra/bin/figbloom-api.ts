@@ -75,7 +75,7 @@ const service = new ServiceStack(app, settings.stacks.service, {
   description: `Figbloom Schools API (${settings.stage}): image, ECS Fargate API and worker, operator task, host rule on the shared load balancer, alerts`,
 });
 
-// The web app (S3 + CloudFront, in place of Vercel). Its certificate must be in us-east-1, so it is a separate context value that
+// The web app (S3 + CloudFront). Its certificate must be in us-east-1, so it is a separate context value that
 // infra/scripts/cdk.sh sets when it finds one; without it the stack is left out and the API's stacks deploy as they always did.
 // -c webDist=<the built apps/web/dist> also uploads the site (infra/scripts/cdk.sh web-release does the build and passes it).
 const webCertificateArn: string | undefined = app.node.tryGetContext("webCertificateArn");

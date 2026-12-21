@@ -2,8 +2,8 @@ import { AppState, type AppStateStatus } from "react-native";
 import { POLL_MS, setDefaultPollEnvironment, type PollEnvironment } from "@figbloom/shared";
 
 /**
- * How long the phone waits between asks on the API build, which has no push channel (apps/api: no websocket, no server-sent events), so
- * a screen that was live on Supabase asks again. The values are the owner's in Linear FIG-1907: buses every 10 s, an open chat every 5 s,
+ * How long the phone waits between asks: the API has no push channel (apps/api: no websocket, no server-sent events), so
+ * a live screen asks again. The values are the owner's in Linear FIG-1907: buses every 10 s, an open chat every 5 s,
  * lists every 30-60 s. They come from the shared POLL_MS (api/poll.ts) because the shared `subscribe*` functions use those same
  * numbers on the web too; src/lib/pollEnv.test.ts pins them to the note. Why not faster: every ask counts as activity to the API's idle
  * timer (15 min for staff, 30 for guardians, `apps/api/docs/PHONE-SESSIONS.md`) and costs battery and data.
@@ -18,14 +18,6 @@ export const PHONE_POLL_MS = {
   /** Badges on a screen that is always mounted (unread counts): 60 s, the long end of "30-60 s". */
   badge: POLL_MS.badge,
 } as const;
-
-/**
- * A recheck that a screen runs of its own beside the shared `subscribe*` helpers: `supabaseMs` is the phone's old safety-net wait (behind
- * realtime), `apiMs` the wait on the API build, where asking is the only way news arrives. Supabase builds keep their old number.
- */
-export function recheckMs(supabaseMs: number, apiMs: number): number {
-  return apiMs;
-}
 
 /** What polling needs from AppState: the real one in the app, a stand-in in tests. */
 export interface AppStateLike {

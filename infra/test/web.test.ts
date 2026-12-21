@@ -1,5 +1,5 @@
-// What must stay true of the web app's AWS hosting (lib/web-stack.ts, lib/web-headers.ts): what the site is allowed to do, what a path
-// becomes, and that it still says what apps/web/vercel.json said while that file exists. Run: npm test (in infra/).
+// What must stay true of the web app's AWS hosting (lib/web-stack.ts, lib/web-headers.ts): what the site is allowed to do and what a path
+// becomes. Run: npm test (in infra/).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -36,13 +36,6 @@ function webTemplate(config = settings, distDir?: string) {
 }
 const prod = webTemplate();
 
-// What apps/web/vercel.json still says (the file goes when Vercel does; until then the two must agree).
-type Header = { key: string; value: string };
-const vercel = JSON.parse(read("apps/web/vercel.json")) as {
-  rewrites: { source: string; destination: string }[];
-  headers: { source: string; headers: Header[] }[];
-};
-const vercelCsp = vercel.headers.flatMap((h) => h.headers).find((h) => h.key === "Content-Security-Policy")!.value;
 const directivesOf = (csp: string) => new Map(csp.split(";").map((d) => d.trim()).filter(Boolean).map((d) => { const [name, ...sources] = d.split(/\s+/); return [name!, sources] as const; }));
 
 /** CloudFront's path pattern: `*` is any run of characters, `?` one character. */
@@ -116,23 +109,22 @@ test("every response carries the security headers, and the pages nobody should f
   for (const b of noindexed) assert.equal(headersOf(policyOf(b))["X-Robots-Tag"], "noindex, nofollow", b.PathPattern);
 });
 
-test("the Content-Security-Policy is the one vercel.json had, less what the API build never uses, and fits CloudFront's limit", () => {
-  const ours = directivesOf(contentSecurityPolicy(settings, settings.account));
-  const theirs = directivesOf(vercelCsp);
-  assert.deepEqual([...ours.keys()].sort(), [...theirs.keys()].sort(), "the same directives");
-  // Nothing new except the Figbloom bar's script address; nothing removed except the Supabase and LiveKit hosts and the other stage's.
-  const added = new Set(["https://erp.figbloom.org"]);
-  const removed = (source: string) => /supabase\.co$/.test(source) || /livekit\.cloud$/.test(source) || source === "https://sms-api-staging.figbloom.org" || source.includes("374254524440");
-  for (const [name, sources] of ours) {
-    for (const s of sources) assert.ok(theirs.get(name)!.includes(s) || added.has(s), `${name}: ${s} is not in vercel.json`);
-  }
-  for (const [name, sources] of theirs) {
-    for (const s of sources) assert.ok(ours.get(name)!.includes(s) || removed(s), `${name}: ${s} was dropped`);
-  }
+test("the Content-Security-Policy lets the page reach its own API, files and Google Maps, and nothing that weakens it; it fits CloudFront's limit", () => {
+  const csp = contentSecurityPolicy(settings, settings.account);
+  const ours = directivesOf(csp);
   assert.ok(ours.get("connect-src")!.includes("https://sms-api.figbloom.org"));
-  assert.ok(ours.get("img-src")!.includes(filesOrigin(settings, settings.account)));
-  assert.ok(ours.get("frame-ancestors")!.includes("'none'"));
-  assert.ok(!contentSecurityPolicy(settings, settings.account).includes("unsafe-eval"));
+  // The private files bucket, by its exact regional address (the browser PUTs and GETs signed links there), and never a wildcard over every bucket.
+  for (const name of ["connect-src", "img-src", "media-src"]) assert.ok(ours.get(name)!.includes(filesOrigin(settings, settings.account)), `${name} has the files bucket`);
+  assert.ok(!/\*\.s3[.\w-]*amazonaws\.com/.test(csp), "no wildcard over every bucket in the region");
+  // Google Maps loads its main script from maps.gstatic.com and its tiles from *.googleapis.com; the Figbloom bar loads its script from erp.figbloom.org.
+  assert.ok(ours.get("script-src")!.includes("https://*.gstatic.com") && ours.get("script-src")!.includes("https://*.googleapis.com"));
+  assert.ok(ours.get("script-src")!.includes("https://erp.figbloom.org"));
+  assert.ok(ours.get("img-src")!.includes("https://*.googleapis.com"));
+  assert.ok(!ours.get("script-src")!.includes("'unsafe-inline'") && !ours.get("script-src")!.includes("'unsafe-eval'"));
+  assert.deepEqual(ours.get("object-src"), ["'none'"]);
+  assert.deepEqual(ours.get("frame-ancestors"), ["'none'"]);
+  assert.ok(!csp.includes("unsafe-eval"));
+  assert.ok(!/supabase\.co|livekit\.cloud/.test(csp), "the Supabase and LiveKit hosts are gone");
   // CloudFront refuses a header value over 1,783 characters (docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html).
   assert.ok(contentSecurityPolicy(settings, settings.account).length <= 1783, `${contentSecurityPolicy(settings, settings.account).length} characters`);
   assert.ok(contentSecurityPolicy(settingsFor("staging", [ORIGIN]), "374254524440").length <= 1783);
@@ -157,11 +149,11 @@ test("a path with no file extension is the app, a file is itself, and the short 
   for (const file of Object.values(STATIC_ALIASES)) assert.ok(publicFiles.has(file.slice(1)), `${file} is in apps/web/public`);
 });
 
-test("every page vercel.json rewrote still reaches the same file", () => {
-  for (const { source, destination } of vercel.rewrites) {
-    const uri = source.includes(":") ? source.replace(/\/:[A-Za-z]+[+*]$/, "/x/y") : source;
-    assert.equal(rewritten(uri), destination, `${source} -> ${destination}`);
-  }
+test("every page an e-mail from the API links to loads the app", () => {
+  // The link templates are in accountEmail.ts, which both the Resend and the SES notifier use.
+  const links = [...read("apps/api/src/modules/account/accountEmail.ts").matchAll(/\$\{linkBaseUrl\}(\/[a-z/-]+)\?/g)].map((m) => m[1]!);
+  for (const link of ["/accept-invite", "/reset-password", "/signup/verify"]) assert.ok(links.includes(link), `the e-mails link to ${link}`);
+  for (const link of new Set(links)) assert.equal(rewritten(link), "/index.html", link);
 });
 
 test("every page the web app routes on the client loads the app, and the sign-in and signed-in pages are not indexed", () => {
@@ -176,7 +168,7 @@ test("every page the web app routes on the client loads the app, and the sign-in
     const address = parts.some((p) => p.startsWith(":") || p === "*") ? `/${parts[0]}/x` : route;
     assert.equal(rewritten(address), "/index.html", route);
   }
-  // The pages vercel.json said noindex for, and the pages an e-mailed or returned-to link opens (they carry a one-time token).
+  // The pages an e-mailed or returned-to link opens (they carry a one-time token), and the sign-in and signed-in pages.
   for (const path of ["/signin", "/signup", "/signup/verify", "/org-picker", "/reset-password", "/forgot-password", "/accept-invite", "/invite", "/hr/launch", "/auth/figbloom/callback", "/auth/figbloom/signed-out", "/platform/x", "/s/alliance/admin", "/org/x/y"]) {
     assert.ok(NOINDEX_PATTERNS.some((p) => matches(p, path)), `${path} is noindex`);
   }
@@ -184,11 +176,6 @@ test("every page the web app routes on the client loads the app, and the sign-in
   for (const path of ["/", "/privacy", "/privacy.html", "/delete-account.html", "/robots.txt", "/assets/index-1a2b3c.js"]) {
     assert.ok(!NOINDEX_PATTERNS.some((p) => matches(p, path)), `${path} is not noindex`);
   }
-  // Every X-Robots-Tag source in vercel.json is covered by a pattern.
-  const noindexSources = vercel.headers.filter((h) => h.headers.some((x) => x.key === "X-Robots-Tag")).map((h) => h.source);
-  assert.ok(noindexSources.length >= 4);
-  const samples = noindexSources.flatMap((s) => (s.startsWith("/(") ? s.slice(2, -1).split("|").map((x) => `/${x}`) : [s.replace(/\/:[A-Za-z]+[+*]$/, "/x/y")]));
-  for (const path of samples) assert.ok(NOINDEX_PATTERNS.some((p) => matches(p, path)), `vercel.json's ${path} is noindex here`);
   // CloudFront takes at most 25 behaviours (cache behaviours per distribution): the noindex list plus the three file folders.
   assert.ok(NOINDEX_PATTERNS.length + 3 <= 25);
 });

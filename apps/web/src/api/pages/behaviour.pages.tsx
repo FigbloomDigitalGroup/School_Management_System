@@ -9,8 +9,7 @@ const StudentBehaviour = lazy(() => import("../../screens/student/Behaviour").th
 
 /**
  * The behaviour and discipline log (docs/web-on-api/behaviour.md): the office's page (the Discipline area), the teacher's page, and the
- * pages where a parent and a learner read what the school shares. The screens are the Supabase app's own; the data behind them branches on
- * `onApi()` in `packages/shared/src/behaviour.ts`.
+ * pages where a parent and a learner read what the school shares.
  */
 export const pages: AreaPages = {
   admin: [{ path: "admin/behaviour", element: <Lazy><AdminBehaviour /></Lazy> }],

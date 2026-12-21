@@ -104,7 +104,7 @@ only the new image allows.
 The gate run did exactly this. Each step is a page on the web; nothing needs a developer.
 
 1. **Create the school** in the platform console (the default "Single-school organization"); the school admin is invited by e-mail.
-2. The school admin signs in, **enrols two-step**, and sets up: school details, the term, classes (bulk add), subjects, class
+2. The school admin signs in, (optionally turns on two-step from My account), and sets up: school details, the term, classes (bulk add), subjects, class
    teachers and **teaching assignments** (who teaches which subject in which class: a teacher can only write homework, materials
    and papers for the class and subject they are assigned).
 3. **Import learners** (CSV), then **their guardians** (`Import guardians from CSV`, `apps/api/docs/GUARDIAN-CSV-IMPORT.md`). A guardian needs an **e-mail address** to be invited: for a guardian known only by phone, the

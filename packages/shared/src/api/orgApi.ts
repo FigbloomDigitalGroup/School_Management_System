@@ -62,7 +62,7 @@ export interface ApiOrgSchool {
 
 /**
  * A school of the organisation, with only what the API says: name, address, status and kind (K-12 or higher-ed). A school
- * with no kind, or an older API that does not send it, reads as K-12, as the Supabase screen does. The finer higher-ed
+ * with no kind, or an older API that does not send it, reads as K-12. The finer higher-ed
  * subtype and the delivery mode are not in the database, so they stay null and in-person; the figures stay 0 and hidden.
  */
 export function orgSchoolFromApi(s: ApiOrgSchool): OrganizationTenantSummary {

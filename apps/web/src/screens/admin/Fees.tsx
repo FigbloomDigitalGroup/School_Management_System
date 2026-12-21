@@ -57,8 +57,8 @@ export function Fees() {
   const term = termQ.data ?? null;
   const termId = term?.id ?? null;
   const items = useQuery(termId ? feesKey(tenant.id, "items", termId) : null, () => fetchTermFeeItems(termId!), { staleTime: 5 * 60_000 });
-  // API build: which of the term's items are regular (a fixed amount, every term, to everyone aimed at) and which are optional, once a year, for new
-  // comers, activity or transport, so the card adds up only what a learner pays every term. The Supabase build has no such fees.
+  // Which of the term's items are regular (a fixed amount, every term, to everyone aimed at) and which are optional, once a year, for new
+  // comers, activity or transport, so the card adds up only what a learner pays every term.
   const yearId = term?.academic_year_id ?? null;
   const feeDetails = useQuery(yearId ? feesKey(tenant.id, "fee-details", yearId) : null, () => apiListFees(yearId!, tenant.id), { staleTime: 60_000 });
   const groups = useQuery(feesKey(tenant.id, "yeargroups"), () => fetchSchoolYearGroups(tenant.id), { staleTime: 10 * 60_000 });
@@ -115,7 +115,7 @@ export function Fees() {
   }
 
   const feeItems = items.data ?? [];
-  // What the card adds up. On the API build only the regular fees count; if the fee details cannot be read nothing is added up rather than
+  // What the card adds up. Only the regular fees count; if the fee details cannot be read nothing is added up rather than
   // something wrong (the items are still listed).
   const split = feeDetails.data ? splitTermItems(feeItems, feeDetails.data) : null;
   const totalsUnknown = !feeDetails.loading && !feeDetails.data;
@@ -179,15 +179,15 @@ export function Fees() {
             title={`${term ? term.name : "Term"} fee items`}
             loading={termPending || (!!termId && (items.loading || (feeDetails.loading || groups.loading)))}
             items={cardItems}
-            // API build: a fee names its year by number only, so the card reads the school's year groups to say PP2 or Grade 3 and not "Form 2" or "Form 3",
-            // and groups the years that pay the same. Null on the Supabase build, which keeps its own grouping.
+            // A fee names its year by number only, so the card reads the school's year groups to say PP2 or Grade 3 and not "Form 2" or "Form 3",
+            // and groups the years that pay the same.
             yearGroups={groups.data ?? []}
             leftOut={leftOut}
             totalsUnknown={totalsUnknown}
             totalsByForm={totalsByForm}
             money={money}
             editLabel={"Edit fee structure"}
-            // On the API build the per-term list is replaced by the Fee structure sheet (one editor); the Supabase build keeps its own.
+            // The per-term list is replaced by the Fee structure sheet (one editor).
             onEdit={term ? () => (navigate(`/s/${tenant.slug}/admin/fee-structure`)) : undefined}
           />
           {largest.loading || amounts.loading || termPending ? <TableSkeleton rows={6} /> : (
@@ -483,11 +483,11 @@ function FeeWidgets({ figures, loading, money, active, onFilter }: {
 
 function FeeItemsCard({ title, loading, items, yearGroups, leftOut, totalsUnknown, totalsByForm, money, onEdit, editLabel }: {
   title: string; loading: boolean; items: FeeItem[]; money: (c: number) => string; onEdit?: () => void; editLabel: string;
-  /** The school's year groups on the API build (empty if they could not be read); null on the Supabase build. */
-  yearGroups: readonly YearGroup[] | null;
-  /** API build: what the totals leave out (optional, once a year, new comers, activity, transport), named under the list. */
+  /** The school's year groups (empty if they could not be read). */
+  yearGroups: readonly YearGroup[];
+  /** What the totals leave out (optional, once a year, new comers, activity, transport), named under the list. */
   leftOut: LeftOutGroup[];
-  /** API build: the fees' details could not be read, so no total is shown (the items are still listed). */
+  /** The fees' details could not be read, so no total is shown (the items are still listed). */
   totalsUnknown: boolean;
   totalsByForm: { key: string; label: string; day: number; boarder: number }[];
 }) {
@@ -597,7 +597,7 @@ function CollectionTable({ tenantId, termId, filter, onFilter, query, onQuery, f
   tenantId: string; termId: string; filter: CollectionFilter; onFilter: (f: CollectionFilter) => void;
   query: string; onQuery: (q: string) => void; figures: ReturnType<typeof termFigures> | null;
   money: (c: number) => string; onRecord: (r: CollectionRow) => void;
-  /** API build: sell uniform onto this learner's invoice. Absent on the Supabase build, where the button is not shown. */
+  /** Sell uniform onto this learner's invoice. Absent where the button is not shown. */
   onSellUniform?: (r: CollectionRow) => void;
 }) {
   const [typed, setTyped] = useState(query);

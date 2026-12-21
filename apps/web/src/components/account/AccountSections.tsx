@@ -14,10 +14,9 @@ export function accountBlurb(): string {
 }
 
 /**
- * The body of a "My account" page, the same for every role that has one (admin, teacher; staff and parent next). On Supabase it is
- * the person's own details, as before. On the new API the details are read-only (the API cannot change them) and the page also
- * holds the password, two-step verification and how the school reaches the person, each shown only where the backend has it
- * (accountCapabilities).
+ * The body of a "My account" page, the same for every role that has one (admin, teacher; staff and parent next). It holds the
+ * person's own details, the password, two-step verification and how the school reaches the person, each shown only where the API
+ * has it (accountCapabilities).
  */
 export function AccountSections({ nameLocked }: { nameLocked?: boolean } = {}) {
   const { profile } = useTenantSession();

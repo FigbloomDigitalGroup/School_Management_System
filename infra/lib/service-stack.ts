@@ -145,7 +145,9 @@ export class ServiceStack extends Stack {
         // The load balancer adds the client's address to X-Forwarded-For; trust exactly that one hop, from inside the VPC.
         API_TRUST_PROXY_HOPS: "1",
         API_TRUST_PROXY_CIDRS: settings.platform.vpcCidr,
-        MFA_ENFORCEMENT: "enforce",
+        // Two-step is optional: nobody is forced to set it up, and a person who turns it on is asked for the code at every sign-in
+        // (apps/api/docs/MFA-DESIGN.md, "Optional mode"). "enforce" brings back the role-based rule; "off" is refused here.
+        MFA_ENFORCEMENT: "optional",
         // E-mail through Resend (on once RESEND_API_KEY holds a real key). Account links open the web app, which
         // must be the API build by then: until the switch these links reach the Supabase site and do not work.
         ACCOUNT_EMAIL_FROM: settings.email.accountFrom,

@@ -45,7 +45,7 @@ export function asyncKey(fn: () => unknown, deps: unknown[], explicit?: string):
 
 /**
  * The one place a screen goes from "nothing yet" to "here is the real row" —
- * every screen calls a Supabase query through this and renders a Skeleton
+ * every screen calls the API through this and renders a Skeleton
  * while loading is true.
  *
  * With a cache (stale-while-revalidate): a fetch the session has already made

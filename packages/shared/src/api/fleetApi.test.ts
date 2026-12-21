@@ -4,12 +4,12 @@ import { fleetCapabilities, NotOnApiError } from "../capabilities";
 import {
   acknowledgeAlert, activeDirections, assignDriver, busFromAssignment, createRoute, createVehicle, endTrip, enqueueLocationPing, enqueueRiderMark,
   fetchTripPath, listActiveTrips, listAlerts, listAssignments, listBusesOnRoutes, listDrivers, listRouteStops, listRoutes, listTrips, listTripRiders,
-  listVehicles, markRider, myActiveTrip, myAssignment, pingLocation, replaceRouteStops, reportBreakdown, setVehicleActive, startTrip, stopsOfRiders,
+  listVehicles, markRider, myActiveTrip, myAssignment, pingLocation, replaceRouteStops, reportBreakdown, startTrip, stopsOfRiders,
   subscribeVehiclePositions, undoRiderMark,
 } from "../fleet";
 import { isRetryable, WriteQueue, type QueuedWrite } from "../queue";
 import { sendQueuedWrite } from "../queueSend";
-import { assignStudentToRoute, listRouteRiders, listRoutesWithStops, saveRebuiltStops, setLearnerHome } from "../routePlanning";
+import { assignStudentToRoute, listRoutesWithStops, setLearnerHome } from "../routePlanning";
 import { fetchRouteTrace } from "../routeTrace";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
@@ -185,11 +185,8 @@ describe("saving a route's stops, a learner's home and a learner's route", () =>
 });
 
 describe("what the API still cannot do throws NotOnApiError, and nothing is asked", () => {
-  it("a vehicle's active flag, who rides a route, rebuilding stops from homes, and a mark of 'expected'", async () => {
+  it("a mark of 'expected'", async () => {
     boot({});
-    await expect(setVehicleActive(V1, false)).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(listRouteRiders(R1)).rejects.toBeInstanceOf(NotOnApiError);
-    await expect(saveRebuiltStops(R1, [])).rejects.toBeInstanceOf(NotOnApiError);
     await expect(markRider({ tenantId: T, tripId: TRIP, studentId: L1, stopId: null, status: "expected", markedAt: "2026-11-24T06:00:00Z" })).rejects.toBeInstanceOf(NotOnApiError);
     expect(api.calls).toHaveLength(0);
   });

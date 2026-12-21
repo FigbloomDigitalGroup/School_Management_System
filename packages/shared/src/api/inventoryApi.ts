@@ -24,8 +24,8 @@ import { byYear, classGroupFromApi, currentAcademicYear } from "./setupApi";
 /**
  * Inventory on apps/api: the API side of inventory.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
- *  - An item carries `purchased_on`, `unit_cost_cents` (whole cents) and `notes` (W1.6), read and written like Supabase's.
+ * Handled here rather than in the screens:
+ *  - An item carries `purchased_on`, `unit_cost_cents` (whole cents) and `notes` (W1.6), read and written.
  *  - An edit is `PATCH /inventory/items/{itemId}`, and only the fields that differ from what the server holds now are sent
  *    (the API audits the names of the fields it is sent). The PATCH never changes the count or the tracking type: a count
  *    moves only by a stock movement (`recordStockMovement`). A written-off item cannot be edited until `POST .../unretire`

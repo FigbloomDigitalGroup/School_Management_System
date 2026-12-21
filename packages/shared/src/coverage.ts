@@ -38,10 +38,6 @@ export function currentWeekDates(now: Date = new Date(), timeZone?: string): Wee
   return out;
 }
 
-export async function fetchTeachersOnLeaveForDate(tenantId: string, date: string): Promise<Set<string>> {
-  throw new NotOnApiError("Cover for teachers on leave");
-}
-
 export interface CoverageAssignment {
   coveringTeacherId: string | null; // null = deliberately left as a free period
   coveringTeacherName: string | null;
@@ -62,29 +58,12 @@ export interface CoverageItem {
   assignment: CoverageAssignment | null;
 }
 
-/** Every period on one weekday/date whose assigned teacher is on approved
- *  leave that day, with substitute candidates drawn from who else
- *  specializes in that subject (teacher_subjects) — never the absent
- *  teacher, never someone also out that day, never someone teaching or
- *  already covering another class at that time. */
-export async function fetchCoverageForDate(tenantId: string, weekday: Weekday, date: string): Promise<CoverageItem[]> {
-  throw new NotOnApiError("Period coverage");
-
-
-
-
-
-  // Who is teaching which classes at each time, from this weekday's timetable: a teacher teaching another class then, or already asked to
-  // cover another class then, cannot be offered this one (FIG-1434).
-
-}
-
 /** Records the principal's decision for one coverage gap — a specific
  *  substitute, or that the period just runs free (covering=null). Notifies
  *  the new substitute in-app, and tells the one who had it before when it is
  *  taken away or given to someone else (FIG-1434). A teacher who is teaching
  *  another class at that time is refused here as well as left out of the list. */
-export async function assignCoverage(input: {
+export async function assignCoverage(_input: {
   tenantId: string; assignedBy: string;
   item: Pick<CoverageItem, "date" | "classId" | "className" | "subjectId" | "subjectName" | "time" | "absentTeacherId">;
   coveringTeacherId: string | null;
@@ -100,6 +79,6 @@ export async function assignCoverage(input: {
  *  ordered by date then time — what the Dashboard's "Needs cover" card and
  *  the Timetable's per-day flag are both built from, so leave requested for
  *  a day later this week shows up now, not only once that day arrives. */
-export async function fetchCoverageThisWeek(tenantId: string, timeZone?: string): Promise<CoverageItem[]> {
+export async function fetchCoverageThisWeek(_tenantId: string, _timeZone?: string): Promise<CoverageItem[]> {
   throw new NotOnApiError("Period coverage");
 }

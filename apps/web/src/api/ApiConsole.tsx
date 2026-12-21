@@ -38,17 +38,16 @@ function ApiAdminHome({ session }: { session: SchoolSession }) {
 export { API_ADMIN_PAGES, API_STAFF_PAGES, API_TEACHER_PAGES };
 
 /**
- * The console of a person with admin access: the same shell, menu and page gate as the Supabase app's AdminShell
- * (App.tsx), without the parts that read Supabase (unread counts, the visitor alerts). The guide and the Ask Bloom button run on /ai/query. Full admins see
+ * The console of a person with admin access: its shell, menu and page gate. The guide and the Ask Bloom button run on /ai/query. Full admins see
  * every page this build has; teachers and other staff see their areas, and organization delegates see only their delegated areas. The "HR & Payroll" side item
- * (`sideActions`, lib/useHrItem.ts) is in all three shells, as on Supabase: it asks the API whether the hand-off is on and shows only then.
+ * (`sideActions`, lib/useHrItem.ts) is in all three shells: it asks the API whether the hand-off is on and shows only then.
  */
 function AdminPage({ page, session, children }: { page: string; session: SchoolSession; children: ReactNode }) {
   const nav = useNavigate();
   const access = adminAccessFor(session.profile.role, session.adminAreas, session.actingForTenant, session.delegatedOrgConsole);
   const leaveAccess = useHrLeaveAccess(session);
   const hrItem = useHrItem(session);
-  // The guide (and the School assistant's chat) exist only where Bloom is on for the school, as on the Supabase build. While this is
+  // The guide (and the School assistant's chat) exist only where Bloom is on for the school. While this is
   // being read, or when it cannot be read, the guide stays: it then says why it cannot answer.
   const { data: ai, loading: aiLoading } = useAsync(() => fetchAiStatus(session.tenant.id).catch(() => null), [session.tenant.id]);
   if (!mayOpenAdminPage(access, page) || (session.delegatedOrgConsole && (page === "admin/my-hr" || page === "admin/leave-to-approve"))) return <Navigate to={`/s/${session.tenant.slug}/admin`} replace />;
@@ -103,7 +102,7 @@ function TeacherPage({ session, children }: { session: SchoolSession; children: 
 
 /**
  * The console of other staff (role "staff"): the librarian, the nurse, the receptionist. Its own menu (NAV.staff, cut down to the
- * pages `staff-shell.pages.tsx` registers) and, for someone holding admin areas, the same "Staff | Admin" switch as the Supabase app.
+ * pages `staff-shell.pages.tsx` registers) and, for someone holding admin areas, the "Staff | Admin" switch.
  */
 function StaffPage({ session, children }: { session: SchoolSession; children: ReactNode }) {
   // The job title is the person's own staff record: the session carries none on the API. Until it is read (or if it cannot be), "Staff".
@@ -172,7 +171,7 @@ export function ApiConsole({ session, onSignOut }: { session: SchoolSession; onS
     return <ApiOverview session={session} onSignOut={onSignOut} inShell={false} />;
   }
 
-  // Other staff who hold admin areas open in their own console, as on Supabase, and switch to the admin one.
+  // Other staff who hold admin areas open in their own console and switch to the admin one.
   const home = `/s/${session.tenant.slug}/${isStaff ? "staff" : "admin"}`;
   const page = (to: string, element: ReactNode) => <AdminPage page={to} session={session}>{element}</AdminPage>;
   return (
@@ -181,7 +180,7 @@ export function ApiConsole({ session, onSignOut }: { session: SchoolSession; onS
       {adminPageDefs
         .filter((p) => !pageIsNotForInstitution(p.path, session.tenant.institution_type))
         .map((p) => <Route key={p.path} path={p.path} element={page(p.menu ?? p.path, p.element)} />)}
-      {/* A teacher who holds admin areas lands in this console and has no console switch on the API build yet: their teacher
+      {/* A teacher who holds admin areas lands in this console and has no console switch yet: their teacher
           pages are reachable by address only. */}
       {(session.delegatedOrgConsole ? [] : teacherPageDefs)
         .filter((p) => p.inAdminConsole !== false)

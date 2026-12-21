@@ -58,7 +58,8 @@ describe("migration 184 on a database that already has fee items, stops and ride
     const item = (await q(`SELECT id FROM finance_fee_items WHERE tenant_id = $1 AND name = 'School fees'`, [tA])).rows[0].id as string;
     await q(`INSERT INTO finance_invoice_lines (tenant_id, invoice_id, fee_item_id, name, amount_minor) VALUES ($1, $2, $3, 'School fees', 1250000)`, [tA, inv, item]);
 
-    const NEW = ["fare_band_id", "trip", "unit_period", "unit_count"];
+    // education_level: added to both fee tables by migration 187 (NULL on every row that existed), which this run also applies
+    const NEW = ["fare_band_id", "trip", "unit_period", "unit_count", "education_level"];
     const snapshot = async (table: string) =>
       (await q(`SELECT md5(string_agg((to_jsonb(r) - ${NEW.map((c) => `'${c}'`).join(" - ")})::text, '|' ORDER BY r.id)) AS h, count(*)::int AS n FROM ${table} r`)).rows[0] as { h: string; n: number };
     const tables = ["finance_fees", "finance_fee_items", "route_stops", "learner_transport", "finance_invoices", "finance_invoice_lines", "learners"];

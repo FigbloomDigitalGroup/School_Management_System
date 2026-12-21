@@ -8,9 +8,9 @@ A one-page operational guide for school administrators starting on **https://sch
 
 Each step runs in the web console; no developer is needed once your school exists.
 
-1. **Accept your invitation & enrol two-step sign-in**
+1. **Accept your invitation (and, if you want it, turn on two-step sign-in)**
    - Open your invitation e-mail (valid 72 hours), set a password, and sign in.
-   - Enrol two-step verification (authenticator app) immediately — required for school administrators and anyone granted the **Fees** area. Save your recovery codes in a safe place.
+   - Two-step verification (authenticator app) is your choice. We recommend it for school administrators and anyone granted the **Fees** area. To turn it on, open **My account → Two-step verification → Set up**, and save your recovery codes in a safe place. Once it is on, you are asked for a code every time you sign in.
 2. **Configure school basics (`School settings`)**
    - Set **Term dates** (the current term must be active before taking attendance, billing, or running exams).
    - Upload the school crest, and enter **Payment methods** (Paybill, Till, or bank details + payment notes — requires confirming your password).

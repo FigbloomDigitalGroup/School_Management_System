@@ -14,7 +14,7 @@ platform's exports ([`lib/platform.ts`](lib/platform.ts)):
 |---|---|
 | `SchoolsApiData-prod` | PostgreSQL 16 on RDS, the generated secrets, the private files bucket ([File storage](#file-storage-s3)), and the security groups that decide who may reach the database. Termination protected. The database has deletion protection and takes a snapshot on removal. Secrets and the bucket are kept even if the stack goes. |
 | `SchoolsApi-prod` | The image (built from `infra/api/Dockerfile`), the ECS cluster, the **api** service (2 tasks), the **worker** service (1 task), the **ops** task definition for one-off commands (plus, only in a deploy given `-c opsRun`, the custom resource that starts it), and the host rule on the shared load balancer. |
-| `SchoolsWeb-prod` | The web app on AWS instead of Vercel: a private S3 bucket behind CloudFront at `schoolmanagement.figbloom.org` ([The web app](#the-web-app-s3--cloudfront)). Termination protected. Added only when its certificate exists (`infra/scripts/cdk.sh` looks for it). |
+| `SchoolsWeb-prod` | The web app on AWS: a private S3 bucket behind CloudFront at `schoolmanagement.figbloom.org` ([The web app](#the-web-app-s3--cloudfront)). Termination protected. Added only when its certificate exists (`infra/scripts/cdk.sh` looks for it). |
 
 `api/entrypoint.mjs` is the container's entrypoint. It builds each process's database URL from what ECS
 injects, so a process gets only its own credential. Modes: `api`, `worker`, `release`, `bootstrap-admin`, `mfa-reset`,
@@ -69,23 +69,23 @@ Needs:
    curl -X POST https://sms-api.figbloom.org/v1/auth/password-reset/complete \
      -H 'content-type: application/json' -d '{"token":"<token>","password":"<a long password>"}'
    ```
-   Then sign in and enrol two-step (required for platform administrators). The token is also in the
+   Then sign in and, if you want it, turn on two-step from the avatar menu (optional since 2026-12-21; `MFA_ENFORCEMENT=optional`). The token is also in the
    `/figbloom/schools-api/ops` log group for 7 days; once used it is worthless.
 
 ## The web app (S3 + CloudFront)
 
-The web app (`apps/web`, built for the API: `VITE_BACKEND=api`) is served from AWS, not Vercel. `SchoolsWeb-prod` is a **private S3 bucket
+The web app (`apps/web`, built for the API: `VITE_BACKEND=api`) is served from AWS. `SchoolsWeb-prod` is a **private S3 bucket
 behind CloudFront** at **https://schoolmanagement.figbloom.org** (`settings.webOrigins[0]`, the address the API already allows and e-mails
 link to). The code is `lib/web-stack.ts` (the resources) and `lib/web-headers.ts` (headers and path rules); `test/web.test.ts` pins both.
 
 - Only the distribution can read the bucket (origin access control). No website endpoint, no public access, plain HTTP refused.
 - A path with no file extension is a page of the app and loads `index.html` (the app routes on the client); a path with an extension is
   a file, and a missing one is a 404 that shows `404.html`. `/privacy` and `/delete-account` keep their short addresses (the policy's
-  own canonical link, the store listings). So a **new app route needs no rewrite**, which `vercel.json` needed.
-- The headers of `apps/web/vercel.json` are on every response (HSTS, frame, nosniff, referrer policy, Content-Security-Policy), and
-  `X-Robots-Tag: noindex` on the sign-in, invitation, Figbloom return and signed-in pages. The policy differs from `vercel.json`'s in
-  four ways: no Supabase hosts, no LiveKit hosts (calls and live classes are off at launch), this stage's API and files bucket only,
-  and `https://erp.figbloom.org` for the Figbloom bar's script. CloudFront refuses a header value over 1,783 characters; the test keeps it under.
+  own canonical link, the store listings). So a **new app route needs no rewrite**.
+- The security headers are on every response (HSTS, frame, nosniff, referrer policy, Content-Security-Policy), and
+  `X-Robots-Tag: noindex` on the sign-in, invitation, Figbloom return and signed-in pages. The policy allows this stage's API and
+  files bucket only, Google Maps, and `https://erp.figbloom.org` for the Figbloom bar's script (no Supabase or LiveKit hosts: calls
+  and live classes are off at launch). CloudFront refuses a header value over 1,783 characters; the test keeps it under.
 - Hashed files (`assets/`) are cached for a year, pictures for a day, pages not at all. A release uploads the files first and the pages
   last, then clears CloudFront's copies. Nothing is deleted, so a tab left open on last release still finds its files.
 - DNS for `figbloom.org` is at **cloudoon, not Route 53**: the stack makes no DNS record. It prints the name to point the address at.
@@ -94,7 +94,7 @@ Rough cost: a few dollars a month at a school's traffic (CloudFront price class 
 
 ### First deployment
 
-None of this changes what visitors see: they keep reaching Vercel until the DNS record in step 5 is changed.
+Production has been through these steps; a new stage follows them again. Visitors keep reaching whatever the address pointed at before until the DNS record in step 5 is changed.
 
 1. **Certificate, in us-east-1** (CloudFront reads certificates only from there). Add its validation CNAME at the figbloom.org DNS host and keep it forever:
    ```sh
@@ -106,11 +106,11 @@ None of this changes what visitors see: they keep reaching Vercel until the DNS 
    (`dxxxx.cloudfront.net`) is the name to point DNS at. CloudFront takes several minutes to create a distribution.
 3. **Release the site.** `sh infra/scripts/cdk.sh web-release` builds `apps/web` with `VITE_BACKEND=api VITE_API_URL=https://sms-api.figbloom.org` and uploads it.
    The Google keys the build reads (`VITE_GOOGLE_MAPS_API_KEY`, `VITE_GOOGLE_OAUTH_CLIENT_ID`, `VITE_GOOGLE_PICKER_API_KEY`, `VITE_GOOGLE_CLOUD_PROJECT_NUMBER`,
-   `VITE_MAX_UPLOAD_MB`) come from the environment or `apps/web/.env.production.local`; they are the values in the Vercel project's settings. Needs Node and `npm ci` at the repository root.
+   `VITE_MAX_UPLOAD_MB`) come from the environment or `apps/web/.env.production.local`. Needs Node and `npm ci` at the repository root.
 4. **Try it before anyone is sent to it.** Look up a CloudFront address (`nslookup <DistributionDomainName>`), put `<that IP> schoolmanagement.figbloom.org` in your own hosts file,
    and use the site in a browser: the certificate, the API calls, the file uploads and sign-in then behave exactly as they will after the switch. Remove the line afterwards.
-5. **The switch.** A day before, lower the TTL of the `schoolmanagement` record at cloudoon to 60 seconds. Then change that record from Vercel's name to `DistributionDomainName`.
-   **Rolling back** is changing it back to Vercel's name; keep the Vercel project until the AWS site has run for a while.
+5. **The switch.** A day before, lower the TTL of the `schoolmanagement` record at cloudoon to 60 seconds. Then change that record from its old target to `DistributionDomainName`.
+   **Rolling back** is changing it back to the old target.
 
 Releasing a new version of the site later is `sh infra/scripts/cdk.sh web-release` again.
 
@@ -183,7 +183,8 @@ An operator command runs once in the **ops task**, as the database owner:
   Each entry is `{role, name, login_id?, email?, areas?, title?}`; `role` is `school_admin`, `teacher`, `staff`, `driver`, `parent`, `student` or `org_admin`. A parent's
   guardian must already be linked to a learner. Up to 60 entries (the task override is limited to about 8 KB). Read the `TOKEN` lines in the ops log stream, call
   `POST /v1/auth/password-reset/complete` for each at once, then run a plain `cdk.sh deploy` to remove the one-off resource. Administrators, a group owner and anyone
-  holding the Fees area are always asked for two-step sign-in (an authenticator app). For a demo school that is the wrong ask, so add `DEMO_STEP_CODE=123456` (exactly
+  holding the Fees area are asked for two-step sign-in (an authenticator app) once they have set it up (it is optional since 2026-12-21, `MFA_ENFORCEMENT=optional`;
+  under `enforce` they are always asked). For a demo school that is the wrong ask, so add `DEMO_STEP_CODE=123456` (exactly
   six digits) to the run: each entry the API would ask for a code (it asks the database itself) gets that ONE fixed code instead, the sign-in screens show the code
   prompt, and the same code works every time. It also applies to accounts made by an earlier run, active or not, and never touches a password (so re-run the same
   entries with just this variable to add it to logins that already exist). It refuses an account that reaches anything outside the one demo school (a platform role, a
@@ -210,7 +211,7 @@ An operator command runs once in the **ops task**, as the database owner:
   Read the ops log stream, then run a plain `cdk.sh deploy` to remove the one-off resource. **The hash passes through the deploy**, the one deliberate
   exception to "never a secret" above: it is salted and is not the password, but it stays in the CDK template copy in the bootstrap bucket and in the
   CloudFormation and ECS records of that run, so use it for one school and one run, and treat those places as you treat the database. The new administrator is
-  asked to set up two-step sign-in at the first sign-in (every school administrator and organization administrator is), which the old system did not ask.
+  asked to set up two-step sign-in at the first sign-in only where the API runs with `MFA_ENFORCEMENT=enforce`; under `optional` (production since 2026-12-21) they choose.
 - `session-hmac status`: keys and replay nonces.
 - `session-hmac verify`: does the secret store's key match the database?
 - `release`: run the release step by hand.
@@ -300,9 +301,9 @@ credentials itself, and never signs a link that would outlive them). Do **not** 
 Still to do before anything is stored:
 
 1. **Deploy and check.** After the deploy, the API log has no `storage_credentials_unavailable` line when a file is requested.
-2. **Content-Security-Policy.** `apps/web/vercel.json` must allow the bucket's regional address,
+2. **Content-Security-Policy.** `infra/lib/web-headers.ts` must allow the bucket's regional address,
    `https://figbloom-schools-api-files-<account>-eu-west-1.s3.eu-west-1.amazonaws.com`, in `connect-src` (the browser's PUT
-   and GET) and in `img-src` (photos and the school crest). Done in `apps/web/vercel.json` for both stages' buckets (docs/web-on-api/content-security-policy.md).
+   and GET) and in `img-src` (photos and the school crest). Done there for each stage's own bucket (docs/web-on-api/content-security-policy.md).
 3. **The web and the records.** Nothing is stored yet, because no record links a file (`homework_items`,
    `learning_materials`, `online_exam_papers`, payment proofs and so on have no `storage_object_id`), and no web screen
    starts an upload. See "Not done here" in `apps/api/docs/STORAGE-OWNER-TYPES.md`.
@@ -392,7 +393,7 @@ Rough cost: about **$45 a month** (database ~$15, one API task and one worker ta
 
 What staging needs before its first deploy, none of which the code can do:
 
-1. **A web address for staging's web app** (a Vercel project of its own built with `VITE_BACKEND=api`, `VITE_API_URL=https://sms-api-staging.figbloom.org`). It is passed as `WEB_ORIGIN`: the API allows browsers from it and e-mails link to it, so it must be decided first.
+1. **A web address for staging's web app** (a site of its own, built with `VITE_BACKEND=api`, `VITE_API_URL=https://sms-api-staging.figbloom.org`). It is passed as `WEB_ORIGIN`: the API allows browsers from it and e-mails link to it, so it must be decided first.
 2. **A certificate** for `sms-api-staging.figbloom.org` in the staging account (`aws acm request-certificate`), its validation CNAME added at the figbloom.org DNS host, and later `sms-api-staging` made a CNAME to the `LoadBalancerDns` output of `Edge-staging`.
 3. **Permission to add one security-group rule to the shared staging load balancer.** Its group allows no outbound traffic except each app's own rule (ports 8000, 5000, 3001 and 3000 today); the stack adds `EdgeEgressToApi` (port 4100), exactly as it did in production. That is a change to a shared resource: read the diff and agree first.
 4. **A Resend key** in `figbloom/schools-api/resend-api-key` of the staging account if staging should send e-mail (otherwise e-mail stays off and codes are handed to whoever issues them).

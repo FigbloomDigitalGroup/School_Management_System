@@ -12,7 +12,7 @@ import { mayReadSchoolAcademics } from "./teachingLookups";
 /**
  * Learning materials on apps/api: the API side of `materials.ts`.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * What the API gives, handled here rather than in the screens:
  *  - `GET /learning-materials` and `POST /learning-materials` store metadata only (`storage_status: "metadata_only"`):
  *    `title`, `description`, `class_id`, `subject_id`, optional HTTPS `url`, and lifecycle timestamps. There are no uploaded files.
  *  - A new material is a DRAFT (migration 127): `published_at` is null and families read only published, non-archived rows. The
@@ -149,13 +149,13 @@ export async function apiArchiveLearningMaterial(tenantId: string, materialId: s
  * The family read is keyed by the CHILD, not the class (`GET .../me/children/{learnerId}/materials`, the materials of the child's
  * current-year class, published and not archived, newest first, at most 200: a parent reads only their own children's, a learner their own).
  * So the class id is turned into a learner the caller may read: their own child (or, for a learner, themselves) who is in that class.
- * A class none of them is in has nothing for this caller: an empty list, as Supabase's row security gives, and no call is made.
+ * A class none of them is in has nothing for this caller: an empty list, and no call is made.
  * Two children of one parent in the same class read the same list, so the first is asked.
  *
- * Differences from Supabase, handled here:
+ * What the API gives, handled here:
  *  - The API stores metadata only: a row is a link when it has a `url`, otherwise a document with no file to open (`filePath`,
  *    `mimeType` and `sizeBytes` are null), as `apiFetchMaterials` shows the staff the same rows.
- *  - A material with no subject is filed under "General", as the family's materials card on the web names it (Supabase's is "—").
+ *  - A material with no subject is filed under "General", as the family's materials card on the web names it.
  *  - `publishedAt` is the time the teacher or office published it, `createdAt` when the draft was made; the list is sorted newest
  *    published first here too, whatever order the server answers in.
  */

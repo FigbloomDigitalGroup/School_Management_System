@@ -88,7 +88,7 @@ export type { PaymentProof };
 /**
  * Proof against one invoice — guardians and learners send their own, staff
  * can too. A bank-slip/receipt photo, the confirmation SMS pasted as text
- * (parsed by parsePaymentSms), or both. On the API build it is the pasted message only (the API has no file
+ * (parsed by parsePaymentSms), or both. It is the pasted message only (the API has no file
  * storage): a file is refused, never dropped, and the form (`paymentProofFiles` off) does not offer one.
  */
 export async function uploadPaymentProof(input: {

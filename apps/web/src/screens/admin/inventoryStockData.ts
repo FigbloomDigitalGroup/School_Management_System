@@ -68,8 +68,7 @@ export function useStockRange(tenantId: string, period: ReportPeriod) {
   // the flags always look at the last eight weeks up to the period's end, whatever the period:
   // long enough for a baseline and a 4-week trend, short enough to stay quick (a whole year timed out)
   const flags = flagWindow(range.to);
-  // On the API a person who holds only the Inventory area may not read the term's dates, so "This term" is offered only when they are known
-  // (the Supabase build always offers it, as before).
+  // A person who holds only the Inventory area may not read the term's dates, so "This term" is offered only when they are known.
   const termAvailable = !termDatesNeedAcademics || term.loading || !!term.data;
   return { ready, range, flagFrom: flags.from, flagTo: flags.to, termAvailable };
 }
@@ -116,9 +115,8 @@ export function useMealTrend(tenantId: string) {
 }
 
 /**
- * Whether charging families for lost or damaged items is offered, and what has been charged shown: the capability, and on the API
- * build the Fees area's permissions (a person with only Inventory would be refused by every charge, so is not offered one). On Supabase
- * it is the capability alone, known at once, as before.
+ * Whether charging families for lost or damaged items is offered, and what has been charged shown: the capability, and the Fees
+ * area's permissions (a person with only Inventory would be refused by every charge, so is not offered one).
  */
 export function useCanChargeToFees(tenantId: string): boolean {
   const on = inventoryCapabilities().chargeToFees;

@@ -12,7 +12,7 @@ import { classGroupFromApi, currentAcademicYear } from "./setupApi";
 /**
  * Announcements on apps/api (FIG-1891): the API side of adminAnnouncements.ts.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * How the API behaves, handled here rather than in the screens:
  *  - Creating an announcement always makes a draft; sending now creates it and then calls POST .../publish.
  *  - Publishing enqueues push notifications on the server when "push" is among the channels, so sendAnnouncementPush is a no-op.
  *  - The API requires "in_app" among channels; SMS and email are deferred on the server (skipped_no_provider) and hidden by capabilities.
@@ -68,8 +68,8 @@ async function listClassesForComposer(tenantId: string): Promise<Pick<ClassGroup
 }
 
 /**
- * The composer's headcounts from the API's reach read. "Staff" is every role the composer's "All staff" sends to (teachers included,
- * as on Supabase); a class or year group counts parents + learners + staff, because that is who the server shows it to.
+ * The composer's headcounts from the API's reach read. "Staff" is every role the composer's "All staff" sends to (teachers included);
+ * a class or year group counts parents + learners + staff, because that is who the server shows it to.
  */
 export function reachFromApi(r: ApiReach, years: YearGroup[]): Pick<AnnouncementsData, "byRole" | "reachByClass" | "reachByYear"> {
   const roleCount = (role: string) => r.roles.find((x) => x.role === role)?.accounts ?? 0;

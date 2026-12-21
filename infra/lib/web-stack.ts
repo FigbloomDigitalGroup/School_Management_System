@@ -30,14 +30,14 @@ export interface WebStackProps extends StackProps {
 export const webStackName = (config: Pick<Settings, "stage">) => `SchoolsWeb-${config.stage}`;
 
 /**
- * The web app (`apps/web`, built for the API: `VITE_BACKEND=api`) served from AWS instead of Vercel: a private S3 bucket behind
+ * The web app (`apps/web`, built for the API: `VITE_BACKEND=api`) served from AWS: a private S3 bucket behind
  * CloudFront, at the stage's web address (`settings.webOrigins[0]`, which is also the address the API allows and e-mails link to).
  *
  *  - The bucket is private; only this distribution can read it (origin access control). Nothing is public, there is no website
  *    endpoint, and plain HTTP is refused.
  *  - A viewer-request function sends every path with no file extension to `index.html` (the app routes on the client) and keeps the
  *    short addresses of the policy pages (lib/web-headers.ts). A path with an extension is a file, and a missing one is a 404.
- *  - The headers of apps/web/vercel.json (HSTS, frame, nosniff, referrer, Content-Security-Policy) are sent on every response, and
+ *  - The security headers (HSTS, frame, nosniff, referrer, Content-Security-Policy) are sent on every response, and
  *    `X-Robots-Tag: noindex` on the sign-in, invitation and signed-in pages.
  *  - The stack holds no data that cannot be rebuilt from `apps/web`: it is a cache of a build. Production's bucket is still kept on
  *    deletion, so a mistaken teardown does not take the live site's files with it.

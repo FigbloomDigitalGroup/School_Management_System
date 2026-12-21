@@ -2,11 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend, resetBackend } from "../backend";
 import { isNotOnApiError, reportCardsCapabilities } from "../capabilities";
 import { competencyKey, fetchCompetencyRatings, saveCompetencyRating } from "../competencies";
-import {
-  defaultReportCardOptions, fetchClassReportCards, fetchMyReportCards, fetchReportCardSetup, fetchTermExams,
-  fetchUnpublishedMarks, prepareClassReportCards, saveReportCards,
-  setReportCardsPublished,
-} from "../reportCards";
+import { fetchClassReportCards, fetchMyReportCards, fetchReportCardSetup, fetchTermExams, fetchUnpublishedMarks, saveReportCards, setReportCardsPublished } from "../reportCards";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { apiCanWriteCompetencyRatings, apiPublishClassReportCard, resetCompetencyRatingVersions } from "./reportCardsApi";
@@ -108,15 +104,6 @@ describe("capabilities & unsupported writes", () => {
 
   it("throws NotOnApiError for Supabase-only report card operations on API", async () => {
     boot({});
-    const dummyInput = {
-      tenantId: T,
-      school: { name: "Test", county: null, country: "KE", logoUrl: null, accent: "#17402A" },
-      termId: TERM1,
-      classId: CLS1,
-      examIds: [],
-      options: defaultReportCardOptions("kcse"),
-    };
-    await expect(prepareClassReportCards(dummyInput)).rejects.toSatisfy(isNotOnApiError);
     await expect(setReportCardsPublished([RC1], false)).rejects.toSatisfy(isNotOnApiError);
     await expect(fetchMyReportCards([L1])).rejects.toSatisfy(isNotOnApiError);
     expect(api.calls).toHaveLength(0);

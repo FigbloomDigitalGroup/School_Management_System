@@ -76,7 +76,7 @@ export interface AnnouncementsData {
   reachByClass: Map<string, Reach>;
   recent: RecentAnnouncement[];
   /**
-   * False when the headcounts could not be read (the API build, when the reach read is refused or fails): the composer then shows no
+   * False when the headcounts could not be read (when the reach read is refused or fails): the composer then shows no
    * number rather than a zero. Absent means known.
    */
   reachKnown?: boolean;
@@ -141,7 +141,7 @@ export async function sendAnnouncementPush(announcementId: string): Promise<void
 }
 
 /** Removes an unpublished announcement draft (e.g. when its attachment upload fails or is cancelled). */
-export async function deleteAnnouncement(announcementId: string): Promise<void> {
-  // Only a screen that attaches files saves a draft first, and the API build has none (announcementsCapabilities().attachments).
+export async function deleteAnnouncement(_announcementId: string): Promise<void> {
+  // Only a screen that attaches files saves a draft first, and the API has none (announcementsCapabilities().attachments).
   throw new NotOnApiError("Deleting an announcement draft");
 }

@@ -12125,6 +12125,8 @@ export interface components {
             /** @enum {string} */
             applies_to: "all" | "boarders" | "day" | "form_level";
             form_level: number | null;
+            /** @description The level of the year group a `form_level` fee names (migration 187): the fee reaches that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every fee made before the level existed). */
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             active: boolean;
             /** Format: date-time */
             archived_at: string | null;
@@ -12272,6 +12274,8 @@ export interface components {
             /** @enum {string} */
             applies_to: "all" | "boarders" | "day" | "form_level";
             form_level: number | null;
+            /** @description The level of the year group a `form_level` fee names (migration 187): the fee reaches that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every fee made before the level existed). */
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             active: boolean;
             /** Format: date-time */
             archived_at: string | null;
@@ -12824,6 +12828,8 @@ export interface components {
             /** @enum {string} */
             applies_to: "all" | "boarders" | "day" | "form_level";
             form_level?: number | null;
+            /** @description With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it. */
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             amounts: {
                 /** Format: uuid */
                 term_id: string;
@@ -12843,6 +12849,8 @@ export interface components {
             /** @enum {string} */
             applies_to?: "all" | "boarders" | "day" | "form_level";
             form_level?: number | null;
+            /** @description With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it. */
+            education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
             /** @enum {string} */
             source?: "fixed" | "transport" | "activity";
             amounts?: {

@@ -4,9 +4,9 @@ import type { ClassGroup, ClassLevel } from "./types";
 
 /**
  * Promoting a class at the year's end, the parts that need no network (W2.15, apps/api/docs/CLASS-PROMOTION.md). The API's
- * model differs from Supabase's: a class belongs to ONE academic year, so a learner moves to a class of a LATER year and a
+ * model: a class belongs to ONE academic year, so a learner moves to a class of a LATER year and a
  * learner who is not named simply stays where they are. A learner who repeats the year is a move into next year's class of the SAME
- * year-group (`repeatTargetFor`). The screen (admin/PromoteClass) keeps the Supabase rules on Supabase and uses these on the API build.
+ * year-group (`repeatTargetFor`). The screen (admin/PromoteClass) uses these.
  */
 
 /** The choice values a row of the screen can hold besides a class id. A class id is a move; the source class's own id means "stay, not moved". */
@@ -131,9 +131,9 @@ export function planPromotion(sourceId: string, rows: PromotionChoice[], options
 }
 
 /**
- * What one call of the Promote window on the API build sends: the plan's lists and the family notices. The window ALWAYS asks for the notices
- * (`notifyFamilies: true`): the owner chose "the same notices as Supabase" (apps/api/docs/CLASS-PROMOTION.md, "Family notices") and Supabase's
- * window always told the families, so there is no opt-out. It is a function, not a literal in the screen, so a test can prove what a window call carries.
+ * What one call of the Promote window sends: the plan's lists and the family notices. The window ALWAYS asks for the notices
+ * (`notifyFamilies: true`): the owner chose "the same notices as Supabase" (apps/api/docs/CLASS-PROMOTION.md, "Family notices"),
+ * so there is no opt-out. It is a function, not a literal in the screen, so a test can prove what a window call carries.
  */
 export function promotionCallInput(plan: Pick<PromotionPlan, "moves" | "leavers" | "graduates">): {
   moves: PromotionPlan["moves"]; leavers: string[]; graduates: string[]; notifyFamilies: true;
@@ -244,7 +244,7 @@ export interface PromotionRosterInput {
   truncated: boolean;
 }
 
-/** Everything the Promote window on the API build needs about one class, from that one read. */
+/** Everything the Promote window needs about one class, from that one read. */
 export interface PromotionWindowData {
   sourceClass: ClassGroup;
   /** The school's current academic year, or null when none is set. */

@@ -5,12 +5,12 @@ import { answerStepUp, currentStepUp, registerStepUpHost, subscribeStepUp } from
 import { ReauthSheet } from "../ui/ReauthSheet";
 
 /**
- * Draws the step-up prompts of an API build over whatever screen the person is on (see lib/stepUp.ts): "Confirm your password"
+ * Draws the step-up prompts over whatever screen the person is on (see lib/stepUp.ts): "Confirm your password"
  * when the API refused a call with `reauth_required`, and the two-step code screen when it refused one with `mfa_required`.
  * Answering resolves the shared client's handler, which then sends the refused call again once; cancelling leaves that call
  * failing with the API's own message, and the screen it came from says so.
  *
- * Mount it once, inside the signed-in app. It draws nothing until a prompt is asked for, so on the Supabase build it never shows.
+ * Mount it once, inside the signed-in app. It draws nothing until a prompt is asked for.
  */
 export function StepUpHost() {
   useEffect(() => registerStepUpHost(), []);

@@ -3,6 +3,7 @@ import { conflict, notFound, validationError } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { pageQuery, type Page, type PageInput } from "../academics/pagination.js";
 import { pgCode } from "../academics/pgError.js";
+import { assertEducationLevelYear, type EducationLevel } from "../academics/structure.js";
 import { assertWholeShillings, toMinor, type FeeScope } from "./money.js";
 
 /**
@@ -130,6 +131,11 @@ export interface PublicFee {
   unit_count: number;
   applies_to: FeeScope;
   form_level: number | null;
+  /**
+   * The level of the year group a "one year group" fee names (migration 187), so the fee reaches that level's classes at that year and no
+   * other. Null on every fee made before 187 and on any fee made without one: it then reaches every class at that year number.
+   */
+  education_level: EducationLevel | null;
   active: boolean;
   archived_at: string | null;
   /** Learners who opted in (only meaningful for an optional fee). */
@@ -154,6 +160,7 @@ type FeeRow = {
   unit_count: number;
   applies_to: FeeScope;
   form_level: number | null;
+  education_level: EducationLevel | null;
   active: boolean;
   archived_at: Date | null;
   choices_count: number;
@@ -162,7 +169,7 @@ type FeeRow = {
 };
 
 const FEE_SELECT = `SELECT f.id, f.name, f.category_id, c.name AS category_name, c.sort_order AS category_order, f.frequency, f.new_learners_only,
-       f.optional, f.source, f.unit_period, f.unit_count, f.applies_to, f.form_level, f.active, f.archived_at, f.created_at, f.updated_at,
+       f.optional, f.source, f.unit_period, f.unit_count, f.applies_to, f.form_level, f.education_level, f.active, f.archived_at, f.created_at, f.updated_at,
        (SELECT count(*)::int FROM finance_fee_choices ch WHERE ch.tenant_id = f.tenant_id AND ch.fee_id = f.id) AS choices_count
   FROM finance_fees f
   LEFT JOIN finance_fee_categories c ON c.tenant_id = f.tenant_id AND c.id = f.category_id`;
@@ -182,6 +189,7 @@ function mapFee(r: FeeRow, items: PublicFee["items"]): PublicFee {
     unit_count: r.unit_count,
     applies_to: r.applies_to,
     form_level: r.form_level,
+    education_level: r.education_level,
     active: r.active,
     archived_at: r.archived_at ? r.archived_at.toISOString() : null,
     choices_count: r.choices_count,
@@ -245,6 +253,30 @@ function checkScope(applies_to: FeeScope, form_level: number | null | undefined)
   return null;
 }
 
+type Audience = { applies_to: FeeScope; form_level: number | null; education_level: EducationLevel | null };
+
+/**
+ * Who pays, as a request states it, checked against the fee as it is (a create passes none). A level is only named with a "one year group"
+ * fee and only one that takes that year. A request that CHANGES who pays (the audience or the year number) and does not name a level means
+ * the number-only form: the level is cleared, as a request that changes the paybill and names no account clears the account (migration 181),
+ * so an old client that knows no level never keeps a level that no longer fits. A request that leaves who pays as it is leaves the level too.
+ */
+function resolveAudience(
+  current: Audience | null,
+  input: { applies_to?: FeeScope; form_level?: number | null; education_level?: EducationLevel | null },
+): Audience {
+  const applies_to = input.applies_to ?? current?.applies_to;
+  if (applies_to === undefined) throw validationError("applies_to is required");
+  const form_level = checkScope(applies_to, input.form_level !== undefined ? input.form_level : current?.form_level);
+  const moved = current !== null && (applies_to !== current.applies_to || form_level !== current.form_level);
+  const education_level = input.education_level !== undefined ? input.education_level : moved || current === null ? null : current.education_level;
+  if (education_level !== null) {
+    if (applies_to !== "form_level") throw validationError("education_level is only used when applies_to is form_level");
+    assertEducationLevelYear(education_level, form_level, null);
+  }
+  return { applies_to, form_level, education_level };
+}
+
 async function assertCategoryUsable(tx: Tx, tenantId: string, categoryId: string): Promise<void> {
   const res = await tx.query<{ active: boolean }>(`SELECT active FROM finance_fee_categories WHERE tenant_id = $1 AND id = $2`, [tenantId, categoryId]);
   if (!res.rows[0]) throw validationError("category_id must belong to this school");
@@ -296,6 +328,8 @@ export async function createFee(
     optional: boolean;
     applies_to: FeeScope;
     form_level?: number | null;
+    /** The level of the year group (with `form_level`), so the fee reaches that level only; left out or null, every class at that year number. */
+    education_level?: EducationLevel | null;
     amounts: Array<{ term_id: string; amount_minor: number }>;
     /** 'fixed' (default), 'transport' (priced from the fare bands) or 'activity' (priced by the activity a learner joins); fixed at creation: a fee's source never changes. */
     source?: PublicFee["source"];
@@ -306,7 +340,7 @@ export async function createFee(
 ): Promise<PublicFee> {
   const name = input.name.trim();
   if (name.length < 1 || name.length > 120) throw validationError("name must be 1-120 characters");
-  const form_level = checkScope(input.applies_to, input.form_level);
+  const { form_level, education_level } = resolveAudience(null, input);
   const source = input.source ?? "fixed";
   const unit_period = input.unit_period ?? "term";
   const unit_count = input.unit_count ?? 1;
@@ -317,15 +351,15 @@ export async function createFee(
   if (input.category_id) await assertCategoryUsable(tx, input.tenantId, input.category_id);
   await assertTermsInSchool(tx, input.tenantId, input.amounts.map((a) => a.term_id));
   const fee = await tx.query<{ id: string }>(
-    `INSERT INTO finance_fees (tenant_id, name, category_id, frequency, new_learners_only, optional, applies_to, form_level, created_by, source, unit_period, unit_count)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
-    [input.tenantId, name, input.category_id ?? null, input.frequency, input.new_learners_only, input.optional, input.applies_to, form_level, input.actorUserId, source, unit_period, unit_count],
+    `INSERT INTO finance_fees (tenant_id, name, category_id, frequency, new_learners_only, optional, applies_to, form_level, education_level, created_by, source, unit_period, unit_count)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+    [input.tenantId, name, input.category_id ?? null, input.frequency, input.new_learners_only, input.optional, input.applies_to, form_level, education_level, input.actorUserId, source, unit_period, unit_count],
   );
   const feeId = fee.rows[0]!.id;
   for (const a of input.amounts) {
     await tx.query(
-      `INSERT INTO finance_fee_items (tenant_id, term_id, fee_id, name, amount_minor, applies_to, form_level, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [input.tenantId, a.term_id, feeId, name, a.amount_minor, input.applies_to, form_level, input.actorUserId],
+      `INSERT INTO finance_fee_items (tenant_id, term_id, fee_id, name, amount_minor, applies_to, form_level, education_level, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [input.tenantId, a.term_id, feeId, name, a.amount_minor, input.applies_to, form_level, education_level, input.actorUserId],
     );
   }
   const created = await getFee(tx, { tenantId: input.tenantId, feeId });
@@ -342,6 +376,7 @@ export async function createFee(
       optional: created.optional,
       appliesTo: created.applies_to,
       formLevel: created.form_level,
+      educationLevel: created.education_level,
       source: created.source,
       unitPeriod: created.unit_period,
       unitCount: created.unit_count,
@@ -352,7 +387,7 @@ export async function createFee(
   return created;
 }
 
-type FeeScopeFields = { name?: string; applies_to?: FeeScope; form_level?: number | null };
+type FeeScopeFields = { name?: string; applies_to?: FeeScope; form_level?: number | null; education_level?: EducationLevel | null };
 
 /**
  * Change what a fee IS (its name and who pays) and copy it onto the fee's active items, in one transaction. Used by PATCH /fees/{id} and by
@@ -362,8 +397,8 @@ export async function applyFeeIdentity(
   tx: Tx,
   input: { tenantId: string; actorUserId: string; feeId: string; via: "fee" | "fee_item"; ip?: string | null } & FeeScopeFields,
 ): Promise<void> {
-  const cur = await tx.query<{ name: string; applies_to: FeeScope; form_level: number | null; active: boolean }>(
-    `SELECT name, applies_to, form_level, active FROM finance_fees WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+  const cur = await tx.query<{ name: string; applies_to: FeeScope; form_level: number | null; education_level: EducationLevel | null; active: boolean }>(
+    `SELECT name, applies_to, form_level, education_level, active FROM finance_fees WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
     [input.tenantId, input.feeId],
   );
   const c = cur.rows[0];
@@ -371,16 +406,23 @@ export async function applyFeeIdentity(
   if (!c.active) throw validationError("An archived fee cannot change");
   const name = input.name !== undefined ? input.name.trim() : c.name;
   if (name.length < 1 || name.length > 120) throw validationError("name must be 1-120 characters");
-  const applies_to = input.applies_to ?? c.applies_to;
-  const form_level = checkScope(applies_to, input.form_level !== undefined ? input.form_level : c.form_level);
-  if (name === c.name && applies_to === c.applies_to && form_level === c.form_level) return;
-  await tx.query(`UPDATE finance_fees SET name = $3, applies_to = $4, form_level = $5 WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.feeId, name, applies_to, form_level]);
-  await tx.query(`UPDATE finance_fee_items SET name = $3, applies_to = $4, form_level = $5 WHERE tenant_id = $1 AND fee_id = $2 AND active`, [
+  const { applies_to, form_level, education_level } = resolveAudience(c, input);
+  if (name === c.name && applies_to === c.applies_to && form_level === c.form_level && education_level === c.education_level) return;
+  await tx.query(`UPDATE finance_fees SET name = $3, applies_to = $4, form_level = $5, education_level = $6 WHERE tenant_id = $1 AND id = $2`, [
     input.tenantId,
     input.feeId,
     name,
     applies_to,
     form_level,
+    education_level,
+  ]);
+  await tx.query(`UPDATE finance_fee_items SET name = $3, applies_to = $4, form_level = $5, education_level = $6 WHERE tenant_id = $1 AND fee_id = $2 AND active`, [
+    input.tenantId,
+    input.feeId,
+    name,
+    applies_to,
+    form_level,
+    education_level,
   ]);
   await recordSecurityEvent(tx, {
     eventType: "finance.fee.updated",
@@ -389,8 +431,8 @@ export async function applyFeeIdentity(
     detail: {
       feeId: input.feeId,
       via: input.via,
-      from: { name: c.name, appliesTo: c.applies_to, formLevel: c.form_level },
-      to: { name, appliesTo: applies_to, formLevel: form_level },
+      from: { name: c.name, appliesTo: c.applies_to, formLevel: c.form_level, educationLevel: c.education_level },
+      to: { name, appliesTo: applies_to, formLevel: form_level, educationLevel: education_level },
     },
     ip: input.ip,
   });
@@ -409,6 +451,7 @@ export async function updateFee(
     optional?: boolean;
     applies_to?: FeeScope;
     form_level?: number | null;
+    education_level?: EducationLevel | null;
     amounts?: FeeAmount[];
     unit_period?: UnitPeriod;
     unit_count?: number;
@@ -427,8 +470,7 @@ export async function updateFee(
   if (input.category_id && input.category_id !== before.category_id) await assertCategoryUsable(tx, input.tenantId, input.category_id);
   if (input.amounts) await assertTermsInSchool(tx, input.tenantId, input.amounts.map((a) => a.term_id));
   // validated first so a bad scope is refused before anything is written
-  const applies_to = input.applies_to ?? before.applies_to;
-  checkScope(applies_to, input.form_level !== undefined ? input.form_level : before.form_level);
+  resolveAudience(before, input);
 
   await applyFeeIdentity(tx, { ...input, via: "fee" });
   const category_id = input.category_id !== undefined ? input.category_id : before.category_id;
@@ -463,8 +505,8 @@ export async function updateFee(
   }
 
   if (input.amounts && input.amounts.length > 0) {
-    const fee = await tx.query<{ name: string; applies_to: FeeScope; form_level: number | null }>(
-      `SELECT name, applies_to, form_level FROM finance_fees WHERE tenant_id = $1 AND id = $2`,
+    const fee = await tx.query<{ name: string; applies_to: FeeScope; form_level: number | null; education_level: EducationLevel | null }>(
+      `SELECT name, applies_to, form_level, education_level FROM finance_fees WHERE tenant_id = $1 AND id = $2`,
       [input.tenantId, input.feeId],
     );
     const f = fee.rows[0]!;
@@ -485,8 +527,8 @@ export async function updateFee(
       } else {
         try {
           await tx.query(
-            `INSERT INTO finance_fee_items (tenant_id, term_id, fee_id, name, amount_minor, applies_to, form_level, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-            [input.tenantId, a.term_id, input.feeId, f.name, a.amount_minor, f.applies_to, f.form_level, input.actorUserId],
+            `INSERT INTO finance_fee_items (tenant_id, term_id, fee_id, name, amount_minor, applies_to, form_level, education_level, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [input.tenantId, a.term_id, input.feeId, f.name, a.amount_minor, f.applies_to, f.form_level, f.education_level, input.actorUserId],
           );
         } catch (err) {
           if (pgCode(err) === "23505") throw conflict("This fee already has an amount for that term");

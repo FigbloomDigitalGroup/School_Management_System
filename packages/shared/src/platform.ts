@@ -30,11 +30,9 @@ import type { IncidentSeverity, Organization, PlatformIncident, PlatformInvoice,
  */
 
 /**
- * Calls an edge function. supabase-js hides a refusal's own sentence behind a generic "non-2xx" message and puts the
- * response on `error.context`, so this reads `{ error: "..." }` from it and throws that as a plain Error. (invokeEdge
- * in edge.ts does the same job with a timeout and an EdgeError; these calls never had either, and keep not having them.)
+ * Stands in for an edge-function call: a platform action with no API endpoint yet throws NotOnApiError.
  */
-async function callFunction<T>(name: string, body?: object): Promise<T> {
+async function callFunction<T>(_name: string, _body?: object): Promise<T> {
   throw new NotOnApiError("This platform action");
 }
 
@@ -64,11 +62,11 @@ export interface NewSchoolInput {
  * non-'active' school -- so those stay closed until a super_admin (or the
  * owning organization's admin, org_activate_school) activates them.
  */
-export async function activateTenant(tenantId: string): Promise<void> {
+export async function activateTenant(_tenantId: string): Promise<void> {
   throw new NotOnApiError("Activating a school manually");
 }
 
-export async function createTenant(input: NewSchoolInput): Promise<Tenant> {
+export async function createTenant(_input: NewSchoolInput): Promise<Tenant> {
   throw new NotOnApiError("This platform action");
 }
 
@@ -92,7 +90,7 @@ export async function createTenant(input: NewSchoolInput): Promise<Tenant> {
  * step for now. The insert policy (tenant_write_org_admin) only checks the
  * organization, never the school's status.
  */
-export async function createTenantSelfService(input: NewSchoolInput): Promise<Tenant> {
+export async function createTenantSelfService(_input: NewSchoolInput): Promise<Tenant> {
   throw new NotOnApiError("This platform action");
 }
 
@@ -102,7 +100,7 @@ export async function createTenantSelfService(input: NewSchoolInput): Promise<Te
  * away); a school Figbloom has suspended stays suspended. See
  * org_activate_school in 20261025040000_open_signup_and_password_resets.sql.
  */
-export async function activateOrgSchool(tenantId: string): Promise<void> {
+export async function activateOrgSchool(_tenantId: string): Promise<void> {
   throw new NotOnApiError("This platform action");
 }
 
@@ -110,7 +108,7 @@ export async function activateOrgSchool(tenantId: string): Promise<void> {
  * Saves the crest the onboarding wizard just uploaded on the school's row. A failure is not an error here: the school
  * exists either way and the wizard carries on without the crest, so this answers null instead of throwing.
  */
-export async function saveNewSchoolLogo(tenantId: string, logoUrl: string): Promise<Tenant | null> {
+export async function saveNewSchoolLogo(_tenantId: string, _logoUrl: string): Promise<Tenant | null> {
   throw new NotOnApiError("This platform action");
 }
 
@@ -265,11 +263,6 @@ export interface NewOrganizationInput {
   contact_phone: string | null;
 }
 
-/** Org creation is staff-only, same as tenant creation — RLS (organization_write_super) allows a super_admin to insert directly. */
-export async function createOrganization(input: NewOrganizationInput): Promise<Organization> {
-  throw new NotOnApiError("Creating an organization");
-}
-
 export async function fetchOrganizations(): Promise<Organization[]> {
   return (await apiFetchPlatformOrganizations()).map(platformOrganizationToOrg);
 }
@@ -279,18 +272,13 @@ export async function fetchOrganizations(): Promise<Organization[]> {
  * Every school belongs to an organisation (20261104920000): to take one out of a group,
  * give it its own (giveSchoolOwnOrganization), never none.
  */
-export async function assignTenantOrganization(tenantId: string, organizationId: string): Promise<void> {
+export async function assignTenantOrganization(_tenantId: string, _organizationId: string): Promise<void> {
   throw new NotOnApiError("Moving a school between organizations");
 }
 
 /** Moves a school into a new organisation of its own, named after it (Figbloom staff only). Returns its id. */
-export async function giveSchoolOwnOrganization(tenantId: string): Promise<string> {
+export async function giveSchoolOwnOrganization(_tenantId: string): Promise<string> {
   throw new NotOnApiError("Moving a school to its own organization");
-}
-
-/** One-click approve (FIG-375): a self-registered organization sits 'pending' until staff do this. */
-export async function approveOrganization(organizationId: string): Promise<void> {
-  throw new NotOnApiError("Approving an organization");
 }
 
 /** The schools in one organization, by name. */
@@ -363,10 +351,8 @@ export async function createMyOrganization(input: NewMyOrganizationInput): Promi
 // ---------------------------------------------------------------- signing up an organization, and checking web addresses
 
 /**
- * The one edge function callable with no signed-in session at all (FIG-370)
- * — supabase-js's functions.invoke() falls back to the anon key when there's
- * no active session, which is exactly right here: the person calling this
- * has no account yet.
+ * The one platform action callable with no signed-in session at all (FIG-370):
+ * the person calling this has no account yet.
  */
 export interface SignupOrganizationInput {
   name: string;
@@ -397,7 +383,7 @@ export type SlugKind = "school" | "organization";
  * tenant_slugs_taken / organization_slugs_taken functions because most people
  * filling in these forms can't read the tables themselves.
  */
-export async function fetchTakenSlugs(kind: SlugKind, slugs: string[]): Promise<Set<string>> {
+export async function fetchTakenSlugs(_kind: SlugKind, _slugs: string[]): Promise<Set<string>> {
   throw new NotOnApiError("This platform action");
 }
 
@@ -428,7 +414,7 @@ export interface PlatformTenantOverview {
 }
 
 /** One school's headcounts and what it owes Figbloom. A failed count reads as 0, as it always did. */
-export async function fetchPlatformTenantOverview(tenantId: string): Promise<PlatformTenantOverview> {
+export async function fetchPlatformTenantOverview(_tenantId: string): Promise<PlatformTenantOverview> {
   throw new NotOnApiError("Per-school headcounts and billing");
 }
 
@@ -537,13 +523,13 @@ export async function fetchPlatformInvoices(): Promise<PlatformInvoicesData> {
   throw new NotOnApiError("Platform invoices");
 }
 
-export async function markPlatformInvoicePaid(id: string): Promise<void> {
+export async function markPlatformInvoicePaid(_id: string): Promise<void> {
   throw new NotOnApiError("Platform invoices");
 }
 
 export interface NewPlatformInvoice { tenant_id: string; amount_cents: number; due_date: string }
 
-export async function createPlatformInvoice(input: NewPlatformInvoice): Promise<void> {
+export async function createPlatformInvoice(_input: NewPlatformInvoice): Promise<void> {
   throw new NotOnApiError("Platform invoices");
 }
 

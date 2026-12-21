@@ -14,9 +14,8 @@ import type { Organization, OrganizationTenantSummary, Profile, Role, Tenant } f
  *
  * Nothing here changes what the apps do: each function is the call a screen made before, with the same answers.
  *
- * On an API build (FIG-1890: `onApi()`) the same functions answer from apps/api instead. A function the API cannot answer
- * yet says so by throwing (never by returning something made up), and its screen is not reachable on an API build
- * (capabilities.ts).
+ * The functions answer from apps/api (FIG-1890). A function the API cannot answer yet says so by throwing (never by
+ * returning something made up), and its screen is not reachable (capabilities.ts).
  */
 
 // ---------------------------------------------------------------- the login itself
@@ -82,7 +81,7 @@ export interface SessionChange {
 
 /**
  * Calls `listener` whenever the login changes in this browser: signed in or out, the token renewed, the password
- * changed, a password-reset link opened. Supabase also reports the login as it stands when listening starts
+ * changed, a password-reset link opened. It also reports the login as it stands when listening starts
  * ("initial"). Returns the function that stops listening.
  */
 export function onSessionChange(listener: (change: SessionChange) => void): () => void {
@@ -99,8 +98,7 @@ export async function signInWithEmail(email: string, password: string, client?: 
 }
 
 /**
- * Ends the login in this browser only: the person's other devices stay signed in (FIG-1340; supabase-js signs out
- * everywhere unless told otherwise). The answer is not checked, as before: the screen goes to sign-in either way.
+ * Ends the login in this browser only: the person's other devices stay signed in (FIG-1340). The answer is not checked, as before: the screen goes to sign-in either way.
  */
 export async function signOutHere(): Promise<void> {
   await signOutThisDevice();
@@ -122,7 +120,7 @@ export async function sendPasswordResetEmail(email: string, redirectTo: string):
 
 /** Changes the signed-in person's password. Throws the service's answer when it refuses (too short, too weak). */
 export async function changeMyPassword(password: string): Promise<void> {
-  // The API asks for the current password too (apiChangePassword): a screen on an API build calls that instead.
+  // The API asks for the current password too (apiChangePassword): a screen calls that instead.
   throw new Error("Changing the password on the new system needs the current password: use apiChangePassword.");
 }
 
@@ -137,7 +135,7 @@ export interface SchoolSessionSnapshot {
   actingForTenant: boolean;
   /** The organization that gives that access, while actingForTenant. */
   actingOrganization: { id: string; name: string; slug: string } | null;
-  /** On the API build, an org administrator has only the explicitly delegated area permissions. */
+  /** An org administrator has only the explicitly delegated area permissions. */
   delegatedOrgConsole: boolean;
   /** Current API delegation set, used to prevent client caches crossing a permission change. */
   delegatedPermissions: string[];
@@ -251,12 +249,12 @@ export interface PhoneSchool {
 }
 
 /**
- * The school row of `tenantId`. Null when it cannot be read, for any reason (the phone then asks whether the school was
- * suspended, which hides its row, and otherwise carries on with the defaults), so this never throws on a failed read.
+ * The school row of `tenantId`. Null when a refusal or a missing school hides it (the phone then asks whether the school was
+ * suspended, which hides its row, and otherwise carries on with the defaults).
  *
- * On the API (FIG-1907) a refusal or a missing school is null, but a read that failed for another reason (no signal, a server
- * fault, a 401) is thrown, so the open path can tell it from a hidden school. `role` (the person's role in that school) says whether
- * they may read the school's profile, which holds its colour and country; the Supabase path ignores it.
+ * A read that failed for another reason (no signal, a server fault, a 401) is thrown (FIG-1907), so the open path can tell it
+ * from a hidden school. `role` (the person's role in that school) says whether they may read the school's profile, which holds
+ * its colour and country.
  */
 export async function fetchPhoneSchool(tenantId: string, role?: string): Promise<PhoneSchool | null> {
   return apiPhoneSchool(tenantId, role);

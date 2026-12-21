@@ -130,7 +130,7 @@ export function maySeeSignOutList(access: AdminAccess): boolean {
   return access === "all" || access.includes("attendance") || access.includes("visitors");
 }
 
-/** Who may see the restricted learner-record history: Attendance and full admins on the API, as before on Supabase. */
+/** Who may see the restricted learner-record history: Attendance and full admins. */
 export function maySeeLearnerSignOuts(access: AdminAccess): boolean {
   return access === "all" || access.includes("attendance");
 }
@@ -204,8 +204,8 @@ export async function fetchEarlySignOutsForStudents(studentIds: string[], day: s
 }
 
 /**
- * A parent's children's sign-outs for a day (the Home page). On the API a parent holds no attendance area, so this reads the
- * family attendance of each child instead (never the collector's ID or phone); on Supabase it is the same query as above.
+ * A parent's children's sign-outs for a day (the Home page). A parent holds no attendance area, so this reads the
+ * family attendance of each child (never the collector's ID or phone).
  */
 export async function fetchChildrenEarlySignOuts(studentIds: string[], day: string = today()): Promise<EarlySignOut[]> {
   return studentIds.length ? apiFetchChildEarlySignOuts(studentIds, day) : [];

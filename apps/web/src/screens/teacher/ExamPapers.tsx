@@ -85,7 +85,7 @@ export function ExamPapers({ admin = false }: { admin?: boolean }) {
     }
   }
 
-  /** Supabase deletes a paper nobody has started. On the API build "Delete" is Archive: the paper is kept and hidden (owner decision N10). */
+  /** "Delete" is Archive: the paper is kept and hidden (owner decision N10). */
   async function remove(p: ExamPaperRow) {
     const confirmed = await confirmDialog({
       title: `${"Archive"} "${p.title}" for ${p.className}?`,
@@ -229,7 +229,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
 }) {
   const { tenant } = useTenantSession();
   const caps = examPapersCapabilities();
-  // API build: the class and subject of a saved paper cannot be changed (PATCH takes the title, total marks and questions only).
+  // The class and subject of a saved paper cannot be changed (PATCH takes the title, total marks and questions only).
   const fixedPlace = !!paper;
   // The API does not say whether anyone has started a paper (no attempt count on its reads), so it is learnt from the 409 it answers
   // when the total marks or questions are changed: from then on those controls stay locked in this editor.
@@ -245,7 +245,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
   const [examId, setExamId] = useState(paper?.examId ?? "");
   const [mode, setMode] = useState<PaperMode>(paper?.mode ?? "online");
   const [body, setBody] = useState("");
-  // API build: a paper never given an opening time opens when it is published, so the field starts empty (a new paper too).
+  // A paper never given an opening time opens when it is published, so the field starts empty (a new paper too).
   const [opensAt, setOpensAt] = useState(paper ? (paper.opensWhenPublished ? "" : toLocalInput(paper.opensAt)) : "");
   const [closesAt, setClosesAt] = useState(toLocalInput(paper?.closesAt ?? null));
   const [duration, setDuration] = useState(paper?.durationMinutes ? String(paper.durationMinutes) : paper ? "" : "60");
@@ -260,14 +260,14 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
   // Set once a new paper is created, so a retry after a later step fails updates it rather than creating a second one.
   const createdId = useRef<string | null>(null);
 
-  // The typed text of a read-only paper comes from its own read (no list carries it). On the API build that read gives the text only: the
+  // The typed text of a read-only paper comes from its own read (no list carries it). That read gives the text only: the
   // questions of a saved paper are never sent to staff, so the edit form replaces them or leaves them (exam-papers-9).
   const readsBody = !!paper && caps.editPaper && (!fixedPlace || (paper.mode === "read" && paper.hasBody === true));
   const { data: content, loading: contentLoading, error: contentError } = useAsync(
     () => (readsBody && paper ? fetchPaperContent(paper.id) : Promise.resolve({ body: "", questions: [] })),
     [paper?.id, readsBody],
   );
-  // The paper's text as saved, to tell on Save whether it was edited (API build).
+  // The paper's text as saved, to tell on Save whether it was edited.
   const savedBody = useRef("");
   useEffect(() => {
     if (!content) return;
@@ -276,7 +276,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
     setQuestions(content.questions);
   }, [content]);
 
-  // On the API build the exams on offer depend on the paper's class and subject; Supabase lists the term's exams whatever they are.
+  // The exams on offer depend on the paper's class and subject.
   const examClassId = classId;
   const examSubjectId = subjectId;
   const { data: exams, loading: examsLoading } = useAsync(
@@ -361,7 +361,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
   }
 
   /**
-   * The API build makes the paper in one call (every field of it, including a read-only paper's text, the window, the time allowed and
+   * The API makes the paper in one call (every field of it, including a read-only paper's text, the window, the time allowed and
    * the exam it counts towards), then publishes it if asked. A failed publish closes the editor (saving again would make a second paper)
    * and points to the Publish button in the list.
    */
@@ -540,7 +540,7 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
       }
     >
       <div className="grid gap-3.5">
-        <div {...colsProps(caps.scheduling ? "1fr 1fr 1fr" : "1fr 1fr", true)}>
+        <div {...colsProps(caps.scheduling ? "1fr 1fr 1fr" : "1fr 1fr")}>
           {caps.scheduling && (
             <SelectField id="ep-kind" label="Type" value={kind} onChange={(e) => setKind(e.target.value as PaperKind)}
               options={(Object.keys(PAPER_KIND_LABEL) as PaperKind[]).map((k) => ({ value: k, label: PAPER_KIND_LABEL[k] }))} />
@@ -560,7 +560,6 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
         {caps.readMode && (
           <ModeSwitch
             mode={mode}
-            api={true}
             locked={locked}
             note={modeLockNote({ saved: !!paper, published, locked })}
             onChange={(m) => {
@@ -583,13 +582,13 @@ function PaperEditor({ paper, startImport = false, classes, scope, onClose, onSa
 
         {caps.scheduling && (
           <ScheduleFields
-            mode={mode} api={true} opensAt={opensAt} closesAt={closesAt} duration={duration}
+            mode={mode} opensAt={opensAt} closesAt={closesAt} duration={duration}
             onOpens={setOpensAt} onCloses={setClosesAt} onDuration={setDuration}
           />
         )}
 
         {caps.examLink && (
-          <LinkField examId={examId} onChange={setExamId} exams={exams ?? undefined} mode={mode} api={true} loading={examsLoading} />
+          <LinkField examId={examId} onChange={setExamId} exams={exams ?? undefined} loading={examsLoading} />
         )}
 
         {caps.oneStepCreate && (fixedPlace ? !replacing : mode === "read" || questions.length === 0) && (

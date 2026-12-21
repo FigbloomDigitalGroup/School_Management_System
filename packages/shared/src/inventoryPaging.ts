@@ -10,13 +10,13 @@ import { storeOf, type ConsumptionFlag, type FlagSeverity, type StoreKey } from 
  * a page of 1000 at a time) before showing anything; these read one page with
  * its total, and the summary cards read only the columns they add up.
  *
- * On the API build (`onApi()`) the same functions read the whole list through the API's own readers (inventory.ts) and page it here.
+ * The functions read the whole list through the API's own readers (inventory.ts) and page it here.
  * Open issues, and the whole history (`?status=all`, W1.7) for the History tab, an item's history and the Lost card.
  */
 
 export interface Page<T> { rows: T[]; total: number }
 
-/** The school an API read is for: the Supabase reads below name their own school in the row, the API's do not. */
+/** The school an API read is for: the API's rows do not name their own school. */
 function apiTenantId(): string {
   const id = apiClient().activeTenant();
   if (!id) throw new Error("No active school selected.");
@@ -86,7 +86,7 @@ export async function fetchIssuesPage(tenantId: string, opts: { filter: IssueFil
   // what is out and what is overdue need the open issues only; the history needs them all
   const issues = opts.filter === "all" ? await fetchInventoryIssues(tenantId) : await apiFetchInventoryIssues(tenantId, "out");
   const found = issues.filter((i) => (opts.filter === "overdue" ? isOverdue(i, now) : opts.filter === "out" ? i.status === "out" : true) && issueMatches(i, opts.query ?? ""));
-  // the history is newest first, as Supabase's is; what is out comes with the overdue ones at the top
+  // the history is newest first; what is out comes with the overdue ones at the top
   const matches = opts.filter === "all"
     ? [...found].sort((a, b) => (a.issued_at < b.issued_at ? 1 : a.issued_at > b.issued_at ? -1 : a.id.localeCompare(b.id)))
     : sortIssues(found, now);

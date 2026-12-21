@@ -6,7 +6,7 @@ import { setApiActiveRole } from "./ownLearner";
 import { adminAreasFromPermissions, isRole, mayReadSchoolProfile, permissionCodes, profileFromApi, roleOutsideSchools, schoolProfile, tenantFromApi, tenantRecord, viewOfMe } from "./sessionApi";
 
 /**
- * What the phone reads as it opens, on an API build (FIG-1907, M3 wave 2): the API side of `fetchPhoneProfile`, `fetchPhoneSchool`,
+ * What the phone reads as it opens (FIG-1907, M3 wave 2): the API side of `fetchPhoneProfile`, `fetchPhoneSchool`,
  * `fetchMyAdminAreas` and the suspended-school check. They are built on the web's own session reads (sessionApi.ts), so the two
  * apps shape the API's answers the same way, and a field the API does not return keeps the plain default the web uses.
  */
@@ -56,7 +56,7 @@ export async function apiMyAdminAreas(tenantId?: string): Promise<AdminArea[]> {
 
 /**
  * Whether the signed-in person's school is suspended, from their membership in `GET /v1/auth/me` (the API says so there, and
- * refuses every other call for a suspended school). A failed check answers false, as the Supabase one does: the app carries on as
+ * refuses every other call for a suspended school). A failed check answers false: the app carries on as
  * it would have, and a suspension is never invented.
  */
 export async function apiMySchoolSuspended(): Promise<boolean> {

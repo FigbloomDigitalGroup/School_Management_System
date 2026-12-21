@@ -12,14 +12,14 @@ import { byYear, classGroupFromApi, currentAcademicYear, listAcademicTerms, list
 
 /**
  * The People area on the API (FIG-1890): the API side of peopleRoster.ts, learners.ts and learnerBio.ts's guardian list, plus
- * the staff directory, guardian contacts and the CSV import that have no Supabase twin in the shared package. The screens call
- * the same functions; on an API build they land here. What differs from Supabase, and how it is handled:
+ * the staff directory, guardian contacts and the CSV import. The screens call the same functions; they land here. How the API's
+ * model is handled:
  *
  *  - A learner's CLASS is a class membership (one active per learner per academic year), not a column. The roster reads every
  *    active membership and gives each learner the one in a class of the current year. Archiving a learner does not end their
  *    membership, so only memberships of listed learners are used.
  *  - Staff here are DIRECTORY RECORDS (a name, a role, contact details), not sign-in accounts; they have no login id or photo.
- *    A teacher id on an API build is a staff id.
+ *    A teacher id is a staff id.
  *  - There is no bulk write: archive, restore and "place in class" go one at a time, a few at once, and say how far they got.
  *  - Guardians are contacts linked to learners. Only the school administrator, and staff they have given access one by one,
  *    may read them.
@@ -422,7 +422,7 @@ export async function apiFetchLearnerGuardians(studentId: string): Promise<Learn
       const r = await apiClient().get("/v1/tenants/{tenantId}/learners/{learnerId}/guardians", { path: { tenantId, learnerId: studentId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
       return { items: r.items, page: r.page };
     });
-    // `profile_id` is a guardian's key on the Supabase side (their account); here it is the guardian record's id.
+    // `profile_id` here is the guardian record's id (not an account id).
     return items.map((g) => ({ profile_id: g.id, relationship: g.relationship, full_name: g.full_name, phone: g.phone, alt_phone: g.alt_phone, email: g.email }));
   } catch (err) {
     if (isApiError(err) && err.code === "forbidden") throw new Error("Only the school administrator, and staff they allow, can see guardians.");

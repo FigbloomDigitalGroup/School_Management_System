@@ -1,4 +1,3 @@
-import { NotOnApiError } from "./capabilities";
 import { apiBillTerm, apiCreateFeeItem, apiDeleteFeeItem, apiFetchBillingInputs, apiFetchSchoolYearGroups, apiFetchTermFeeItems, apiUpdateFeeItem } from "./api/feesApi";
 import type { BillableStudent } from "./fees";
 import { type YearGroup } from "./levels";
@@ -66,9 +65,4 @@ export interface BillTermResult {
  */
 export async function billTerm(input: { termId: string; dueOn: string; invoices: { student_id: string; total_cents: number }[] }): Promise<BillTermResult> {
   return apiBillTerm(input);
-}
-
-/** A learner's invoice for their school's current term, if they have one. (Row security limits terms to the caller's school.) */
-export async function fetchCurrentInvoiceId(studentId: string): Promise<string | null> {
-  throw new NotOnApiError("This fee read");
 }

@@ -18,12 +18,8 @@ export interface InvokeOptions {
 }
 
 /**
- * Calls an edge function and returns its JSON, or throws an EdgeError that
- * says what went wrong in the function's own words: every function answers
- * `{ error: "<a sentence a person can read>" }` on a refusal, and supabase-js
- * hides that behind a generic "non-2xx" message unless the response body is
- * read from `error.context`.
+ * Edge functions are gone: this always throws NotOnApiError, naming the function.
  */
-export async function invokeEdge<T>(fn: string, body: Record<string, unknown>, { timeoutMs, signal }: InvokeOptions): Promise<T> {
+export async function invokeEdge<T>(fn: string, _body: Record<string, unknown>, { timeoutMs, signal }: InvokeOptions): Promise<T> {
   throw new NotOnApiError(`Edge function "${fn}"`);
 }

@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 import type { ApiFee, ApiFeeCategory, YearGroup } from "@figbloom/shared";
 import { FeeSheet } from "./FeeStructureSheet";
 import {
-  ACTIVITY_ROW_HINT, ACTIVITY_TOTAL_NOTE, PAID_NOTE, PRICED_BY_BAND, TRANSPORT_TOTAL_NOTE, audienceLabel, blanksEveryTerm, buildSheet, categoryChoices, checkCategoryName, emptyFeeForm, feeChange, feeTags, formFromFee,
-  isActivityForm, isTransportForm, moveCategory, newFeeInput, readAmounts, readUnit, sameInEveryTerm, transportTags, withKind, yearNumberLabel, yearOptions, type SheetTerm,
+  ACTIVITY_ROW_HINT, ACTIVITY_TOTAL_NOTE, PAID_NOTE, PRICED_BY_BAND, TRANSPORT_TOTAL_NOTE, addedMessage, audienceLabel, blanksEveryTerm, buildSheet, categoryChoices, checkCategoryName, createFees, emptyFeeForm, feeChange,
+  feeTags, formFromFee, isActivityForm, isTransportForm, moveCategory, newFeeInput, newFeeInputs, partlyAddedMessage, readAmounts, readUnit, readYearChoice, sameInEveryTerm, transportTags, withKind, yearChoices,
+  yearNumberLabel, yearOptions, yearSelectOptions, yearValueOf, type SheetTerm,
 } from "./FeeStructureView";
 
 const T1 = "t1", T2 = "t2", T3 = "t3";
@@ -229,12 +230,12 @@ describe("changing a fee", () => {
 
   it("sends who pays together with its year group number, or null when it stops being aimed at one year group", () => {
     const toYear = { ...formFromFee(original, terms), appliesTo: "form_level" as const, year: "5" };
-    expect(feeChange(original, toYear, terms)).toEqual({ ok: true, change: { appliesTo: "form_level", formLevel: 5 } });
+    expect(feeChange(original, toYear, terms)).toEqual({ ok: true, change: { appliesTo: "form_level", formLevel: 5, educationLevel: null } });
     const aimed = fee({ applies_to: "form_level", form_level: 5, amounts: { [T1]: 100 } });
     const toAll = { ...formFromFee(aimed, terms), appliesTo: "all" as const };
-    expect(feeChange(aimed, toAll, terms)).toEqual({ ok: true, change: { appliesTo: "all", formLevel: null } });
+    expect(feeChange(aimed, toAll, terms)).toEqual({ ok: true, change: { appliesTo: "all", formLevel: null, educationLevel: null } });
     const otherYear = { ...formFromFee(aimed, terms), year: "7" };
-    expect(feeChange(aimed, otherYear, terms)).toEqual({ ok: true, change: { appliesTo: "form_level", formLevel: 7 } });
+    expect(feeChange(aimed, otherYear, terms)).toEqual({ ok: true, change: { appliesTo: "form_level", formLevel: 7, educationLevel: null } });
   });
 
   it("is refused for a bad name, year group or amount, and says which", () => {
@@ -563,5 +564,185 @@ describe("activity fees", () => {
       expect(feeChange(original, { ...formFromFee(original, terms), amounts: { [T1]: "1.5" } }, terms)).toMatchObject({ ok: false, errors: { amounts: expect.stringContaining("whole shillings") } });
       expect(feeChange(original, { ...formFromFee(original, terms), name: "" }, terms)).toEqual({ ok: false, errors: { name: "Give the fee a name." } });
     });
+  });
+});
+
+// ---------------------------------------------------------------- a fee names a level as well as a year number (migration 187)
+
+/** The year groups of a school with Playgroup, PP1 and Grade 1 (all year 1) and a Form 1 class, as the Add fee form offers them. */
+const NURSERY_AND_FORMS: YearGroup[] = [
+  { key: "primary:1", level: "primary", year: 1 }, { key: "secondary:1", level: "secondary", year: 1 }, { key: "playgroup:1", level: "playgroup", year: 1 },
+  { key: "pre_primary:1", level: "pre_primary", year: 1 }, { key: "pre_primary:2", level: "pre_primary", year: 2 },
+];
+
+describe("year groups by level", () => {
+  it("offers every year group by its own name, youngest first, even where several share a number", () => {
+    expect(yearChoices(NURSERY_AND_FORMS).map((c) => [c.value, c.label])).toEqual([
+      ["playgroup:1", "Playgroup"], ["pre_primary:1", "PP1"], ["pre_primary:2", "PP2"], ["primary:1", "Grade 1"], ["secondary:1", "Form 1"],
+    ]);
+  });
+
+  it("reads a year group value: a level and year, or a bare number for every class at that year number; anything else is nothing", () => {
+    expect(readYearChoice("primary:1")).toEqual({ formLevel: 1, educationLevel: "primary" });
+    expect(readYearChoice("senior_school:12")).toEqual({ formLevel: 12, educationLevel: "senior_school" });
+    expect(readYearChoice("4")).toEqual({ formLevel: 4, educationLevel: null });
+    for (const bad of ["", "0", "13", "primary:7", "playgroup:2", "pre_primary:3", "secondary:5", "kindergarten:1", "primary:", ":1", "1.5", "x"]) expect(readYearChoice(bad), bad).toBeNull();
+    expect(yearValueOf(1, "primary")).toBe("primary:1");
+    expect(yearValueOf(1, null)).toBe("1");
+    expect(yearValueOf(1, undefined)).toBe("1");
+  });
+
+  it("says who a fee is for by year group when it names a level, and by number (every level) when it does not", () => {
+    expect(audienceLabel({ applies_to: "form_level", form_level: 1, education_level: "primary" }, NURSERY_AND_FORMS)).toBe("Grade 1 only");
+    expect(audienceLabel({ applies_to: "form_level", form_level: 1, education_level: "playgroup" }, NURSERY_AND_FORMS)).toBe("Playgroup only");
+    expect(audienceLabel({ applies_to: "form_level", form_level: 1, education_level: null }, NURSERY_AND_FORMS)).toBe("Playgroup / PP1 / Grade 1 / Form 1 only");
+    expect(audienceLabel({ applies_to: "form_level", form_level: 1 }, NURSERY_AND_FORMS)).toBe("Playgroup / PP1 / Grade 1 / Form 1 only");
+    // a level the school has no class at any more is still named
+    expect(audienceLabel({ applies_to: "form_level", form_level: 3, education_level: "primary" }, [])).toBe("Grade 3 only");
+  });
+
+  it("changing a fee: the select offers the school's year groups, and a fee with no level keeps 'every class at that year number' as its own choice", () => {
+    expect(yearSelectOptions(NURSERY_AND_FORMS, "primary:1").map((o) => o.value)).toEqual(["playgroup:1", "pre_primary:1", "pre_primary:2", "primary:1", "secondary:1"]);
+    const legacy = yearSelectOptions(NURSERY_AND_FORMS, "1");
+    expect(legacy[0]).toEqual({ value: "1", label: "Every class at year 1 (Playgroup / PP1 / Grade 1 / Form 1)" });
+    expect(legacy).toHaveLength(6);
+    // a number the school has no class at, and a year group it has no class at: kept so nothing moves silently
+    expect(yearSelectOptions(NURSERY_AND_FORMS, "9")[0]).toEqual({ value: "9", label: "Every class at year 9" });
+    expect(yearSelectOptions(NURSERY_AND_FORMS, "primary:3").at(-1)).toEqual({ value: "primary:3", label: "Grade 3" });
+    expect(yearSelectOptions(NURSERY_AND_FORMS, "")).toHaveLength(5);
+  });
+});
+
+describe("a new fee for several year groups", () => {
+  const filled = (patch: Partial<ReturnType<typeof emptyFeeForm>> = {}) => ({ ...emptyFeeForm(terms), name: "Levy", appliesTo: "form_level" as const, amounts: { [T1]: "1,000", [T2]: "1000", [T3]: "" }, ...patch });
+
+  it("makes one fee per ticked year group, youngest first, each naming its own level and year and the same name and amounts", () => {
+    const r = newFeeInputs(filled({ categoryId: "cat-c" }), ["secondary:1", "primary:1", "playgroup:1", "pre_primary:2"], terms);
+    expect(r.ok && r.inputs.map((i) => [i.educationLevel, i.formLevel])).toEqual([["playgroup", 1], ["pre_primary", 2], ["primary", 1], ["secondary", 1]]);
+    if (!r.ok) throw new Error("expected inputs");
+    for (const i of r.inputs) {
+      expect(i).toMatchObject({ name: "Levy", categoryId: "cat-c", appliesTo: "form_level", amounts: [{ termId: T1, amountCents: 100000 }, { termId: T2, amountCents: 100000 }] });
+    }
+  });
+
+  it("counts a year group once however often it is ticked", () => {
+    const r = newFeeInputs(filled(), ["primary:1", "primary:1"], terms);
+    expect(r.ok && r.inputs).toHaveLength(1);
+  });
+
+  it("is one fee, sent as it always was, when it is not aimed at year groups; the ticks are left behind", () => {
+    const r = newFeeInputs(filled({ appliesTo: "all" }), ["primary:1", "primary:2"], terms);
+    expect(r).toEqual({ ok: true, inputs: [expect.objectContaining({ appliesTo: "all", formLevel: null })] });
+    expect(r.ok && "educationLevel" in r.inputs[0]!).toBe(false);
+  });
+
+  it("sends a bare year number with no level (every class at that number), as a fee made before levels", () => {
+    const r = newFeeInputs(filled(), ["4"], terms);
+    expect(r.ok && r.inputs[0]).toMatchObject({ appliesTo: "form_level", formLevel: 4 });
+    expect(r.ok && "educationLevel" in r.inputs[0]!).toBe(false);
+  });
+
+  it("asks for a year group when none is ticked, and says what else is wrong in the same breath", () => {
+    expect(newFeeInputs(filled(), [], terms)).toEqual({ ok: false, errors: { year: "Pick which year group pays this fee." } });
+    expect(newFeeInputs(filled({ name: "", amounts: { [T1]: "" } }), [], terms)).toEqual({
+      ok: false, errors: { name: "Give the fee a name.", amounts: "Enter an amount for at least one term.", year: "Pick which year group pays this fee." },
+    });
+    expect(newFeeInputs(filled(), ["primary:9"], terms)).toMatchObject({ ok: false, errors: { year: "Pick which year group pays this fee." } });
+  });
+
+  it("is refused once, whatever the number of year groups, when the name or the amounts are wrong", () => {
+    expect(newFeeInputs(filled({ name: "  " }), ["primary:1", "primary:2"], terms)).toEqual({ ok: false, errors: { name: "Give the fee a name." } });
+    expect(newFeeInputs(filled({ amounts: { [T1]: "", [T2]: "", [T3]: "" } }), ["primary:1", "primary:2"], terms)).toEqual({ ok: false, errors: { amounts: "Enter an amount for at least one term." } });
+  });
+
+  it("makes a transport or activity fee per year group too, keeping its kind", () => {
+    const bus = { ...withKind({ ...emptyFeeForm(terms), name: "Bus", appliesTo: "form_level" as const }, "transport", terms) };
+    const r = newFeeInputs(bus, ["primary:1", "primary:2"], terms);
+    expect(r.ok && r.inputs.map((i) => [i.source, i.educationLevel, i.formLevel])).toEqual([["transport", "primary", 1], ["transport", "primary", 2]]);
+  });
+});
+
+describe("adding the fees one after another", () => {
+  const inputs = [
+    { name: "Levy", appliesTo: "form_level" as const, formLevel: 1, educationLevel: "playgroup" as const, amounts: [] },
+    { name: "Levy", appliesTo: "form_level" as const, formLevel: 1, educationLevel: "primary" as const, amounts: [] },
+    { name: "Levy", appliesTo: "form_level" as const, formLevel: 2, educationLevel: "primary" as const, amounts: [] },
+  ];
+
+  it("adds every fee and says so by year group", async () => {
+    const made: string[] = [];
+    const outcome = await createFees(inputs, async (i) => { made.push(`${i.educationLevel}:${i.formLevel}`); }, () => "never");
+    expect(made).toEqual(["playgroup:1", "primary:1", "primary:2"]);
+    expect(outcome.failed).toEqual([]);
+    expect(addedMessage(outcome.added, NURSERY_AND_FORMS)).toBe("Levy added for Playgroup, Grade 1 and Grade 2.");
+    expect(addedMessage([inputs[1]!], NURSERY_AND_FORMS)).toBe("Levy added.");
+    expect(addedMessage([{ name: "Diary", appliesTo: "all", amounts: [] }], [])).toBe("Diary added.");
+  });
+
+  it("goes on past a fee the API refuses, and hands back exactly the ones that did not go in, with the API's words", async () => {
+    const outcome = await createFees(inputs, async (i) => { if (i.educationLevel === "primary" && i.formLevel === 1) throw new Error("A fee with that name already exists"); }, (e) => (e as Error).message);
+    expect(outcome.added.map((i) => i.educationLevel)).toEqual(["playgroup", "primary"]);
+    expect(outcome.failed.map((f) => [f.input.educationLevel, f.input.formLevel, f.message])).toEqual([["primary", 1, "A fee with that name already exists"]]);
+    expect(partlyAddedMessage(outcome, NURSERY_AND_FORMS)).toBe(
+      "Added for Playgroup and Grade 2. Could not add it for Grade 1: A fee with that name already exists Those are still ticked: fix the problem and add again.",
+    );
+  });
+
+  it("names the year groups when none went in, and keeps to the API's own words for a fee that is not aimed at a year group", async () => {
+    const none = await createFees(inputs.slice(0, 2), async () => { throw new Error("Not allowed"); }, (e) => (e as Error).message);
+    expect(none.added).toEqual([]);
+    expect(partlyAddedMessage(none, NURSERY_AND_FORMS)).toBe("Could not add the fee for Playgroup and Grade 1: Not allowed");
+    const plain = await createFees([{ name: "Diary", appliesTo: "all", amounts: [] }], async () => { throw new Error("Not allowed"); }, (e) => (e as Error).message);
+    expect(partlyAddedMessage(plain, [])).toBe("Not allowed");
+  });
+});
+
+describe("changing a fee that names a level", () => {
+  const grade1 = () => fee({ name: "Levy", applies_to: "form_level", form_level: 1, education_level: "primary", amounts: { [T1]: 100 } });
+
+  it("reads the fee's year group into the form, and a fee with no level as a bare number", () => {
+    expect(formFromFee(grade1(), terms).year).toBe("primary:1");
+    expect(formFromFee(fee({ applies_to: "form_level", form_level: 1, education_level: null }), terms).year).toBe("1");
+    expect(formFromFee(fee({ applies_to: "form_level", form_level: 1 }), terms).year).toBe("1");
+  });
+
+  it("sends nothing when the form is saved as it was, with or without a level", () => {
+    const named = grade1();
+    expect(feeChange(named, formFromFee(named, terms), terms)).toEqual({ ok: true, change: null });
+    const bare = fee({ applies_to: "form_level", form_level: 1, amounts: { [T1]: 100 } });
+    expect(feeChange(bare, formFromFee(bare, terms), terms)).toEqual({ ok: true, change: null });
+  });
+
+  it("sends the level with the year when another year group is picked, null when the fee stops being for one", () => {
+    const named = grade1();
+    expect(feeChange(named, { ...formFromFee(named, terms), year: "pre_primary:2" }, terms)).toEqual({ ok: true, change: { appliesTo: "form_level", formLevel: 2, educationLevel: "pre_primary" } });
+    expect(feeChange(named, { ...formFromFee(named, terms), appliesTo: "boarders" }, terms)).toEqual({ ok: true, change: { appliesTo: "boarders", formLevel: null, educationLevel: null } });
+  });
+
+  it("narrows a fee that reached every class at a year number to one year group, and widens it back, only when asked", () => {
+    const bare = fee({ applies_to: "form_level", form_level: 1, amounts: { [T1]: 100 } });
+    expect(feeChange(bare, { ...formFromFee(bare, terms), year: "primary:1" }, terms)).toEqual({ ok: true, change: { appliesTo: "form_level", formLevel: 1, educationLevel: "primary" } });
+    const named = grade1();
+    expect(feeChange(named, { ...formFromFee(named, terms), year: "1" }, terms)).toEqual({ ok: true, change: { appliesTo: "form_level", formLevel: 1, educationLevel: null } });
+  });
+
+  it("a rename or an amount does not touch who pays", () => {
+    const named = grade1();
+    const r = feeChange(named, { ...formFromFee(named, terms), name: "Grade 1 levy", amounts: { [T1]: "150" } }, terms);
+    expect(r).toEqual({ ok: true, change: { name: "Grade 1 levy", amounts: [{ termId: T1, amountCents: 15000 }] } });
+  });
+
+  it("refuses a year group value it cannot read", () => {
+    const named = grade1();
+    expect(feeChange(named, { ...formFromFee(named, terms), year: "primary:9" }, terms)).toEqual({ ok: false, errors: { year: "Pick which year group pays this fee." } });
+  });
+});
+
+describe("the sheet with a fee per year group", () => {
+  it("shows each fee's year group by name and lists fees of one name youngest year group first", () => {
+    const levy = (level: ApiFee["education_level"], year: number, id: string) => fee({ id, name: "Levy", applies_to: "form_level", form_level: year, education_level: level, amounts: { [T1]: 100 } });
+    const fees = [levy("primary", 2, "z"), levy("primary", 1, "y"), levy("playgroup", 1, "x"), levy(null, 1, "w"), fee({ id: "v", name: "Levy", amounts: { [T1]: 5 } })];
+    const sheet = buildSheet(fees, [], terms, NURSERY_AND_FORMS);
+    expect(sheet.sections[0]!.rows.map((r) => r.audience)).toEqual(["Every learner", "Playgroup only", "Grade 1 only", "Grade 2 only", "Playgroup / PP1 / Grade 1 / Form 1 only"]);
   });
 });

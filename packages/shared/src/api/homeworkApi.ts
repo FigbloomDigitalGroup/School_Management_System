@@ -11,14 +11,14 @@ import { apiListTeachingAssignments, apiMyStaffId, mayReadSchoolAcademics, whenR
 /**
  * Teacher homework on apps/api: the API side of `homework.ts`.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - `GET/POST /v1/tenants/{tenantId}/homework-items` require `resource.academics.read` / `resource.academics.write`
  *    (school_admin or holders of the Academics area).
  *  - `POST /homework-items` requires `term_id` (resolved from the current academic term) and uses strict validation
  *    (`z.strictObject`).
  *  - Homework can be edited and archived; the archive route never deletes the record.
  *  - Each item carries `handed_in_count`: the learners who marked it done and are still active in the class (W2.1). Attachments
- *    remain unavailable on the API build.
+ *    remain unavailable.
  */
 
 type ApiHomework = components["schemas"]["Homework"];

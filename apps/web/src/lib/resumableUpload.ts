@@ -3,13 +3,8 @@ import { LEARNING_MEDIA_BUCKET, addAttachment, attachmentFilePath, draftTitle, k
 /**
  * Uploads to the learning-media bucket (supabase/migrations/20261026020000_learning_materials.sql).
  *
- * Anything over 6 MB goes through Supabase's resumable (TUS) endpoint in 6 MB
- * chunks: a lesson video can be hundreds of MB on school Wi-Fi, and a dropped
- * connection picks up where it left off instead of starting again. Smaller
- * files take the ordinary single request.
- *
- * The hosted project's global upload limit (Dashboard -> Storage -> Settings)
- * caps both, whatever the bucket allows.
+ * A lesson video can be hundreds of MB on school Wi-Fi, so big files go up in
+ * parts (see storeFile): a dropped connection loses one part, not the file.
  */
 
 export class UploadCancelled extends Error {

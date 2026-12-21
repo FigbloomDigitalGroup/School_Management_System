@@ -8,8 +8,9 @@ import { SelectField, TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
 import { confirmDialog } from "../../components/ui/Confirm";
 import {
-  ACTIVITY_FORM_NOTE, AUDIENCE_OPTIONS, FREQUENCY_OPTIONS, KIND_OPTIONS, UNIT_OPTIONS, blanksEveryTerm, categoryChoices, checkCategoryName, emptyFeeForm, feeChange, formFromFee,
-  isActivityForm, isTransportForm, moveCategory, newFeeInput, sameInEveryTerm, withKind, yearOptions, type FeeForm, type FeeFormErrors, type FeeKind, type SheetTerm,
+  ACTIVITY_FORM_NOTE, AUDIENCE_OPTIONS, FREQUENCY_OPTIONS, KIND_OPTIONS, UNIT_OPTIONS, addedMessage, blanksEveryTerm, categoryChoices, checkCategoryName, createFees, emptyFeeForm,
+  feeChange, formFromFee, isActivityForm, isTransportForm, moveCategory, newFeeInputs, partlyAddedMessage, sameInEveryTerm, withKind, yearChoices, yearSelectOptions, yearValueOf,
+  type FeeForm, type FeeFormErrors, type FeeKind, type SheetTerm, type YearChoice,
 } from "./FeeStructureView";
 
 const CHECKBOX_STYLE = { accentColor: "#17402A" };
@@ -19,7 +20,7 @@ const CHECKBOX_STYLE = { accentColor: "#17402A" };
  * amount in each term of the academic year shown. What is checked here is what the API checks as well; its answer is shown in the form
  * when it still refuses.
  */
-export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName, categories, groups, onClose, onSaved }: {
+export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName, categories, groups, onClose, onSaved, onAdded }: {
   tenantId: string;
   /** The fee being changed; null adds a new one. */
   fee: ApiFee | null;
@@ -31,13 +32,17 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
   groups: YearGroup[];
   onClose: () => void;
   onSaved: (message: string) => void;
+  /** Some fees were added but the form stays open (a year group the API refused): the sheet behind it reads again. */
+  onAdded: () => void;
 }) {
   const [form, setForm] = useState<FeeForm>(() => (fee ? formFromFee(fee, terms) : { ...emptyFeeForm(terms), categoryId: presetCategoryId ?? "" }));
+  /** Adding: the year groups ticked for "One year group" (each gets its own fee). Changing a fee keeps the single select. */
+  const [ticked, setTicked] = useState<string[]>([]);
   const [errors, setErrors] = useState<FeeFormErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const change = (patch: Partial<FeeForm>) => setForm((f) => ({ ...f, ...patch }));
-  const years = yearOptions(groups);
+  const choices = yearChoices(groups);
   const transport = isTransportForm(form);
   const activity = isActivityForm(form);
   const optionalAllowed = (fee === null || fee.source === "fixed") && !transport && !activity;
@@ -48,11 +53,15 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
     setSaving(true);
     try {
       if (fee === null) {
-        const made = newFeeInput(form, terms);
+        const made = newFeeInputs(form, ticked, terms);
         if (!made.ok) { setErrors(made.errors); return; }
         setErrors({});
-        await apiCreateFee(made.input, tenantId);
-        onSaved(`${made.input.name} added.`);
+        // one fee per year group ticked: one that is refused does not undo the others, and stays ticked
+        const outcome = await createFees(made.inputs, (input) => apiCreateFee(input, tenantId), userMessage);
+        if (outcome.failed.length === 0) { onSaved(addedMessage(outcome.added, groups)); return; }
+        if (outcome.added.length > 0) onAdded();
+        setTicked(outcome.failed.flatMap((f) => (f.input.formLevel == null ? [] : [yearValueOf(f.input.formLevel, f.input.educationLevel)])));
+        setFailure(partlyAddedMessage(outcome, groups));
         return;
       }
       const changed = feeChange(fee, form, terms);
@@ -115,17 +124,18 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <SelectField id="fee-audience" label="Who pays" value={form.appliesTo} options={AUDIENCE_OPTIONS} onChange={(e) => change({ appliesTo: e.target.value as FeeForm["appliesTo"] })} />
-          {form.appliesTo === "form_level" && (
+          {form.appliesTo === "form_level" && fee !== null && (
             <SelectField
               id="fee-year"
               label="Year group"
               value={form.year}
               error={errors.year}
-              options={[{ value: "", label: years.length === 0 ? "No classes yet" : "Choose…" }, ...years.map((y) => ({ value: y.value, label: y.label }))]}
+              options={[{ value: "", label: choices.length === 0 ? "No classes yet" : "Choose…" }, ...yearSelectOptions(groups, form.year)]}
               onChange={(e) => change({ year: e.target.value })}
             />
           )}
         </div>
+        {form.appliesTo === "form_level" && fee === null && <YearGroupPicker choices={choices} ticked={ticked} error={errors.year} onChange={setTicked} />}
         <div className="grid gap-2">
           <label className="flex items-start gap-2">
             <input
@@ -185,6 +195,48 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
         )}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * The year groups a new fee is for: tick one or several. Each ticked year group gets its own fee (same name, heading and amounts) that reaches
+ * that year group alone, so "Grade 1" never bills Playgroup, PP1 or Form 1, and one year group's fee can be changed later on its own.
+ */
+export function YearGroupPicker({ choices, ticked, error, onChange }: {
+  choices: YearChoice[];
+  ticked: string[];
+  error?: string;
+  onChange: (next: string[]) => void;
+}) {
+  const toggle = (value: string, on: boolean) => onChange(on ? [...ticked, value] : ticked.filter((v) => v !== value));
+  const all = choices.length > 0 && choices.every((c) => ticked.includes(c.value));
+  return (
+    <fieldset className="grid gap-2" aria-describedby="fee-years-note" aria-invalid={error ? true : undefined}>
+      <legend className="mb-1 text-small font-semibold">Year groups</legend>
+      {choices.length === 0 ? (
+        <p className="text-[12.5px] text-ink-muted">No classes yet. Add the school's classes first, then come back to aim a fee at a year group.</p>
+      ) : (
+        <>
+          <div className="grid gap-x-4 gap-y-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(118px, 1fr))" }}>
+            {choices.map((c) => (
+              <label key={c.value} className="flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={ticked.includes(c.value)} onChange={(e) => toggle(c.value, e.target.checked)} style={CHECKBOX_STYLE} />
+                {c.label}
+              </label>
+            ))}
+          </div>
+          <div className="flex gap-4 text-[12px] font-semibold text-forest">
+            <button type="button" className="hover:underline" onClick={() => onChange(all ? [] : choices.map((c) => c.value))}>{all ? "Clear all" : "Tick all"}</button>
+          </div>
+        </>
+      )}
+      {error && <p role="alert" className="text-[11.5px] text-warn-ink">{error}</p>}
+      <p id="fee-years-note" className="text-[11.5px] leading-snug text-ink-faint">
+        {ticked.length > 1
+          ? `${ticked.length} year groups ticked: each gets its own fee with this name and these amounts, so one can be changed later without touching the others.`
+          : "Tick every year group that pays this fee. Each one gets its own fee that reaches that year group only."}
+      </p>
+    </fieldset>
   );
 }
 

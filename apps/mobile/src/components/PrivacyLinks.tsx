@@ -17,7 +17,6 @@ import { useTheme } from "../ui/ThemeContext";
 
 /**
  * "Your data", for an Account screen: the privacy policy and account deletion.
- * On Supabase builds both open the store listing URLs in the browser. On the API build,
  * "Delete my account or data" opens an in-app confirmation sheet (FIG-1877) requiring `DELETE`.
  */
 export function PrivacyLinks({ tint }: { tint: string }) {

@@ -1,7 +1,7 @@
 import { apiClient } from "./client";
 
 /**
- * "The login changed", for an API build (the counterpart of Supabase's onAuthStateChange). The API has no refresh and no
+ * "The login changed". The API has no refresh and no
  * push, so a change is one of: this tab signed in or out, another tab did (the token store tells us), the token's own
  * expiry passed, or the server answered a call with 401 (the client clears the store, which tells us).
  */
@@ -42,7 +42,7 @@ export function apiOnSessionChange(listener: (change: ApiSessionChange) => void)
   });
 
   arm();
-  // Like Supabase, report how things stand as soon as listening starts.
+  // Report how things stand as soon as listening starts.
   void Promise.resolve().then(() => {
     if (!stopped) listener({ event: "initial", userId: c.session()?.userId ?? null });
   });

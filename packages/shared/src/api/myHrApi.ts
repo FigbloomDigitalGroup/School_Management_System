@@ -14,7 +14,7 @@ import { activeTenantId } from "./peopleApi";
  * the owner switches it on and links schools, so the page shows only for "available".
  */
 
-/** HR goes through the platform token and HR itself, so it gets longer than an ordinary call (the Supabase function had 25 s). */
+/** HR goes through the platform token and HR itself, so it gets longer than an ordinary call. */
 const TIMEOUT_MS = 25_000;
 
 const STATUSES: readonly MyHrStatus[] = ["not_staff", "off", "not_linked", "not_enabled", "available"];

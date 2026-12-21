@@ -3,8 +3,8 @@ import { initBackend, resetBackend } from "../backend";
 import { isNotOnApiError, setupCapabilities } from "../capabilities";
 import { PROMOTION_GRADUATE, PROMOTION_WITHDRAWN, describePromotionError, planPromotion, promotionCallInput } from "../promotion";
 import {
-  createClass, createClasses, createSubject, createSubjects, deleteClass, fetchClassSubjects, fetchClassesOverview, fetchLatestExamMeans, fetchSubjects, fetchTermSetup,
-  fetchGuardianProfileIds, sendInAppNotices, markLearnersLeft, moveLearnersToClass, fetchPromotionRoster, pickableLevels, saveSchoolAccent, saveSchoolDetails, saveSchoolLevel, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
+  createClass, createClasses, createSubject, createSubjects, deleteClass, fetchClassSubjects, fetchClassesOverview, fetchSubjects, fetchTermSetup,
+  sendInAppNotices, fetchPromotionRoster, pickableLevels, saveSchoolAccent, saveSchoolDetails, saveSchoolLevel, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
   updateSubject, updateTerm,
 } from "../schoolSetup";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -996,10 +996,9 @@ describe("promoting a class (W2.15)", () => {
 describe("what the API cannot do yet", () => {
   it("throws NotOnApiError rather than doing nothing", async () => {
     boot({});
-    // The promotion is one call now (apiPromoteClass), so these separate steps of the Supabase screen are not on the API.
+    // The promotion is one call now (apiPromoteClass); the separate steps the Supabase screen made are gone.
     const attempts = [
       () => saveSchoolLogo(T, "https://x/logo.png"),
-      () => fetchLatestExamMeans(T, ["a"]), () => markLearnersLeft(["a"]), () => moveLearnersToClass(C2, ["a"]), () => fetchGuardianProfileIds(["a"]),
       () => sendInAppNotices({ tenantId: T, authorId: "u", notices: [{ userId: "g", subject: "s", body: "b" }] }),
     ];
     for (const attempt of attempts) {

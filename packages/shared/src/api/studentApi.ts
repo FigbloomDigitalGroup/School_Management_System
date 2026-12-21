@@ -19,7 +19,7 @@ import { UNNAMED_PERIOD, weekdayFromApi } from "./timetableApi";
  * paths a parent does, with their own learner id from `GET /me/learner` (apps/api/docs/STUDENT-ACCOUNTS.md); nothing here asks the
  * server about any other learner, and a login with no live learner behind it is a 404 that the pages show as "No learner record".
  *
- * Differences from Supabase, handled here rather than in the screens (the family-read ones are the parent's, parentApi.ts):
+ * Handled here rather than in the screens (the family-read ones are the parent's, parentApi.ts):
  *  - A piece of work is "done" when the API says so (the learner, or a parent of a young learner, marked it: `done` on the homework
  *    read, `apiSetHomeworkDone` in parentApi.ts). There is no "late" state: the API records no submission time against the due date.
  *    A mark holds no file yet (file upload is a later wave), so "Attach a file" is not offered.

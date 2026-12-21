@@ -98,10 +98,10 @@ test("e-mail goes out from figbloom.org and account links open the web app (the 
   }
 });
 
-test("API runs in production mode with enforced two-step, exact CORS origin and one trusted proxy hop", () => {
+test("API runs in production mode with optional two-step, exact CORS origin and one trusted proxy hop", () => {
   const api = containers(API).find((c) => c.Name === "api")!;
   assert.equal(envValue(api, "APP_ENV"), "production");
-  assert.equal(envValue(api, "MFA_ENFORCEMENT"), "enforce");
+  assert.equal(envValue(api, "MFA_ENFORCEMENT"), "optional");
   assert.equal(envValue(api, "CORS_ALLOWED_ORIGINS"), "https://schoolmanagement.figbloom.org");
   assert.equal(envValue(api, "API_TRUST_PROXY_HOPS"), "1");
   assert.equal(envValue(api, "API_TRUST_PROXY_CIDRS"), settings.platform.vpcCidr);

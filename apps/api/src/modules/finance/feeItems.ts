@@ -1,7 +1,7 @@
 import type { Tx } from "../../db/sql.js";
 import { notFound, validationError } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
-import { getTermById } from "../academics/structure.js";
+import { getTermById, type EducationLevel } from "../academics/structure.js";
 import { pageQuery, type Page, type PageInput } from "../academics/pagination.js";
 import { pgCode } from "../academics/pgError.js";
 import { assertWholeShillings, CURRENCY, toMinor, type FeeScope } from "./money.js";
@@ -16,6 +16,8 @@ export interface PublicFeeItem {
   currency: typeof CURRENCY;
   applies_to: FeeScope;
   form_level: number | null;
+  /** The level of the year group the item's fee names (migration 187); null = every class at that year number. Set through the fee, never here. */
+  education_level: EducationLevel | null;
   active: boolean;
   archived_at: string | null;
   created_at: string;
@@ -31,13 +33,14 @@ type Row = {
   currency: string;
   applies_to: FeeScope;
   form_level: number | null;
+  education_level: EducationLevel | null;
   active: boolean;
   archived_at: Date | null;
   created_at: Date;
   updated_at: Date;
 };
 
-const COLS = `id, tenant_id, term_id, name, amount_minor, currency, applies_to, form_level, active, archived_at, created_at, updated_at`;
+const COLS = `id, tenant_id, term_id, name, amount_minor, currency, applies_to, form_level, education_level, active, archived_at, created_at, updated_at`;
 
 function map(row: Row): PublicFeeItem {
   return {
@@ -49,6 +52,7 @@ function map(row: Row): PublicFeeItem {
     currency: CURRENCY,
     applies_to: row.applies_to,
     form_level: row.form_level,
+    education_level: row.education_level,
     active: row.active,
     archived_at: row.archived_at ? row.archived_at.toISOString() : null,
     created_at: row.created_at.toISOString(),

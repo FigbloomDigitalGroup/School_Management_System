@@ -16,7 +16,7 @@ import { apiListTeachingAssignments, apiMyStaffId, mayReadSchoolAcademics, whenR
  * Online exam papers on apps/api: the API side of `examPapers.ts`, plus the school class/subject/size
  * lookups used by `ExamPapers`.
  *
- * Differences from Supabase, handled here rather than in the screens:
+ * Handled here rather than in the screens:
  *  - `GET /online-exam-papers` returns `{ id, tenantId, class_id, subject_id, title, max_score, created_at, published_at }` plus,
  *    since migration 156 (W2.12), `kind`, `mode`, `instructions`, `has_body`, `opens_at`, `closes_at`, `duration_minutes` and
  *    `assessment_id` (and `questions` when returned). There is no PDF paper, delete, unpublish, or attempt/scripts listing endpoint.
@@ -254,8 +254,7 @@ export async function apiFetchPaperBody(paperId: string, tenantId: string = acti
 
 /**
  * The exams a paper can count towards on the API: the DRAFT exams (an assessment of kind `exam`, not archived, marks not published) of this
- * class and subject in the school's CURRENT term, by title. That is the API's own rule for the link (`assertLinkable`): Supabase's list is
- * every exam of the term whatever the class. A person who may not read the Gradebook (a plain teacher: no Academics area) gets an empty list.
+ * class and subject in the school's CURRENT term, by title. That is the API's own rule for the link (`assertLinkable`). A person who may not read the Gradebook (a plain teacher: no Academics area) gets an empty list.
  */
 export async function apiFetchLinkableExams(tenantId: string, classId: string, subjectId: string): Promise<{ id: string; name: string; outOf: number }[]> {
   if (!classId || !subjectId) return [];

@@ -35,10 +35,11 @@ export function HomePinPicker({ pin, onPin, address, landmark = "", nearby = [],
   nearby?: (LatLngPoint & { name: string })[];
   className?: string;
 }) {
+  // Staff and parents read this, so it names no setting. The key is a build-time value: see MAPS.md.
   if (!GOOGLE_MAPS_API_KEY) {
     return (
       <p className="rounded-md border border-line-soft bg-page px-3 py-2.5 text-[12px] leading-relaxed text-ink-muted">
-        The map needs a Google Maps key (<code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code>), so the home can't be pinned here yet.
+        The map isn't available right now, so the home can't be pinned yet.
         The address is still saved, and the pin can be added later.
       </p>
     );

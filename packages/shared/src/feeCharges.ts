@@ -1,4 +1,3 @@
-import { NotOnApiError } from "./capabilities";
 import { apiCanChargeToFees, apiChargeLearner, apiFetchIssueCharges, apiVoidFeeCharge } from "./api/feeChargesApi";
 import type { IssueStatus } from "./inventory";
 
@@ -15,7 +14,7 @@ import type { IssueStatus } from "./inventory";
  * The office makes every charge by hand. suggestedCharge() only prefills
  * the form from the item's cost.
  *
- * On the API build the same functions go through api/feeChargesApi.ts (W1.7).
+ * The functions go through api/feeChargesApi.ts (W1.7).
  */
 
 export interface FeeCharge {
@@ -58,22 +57,14 @@ export function suggestedCharge(issue: {
   };
 }
 
-// ------------------------------------------------------------------ reading
-
-/** Charges on these invoices, cancelled ones included, oldest first. RLS gives each reader only what they may see. */
-export async function fetchInvoiceCharges(invoiceIds: string[]): Promise<FeeCharge[]> {
-  throw new NotOnApiError("Invoice charges");
-}
-
 /** The school's charges made for inventory hand-outs, keyed by issue: the Inventory screen's "Charged" marks. Standing ones only. */
 export async function fetchIssueCharges(tenantId: string): Promise<Map<string, FeeCharge>> {
   return apiFetchIssueCharges(tenantId);
 }
 
 /**
- * Whether the signed-in person may charge families for inventory losses (and see what has been charged). Always true on Supabase,
- * where the database decides; on the API it is the Fees area's read and administer permissions, so a person without them is not
- * offered a button that always fails.
+ * Whether the signed-in person may charge families for inventory losses (and see what has been charged). It is the Fees area's
+ * read and administer permissions, so a person without them is not offered a button that always fails.
  */
 export async function canChargeToFees(tenantId: string): Promise<boolean> {
   return apiCanChargeToFees(tenantId);
@@ -81,12 +72,12 @@ export async function canChargeToFees(tenantId: string): Promise<boolean> {
 
 // ------------------------------------------------------------------ writing (the office)
 
-/** Adds a charge to the learner's invoice for the current term. Returns the charge's id (on the API, the invoice's: the route answers with the invoice). */
+/** Adds a charge to the learner's invoice for the current term. Returns the charge's id (the invoice's: the route answers with the invoice). */
 export async function chargeLearner(input: { studentId: string; amountCents: number; reason: string; issueId?: string | null }): Promise<string> {
   return apiChargeLearner(input);
 }
 
-/** Cancels a charge; the invoice total comes down by its amount. Refused once it has been paid for. `invoiceId` is the invoice the charge is on: the API's route needs it, Supabase's does not. */
+/** Cancels a charge; the invoice total comes down by its amount. Refused once it has been paid for. `invoiceId` is the invoice the charge is on: the API's route needs it. */
 export async function voidFeeCharge(chargeId: string, reason: string, invoiceId?: string): Promise<void> {
   return apiVoidFeeCharge(chargeId, reason, invoiceId);
 }

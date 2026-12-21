@@ -15,7 +15,7 @@ import { LatestRegistersSection, OverviewSections, type OpenRegisterHandler } fr
 /** Where the school's admin console lives on the web: everything the phone does not do yet is there. */
 export const webConsoleUrl = (slug: string): string => `${SITE_ORIGIN}${homeRouteFor("school_admin", slug)}`;
 
-/** Period cover is read from Supabase only so far: where the build runs on the API the card is left out, not shown as a failure. */
+/** Period cover is not on the API yet: the card is left out, not shown as a failure. */
 function leaveOutWhenNotOnApi(err: unknown): null {
   if (isNotOnApiError(err)) return null;
   throw err;
