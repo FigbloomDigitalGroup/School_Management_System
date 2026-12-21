@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { WriteError, type QueuedWrite } from "../queue";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
@@ -40,7 +40,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 function queued(op: string, params: Record<string, string>, body: unknown): QueuedWrite {

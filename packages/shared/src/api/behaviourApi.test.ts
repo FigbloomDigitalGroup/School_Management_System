@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import {
   addDefaultBehaviourCategories, fetchBehaviourCategories, fetchBehaviourClasses, fetchBehaviourEntriesPage, fetchBehaviourPoints,
   fetchBehaviourRecorders, fetchBehaviourSettings, fetchChildBehaviourSummary, fetchClassLearners, fetchFamilyBehaviour, fetchLearnerBehaviour, fetchSchoolLearners,
@@ -54,14 +54,14 @@ beforeEach(() => forgetBehaviourReads());
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("mappers and capabilities", () => {
   it("the learner's behaviour tab on the People page is on the API build", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(peopleCapabilities().learnerBehaviour).toBe(true);
-    initBackend({ kind: "supabase" });
+    resetBackend();
     expect(peopleCapabilities().learnerBehaviour).toBe(true);
   });
 

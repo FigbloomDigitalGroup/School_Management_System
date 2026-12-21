@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchFeesCollection, fetchTenantCurrentTerm, recordPayment, rejectPaymentProof, searchPayableInvoices } from "../adminFees";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { feesCapabilities } from "../capabilities";
 import { billTerm, createFeeItem, deleteFeeItem, fetchBillingInputs, fetchSchoolYearGroups, fetchTermFeeItems, updateFeeItem } from "../feeStructure";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -66,13 +66,11 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("feesCapabilities & mapping", () => {
-  it("disables invoiceSignatures on API, offers proofFiles on both, and enables both on Supabase", () => {
-    initBackend({ kind: "supabase" });
-    expect(feesCapabilities()).toEqual({ invoiceSignatures: true, proofFiles: true, mpesaConnection: false });
+  it("disables invoiceSignatures, offers proofFiles and the M-Pesa connection", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(feesCapabilities()).toEqual({ invoiceSignatures: false, proofFiles: true, mpesaConnection: true });
   });

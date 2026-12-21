@@ -15,7 +15,7 @@ if (import.meta.env.VITE_ERROR_REPORTING_DSN) {
 const root = createRoot(document.getElementById("root")!);
 
 // The public marketing page is what search engines and first-time visitors load, and it needs
-// nothing from the app (router, Supabase, maps, ~60 screens). So "/" boots on the landing chunk
+// nothing from the app (router, maps, ~60 screens). So "/" boots on the landing chunk
 // alone and every other path loads the full app. The landing page links into the app with plain
 // <a href>s, so moving between the two is an ordinary page load that takes the other branch.
 if (window.location.pathname === "/") {
@@ -27,10 +27,7 @@ if (window.location.pathname === "/") {
     );
   });
 } else {
-  // A build talks to Supabase (the whole app) or to the new API (only what has been moved over: src/api/). VITE_BACKEND picks.
-  const loadApp = import.meta.env.VITE_BACKEND?.trim().toLowerCase() === "api"
-    ? import("./api/ApiApp").then((m) => m.ApiApp)
-    : import("./App").then((m) => m.App);
+  const loadApp = import("./api/ApiApp").then((m) => m.ApiApp);
   void Promise.all([import("react-router-dom"), loadApp, import("./lib/client"), import("./components/ErrorBoundary")]).then(
     ([{ BrowserRouter }, App, , { ErrorBoundary }]) => {
       root.render(

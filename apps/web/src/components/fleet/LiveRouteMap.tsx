@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { APIProvider, Map as GoogleMap, Marker, Polyline, useApiIsLoaded, useMap, useMapsLibrary } from "@vis.gl/react-google-maps";
-import { activeDirections, DEFAULT_MAP_LOOK, distanceM, fmtEta, isLive, onApi, parseMapLook, roughEta, startPolling, stopsInTravelOrder, subscribeVehiclePositions, type BusOnRoute, type EtaResult, type MapLook, type RouteStop } from "@figbloom/shared";
+import { activeDirections, DEFAULT_MAP_LOOK, distanceM, fmtEta, isLive, parseMapLook, roughEta, startPolling, stopsInTravelOrder, subscribeVehiclePositions, type BusOnRoute, type EtaResult, type MapLook, type RouteStop } from "@figbloom/shared";
 
 // The ETA wording and fallback guess are shared with the phone apps.
 export { fmtEta };
@@ -86,17 +86,13 @@ export function useLiveBuses(tenantId: string, initial: BusOnRoute[], follow = t
   );
   useEffect(() => {
     if (!follow) return undefined;
-    let alive = true;
     const check = () => activeDirections().then((dirs) => {
-      if (!alive) return;
       setBuses((prev) => (prev.some((b) => (dirs.get(b.vehicle.id) ?? null) !== b.direction)
         ? prev.map((b) => ({ ...b, direction: dirs.get(b.vehicle.id) ?? null }))
         : prev));
     }).catch(() => { /* keep the last known direction */ });
-    // Supabase: as before, every 15 s for as long as the page is open. The new system pauses while the tab is hidden or unused (poll.ts).
-    if (onApi()) return startPolling(check, { intervalMs: DIRECTION_POLL_MS });
-    const id = window.setInterval(() => void check(), DIRECTION_POLL_MS);
-    return () => { alive = false; window.clearInterval(id); };
+    // Every DIRECTION_POLL_MS, pausing while the tab is hidden or unused (poll.ts).
+    return startPolling(check, { intervalMs: DIRECTION_POLL_MS });
   }, [tenantId, follow]);
   return buses;
 }

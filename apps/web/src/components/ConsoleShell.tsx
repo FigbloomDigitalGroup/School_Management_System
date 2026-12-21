@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
-import { NAV, API_PASSWORD_MIN_LENGTH, orgCapabilities, apiChangePassword, apiLogout, apiPasswordProblem, changeMyPassword, createMyOrganization, forgetApiSchools, groupNav, isApiError, normalizeSlug, onApi, pageIsNotForInstitution, parentCapabilities, showsMyHr, signOutHere, suggestSlug, userMessage, type Organization, type Role } from "@figbloom/shared";
+import { NAV, API_PASSWORD_MIN_LENGTH, orgCapabilities, apiChangePassword, apiLogout, apiPasswordProblem, createMyOrganization, forgetApiSchools, groupNav, isApiError, normalizeSlug, pageIsNotForInstitution, parentCapabilities, showsMyHr, suggestSlug, userMessage, type Organization, type Role } from "@figbloom/shared";
 import { FigbloomBarHost } from "../api/FigbloomBarHost";
 import { uiZoom } from "../lib/a11y";
 import { isMyHrNav, showsMyHrEntry } from "../lib/myHrNav";
@@ -151,7 +151,7 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
   // My HR on the API build: the shells there list their pages statically, so the entry shows only while the API's status says "available"
   // (the Supabase shells, App.tsx, hide it themselves and are not asked here). With no person to ask, the hook asks nothing.
   const session = useContext(SessionCtx);
-  const myHrApplies = onApi() && NAV[role].some((i) => isMyHrNav(i.to));
+  const myHrApplies = NAV[role].some((i) => isMyHrNav(i.to));
   const myHrStatus = useMyHrStatus({ profile: myHrApplies ? session?.profile ?? null : null, actingForTenant: session?.actingForTenant ?? false });
   const items = NAV[role].filter((item) => {
     if (hiddenNav?.includes(item.to)) return false;
@@ -164,7 +164,7 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
     if (item.to === "parent/timetable") return parentCapabilities().timetablePage;
     // Only where the school has turned the study helper on (School settings -> AI). On the API build, admin/study-helper, parent/study-helper and student/study-helper are gated by their page registries and read settings from the API.
     if (item.to === "student/study-helper" || item.to === "parent/study-helper" || item.to === "admin/study-helper") {
-      return onApi() ? true : !!tenant?.ai_enabled && !!tenant?.ai_tutor_enabled;
+      return true;
     }
     return true;
   });
@@ -206,34 +206,30 @@ export function ConsoleShell({ role, user, aside, children, badges = {}, workspa
   const ACCOUNT_ROUTE: Partial<Record<Role, string>> = { school_admin: "admin/account", teacher: "teacher/account", parent: "parent/settings", staff: "staff/account" };
   // On the new API only the roles whose account page is ported get "My account" (API_ACCOUNT_ROLES); the rest have only Accessibility,
   // Change password and Sign out.
-  const accountTo = onApi() && !API_ACCOUNT_ROLES.includes(role) ? undefined : ACCOUNT_ROUTE[role];
+  const accountTo = !API_ACCOUNT_ROLES.includes(role) ? undefined : ACCOUNT_ROUTE[role];
   const accountHref = accountTo
     ? (tenantScoped ? `/s/${slug}/${accountTo}` : orgScoped ? `/org/${orgSlug}/${accountTo}` : accountTo)
     : null;
 
   async function signOut() {
-    if (onApi()) {
-      const res = await apiLogout();
-      forgetApiSchools();
-      if (res.figbloomSignOutUrl) {
-        window.location.assign(res.figbloomSignOutUrl);
-        return;
-      }
-      if (document.documentElement.dataset.figbloomBar === "on") {
-        window.location.assign(`https://erp.figbloom.org/auth/figbloom/sign-out?return=${encodeURIComponent(`${window.location.origin}/auth/figbloom/signed-out`)}`);
-        return;
-      }
-      nav("/signin", { replace: true });
+    const res = await apiLogout();
+    forgetApiSchools();
+    if (res.figbloomSignOutUrl) {
+      window.location.assign(res.figbloomSignOutUrl);
       return;
     }
-    await signOutHere();
+    if (document.documentElement.dataset.figbloomBar === "on") {
+      window.location.assign(`https://erp.figbloom.org/auth/figbloom/sign-out?return=${encodeURIComponent(`${window.location.origin}/auth/figbloom/signed-out`)}`);
+      return;
+    }
     nav("/signin", { replace: true });
+    return;
   }
 
   return (
     <OpenAccessibility.Provider value={() => setA11yOpen(true)}>
     <div className="flex h-screen flex-col overflow-hidden bg-white">
-      {onApi() && <FigbloomBarHost role={role} pageName={pageTitleForBar} />}
+      <FigbloomBarHost role={role} pageName={pageTitleForBar} />
     <div className="relative flex min-h-0 flex-1 overflow-hidden bg-white">
       {/* Header and account footer stay put; only the page list between them
           scrolls. Previously the whole column was overflow-hidden, so on a
@@ -645,7 +641,7 @@ function WorkspaceSwitcher({ current, options }: { current: string; options: { s
             {orgCapabilities().createOrganization && (
               <button
                 type="button"
-                onClick={() => { setOpen(false); if (onApi()) nav("/signup"); else setCreating(true); }}
+                onClick={() => { setOpen(false); nav("/signup"); }}
                 className="block w-full px-3 py-2 text-left text-[12.5px] font-medium text-forest hover:bg-page"
               >
                 + Create new organization
@@ -750,7 +746,6 @@ function CreateOrganizationModal({ onClose }: { onClose: () => void }) {
 function ChangePasswordModal({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   // On the new API the server asks for the current password too, and ends the person's other sessions.
-  const askCurrent = onApi();
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -759,19 +754,17 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
 
   async function submit() {
     setError("");
-    if (askCurrent && !current) { setError("Enter your current password."); return; }
-    const tooShort = askCurrent ? apiPasswordProblem(password) : password.length < 8 ? "At least 8 characters." : null;
+    if (!current) { setError("Enter your current password."); return; }
+    const tooShort = apiPasswordProblem(password);
     if (tooShort) { setError(tooShort); return; }
     if (password !== confirm) { setError("The passwords don't match."); return; }
     setBusy(true);
     try {
-      if (askCurrent) await apiChangePassword(current, password);
-      else await changeMyPassword(password);
+      await apiChangePassword(current, password);
       toast("Password changed.");
       onClose();
     } catch (err) {
-      if (askCurrent) setError(isApiError(err) && err.code === "unauthorized" ? "The current password is not right." : userMessage(err));
-      else setError(err instanceof Error ? err.message : "Could not change the password.");
+      setError(isApiError(err) && err.code === "unauthorized" ? "The current password is not right." : userMessage(err));
     } finally {
       setBusy(false);
     }
@@ -797,8 +790,8 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
       }
     >
       <form onSubmit={handleSubmit} className="grid gap-3.5">
-        {askCurrent && <TextField id="current-pw" label="Current password" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />}
-        <TextField id="new-pw" label="New password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} hint={askCurrent ? `At least ${API_PASSWORD_MIN_LENGTH} characters, with letters and numbers.` : "At least 8 characters."} />
+        <TextField id="current-pw" label="Current password" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+        <TextField id="new-pw" label="New password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} hint={`At least ${API_PASSWORD_MIN_LENGTH} characters, with letters and numbers.`} />
         <TextField id="new-pw2" label="Confirm password" type="password" value={confirm} error={error} onChange={(e) => setConfirm(e.target.value)} />
       </form>
     </Modal>

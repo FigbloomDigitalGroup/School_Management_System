@@ -17,7 +17,7 @@ const FULL = [
   "4501,Wanjiku Kamau,female,Form 1 East,yes,2010-03-14,Plot 12,Peanuts,",
 ].join("\n");
 
-afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); });
 
 describe("a file with home and health columns, on a backend that keeps neither", () => {
   it("is still checked for what the backend keeps, and the extra columns raise no errors", () => {
@@ -42,9 +42,7 @@ describe("a file with home and health columns, on a backend that keeps neither",
 });
 
 describe("the template", () => {
-  it("has the home and health columns on both backends now that the API keeps them (peopleCapabilities().learnerHome)", () => {
-    initBackend({ kind: "supabase" });
-    expect(csvTemplate().split("\n")[0]).toContain("home_address");
+  it("has the home and health columns now that the API keeps them (peopleCapabilities().learnerHome)", () => {
     initBackend({ kind: "api", apiUrl: "https://api.test" });
     const t = csvTemplate();
     expect(t.split("\n")[0]).toBe("admission_no,full_name,gender,class,boarding,date_of_birth,home_address,home_landmark,allergies,medical_conditions,health_consent_signed_by,health_consent_date,new_admission");
@@ -57,12 +55,6 @@ describe("the template", () => {
     expect(parseStudentCsv(t, ctx({ skipExtras: true, newAdmission: true, classIdByName: new Map([["form 2 east", "c2"]]) })).map((r) => r.errors)).toEqual([[], []]);
   });
 
-  it("is what it always was on Supabase: no new_admission column", () => {
-    initBackend({ kind: "supabase" });
-    const t = csvTemplate();
-    expect(t).not.toContain("new_admission");
-    expect(t.split("\n")[0]).toBe("admission_no,full_name,gender,class,boarding,date_of_birth,home_address,home_landmark,allergies,medical_conditions,health_consent_signed_by,health_consent_date");
-  });
 });
 
 describe("the new_admission column", () => {

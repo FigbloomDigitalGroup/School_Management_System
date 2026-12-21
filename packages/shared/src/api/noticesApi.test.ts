@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteAnnouncement } from "../adminAnnouncements";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { canMessageClasses, isNotOnApiError } from "../capabilities";
 import { fetchStaffNotices } from "../otherStaff";
 import { subscribeAnnouncements } from "../parentData";
@@ -52,13 +52,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
   resetDirectory();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("canMessageClasses", () => {
-  it("is every teacher on Supabase, and only the Communication area on the API", () => {
-    initBackend({ kind: "supabase" });
-    expect(canMessageClasses([])).toBe(true);
+  it("is only the Communication area on the API", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(canMessageClasses([])).toBe(false);
     expect(canMessageClasses(["people", "fees"])).toBe(false);

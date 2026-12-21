@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
-import {
-  apiFetchOrgSchoolAdmins,
-  apiSetActiveSchool,
-  fetchOrganizationTenantSummaries,
-  onApi,
-  orgCapabilities,
-  type OrgSchoolAdminItem,
-  type OrganizationTenantSummary,
-} from "@figbloom/shared";
+import { apiFetchOrgSchoolAdmins, apiSetActiveSchool, fetchOrganizationTenantSummaries, orgCapabilities, type OrgSchoolAdminItem, type OrganizationTenantSummary } from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { OrgSession } from "../../lib/outsideSession";
 import { accentFor } from "../../theme";
@@ -76,7 +68,7 @@ export function OrgSchools({
     setSelected(school);
     setAdmins(null);
     setAdminsError(null);
-    if (!onApi() || !caps.schoolAdmins || !orgId) return;
+    if (!caps.schoolAdmins || !orgId) return;
     setAdminsLoading(true);
     try {
       const list = await apiFetchOrgSchoolAdmins(orgId, school.tenant_id);
@@ -90,7 +82,7 @@ export function OrgSchools({
 
   function actInside(school: OrganizationTenantSummary) {
     if (!onActInsideSchool || !orgId) return;
-    if (onApi()) apiSetActiveSchool(school.tenant_id, "org_admin");
+    apiSetActiveSchool(school.tenant_id, "org_admin");
     const org = session.organizations.find((o) => o.id === orgId);
     onActInsideSchool({
       orgId,
@@ -171,7 +163,7 @@ export function OrgSchools({
               />
             )}
 
-            {caps.schoolAdmins && onApi() && (
+            {caps.schoolAdmins && (
               <View style={{ gap: 8, marginTop: 4 }}>
                 <Text accessibilityRole="header" style={s.h2}>School administrators</Text>
                 {adminsLoading ? (

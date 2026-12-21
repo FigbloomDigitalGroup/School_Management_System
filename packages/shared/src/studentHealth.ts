@@ -1,6 +1,4 @@
-import { onApi } from "./backend";
 import * as medicalApi from "./api/medicalApi";
-import { supabase } from "./supabase";
 
 /**
  * A learner's health and bio details (student_health, see
@@ -126,10 +124,7 @@ export function healthFlags(h: HealthFlagSource | null | undefined): HealthFlags
 // ---------------------------------------------------------------- database
 
 export async function fetchStudentHealth(studentId: string): Promise<StudentHealth | null> {
-  if (onApi()) return medicalApi.apiFetchStudentHealth(studentId);
-  const { data, error } = await supabase().from("student_health").select("*").eq("student_id", studentId).maybeSingle<StudentHealth>();
-  if (error) throw error;
-  return data;
+  return medicalApi.apiFetchStudentHealth(studentId);
 }
 
 /** The part of a record that a class list's chip is made from (and the only part a teacher is given). */
@@ -141,26 +136,13 @@ export type HealthFlagSource = Pick<StudentHealth, "allergies" | "medical_condit
  * the blood group, notes, doctor or emergency contacts (FIG-1303). Learners with nothing recorded are absent.
  */
 export async function fetchHealthFlagsForStudents(studentIds: string[]): Promise<Map<string, HealthFlagSource>> {
-  if (onApi()) return new Map();
-  const ids = [...new Set(studentIds)];
-  const out = new Map<string, HealthFlagSource>();
+  return new Map();
   // chunked: a long id list in one request runs past what the API gateway accepts
-  for (let i = 0; i < ids.length; i += 150) {
-    const { data, error } = await supabase().rpc("teacher_health_flags", { p_student_ids: ids.slice(i, i + 150) });
-    if (error) throw error;
-    for (const h of (data ?? []) as (HealthFlagSource & { student_id: string })[]) out.set(h.student_id, h);
-  }
-  return out;
 }
 
 /** Create or replace a learner's record. */
 export async function saveStudentHealth(tenantId: string, studentId: string, input: StudentHealthInput): Promise<StudentHealth> {
-  if (onApi()) return medicalApi.apiSaveStudentHealth(tenantId, studentId, input);
-  const { data, error } = await supabase().from("student_health")
-    .upsert({ tenant_id: tenantId, student_id: studentId, ...cleanHealthInput(input) }, { onConflict: "student_id" })
-    .select("*").single<StudentHealth>();
-  if (error) throw error;
-  return data;
+  return medicalApi.apiSaveStudentHealth(tenantId, studentId, input);
 }
 
 /** The form's starting values from a saved record (or a blank form). */

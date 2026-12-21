@@ -1,10 +1,6 @@
 import { useMemo } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
-import {
-  canChargeToFees, capRange, fetchConsumptionFlags, fetchCostPerMeal, fetchCurrentTermDates, fetchHeadcount, fetchIssueCharges, fetchItemIndex, fetchSpendByMonth,
-  fetchStockLevels, fetchUniformIssues, fetchUsage, flagWindow, inventoryCapabilities, monthsBack, onApi, periodRange, STORES, todayIso,
-  type CostPerMealRow, type ItemIndexRow, type ReportPeriod, type StoreKey, type UsageRow,
-} from "@figbloom/shared";
+import { canChargeToFees, capRange, fetchConsumptionFlags, fetchCostPerMeal, fetchCurrentTermDates, fetchHeadcount, fetchIssueCharges, fetchItemIndex, fetchSpendByMonth, fetchStockLevels, fetchUniformIssues, fetchUsage, flagWindow, inventoryCapabilities, monthsBack, periodRange, STORES, todayIso, type CostPerMealRow, type ItemIndexRow, type ReportPeriod, type StoreKey, type UsageRow } from "@figbloom/shared";
 import { invalidate, useQuery } from "../../lib/queryCache";
 
 /**
@@ -126,8 +122,8 @@ export function useMealTrend(tenantId: string) {
  */
 export function useCanChargeToFees(tenantId: string): boolean {
   const on = inventoryCapabilities().chargeToFees;
-  const access = useQuery(on && onApi() ? invKey(tenantId, "charge-access") : null, () => canChargeToFees(tenantId), { staleTime: 5 * 60_000 });
-  return on && (!onApi() || access.data === true);
+  const access = useQuery(on ? invKey(tenantId, "charge-access") : null, () => canChargeToFees(tenantId), { staleTime: 5 * 60_000 });
+  return on && (access.data === true);
 }
 
 export function useUniforms(tenantId: string, ready: boolean, range: { from: string; to: string }) {

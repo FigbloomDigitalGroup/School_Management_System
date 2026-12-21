@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
-import {
-  isBannedAuthError, isSchoolSuspendedError, onApi, passwordResetRequestedMessage, requestPasswordReset, resolveLoginId,
-  roleFromLoginId, searchSchools, sendPasswordResetEmail, signInWithEmail, signOutReasonNotice, SITE_ORIGIN, type ResolvedLogin,
-  type SchoolSearchResult, type SignOutReason,
-} from "@figbloom/shared";
+import { isBannedAuthError, isSchoolSuspendedError, passwordResetRequestedMessage, requestPasswordReset, resolveLoginId, roleFromLoginId, searchSchools, sendPasswordResetEmail, signInWithEmail, signOutReasonNotice, SITE_ORIGIN, type ResolvedLogin, type SchoolSearchResult, type SignOutReason } from "@figbloom/shared";
 import { readLastLogin, saveLastLogin } from "../lib/lastLogin";
 import { fontSize } from "../theme";
 import { Button } from "../ui/Button";
@@ -19,7 +15,7 @@ import { ApiSignIn } from "./ApiSignIn";
  * e-mail, then the steps the API asks for); every other build gets the Supabase screen below, unchanged.
  */
 export function SignIn(props: ComponentProps<typeof SupabaseSignIn> = {}) {
-  return onApi() ? <ApiSignIn {...props} /> : <SupabaseSignIn {...props} />;
+  return <ApiSignIn {...props} />;
 }
 
 /**
@@ -212,10 +208,8 @@ function SupabaseSignIn({ suspendedAtStart = false, unsupportedAtStart = false, 
     try {
       await signInWithEmail(signInEmail, password);
       // API build: keep the school and ID (never the password) to fill in the sign-in screen if the session later ends by itself.
-      if (onApi()) {
-        const last = mode === "email" ? { kind: "email" as const, email: signInEmail } : school ? { kind: "id" as const, school, loginId: loginId.trim() } : null;
-        if (last) void saveLastLogin(last).catch(() => {});
-      }
+      const last = mode === "email" ? { kind: "email" as const, email: signInEmail } : school ? { kind: "id" as const, school, loginId: loginId.trim() } : null;
+      if (last) void saveLastLogin(last).catch(() => {});
       // No navigation call here — App.tsx listens for the auth state change
       // and swaps in the signed-in screens itself.
     } catch (err) {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import {
   FULL_MEDICAL_ACCESS, MEDICAL_HEALTH_HIDDEN, MEDICAL_LEARNERS_HIDDEN, medicalAccessNotes, medicalCapabilities, NotOnApiError,
 } from "../capabilities";
@@ -86,17 +86,11 @@ beforeEach(() => resetMedicalApiCache());
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("what the sick bay screen offers", () => {
-  it("offers everything on Supabase and hides what the API has no endpoint for", () => {
-    initBackend({ kind: "supabase" });
-    expect(medicalCapabilities()).toEqual({
-      visitHistory: true, closedVisitNeedsReason: false, timeInNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-      medicationRound: true, medicationRequests: true, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
-      recordOpenAuditVisibleToSchool: true,
-    });
+  it("hides what the API has no endpoint for", () => {
     // W2.2 and W2.3: the visit history, the visit half of the reports, the time in, the medicine given and the register mark are on;
     // the round and the compliance report are on too (the school-wide lists and the stop call exist); the requests are not.
     initBackend({ kind: "api", apiUrl: BASE });
@@ -127,11 +121,6 @@ describe("what the sick bay screen offers", () => {
     forgetPermissionCodes();
     api.on(`GET /v1/rbac/permissions`, refused("internal_error", 500));
     await expect(fetchMedicalAccess()).rejects.toMatchObject({ code: "internal_error" });
-  });
-
-  it("gives full access on Supabase without asking the API", async () => {
-    initBackend({ kind: "supabase" });
-    expect(await fetchMedicalAccess()).toEqual(FULL_MEDICAL_ACCESS);
   });
 });
 

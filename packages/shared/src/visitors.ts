@@ -1,9 +1,6 @@
 import {
   apiEscalateVisit, apiFetchVisitHosts, apiFindVisitLearners, apiListVisits, apiRecordVisit, apiSetVisitStatus, apiSubscribeVisits,
 } from "./api/visitorsApi";
-import { onApi } from "./backend";
-import { invokeEdge } from "./edge";
-import { supabase } from "./supabase";
 import type { Role } from "./types";
 
 /**
@@ -149,70 +146,35 @@ export function visitAlert(v: Visit, viewer: { profileId: string; role: Role }, 
   return null;
 }
 
-// ---------------------------------------------------------------- data
-
-const trimOrNull = (s?: string) => s?.trim() || null;
-
 export async function recordVisit(tenantId: string, draft: VisitDraft, entryPoint: Visit["entry_point"]): Promise<Visit> {
-  if (onApi()) return apiRecordVisit(tenantId, draft, entryPoint);
-  const { data, error } = await supabase().from("visits").insert({
-    tenant_id: tenantId,
-    visitor_name: draft.visitor_name.trim(),
-    visitor_phone: trimOrNull(draft.visitor_phone),
-    id_number: trimOrNull(draft.id_number),
-    vehicle_plate: trimOrNull(draft.vehicle_plate)?.toUpperCase() ?? null,
-    purpose: draft.purpose.trim(),
-    host_kind: draft.host_kind,
-    host_id: draft.host_kind === "teacher" ? draft.host_id ?? null : null,
-    student_id: draft.host_kind === "learner" ? draft.student_id ?? null : null,
-    entry_point: entryPoint,
-  }).select("*").single<Visit>();
-  if (error) throw new Error(error.message);
-  return data;
+  return apiRecordVisit(tenantId, draft, entryPoint);
 }
 
 export async function setVisitStatus(id: string, status: VisitStatus): Promise<Visit | void> {
-  if (onApi()) return apiSetVisitStatus(id, status);
-  const { error } = await supabase().from("visits").update({ status }).eq("id", id);
-  if (error) throw new Error(error.message);
+  return apiSetVisitStatus(id, status);
 }
 
 /** Tells the principal's office about a visit that has arrived. The API answers with the updated visit; Supabase has no answer (realtime shows it). */
 export async function escalateVisit(id: string): Promise<Visit | void> {
-  if (onApi()) return apiEscalateVisit(id);
-  const { error } = await supabase().from("visits").update({ escalated: true }).eq("id", id);
-  if (error) throw new Error(error.message);
+  return apiEscalateVisit(id);
 }
 
 /** Visits that arrived since `since` (and before `until`, when given), newest first. */
 export async function listVisits(tenantId: string, since: Date, until?: Date, opts?: { mine?: boolean }): Promise<Visit[]> {
-  if (onApi()) return apiListVisits(tenantId, since, until, opts);
-  let q = supabase().from("visits").select("*").eq("tenant_id", tenantId).gte("arrived_at", since.toISOString());
-  if (until) q = q.lt("arrived_at", until.toISOString());
-  const { data, error } = await q.order("arrived_at", { ascending: false }).limit(500).returns<Visit[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  return apiListVisits(tenantId, since, until, opts);
 }
 
 export async function fetchVisitHosts(tenantId: string): Promise<VisitHost[]> {
-  if (onApi()) return apiFetchVisitHosts(tenantId);
-  const { data, error } = await supabase().rpc("visit_hosts", { p_tenant_id: tenantId });
-  if (error) throw new Error(error.message);
-  return (data ?? []) as VisitHost[];
+  return apiFetchVisitHosts(tenantId);
 }
 
 export async function findVisitLearners(tenantId: string, query: string): Promise<VisitLearner[]> {
-  if (onApi()) return apiFindVisitLearners(tenantId, query);
-  if (query.trim().length < 2) return [];
-  const { data, error } = await supabase().rpc("visit_find_learners", { p_tenant_id: tenantId, p_query: query });
-  if (error) throw new Error(error.message);
-  return (data ?? []) as VisitLearner[];
+  return apiFindVisitLearners(tenantId, query);
 }
 
 /** Phones, via visit-notify. Best effort: the consoles already show the visit live, so a push that fails never fails the desk. */
 export async function pushVisit(id: string): Promise<void> {
-  if (onApi()) return;
-  await invokeEdge("visit-notify", { visit_id: id }, { timeoutMs: 15_000 }).catch(() => {});
+  return;
 }
 
 /**
@@ -220,17 +182,5 @@ export async function pushVisit(id: string): Promise<void> {
  * (where it polls, every 10 s unless told otherwise): the phone passes a longer wait for a list a teacher has open.
  */
 export function subscribeVisits(tenantId: string, onChange: (v: Visit, isNew: boolean) => void, opts?: { mine?: boolean; intervalMs?: number }): () => void {
-  if (onApi()) return apiSubscribeVisits(tenantId, onChange, { mine: opts?.mine, ...(opts?.intervalMs ? { intervalMs: opts.intervalMs } : {}) });
-  const channel = supabase()
-    .channel(`visits-${tenantId}-${Date.now()}-${Math.random().toString(36).slice(2)}`)
-    .on(
-      "postgres_changes",
-      { event: "*", schema: "public", table: "visits", filter: `tenant_id=eq.${tenantId}` },
-      (payload) => {
-        if (payload.eventType === "DELETE") return;
-        onChange(payload.new as Visit, payload.eventType === "INSERT");
-      },
-    )
-    .subscribe();
-  return () => { void supabase().removeChannel(channel); };
+  return apiSubscribeVisits(tenantId, onChange, { mine: opts?.mine, ...(opts?.intervalMs ? { intervalMs: opts.intervalMs } : {}) });
 }

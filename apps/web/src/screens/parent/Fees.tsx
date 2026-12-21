@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { fetchCurrentInvoiceId, formatMoney, itemsForStudent, onApi, parentCapabilities } from "@figbloom/shared";
+import { formatMoney, itemsForStudent, parentCapabilities } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { StatRow } from "../../components/ui/StatCard";
 import { Skeleton } from "../../components/ui/Skeleton";
@@ -14,7 +14,7 @@ import { useParentData } from "../../lib/parentContext";
 import { useMpesaPrompt } from "../../lib/useMpesaPrompt";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
-import { listPaymentProofs, privateDocUrl, type PaymentProof } from "../../lib/uploads";
+import { privateDocUrl, type PaymentProof } from "../../lib/uploads";
 import { PaymentProofForm, ProofLabel } from "../../components/PaymentProofForm";
 import { InvoiceSignature } from "../../components/signatures/InvoiceSignatures";
 import { FeeChargeLines } from "../../components/FeeChargeLines";
@@ -44,24 +44,22 @@ export function ParentFees() {
   // Whether this school can send a prompt: the capability, and on the API build the school's own connection (its answer arrives a moment after the page).
   const prompt = useMpesaPrompt(tenant.id, can.mpesaPrompt);
   // On the API the invoice and its proofs come with the child's fees (they are already in `child`); only Supabase asks again.
-  const api = onApi();
 
   const { data: sbInvoiceId, loading: sbInvoiceLoading } = useAsync(
-    () => (child && !api ? fetchCurrentInvoiceId(child.id) : Promise.resolve(null)),
-    [child?.id, api],
+    () => (Promise.resolve(null)),
+    [child?.id, true],
     { cache: false },
   );
-  const invoiceId = api ? (child?.invoiceId ?? null) : sbInvoiceId;
-  const invoiceLoading = api ? false : sbInvoiceLoading;
+  const invoiceId = (child?.invoiceId ?? null);
   // Tagged with the invoice they belong to: after a child switch the previous
   // child's proofs must not show, but a reload after an upload keeps the list up.
   const { data: proofsFor, loading: proofsLoading } = useAsync(
-    async () => ({ invoiceId, proofs: invoiceId && !api ? await listPaymentProofs(invoiceId) : ([] as PaymentProof[]) }),
-    [invoiceId, proofReload, api],
+    async () => ({ invoiceId, proofs: ([] as PaymentProof[]) }),
+    [invoiceId, proofReload, true],
     { cache: false },
   );
-  const proofs = api ? (child?.proofs ?? []) : !invoiceLoading && proofsFor?.invoiceId === invoiceId ? proofsFor.proofs : null;
-  const proofsPending = !proofs && (invoiceLoading || proofsLoading);
+  const proofs = (child?.proofs ?? []);
+  const proofsPending = !proofs && (proofsLoading);
 
   async function openProof(path: string) {
     try {
@@ -235,10 +233,10 @@ export function ParentFees() {
                   balanceCents={child.balance}
                   country={tenant.country}
                   school={{ paybill: tenant.payment_paybill, till: tenant.payment_till }}
-                  disabled={invoiceLoading}
+                  disabled={false}
                   files={can.paymentProofFiles}
                   // On the API the proofs come with the child's fees, so they are read again with them; Supabase asks for the list.
-                  onSent={() => { setProofReload((n) => n + 1); if (api) reload(); }}
+                  onSent={() => { setProofReload((n) => n + 1); reload(); }}
                 />
               ) : (
                 <p role="note" className="border-b border-line-soft bg-page px-4 py-3 text-[12.5px] leading-relaxed text-ink-muted">

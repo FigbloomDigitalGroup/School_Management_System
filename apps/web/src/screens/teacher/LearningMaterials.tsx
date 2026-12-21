@@ -1,10 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  MATERIAL_KIND_LABEL, canManageMaterials, createLearningMaterial, createMaterial, deleteMaterial, fetchHomeworkSubjectsForClass, fetchMaterials, fetchMyTeachingPairs, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses,
-  fileProblem, formatFileSize, formatShortDate, kindForLink, localIsoDate, kindForMime, materialFilePath, materialsCapabilities, mediaSummary,
-  mimeForFile, onApi, setMaterialPublished, updateMaterial, validateLink, validateMaterial,
-  type MaterialRow,
-} from "@figbloom/shared";
+import { MATERIAL_KIND_LABEL, canManageMaterials, createLearningMaterial, createMaterial, deleteMaterial, fetchHomeworkSubjectsForClass, fetchMaterials, fetchMyTeachingPairs, fetchSchoolClassOptions, fetchSchoolSubjectOptions, fetchTeacherClasses, fileProblem, formatFileSize, formatShortDate, kindForLink, localIsoDate, kindForMime, materialFilePath, materialsCapabilities, mediaSummary, mimeForFile, setMaterialPublished, updateMaterial, validateLink, validateMaterial, type MaterialRow } from "@figbloom/shared";
 import { UPLOAD_LIMIT_BYTES } from "../../lib/uploadLimit";
 import { PageHead } from "../../components/ConsoleShell";
 import { MediaGlyph, MediaPlayer } from "../../components/Media";
@@ -81,18 +76,15 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
   }
 
   async function remove(m: MaterialRow) {
-    const archive = onApi();
-    const title = `${archive ? "Archive" : "Delete"} "${m.title}" for ${m.className}?`;
-    const body = archive
-      ? "It will leave the list for staff, learners and parents. The record is kept, but it cannot be restored."
-      : m.filePath ? "The file is deleted too." : undefined;
-    if (!(await confirmDialog({ title, body, confirmLabel: archive ? "Archive" : "Delete", danger: true }))) return;
+    const title = `${"Archive"} "${m.title}" for ${m.className}?`;
+    const body = "It will leave the list for staff, learners and parents. The record is kept, but it cannot be restored.";
+    if (!(await confirmDialog({ title, body, confirmLabel: "Archive", danger: true }))) return;
     try {
       await deleteMaterial(m);
-      toast(archive ? "Material archived" : "Material deleted");
+      toast("Material archived");
       reload();
     } catch (err) {
-      toast(err instanceof Error ? err.message : archive ? "Could not archive it." : "Could not delete it.", "error");
+      toast(err instanceof Error ? err.message : "Could not archive it.", "error");
     }
   }
 
@@ -161,7 +153,7 @@ export function LearningMaterials({ admin = false }: { admin?: boolean }) {
                   <Button onClick={() => setViewing(m)}>View</Button>
                   {caps.editMaterial && <Button onClick={() => setEditing({ material: m })}>Edit</Button>}
                   {caps.draftWorkflow && <Button onClick={() => void togglePublish(m)}>{m.publishedAt ? "Unpublish" : "Publish"}</Button>}
-                  {caps.deleteMaterial && <Button onClick={() => void remove(m)}>{onApi() ? "Archive" : "Delete"}</Button>}
+                  {caps.deleteMaterial && <Button onClick={() => void remove(m)}>{"Archive"}</Button>}
                 </div>
               ) },
             ]}

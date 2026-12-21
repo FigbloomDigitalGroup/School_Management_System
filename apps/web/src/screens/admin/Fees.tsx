@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, apiListFees, balanceStanding, feesCapabilities, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances,
-  fetchSchoolYearGroups, fetchTenantCurrentTerm, fetchTermAmounts, fetchTermFeeItems, formatMoney, formatShortDate, itemsForStudent, onApi,
+  fetchSchoolYearGroups, fetchTenantCurrentTerm, fetchTermAmounts, fetchTermFeeItems, formatMoney, formatShortDate, itemsForStudent,
   proofFlags, proofToConfirm, rejectPaymentProof, rejectionReason, termFigures, totalCents, yearLabel,
 } from "@figbloom/shared";
 import type { CollectionFilter, CollectionRow, FeeItem, OutstandingRow, OverpaidRow, PayableInvoice, PendingProof, YearGroup } from "@figbloom/shared";
@@ -60,7 +60,7 @@ export function Fees() {
   // API build: which of the term's items are regular (a fixed amount, every term, to everyone aimed at) and which are optional, once a year, for new
   // comers, activity or transport, so the card adds up only what a learner pays every term. The Supabase build has no such fees.
   const yearId = term?.academic_year_id ?? null;
-  const feeDetails = useQuery(onApi() && yearId ? feesKey(tenant.id, "fee-details", yearId) : null, () => apiListFees(yearId!, tenant.id), { staleTime: 60_000 });
+  const feeDetails = useQuery(yearId ? feesKey(tenant.id, "fee-details", yearId) : null, () => apiListFees(yearId!, tenant.id), { staleTime: 60_000 });
   const groups = useQuery(feesKey(tenant.id, "yeargroups"), () => fetchSchoolYearGroups(tenant.id), { staleTime: 10 * 60_000 });
   const amounts = useQuery(termId ? feesKey(tenant.id, "amounts", termId) : null, () => fetchTermAmounts(tenant.id, termId!));
   const largest = useQuery(amounts.data ? feesKey(tenant.id, "largest", termId, amounts.data.length, amounts.data.reduce((a, r) => a + r.paid_cents, 0)) : null,
@@ -117,8 +117,8 @@ export function Fees() {
   const feeItems = items.data ?? [];
   // What the card adds up. On the API build only the regular fees count; if the fee details cannot be read nothing is added up rather than
   // something wrong (the items are still listed).
-  const split = onApi() && feeDetails.data ? splitTermItems(feeItems, feeDetails.data) : null;
-  const totalsUnknown = onApi() && !feeDetails.loading && !feeDetails.data;
+  const split = feeDetails.data ? splitTermItems(feeItems, feeDetails.data) : null;
+  const totalsUnknown = !feeDetails.loading && !feeDetails.data;
   const cardItems = split ? split.regular : feeItems;
   const leftOut: LeftOutGroup[] = split ? split.leftOut : [];
   const totalsByForm = items.data && groups.data && !totalsUnknown
@@ -137,18 +137,16 @@ export function Fees() {
       <PageHead
         eyebrow={term ? `Fees · ${term.name.toLowerCase()}` : "Fees"}
         title="Fee structure and collection"
-        blurb={onApi()
-          ? "Published once at the start of term. Changing an amount later only affects invoices created after the change."
-          : "Published once at the start of term. Changing an amount after publication notifies every affected parent, so the composer says how many before you confirm."}
+        blurb={"Published once at the start of term. Changing an amount later only affects invoices created after the change."}
         actions={
           <>
-            {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure`)}>Fee structure</Button>}
-            {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/optional-fees`)}>Optional fees</Button>}
-            {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-prices`)}>Uniform prices</Button>}
-            {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-report`)}>Uniform report</Button>}
-            {onApi() && <Button onClick={() => navigate(`/s/${tenant.slug}/admin/activity-report`)}>Activities report</Button>}
-            {onApi() && <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>}
-            {onApi() && <Button onClick={() => setImportArrearsOpen(true)} disabled={!term}>Import arrears (CSV)</Button>}
+            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure`)}>Fee structure</Button>
+            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/optional-fees`)}>Optional fees</Button>
+            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-prices`)}>Uniform prices</Button>
+            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-report`)}>Uniform report</Button>
+            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/activity-report`)}>Activities report</Button>
+            <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>
+            <Button onClick={() => setImportArrearsOpen(true)} disabled={!term}>Import arrears (CSV)</Button>
             <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
             {caps.invoiceSignatures && term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
             <Button variant="accent" onClick={() => setRecording({})} disabled={!term}>Record a payment</Button>
@@ -179,18 +177,18 @@ export function Fees() {
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
           <FeeItemsCard
             title={`${term ? term.name : "Term"} fee items`}
-            loading={termPending || (!!termId && (items.loading || (onApi() && (feeDetails.loading || groups.loading))))}
+            loading={termPending || (!!termId && (items.loading || (feeDetails.loading || groups.loading)))}
             items={cardItems}
             // API build: a fee names its year by number only, so the card reads the school's year groups to say PP2 or Grade 3 and not "Form 2" or "Form 3",
             // and groups the years that pay the same. Null on the Supabase build, which keeps its own grouping.
-            yearGroups={onApi() ? groups.data ?? [] : null}
+            yearGroups={groups.data ?? []}
             leftOut={leftOut}
             totalsUnknown={totalsUnknown}
             totalsByForm={totalsByForm}
             money={money}
-            editLabel={onApi() ? "Edit fee structure" : "Edit"}
+            editLabel={"Edit fee structure"}
             // On the API build the per-term list is replaced by the Fee structure sheet (one editor); the Supabase build keeps its own.
-            onEdit={term ? () => (onApi() ? navigate(`/s/${tenant.slug}/admin/fee-structure`) : setEditingItems(true)) : undefined}
+            onEdit={term ? () => (navigate(`/s/${tenant.slug}/admin/fee-structure`)) : undefined}
           />
           {largest.loading || amounts.loading || termPending ? <TableSkeleton rows={6} /> : (
             <DataTable
@@ -228,7 +226,7 @@ export function Fees() {
             figures={figures}
             money={money}
             onRecord={(r) => setRecording({ invoice: { id: r.id, studentName: r.studentName, cls: r.cls, balanceCents: Math.max(r.total - r.paid, 0) } })}
-            onSellUniform={onApi() ? (r) => setSellingUniform({ id: r.id, studentName: r.studentName, cls: r.cls }) : undefined}
+            onSellUniform={(r) => setSellingUniform({ id: r.id, studentName: r.studentName, cls: r.cls })}
           />
         )}
         {extras.data && extras.data.overpaid.length > 0 && (
@@ -354,7 +352,7 @@ export function Fees() {
         />
       )}
 
-      {onApi() && term && sellingUniform && (
+      {term && sellingUniform && (
         <SellUniformModal invoice={sellingUniform} tenantId={tenant.id} country={tenant.country} onClose={() => setSellingUniform(null)} onChanged={refresh} />
       )}
 
@@ -362,7 +360,7 @@ export function Fees() {
         <RejectProofModal proof={rejecting} onClose={() => setRejecting(null)} onReject={(reason) => rejectProof(rejecting.id, reason)} />
       )}
 
-      {onApi() && term && (
+      {term && (
         <>
           <ArrearsCarryForwardModal
             open={carryForwardOpen}

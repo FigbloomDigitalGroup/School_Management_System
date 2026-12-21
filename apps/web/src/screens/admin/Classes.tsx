@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { LEVELS, PATHWAY_LABEL, apiFetchNextYearSetup, createClass, createClasses, defaultLevelForTenant, defaultYearChoice, deleteClass, fetchClassTimetableSlots, fetchClassesOverview, headingYearsLabel, levelHeading, levelHeadings, levelsForTenant, onApi, pickableLevels, saveClassTimetable, setClassRoom, setClassTeacher, setupCapabilities, timetableCapabilities, yearChoicesFor, yearLabel } from "@figbloom/shared";
+import { LEVELS, PATHWAY_LABEL, apiFetchNextYearSetup, createClass, createClasses, defaultLevelForTenant, defaultYearChoice, deleteClass, fetchClassTimetableSlots, fetchClassesOverview, headingYearsLabel, levelHeading, levelHeadings, levelsForTenant, pickableLevels, saveClassTimetable, setClassRoom, setClassTeacher, setupCapabilities, timetableCapabilities, yearChoicesFor, yearLabel } from "@figbloom/shared";
 import type { ClassGroup, ClassLevel, Pathway } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Button } from "../../components/ui/Button";
@@ -85,7 +85,6 @@ export function AdminClasses() {
   // What the backend can do (capabilities.ts). On the new API a class's teacher and room can be changed, and "Delete" is an archive: the
   // class leaves the list, nothing is lost, and it cannot be brought back. Promotion is one call that moves learners into a class of a later academic year (W2.15); the week-grid timetable editor is not there.
   const caps = setupCapabilities();
-  const archives = onApi();
   const timetableCaps = timetableCapabilities();
   const [reloadKey, setReloadKey] = useState(0);
   const { data, loading, error } = useAsync(() => fetchClassesOverview(tenant.id), [tenant.id, reloadKey]);
@@ -128,24 +127,22 @@ export function AdminClasses() {
     const count = data?.studentCountByClass.get(c.id) ?? 0;
     const learners = `${count} learner${count === 1 ? "" : "s"}`;
     if (count > 0) {
-      toast(archives ? `${c.name} still has ${learners}. Move them to another class first, then archive it.` : `${c.name} has ${learners} on it — move them first.`, "error");
+      toast(`${c.name} still has ${learners}. Move them to another class first, then archive it.`, "error");
       return;
     }
-    const confirmed = archives
-      ? await confirmDialog({
+    const confirmed = await confirmDialog({
         title: `Archive ${c.name}?`,
         body: "The class leaves this list and its teachers are taken off it. Its timetable and history are kept, but it cannot be brought back yet. A class that still has learners cannot be archived: move them to another class first.",
         confirmLabel: "Archive", danger: true,
-      })
-      : await confirmDialog({ title: `Delete ${c.name}?`, body: "This cannot be undone.", confirmLabel: "Delete", danger: true });
+      });
     if (!confirmed) return;
     try {
       await deleteClass(c.id);
     } catch (err) {
-      toast(`Could not ${archives ? "archive" : "delete"} ${c.name}: ${err instanceof Error ? err.message : String(err)}`, "error");
+      toast(`Could not ${"archive"} ${c.name}: ${err instanceof Error ? err.message : String(err)}`, "error");
       return;
     }
-    toast(`${c.name} ${archives ? "archived" : "deleted"}.`);
+    toast(`${c.name} ${"archived"}.`);
     reload();
   }
 
@@ -243,7 +240,7 @@ export function AdminClasses() {
                       onClick={() => void removeClass(c)}
                       className="text-[12px] font-semibold text-warn-ink hover:underline"
                     >
-                      {archives ? "Archive" : "Delete"}
+                      {"Archive"}
                     </button>
                     )}
                   </div>

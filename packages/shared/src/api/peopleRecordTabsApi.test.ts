@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadLearnerActivities, loadLearnerActivitiesForOffice, mayReadLearnerActivities } from "../activities";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { fetchLearnerSignOutHistory, maySeeLearnerSignOuts } from "../earlySignOut";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { LEARNER_CARD_ACTIVITY_LIMIT } from "./activitiesApi";
@@ -32,7 +32,7 @@ function boot(routes: Record<string, FakeRoute>) {
   return api;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); resetBackend(); });
 
 // ---------------------------------------------------------------- early sign-outs
 
@@ -126,14 +126,6 @@ describe("who sees a learner's early sign-outs on the card", () => {
     expect(maySeeLearnerSignOuts(["people", "attendance"])).toBe(true);
     expect(maySeeLearnerSignOuts(["people", "visitors"])).toBe(false);
     expect(maySeeLearnerSignOuts(["people", "fees"])).toBe(false);
-    expect(maySeeLearnerSignOuts(["people"])).toBe(false);
-  });
-
-  it("on the Supabase build: as before, the Visitors area too", () => {
-    initBackend({ kind: "supabase" });
-    expect(maySeeLearnerSignOuts("all")).toBe(true);
-    expect(maySeeLearnerSignOuts(["visitors"])).toBe(true);
-    expect(maySeeLearnerSignOuts(["attendance"])).toBe(true);
     expect(maySeeLearnerSignOuts(["people"])).toBe(false);
   });
 });
@@ -231,11 +223,5 @@ describe("who sees a learner's activities on the card", () => {
     expect(mayReadLearnerActivities(["people", "activities"])).toBe(true);
     expect(mayReadLearnerActivities(["people"])).toBe(false);
     expect(mayReadLearnerActivities(["people", "attendance"])).toBe(false);
-  });
-
-  it("on the Supabase build: everyone who has the card, as before", () => {
-    initBackend({ kind: "supabase" });
-    expect(mayReadLearnerActivities(["people"])).toBe(true);
-    expect(mayReadLearnerActivities("all")).toBe(true);
   });
 });

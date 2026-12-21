@@ -80,7 +80,7 @@ beforeEach(async () => {
   apiMfaVerify.mockResolvedValue(undefined);
   apiMfaChallenge.mockResolvedValue(undefined);
 });
-afterEach(() => { jest.useRealTimers(); shared.initBackend({ kind: "supabase" }); });
+afterEach(() => { jest.useRealTimers(); });
 
 /** Renders the screen and waits for the theme to load (the provider shows nothing until it has), so the form can be typed into at once. */
 const open = async (props: React.ComponentProps<typeof ApiSignIn> = {}) => {
@@ -461,17 +461,10 @@ describe("after a session ended by itself", () => {
   });
 });
 
-describe("which sign-in screen a build gets", () => {
-  it("an API build gets this one", async () => {
+describe("which sign-in screen the app gets", () => {
+  it("is this one", async () => {
     render(<ThemeProvider><SignIn /></ThemeProvider>);
     expect(await find("School address")).toBeTruthy();
     expect(screen.queryByPlaceholderText("Start typing your school's name")).toBeNull();
-  });
-
-  it("a Supabase build keeps the school search", async () => {
-    shared.initBackend({ kind: "supabase" });
-    render(<ThemeProvider><SignIn /></ThemeProvider>);
-    expect(await screen.findByPlaceholderText("Start typing your school's name", {}, { timeout: 8000 })).toBeTruthy();
-    expect(screen.queryByText("School address")).toBeNull();
   });
 });

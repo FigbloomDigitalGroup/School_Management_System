@@ -1,9 +1,7 @@
 import { apiFetchPmMissingLearners } from "./api/adminOverviewApi";
 import { apiFetchAttendanceSettings, apiFetchMyAttendanceSettings, apiFetchSessionEntries, apiFetchSignOutDays, apiSaveAttendanceSettings } from "./api/attendanceApi";
-import { onApi } from "./backend";
 import type { AttendanceMark } from "./types";
 import { DEFAULT_SCHOOL_TIME_ZONE } from "./attendance";
-import { supabase } from "./supabase";
 
 /**
  * FIG-1514: a morning and an afternoon register per class and day.
@@ -72,21 +70,12 @@ export function sessionsOffered(settings: AttendanceSettings): AttendanceSession
 
 /** A school's attendance settings; the defaults when it has none or the read fails (the apps must still open a register). */
 export async function fetchAttendanceSettings(tenantId: string): Promise<AttendanceSettings> {
-  if (onApi()) return apiFetchAttendanceSettings(tenantId);
-  const { data, error } = await supabase()
-    .from("attendance_settings").select("afternoon_enabled, percentage_mode").eq("tenant_id", tenantId)
-    .maybeSingle<AttendanceSettings>();
-  if (error || !data) return { ...DEFAULT_ATTENDANCE_SETTINGS };
-  return { afternoon_enabled: !!data.afternoon_enabled, percentage_mode: data.percentage_mode === "day" ? "day" : "session" };
+  return apiFetchAttendanceSettings(tenantId);
 }
 
 /** The signed-in person's own school's settings (a parent or learner: the read rule only shows their school's row). */
 export async function fetchMyAttendanceSettings(): Promise<AttendanceSettings> {
-  if (onApi()) return apiFetchMyAttendanceSettings();
-  const { data, error } = await supabase()
-    .from("attendance_settings").select("afternoon_enabled, percentage_mode").limit(1).maybeSingle<AttendanceSettings>();
-  if (error || !data) return { ...DEFAULT_ATTENDANCE_SETTINGS };
-  return { afternoon_enabled: !!data.afternoon_enabled, percentage_mode: data.percentage_mode === "day" ? "day" : "session" };
+  return apiFetchMyAttendanceSettings();
 }
 
 /**
@@ -95,17 +84,7 @@ export async function fetchMyAttendanceSettings(): Promise<AttendanceSettings> {
  * screen never reports "saved" for settings that are not in the database.
  */
 export async function saveAttendanceSettings(tenantId: string, settings: AttendanceSettings): Promise<AttendanceSettings> {
-  if (onApi()) return apiSaveAttendanceSettings(tenantId, settings);
-  const { data, error } = await supabase()
-    .from("attendance_settings")
-    .upsert({ tenant_id: tenantId, afternoon_enabled: settings.afternoon_enabled, percentage_mode: settings.percentage_mode }, { onConflict: "tenant_id" })
-    .select("afternoon_enabled, percentage_mode")
-    .maybeSingle<AttendanceSettings>();
-  if (error) throw new Error(error.message);
-  if (!data || data.afternoon_enabled !== settings.afternoon_enabled || data.percentage_mode !== settings.percentage_mode) {
-    throw new Error("The settings were not saved. Reload the page and try again.");
-  }
-  return { afternoon_enabled: data.afternoon_enabled, percentage_mode: data.percentage_mode };
+  return apiSaveAttendanceSettings(tenantId, settings);
 }
 
 // ---------------------------------------------------------------- counting (decisions D, J, K)
@@ -198,42 +177,12 @@ export interface EntryFilter {
  * read that fails (say, an older database) gives none, so morning figures still show.
  */
 export async function fetchSessionEntries(f: EntryFilter): Promise<SessionEntry[]> {
-  if (onApi()) return apiFetchSessionEntries(f);
-  const read = async (session: AttendanceSession): Promise<SessionEntry[]> => {
-    const out: SessionEntry[] = [];
-    for (let from = 0; ; from += 1000) {
-      let q = supabase().from(REGISTER_TABLE[session]).select("student_id, taken_on, mark, class_id");
-      if (f.studentIds) q = q.in("student_id", f.studentIds);
-      if (f.classId) q = q.eq("class_id", f.classId);
-      if (f.termId) q = q.eq("term_id", f.termId);
-      if (f.tenantId) q = q.eq("tenant_id", f.tenantId);
-      if (f.from) q = q.gte("taken_on", f.from);
-      if (f.to) q = q.lte("taken_on", f.to);
-      const { data, error } = await q.order("taken_on").order("student_id").range(from, from + 999)
-        .returns<{ student_id: string; taken_on: string; mark: AttendanceMark; class_id: string | null }[]>();
-      if (error) throw new Error(error.message);
-      for (const r of data ?? []) out.push({ ...r, session });
-      if (!data || data.length < 1000) break;
-    }
-    return out;
-  };
-  if (f.studentIds && f.studentIds.length === 0) return [];
-  const [am, pm] = await Promise.all([read("morning"), read("afternoon").catch(() => [] as SessionEntry[])]);
-  return [...am, ...pm];
+  return apiFetchSessionEntries(f);
 }
 
 /** Early sign-outs (live and voided) for the same learners and dates, for counting. A failed read gives none. */
 export async function fetchSignOutDays(f: Pick<EntryFilter, "studentIds" | "tenantId" | "from" | "to">): Promise<SignOutDay[]> {
-  if (onApi()) return apiFetchSignOutDays(f);
-  if (f.studentIds && f.studentIds.length === 0) return [];
-  let q = supabase().from("early_sign_outs").select("student_id, taken_on, voided_at");
-  if (f.studentIds) q = q.in("student_id", f.studentIds);
-  if (f.tenantId) q = q.eq("tenant_id", f.tenantId);
-  if (f.from) q = q.gte("taken_on", f.from);
-  if (f.to) q = q.lte("taken_on", f.to);
-  const { data, error } = await q.returns<SignOutDay[]>();
-  if (error) return [];
-  return data ?? [];
+  return apiFetchSignOutDays(f);
 }
 
 export interface PmMissingRow {
@@ -245,23 +194,5 @@ export interface PmMissingRow {
 
 /** Looks up learner names, admission numbers and class names for learners flagged present AM / missing PM. */
 export async function fetchPmMissingLearners(tenantId: string, ids: string[]): Promise<PmMissingRow[]> {
-  if (onApi()) return apiFetchPmMissingLearners(tenantId, ids);
-  if (ids.length === 0) return [];
-  const sb = supabase();
-  const { data: students, error } = await sb
-    .from("students")
-    .select("id, full_name, admission_no, class_id")
-    .in("id", ids)
-    .returns<{ id: string; full_name: string; admission_no: string; class_id: string | null }[]>();
-  if (error) throw new Error(error.message);
-  const { data: classes, error: e2 } = await sb
-    .from("classes")
-    .select("id, name")
-    .eq("tenant_id", tenantId)
-    .returns<{ id: string; name: string }[]>();
-  if (e2) throw new Error(e2.message);
-  const className = new Map((classes ?? []).map((c) => [c.id, c.name]));
-  return (students ?? [])
-    .map((s) => ({ id: s.id, name: s.full_name, admissionNo: s.admission_no, className: (s.class_id && className.get(s.class_id)) || "—" }))
-    .sort((a, b) => a.className.localeCompare(b.className) || a.name.localeCompare(b.name));
+  return apiFetchPmMissingLearners(tenantId, ids);
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import {
   apiApprovePlatformOrgSignup,
@@ -26,7 +26,7 @@ function boot(routes: Record<string, FakeRoute>, signedIn = true) {
   resetApiClient();
   setApiTokenStore(createMemoryTokenStore(signedIn ? { token: "tok", expiresAt: "2099-01-01T00:00:00Z", userId: U } : null));
 }
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); resetApiClient(); resetBackend(); });
 
 const raw = (over: Record<string, unknown> = {}) => ({
   id: ID, name: "Kijani Trust", kind: "group_owner", county: null, contactPhone: null, adminFullName: "Wanjiru", adminEmail: "w@example.org",

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import * as shared from "@figbloom/shared";
-import { initBackend } from "@figbloom/shared";
+import { initBackend, resetBackend } from "@figbloom/shared";
 import { ThemeProvider } from "../ui/ThemeContext";
 import { ReportCards } from "./ReportCards";
 
@@ -17,11 +17,11 @@ const apiFetchChildReportCards = shared.apiFetchChildReportCards as unknown as j
 const fetchMyReportCards = shared.fetchMyReportCards as unknown as jest.Mock;
 
 beforeEach(() => {
-  initBackend({ kind: "supabase" });
+  resetBackend();
   apiFetchChildReportCards.mockReset();
   fetchMyReportCards.mockReset();
 });
-afterEach(() => initBackend({ kind: "supabase" }));
+afterEach(() => resetBackend());
 
 describe("ReportCards", () => {
   it("renders summary report cards from apiFetchChildReportCards on API", async () => {

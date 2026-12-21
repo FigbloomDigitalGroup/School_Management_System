@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { ACTIVITY_NOT_BILLED_REASON_LABEL, apiFetchActivityReport, type ApiActivityReport } from "./activityReportApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
@@ -43,7 +43,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("the activities report on the API", () => {

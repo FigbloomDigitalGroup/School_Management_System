@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { accountCapabilities, isNotOnApiError } from "../capabilities";
 import { DEFAULT_NOTIFICATION_PREFERENCES, fetchMyNotificationPreferences, notificationTopicsFor, setMyNotificationPreference } from "../notificationPreferences";
 import { fetchMyProfile, setMyPassword, updateMyAvatarUrl, updateMyProfile } from "../profile";
@@ -41,13 +41,11 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("account capabilities", () => {
-  it("offers the editable profile, photo and calls on Supabase; the API has the profile and photo too but no calls, and the password, two-step, account deletion and real choices only there", () => {
-    initBackend({ kind: "supabase" });
-    expect(accountCapabilities()).toEqual({ editProfile: true, photo: true, calls: true, security: false, notificationChoices: false, deleteOwnAccount: false });
+  it("offers the editable profile and photo, the password, two-step, account deletion and real choices, but no calls", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(accountCapabilities()).toEqual({ editProfile: true, photo: true, calls: false, security: true, notificationChoices: true, deleteOwnAccount: true });
   });

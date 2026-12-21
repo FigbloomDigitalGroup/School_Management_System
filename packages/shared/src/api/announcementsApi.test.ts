@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchAnnouncementsData, insertAnnouncement, sendAnnouncementPush, DEFAULT_CHANNELS } from "../adminAnnouncements";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { announcementsCapabilities } from "../capabilities";
 import { publishAnnouncement } from "../materials";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -45,15 +45,11 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("capabilities & helpers", () => {
-  it("shows the reach counts and attachments but not the parents/learners/both choice on the API (the server ignores it), hides signatures, aiHelper and smsAndEmail, and enables all on Supabase", () => {
-    initBackend({ kind: "supabase" });
-    expect(announcementsCapabilities()).toEqual({
-      reachCounts: true, recipientsChoice: true, attachments: true, signatures: true, aiHelper: true, smsAndEmail: true,
-    });
+  it("shows the reach counts and attachments but not the parents/learners/both choice on the API (the server ignores it), hides signatures, aiHelper and smsAndEmail", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(announcementsCapabilities()).toEqual({
       reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, smsAndEmail: false,

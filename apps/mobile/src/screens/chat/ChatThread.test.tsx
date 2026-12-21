@@ -1,5 +1,5 @@
 import { screen } from "@testing-library/react-native";
-import { CHAT_OVERSIGHT_NOTICE, initBackend } from "@figbloom/shared";
+import { CHAT_OVERSIGHT_NOTICE, initBackend, resetBackend } from "@figbloom/shared";
 import { renderIn } from "../../components/kitTestUtils";
 import { ChatThread } from "./ChatThread";
 
@@ -23,8 +23,8 @@ jest.mock("@figbloom/shared", () => ({
   subscribeChatMessages: jest.fn(() => () => {}),
 }));
 
-beforeEach(() => initBackend({ kind: "supabase" }));
-afterEach(() => initBackend({ kind: "supabase" }));
+beforeEach(() => resetBackend());
+afterEach(() => resetBackend());
 
 describe("ChatThread capability gates", () => {
   it("hides CallButtons, oversight banner, and attachment picker on API", async () => {
@@ -34,13 +34,5 @@ describe("ChatThread capability gates", () => {
     expect(screen.queryByLabelText("Call Mrs. Kamau")).toBeNull();
     expect(screen.queryByText(CHAT_OVERSIGHT_NOTICE)).toBeNull();
     expect(screen.queryByLabelText("Attach a file")).toBeNull();
-  });
-
-  it("shows CallButtons, oversight banner, and attachment picker on Supabase", async () => {
-    await renderIn("light", <ChatThread tint="#1B4D3E" />);
-    expect(await screen.findByText("Mrs. Kamau")).toBeTruthy();
-    expect(screen.getByLabelText("Call Mrs. Kamau")).toBeTruthy();
-    expect(screen.getByText(CHAT_OVERSIGHT_NOTICE)).toBeTruthy();
-    expect(screen.getByLabelText("Attach a file")).toBeTruthy();
   });
 });

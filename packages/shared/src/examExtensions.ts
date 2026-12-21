@@ -1,9 +1,7 @@
+import { NotOnApiError } from "./capabilities";
 import { apiFetchMarkAbsences } from "./api/gradesApi";
 import { apiFetchExamAbsences } from "./api/parentApi";
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
 import { attemptDeadline, SUBMIT_GRACE_MS, type ExamPaperRow, type PaperMode } from "./examPapers";
-import type { Audience } from "./types";
 
 /**
  * Per-learner extensions, resits, and "missed" / "excused" on online papers
@@ -225,50 +223,22 @@ export function grantNotice(p: { title: string; subjectName: string }, input: Pi
   return { subject: input.resit ? `Resit: ${p.title}` : `Extra time: ${p.title}`, body: lines.join(" ") };
 }
 
-// ---------------------------------------------------------------- data: staff
-interface OverrideDbRow {
-  student_id: string; opens_at: string | null; closes_at: string | null; extra_minutes: number;
-  attempts_allowed: number; counting: CountingRule; reason: string; updated_at: string;
-}
-
 /** Every learner's own terms and excusal on one paper (staff who may set it only). */
 export async function fetchPaperOverrides(paperId: string): Promise<{ overrides: Map<string, ExamOverride>; excusals: Map<string, ExamExcusal> }> {
-  const [{ data: o, error: e1 }, { data: x, error: e2 }] = await Promise.all([
-    supabase().from("exam_paper_overrides")
-      .select("student_id, opens_at, closes_at, extra_minutes, attempts_allowed, counting, reason, updated_at")
-      .eq("paper_id", paperId).returns<OverrideDbRow[]>(),
-    supabase().from("exam_paper_excusals").select("student_id, reason, created_at").eq("paper_id", paperId)
-      .returns<{ student_id: string; reason: string; created_at: string }[]>(),
-  ]);
-  if (e1) throw new Error(e1.message);
-  if (e2) throw new Error(e2.message);
-  return {
-    overrides: new Map((o ?? []).map((r) => [r.student_id, {
-      studentId: r.student_id, opensAt: r.opens_at, closesAt: r.closes_at, extraMinutes: r.extra_minutes,
-      attemptsAllowed: r.attempts_allowed, counting: r.counting, reason: r.reason, updatedAt: r.updated_at,
-    }])),
-    excusals: new Map((x ?? []).map((r) => [r.student_id, { studentId: r.student_id, reason: r.reason, createdAt: r.created_at }])),
-  };
+  throw new NotOnApiError("Exam extensions and excusals");
 }
 
 /** Gives these learners their own terms. Returns the logins of those who have one, to tell them. */
 export async function setExamOverride(paperId: string, studentIds: string[], input: OverrideInput): Promise<string[]> {
-  const { data, error } = await supabase().rpc("set_exam_override", {
-    p_paper_id: paperId, p_student_ids: studentIds, p_opens_at: input.opensAt, p_closes_at: input.closesAt,
-    p_extra_minutes: input.extraMinutes, p_resit: input.resit, p_counting: input.counting, p_reason: input.reason,
-  });
-  if (error) throw new Error(error.message);
-  return (data ?? []) as string[];
+  throw new NotOnApiError("Exam extensions and excusals");
 }
 
 export async function clearExamOverride(paperId: string, studentId: string): Promise<void> {
-  const { error } = await supabase().rpc("clear_exam_override", { p_paper_id: paperId, p_student_id: studentId });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Exam extensions and excusals");
 }
 
 export async function setExamExcusal(paperId: string, studentId: string, excused: boolean, reason: string): Promise<void> {
-  const { error } = await supabase().rpc("set_exam_excusal", { p_paper_id: paperId, p_student_id: studentId, p_excused: excused, p_reason: reason });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Exam extensions and excusals");
 }
 
 /**
@@ -280,21 +250,7 @@ export async function notifyExamGrant(input: {
   tenantId: string; authorId: string; profileIds: string[];
   paper: Pick<ExamPaperRow, "title" | "subjectName">; grant: OverrideInput;
 }): Promise<{ pushError: string | null }> {
-  if (!input.profileIds.length) return { pushError: null };
-  const sb = supabase();
-  const notice = grantNotice(input.paper, input.grant);
-  const { data: created, error } = await sb.from("announcements").insert({
-    tenant_id: input.tenantId,
-    author_id: input.authorId,
-    subject: notice.subject,
-    body: notice.body,
-    audience: { kind: "people", profile_ids: input.profileIds } satisfies Audience,
-    channels: ["in_app", "push"],
-    published_at: new Date().toISOString(),
-  }).select("id").single<{ id: string }>();
-  if (error) throw new Error(error.message);
-  const { error: pushErr } = await sb.functions.invoke("send-push", { body: { announcement_id: created.id } });
-  return { pushError: pushErr ? pushErr.message : null };
+  throw new NotOnApiError("Exam extensions and excusals");
 }
 
 /** Missed / excused marks for one exam and subject, keyed by learner, for the Gradebook. */
@@ -303,12 +259,7 @@ export async function fetchMarkAbsences(
   /** Needed on the API (a paper belongs to a class); ignored on Supabase. */
   classId?: string,
 ): Promise<Record<string, MarkAbsence>> {
-  if (onApi()) return apiFetchMarkAbsences(examId, subjectId, studentIds, classId);
-  if (!studentIds.length) return {};
-  const { data, error } = await supabase().from("marks").select("student_id, absence")
-    .eq("exam_id", examId).eq("subject_id", subjectId).in("student_id", studentIds).not("absence", "is", null);
-  if (error) throw new Error(error.message);
-  return Object.fromEntries(((data ?? []) as { student_id: string; absence: MarkAbsence }[]).map((r) => [r.student_id, r.absence]));
+  return apiFetchMarkAbsences(examId, subjectId, studentIds, classId);
 }
 
 // ---------------------------------------------------------------- data: learners and families
@@ -325,26 +276,10 @@ export interface LearnerExamState {
 
 /** One learner's standing on every published online paper for their class (learner_exam_states), by paper id. */
 export async function fetchLearnerExamStates(studentId: string): Promise<Map<string, LearnerExamState>> {
-  const { data, error } = await supabase().rpc("learner_exam_states", { p_student_id: studentId });
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as {
-    paper_id: string; opens_at: string; closes_at: string | null; extra_minutes: number; attempts_allowed: number;
-    attempts_used: number; counting: CountingRule; started_at: string | null; submitted_at: string | null;
-    deadline: string | null; state: LearnerPaperStatus;
-  }[];
-  return new Map(rows.map((r) => [r.paper_id, {
-    paperId: r.paper_id,
-    terms: { opensAt: r.opens_at, closesAt: r.closes_at, extraMinutes: r.extra_minutes, attemptsAllowed: r.attempts_allowed, counting: r.counting },
-    attemptsUsed: r.attempts_used, startedAt: r.started_at, submittedAt: r.submitted_at, deadline: r.deadline, status: r.state,
-  }]));
+  throw new NotOnApiError("Exam extensions and excusals");
 }
 
 /** Subjects of one exam this learner has no score in because they missed the paper or were excused (published only). */
 export async function fetchExamAbsences(studentId: string, examId: string): Promise<{ name: string; absence: MarkAbsence }[]> {
-  if (onApi()) return apiFetchExamAbsences(studentId, examId);
-  const { data, error } = await supabase().from("marks").select("absence, subjects(name)")
-    .eq("exam_id", examId).eq("student_id", studentId).not("absence", "is", null)
-    .returns<{ absence: MarkAbsence; subjects: { name: string } | null }[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((r) => ({ name: r.subjects?.name ?? "Subject", absence: r.absence })).sort((a, b) => a.name.localeCompare(b.name));
+  return apiFetchExamAbsences(studentId, examId);
 }

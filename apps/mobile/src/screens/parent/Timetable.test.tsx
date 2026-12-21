@@ -1,6 +1,6 @@
 import { fireEvent, screen } from "@testing-library/react-native";
 import * as shared from "@figbloom/shared";
-import { initBackend } from "@figbloom/shared";
+import { initBackend, resetBackend } from "@figbloom/shared";
 import { renderIn } from "../../components/kitTestUtils";
 import { ParentTimetable } from "./Timetable";
 
@@ -18,11 +18,9 @@ jest.mock("../../data", () => ({
 jest.mock("@figbloom/shared", () => ({
   ...jest.requireActual("@figbloom/shared"),
   apiFetchChildTimetable: jest.fn(),
-  fetchClassTimetable: jest.fn(),
 }));
 
 const apiFetchChildTimetable = shared.apiFetchChildTimetable as unknown as jest.Mock;
-const fetchClassTimetable = shared.fetchClassTimetable as unknown as jest.Mock;
 
 const WEEK = {
   Mon: [["08:00", "Mathematics", "Room 4", "Mr Otieno"]],
@@ -33,12 +31,11 @@ const WEEK = {
 };
 
 beforeEach(() => {
-  initBackend({ kind: "supabase" });
+  resetBackend();
   apiFetchChildTimetable.mockReset();
-  fetchClassTimetable.mockReset();
 });
 
-afterEach(() => initBackend({ kind: "supabase" }));
+afterEach(() => resetBackend());
 
 describe("ParentTimetable", () => {
   it("loads the published child timetable on API and switches days", async () => {
@@ -61,14 +58,5 @@ describe("ParentTimetable", () => {
 
     await renderIn("light", <ParentTimetable />);
     expect(await screen.findByText("No timetable published yet")).toBeTruthy();
-  });
-
-  it("reads class timetable on Supabase", async () => {
-    fetchClassTimetable.mockResolvedValue(WEEK);
-    await renderIn("light", <ParentTimetable />);
-    await screen.findByText("Mon");
-    fireEvent.press(screen.getByText("Mon"));
-    expect(screen.getByText("Mathematics")).toBeTruthy();
-    expect(fetchClassTimetable).toHaveBeenCalledWith("cls-1");
   });
 });

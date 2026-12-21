@@ -1,8 +1,6 @@
 import type { AdminArea } from "./adminAreas";
 import { apiFetchHrHandoffStatus, apiOpenHrHandoff, apiRequestHrHandoff } from "./api/hrHandoffApi";
-import { onApi } from "./backend";
-import { EdgeError, invokeEdge } from "./edge";
-import { supabase } from "./supabase";
+import { EdgeError } from "./edge";
 import type { Role } from "./types";
 
 /**
@@ -46,25 +44,17 @@ export function showsHrItem(eligible: boolean, status: HrHandoffStatus | null | 
   return eligible && status === "available";
 }
 
-const STATUSES: readonly HrHandoffStatus[] = ["off", "forbidden", "not_linked", "not_enabled", "available"];
-
 /**
  * hr_handoff_status() for the signed-in person at this school; "off" for an answer it doesn't know (the item stays hidden).
  * On the API build there is no such function: the answer is worked out from the API's status (hrHandoffStatusFrom).
  */
 export async function fetchHrHandoffStatus(tenantId: string): Promise<HrHandoffStatus> {
-  if (onApi()) {
-    try {
-      return hrHandoffStatusFrom(readHrStatus(await apiFetchHrHandoffStatus(tenantId)));
-    } catch (err) {
-      if (err instanceof EdgeError && err.status === 403) return "forbidden";
-      throw err;
-    }
+  try {
+    return hrHandoffStatusFrom(readHrStatus(await apiFetchHrHandoffStatus(tenantId)));
+  } catch (err) {
+    if (err instanceof EdgeError && err.status === 403) return "forbidden";
+    throw err;
   }
-  const { data, error } = await supabase().rpc("hr_handoff_status", { p_tenant_id: tenantId });
-  if (error?.code === "42501") return "forbidden";
-  if (error) throw new Error(error.message);
-  return STATUSES.includes(data as HrHandoffStatus) ? (data as HrHandoffStatus) : "off";
 }
 
 /**
@@ -72,8 +62,7 @@ export async function fetchHrHandoffStatus(tenantId: string): Promise<HrHandoffS
  * The link holds a one-time code: callers open it at once and never show, store or log it. `expires_at` is null when the platform gave none.
  */
 export async function requestHrLink(tenantId: string): Promise<{ url: string; expires_at: string | null }> {
-  if (onApi()) return apiOpenHrHandoff(tenantId);
-  return invokeEdge<{ url: string; expires_at: string }>("open-hr", { tenant_id: tenantId }, { timeoutMs: 20_000 });
+  return apiOpenHrHandoff(tenantId);
 }
 
 // ---------------------------------------------------------------- connecting to Figbloom HR (HR_CONNECT_SPEC.md)
@@ -136,9 +125,7 @@ export function hrHandoffStatusFrom(status: HrStatus): HrHandoffStatus {
  */
 export async function fetchHrStatus(tenantId: string): Promise<HrStatus> {
   try {
-    const raw = onApi()
-      ? await apiFetchHrHandoffStatus(tenantId)
-      : await invokeEdge<unknown>("open-hr", { tenant_id: tenantId, action: "status" }, { timeoutMs: 20_000 });
+    const raw = await apiFetchHrHandoffStatus(tenantId);
     return readHrStatus(raw);
   } catch (err) {
     if (err instanceof EdgeError && err.status === 403) return HR_STATUS_HIDDEN;
@@ -148,9 +135,7 @@ export async function fetchHrStatus(tenantId: string): Promise<HrStatus> {
 
 /** The school asks Figbloom for HR (open-hr {action: "request"}): the first request's time. Throws an EdgeError (409 already_connected, ...). */
 export async function requestFigbloomHr(tenantId: string): Promise<{ requestedAt: string }> {
-  const out = onApi()
-    ? await apiRequestHrHandoff(tenantId)
-    : await invokeEdge<{ requested_at?: unknown }>("open-hr", { tenant_id: tenantId, action: "request" }, { timeoutMs: 20_000 });
+  const out = await apiRequestHrHandoff(tenantId);
   if (typeof out?.requested_at !== "string") throw new EdgeError("Couldn't send the request. Try again.");
   return { requestedAt: out.requested_at };
 }

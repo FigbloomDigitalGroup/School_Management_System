@@ -10,7 +10,8 @@ import { createTestApp, type FixtureIds } from "./support.js";
  *  - packages/shared/src/attendance.ts `toRecords` sets EVERY row's `class_id` to `r.classId`,
  *    the class the teacher selected (`newRegister(classId, ...)`).
  *  - The rows are built only for the roster, and both clients load it with
- *    `fetchClassRoster(classId)` = `students WHERE class_id = <selected class> AND active`.
+ *    `fetchClassRoster(classId)` = the API's roster of the selected class (it was `students WHERE class_id = <selected class>
+ *    AND active` on the Supabase build, now removed).
  *  => every learner in a legacy register IS a member of the class the row names. The R10-1 rule
  *     (learner must be a member of class_id; an archived membership still counts) accepts it,
  *     including a register queued offline and replayed after the learner moved class.
@@ -37,7 +38,11 @@ describe("legacy register payload evidence (source pinned)", () => {
 
   it("both clients build the register only from the selected class's roster", () => {
     const teacherData = src("packages/shared/src/teacherData.ts");
-    expect(teacherData).toMatch(/fetchClassRoster\(classId: string\)[\s\S]{0,200}\.from\("students"\)\.select\("\*"\)\.eq\("class_id", classId\)\.eq\("active", true\)/);
+    // The Supabase query this used to pin (`students WHERE class_id = <selected class> AND active`) is gone with the Supabase build:
+    // the roster now comes from the API read, which narrows a teacher's list to the selected class.
+    expect(teacherData).toMatch(/fetchClassRoster\(classId: string\)[\s\S]{0,120}return apiFetchClassRoster\(classId\)/);
+    const rosterApi = src("packages/shared/src/api/attendanceApi.ts");
+    expect(rosterApi).toMatch(/export async function apiFetchClassRoster\(classId: string[\s\S]{0,400}\.filter\(\(l\) => l\.class_id === classId/);
     const web = src("apps/web/src/screens/teacher/Attendance.tsx");
     expect(web).toMatch(/fetchClassRoster\(classId\)/);
     expect(web).toMatch(/newRegister\(classId, term\.id, rosterData\.map\(\(s\) => s\.id\)/);

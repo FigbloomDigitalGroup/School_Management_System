@@ -1,8 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import {
-  announcementsCapabilities, canMessageClasses, deleteAnnouncement, fetchSentByMe, onApi, fetchTeacherClasses, publishAnnouncement, removeAttachmentFilesFor, requireAttachmentSignatures, sendClassMessage,
-  type ClassMessageRecipients,
-} from "@figbloom/shared";
+import { announcementsCapabilities, canMessageClasses, deleteAnnouncement, fetchSentByMe, fetchTeacherClasses, publishAnnouncement, removeAttachmentFilesFor, requireAttachmentSignatures, sendClassMessage, type ClassMessageRecipients } from "@figbloom/shared";
 import { AiWriteHelper } from "../../components/AiWriteHelper";
 import { AttachmentPicker } from "../../components/AttachmentPicker";
 import { MessageSignatureStatus, NeedsSignatureToggle } from "../../components/signatures/SignatureStatus";
@@ -150,11 +147,9 @@ export function TeacherMessages() {
               <TextArea id="body" label="Message" value={body} onChange={(e) => setBody(e.target.value)}
                 placeholder="Plain language, one instruction per paragraph."
                 hint={`This goes to this class's ${recipientsLabel(recipients)}, in-app only.`} />
-              {onApi() && (
-                <p className="-mt-1.5 text-[11.5px] leading-snug text-ink-faint">
+              <p className="-mt-1.5 text-[11.5px] leading-snug text-ink-faint">
                   Parents and students see class messages once their accounts are linked to the new system. Until then only the teachers of the class do.
                 </p>
-              )}
 
               {caps.attachments && <AttachmentPicker drafts={drafts} onChange={setDrafts} progress={progress} onCancel={() => batch.current?.cancel()} disabled={sending} />}
               {caps.attachments && caps.signatures && drafts.some((d) => d.type === "file") && <NeedsSignatureToggle checked={needsSignature} onChange={setNeedsSignature} disabled={sending} />}

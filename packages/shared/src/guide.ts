@@ -1,8 +1,5 @@
 import { apiAskGuide, apiFetchSetupCounts } from "./api/aiApi";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
-import { supabase } from "./supabase";
-import { invokeEdge } from "./edge";
 import { EXAM_OUT_OF, validateExamName } from "./exams";
 import { isValidYear, LEVELS, levelsForTenant, yearLabel } from "./levels";
 import type { ClassLevel, Tenant } from "./types";
@@ -118,8 +115,6 @@ export type SetupAction =
 
 export interface GuideAnswer { reply: string; links: GuideLink[]; actions: unknown[] }
 
-const GUIDE_TIMEOUT_MS = 120_000;
-
 /**
  * The guide's next answer. A school console sends nothing extra (an org admin
  * acting for a school sends its tenantId); the organization console sends its
@@ -129,14 +124,7 @@ export async function askGuide(
   turns: GuideTurn[],
   opts: { pages: GuidePageInfo[]; here: string; adminAreas?: boolean; tenantId?: string; organizationId?: string; signal?: AbortSignal },
 ): Promise<GuideAnswer> {
-  if (onApi()) return apiAskGuide(turns, opts);
-  const { result } = await invokeEdge<{ result: GuideAnswer }>("ai-assist", {
-    task: "guide",
-    payload: { messages: turns, pages: opts.pages, here: opts.here, adminAreas: !!opts.adminAreas },
-    ...(opts.tenantId ? { tenantId: opts.tenantId } : {}),
-    ...(opts.organizationId ? { organizationId: opts.organizationId } : {}),
-  }, { timeoutMs: GUIDE_TIMEOUT_MS, signal: opts.signal });
-  return { reply: result.reply ?? "", links: result.links ?? [], actions: result.actions ?? [] };
+  return apiAskGuide(turns, opts);
 }
 
 // ------------------------------------------------------------------ setup plans
@@ -152,30 +140,7 @@ export interface SetupExisting {
 }
 
 export async function fetchSetupExisting(tenantId: string): Promise<SetupExisting> {
-  if (onApi()) throw new NotOnApiError("Assistant setup plans");
-  const db = supabase();
-  const [classes, subjects, terms] = await Promise.all([
-    db.from("classes").select("name").eq("tenant_id", tenantId),
-    db.from("subjects").select("code").eq("tenant_id", tenantId),
-    db.from("terms").select("id, year, index, is_current").eq("tenant_id", tenantId),
-  ]);
-  for (const r of [classes, subjects, terms]) if (r.error) throw new Error(r.error.message);
-  const current = (terms.data ?? []).find((t) => t.is_current) ?? null;
-  const [exams, fees] = current
-    ? await Promise.all([
-      db.from("exams").select("name").eq("term_id", current.id),
-      db.from("fee_items").select("name").eq("term_id", current.id),
-    ])
-    : [{ data: [], error: null }, { data: [], error: null }];
-  for (const r of [exams, fees]) if (r.error) throw new Error(r.error.message);
-  return {
-    classNames: (classes.data ?? []).map((c) => c.name as string),
-    subjectCodes: (subjects.data ?? []).map((s) => s.code as string),
-    terms: (terms.data ?? []).map((t) => ({ year: t.year as number, index: t.index as number })),
-    currentTermId: (current?.id as string | undefined) ?? null,
-    currentTermExams: (exams.data ?? []).map((e) => (e as { name: string }).name),
-    currentTermFeeItems: (fees.data ?? []).map((f) => (f as { name: string }).name),
-  };
+  throw new NotOnApiError("Assistant setup plans");
 }
 
 /** One step of a plan as the admin sees it: what it does, or why it will be left out. */
@@ -294,59 +259,10 @@ export interface PlanResult { label: string; ok: boolean; message: string }
  * reported and the rest still run; exams and fee items wait for the term.
  */
 export async function applySetupPlan(tenantId: string, items: PlanItem[], existingTermId: string | null): Promise<PlanResult[]> {
-  if (onApi()) throw new NotOnApiError("Assistant setup plans");
-  const db = supabase();
-  const results: PlanResult[] = [];
-  const of = <K extends SetupAction["kind"]>(kind: K) =>
-    items.map((i) => i.action).filter((a): a is Extract<SetupAction, { kind: K }> => a?.kind === kind);
-  const labelsOf = (kind: SetupAction["kind"]) => items.filter((i) => i.action?.kind === kind).map((i) => i.label);
-  const report = (kind: SetupAction["kind"], error: { message: string } | null) =>
-    labelsOf(kind).forEach((label) => results.push({ label, ok: !error, message: error ? error.message : "Created" }));
+  throw new NotOnApiError("Assistant setup plans");
 
-  let termId = existingTermId;
-  const [term] = of("start_term");
-  if (term) {
-    let error: { message: string } | null = null;
-    if (existingTermId) error = (await db.from("terms").update({ is_current: false }).eq("id", existingTermId)).error;
-    if (!error) {
-      const inserted = await db.from("terms").insert({
-        tenant_id: tenantId, name: `Term ${term.index}, ${term.year}`, year: term.year, index: term.index,
-        starts_on: term.startsOn, ends_on: term.endsOn, is_current: true,
-      }).select("id").single();
-      error = inserted.error;
-      if (!error) termId = (inserted.data as { id: string }).id;
-      else if (existingTermId) await db.from("terms").update({ is_current: true }).eq("id", existingTermId);
-    }
-    report("start_term", error);
-    if (error) termId = existingTermId;
-  }
 
-  const classes = of("create_class");
-  if (classes.length) {
-    report("create_class", (await db.from("classes").insert(classes.map((c) => ({
-      tenant_id: tenantId, name: c.name, level: c.level, form_level: c.year, pathway: null, stream: c.stream, room: null, class_teacher_id: null,
-    })))).error);
-  }
-  const subjects = of("create_subject");
-  if (subjects.length) {
-    report("create_subject", (await db.from("subjects").insert(subjects.map((s) => ({
-      tenant_id: tenantId, name: s.name, code: s.code, is_core: true, level: s.level, min_form_level: s.fromYear, max_form_level: s.toYear,
-    })))).error);
-  }
   // a term this plan meant to start but couldn't: its exams and fee items would land in the old one
-  const termFailed = !!term && results.some((r) => !r.ok && labelsOf("start_term").includes(r.label));
-  const needsTerm = termFailed || !termId ? { message: "Not created: there's no term for it." } : null;
-  const exams = of("create_exam");
-  if (exams.length) {
-    report("create_exam", needsTerm ?? (await db.from("exams").insert(exams.map((e) => ({ tenant_id: tenantId, term_id: termId, name: e.name, out_of: EXAM_OUT_OF })))).error);
-  }
-  const fees = of("create_fee_item");
-  if (fees.length) {
-    report("create_fee_item", needsTerm ?? (await db.from("fee_items").insert(fees.map((f) => ({
-      tenant_id: tenantId, term_id: termId, name: f.name, amount_cents: f.shillings * 100, applies_to: f.appliesTo, level: f.level, form_level: f.year,
-    })))).error);
-  }
-  return results;
 }
 
 // ------------------------------------------------------------------ the setup checklist
@@ -456,37 +372,5 @@ export function setupSteps(c: SetupCounts): SetupStep[] {
 
 /** Counts for the checklist, read as the admin (row-level security applies). */
 export async function fetchSetupCounts(tenantId: string): Promise<SetupCounts> {
-  if (onApi()) return apiFetchSetupCounts(tenantId);
-  const db = supabase();
-  const head = { count: "exact" as const, head: true };
-  const total = async (q: PromiseLike<{ count: number | null; error: { message: string } | null }>) => {
-    const { count: c, error } = await q;
-    if (error) throw new Error(error.message);
-    return c ?? 0;
-  };
-  const [tenant, term] = await Promise.all([
-    db.from("tenants").select("logo_url, payment_paybill, payment_till, payment_bank_details").eq("id", tenantId).maybeSingle(),
-    db.from("terms").select("id, name").eq("tenant_id", tenantId).eq("is_current", true).maybeSingle(),
-  ]);
-  if (tenant.error) throw new Error(tenant.error.message);
-  if (term.error) throw new Error(term.error.message);
-  const t = tenant.data as { logo_url: string | null; payment_paybill: string | null; payment_till: string | null; payment_bank_details: string | null } | null;
-  const current = term.data as { id: string; name: string } | null;
-  const [classes, subjects, teachers, assignments, learners, guardians, feeItems, invoices, exams] = await Promise.all([
-    total(db.from("classes").select("id", head).eq("tenant_id", tenantId)),
-    total(db.from("subjects").select("id", head).eq("tenant_id", tenantId)),
-    total(db.from("profiles").select("id", head).eq("tenant_id", tenantId).eq("role", "teacher")),
-    total(db.from("teaching_assignments").select("id", head).eq("tenant_id", tenantId)),
-    total(db.from("students").select("id", head).eq("tenant_id", tenantId).eq("active", true)),
-    total(db.from("guardians").select("id", head).eq("tenant_id", tenantId)),
-    current ? total(db.from("fee_items").select("id", head).eq("term_id", current.id)) : 0,
-    current ? total(db.from("fee_invoices").select("id", head).eq("term_id", current.id)) : 0,
-    current ? total(db.from("exams").select("id", head).eq("term_id", current.id)) : 0,
-  ]);
-  return {
-    hasPaymentDetails: !!(t?.payment_paybill || t?.payment_till || t?.payment_bank_details),
-    hasCrest: !!t?.logo_url,
-    currentTerm: current?.name ?? null,
-    classes, subjects, teachers, assignments, learners, guardians, feeItems, invoices, exams,
-  };
+  return apiFetchSetupCounts(tenantId);
 }

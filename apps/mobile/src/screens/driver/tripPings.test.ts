@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Keychain from "react-native-keychain";
 import {
-  ApiError, initBackend, resetApiClient, setApiActiveTenant, setApiAuthHandlers, setApiTokenStore, type QueuedWrite,
+  ApiError, initBackend,
+  resetBackend, resetApiClient, setApiActiveTenant, setApiAuthHandlers, setApiTokenStore, type QueuedWrite,
 } from "@figbloom/shared";
 import { KEYCHAIN_SERVICE, createKeychainTokenStore, type KeychainTokenStore } from "../../lib/keychainTokenStore";
 import { queue } from "../../storage";
@@ -56,7 +57,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  initBackend({ kind: "supabase" });
+  resetBackend();
   resetApiClient();
 });
 

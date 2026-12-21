@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { fleetCapabilities, isOpenRidersError, onApi, signOutHere, syncLabel, type Trip, type TripDirection } from "@figbloom/shared";
+import { fleetCapabilities, isOpenRidersError, signOutHere, syncLabel, type Trip, type TripDirection } from "@figbloom/shared";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
 import { useOnline } from "../../lib/useOnline";
@@ -342,7 +342,7 @@ export function DriverTrip() {
 
                 {geoError && <p className="mt-2 text-small leading-relaxed text-warn-ink">{geoError}</p>}
                 {queuedPings > 0 && <p className="mt-2 text-small leading-relaxed text-warn-ink">{syncLabel(queuedPings, online)}</p>}
-                {queuedPings > 0 && onApi() && (
+                {queuedPings > 0 && (
                   <p className="mt-1 text-[11.5px] leading-relaxed text-ink-faint">The school's system refuses a position held for more than 10 minutes, so a long stretch without signal leaves a gap in the trip's path.</p>
                 )}
                 <div className="mt-2 text-[11.5px] text-ink-faint">

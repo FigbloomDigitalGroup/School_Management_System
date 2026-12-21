@@ -2,9 +2,6 @@ import {
   apiArchiveExam, apiCountPaperMarks, apiFetchExamPapers, apiFetchExamSummaries, apiPaperAction, apiRenameExam, apiSetUpExam, apiTopUpExam,
   type ExamSetPaper, type PaperActionResult, type SetUpResult,
 } from "./api/gradesApi";
-import { onApi } from "./backend";
-import { NotOnApiError } from "./capabilities";
-import { supabase } from "./supabase";
 
 /** An exam as the admin's Exams screen lists it. */
 export interface ExamSummary {
@@ -47,31 +44,9 @@ export function validateExamName(raw: string, otherNames: string[]): { ok: true;
   return { ok: true, name };
 }
 
-interface ExamRow {
-  id: string;
-  name: string;
-  out_of: number;
-  marks: { count: number }[];
-  mark_publications: { count: number }[];
-}
-
 /** This term's exams, oldest name first, with how far along each is. */
 export async function fetchExamSummaries(termId: string): Promise<ExamSummary[]> {
-  if (onApi()) return apiFetchExamSummaries(termId);
-  const { data, error } = await supabase()
-    .from("exams")
-    .select("id, name, out_of, marks(count), mark_publications(count)")
-    .eq("term_id", termId)
-    .order("name")
-    .returns<ExamRow[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((e) => ({
-    id: e.id,
-    name: e.name,
-    outOf: e.out_of,
-    marksEntered: e.marks[0]?.count ?? 0,
-    resultsOut: e.mark_publications[0]?.count ?? 0,
-  }));
+  return apiFetchExamSummaries(termId);
 }
 
 /** Checks what a person typed for the paper's total (API only: the API's `max_score`). A whole or decimal number above 0, up to 10,000. */
@@ -88,23 +63,15 @@ export function validateExamOutOf(raw: string): { ok: true; outOf: number } | { 
  * were made. On Supabase the exam is one row, always out of 100.
  */
 export async function createExam(tenantId: string, termId: string, name: string, outOf: number = EXAM_OUT_OF): Promise<SetUpResult | void> {
-  if (onApi()) return apiSetUpExam(termId, name, outOf, tenantId);
-  const { error } = await supabase().from("exams").insert({ tenant_id: tenantId, term_id: termId, name, out_of: EXAM_OUT_OF });
-  if (error) throw new Error(error.code === "23505" ? `This term already has an exam called "${name}".` : error.message);
+  return apiSetUpExam(termId, name, outOf, tenantId);
 }
-
-/** Only a school admin may change an exam; for anyone else row-level security filters it to "0 rows", not an error. */
-const ADMIN_ONLY = "Only the school admin can change exams.";
 
 /**
  * Renames an exam. On the API the exam is one paper for each class and subject and the title is changed paper by paper: the answer says
  * how many went through (some may have failed; calling it again finishes the rest). Supabase renames the one row.
  */
 export async function renameExam(examId: string, name: string): Promise<PaperActionResult | void> {
-  if (onApi()) return apiRenameExam(examId, name);
-  const { data, error } = await supabase().from("exams").update({ name }).eq("id", examId).select("id");
-  if (error) throw new Error(error.code === "23505" ? `This term already has an exam called "${name}".` : error.message);
-  if (!data?.length) throw new Error(ADMIN_ONLY);
+  return apiRenameExam(examId, name);
 }
 
 /**
@@ -113,34 +80,25 @@ export async function renameExam(examId: string, name: string): Promise<PaperAct
  * results, and it takes no more marks. The answer says how many papers were archived (calling it again finishes any that failed).
  */
 export async function deleteExam(examId: string): Promise<PaperActionResult | void> {
-  if (onApi()) return apiArchiveExam(examId);
-  const { data, error } = await supabase().from("exams").delete().eq("id", examId).select("id");
-  if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error(ADMIN_ONLY);
-}
-
-// ---------------------------------------------------------------- API only: an exam's papers (one per class and subject)
-
-function apiOnly(what: string): never {
-  throw new NotOnApiError(what);
+  return apiArchiveExam(examId);
 }
 
 /** Makes the papers an exam is missing (a subject given a teacher after the exam was made). */
 export async function topUpExam(examId: string, outOf: number): Promise<SetUpResult> {
-  return onApi() ? apiTopUpExam(examId, outOf) : apiOnly("Adding papers to an exam");
+  return apiTopUpExam(examId, outOf);
 }
 
 /** The exam's papers with their status. */
 export async function fetchExamSetPapers(examId: string): Promise<ExamSetPaper[]> {
-  return onApi() ? apiFetchExamPapers(examId) : apiOnly("An exam's papers");
+  return apiFetchExamPapers(examId);
 }
 
 /** How many marks each paper has. */
 export async function countPaperMarks(paperIds: readonly string[]): Promise<Map<string, number>> {
-  return onApi() ? apiCountPaperMarks(paperIds) : apiOnly("A paper's mark count");
+  return apiCountPaperMarks(paperIds);
 }
 
 /** Publishes or closes papers, a few at once; says how many were done. */
 export async function actOnPapers(action: "publish" | "close", paperIds: readonly string[]): Promise<PaperActionResult> {
-  return onApi() ? apiPaperAction(action, paperIds) : apiOnly("Publishing a paper");
+  return apiPaperAction(action, paperIds);
 }

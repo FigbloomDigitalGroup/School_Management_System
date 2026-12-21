@@ -5,9 +5,6 @@ import {
 import { apiFetchChildEarlySignOuts } from "./api/parentApi";
 import type { AdminAccess } from "./adminAreas";
 import { today } from "./attendance";
-import { onApi } from "./backend";
-import { invokeEdge } from "./edge";
-import { supabase } from "./supabase";
 
 /**
  * Early sign-out (20261106000000_early_sign_out.sql, FIG-1513 stage A): a learner marked present who leaves during the day is recorded
@@ -135,7 +132,6 @@ export function maySeeSignOutList(access: AdminAccess): boolean {
 
 /** Who may see the restricted learner-record history: Attendance and full admins on the API, as before on Supabase. */
 export function maySeeLearnerSignOuts(access: AdminAccess): boolean {
-  if (!onApi()) return maySeeSignOutList(access);
   return access === "all" || access.includes("attendance");
 }
 
@@ -187,55 +183,24 @@ export function signOutPushText(s: Pick<EarlySignOut, "student_name" | "signed_o
   };
 }
 
-// ---------------------------------------------------------------- data
-
-/** Never the restricted details (those are in their own table), so a parent's or a teacher's request cannot ask for them. */
-const SIGN_OUT_COLUMNS =
-  "id, tenant_id, student_id, class_id, student_name, class_name, taken_on, signed_out_at, signed_out_local, reason, " +
-  "collected_by_name, collected_by_relationship, recorded_by, recorded_at, voided_at";
-
 /** Records a sign-out through record_early_sign_out(); the database decides who may and refuses with words. Returns the new id. */
 export async function recordEarlySignOut(draft: EarlySignOutDraft): Promise<string> {
-  if (onApi()) return apiRecordEarlySignOut(draft);
-  const { data, error } = await supabase().rpc("record_early_sign_out", {
-    p_student_id: draft.student_id,
-    p_reason: draft.reason,
-    p_authorised_by: draft.authorised_by,
-    p_collected_by_name: draft.collected_by_name,
-    p_collected_by_relationship: draft.collected_by_relationship,
-    p_collected_by_id_number: draft.collected_by_id_number,
-    p_collected_by_phone: draft.collected_by_phone,
-    p_note: draft.note?.trim() ? draft.note : null,
-    p_signed_out_time: draft.signed_out_time?.trim() ? draft.signed_out_time.trim() : null,
-  });
-  if (error) throw new Error(error.message);
-  return data as string;
+  return apiRecordEarlySignOut(draft);
 }
 
 /** Voids a sign-out made by mistake. It stays on record, marked void, with the reason. */
 export async function voidEarlySignOut(id: string, reason: string): Promise<void> {
-  if (onApi()) return apiVoidEarlySignOut(id, reason);
-  const { error } = await supabase().rpc("void_early_sign_out", { p_id: id, p_reason: reason });
-  if (error) throw new Error(error.message);
+  return apiVoidEarlySignOut(id, reason);
 }
 
 /** The school's sign-outs for one day (default: today), voided ones included. RLS decides who gets rows. */
 export async function fetchEarlySignOuts(tenantId: string, day: string = today()): Promise<EarlySignOut[]> {
-  if (onApi()) return apiFetchEarlySignOuts(tenantId, day);
-  const { data, error } = await supabase().from("early_sign_outs").select(SIGN_OUT_COLUMNS)
-    .eq("tenant_id", tenantId).eq("taken_on", day).order("signed_out_at", { ascending: true }).returns<EarlySignOut[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  return apiFetchEarlySignOuts(tenantId, day);
 }
 
 /** These learners' sign-outs on one day (default: today): what a register or the parent's home screen joins in. */
 export async function fetchEarlySignOutsForStudents(studentIds: string[], day: string = today()): Promise<EarlySignOut[]> {
-  if (onApi()) return apiFetchEarlySignOutsForStudents(studentIds, day);
-  if (!studentIds.length) return [];
-  const { data, error } = await supabase().from("early_sign_outs").select(SIGN_OUT_COLUMNS)
-    .in("student_id", studentIds).eq("taken_on", day).returns<EarlySignOut[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  return apiFetchEarlySignOutsForStudents(studentIds, day);
 }
 
 /**
@@ -243,25 +208,17 @@ export async function fetchEarlySignOutsForStudents(studentIds: string[], day: s
  * family attendance of each child instead (never the collector's ID or phone); on Supabase it is the same query as above.
  */
 export async function fetchChildrenEarlySignOuts(studentIds: string[], day: string = today()): Promise<EarlySignOut[]> {
-  if (onApi()) return studentIds.length ? apiFetchChildEarlySignOuts(studentIds, day) : [];
-  return fetchEarlySignOutsForStudents(studentIds, day);
+  return studentIds.length ? apiFetchChildEarlySignOuts(studentIds, day) : [];
 }
 
 /** One learner's sign-outs, newest first: their record. */
 export async function fetchStudentEarlySignOuts(studentId: string, limit = 50): Promise<EarlySignOut[]> {
-  if (onApi()) return apiFetchStudentEarlySignOuts(studentId, limit);
-  const { data, error } = await supabase().from("early_sign_outs").select(SIGN_OUT_COLUMNS)
-    .eq("student_id", studentId).order("signed_out_at", { ascending: false }).limit(limit).returns<EarlySignOut[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  return apiFetchStudentEarlySignOuts(studentId, limit);
 }
 
 /** A learner's record plus the collector details the caller is allowed to see. */
 export async function fetchLearnerSignOutHistory(studentId: string, limit = 50): Promise<LearnerSignOutHistory> {
-  if (onApi()) return apiFetchLearnerSignOutHistory(studentId, limit);
-  const rows = await fetchStudentEarlySignOuts(studentId, limit);
-  const details = await fetchCollectorDetails(rows.map((row) => row.id)).catch(() => new Map<string, EarlySignOutCollector>());
-  return { rows, details, partial: false, searched: rows.length };
+  return apiFetchLearnerSignOutHistory(studentId, limit);
 }
 
 /**
@@ -269,18 +226,10 @@ export async function fetchLearnerSignOutHistory(studentId: string, limit = 50):
  * recorded the sign-out, so for anyone else the map is empty: show "details restricted", never an empty number.
  */
 export async function fetchCollectorDetails(signOutIds: string[]): Promise<Map<string, EarlySignOutCollector>> {
-  if (onApi()) return apiFetchCollectorDetails(signOutIds);
-  const out = new Map<string, EarlySignOutCollector>();
-  if (!signOutIds.length) return out;
-  const { data, error } = await supabase().from("early_sign_out_collectors").select("sign_out_id, id_number, phone, authorised_by, note, void_reason")
-    .in("sign_out_id", signOutIds).returns<EarlySignOutCollector[]>();
-  if (error) throw new Error(error.message);
-  for (const r of data ?? []) out.set(r.sign_out_id, r);
-  return out;
+  return apiFetchCollectorDetails(signOutIds);
 }
 
 /** The parent's phone, via early-sign-out-notify. Best effort: the sign-out is already recorded, so a push that fails never fails it. */
 export async function pushEarlySignOut(id: string): Promise<void> {
-  if (onApi()) return;
-  await invokeEdge("early-sign-out-notify", { sign_out_id: id }, { timeoutMs: 15_000 }).catch(() => {});
+  return;
 }

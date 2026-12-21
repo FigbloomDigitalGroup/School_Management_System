@@ -17,9 +17,6 @@ import {
   apiSetBehaviourIncident,
   apiVoidBehaviourEntry,
 } from "./api/behaviourApi";
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
-import { pageError } from "./paging";
 
 /**
  * Behaviour and discipline log with merit / demerit points (20261124400000_behaviour_log).
@@ -219,57 +216,27 @@ export function familySees(s: Pick<BehaviourSettings, "parents_see_demerits" | "
 // ---------------------------------------------------------------- reading and writing
 
 export async function fetchBehaviourSettings(tenantId: string): Promise<BehaviourSettings> {
-  if (onApi()) return apiFetchBehaviourSettings(tenantId);
-  const { data, error } = await supabase().from("behaviour_settings").select("*").eq("tenant_id", tenantId).maybeSingle();
-  if (error) throw new Error(error.message);
-  return data ? (data as BehaviourSettings) : { tenant_id: tenantId, ...DEFAULT_BEHAVIOUR_SETTINGS };
+  return apiFetchBehaviourSettings(tenantId);
 }
 
 export async function saveBehaviourSettings(s: BehaviourSettings): Promise<void> {
-  if (onApi()) return apiSaveBehaviourSettings(s);
-  const problem = settingsProblem(s);
-  if (problem) throw new Error(problem);
-  const row = {
-    tenant_id: s.tenant_id, points_enabled: s.points_enabled, mode: s.mode, starting_points: s.starting_points, reset: s.reset,
-    max_points_per_entry: s.max_points_per_entry, parents_see_demerits: s.parents_see_demerits, parents_see_incidents: s.parents_see_incidents,
-    thresholds: s.thresholds.map((t) => ({ points: t.points, label: t.label.trim() })), updated_at: new Date().toISOString(),
-  };
-  const { error } = await supabase().from("behaviour_settings").upsert(row, { onConflict: "tenant_id" });
-  if (error) throw new Error(error.message);
+  return apiSaveBehaviourSettings(s);
 }
 
 export async function fetchBehaviourCategories(tenantId: string): Promise<BehaviourCategory[]> {
-  if (onApi()) return apiFetchBehaviourCategories(tenantId);
-  const { data, error } = await supabase().from("behaviour_categories").select("*").eq("tenant_id", tenantId)
-    .order("kind").order("sort_order").order("name");
-  if (error) throw new Error(error.message);
-  return (data ?? []) as BehaviourCategory[];
+  return apiFetchBehaviourCategories(tenantId);
 }
 
 export async function saveBehaviourCategory(tenantId: string, c: Pick<BehaviourCategory, "kind" | "name" | "points" | "severity">, id?: string): Promise<void> {
-  if (onApi()) return apiSaveBehaviourCategory(tenantId, c, id);
-  const name = c.name.trim();
-  if (name.length < 2 || name.length > 60) throw new Error("A category name is 2 to 60 characters.");
-  if (!Number.isInteger(c.points) || c.points < 1 || c.points > 100) throw new Error("Points are a whole number from 1 to 100.");
-  const row = { name, points: c.points, severity: c.kind === "merit" ? null : (c.severity ?? "minor") };
-  const q = id
-    ? supabase().from("behaviour_categories").update(row).eq("id", id)
-    : supabase().from("behaviour_categories").insert({ ...row, tenant_id: tenantId, kind: c.kind, sort_order: 100 });
-  const { error } = await q;
-  if (error) throw new Error(error.message.includes("behaviour_categories_name_unique") ? `There is already a ${c.kind} called "${name}".` : error.message);
+  return apiSaveBehaviourCategory(tenantId, c, id);
 }
 
 export async function setBehaviourCategoryArchived(id: string, archived: boolean): Promise<void> {
-  if (onApi()) return apiSetBehaviourCategoryArchived(id, archived);
-  const { error } = await supabase().from("behaviour_categories").update({ archived_at: archived ? new Date().toISOString() : null }).eq("id", id);
-  if (error) throw new Error(error.message);
+  return apiSetBehaviourCategoryArchived(id, archived);
 }
 
 export async function addDefaultBehaviourCategories(tenantId: string): Promise<number> {
-  if (onApi()) return apiAddDefaultBehaviourCategories(tenantId);
-  const { data, error } = await supabase().rpc("add_default_behaviour_categories", { p_tenant: tenantId });
-  if (error) throw new Error(error.message);
-  return (data as number) ?? 0;
+  return apiAddDefaultBehaviourCategories(tenantId);
 }
 
 export interface RecordBehaviourInput {
@@ -285,26 +252,15 @@ export interface RecordBehaviourInput {
 }
 
 export async function recordBehaviour(i: RecordBehaviourInput): Promise<number> {
-  if (onApi()) return apiRecordBehaviour(i);
-  const { data, error } = await supabase().rpc("record_behaviour", {
-    p_student_ids: i.studentIds, p_kind: i.kind, p_category_id: i.categoryId, p_points: i.points,
-    p_note: i.note.trim() || null, p_staff_note: i.staffNote.trim() || null, p_occurred_on: i.occurredOn,
-    p_severity: i.kind === "incident" ? (i.severity ?? "serious") : null,
-  });
-  if (error) throw new Error(friendlyBehaviourError(error.message));
-  return (data as number) ?? 0;
+  return apiRecordBehaviour(i);
 }
 
 export async function voidBehaviourEntry(id: string, reason: string): Promise<void> {
-  if (onApi()) return apiVoidBehaviourEntry(id, reason);
-  const { error } = await supabase().rpc("void_behaviour_entry", { p_id: id, p_reason: reason });
-  if (error) throw new Error(error.message);
+  return apiVoidBehaviourEntry(id, reason);
 }
 
 export async function setBehaviourIncident(id: string, action: IncidentAction | null, status: FollowUpStatus, parentNotified: boolean): Promise<void> {
-  if (onApi()) return apiSetBehaviourIncident(id, action, status, parentNotified);
-  const { error } = await supabase().rpc("set_behaviour_incident", { p_id: id, p_action: action, p_status: status, p_parent_notified: parentNotified });
-  if (error) throw new Error(error.message);
+  return apiSetBehaviourIncident(id, action, status, parentNotified);
 }
 
 export function friendlyBehaviourError(message: string): string {
@@ -314,32 +270,7 @@ export function friendlyBehaviourError(message: string): string {
 
 /** Points for these learners, or (null) every current learner the caller may see at their school. */
 export async function fetchBehaviourPoints(studentIds: string[] | null, on?: string): Promise<Map<string, LearnerPoints>> {
-  if (onApi()) return apiFetchBehaviourPoints(studentIds, on);
-  if (studentIds && studentIds.length === 0) return new Map();
-  const { data, error } = await supabase().rpc("behaviour_points", { p_student_ids: studentIds, p_on: on ?? null });
-  if (error) throw new Error(error.message);
-  return new Map(((data ?? []) as LearnerPoints[]).map((p) => [p.student_id, p]));
-}
-
-const ENTRY_SELECT =
-  "*, student:students(full_name, admission_no), category:behaviour_categories(name), class:classes(name), " +
-  "recorder:profiles!behaviour_entries_recorded_by_fkey(full_name), staff:behaviour_staff_notes(note)";
-
-type EntryJoin = BehaviourEntry & {
-  student: { full_name: string; admission_no: string | null } | null;
-  category: { name: string } | null;
-  class: { name: string } | null;
-  recorder: { full_name: string } | null;
-  staff: { note: string } | { note: string }[] | null;
-};
-
-function toRow(e: EntryJoin): BehaviourEntryRow {
-  const { student, category, class: cls, recorder, staff, ...rest } = e;
-  const note = Array.isArray(staff) ? staff[0]?.note ?? null : staff?.note ?? null;
-  return {
-    ...rest, studentName: student?.full_name ?? "Learner", admissionNo: student?.admission_no ?? null,
-    categoryName: category?.name ?? null, className: cls?.name ?? null, recorderName: recorder?.full_name ?? null, staffNote: note,
-  };
+  return apiFetchBehaviourPoints(studentIds, on);
 }
 
 export interface EntryFilters {
@@ -359,81 +290,39 @@ export interface EntryFilters {
 
 /** One page of the log, newest first, with the total for the pager. RLS decides whose entries come back. */
 export async function fetchBehaviourEntriesPage(tenantId: string, f: EntryFilters, offset: number, limit: number): Promise<{ rows: BehaviourEntryRow[]; total: number }> {
-  if (onApi()) return apiFetchBehaviourEntriesPage(tenantId, f, offset, limit);
-  let q = supabase().from("behaviour_entries").select(ENTRY_SELECT, { count: "exact" }).eq("tenant_id", tenantId);
-  if (f.classId) q = q.eq("class_id", f.classId);
-  if (f.kind) q = q.eq("kind", f.kind);
-  if (f.categoryId) q = q.eq("category_id", f.categoryId);
-  if (f.recordedBy) q = q.eq("recorded_by", f.recordedBy);
-  if (f.studentId) q = q.eq("student_id", f.studentId);
-  if (f.from) q = q.gte("occurred_on", f.from);
-  if (f.to) q = q.lte("occurred_on", f.to);
-  if (f.openOnly) q = q.eq("follow_up_status", "open");
-  if (f.seriousOnly) q = q.eq("severity", "serious");
-  if (!f.includeVoided) q = q.is("voided_at", null);
-  const { data, error, count, status } = await q.order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).order("id")
-    .range(offset, offset + limit - 1).returns<EntryJoin[]>();
-  if (error) throw pageError(error, status);
-  return { rows: (data ?? []).map(toRow), total: count ?? 0 };
+  return apiFetchBehaviourEntriesPage(tenantId, f, offset, limit);
 }
 
 /** A learner's whole log, newest first (what the caller may see of it). */
 export async function fetchLearnerBehaviour(studentId: string, includeVoided = false): Promise<BehaviourEntryRow[]> {
-  if (onApi()) return apiFetchLearnerBehaviour(studentId, includeVoided);
-  let q = supabase().from("behaviour_entries").select(ENTRY_SELECT).eq("student_id", studentId);
-  if (!includeVoided) q = q.is("voided_at", null);
-  const { data, error } = await q.order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).limit(500).returns<EntryJoin[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map(toRow);
+  return apiFetchLearnerBehaviour(studentId, includeVoided);
 }
 
 export interface BehaviourLearner { id: string; full_name: string; admission_no: string | null; class_id: string | null }
 
 /** The current learners of a class, for the record form's picker. */
 export async function fetchClassLearners(classId: string): Promise<BehaviourLearner[]> {
-  if (onApi()) return apiFetchClassLearners(classId);
-  const { data, error } = await supabase().from("students").select("id, full_name, admission_no, class_id")
-    .eq("class_id", classId).is("archived_at", null).order("full_name").returns<BehaviourLearner[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  return apiFetchClassLearners(classId);
 }
 
 /** The staff who have recorded something (the log's teacher filter). */
 export async function fetchBehaviourRecorders(tenantId: string): Promise<{ id: string; full_name: string }[]> {
-  if (onApi()) return apiFetchBehaviourRecorders(tenantId);
-  const { data, error } = await supabase().from("profiles").select("id, full_name").eq("tenant_id", tenantId)
-    .in("role", ["teacher", "school_admin", "staff"]).is("archived_at", null).order("full_name").returns<{ id: string; full_name: string }[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  return apiFetchBehaviourRecorders(tenantId);
 }
 
 /** The school's classes, for the office's filters and the record form's class picker. */
 export async function fetchBehaviourClasses(tenantId: string): Promise<{ id: string; name: string }[]> {
-  if (onApi()) return apiFetchBehaviourClasses(tenantId);
-  const { data, error } = await supabase().from("classes").select("id, name").eq("tenant_id", tenantId).order("name").returns<{ id: string; name: string }[]>();
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  return apiFetchBehaviourClasses(tenantId);
 }
 
 /** Every current learner at the school with their class name (the office's points list). */
 export async function fetchSchoolLearners(tenantId: string): Promise<(BehaviourLearner & { className: string | null })[]> {
-  if (onApi()) return apiFetchSchoolLearners(tenantId);
-  const out: (BehaviourLearner & { className: string | null })[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase().from("students").select("id, full_name, admission_no, class_id, classes(name)")
-      .eq("tenant_id", tenantId).is("archived_at", null).order("full_name").order("id").range(from, from + 999)
-      .returns<(BehaviourLearner & { classes: { name: string } | null })[]>();
-    if (error) throw new Error(error.message);
-    for (const r of data ?? []) out.push({ id: r.id, full_name: r.full_name, admission_no: r.admission_no, class_id: r.class_id, className: r.classes?.name ?? null });
-    if ((data ?? []).length < 1000) return out;
-  }
+  return apiFetchSchoolLearners(tenantId);
 }
 
 /** What the school shares with a learner's family: the display settings, the entries a family may see, and the points. */
 export async function fetchFamilyBehaviour(studentId: string, tenantId: string): Promise<{ settings: BehaviourSettings; entries: BehaviourEntryRow[]; points: LearnerPoints | undefined }> {
-  if (onApi()) return apiFetchFamilyBehaviour(studentId);
-  const [settings, entries, points] = await Promise.all([fetchBehaviourSettings(tenantId), fetchLearnerBehaviour(studentId, false), fetchBehaviourPoints([studentId])]);
-  return { settings, entries, points: points.get(studentId) };
+  return apiFetchFamilyBehaviour(studentId);
 }
 
 /**
@@ -442,10 +331,6 @@ export async function fetchFamilyBehaviour(studentId: string, tenantId: string):
  * elsewhere it is the two reads the card has always made.
  */
 export async function fetchChildBehaviourSummary(studentId: string, tenantId: string): Promise<{ settings: BehaviourSettings; points: LearnerPoints | undefined }> {
-  if (onApi()) {
-    const { settings, points } = await apiFetchFamilyBehaviour(studentId);
-    return { settings, points };
-  }
-  const [settings, points] = await Promise.all([fetchBehaviourSettings(tenantId), fetchBehaviourPoints([studentId])]);
-  return { settings, points: points.get(studentId) };
+  const { settings, points } = await apiFetchFamilyBehaviour(studentId);
+  return { settings, points };
 }

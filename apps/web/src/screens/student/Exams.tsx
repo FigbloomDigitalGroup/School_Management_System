@@ -1,8 +1,5 @@
 import { useState } from "react";
-import {
-  PAPER_KIND_LABEL, fetchPaperText, loadStudentPapers, onApi, paperStanding, studentCapabilities, studentNow, studentWindow, windowLabel,
-  type AttemptRow, type ExamPaperRow, type StudentPaper,
-} from "@figbloom/shared";
+import { PAPER_KIND_LABEL, fetchPaperText, loadStudentPapers, paperStanding, studentCapabilities, studentNow, studentWindow, windowLabel, type AttemptRow, type ExamPaperRow, type StudentPaper } from "@figbloom/shared";
 import { useStudentData } from "../../lib/studentContext";
 import { useAsync } from "../../lib/useAsync";
 import { privateDocUrl } from "../../lib/uploads";
@@ -74,7 +71,7 @@ export function StudentExams() {
           <EmptyState title="No class yet" body="This login is not yet linked to a class. Contact the school office." />
         ) : (
           // On the API build the list and the paper stack on a phone-sized screen; the Supabase page keeps its two fixed columns.
-          <div className={onApi() ? "grid grid-cols-1 gap-4 lg:[grid-template-columns:minmax(0,1.5fr)_minmax(0,1fr)]" : "grid gap-4"} style={onApi() ? undefined : { gridTemplateColumns: "minmax(0,1.5fr) minmax(0,1fr)" }}>
+          <div className={"grid grid-cols-1 gap-4 lg:[grid-template-columns:minmax(0,1.5fr)_minmax(0,1fr)]"} style={undefined}>
             <DataTable
               filters={
                 <div className="flex gap-1.5">

@@ -1,9 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  LEVELS, SCHOOL_LEVEL_OPTIONS, accentFor, fetchTermSetup, gradingSchemeFor, levelsForTenant, onApi, parseSchoolLevel, saveSchoolAccent, saveSchoolDetails, saveSchoolLevel, saveSchoolLogo,
-  saveSchoolPaymentMethods, schoolAccents, setClassTeacher, setupCapabilities, startTerm, yearGroupsOf, yearLabel,
-} from "@figbloom/shared";
+import { LEVELS, SCHOOL_LEVEL_OPTIONS, accentFor, fetchTermSetup, gradingSchemeFor, levelsForTenant, parseSchoolLevel, saveSchoolAccent, saveSchoolDetails, saveSchoolLevel, saveSchoolLogo, saveSchoolPaymentMethods, schoolAccents, setClassTeacher, setupCapabilities, startTerm, yearGroupsOf, yearLabel } from "@figbloom/shared";
 import type { Profile, Tenant } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { AiSettings } from "../../components/AiSettings";
@@ -156,7 +153,7 @@ export function TermSetup() {
     e.preventDefault();
     setSavingPayment(true);
     try {
-      await saveSchoolPaymentMethods(tenant.id, { paybill, till, bankDetails, notes: paymentNotes, ...(onApi() ? { paybillAccount } : {}) });
+      await saveSchoolPaymentMethods(tenant.id, { paybill, till, bankDetails, notes: paymentNotes, ...({ paybillAccount }) });
       setPaymentSet(Boolean(paybill.trim() || till.trim() || bankDetails.trim()));
       toast("Payment methods saved — parents will see these on the Fees screen.");
     } catch (err) {
@@ -541,7 +538,7 @@ export function TermSetup() {
                         ) : s.id === "payment" ? (
                           <form onSubmit={handleSavePayment} className="grid gap-3">
                             <p className="text-[12px] leading-relaxed text-ink-muted">
-                              {onApi() && tenant.country === "KE"
+                              {tenant.country === "KE"
                                 ? "These are what parents see under How to pay: they pay to whichever the school uses and send proof for the bursar to confirm. To let parents pay with an M-Pesa prompt on their phone instead, connect your own paybill under Fees, in Connect M-Pesa."
                                 : tenant.country === "KE"
                                 ? "Real-time M-Pesa auto-pay isn't wired up yet — for now, parents pay to whichever of these the school uses and upload proof for the bursar to confirm."
@@ -565,8 +562,7 @@ export function TermSetup() {
                                   className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 font-mono text-[13px] outline-none"
                                 />
                               </label>
-                              {onApi() && (
-                                <label className="block">
+                              <label className="block">
                                   <span className="mb-1.5 block text-[12px] font-semibold">{tenant.country === "KE" ? "Paybill account number" : "Account for payment reference 1"}</span>
                                   <input
                                     value={paybillAccount}
@@ -578,7 +574,6 @@ export function TermSetup() {
                                     className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 font-mono text-[13px] outline-none disabled:bg-[#F4F6F4] disabled:text-ink-faint"
                                   />
                                 </label>
-                              )}
                               <label className="block">
                                 <span className="mb-1.5 block text-[12px] font-semibold">{tenant.country === "KE" ? "Till number" : "Payment reference 2"}</span>
                                 <input
@@ -589,11 +584,9 @@ export function TermSetup() {
                                 />
                               </label>
                             </div>
-                            {onApi() && (
-                              <p id="paybill-account-hint" className="-mt-1 text-[11.5px] leading-snug text-ink-faint">
+                            <p id="paybill-account-hint" className="-mt-1 text-[11.5px] leading-snug text-ink-faint">
                                 The account number is what parents type as the account when they pay to the paybill. If it is each child's admission number, leave it empty and say so in the note below.
                               </p>
-                            )}
                             <label className="block">
                               <span className="mb-1.5 block text-[12px] font-semibold">Bank details</span>
                               <input
@@ -679,8 +672,7 @@ export function TermSetup() {
           </div>
         )}
 
-        {onApi() && (
-          <>
+        <>
             <DataRetentionCard tenantId={tenant.id} />
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white p-5">
               <div>
@@ -692,7 +684,6 @@ export function TermSetup() {
               <Button variant="primary" onClick={() => navigate("../admin/operations")}>Open operations</Button>
             </div>
           </>
-        )}
 
         {caps.aiSettings && <AiSettings tenantId={tenant.id} />}
       </div>

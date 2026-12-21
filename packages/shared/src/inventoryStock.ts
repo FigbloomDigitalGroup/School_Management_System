@@ -1,10 +1,7 @@
-import { supabase } from "./supabase";
-import { invokeEdge } from "./edge";
 import {
   apiFetchConsumptionFlags, apiFetchCostPerMeal, apiFetchCurrentTermDates, apiFetchMovements, apiFetchSpendByMonth, apiFetchStockLevels,
   apiFetchUsage, apiRecordStockMovement,
 } from "./api/stockApi";
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
 import { todayIso } from "./inventory";
 
@@ -304,14 +301,6 @@ export function sortFlags<T extends Pick<ConsumptionFlag, "severity" | "explaine
     || (a.occurred_on < b.occurred_on ? 1 : a.occurred_on > b.occurred_on ? -1 : 0));
 }
 
-/** Numbers come back from PostgREST as strings for numeric and bigint; make them numbers once, here. */
-function num(v: unknown): number {
-  return typeof v === "number" ? v : Number(v);
-}
-function numOrNull(v: unknown): number | null {
-  return v == null ? null : Number(v);
-}
-
 export interface UsageByItem {
   item_id: string;
   used: number;
@@ -361,89 +350,33 @@ export function stockOverview(levels: StockLevel[], spend: SpendRow[], now = new
   };
 }
 
-// ---------------------------------------------------------------- data
-
-const MOVEMENT_SELECT = "*, recorder:profiles!inventory_movements_recorded_by_fkey(full_name)";
-
 /** An item's movements, newest first (at most the last 500). */
 export async function fetchMovements(itemId: string): Promise<MovementRow[]> {
-  if (onApi()) return apiFetchMovements(itemId);
-  const { data, error } = await supabase().from("inventory_movements").select(MOVEMENT_SELECT).eq("item_id", itemId)
-    .order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).limit(500)
-    .returns<(InventoryMovement & { recorder: { full_name: string } | null })[]>();
-  if (error) throw new Error(error.message);
-  return (data ?? []).map(({ recorder, ...m }) => ({ ...m, recordedByName: recorder?.full_name ?? null }));
+  return apiFetchMovements(itemId);
 }
 
 export async function recordStockMovement(input: MovementInput): Promise<void> {
-  if (onApi()) return apiRecordStockMovement(input);
-  const received = input.kind === "received";
-  const { error } = await supabase().from("inventory_movements").insert({
-    tenant_id: input.tenantId,
-    item_id: input.itemId,
-    kind: input.kind,
-    quantity: input.quantity,
-    occurred_on: input.occurredOn,
-    unit_cost_cents: received ? input.unitCostCents ?? null : null,
-    supplier: received ? input.supplier?.trim() || null : null,
-    reference: input.reference?.trim() || null,
-    purpose: input.kind === "used" || input.kind === "wasted" ? input.purpose?.trim() || null : null,
-    meals_served: input.kind === "used" ? input.mealsServed ?? null : null,
-    note: input.note?.trim() || null,
-  });
-  if (error) throw new Error(error.message);
-}
-
-async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T[]> {
-  const { data, error } = await supabase().rpc(fn, args);
-  if (error) throw new Error(error.message);
-  return (data ?? []) as T[];
+  return apiRecordStockMovement(input);
 }
 
 export async function fetchStockLevels(tenantId: string, asOf?: string): Promise<StockLevel[]> {
-  if (onApi()) return apiFetchStockLevels(tenantId, asOf);
-  const rows = await rpc<Record<string, unknown>>("inventory_stock_levels", { p_tenant_id: tenantId, ...(asOf ? { p_as_of: asOf } : {}) });
-  return rows.map((r) => ({
-    ...(r as unknown as StockLevel),
-    quantity: num(r.quantity), reorder_level: numOrNull(r.reorder_level), unit_cost_cents: numOrNull(r.unit_cost_cents),
-    value_cents: num(r.value_cents), used_28d: num(r.used_28d), wasted_28d: num(r.wasted_28d),
-    avg_daily_use: numOrNull(r.avg_daily_use), days_of_cover: numOrNull(r.days_of_cover),
-  }));
+  return apiFetchStockLevels(tenantId, asOf);
 }
 
 export async function fetchUsage(tenantId: string, from: string, to: string, bucket: "day" | "week" | "month" | "year" = "week"): Promise<UsageRow[]> {
-  if (onApi()) return apiFetchUsage(tenantId, from, to, bucket);
-  const rows = await rpc<Record<string, unknown>>("inventory_usage", { p_tenant_id: tenantId, p_from: from, p_to: to, p_bucket: bucket });
-  return rows.map((r) => ({
-    item_id: String(r.item_id), period_start: String(r.period_start),
-    used: num(r.used), wasted: num(r.wasted), received: num(r.received), shrinkage: num(r.shrinkage),
-    spend_cents: num(r.spend_cents), used_cost_cents: num(r.used_cost_cents),
-  }));
+  return apiFetchUsage(tenantId, from, to, bucket);
 }
 
 export async function fetchSpendByMonth(tenantId: string, from: string, to: string): Promise<SpendRow[]> {
-  if (onApi()) return apiFetchSpendByMonth(tenantId, from, to);
-  const rows = await rpc<Record<string, unknown>>("inventory_spend_by_month", { p_tenant_id: tenantId, p_from: from, p_to: to });
-  return rows.map((r) => ({ month: String(r.month), category: String(r.category), spend_cents: num(r.spend_cents), deliveries: num(r.deliveries) }));
+  return apiFetchSpendByMonth(tenantId, from, to);
 }
 
 export async function fetchCostPerMeal(tenantId: string, from: string, to: string, bucket: "week" | "month" = "month"): Promise<CostPerMealRow[]> {
-  if (onApi()) return apiFetchCostPerMeal(tenantId, from, to, bucket);
-  const rows = await rpc<Record<string, unknown>>("inventory_cost_per_meal", { p_tenant_id: tenantId, p_from: from, p_to: to, p_bucket: bucket });
-  return rows.map((r) => ({
-    period_start: String(r.period_start), purpose: String(r.purpose), used_cost_cents: num(r.used_cost_cents),
-    meals_served: num(r.meals_served), cost_per_meal_cents: numOrNull(r.cost_per_meal_cents),
-  }));
+  return apiFetchCostPerMeal(tenantId, from, to, bucket);
 }
 
 export async function fetchConsumptionFlags(tenantId: string, from: string, to: string): Promise<ConsumptionFlag[]> {
-  if (onApi()) return sortFlags(await apiFetchConsumptionFlags(tenantId, from, to));
-  const rows = await rpc<Record<string, unknown>>("inventory_consumption_flags", { p_tenant_id: tenantId, p_from: from, p_to: to });
-  return sortFlags(rows.map((r) => ({
-    ...(r as unknown as ConsumptionFlag),
-    expected: numOrNull(r.expected), actual: numOrNull(r.actual), headcount: numOrNull(r.headcount),
-    baseline_headcount: numOrNull(r.baseline_headcount), visitors: numOrNull(r.visitors),
-  })));
+  return sortFlags(await apiFetchConsumptionFlags(tenantId, from, to));
 }
 
 /**
@@ -451,10 +384,7 @@ export async function fetchConsumptionFlags(tenantId: string, from: string, to: 
  * has only Inventory gets null (the screens then leave "This term" out), not an error.
  */
 export async function fetchCurrentTermDates(tenantId: string): Promise<{ starts_on: string; ends_on: string } | null> {
-  if (onApi()) return apiFetchCurrentTermDates(tenantId);
-  const { data, error } = await supabase().from("terms").select("starts_on, ends_on").eq("tenant_id", tenantId).eq("is_current", true).maybeSingle();
-  if (error) throw new Error(error.message);
-  return (data as { starts_on: string; ends_on: string } | null) ?? null;
+  return apiFetchCurrentTermDates(tenantId);
 }
 
 // ---------------------------------------------------------------- AI insights
@@ -475,7 +405,5 @@ export interface StockInsights {
  * screen hides the panel (`inventoryCapabilities().stockInsights`) and this throws.
  */
 export async function fetchStockInsights(from: string, to: string): Promise<StockInsights> {
-  if (onApi()) throw new NotOnApiError("The AI briefing on stock");
-  const { result } = await invokeEdge<{ result: StockInsights }>("ai-assist", { task: "stock_insights", payload: { from, to } }, { timeoutMs: 90_000 });
-  return result;
+  throw new NotOnApiError("The AI briefing on stock");
 }

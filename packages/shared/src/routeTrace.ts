@@ -1,6 +1,4 @@
-import { onApi } from "./backend";
-import { distanceM, fetchTripPath } from "./fleet";
-import { supabase } from "./supabase";
+import { distanceM } from "./fleet";
 
 /**
  * The road a bus takes, for drawing on a map.
@@ -103,9 +101,6 @@ export function pickRouteTrace(candidates: PathPoint[][], stops: PathPoint[], ru
   return null;
 }
 
-/** How many of the route's recent finished trips to look through for one that was driven the whole way. */
-const TRIPS_TO_TRY = 6;
-
 /**
  * The road path for a route, from the newest finished trip that covers it, or
  * null when no trip has yet (the caller falls back to a straight line). One
@@ -115,15 +110,5 @@ const TRIPS_TO_TRY = 6;
 export async function fetchRouteTrace(routeId: string, stops: PathPoint[]): Promise<PathPoint[] | null> {
   // On the API only the office reads trips and positions, and a family cannot: there is no road path to draw, so the caller
   // draws the straight line, as it does for a route that no trip has driven yet. (Used by the phone app, not the web pages.)
-  if (onApi()) return null;
-  const { data, error } = await supabase()
-    .from("trips").select("id").eq("route_id", routeId).eq("status", "completed")
-    .order("started_at", { ascending: false }).limit(TRIPS_TO_TRY)
-    .returns<{ id: string }[]>();
-  if (error) throw error;
-  for (const trip of data ?? []) {
-    const picked = pickRouteTrace([await fetchTripPath(trip.id)], stops);
-    if (picked) return picked;
-  }
   return null;
 }

@@ -8,7 +8,7 @@ import {
 import {
   fetchAiHelperRoster, fetchAiHelperSettings, fetchAiHelperStatus, saveAiHelperSettings, setAiHelperOptIn,
 } from "../aiHelper";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { aiCapabilities, NotOnApiError } from "../capabilities";
 import { invokeEdge } from "../edge";
 import { applySetupPlan, askGuide, fetchSetupCounts, fetchSetupExisting } from "../guide";
@@ -42,25 +42,11 @@ function boot(routes: Record<string, FakeRoute> = {}): FakeApi {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("aiCapabilities", () => {
-  it("enables everything on Supabase; the API has saved chats, the study helper usage and the school switch too, but no web search, attachments, setup plans or drafting", () => {
-    initBackend({ kind: "supabase" });
-    const sb = aiCapabilities();
-    expect(sb).toEqual({
-      savedChats: true,
-      webSearch: true,
-      chatAttachments: true,
-      promptMaxChars: 12_000,
-      guideSetupPlans: true,
-      aiDrafting: true,
-      studyHelperUsage: true,
-      chatInOnePrompt: false,
-      schoolSwitch: true,
-    });
-
+  it("on the API has saved chats, the study helper usage and the school switch, but no web search, attachments, setup plans or drafting", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     const api = aiCapabilities();
     expect(api).toEqual({

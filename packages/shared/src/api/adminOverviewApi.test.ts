@@ -4,7 +4,7 @@ import {
 } from "../adminOverview";
 import { today } from "../attendance";
 import { fetchPmMissingLearners } from "../attendanceSession";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { NotOnApiError, dashboardCapabilities } from "../capabilities";
 import { assignCoverage, fetchCoverageForDate, fetchCoverageThisWeek } from "../coverage";
 import { fetchMySignatureRequests } from "../signatures";
@@ -87,7 +87,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("feeTotalsFromInvoices", () => {
@@ -311,9 +311,7 @@ describe("fetchPmMissingLearners on API", () => {
 });
 
 describe("dashboardCapabilities and deferred API features", () => {
-  it("reports Supabase vs API capabilities and throws NotOnApiError on API for coverage and signatures", async () => {
-    expect(dashboardCapabilities()).toEqual({ pendingSignatures: true, periodCoverage: true });
-
+  it("reports the API's capabilities and throws NotOnApiError for coverage and signatures", async () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(dashboardCapabilities()).toEqual({ pendingSignatures: false, periodCoverage: true });
 
@@ -427,7 +425,7 @@ describe("fetchSchoolOverview on API", () => {
     expect((await fetchSchoolOverview(T)).attendanceDate).toBeNull();
   });
 
-  it("reads no registers when there is no current term, and never touches Supabase", async () => {
+  it("reads no registers when there is no current term", async () => {
     const server = boot(schoolRoutes([regRow()], { [`GET ${P}/academic-terms`]: list("terms", [term({ is_current: false })]) }));
     const o = await fetchSchoolOverview(T);
     expect(o.term).toBeNull();

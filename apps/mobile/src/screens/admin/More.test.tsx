@@ -1,5 +1,4 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { initBackend } from "@figbloom/shared";
 import { adminScreensFor, ADMIN_SCREENS, hrScreensFor } from "../../adminScreens";
 import type { StaffSession } from "../../lib/staffSession";
 import { ThemeProvider } from "../../ui/ThemeContext";
@@ -17,26 +16,18 @@ const session: StaffSession = {
   adminAreas: [], school: { name: "Kijani Ridge", slug: "kijani" }, title: null,
 };
 
-/** Every screen a full admin has on Supabase before HR says anything about leave. */
-const WITHOUT_HR = ["Fees", "People", "SickBay", "Buses", "Behaviour", "Visitors", "Activities", "Inventory", "Audit", "Announcements", "Chats", "SchoolChats", "CallLog", "Leave"];
+/** Every screen a full admin has before HR says anything about leave. */
+const WITHOUT_HR = ["Fees", "People", "SickBay", "Buses", "Behaviour", "Visitors", "Activities", "Inventory", "Operations", "Audit", "Announcements", "Chats", "Leave"];
 
 describe("which admin screens a person is offered", () => {
-  it("is every Supabase screen for a full admin, once HR says they approve leave and they apply through it", () => {
-    expect(adminScreensFor("all", { approver: true, staffLeave: true })).toEqual(ADMIN_SCREENS.filter((s) => !s.onlyOnApi));
+  it("is every screen for a full admin, once HR says they approve leave and they apply through it", () => {
+    expect(adminScreensFor("all", { approver: true, staffLeave: true })).toEqual(ADMIN_SCREENS.filter((s) => !s.onlyWithCalls && !s.onlyWithOversight));
   });
-  it("shows Operations and leaves out CallLog and SchoolChats on the API build", () => {
-    initBackend({ kind: "api", apiUrl: "https://api.test" });
-    try {
-      const apiList = adminScreensFor("all").map((s) => s.to);
-      expect(apiList).toContain("Operations");
-      expect(apiList).not.toContain("CallLog");
-      expect(apiList).not.toContain("SchoolChats");
-    } finally {
-      initBackend({ kind: "supabase" });
-    }
-    expect(adminScreensFor("all").map((s) => s.to)).toContain("CallLog");
-    expect(adminScreensFor("all").map((s) => s.to)).toContain("SchoolChats");
-    expect(adminScreensFor("all").map((s) => s.to)).not.toContain("Operations");
+  it("shows Operations and leaves out CallLog and SchoolChats", () => {
+    const list = adminScreensFor("all").map((s) => s.to);
+    expect(list).toContain("Operations");
+    expect(list).not.toContain("CallLog");
+    expect(list).not.toContain("SchoolChats");
   });
   it("leaves out the two HR screens until HR says so, whatever the areas", () => {
     expect(adminScreensFor("all").map((s) => s.to)).toEqual(WITHOUT_HR);
@@ -62,7 +53,7 @@ describe("which admin screens a person is offered", () => {
     expect(hrScreensFor("staff", null)).toEqual({ approver: false, staffLeave: false });
   });
   it("is the screens an area covers, and only those: announcements and chats for Communication, fees for Fees", () => {
-    expect(adminScreensFor(["communication"]).map((s) => s.to)).toEqual(["Announcements", "Chats", "SchoolChats", "CallLog"]);
+    expect(adminScreensFor(["communication"]).map((s) => s.to)).toEqual(["Announcements", "Chats"]);
     expect(adminScreensFor(["fees"]).map((s) => s.to)).toEqual(["Fees"]);
     expect(adminScreensFor(["people"]).map((s) => s.to)).toEqual(["People"]);
     expect(adminScreensFor(["medical"]).map((s) => s.to)).toEqual(["SickBay"]);
@@ -117,10 +108,8 @@ describe("the admin More list", () => {
     expect(onOpen).toHaveBeenCalledWith("Announcements");
     fireEvent.press(screen.getByLabelText("Chats"));
     expect(onOpen).toHaveBeenCalledWith("Chats");
-    fireEvent.press(screen.getByLabelText("All school chats"));
-    expect(onOpen).toHaveBeenCalledWith("SchoolChats");
-    fireEvent.press(screen.getByLabelText("Call log"));
-    expect(onOpen).toHaveBeenCalledWith("CallLog");
+    fireEvent.press(screen.getByLabelText("School operations"));
+    expect(onOpen).toHaveBeenCalledWith("Operations");
     fireEvent.press(screen.getByLabelText("Leave requests"));
     expect(onOpen).toHaveBeenCalledWith("Leave");
     fireEvent.press(screen.getByLabelText("Leave to approve"));
@@ -133,7 +122,6 @@ describe("the admin More list", () => {
     mockUnread.mockReturnValue(3);
     render(<ThemeProvider><AdminMore session={session} screens={adminScreensFor("all")} onOpen={jest.fn()} /></ThemeProvider>);
     expect(await screen.findByLabelText("Chats, 3 new")).toBeTruthy();
-    expect(screen.getByLabelText("All school chats")).toBeTruthy();
     expect(screen.getByLabelText("Announcements")).toBeTruthy();
   });
 });

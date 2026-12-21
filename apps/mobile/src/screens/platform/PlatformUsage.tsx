@@ -1,12 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import {
-  apiFetchPlatformUsage,
-  fetchPlatformUsage,
-  onApi,
-  type PlatformUsageRow,
-  type PlatformUsageSummary,
-} from "@figbloom/shared";
+import { apiFetchPlatformUsage, type PlatformUsageRow, type PlatformUsageSummary } from "@figbloom/shared";
 import { ScreenHeader } from "../../components/ScreenHeader";
 import type { PlatformSession } from "../../lib/outsideSession";
 import { accentFor } from "../../theme";
@@ -19,7 +13,6 @@ import { StatTile, StatusPill } from "../console/consoleBadges";
 export function PlatformUsage({ session }: { session: PlatformSession }) {
   const { s } = useTheme();
   const a = accentFor(session.accent);
-  const apiMode = onApi();
   const [apiUsage, setApiUsage] = useState<PlatformUsageSummary | null>(null);
   const [legacyRows, setLegacyRows] = useState<PlatformUsageRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -29,24 +22,19 @@ export function PlatformUsage({ session }: { session: PlatformSession }) {
     setLoading(true);
     setError(null);
     try {
-      if (apiMode) {
-        setApiUsage(await apiFetchPlatformUsage());
-      } else {
-        setLegacyRows(await fetchPlatformUsage());
-      }
+      setApiUsage(await apiFetchPlatformUsage());
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not load usage.");
     } finally {
       setLoading(false);
     }
-  }, [apiMode]);
+  }, [true]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const rows: CardRow[] = apiMode
-    ? (apiUsage?.items ?? []).map((item) => ({
+  const rows: CardRow[] = (apiUsage?.items ?? []).map((item) => ({
         key: item.tenantId,
         title: item.name,
         subtitle: `/${item.slug}`,
@@ -54,13 +42,6 @@ export function PlatformUsage({ session }: { session: PlatformSession }) {
           `${item.activeLearners} learners · ${item.activeStaff} staff · ${item.activeGuardianLinks} guardian links`,
         ],
         trailing: <StatusPill label={item.status} />,
-      }))
-    : legacyRows.map((row) => ({
-        key: row.tenant.id,
-        title: row.tenant.name,
-        subtitle: `/${row.tenant.slug}`,
-        meta: [`${row.inUse} / ${row.tenant.licensed_seats} licensed seats in use`],
-        trailing: <StatusPill label={row.tenant.status} />,
       }));
 
   return (
@@ -71,7 +52,7 @@ export function PlatformUsage({ session }: { session: PlatformSession }) {
           <ErrorState title="Couldn't load usage" body={error} onRetry={() => void load()} />
         ) : (
           <>
-            {apiMode && apiUsage && (
+            {apiUsage && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
                 <StatTile label="Schools" value={apiUsage.totals.schools} />
                 <StatTile label="Active learners" value={apiUsage.totals.activeLearners.toLocaleString()} />

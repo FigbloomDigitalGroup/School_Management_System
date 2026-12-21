@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { EdgeError } from "../edge";
 import { fetchMyHr, fetchMyHrStatus, fetchPayslip, isMyHrPending, MY_HR_NOT_READY, readPayslips, readSummary, showsMyHr } from "../myHr";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
@@ -29,7 +29,7 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("fetchMyHrStatus on the API build", () => {
@@ -63,7 +63,7 @@ describe("fetchMyHrStatus on the API build", () => {
 
   it("is the Supabase path (no API call) on a Supabase build", async () => {
     boot({});
-    initBackend({ kind: "supabase" });
+    resetBackend();
     await expect(fetchMyHrStatus()).rejects.toThrow(); // no Supabase client in a test: it got as far as asking for it
     expect(api.calls).toEqual([]);
   });

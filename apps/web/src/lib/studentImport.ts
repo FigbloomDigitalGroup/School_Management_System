@@ -1,4 +1,4 @@
-import { apiImportLearners, bulkInsertStudentsWithHealth, localDay, onApi, peopleCapabilities, splitCsvLine, splitList, type ImportLearnerRow } from "@figbloom/shared";
+import { apiImportLearners, localDay, peopleCapabilities, splitCsvLine, splitList, type ImportLearnerRow } from "@figbloom/shared";
 
 /**
  * Bulk/CSV student import. One admission per term intake, forty-plus rows at
@@ -246,8 +246,7 @@ export function parseStudentCsv(text: string, ctx: ParseContext): ImportRow[] {
 
 export function csvTemplate(): string {
   // The API build also has the new_admission column (last): yes for a learner new to the school. Elsewhere the template is what it always was.
-  const api = onApi();
-  const withNew = (header: string, a: string, b: string): string[] => (api ? [`${header},${NEW_ADMISSION_COLUMN}`, `${a},no`, `${b},yes`] : [header, a, b]);
+  const withNew = (header: string, a: string, b: string): string[] => ([`${header},${NEW_ADMISSION_COLUMN}`, `${a},no`, `${b},yes`]);
   // Only the columns the backend keeps: on the new API, no home or health columns.
   if (!peopleCapabilities().learnerHome) {
     return withNew(
@@ -288,34 +287,14 @@ export async function importStudents(
 ): Promise<number> {
   const valid = rows.filter((r) => r.errors.length === 0);
   if (valid.length === 0) return 0;
-  if (onApi()) {
-    const learners: ImportLearnerRow[] = valid.map((r) => ({
-      line: r.line, admissionNo: r.admission_no, fullName: r.full_name, gender: r.gender!, dateOfBirth: r.date_of_birth, boarding: r.boarding, newAdmission: r.new_admission,
-      classId: classIdByName.get(classKey(r.className)) ?? null,
-    }));
-    const outcome = await apiImportLearners(tenantId, learners);
-    if (outcome.unplaced.length > 0) {
-      const some = outcome.unplaced.slice(0, 3).map((u) => `${u.admissionNo} (${u.reason})`).join(", ");
-      notify?.(`${outcome.created} learner${outcome.created === 1 ? " was" : "s were"} imported, but ${outcome.unplaced.length} could not be placed in a class: ${some}${outcome.unplaced.length > 3 ? ", and more" : ""}. Place them from Manage.`);
-    }
-    return outcome.created;
+  const learners: ImportLearnerRow[] = valid.map((r) => ({
+    line: r.line, admissionNo: r.admission_no, fullName: r.full_name, gender: r.gender!, dateOfBirth: r.date_of_birth, boarding: r.boarding, newAdmission: r.new_admission,
+    classId: classIdByName.get(classKey(r.className)) ?? null,
+  }));
+  const outcome = await apiImportLearners(tenantId, learners);
+  if (outcome.unplaced.length > 0) {
+    const some = outcome.unplaced.slice(0, 3).map((u) => `${u.admissionNo} (${u.reason})`).join(", ");
+    notify?.(`${outcome.created} learner${outcome.created === 1 ? " was" : "s were"} imported, but ${outcome.unplaced.length} could not be placed in a class: ${some}${outcome.unplaced.length > 3 ? ", and more" : ""}. Place them from Manage.`);
   }
-  return bulkInsertStudentsWithHealth(
-    tenantId,
-    valid.map((r) => ({
-      admission_no: r.admission_no,
-      full_name: r.full_name,
-      gender: r.gender,
-      class_id: classIdByName.get(classKey(r.className))!,
-      boarding: r.boarding,
-      date_of_birth: r.date_of_birth,
-      home_address: r.home_address,
-      home_landmark: r.home_landmark,
-      home_lat: r.home_lat,
-      home_lng: r.home_lng,
-      allergies: r.allergies,
-      medical_conditions: r.medical_conditions,
-      health_consent: r.health_consent,
-    })),
-  );
+  return outcome.created;
 }

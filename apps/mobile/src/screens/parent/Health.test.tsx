@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 import * as shared from "@figbloom/shared";
-import { initBackend } from "@figbloom/shared";
+import { initBackend, resetBackend } from "@figbloom/shared";
 import { renderIn } from "../../components/kitTestUtils";
 import { ParentHealth } from "./Health";
 
@@ -27,11 +27,11 @@ const fetchChildMedical = shared.fetchChildMedical as unknown as jest.Mock;
 const apiAnswerMedicationConsent = shared.apiAnswerMedicationConsent as unknown as jest.Mock;
 
 beforeEach(() => {
-  initBackend({ kind: "supabase" });
+  resetBackend();
   fetchChildMedical.mockReset();
   apiAnswerMedicationConsent.mockReset().mockResolvedValue(undefined);
 });
-afterEach(() => initBackend({ kind: "supabase" }));
+afterEach(() => resetBackend());
 
 describe("ParentHealth", () => {
   it("hides medication request button and shows medication consent actions on API", async () => {
@@ -66,11 +66,5 @@ describe("ParentHealth", () => {
 
     fireEvent.press(screen.getByText("Approve"));
     await waitFor(() => expect(apiAnswerMedicationConsent).toHaveBeenCalledWith("auth-1", "granted"));
-  });
-
-  it("shows Ask the nurse to give a medicine on Supabase", async () => {
-    fetchChildMedical.mockResolvedValue({ visits: [], schedules: [], doses: [], requests: [], notices: [] });
-    await renderIn("light", <ParentHealth />);
-    expect(await screen.findByText("Ask the nurse to give a medicine")).toBeTruthy();
   });
 });

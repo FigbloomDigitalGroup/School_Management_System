@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { ExamRefusal, EXAM_REFUSAL_MESSAGE, fetchPaperText, fetchSittingQuestions, saveExamAttempt, startExamAttempt, timeLeftAnnouncement } from "../examPapers";
 import { attemptTimeUp, canStartPaper, loadStudentPapers, paperStanding, studentNow, type StudentPaper } from "../studentExams";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
@@ -61,7 +61,7 @@ afterEach(() => {
   forgetOwnLearner();
   forgetSittings();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("a paper with a window and a time allowed, as the Exams screen reads it", () => {

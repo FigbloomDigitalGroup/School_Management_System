@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { isNotOnApiError, reportCardsCapabilities } from "../capabilities";
 import { competencyKey, fetchCompetencyRatings, saveCompetencyRating } from "../competencies";
 import {
@@ -93,16 +93,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
   resetCompetencyRatingVersions();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("capabilities & unsupported writes", () => {
-  it("disables API-unsupported report card controls on API and enables all on Supabase", () => {
-    initBackend({ kind: "supabase" });
-    expect(reportCardsCapabilities()).toEqual({
-      selectExamsAndOptions: true, activitiesOption: true, draftWorkflow: true, comments: true, signatures: true, aiComments: true,
-      clearCompetencyRating: true,
-    });
+  it("disables API-unsupported report card controls on API", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     // W2.9 + W2.10: exam choice, options, draft/send workflow and comments are on; clubs and achievements stay off.
     expect(reportCardsCapabilities()).toEqual({

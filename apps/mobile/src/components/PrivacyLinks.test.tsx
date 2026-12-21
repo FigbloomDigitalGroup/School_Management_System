@@ -21,18 +21,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  shared.initBackend({ kind: "supabase" });
+  shared.resetBackend();
 });
 
 describe("PrivacyLinks", () => {
-  it("keeps Delete my account as an external link on Supabase builds", async () => {
-    shared.initBackend({ kind: "supabase" });
-    await renderIn("light", <PrivacyLinks tint="#1B4D2E" />);
-    const row = screen.getByLabelText("Delete my account or data");
-    expect(row.props.accessibilityRole).toBe("link");
-    expect(screen.queryByText("Type DELETE to confirm")).toBeNull();
-  });
-
   it("opens the in-app delete sheet on API builds, requires DELETE, calls apiDeleteOwnAccount, and signs out", async () => {
     shared.initBackend({ kind: "api", apiUrl: "https://api.example.test" });
     await renderIn("light", <PrivacyLinks tint="#1B4D2E" />);

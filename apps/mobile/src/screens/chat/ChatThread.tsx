@@ -1,11 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, ScrollView, Text, TextInput, View } from "react-native";
 import { useNavigation, useRoute } from "@react-navigation/native";
-import {
-  CHAT_BODY_MAX, CHAT_OVERSIGHT_NOTICE, chatCapabilities, chatDayLabel, chatDraftBody, chatFileUrl, chatMimeForFile, chatRoleWord, fetchChatMessages, fetchConversationPeople,
-  formatFileSize, groupMessagesByDay, markConversationRead, mergeMessage, onApi, pushChatMessage, removeUnsentChatFile, sendChatMessage,
-  subscribeChatMessages, uploadChatBlob, uploadProblem, type ChatMessage, type ChatPerson, type Role,
-} from "@figbloom/shared";
+import { CHAT_BODY_MAX, CHAT_OVERSIGHT_NOTICE, chatCapabilities, chatDayLabel, chatDraftBody, chatFileUrl, chatMimeForFile, chatRoleWord, fetchChatMessages, fetchConversationPeople, formatFileSize, groupMessagesByDay, markConversationRead, mergeMessage, pushChatMessage, removeUnsentChatFile, sendChatMessage, subscribeChatMessages, uploadChatBlob, uploadProblem, type ChatMessage, type ChatPerson, type Role } from "@figbloom/shared";
 import { CallButtons } from "../../calls/CallButtons";
 import { notifyChatRead } from "../../lib/chatUnread";
 import { useChatSession } from "../../lib/chatSession";
@@ -198,18 +194,6 @@ export function ChatThread({ tint }: { tint: string }) {
             </View>
           )}
           <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
-            {!onApi() && (
-              <Tap
-                accessibilityRole="button"
-                accessibilityLabel="Attach a file"
-                accessibilityState={{ expanded: attachOpen }}
-                disabled={sending}
-                onPress={() => setAttachOpen((open) => !open)}
-                style={{ width: 44, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: t.appSurface.line, alignItems: "center", justifyContent: "center", opacity: sending ? 0.5 : 1 }}
-              >
-                <Text style={{ color: t.appSurface.ink, fontSize: 18 }}>📎</Text>
-              </Tap>
-            )}
             <TextInput
               value={draft}
               onChangeText={setDraft}

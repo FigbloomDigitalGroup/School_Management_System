@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { userMessage } from "./errors";
@@ -40,7 +40,7 @@ function boot(routes: Record<string, FakeRoute>) {
   return api;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); resetBackend(); });
 
 const posts = () => api.calls.filter((c) => c.method === "POST").map((c) => c.path.replace(P, ""));
 const newClass = { name: "Form 3 East", level: "secondary" as const, formLevel: 3, pathway: null, stream: "East", room: null, classTeacherId: null };

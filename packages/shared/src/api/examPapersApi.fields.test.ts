@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { examPapersCapabilities } from "../capabilities";
 import {
   ExamPaperChangeRefused, createOnlineExamPaper, fetchExamPapers, fetchLinkableExams, fetchPaperContent, paperWhenLabel, updateOnlineExamPaper,
@@ -59,7 +59,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   clearTeachingLookups();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const base = { classId: C1, subjectId: S1, title: "Mid-term", maxScore: 40, questions: [] as QuestionDraft[] };
@@ -110,7 +110,7 @@ describe("reading the new fields", () => {
     expect(examPapersCapabilities()).toMatchObject({
       readMode: true, scheduling: true, examLink: true, fileAttachments: true, writtenQuestions: true, scripts: true, unpublishPaper: false,
     });
-    initBackend({ kind: "supabase" });
+    resetBackend();
     expect(examPapersCapabilities()).toMatchObject({ readMode: true, scheduling: true, examLink: true, fileAttachments: true, writtenQuestions: true, scripts: true });
   });
 });

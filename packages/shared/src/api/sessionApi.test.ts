@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import {
   currentUserId, fetchHomeDestination, fetchSignInProfile, hasSession, loadMyWorkspaces, loadOrgSession, loadSchoolSession, onSessionChange,
   signInWithEmail, signOutHere, storedSessionUserId, type SessionChange,
@@ -45,7 +45,7 @@ beforeEach(() => { vi.useRealTimers(); });
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("mapping", () => {

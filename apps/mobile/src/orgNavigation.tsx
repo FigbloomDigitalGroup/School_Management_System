@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { apiSetActiveSchool, onApi } from "@figbloom/shared";
+import { apiSetActiveSchool } from "@figbloom/shared";
 import { ActingForBanner } from "./components/ActingForBanner";
 import { ConsoleShell } from "./consoleShell";
 import { Stack } from "./consoleStack";
@@ -39,7 +39,7 @@ export function OrgNavigation({ session }: { session: OrgSession }) {
           orgName={actingSchool.orgName}
           schoolName={actingSchool.schoolName}
           onExit={() => {
-            if (onApi()) apiSetActiveSchool(null, "org_admin");
+            apiSetActiveSchool(null, "org_admin");
             setActingSchool(null);
           }}
         />

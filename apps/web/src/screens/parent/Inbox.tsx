@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { announcementsCapabilities, markMessageRead, onApi, parentCapabilities, type MessageInfo } from "@figbloom/shared";
+import { announcementsCapabilities, markMessageRead, parentCapabilities, type MessageInfo } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { OwnerAttachments } from "../../components/Media";
 import { MessageToSign } from "../../components/signatures/PendingSignatures";
@@ -30,25 +30,16 @@ export function ParentInbox() {
 
   function open(id: string) {
     setSelectedId(id);
-    if (onApi()) {
-      // Tell the server the first time a message is opened (the read is idempotent) and drop the console's Inbox badge when this
-      // opening is what cleared an unread one.
-      if (toldOnApi.current.has(id)) return;
-      toldOnApi.current.add(id);
-      void markMessageRead(profile.id, id).catch(() => {});
-      if (messages?.find((m) => m.id === id)?.unread) {
-        notifyRead();
-        setMessages((ms) => ms && ms.map((m) => (m.id === id ? { ...m, unread: false } : m)));
-      }
-      return;
+    // Tell the server the first time a message is opened (the read is idempotent) and drop the console's Inbox badge when this
+    // opening is what cleared an unread one.
+    if (toldOnApi.current.has(id)) return;
+    toldOnApi.current.add(id);
+    void markMessageRead(profile.id, id).catch(() => {});
+    if (messages?.find((m) => m.id === id)?.unread) {
+      notifyRead();
+      setMessages((ms) => ms && ms.map((m) => (m.id === id ? { ...m, unread: false } : m)));
     }
-    setMessages((ms) => {
-      if (!ms) return ms;
-      const target = ms.find((m) => m.id === id);
-      if (!target?.unread) return ms;
-      void markMessageRead(profile.id, id).catch(() => {});
-      return ms.map((m) => (m.id === id ? { ...m, unread: false } : m));
-    });
+    return;
   }
 
   const list = messages ?? [];

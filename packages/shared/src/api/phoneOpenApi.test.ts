@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchMyAdminAreas } from "../adminAreas";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { NotOnApiError } from "../capabilities";
 import { fetchPhoneProfile, fetchPhoneSchool } from "../session";
 import { sessionSchoolSuspended } from "../suspended";
@@ -55,7 +55,7 @@ beforeEach(() => { vi.useRealTimers(); });
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("fetchPhoneProfile on the API", () => {

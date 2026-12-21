@@ -1,9 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  PAYMENT_METHODS, apiFetchBillingPreview, billTerm, fetchBillingInputs, formatMoney, learnerNameOf, onApi, paymentFormStart, planTermBilling, readPaymentEntry, recordPayment,
-  searchPayableInvoices, today, userMessage,
-  type FeeItem, type PayableInvoice, type PaymentMethodValue, type ProofToConfirm, type Term,
-} from "@figbloom/shared";
+import { PAYMENT_METHODS, apiFetchBillingPreview, billTerm, formatMoney, learnerNameOf, paymentFormStart, readPaymentEntry, recordPayment, searchPayableInvoices, today, userMessage, type FeeItem, type PayableInvoice, type PaymentMethodValue, type ProofToConfirm, type Term } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { SelectField, TextField } from "../../components/ui/Field";
@@ -30,7 +26,7 @@ interface BillTermModalProps {
  * billing preview); on the Supabase build the browser plans it (LegacyBillTermModal, unchanged).
  */
 export function BillTermModal(props: BillTermModalProps) {
-  return onApi() ? <ApiBillTermModal {...props} /> : <LegacyBillTermModal {...props} />;
+  return <ApiBillTermModal {...props} />;
 }
 
 /**
@@ -95,90 +91,6 @@ function ApiBillTermModal({ term, tenantId, country, onClose, onBilled }: BillTe
       ) : (
         <div className="grid gap-4">
           <BillingPreviewPanel view={view} country={country} />
-          <TextField id="bill-due" label="Due date" type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} error={saveError || undefined} />
-        </div>
-      )}
-    </Modal>
-  );
-}
-
-/**
- * Supabase build. Creates this term's invoices from its fee items, one per active learner,
- * with the same itemsForStudent() maths the parent's bill breakdown uses.
- * Learners already invoiced for the term are left alone, so running it again
- * after admitting new learners only bills the new ones.
- */
-function LegacyBillTermModal({ term, feeItems, tenantId, country, onClose, onBilled }: BillTermModalProps) {
-  const { data, loading, error } = useAsync(() => fetchBillingInputs(tenantId, term.id), [tenantId, term.id]);
-  const [dueOn, setDueOn] = useState(() => defaultDueOn(term));
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState("");
-
-  const plan = data ? planTermBilling(data.students, feeItems, data.invoiced) : null;
-
-  async function bill() {
-    if (!plan || !dueOn) return;
-    setSaving(true);
-    setSaveError("");
-    try {
-      const { created, alreadyBilled: already } = await billTerm({
-        termId: term.id,
-        dueOn,
-        invoices: plan.invoices.map((i) => ({ student_id: i.student_id, total_cents: i.total_cents })),
-      });
-      onBilled(
-        `${created.toLocaleString()} invoice${created === 1 ? "" : "s"} created for ${term.name}`
-        + (already > 0 ? ` (${already.toLocaleString()} already billed by someone else)` : ""),
-      );
-    } catch (err) {
-      // Nothing was saved: the run is one transaction, so it can simply be tried again.
-      setSaveError(err instanceof Error ? err.message : "Could not create the invoices.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const count = plan?.invoices.length ?? 0;
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      eyebrow="Fees"
-      title={`Bill learners for ${term.name}`}
-      blurb="One invoice per active learner, totalling the fee items that apply to them."
-      footNote="Editing fee items later doesn't change invoices already created."
-      actions={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="accent" disabled={!plan || count === 0 || !dueOn || saving} onClick={() => void bill()}>
-            {saving ? "Creating…" : `Create ${count.toLocaleString()} invoice${count === 1 ? "" : "s"}`}
-          </Button>
-        </>
-      }
-    >
-      {error ? (
-        <p className="text-[13px] text-warn-ink">Could not load learners: {error.message}</p>
-      ) : loading || !plan ? (
-        <div className="grid gap-2"><Skeleton className="h-4 w-64" /><Skeleton className="h-4 w-48" /><Skeleton className="h-4 w-56" /></div>
-      ) : (
-        <div className="grid gap-4">
-          {feeItems.length === 0 ? (
-            <p className="text-[13px] text-warn-ink">This term has no fee items yet. Add them first, then bill.</p>
-          ) : (
-            <ul className="grid gap-1.5 text-[13px] leading-relaxed">
-              <li>
-                <span className="font-semibold">{count.toLocaleString()}</span> learner{count === 1 ? "" : "s"} will be billed,{" "}
-                <span className="font-mono font-medium">{formatMoney(plan.totalCents, country)}</span> in total.
-              </li>
-              {plan.alreadyBilled > 0 && (
-                <li className="text-ink-muted">{plan.alreadyBilled.toLocaleString()} already have an invoice for this term and are left as they are.</li>
-              )}
-              {plan.nothingApplies > 0 && (
-                <li className="text-ink-muted">{plan.nothingApplies.toLocaleString()} have no fee items that apply to them, so get no invoice.</li>
-              )}
-            </ul>
-          )}
           <TextField id="bill-due" label="Due date" type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} error={saveError || undefined} />
         </div>
       )}

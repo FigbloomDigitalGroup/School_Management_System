@@ -1,14 +1,6 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import {
-  chargeLearner, costInputFromCents, countryProfile, fetchIssueCharges, INVENTORY_ISSUE_NOTE_MAX, INVENTORY_NOTES_MAX, inventoryCapabilities, onApi, parseCostInput, suggestedCharge, voidFeeCharge, type FeeCharge,
-  closeInventoryIssue, daysOverdue, endOfSchoolYear, fetchInventory, fetchInventoryIssues, fetchInventoryItem, fetchInventoryPeople,
-  fetchInventorySummary, fetchIssuesPage, fetchItemIssues, fetchRegisterPage, formatMoney,
-  formatQty, formatShortDate, INVENTORY_CATEGORY_LABEL, isOverdue, ISSUE_STATUS_LABEL, issueInventoryItem, issueInventoryToClass,
-  issueMatches, issuesCsv, ITEM_CONDITION_LABEL, registerCsv, saveInventoryItem, setItemRetired, sortIssues,
-  type InventoryCategory, type InventoryIssueRow, type InventoryItemInput, type InventoryItemRow,
-  type IssueStatus, type ItemCondition, UNIT_SUGGESTIONS,
-} from "@figbloom/shared";
+import { chargeLearner, costInputFromCents, countryProfile, fetchIssueCharges, INVENTORY_ISSUE_NOTE_MAX, INVENTORY_NOTES_MAX, inventoryCapabilities, parseCostInput, suggestedCharge, voidFeeCharge, type FeeCharge, closeInventoryIssue, daysOverdue, endOfSchoolYear, fetchInventory, fetchInventoryIssues, fetchInventoryItem, fetchInventoryPeople, fetchInventorySummary, fetchIssuesPage, fetchItemIssues, fetchRegisterPage, formatMoney, formatQty, formatShortDate, INVENTORY_CATEGORY_LABEL, isOverdue, ISSUE_STATUS_LABEL, issueInventoryItem, issueInventoryToClass, issueMatches, issuesCsv, ITEM_CONDITION_LABEL, registerCsv, saveInventoryItem, setItemRetired, sortIssues, type InventoryCategory, type InventoryIssueRow, type InventoryItemInput, type InventoryItemRow, type IssueStatus, type ItemCondition, UNIT_SUGGESTIONS } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge, type Tone } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -323,7 +315,7 @@ export function AdminInventory() {
             try {
               await setItemRetired(item.id, retired);
               // The API's register list leaves a written-off item out, so its window stays open: it can be put back at once.
-              const stay = retired && onApi();
+              const stay = retired;
               toast(retired ? `${item.name} written off.${stay ? " It is off the register list; put it back from this window if that was a mistake." : ""}` : `${item.name} is back on the register.`);
               if (!stay) setParam("item", null);
               reload();
@@ -446,7 +438,7 @@ function ItemModal({ item, onClose, onSaved }: { item: InventoryItemRow | null; 
   const costBad = !costParsed.ok;
   const notesBad = form.notes.trim().length > INVENTORY_NOTES_MAX;
   // On the API an edit cannot change the count or the tracking type (only a delivery, use or stock-take moves a count): both are shown as they are.
-  const countFixed = !!item && onApi();
+  const countFixed = !!item;
   // A new stock line may start empty where deliveries exist to fill it; an edit that can change the count still never goes below 0.
   const minNewQty = caps.editItem || caps.stockMovements ? 0 : 1;
   const qtyBad = form.tracking === "stock" && !countFixed && (!Number.isInteger(qty) || qty < minNewQty);
@@ -688,7 +680,7 @@ function IssueModal({ item, onClose, onIssued }: {
           <Button onClick={() => setDueOn(endOfSchoolYear())}>End of year</Button>
           {dueOn && <Button onClick={() => setDueOn("")}>No date</Button>}
         </div>
-        {kind !== "class" && caps.issueNote && <TextField id="issue-note" label="Note (optional)" placeholder="e.g. Cover torn on arrival" maxLength={onApi() ? INVENTORY_ISSUE_NOTE_MAX : undefined} value={note} onChange={(e) => setNote(e.target.value)} />}
+        {kind !== "class" && caps.issueNote && <TextField id="issue-note" label="Note (optional)" placeholder="e.g. Cover torn on arrival" maxLength={INVENTORY_ISSUE_NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)} />}
         {error && <p role="alert" className="text-[12.5px] text-warn-ink">{error}</p>}
       </div>
     </Modal>
@@ -906,7 +898,7 @@ function ItemHistoryBody({ item, issues: loadedIssues, issuesLoading, reloadKey,
     item.location,
     item.purchased_on ? `Bought ${formatShortDate(item.purchased_on)} ${item.purchased_on.slice(0, 4)}` : null,
     // the register list shows a written-off item struck through; where it leaves it out the window is the only place that says so
-    item.retired_at && onApi() ? `Written off ${formatShortDate(item.retired_at.slice(0, 10))} ${item.retired_at.slice(0, 4)}` : null,
+    item.retired_at ? `Written off ${formatShortDate(item.retired_at.slice(0, 10))} ${item.retired_at.slice(0, 4)}` : null,
   ].filter(Boolean).join(" · ");
 
   return (

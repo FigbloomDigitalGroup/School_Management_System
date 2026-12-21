@@ -1,20 +1,15 @@
 import * as shared from "@figbloom/shared";
-import { initBackend } from "@figbloom/shared";
+import { initBackend, resetBackend } from "@figbloom/shared";
 import { uploadPickedFileToApi } from "./apiUploads";
-import { readPickedFile } from "./pickFile";
 import { uploadAvatar, uploadExamPaperFile, uploadLearningMaterialFile } from "./uploads";
 
 jest.mock("./apiUploads", () => ({
   uploadPickedFileToApi: jest.fn(),
 }));
-jest.mock("./pickFile", () => ({
-  readPickedFile: jest.fn(async () => ({ name: "staff-u1.jpg", mimeType: "image/jpeg", blob: {} })),
-}));
 jest.mock("@figbloom/shared", () => ({
   ...jest.requireActual("@figbloom/shared"),
   apiCreateAttachment: jest.fn(async () => ({ attachment: { id: "att-1" } })),
   uploadFile: jest.fn(async () => {}),
-  publicFileUrl: jest.fn((p: string) => `https://cdn.test/${p}`),
 }));
 
 const mockedUploadApi = uploadPickedFileToApi as unknown as jest.Mock;
@@ -22,13 +17,12 @@ const mockedUploadSupa = shared.uploadFile as unknown as jest.Mock;
 const mockedCreateAttachment = shared.apiCreateAttachment as unknown as jest.Mock;
 
 beforeEach(() => {
-  initBackend({ kind: "supabase" });
+  resetBackend();
   mockedUploadApi.mockReset();
   mockedUploadSupa.mockClear();
   mockedCreateAttachment.mockClear();
-  (readPickedFile as unknown as jest.Mock).mockClear();
 });
-afterEach(() => initBackend({ kind: "supabase" }));
+afterEach(() => resetBackend());
 
 describe("uploadAvatar", () => {
   it("uploads via uploadPickedFileToApi and returns objectId on API", async () => {
@@ -45,13 +39,6 @@ describe("uploadAvatar", () => {
       { tenantId: "t1", ownerType: "avatar", ownerId: "u1" },
     );
     expect(mockedUploadSupa).not.toHaveBeenCalled();
-  });
-
-  it("uploads to public-assets bucket on Supabase", async () => {
-    const out = await uploadAvatar("t1", "u1", "file:///tmp/photo.png", "image/png");
-    expect(out).toBe("https://cdn.test/t1/avatars/staff-u1.png");
-    expect(mockedUploadSupa).toHaveBeenCalledWith("public-assets", "t1/avatars/staff-u1.png", expect.anything(), { upsert: true });
-    expect(mockedUploadApi).not.toHaveBeenCalled();
   });
 });
 

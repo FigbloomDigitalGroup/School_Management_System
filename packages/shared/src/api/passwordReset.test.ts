@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { apiCompletePasswordReset, apiRequestPasswordReset } from "./authApi";
 import { resetApiClient, setApiTokenStore } from "./client";
@@ -19,7 +19,7 @@ function boot(routes: Record<string, FakeRoute>, signedIn = false) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("password reset on the API", () => {

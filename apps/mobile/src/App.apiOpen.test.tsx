@@ -124,7 +124,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   shared.resetApiClient();
-  shared.initBackend({ kind: "supabase" });
+  shared.resetBackend();
   clearSessionEnded();
 });
 

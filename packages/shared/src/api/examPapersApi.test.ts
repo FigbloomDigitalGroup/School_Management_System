@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { NotOnApiError, canManageExamPapers, examPapersCapabilities } from "../capabilities";
 import {
   createExamPaper, createOnlineExamPaper, deleteExamPaper, fetchCurrentTermExams, fetchExamPapers, fetchMyTeachingPairs,
@@ -66,7 +66,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   clearTeachingLookups();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const choiceDraft: QuestionDraft = {
@@ -220,13 +220,7 @@ describe("class sizes for a teacher who may not read the learner list", () => {
 });
 
 describe("examPapersCapabilities and NotOnApiError guards", () => {
-  it("hides unpublish on API and guards the Supabase-only mutations (the API build edits a paper through the online-paper calls)", async () => {
-    // The Supabase build keeps every control it had: draft, publish AND unpublish, and the editor that saves in steps.
-    expect(examPapersCapabilities()).toEqual({
-      readMode: true, scheduling: true, fileAttachments: true, examLink: true, draftWorkflow: true, unpublishPaper: true,
-      editPaper: true, deletePaper: true, writtenQuestions: true, scripts: true, promptMaxChars: 4000, oneStepCreate: false,
-    });
-
+  it("hides unpublish on API and guards the mutations it has no call for (the API build edits a paper through the online-paper calls)", async () => {
     initBackend({ kind: "api", apiUrl: BASE });
     // W0.1: a paper is a draft until published (draftWorkflow is on), but there is no unpublish (unpublishPaper stays off).
     // W1.3: editPaper (PATCH) and deletePaper (which archives) are on. W2.12 (migration 156): read-only papers, the window and time allowed and the
@@ -394,14 +388,10 @@ describe("publishing an exam paper on API (W0.1)", () => {
     expect(paperStatus(after, now).label).not.toBe("Draft");
   });
 
-  it("savedPaperPublishProblem: the API list carries no questions, so it makes no claim (Supabase still checks)", async () => {
+  it("savedPaperPublishProblem: the API list carries no questions, so it makes no claim", async () => {
     const server = boot({});
     expect(await savedPaperPublishProblem({ id: "p1", mode: "online", filePath: null, questionCount: 0 })).toBeNull();
     expect(server.calls).toHaveLength(0);
-
-    initBackend({ kind: "supabase" });
-    expect(await savedPaperPublishProblem({ id: "p1", mode: "online", filePath: null, questionCount: 0 })).toBe("Add at least one question before publishing.");
-    expect(await savedPaperPublishProblem({ id: "p1", mode: "online", filePath: null, questionCount: 3 })).toBeNull();
   });
 });
 
@@ -492,11 +482,6 @@ describe("editing and archiving an exam paper on API (W1.3)", () => {
     const odd = await updateOnlineExamPaper("odd", { title: "T" }).catch((e: unknown) => e);
     expect(odd).not.toBeInstanceOf(ExamPaperChangeRefused);
     expect(isApiError(odd) && odd.code).toBe("conflict");
-  });
-
-  it("is for the API build only: on Supabase it makes no request", async () => {
-    initBackend({ kind: "supabase" });
-    await expect(updateOnlineExamPaper("p1", { title: "T" })).rejects.toThrow("API build only");
   });
 
   it("'Delete' archives: POST archive with a fresh idempotency key, never DELETE, at any time", async () => {

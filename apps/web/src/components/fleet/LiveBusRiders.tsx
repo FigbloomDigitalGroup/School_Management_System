@@ -1,8 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  arrangeRiders, fleetCapabilities, listActiveTrips, listRouteStops, listTripRiders, onApi, riderMarkedAt, startPolling, stopsInTravelOrder, stopsOfRiders,
-  type ArrangedRider, type DriverOption, type Route, type Trip, type Vehicle,
-} from "@figbloom/shared";
+import { arrangeRiders, fleetCapabilities, listActiveTrips, listRouteStops, listTripRiders, riderMarkedAt, startPolling, stopsInTravelOrder, stopsOfRiders, type ArrangedRider, type DriverOption, type Route, type Trip, type Vehicle } from "@figbloom/shared";
 import { Avatar } from "../Avatar";
 import { Badge, type Tone } from "../ui/Badge";
 
@@ -48,13 +45,8 @@ export function LiveBusRiders({ tenantId, vehicles, routes, drivers }: {
       .then((t) => { if (alive) { setTrips(t); setError(null); } })
       .catch((err: unknown) => { if (alive) setError(err instanceof Error ? err.message : String(err)); });
     // Supabase: as before. The new system pauses while the tab is hidden or unused, so a tab left open does not keep the session alive (poll.ts).
-    if (onApi()) {
-      const stop = startPolling(tick, { intervalMs: POLL_MS, immediate: true });
-      return () => { alive = false; stop(); };
-    }
-    void tick();
-    const id = window.setInterval(() => void tick(), POLL_MS);
-    return () => { alive = false; window.clearInterval(id); };
+    const stop = startPolling(tick, { intervalMs: POLL_MS, immediate: true });
+    return () => { alive = false; stop(); };
   }, [tenantId]);
 
   if (error && !trips) return <p className="text-[12.5px] text-warn-ink">Could not load the children on the buses: {error}</p>;

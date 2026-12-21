@@ -1,4 +1,4 @@
-import { initBackend, type Register } from "@figbloom/shared";
+import { initBackend, resetBackend, type Register } from "@figbloom/shared";
 import { queue } from "../storage";
 import { holdCbeGrid, holdClassMessage, holdMarks, holdRegister } from "./heldWrites";
 
@@ -14,11 +14,11 @@ const mocked = queue as unknown as { enqueue: jest.Mock; enqueueApi: jest.Mock }
 beforeEach(() => {
   mocked.enqueue.mockClear();
   mocked.enqueueApi.mockClear();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 afterEach(() => {
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 const reg: Register = {
@@ -30,36 +30,6 @@ const reg: Register = {
 };
 
 describe("heldWrites", () => {
-  it("queues Supabase rows when not on API", async () => {
-    initBackend({ kind: "supabase" });
-    await holdRegister(reg, "t1", "u1", "morning");
-    expect(mocked.enqueue).toHaveBeenCalledWith("attendance", expect.any(Array));
-    expect(mocked.enqueueApi).not.toHaveBeenCalled();
-
-    await holdMarks([{ tenant_id: "t1", exam_id: "e1", student_id: "l1", subject_id: "s1", score: 80, entered_by: "u1" }], "t1", "c1");
-    expect(mocked.enqueue).toHaveBeenCalledWith("marks", expect.any(Array));
-
-    await holdCbeGrid({
-      tenantId: "t1",
-      assessmentId: "a1",
-      enteredBy: "u1",
-      results: [{ studentId: "l1", strandId: "st1", code: "ME" }],
-      comments: [{ studentId: "l1", comment: "Good work" }],
-    });
-    expect(mocked.enqueue).toHaveBeenCalledWith("cbe_results", expect.any(Array));
-    expect(mocked.enqueue).toHaveBeenCalledWith("cbe_assessment_comments", expect.any(Array));
-
-    await holdClassMessage({
-      tenantId: "t1",
-      authorId: "u1",
-      classId: "c1",
-      recipients: "guardians",
-      subject: "Notice",
-      body: "Tomorrow",
-    });
-    expect(mocked.enqueue).toHaveBeenCalledWith("announcements", expect.any(Array));
-  });
-
   it("queues API ops with enqueueApi when on API", async () => {
     initBackend({ kind: "api", apiUrl: "https://api.example.test" });
 

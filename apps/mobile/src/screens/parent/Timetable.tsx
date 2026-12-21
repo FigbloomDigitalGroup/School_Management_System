@@ -1,12 +1,6 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
-import {
-  apiFetchChildTimetable,
-  fetchClassTimetable,
-  onApi,
-  type TimetableRow,
-  type Weekday,
-} from "@figbloom/shared";
+import { apiFetchChildTimetable, type TimetableRow, type Weekday } from "@figbloom/shared";
 import { accentFor, HIT } from "../../theme";
 import { useChild, useChildren } from "../../data";
 import { ChildSwitcher } from "../../components/ChildSwitcher";
@@ -48,12 +42,8 @@ export function ParentTimetable() {
     setLoading(true);
     setError(null);
     const load = async () => {
-      if (onApi()) {
-        const view = await apiFetchChildTimetable(child.id);
-        return view ? view.week : null;
-      }
-      if (!child.classId) return null;
-      return fetchClassTimetable(child.classId);
+      const view = await apiFetchChildTimetable(child.id);
+      return view ? view.week : null;
     };
     load()
       .then((w) => {

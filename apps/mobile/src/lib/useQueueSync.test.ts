@@ -1,6 +1,6 @@
 import { AppState, type AppStateStatus } from "react-native";
 import { renderHook } from "@testing-library/react-native";
-import { initBackend, setDefaultPollEnvironment } from "@figbloom/shared";
+import { initBackend, resetBackend, setDefaultPollEnvironment } from "@figbloom/shared";
 import { useQueueSync } from "./useQueueSync";
 import { createPhonePollEnvironment } from "./pollEnv";
 import { queue } from "../storage";
@@ -42,17 +42,6 @@ describe("useQueueSync", () => {
     expect(fake.flush).not.toHaveBeenCalled();
     appStateChanged("active");
     expect(fake.flush).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps trying every minute for the case where there is signal but the server does not answer", () => {
-    renderHook(() => useQueueSync("teacher-1"));
-    fake.flush.mockClear();
-    jest.advanceTimersByTime(59_000);
-    expect(fake.flush).not.toHaveBeenCalled();
-    jest.advanceTimersByTime(1_000);
-    expect(fake.flush).toHaveBeenCalledTimes(1);
-    jest.advanceTimersByTime(120_000);
-    expect(fake.flush).toHaveBeenCalledTimes(3);
   });
 
   it("stops listening and stops the timer when the screen goes away", () => {
@@ -99,7 +88,7 @@ describe("useQueueSync on an API build", () => {
   });
   afterEach(() => {
     setDefaultPollEnvironment(null);
-    initBackend({ kind: "supabase" });
+    resetBackend();
   });
 
   it("drains once as the app opens and then every minute", async () => {
@@ -152,15 +141,5 @@ describe("useQueueSync on an API build", () => {
     expect(fake.flush).toHaveBeenCalledTimes(1);
     await jest.advanceTimersByTimeAsync(120_000);
     expect(fake.flush.mock.calls.length).toBeGreaterThan(1);
-  });
-});
-
-describe("useQueueSync on a Supabase build", () => {
-  it("keeps its plain minute timer: the old numbers, whatever the shared poll does", () => {
-    initBackend({ kind: "supabase" });
-    renderHook(() => useQueueSync("teacher-1"));
-    fake.flush.mockReset().mockImplementation(() => new Promise(() => {}));
-    jest.advanceTimersByTime(5 * 60_000);
-    expect(fake.flush).toHaveBeenCalledTimes(5);
   });
 });

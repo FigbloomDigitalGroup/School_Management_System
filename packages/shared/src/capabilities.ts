@@ -1,4 +1,3 @@
-import { onApi } from "./backend";
 
 /**
  * What an area can do on the backend this build talks to (FIG-1890). On Supabase everything the screens offer works. On the
@@ -92,12 +91,6 @@ export interface SetupCapabilities {
   aiSettings: boolean;
 }
 
-const SETUP_ON_SUPABASE: SetupCapabilities = {
-  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: false, promoteClass: true, nextYearClasses: false, classTimetable: true,
-  editSubject: true, subjectDetails: true, editSubjectLevelAndCore: false, kicdCatalogue: true, subjectLearningArea: false, changeSubjectTeacher: true,
-  feeSetup: true, paymentMethods: true, schoolCrest: true, schoolLevel: false, playgroupLevel: false, aiSettings: true,
-};
-
 const SETUP_ON_API: SetupCapabilities = {
   changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, nextYearClasses: true, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: true, subjectLearningArea: true, changeSubjectTeacher: true,
@@ -105,7 +98,7 @@ const SETUP_ON_API: SetupCapabilities = {
 };
 
 export function setupCapabilities(): SetupCapabilities {
-  return onApi() ? SETUP_ON_API : SETUP_ON_SUPABASE;
+  return SETUP_ON_API;
 }
 
 /** The People screen: learners, staff and guardians. A flag is true where that backend offers the control. */
@@ -163,13 +156,6 @@ export interface PeopleCapabilities {
   unassignClass: boolean;
 }
 
-const PEOPLE_ON_SUPABASE: PeopleCapabilities = {
-  deleteLearner: true, learnerLogins: true, inviteGuardians: true, guardianInvitations: false, staffSignIn: false, signInInvitations: false, guardianColumn: true, learnerFees: true,
-  learnerHome: true, learnerHealth: true, bioData: true, learnerDocuments: true, learnerEarlySignOuts: true, learnerActivities: true, learnerBehaviour: true,
-  photos: true, passwordResets: true, staffAccounts: true, staffSubjects: true, staffCalls: true, staffArchive: false, guardianContactForm: false,
-  importByAreaHolders: true, learnerWithoutClass: false, unassignClass: true,
-};
-
 const PEOPLE_ON_API: PeopleCapabilities = {
   deleteLearner: false, learnerLogins: true, inviteGuardians: false, guardianInvitations: true, staffSignIn: true, signInInvitations: true, guardianColumn: false, learnerFees: true,
   learnerHome: true, learnerHealth: true, bioData: true, learnerDocuments: true, learnerEarlySignOuts: true, learnerActivities: true, learnerBehaviour: true,
@@ -178,7 +164,7 @@ const PEOPLE_ON_API: PeopleCapabilities = {
 };
 
 export function peopleCapabilities(): PeopleCapabilities {
-  return onApi() ? PEOPLE_ON_API : PEOPLE_ON_SUPABASE;
+  return PEOPLE_ON_API;
 }
 
 /** The announcements composer screen (admin/announcements). */
@@ -204,16 +190,12 @@ export interface AnnouncementsCapabilities {
   smsAndEmail: boolean;
 }
 
-const ALL_ANNOUNCEMENTS: AnnouncementsCapabilities = {
-  reachCounts: true, recipientsChoice: true, attachments: true, signatures: true, aiHelper: true, smsAndEmail: true,
-};
-
 const API_ANNOUNCEMENTS: AnnouncementsCapabilities = {
   reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, smsAndEmail: false,
 };
 
 export function announcementsCapabilities(): AnnouncementsCapabilities {
-  return onApi() ? API_ANNOUNCEMENTS : ALL_ANNOUNCEMENTS;
+  return API_ANNOUNCEMENTS;
 }
 
 /** The admin Fees screen (admin/fees): fee items, billing runs, recording payments, and reviewing proofs. */
@@ -228,12 +210,10 @@ export interface FeesCapabilities {
    */
   mpesaConnection: boolean;
 }
-
-const FEES_ON_SUPABASE: FeesCapabilities = { invoiceSignatures: true, proofFiles: true, mpesaConnection: false };
 const FEES_ON_API: FeesCapabilities = { invoiceSignatures: false, proofFiles: true, mpesaConnection: true };
 
 export function feesCapabilities(): FeesCapabilities {
-  return onApi() ? FEES_ON_API : FEES_ON_SUPABASE;
+  return FEES_ON_API;
 }
 
 /** The account pages (admin/account, teacher/account; later staff/account and parent/settings). */
@@ -251,12 +231,10 @@ export interface AccountCapabilities {
   /** API only: permanently deactivate and scrub your own login identity (`POST /v1/auth/me/delete`, FIG-1877). */
   deleteOwnAccount: boolean;
 }
-
-const ACCOUNT_ON_SUPABASE: AccountCapabilities = { editProfile: true, photo: true, calls: true, security: false, notificationChoices: false, deleteOwnAccount: false };
 const ACCOUNT_ON_API: AccountCapabilities = { editProfile: true, photo: true, calls: false, security: true, notificationChoices: true, deleteOwnAccount: true };
 
 export function accountCapabilities(): AccountCapabilities {
-  return onApi() ? ACCOUNT_ON_API : ACCOUNT_ON_SUPABASE;
+  return ACCOUNT_ON_API;
 }
 
 /** The Access & roles screen (admin/access). */
@@ -266,12 +244,10 @@ export interface AccessCapabilities {
   /** API only: who holds which admin areas, edited per person (needs `GET /v1/rbac/staff-areas`). */
   perPersonAreas: boolean;
 }
-
-const ACCESS_ON_SUPABASE: AccessCapabilities = { schoolRoles: true, perPersonAreas: false };
 const ACCESS_ON_API: AccessCapabilities = { schoolRoles: false, perPersonAreas: true };
 
 export function accessCapabilities(): AccessCapabilities {
-  return onApi() ? ACCESS_ON_API : ACCESS_ON_SUPABASE;
+  return ACCESS_ON_API;
 }
 
 /** The Leave screens (admin/leave, teacher/leave). */
@@ -281,12 +257,10 @@ export interface LeaveCapabilities {
   /** Submitting a leave request without a reason (the API requires at least 3 characters). */
   optionalReason: boolean;
 }
-
-const LEAVE_ON_SUPABASE: LeaveCapabilities = { hrLeave: true, optionalReason: true };
 const LEAVE_ON_API: LeaveCapabilities = { hrLeave: false, optionalReason: false };
 
 export function leaveCapabilities(): LeaveCapabilities {
-  return onApi() ? LEAVE_ON_API : LEAVE_ON_SUPABASE;
+  return LEAVE_ON_API;
 }
 
 /** The Report cards screens (admin/report-cards, teacher/report-cards). */
@@ -314,16 +288,12 @@ export interface ReportCardsCapabilities {
   clearCompetencyRating: boolean;
 }
 
-const REPORT_CARDS_ON_SUPABASE: ReportCardsCapabilities = {
-  selectExamsAndOptions: true, activitiesOption: true, draftWorkflow: true, comments: true, signatures: true, aiComments: true, clearCompetencyRating: true,
-};
-
 const REPORT_CARDS_ON_API: ReportCardsCapabilities = {
   selectExamsAndOptions: true, activitiesOption: false, draftWorkflow: true, comments: true, signatures: false, aiComments: false, clearCompetencyRating: true,
 };
 
 export function reportCardsCapabilities(): ReportCardsCapabilities {
-  return onApi() ? REPORT_CARDS_ON_API : REPORT_CARDS_ON_SUPABASE;
+  return REPORT_CARDS_ON_API;
 }
 
 /** The timetable screens: teacher/timetable, and the Timetable window of a class on admin/classes. */
@@ -335,12 +305,10 @@ export interface TimetableCapabilities {
   /** "Needs cover" and "Covered by" on a teacher's timetable: leave worked out against the week (the API's attendance cover is by class and day, not by period). */
   coverageFlags: boolean;
 }
-
-const TIMETABLE_ON_SUPABASE: TimetableCapabilities = { classPeriods: false, liveClasses: true, coverageFlags: true };
 const TIMETABLE_ON_API: TimetableCapabilities = { classPeriods: true, liveClasses: false, coverageFlags: true };
 
 export function timetableCapabilities(): TimetableCapabilities {
-  return onApi() ? TIMETABLE_ON_API : TIMETABLE_ON_SUPABASE;
+  return TIMETABLE_ON_API;
 }
 
 /** The higher-education screens: admin/courses and teacher/sections. */
@@ -368,18 +336,13 @@ export interface CoursesCapabilities {
   /** "My sections" for a lecturer (`GET /me/teaching/he-sections`, which needs the instructor of a section). */
   mySections: boolean;
 }
-
-const COURSES_ON_SUPABASE: CoursesCapabilities = {
-  courseDepartment: true, sectionInstructor: true, sectionRoomAndCapacity: true, sectionSchedule: true, sectionMeetings: false,
-  dropEnrolment: true, dropIsFinal: false, mySections: true,
-};
 const COURSES_ON_API: CoursesCapabilities = {
   courseDepartment: true, sectionInstructor: true, sectionRoomAndCapacity: true, sectionSchedule: true, sectionMeetings: true,
   dropEnrolment: true, dropIsFinal: true, mySections: true,
 };
 
 export function coursesCapabilities(): CoursesCapabilities {
-  return onApi() ? COURSES_ON_API : COURSES_ON_SUPABASE;
+  return COURSES_ON_API;
 }
 
 /** The admin Inventory screen (admin/inventory). */
@@ -435,20 +398,6 @@ export interface InventoryCapabilities {
   termDatesNeedAcademics: boolean;
 }
 
-const INVENTORY_ON_SUPABASE: InventoryCapabilities = {
-  editItem: true,
-  unretireItem: true,
-  itemCostAndNotes: true,
-  issueHistory: true,
-  issueNote: true,
-  chargeToFees: true,
-  stockMovements: true,
-  stockInsights: true,
-  sickBayUsesStock: true,
-  reportMaxDays: null,
-  termDatesNeedAcademics: false,
-};
-
 const INVENTORY_ON_API: InventoryCapabilities = {
   editItem: true,
   unretireItem: true,
@@ -464,7 +413,7 @@ const INVENTORY_ON_API: InventoryCapabilities = {
 };
 
 export function inventoryCapabilities(): InventoryCapabilities {
-  return onApi() ? INVENTORY_ON_API : INVENTORY_ON_SUPABASE;
+  return INVENTORY_ON_API;
 }
 
 /**
@@ -473,7 +422,7 @@ export function inventoryCapabilities(): InventoryCapabilities {
  * and holders of the Inventory area (finding 13 / `staff-1`).
  */
 export function canReadMyItems(adminAreas: readonly string[], role?: string): boolean {
-  return !onApi() || role === "school_admin" || adminAreas.includes("inventory");
+  return role === "school_admin" || adminAreas.includes("inventory");
 }
 
 /** The chat screens (admin/chats, teacher/chats, staff/chats and the parent and learner ones that share them). */
@@ -487,12 +436,10 @@ export interface ChatCapabilities {
   /** Unread counts: the menu badge, a bold name, the count on a chat (the API's chat list gives `unread_count` since W1.10e). */
   unreadCounts: boolean;
 }
-
-const CHAT_ON_SUPABASE: ChatCapabilities = { attachments: true, calls: true, oversight: true, unreadCounts: true };
 const CHAT_ON_API: ChatCapabilities = { attachments: true, calls: false, oversight: false, unreadCounts: true };
 
 export function chatCapabilities(): ChatCapabilities {
-  return onApi() ? CHAT_ON_API : CHAT_ON_SUPABASE;
+  return CHAT_ON_API;
 }
 
 /** The notices inbox (teacher/notices, staff/notices). */
@@ -511,7 +458,7 @@ export function noticesCapabilities(): NoticesCapabilities {
  * Communication area, not a teacher by being a teacher.
  */
 export function canMessageClasses(adminAreas: readonly string[]): boolean {
-  return !onApi() || adminAreas.includes("communication");
+  return adminAreas.includes("communication");
 }
 
 /** Exams and marks: the admin Exams page, the teacher Gradebook, Performance and Reports. */
@@ -544,12 +491,6 @@ export interface GradesCapabilities {
   fractionalMarks: boolean;
 }
 
-const GRADES_ON_SUPABASE: GradesCapabilities = {
-  renameExam: true, deleteExam: true, examMarkCounts: true, withdrawResults: true, editPublishedMarks: true,
-  recordPublishedMarkCorrections: false,
-  cbeGradebook: true, gpaGradebook: true, cbeReports: true, examPapers: false, fractionalMarks: false,
-};
-
 const GRADES_ON_API: GradesCapabilities = {
   renameExam: true, deleteExam: true, examMarkCounts: true, withdrawResults: false, editPublishedMarks: true,
   recordPublishedMarkCorrections: true,
@@ -557,7 +498,7 @@ const GRADES_ON_API: GradesCapabilities = {
 };
 
 export function gradesCapabilities(): GradesCapabilities {
-  return onApi() ? GRADES_ON_API : GRADES_ON_SUPABASE;
+  return GRADES_ON_API;
 }
 
 /**
@@ -634,13 +575,6 @@ export interface ParentCapabilities {
   timetablePage: boolean;
 }
 
-const PARENT_ON_SUPABASE: ParentCapabilities = {
-  inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: true, signatures: true, calls: true, childProfile: true,
-  progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: false, activityEvents: true,
-  medicationRequests: true, sickBayNotices: true, medicationConsent: false, busUpdates: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, schoolPaymentDetails: true,
-  childLogins: true, timetablePage: false,
-};
-
 const PARENT_ON_API: ParentCapabilities = {
   inbox: true, homeworkDone: true, homeworkFiles: true, materialFiles: true, liveClasses: false, signatures: false, calls: false, childProfile: true,
   progressOverTime: true, examPapers: true, examAbsences: true, reportCardPdf: true, familyReportCards: true, activityEvents: true,
@@ -649,7 +583,7 @@ const PARENT_ON_API: ParentCapabilities = {
 };
 
 export function parentCapabilities(): ParentCapabilities {
-  return onApi() ? PARENT_ON_API : PARENT_ON_SUPABASE;
+  return PARENT_ON_API;
 }
 
 /** Sports and co-curricular activities (admin/activities and teacher/activities). */
@@ -668,16 +602,12 @@ export interface ActivitiesCapabilities {
   events: boolean;
 }
 
-const ACTIVITIES_ON_SUPABASE: ActivitiesCapabilities = {
-  editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true,
-};
-
 const ACTIVITIES_ON_API: ActivitiesCapabilities = {
   editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true,
 };
 
 export function activitiesCapabilities(): ActivitiesCapabilities {
-  return onApi() ? ACTIVITIES_ON_API : ACTIVITIES_ON_SUPABASE;
+  return ACTIVITIES_ON_API;
 }
 
 /** The sick bay and medical screen (admin/medical). */
@@ -734,12 +664,6 @@ export interface MedicalCapabilities {
   recordOpenAuditVisibleToSchool: boolean;
 }
 
-const MEDICAL_ON_SUPABASE: MedicalCapabilities = {
-  visitHistory: true, closedVisitNeedsReason: false, timeInNeedsReason: false, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
-  medicationRound: true, medicationRequests: true, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
-  recordOpenAuditVisibleToSchool: true,
-};
-
 const MEDICAL_ON_API: MedicalCapabilities = {
   visitHistory: true, closedVisitNeedsReason: true, timeInNeedsReason: true, editVisitTimeIn: true, visitMedications: true, markVisitAttendance: true,
   medicationRound: true, medicationRequests: false, reports: true, medicationCompliance: true, guardianNoticesEmitted: true, recordOpenAudited: true,
@@ -747,7 +671,7 @@ const MEDICAL_ON_API: MedicalCapabilities = {
 };
 
 export function medicalCapabilities(): MedicalCapabilities {
-  return onApi() ? MEDICAL_ON_API : MEDICAL_ON_SUPABASE;
+  return MEDICAL_ON_API;
 }
 
 /**
@@ -799,18 +723,6 @@ export interface AiCapabilities {
   schoolSwitch: boolean;
 }
 
-const AI_ON_SUPABASE: AiCapabilities = {
-  savedChats: true,
-  webSearch: true,
-  chatAttachments: true,
-  promptMaxChars: 12_000,
-  guideSetupPlans: true,
-  aiDrafting: true,
-  studyHelperUsage: true,
-  chatInOnePrompt: false,
-  schoolSwitch: true,
-};
-
 const AI_ON_API: AiCapabilities = {
   savedChats: true,
   webSearch: false,
@@ -824,7 +736,7 @@ const AI_ON_API: AiCapabilities = {
 };
 
 export function aiCapabilities(): AiCapabilities {
-  return onApi() ? AI_ON_API : AI_ON_SUPABASE;
+  return AI_ON_API;
 }
 
 /**
@@ -864,18 +776,13 @@ export interface FleetCapabilities {
   tripAlertCounts: boolean;
 }
 
-const FLEET_ON_SUPABASE: FleetCapabilities = {
-  routeStops: true, routeStopEditor: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: false, undoRiderMark: true,
-  breakdownTellsFamilies: true, driverLiveFeed: true, tripAlertCounts: true,
-};
-
 const FLEET_ON_API: FleetCapabilities = {
   routeStops: true, routeStopEditor: true, routeRiders: true, assignments: true, speedAlerts: true, tripIncidents: true, undoRiderMark: true,
   breakdownTellsFamilies: false, driverLiveFeed: false, tripAlertCounts: true,
 };
 
 export function fleetCapabilities(): FleetCapabilities {
-  return onApi() ? FLEET_ON_API : FLEET_ON_SUPABASE;
+  return FLEET_ON_API;
 }
 
 /**
@@ -911,18 +818,13 @@ export interface OrgCapabilities {
   schoolAccess: boolean;
 }
 
-const ORG_ON_SUPABASE: OrgCapabilities = {
-  schoolFigures: true, schoolKind: true, schoolUpdated: true, addSchool: true, openForSignIn: true, schoolAdmins: true, openSchoolConsole: true,
-  inviteOrgAdmin: true, createOrganization: true, pageViewLog: true, schoolAccess: false,
-};
-
 const ORG_ON_API: OrgCapabilities = {
   schoolFigures: false, schoolKind: true, schoolUpdated: true, addSchool: false, openForSignIn: false, schoolAdmins: true, openSchoolConsole: true,
   inviteOrgAdmin: false, createOrganization: true, pageViewLog: false, schoolAccess: true,
 };
 
 export function orgCapabilities(): OrgCapabilities {
-  return onApi() ? ORG_ON_API : ORG_ON_SUPABASE;
+  return ORG_ON_API;
 }
 
 /** The admin home screens (admin: AdminDashboard and AreasHome). */
@@ -932,12 +834,10 @@ export interface DashboardCapabilities {
   /** "Needs cover this week" card on AdminDashboard (per-period cover for approved leave has no API counterpart; finding 44). */
   periodCoverage: boolean;
 }
-
-const DASHBOARD_ON_SUPABASE: DashboardCapabilities = { pendingSignatures: true, periodCoverage: true };
 const DASHBOARD_ON_API: DashboardCapabilities = { pendingSignatures: false, periodCoverage: true };
 
 export function dashboardCapabilities(): DashboardCapabilities {
-  return onApi() ? DASHBOARD_ON_API : DASHBOARD_ON_SUPABASE;
+  return DASHBOARD_ON_API;
 }
 
 /** Online exam papers & tests (admin/papers, later teacher/exams). */
@@ -1002,18 +902,13 @@ export interface ExamPapersCapabilities {
   oneStepCreate: boolean;
 }
 
-const EXAM_PAPERS_ON_SUPABASE: ExamPapersCapabilities = {
-  readMode: true, scheduling: true, fileAttachments: true, examLink: true, draftWorkflow: true, unpublishPaper: true,
-  editPaper: true, deletePaper: true, writtenQuestions: true, scripts: true, promptMaxChars: 4000, oneStepCreate: false,
-};
-
 const EXAM_PAPERS_ON_API: ExamPapersCapabilities = {
   readMode: true, scheduling: true, fileAttachments: true, examLink: true, draftWorkflow: true, unpublishPaper: false,
   editPaper: true, deletePaper: true, writtenQuestions: true, scripts: true, promptMaxChars: 1000, oneStepCreate: true,
 };
 
 export function examPapersCapabilities(): ExamPapersCapabilities {
-  return onApi() ? EXAM_PAPERS_ON_API : EXAM_PAPERS_ON_SUPABASE;
+  return EXAM_PAPERS_ON_API;
 }
 
 /**
@@ -1022,7 +917,7 @@ export function examPapersCapabilities(): ExamPapersCapabilities {
  * checks the assignment on every write, `apps/api/docs/TEACHER-READS.md` part 4; the page offers only their own classes and subjects).
  */
 export function canManageExamPapers(adminAreas: readonly string[], role?: string): boolean {
-  return !onApi() || role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
+  return role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
 }
 
 /** Learning materials (admin/materials and teacher/materials). */
@@ -1048,16 +943,12 @@ export interface MaterialsCapabilities {
   deleteMaterial: boolean;
 }
 
-const MATERIALS_ON_SUPABASE: MaterialsCapabilities = {
-  filesAndLinks: true, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
-};
-
 const MATERIALS_ON_API: MaterialsCapabilities = {
   filesAndLinks: true, links: true, draftWorkflow: true, editMaterial: true, deleteMaterial: true,
 };
 
 export function materialsCapabilities(): MaterialsCapabilities {
-  return onApi() ? MATERIALS_ON_API : MATERIALS_ON_SUPABASE;
+  return MATERIALS_ON_API;
 }
 
 /**
@@ -1067,7 +958,7 @@ export function materialsCapabilities(): MaterialsCapabilities {
  * every class stays office-only, `apps/api/docs/TEACHER-READS.md` part 4).
  */
 export function canManageMaterials(adminAreas: readonly string[], role?: string): boolean {
-  return !onApi() || role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
+  return role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
 }
 
 /** Gate & reception visitor log (admin/visitors, teacher/visitors and staff/visitors). */
@@ -1075,12 +966,10 @@ export interface VisitorsCapabilities {
   /** Escalating an existing visit to the principal's office after arrival (`POST /gate-visits/{id}/escalate` on the API; the same right as advancing a visit). */
   escalateAfterArrival: boolean;
 }
-
-const VISITORS_ON_SUPABASE: VisitorsCapabilities = { escalateAfterArrival: true };
 const VISITORS_ON_API: VisitorsCapabilities = { escalateAfterArrival: true };
 
 export function visitorsCapabilities(): VisitorsCapabilities {
-  return onApi() ? VISITORS_ON_API : VISITORS_ON_SUPABASE;
+  return VISITORS_ON_API;
 }
 
 /** Teacher homework management (teacher/homework). */
@@ -1101,16 +990,6 @@ export interface HomeworkCapabilities {
   optionalInstructions: boolean;
 }
 
-const HOMEWORK_ON_SUPABASE: HomeworkCapabilities = {
-  editHomework: true,
-  deleteHomework: true,
-  handInMethod: true,
-  parentGuide: true,
-  submissions: true,
-  attachments: true,
-  optionalInstructions: true,
-};
-
 const HOMEWORK_ON_API: HomeworkCapabilities = {
   editHomework: true,
   deleteHomework: true,
@@ -1122,7 +1001,7 @@ const HOMEWORK_ON_API: HomeworkCapabilities = {
 };
 
 export function homeworkCapabilities(): HomeworkCapabilities {
-  return onApi() ? HOMEWORK_ON_API : HOMEWORK_ON_SUPABASE;
+  return HOMEWORK_ON_API;
 }
 
 /**
@@ -1132,7 +1011,7 @@ export function homeworkCapabilities(): HomeworkCapabilities {
  * without the Academics area reads their classes' homework from `GET /me/teaching/homework-items`).
  */
 export function canManageHomework(adminAreas: readonly string[], role?: string): boolean {
-  return !onApi() || role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
+  return role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
 }
 
 /** The audit log screen (admin/audit). */
@@ -1148,12 +1027,10 @@ export interface AuditCapabilities {
    */
   everyChange: boolean;
 }
-
-const AUDIT_ON_SUPABASE: AuditCapabilities = { fieldChanges: true, everyChange: true };
 const AUDIT_ON_API: AuditCapabilities = { fieldChanges: false, everyChange: false };
 
 export function auditCapabilities(): AuditCapabilities {
-  return onApi() ? AUDIT_ON_API : AUDIT_ON_SUPABASE;
+  return AUDIT_ON_API;
 }
 
 /**
@@ -1201,23 +1078,6 @@ export interface PlatformCapabilities {
   liveProviderChecks: boolean;
 }
 
-const PLATFORM_ON_SUPABASE: PlatformCapabilities = {
-  organizationsPage: true,
-  curriculumPage: true,
-  usagePage: true,
-  incidentsPage: true,
-  subscriptionsPage: true,
-  invoicesPage: true,
-  impersonationPage: true,
-  auditPage: true,
-  tenantFiguresAndBilling: true,
-  tenantMrrAndSeats: true,
-  tenantLifecycleActions: true,
-  tenantAdminsPanel: true,
-  tenantIllustrativeCharts: true,
-  liveProviderChecks: true,
-};
-
 const PLATFORM_ON_API: PlatformCapabilities = {
   organizationsPage: true,
   curriculumPage: false,
@@ -1236,7 +1096,7 @@ const PLATFORM_ON_API: PlatformCapabilities = {
 };
 
 export function platformCapabilities(): PlatformCapabilities {
-  return onApi() ? PLATFORM_ON_API : PLATFORM_ON_SUPABASE;
+  return PLATFORM_ON_API;
 }
 
 /**
@@ -1283,12 +1143,6 @@ export interface StudentCapabilities {
   studyHelperChecks: boolean;
 }
 
-const STUDENT_ON_SUPABASE: StudentCapabilities = {
-  homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: true, higherEdPages: true,
-  progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: false,
-  signatures: true, paymentProofSubmit: true, paymentProofFiles: true, mpesaPrompt: true, examScores: true, studyHelperChecks: true,
-};
-
 const STUDENT_ON_API: StudentCapabilities = {
   homeworkDone: true, homeworkFiles: true, homeworkDetails: true, materialFiles: true, liveClasses: false, higherEdPages: true,
   progressOverTime: true, examAbsences: true, reportCardPdf: true, familyReportCards: true,
@@ -1296,5 +1150,5 @@ const STUDENT_ON_API: StudentCapabilities = {
 };
 
 export function studentCapabilities(): StudentCapabilities {
-  return onApi() ? STUDENT_ON_API : STUDENT_ON_SUPABASE;
+  return STUDENT_ON_API;
 }

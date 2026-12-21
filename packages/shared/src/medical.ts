@@ -1,10 +1,7 @@
 import { apiFetchChildMedical, apiFetchUnreadMedicalNotices, apiMarkMedicalNoticesRead, type FamilyHealthView } from "./api/parentHealthApi";
-import { onApi } from "./backend";
-import { FULL_MEDICAL_ACCESS, NotOnApiError, type MedicalAccess } from "./capabilities";
+import { NotOnApiError, type MedicalAccess } from "./capabilities";
 import * as medicalApi from "./api/medicalApi";
 import { apiStopMedicationSchedule } from "./api/modulesApi";
-import { supabase } from "./supabase";
-import { invokeEdge } from "./edge";
 import { toCsv } from "./csv";
 import type { StudentHealth } from "./studentHealth";
 
@@ -495,32 +492,16 @@ export const CLASS_SICK_BAY_LABEL: Record<ClassSickBayStatus, string> = {
   away: "Away (sick bay)",
 };
 
-// ---------------------------------------------------------------- database: the nurse
-const VISIT_SELECT = "*, students(full_name, admission_no, classes(name)), visit_medications(*)";
-const SCHEDULE_SELECT = "*, students(full_name, admission_no, classes(name))";
-
 export interface LearnerHit { id: string; full_name: string; admission_no: string; class_name: string | null }
 
 /** Learners by name or admission number, for the nurse's "who is it" box. */
 export async function findMedicalLearners(tenantId: string, query: string): Promise<LearnerHit[]> {
-  if (onApi()) return medicalApi.apiFindMedicalLearners(tenantId, query);
-  const q = query.trim().replace(/[%,()]/g, " ");
-  if (q.length < 2) return [];
-  const { data, error } = await supabase().from("students").select("id, full_name, admission_no, classes(name)")
-    .eq("tenant_id", tenantId).eq("active", true)
-    .or(`full_name.ilike.%${q}%,admission_no.ilike.${q}%`).order("full_name").limit(8);
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as unknown as (Omit<LearnerHit, "class_name"> & { classes: { name: string } | null })[])
-    .map((s) => ({ id: s.id, full_name: s.full_name, admission_no: s.admission_no, class_name: s.classes?.name ?? null }));
+  return medicalApi.apiFindMedicalLearners(tenantId, query);
 }
 
 /** Everyone still in the sick bay, whatever day they came in. */
 export async function fetchOpenVisits(tenantId: string): Promise<SickBayVisit[]> {
-  if (onApi()) return medicalApi.apiFetchOpenVisits(tenantId);
-  const { data, error } = await supabase().from("sick_bay_visits").select(VISIT_SELECT)
-    .eq("tenant_id", tenantId).is("time_out", null).order("time_in");
-  if (error) throw new Error(error.message);
-  return (data ?? []) as SickBayVisit[];
+  return medicalApi.apiFetchOpenVisits(tenantId);
 }
 
 /**
@@ -528,21 +509,7 @@ export async function fetchOpenVisits(tenantId: string): Promise<SickBayVisit[]>
  * days, as the API's visit list takes them (`GET /health/sick-bay/visits`), and at most 366 of them.
  */
 export async function fetchVisits(tenantId: string, since: Date, until: Date): Promise<SickBayVisit[]> {
-  if (onApi()) return medicalApi.apiFetchVisits(tenantId, since, until);
-  const { data, error } = await supabase().from("sick_bay_visits").select(VISIT_SELECT)
-    .eq("tenant_id", tenantId).gte("time_in", since.toISOString()).lt("time_in", until.toISOString())
-    .order("time_in", { ascending: false }).limit(2000);
-  if (error) throw new Error(error.message);
-  return (data ?? []) as SickBayVisit[];
-}
-
-function draftRow(d: SickBayVisitDraft) {
-  return {
-    student_id: d.student_id, time_in: d.time_in, complaint: d.complaint.trim(),
-    temperature_c: d.temperature_c, pulse_bpm: d.pulse_bpm,
-    observations: d.observations, assessment: d.assessment, treatment: d.treatment,
-    outcome: d.outcome, referred_to: d.referred_to, time_out: d.time_out, follow_up: d.follow_up,
-  };
+  return medicalApi.apiFetchVisits(tenantId, since, until);
 }
 
 /**
@@ -556,55 +523,35 @@ export interface VisitWriteHooks {
 }
 
 export async function logVisit(tenantId: string, draft: SickBayVisitDraft, hooks: VisitWriteHooks = {}): Promise<SickBayVisit> {
-  if (onApi()) return medicalApi.apiLogVisit(tenantId, draft, hooks);
-  const { data, error } = await supabase().from("sick_bay_visits").insert({ tenant_id: tenantId, ...draftRow(draft) })
-    .select(VISIT_SELECT).single<SickBayVisit>();
-  if (error) throw new Error(error.message);
-  await hooks.beforeClose?.(data);
-  return data;
+  return medicalApi.apiLogVisit(tenantId, draft, hooks);
 }
 
 export async function updateVisit(id: string, draft: SickBayVisitDraft, hooks: VisitWriteHooks = {}): Promise<SickBayVisit> {
-  if (onApi()) return medicalApi.apiUpdateVisit(id, draft, hooks);
+  return medicalApi.apiUpdateVisit(id, draft, hooks);
   // the learner is fixed once logged (the database refuses a move too)
-  const row: Partial<ReturnType<typeof draftRow>> = draftRow(draft);
-  delete row.student_id;
-  const { data, error } = await supabase().from("sick_bay_visits").update(row).eq("id", id)
-    .select(VISIT_SELECT).single<SickBayVisit>();
-  if (error) throw new Error(error.message);
-  await hooks.beforeClose?.(data);
-  return data;
 }
 
 /** Medicine given at a visit, optionally taken off a Medical stock line. Never edited afterwards. */
 export async function addVisitMedication(tenantId: string, visitId: string, med: {
   drug: string; dose: string; given_at: string; inventory_item_id: string | null; stock_quantity: number | null;
 }): Promise<void> {
-  if (onApi()) return medicalApi.apiAddVisitMedication(tenantId, visitId, med);
-  const { error } = await supabase().from("visit_medications").insert({ tenant_id: tenantId, visit_id: visitId, ...med });
-  if (error) throw new Error(error.message);
+  return medicalApi.apiAddVisitMedication(tenantId, visitId, med);
 }
 
 export interface MedicalStockLine { id: string; name: string; quantity: number }
 
 export async function fetchMedicalStock(tenantId: string): Promise<MedicalStockLine[]> {
-  if (onApi()) return medicalApi.apiFetchMedicalStock(tenantId);
-  const { data, error } = await supabase().rpc("medical_stock", { p_tenant_id: tenantId });
-  if (error) throw new Error(error.message);
-  return (data ?? []) as MedicalStockLine[];
+  return medicalApi.apiFetchMedicalStock(tenantId);
 }
 
 /** Marks a learner sent home, referred or admitted as excused (or absent) in that day's register. */
 export async function markVisitAttendance(visitId: string, mark: "excused" | "absent"): Promise<void> {
-  if (onApi()) return medicalApi.apiMarkVisitAttendance(visitId, mark);
-  const { error } = await supabase().rpc("medical_mark_attendance", { p_visit_id: visitId, p_mark: mark });
-  if (error) throw new Error(error.message);
+  return medicalApi.apiMarkVisitAttendance(visitId, mark);
 }
 
 /** Asks medical-notify to push the visit's notices to guardians' phones. Fire and forget: they're in the app either way. */
 export async function pushMedicalNotices(visitId: string): Promise<void> {
-  if (onApi()) return;
-  await invokeEdge("medical-notify", { visit_id: visitId }, { timeoutMs: 15_000 }).catch(() => {});
+  return;
 }
 
 export interface MedicalRecord {
@@ -619,33 +566,21 @@ export interface MedicalRecord {
 
 /** What the signed-in person may read on the sick bay screen (see MedicalAccess). Everyone with the page may read it all on Supabase. */
 export async function fetchMedicalAccess(): Promise<MedicalAccess> {
-  return onApi() ? medicalApi.apiFetchMedicalAccess() : FULL_MEDICAL_ACCESS;
+  return medicalApi.apiFetchMedicalAccess();
 }
 
 /** One learner's whole record for the nurse. The database writes who opened it to the audit trail. */
 export async function openMedicalRecord(studentId: string): Promise<MedicalRecord> {
-  if (onApi()) return medicalApi.apiOpenMedicalRecord(studentId);
-  const { data, error } = await supabase().rpc("medical_record", { p_student_id: studentId });
-  if (error) throw new Error(error.message);
-  const r = data as { health: StudentHealth | null; visits: (SickBayVisit & { medications: VisitMedication[] })[]; schedules: MedicationSchedule[]; doses: MedicationDose[]; requests: MedicationRequest[] };
-  return { ...r, visits: r.visits.map(({ medications, ...v }) => ({ ...v, visit_medications: medications })) };
+  return medicalApi.apiOpenMedicalRecord(studentId);
 }
 
 /** Schedules running on any day in the range (stopped ones included, for their history). */
 export async function fetchSchedules(tenantId: string, from: string, to: string): Promise<MedicationSchedule[]> {
-  if (onApi()) return medicalApi.apiFetchSchedules(tenantId, from, to);
-  const { data, error } = await supabase().from("medication_schedules").select(SCHEDULE_SELECT)
-    .eq("tenant_id", tenantId).lte("starts_on", to).or(`ends_on.is.null,ends_on.gte.${from}`).order("starts_on");
-  if (error) throw new Error(error.message);
-  return (data ?? []) as MedicationSchedule[];
+  return medicalApi.apiFetchSchedules(tenantId, from, to);
 }
 
 export async function fetchDoses(tenantId: string, from: string, to: string): Promise<MedicationDose[]> {
-  if (onApi()) return medicalApi.apiFetchDoses(tenantId, from, to);
-  const { data, error } = await supabase().from("medication_doses").select("*")
-    .eq("tenant_id", tenantId).gte("due_on", from).lte("due_on", to);
-  if (error) throw new Error(error.message);
-  return (data ?? []) as MedicationDose[];
+  return medicalApi.apiFetchDoses(tenantId, from, to);
 }
 
 export interface ScheduleDraft {
@@ -671,71 +606,42 @@ export function scheduleDraftProblem(d: Partial<ScheduleDraft>): string | null {
 }
 
 export async function saveSchedule(tenantId: string, d: ScheduleDraft): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Saving a medication schedule");
-  const { error } = await supabase().from("medication_schedules").insert({ tenant_id: tenantId, ...d });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Saving a medication schedule");
 }
 
 export async function stopSchedule(id: string): Promise<void> {
-  if (onApi()) { await apiStopMedicationSchedule(id); return; }
-  const { error } = await supabase().from("medication_schedules").update({ stopped_at: new Date().toISOString() }).eq("id", id);
-  if (error) throw new Error(error.message);
+  await apiStopMedicationSchedule(id); return;
 }
 
 /** Records (or corrects) one dose on the round. */
 export async function recordDose(tenantId: string, slot: Pick<DoseSlot, "schedule" | "day" | "time">, status: DoseStatus, note?: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Recording a medication dose");
-  const { error } = await supabase().from("medication_doses").upsert({
-    tenant_id: tenantId, schedule_id: slot.schedule.id, student_id: slot.schedule.student_id,
-    due_on: slot.day, due_time: slot.time, status, note: note ?? null,
-  }, { onConflict: "schedule_id,due_on,due_time" });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Recording a medication dose");
 }
 
 export async function fetchPendingRequests(tenantId: string): Promise<MedicationRequest[]> {
-  if (onApi()) throw new NotOnApiError("Pending medication requests");
-  const { data, error } = await supabase().from("medication_requests").select("*, students(full_name, admission_no, classes(name))")
-    .eq("tenant_id", tenantId).eq("status", "pending").order("created_at");
-  if (error) throw new Error(error.message);
-  return (data ?? []) as MedicationRequest[];
+  throw new NotOnApiError("Pending medication requests");
 }
 
 export async function approveRequest(id: string, s: { drug: string; dose: string; times: string[]; starts_on: string; ends_on: string | null; notes: string }): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Approving a medication request");
-  const { error } = await supabase().rpc("approve_medication_request", {
-    p_request_id: id, p_drug: s.drug, p_dose: s.dose, p_times: s.times, p_starts_on: s.starts_on, p_ends_on: s.ends_on, p_notes: s.notes,
-  });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Approving a medication request");
 }
 
 export async function declineRequest(id: string, note: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Declining a medication request");
-  const { error } = await supabase().rpc("decline_medication_request", { p_request_id: id, p_note: note });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Declining a medication request");
 }
 
 export async function fetchNotifyPolicy(tenantId: string): Promise<NotifyPolicy> {
-  if (onApi()) return medicalApi.apiFetchNotifyPolicy(tenantId);
-  const { data, error } = await supabase().from("medical_settings").select("notify_guardians").eq("tenant_id", tenantId)
-    .maybeSingle<{ notify_guardians: NotifyPolicy }>();
-  if (error) throw new Error(error.message);
-  return data?.notify_guardians ?? "serious";
+  return medicalApi.apiFetchNotifyPolicy(tenantId);
 }
 
 export async function saveNotifyPolicy(tenantId: string, policy: NotifyPolicy): Promise<void> {
-  if (onApi()) return medicalApi.apiSaveNotifyPolicy(tenantId, policy);
-  const { error } = await supabase().from("medical_settings")
-    .upsert({ tenant_id: tenantId, notify_guardians: policy, updated_at: new Date().toISOString() }, { onConflict: "tenant_id" });
-  if (error) throw new Error(error.message);
+  return medicalApi.apiSaveNotifyPolicy(tenantId, policy);
 }
 
 // ---------------------------------------------------------------- database: teachers
 /** Who in a class is in the sick bay or was sent home today; nothing clinical. Learners with neither are absent. */
 export async function fetchClassSickBay(classId: string): Promise<Map<string, ClassSickBayStatus>> {
-  if (onApi()) return new Map();
-  const { data, error } = await supabase().rpc("sick_bay_class_status", { p_class_id: classId });
-  if (error) throw new Error(error.message);
-  return new Map(((data ?? []) as { student_id: string; status: ClassSickBayStatus }[]).map((r) => [r.student_id, r.status]));
+  return new Map();
 }
 
 // ---------------------------------------------------------------- database: guardians
@@ -751,55 +657,23 @@ export interface ChildMedical {
 
 /** A guardian's view of their own child: visits, medication and its record, requests, and what they were told. */
 export async function fetchChildMedical(studentId: string): Promise<ChildMedical> {
-  if (onApi()) return apiFetchChildMedical(studentId);
-  const sb = supabase();
-  const since = addDays(localDay(new Date()), -60);
-  const [visits, schedules, doses, requests, notices] = await Promise.all([
-    sb.from("sick_bay_visits").select("*, visit_medications(*)").eq("student_id", studentId).order("time_in", { ascending: false }).limit(100),
-    sb.from("medication_schedules").select("*").eq("student_id", studentId).order("starts_on", { ascending: false }),
-    sb.from("medication_doses").select("*").eq("student_id", studentId).gte("due_on", since).order("due_on", { ascending: false }),
-    sb.from("medication_requests").select("*").eq("student_id", studentId).order("created_at", { ascending: false }),
-    sb.from("medical_notices").select("id, student_id, visit_id, outcome, title, body, created_at, read_at").eq("student_id", studentId)
-      .order("created_at", { ascending: false }).limit(50),
-  ]);
-  for (const r of [visits, schedules, doses, requests, notices]) if (r.error) throw new Error(r.error.message);
-  return {
-    visits: (visits.data ?? []) as SickBayVisit[],
-    schedules: (schedules.data ?? []) as MedicationSchedule[],
-    doses: (doses.data ?? []) as MedicationDose[],
-    requests: (requests.data ?? []) as MedicationRequest[],
-    notices: (notices.data ?? []) as MedicalNotice[],
-  };
+  return apiFetchChildMedical(studentId);
 }
 
 /** Unread sick bay notices for this guardian, across their children: the badge. */
 export async function fetchUnreadMedicalNotices(profileId: string): Promise<number> {
-  if (onApi()) return apiFetchUnreadMedicalNotices();
-  const { count, error } = await supabase().from("medical_notices").select("id", { count: "exact", head: true })
-    .eq("profile_id", profileId).is("read_at", null);
-  if (error) throw new Error(error.message);
-  return count ?? 0;
+  return apiFetchUnreadMedicalNotices();
 }
 
 export async function markMedicalNoticesRead(studentId: string): Promise<void> {
-  if (onApi()) return apiMarkMedicalNoticesRead(studentId);
-  const { error } = await supabase().rpc("mark_medical_notices_read", { p_student_id: studentId });
-  if (error) throw new Error(error.message);
+  return apiMarkMedicalNoticesRead(studentId);
 }
 
 /** A guardian asks the nurse to give a prescribed medicine. The photo, if any, is already uploaded (prescriptionPath). */
 export async function requestMedication(tenantId: string, studentId: string, d: MedicationRequestDraft, prescriptionPath: string | null): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Medication requests");
-  const { error } = await supabase().from("medication_requests").insert({
-    tenant_id: tenantId, student_id: studentId, drug: d.drug.trim(), dose: d.dose.trim(), times_per_day: d.times_per_day,
-    starts_on: d.starts_on, ends_on: d.ends_on || null, instructions: d.instructions.trim() || null,
-    prescriber: d.prescriber.trim() || null, prescription_path: prescriptionPath,
-  });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Medication requests");
 }
 
 export async function withdrawMedicationRequest(id: string): Promise<void> {
-  if (onApi()) throw new NotOnApiError("Withdrawing a medication request");
-  const { error } = await supabase().from("medication_requests").update({ status: "withdrawn" }).eq("id", id);
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Withdrawing a medication request");
 }

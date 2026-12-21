@@ -1,6 +1,4 @@
 import { apiFetchAiHelperRoster, apiFetchAiHelperSettings, apiFetchAiHelperStatus, apiSaveAiHelperSettings, apiSetAiHelperOptIn } from "./api/aiApi";
-import { onApi } from "./backend";
-import { supabase } from "./supabase";
 
 /**
  * Who may use the Bloom study helper (ai-assist task "tutor"), the parent
@@ -116,27 +114,11 @@ export interface AiHelperSettings {
 }
 
 export async function fetchAiHelperSettings(tenantId: string): Promise<AiHelperSettings | null> {
-  if (onApi()) return apiFetchAiHelperSettings(tenantId);
-  const { data, error } = await supabase().from("tenants")
-    .select("ai_tutor_access, ai_helper_price_cents, ai_helper_billing_enabled, ai_helper_cancel_days")
-    .eq("id", tenantId).maybeSingle();
-  if (error) throw new Error(error.message);
-  const r = data as { ai_tutor_access: string; ai_helper_price_cents: number; ai_helper_billing_enabled: boolean; ai_helper_cancel_days: number } | null;
-  return r ? {
-    access: r.ai_tutor_access === "opt_in" ? "opt_in" : "all",
-    priceCents: Number(r.ai_helper_price_cents ?? 0),
-    billingEnabled: !!r.ai_helper_billing_enabled,
-    cancelDays: r.ai_helper_cancel_days ?? 7,
-  } : null;
+  return apiFetchAiHelperSettings(tenantId);
 }
 
 export async function saveAiHelperSettings(tenantId: string, s: AiHelperSettings): Promise<void> {
-  if (onApi()) return apiSaveAiHelperSettings(tenantId, s);
-  const { error } = await supabase().rpc("set_ai_helper_settings", {
-    p_tenant_id: tenantId, p_access: s.access, p_price_cents: s.priceCents,
-    p_billing_enabled: AI_HELPER_BILLING_AVAILABLE && s.billingEnabled, p_cancel_days: s.cancelDays,
-  });
-  if (error) throw new Error(error.message);
+  return apiSaveAiHelperSettings(tenantId, s);
 }
 
 // ------------------------------------------------------------------ one learner (the learner, their guardians, the fees area)
@@ -165,36 +147,14 @@ export interface AiHelperStatus {
   chargeCents: number | null;
 }
 
-interface StatusRow {
-  student_id: string; full_name: string; school_on: boolean; access: string; billing_enabled: boolean; price_cents: number;
-  cancel_days: number; status: "on" | "off" | null; active: boolean | null; term_name: string | null;
-  turned_on_by_name: string | null; turned_on_at: string | null; changed_by_name: string | null; changed_at: string | null;
-  questions_this_month: number; last_used_at: string | null; charge_cents: number | null;
-}
-
 /** A learner's study helper picture; studentId null: the signed-in learner's own. Null when the caller may not see it. */
 export async function fetchAiHelperStatus(studentId: string | null): Promise<AiHelperStatus | null> {
-  if (onApi()) return apiFetchAiHelperStatus(studentId);
-  const { data, error } = await supabase().rpc("ai_helper_status", { p_student_id: studentId });
-  if (error) throw new Error(error.message);
-  const r = (data as StatusRow[] | null)?.[0];
-  return r ? {
-    studentId: r.student_id, fullName: r.full_name, schoolOn: !!r.school_on,
-    access: r.access === "opt_in" ? "opt_in" : "all", billingEnabled: !!r.billing_enabled,
-    priceCents: Number(r.price_cents ?? 0), cancelDays: r.cancel_days,
-    status: r.status, optInActive: !!r.active, termName: r.term_name,
-    turnedOnBy: r.turned_on_by_name, turnedOnAt: r.turned_on_at, changedBy: r.changed_by_name, changedAt: r.changed_at,
-    questionsThisMonth: Number(r.questions_this_month ?? 0), lastUsedAt: r.last_used_at,
-    chargeCents: r.charge_cents == null ? null : Number(r.charge_cents),
-  } : null;
+  return apiFetchAiHelperStatus(studentId);
 }
 
 /** A parent or guardian turns the helper on or off for their child. Answers what happened (see optInOutcomeText). */
 export async function setAiHelperOptIn(studentId: string, on: boolean): Promise<string> {
-  if (onApi()) return apiSetAiHelperOptIn(studentId, on);
-  const { data, error } = await supabase().rpc("set_ai_helper_optin", { p_student_id: studentId, p_on: on });
-  if (error) throw new Error(error.message);
-  return String(data ?? "");
+  return apiSetAiHelperOptIn(studentId, on);
 }
 
 // ------------------------------------------------------------------ the office (full admins and the fees area)
@@ -218,20 +178,7 @@ export interface AiHelperRosterRow {
 
 /** Learners with an opt-in or this month's use, by name. Empty for anyone without the fees area. */
 export async function fetchAiHelperRoster(tenantId: string): Promise<AiHelperRosterRow[]> {
-  if (onApi()) return apiFetchAiHelperRoster(tenantId);
-  const { data, error } = await supabase().rpc("ai_helper_roster", { p_tenant_id: tenantId });
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as {
-    student_id: string; full_name: string; admission_no: string; class_name: string | null; status: "on" | "off" | null; active: boolean;
-    turned_on_by_name: string | null; turned_on_at: string | null; changed_by_name: string | null; changed_at: string | null;
-    questions_this_month: number; tokens_this_month: number; last_used_at: string | null; charge_cents: number | null;
-  }[]).map((r) => ({
-    studentId: r.student_id, fullName: r.full_name, admissionNo: r.admission_no, className: r.class_name,
-    status: r.status, optInActive: !!r.active, turnedOnBy: r.turned_on_by_name, turnedOnAt: r.turned_on_at,
-    changedBy: r.changed_by_name, changedAt: r.changed_at,
-    questionsThisMonth: Number(r.questions_this_month ?? 0), tokensThisMonth: Number(r.tokens_this_month ?? 0),
-    lastUsedAt: r.last_used_at, chargeCents: r.charge_cents == null ? null : Number(r.charge_cents),
-  }));
+  return apiFetchAiHelperRoster(tenantId);
 }
 
 /** The roster's summary line: how many learners have it on, and this month's questions in all. */

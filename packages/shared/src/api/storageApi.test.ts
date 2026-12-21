@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import {
@@ -40,7 +40,7 @@ function boot(routes: Record<string, FakeRoute>) {
   setApiActiveTenant(T);
   return api;
 }
-afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); initBackend({ kind: "supabase" }); });
+afterEach(() => { vi.unstubAllGlobals(); resetApiClient(); resetBackend(); });
 
 const input: ApiUploadInput = { ownerType: "payment_proof", ownerId: INVOICE, fileName: "slip.jpg", contentType: "image/jpeg", byteSize: 2_000_000, source: "/cache/slip.jpg" };
 

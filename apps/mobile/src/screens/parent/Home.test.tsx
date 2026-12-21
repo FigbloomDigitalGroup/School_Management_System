@@ -42,14 +42,12 @@ jest.mock("../../data", () => ({
 beforeEach(() => {
   askMock.mockReset();
   askMock.mockResolvedValue(false);
-  initBackend({ kind: "supabase" });
   mockChild = {
     id: "c1", first: "Amina", cls: "Grade 6", adm: "101", classId: "cls-1",
     balance: 0, billed: 0, dueOn: null, attendance: null, absentDates: [],
     mean: null, examName: null, exams: [],
   };
 });
-afterEach(() => initBackend({ kind: "supabase" }));
 
 describe("ParentHome", () => {
   it("shows No fees billed yet when billed and balance are 0", async () => {
@@ -76,14 +74,5 @@ describe("ParentHome", () => {
     await waitFor(() => expect(screen.getByText("Pay with M-Pesa")).toBeTruthy());
     expect(screen.queryByText("How to pay")).toBeNull();
     expect(askMock).toHaveBeenCalledWith("t1", true);
-  });
-
-  it("hides Timetable card and uses Pay with M-Pesa on Supabase", async () => {
-    mockChild = { ...mockChild, balance: 500_000, billed: 1_000_000 };
-    await renderIn("light", <ParentHome />);
-    expect(await screen.findByText("Pay with M-Pesa")).toBeTruthy();
-    expect(screen.queryByLabelText("Timetable")).toBeNull();
-    expect(screen.getByLabelText("Behaviour")).toBeTruthy();
-    expect(askMock).not.toHaveBeenCalled(); // Supabase decides by the capability alone
   });
 });

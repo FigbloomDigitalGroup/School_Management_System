@@ -1,10 +1,5 @@
-import { onApi } from "./backend";
 import { NotOnApiError } from "./capabilities";
-import { receiptRef } from "./fees";
-import { fetchAllPages } from "./paging";
 import { bytesToHex, sha256, utf8Bytes } from "./sha256";
-import { supabase } from "./supabase";
-import type { Payment } from "./types";
 
 /**
  * Electronic signatures (supabase/migrations/20261027050000_e_signatures.sql).
@@ -197,21 +192,7 @@ export interface SignatureStatusRow {
  * Returns how many were newly signed (already signed and unchanged are skipped).
  */
 export async function signDocuments(kind: SignedDocKind, ids: string[], capacity: SignerCapacity, mark: SignatureMark, hashes?: string[]): Promise<number> {
-  if (onApi()) throw new NotOnApiError("Document signatures");
-  const problem = signatureProblem(mark);
-  if (problem) throw new Error(problem);
-  const { data, error } = await supabase().rpc("sign_documents", {
-    p_kind: kind,
-    p_ids: ids,
-    p_capacity: capacity,
-    p_full_name: mark.fullName.trim(),
-    p_style: mark.style,
-    p_strokes: mark.style === "drawn" ? mark.strokes : null,
-    p_hashes: hashes ?? null,
-    p_user_agent: web.navigator?.userAgent?.slice(0, 400) ?? null,
-  });
-  if (error) throw new Error(error.message);
-  return (data as number | null) ?? 0;
+  throw new NotOnApiError("Document signatures");
 }
 
 /**
@@ -219,53 +200,24 @@ export async function signDocuments(kind: SignedDocKind, ids: string[], capacity
  * fetchSignableAttachmentIds does: a report card then prints unsigned and a screen that lists cards loads, instead of failing on Supabase.
  */
 export async function fetchDocumentSignatures(kind: SignedDocKind, ids: string[]): Promise<StoredSignature[]> {
-  if (onApi() || !ids.length) return [];
-  const { data, error } = await supabase().rpc("document_signatures", { p_kind: kind, p_ids: ids });
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as {
-    id: string; doc_id: string; signer_id: string | null; capacity: SignerCapacity; full_name: string;
-    style: SignatureStyle; strokes: unknown; signed_at: string; is_current: boolean | null;
-  }[]).map((r) => ({
-    id: r.id, docId: r.doc_id, signerId: r.signer_id, capacity: r.capacity, fullName: r.full_name,
-    style: r.style, strokes: parseStrokes(r.strokes), signedAt: r.signed_at, isCurrent: r.is_current,
-  }));
+  return [];
 }
 
 export async function fetchMySignatureRequests(): Promise<SignatureRequest[]> {
-  if (onApi()) throw new NotOnApiError("Document signatures");
-  const { data, error } = await supabase().rpc("my_signature_requests");
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as {
-    request_id: string; doc_kind: SignedDocKind; doc_id: string; capacity: SignerCapacity; title: string | null; detail: string | null;
-    bucket: string; file_path: string | null; file_name: string | null; note: string | null; requested_by_name: string | null; requested_at: string;
-  }[]).map((r) => ({
-    requestId: r.request_id, docKind: r.doc_kind, docId: r.doc_id, capacity: r.capacity, title: r.title ?? "Document",
-    detail: r.detail ?? "", bucket: r.bucket, filePath: r.file_path, fileName: r.file_name, note: r.note,
-    requestedByName: r.requested_by_name, requestedAt: r.requested_at,
-  }));
+  throw new NotOnApiError("Document signatures");
 }
 
 export async function fetchSignatureStatus(kind: SignedDocKind, ids: string[]): Promise<SignatureStatusRow[]> {
-  if (!ids.length) return [];
-  const { data, error } = await supabase().rpc("signature_status", { p_kind: kind, p_ids: ids });
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as {
-    doc_id: string; signer_id: string; signer_name: string; capacity: SignerCapacity; requested_at: string; signed_at: string | null;
-  }[]).map((r) => ({
-    docId: r.doc_id, signerId: r.signer_id, signerName: r.signer_name, capacity: r.capacity, requestedAt: r.requested_at, signedAt: r.signed_at,
-  }));
+  throw new NotOnApiError("Document signatures");
 }
 
 /** Asks guardians, the learner or staff to sign a learner's document. Returns how many were newly asked. */
 export async function requestSignatures(docId: string, signerIds: string[], note?: string): Promise<number> {
-  const { data, error } = await supabase().rpc("request_signatures", { p_doc_id: docId, p_signer_ids: signerIds, p_note: note ?? null });
-  if (error) throw new Error(error.message);
-  return (data as number | null) ?? 0;
+  throw new NotOnApiError("Document signatures");
 }
 
 export async function voidSignature(id: string, reason: string): Promise<void> {
-  const { error } = await supabase().rpc("void_signature", { p_id: id, p_reason: reason });
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Document signatures");
 }
 
 /**
@@ -273,9 +225,7 @@ export async function voidSignature(id: string, reason: string): Promise<void> {
  * families it reaches are asked as it goes out.
  */
 export async function requireAttachmentSignatures(announcementId: string): Promise<void> {
-  const { error } = await supabase().from("attachments").update({ needs_signature: true })
-    .eq("announcement_id", announcementId).not("file_path", "is", null);
-  if (error) throw new Error(error.message);
+  throw new NotOnApiError("Document signatures");
 }
 
 /** "12 of 30 signed" per document, from signature_status rows. */
@@ -292,30 +242,12 @@ export function signatureTally(rows: SignatureStatusRow[]): Map<string, { signed
 
 /** The ids of an announcement's attachments that need a signature, in creation order. */
 export async function fetchSignableAttachmentIds(announcementId: string): Promise<string[]> {
-  if (onApi()) return [];
-  const { data, error } = await supabase()
-    .from("attachments")
-    .select("id")
-    .eq("announcement_id", announcementId)
-    .eq("needs_signature", true)
-    .order("created_at");
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as { id: string }[]).map((r) => r.id);
+  return [];
 }
 
 /** All fee_invoice ids for a school and term, paged. */
 export async function fetchTermInvoiceIds(tenantId: string, termId: string): Promise<string[]> {
-  const rows = await fetchAllPages<{ id: string }>((from, to) =>
-    supabase()
-      .from("fee_invoices")
-      .select("id")
-      .eq("tenant_id", tenantId)
-      .eq("term_id", termId)
-      .order("id")
-      .range(from, to)
-      .returns<{ id: string }[]>(),
-  );
-  return rows.map((r) => r.id);
+  throw new NotOnApiError("Document signatures");
 }
 
 export interface DocumentSignerOption {
@@ -329,18 +261,7 @@ export async function fetchDocumentSigners(
   tenantId: string,
   studentId: string,
 ): Promise<{ guardians: DocumentSignerOption[]; staff: DocumentSignerOption[] }> {
-  const sb = supabase();
-  const [g, s] = await Promise.all([
-    sb.from("guardians").select("profile_id, relationship, profiles(full_name)").eq("student_id", studentId),
-    sb.from("profiles").select("id, full_name, role, staff_title").eq("tenant_id", tenantId).in("role", ["school_admin", "teacher"]).order("full_name"),
-  ]);
-  if (g.error) throw new Error(g.error.message);
-  if (s.error) throw new Error(s.error.message);
-  const guardians = ((g.data ?? []) as unknown as { profile_id: string; relationship: string | null; profiles: { full_name: string } | null }[])
-    .map((r) => ({ id: r.profile_id, name: r.profiles?.full_name ?? "Guardian", detail: r.relationship ?? "Guardian" }));
-  const staff = ((s.data ?? []) as { id: string; full_name: string; role: string; staff_title: string | null }[])
-    .map((r) => ({ id: r.id, name: r.full_name, detail: r.staff_title ?? (r.role === "school_admin" ? "Admin" : "Teacher") }));
-  return { guardians, staff };
+  throw new NotOnApiError("Document signatures");
 }
 
 export interface TermReceiptRow {
@@ -351,31 +272,9 @@ export interface TermReceiptRow {
   learner: string;
 }
 
-type PaymentReceiptDb = Pick<Payment, "id" | "amount_cents" | "method" | "mpesa_receipt" | "reference" | "completed_at" | "created_at"> & {
-  fee_invoices: { students: { full_name: string } | null } | null;
-};
-
 /** Successful payments for a term, newest first, for the bursar's receipt-signing list. */
 export async function fetchTermSignedReceipts(tenantId: string, termId: string): Promise<TermReceiptRow[]> {
-  const rows = await fetchAllPages<PaymentReceiptDb>((from, to) =>
-    supabase()
-      .from("payments")
-      .select("id, amount_cents, method, mpesa_receipt, reference, completed_at, created_at, fee_invoices!inner(term_id, students(full_name))")
-      .eq("tenant_id", tenantId)
-      .eq("status", "success")
-      .eq("fee_invoices.term_id", termId)
-      .order("completed_at", { ascending: false })
-      .order("id")
-      .range(from, to)
-      .returns<PaymentReceiptDb[]>(),
-  );
-  return rows.map((p) => ({
-    id: p.id,
-    amount: p.amount_cents,
-    when: (p.completed_at ?? p.created_at).slice(0, 10),
-    ref: receiptRef(p),
-    learner: p.fee_invoices?.students?.full_name ?? "Unknown learner",
-  }));
+  throw new NotOnApiError("Document signatures");
 }
 
 /** The live signature in one capacity on one document, if any: what the report-card PDF stamps. */

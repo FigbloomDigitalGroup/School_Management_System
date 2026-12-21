@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ApiError } from "./api/errors";
 import { NAV } from "./auth";
 import { mayOpenAdminPage } from "./adminAreas";
-import { initBackend } from "./backend";
+import { initBackend, resetBackend } from "./backend";
 import { peopleCapabilities } from "./capabilities";
 import {
   BULK_CHUNK_SIZE, BULK_DEFAULT_WAIT_SECONDS, BULK_MAX_RATE_RETRIES, BULK_MAX_WAIT_SECONDS, BulkStoppedError, RESEND_AFTER_MS,
@@ -366,11 +366,9 @@ describe("what is shown once", () => {
 });
 
 describe("the capability flag", () => {
-  afterEach(() => initBackend({ kind: "supabase" }));
+  afterEach(() => resetBackend());
 
-  it("is on for the API build and off for the Supabase build, whose People page is unchanged", () => {
-    initBackend({ kind: "supabase" });
-    expect(peopleCapabilities().signInInvitations).toBe(false);
+  it("is on for the API build", () => {
     initBackend({ kind: "api", apiUrl: "https://api.test" });
     expect(peopleCapabilities().signInInvitations).toBe(true);
   });

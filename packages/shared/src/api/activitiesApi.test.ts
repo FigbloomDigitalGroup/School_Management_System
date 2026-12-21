@@ -5,7 +5,7 @@ import {
   loadLearnerActivitiesForOffice, loadTermActivities, removeActivityMember, saveActivityEvent, saveParticipantResult, setActivityPatrons,
   setEventParticipants, setMemberRole, updateActivity, validateActivity, type EventInput,
 } from "../activities";
-import { initBackend } from "../backend";
+import { initBackend, resetBackend } from "../backend";
 import { activitiesCapabilities, NotOnApiError } from "../capabilities";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { activityFromApi, HIDDEN_MEMBER_NAME, isActivityFeeConflict, parseAlreadyInActivityOfFee, ActivityFeeConflictError } from "./activitiesApi";
@@ -67,12 +67,12 @@ function boot(routes: Record<string, FakeRoute>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetApiClient();
-  initBackend({ kind: "supabase" });
+  resetBackend();
 });
 
 describe("what the activities screen offers", () => {
   it("offers everything on Supabase and on the API", () => {
-    initBackend({ kind: "supabase" });
+    resetBackend();
     expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true });
     initBackend({ kind: "api", apiUrl: BASE });
     expect(activitiesCapabilities()).toEqual({ editActivity: true, deleteActivity: true, listPatrons: true, editMemberRole: true, removeMember: true, events: true });

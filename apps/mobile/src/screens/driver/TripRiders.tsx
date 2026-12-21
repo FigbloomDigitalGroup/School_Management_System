@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
-import {
-  arrangeRiders, enqueueRiderMark, isRetryable, listTripRiders, markRider, newIdempotencyKey, onApi, pushRiderUpdates, undoRiderMark,
-  type ArrangedRider, type QueuedWrite, type RiderStatus, type Trip, type TripRider,
-} from "@figbloom/shared";
+import { arrangeRiders, enqueueRiderMark, isRetryable, listTripRiders, markRider, newIdempotencyKey, pushRiderUpdates, undoRiderMark, type ArrangedRider, type QueuedWrite, type RiderStatus, type Trip, type TripRider } from "@figbloom/shared";
 import { queue } from "../../storage";
 import { Tap } from "../../ui/Tap";
 import { useTheme } from "../../ui/ThemeContext";
@@ -93,7 +90,7 @@ export function TripRiders({ trip, tenantId, stops, tint }: {
     // One key per tap: the live attempt and the held copy of it are the same request (API build; Supabase ignores it).
     const input = { tenantId, tripId: trip.id, studentId: r.student_id, stopId: r.stop_id, status, markedAt: new Date().toISOString(), idempotencyKey: newIdempotencyKey() };
     // On the API build an Undo is not a new mark: it takes back the mark in force, which needs the server's answer, so it is never held.
-    const undoing = onApi() && ((r.status === "alighted" && status === "boarded") || (r.status === "absent" && status === "expected"));
+    const undoing = ((r.status === "alighted" && status === "boarded") || (r.status === "absent" && status === "expected"));
     try {
       if (undoing) {
         // The id of the mark in force comes with the list; after a new mark it has not been read yet, so read the list again.
@@ -112,7 +109,7 @@ export function TripRiders({ trip, tenantId, stops, tint }: {
           heldBefore.current += 1;
         }
       }
-      setRiders((prev) => prev?.map((p) => (p.student_id === r.student_id ? { ...p, status, ...(onApi() ? { undo_event_id: null } : {}) } : p)) ?? prev);
+      setRiders((prev) => prev?.map((p) => (p.student_id === r.student_id ? { ...p, status, ...({ undo_event_id: null }) } : p)) ?? prev);
     } catch (err) {
       setError(err instanceof Error ? `Could not mark ${r.full_name}: ${err.message}` : `Could not mark ${r.full_name}.`);
     } finally {

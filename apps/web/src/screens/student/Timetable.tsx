@@ -5,7 +5,7 @@ import { EmptyState } from "../../components/ui/DataTable";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { WeeklyTimetable } from "../../components/WeeklyTimetable";
 import { useAsync } from "../../lib/useAsync";
-import { fetchClassTimetable, fetchStudentSchedule, onApi, studentCapabilities } from "@figbloom/shared";
+import { fetchClassTimetable, fetchStudentSchedule, studentCapabilities } from "@figbloom/shared";
 
 /**
  * The weekly timetable is real per-class data (timetable_slots), fetched
@@ -82,9 +82,7 @@ export function StudentTimetable() {
       <div className="px-7 py-6">
         <WeeklyTimetable
           week={week}
-          emptyBody={onApi()
-            ? "This class's timetable has not been published yet. Ask the school office."
-            : "This class does not have a timetable configured yet."}
+          emptyBody={"This class's timetable has not been published yet. Ask the school office."}
         />
       </div>
     </>
