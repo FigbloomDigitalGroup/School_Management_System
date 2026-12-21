@@ -291,3 +291,74 @@ describe("audienceLine", () => {
     expect(audienceLine(yearItem(3), { label: "Grade 3" })).toBe("Grade 3 only");
   });
 });
+
+// ---------------------------------------------------------------- a fee that names a level (migration 187)
+
+/** A year-group item of a fee that names its level: Grade 1 alone, say, not every class at year 1. */
+const leveledItem = (level: ClassLevel, year: number, name = "Tuition", amount = 100): FeeItem => ({ ...yearItem(year, name, amount), id: `item-${name}-${level}-${year}-${amount}`, level });
+
+describe("cardBands once fees name a level", () => {
+  const NURSERY = yearGroups(["playgroup", 1], ["pre_primary", 1], ["pre_primary", 2], ["primary", 1], ["primary", 2], ["primary", 3]);
+
+  it("keeps Playgroup, PP1 and Grade 1 apart, each total what one learner of that year group pays", () => {
+    const bands = cardBands([leveledItem("primary", 1, "Grade 1 levy", 1_000), leveledItem("playgroup", 1, "Snack", 300)], NURSERY);
+    expect(labels(bands)).toEqual(["Playgroup", "Grade 1"]);
+    expect(bands.map((b) => b.totalCents)).toEqual([shillings(300), shillings(1_000)]);
+  });
+
+  it("lists a fee that names no level under every year group at its number, so each group's total is what a learner there pays", () => {
+    const books = yearItem(1, "Books", 200);
+    const bands = cardBands([books, leveledItem("primary", 1, "Grade 1 levy", 1_000), leveledItem("playgroup", 1, "Snack", 300)], NURSERY);
+    expect(labels(bands)).toEqual(["Playgroup", "PP1", "Grade 1"]);
+    expect(bands.map((b) => b.totalCents)).toEqual([shillings(500), shillings(200), shillings(1_200)]);
+    // the same totals the year-group table works out learner by learner
+    for (const [band, level] of [[bands[0]!, "playgroup"], [bands[1]!, "pre_primary"], [bands[2]!, "primary"]] as const) {
+      expect(band.totalCents).toBe(totalCents(itemsForStudent([books, leveledItem("primary", 1, "Grade 1 levy", 1_000), leveledItem("playgroup", 1, "Snack", 300)], { boarding: false }, 1, level)));
+    }
+  });
+
+  it("joins neighbouring year groups across levels whose fees are the same, from one fee per year group of the same name and amount", () => {
+    const fanned = [leveledItem("primary", 1), leveledItem("primary", 2), leveledItem("primary", 3)];
+    const bands = cardBands(fanned, NURSERY);
+    expect(labels(bands)).toEqual(["Grade 1–3"]);
+    expect(bands[0]!.totalCents).toBe(shillings(100));
+    expect(bands[0]!.items).toHaveLength(1);
+    expect(labels(cardBands([leveledItem("pre_primary", 1), leveledItem("pre_primary", 2)], NURSERY))).toEqual(["PP1–PP2"]);
+    expect(labels(cardBands([leveledItem("pre_primary", 2), leveledItem("primary", 1)], NURSERY))).toEqual(["PP2 to Grade 1"]);
+  });
+
+  it("does not join year groups that are not neighbours, or whose fees differ", () => {
+    expect(labels(cardBands([leveledItem("primary", 1), leveledItem("primary", 3)], NURSERY))).toEqual(["Grade 1", "Grade 3"]);
+    expect(labels(cardBands([leveledItem("primary", 1, "Tuition", 100), leveledItem("primary", 2, "Tuition", 101)], NURSERY))).toEqual(["Grade 1", "Grade 2"]);
+    // Grade 12 and Form 1 are not neighbours: the 8-4-4 track starts again
+    expect(labels(cardBands([leveledItem("senior_school", 12), leveledItem("secondary", 1)], yearGroups(["senior_school", 12], ["secondary", 1])))).toEqual(["Grade 12", "Form 1"]);
+  });
+
+  it("names a year group the classes cannot place, and a number with no class, in the school's words", () => {
+    expect(labels(cardBands([leveledItem("primary", 5)], NURSERY))).toEqual(["Grade 5"]);
+    expect(labels(cardBands([leveledItem("primary", 1), yearItem(9, "Tuition", 5)], NURSERY))).toEqual(["Grade 1", "Year 9"]);
+    expect(labels(cardBands([leveledItem("primary", 1), yearItem(9, "Tuition", 5)], []))).toEqual(["Grade 1", "Form 9"]);
+  });
+
+  it("puts the school-wide fees first, as before, and leaves the items it is given as they were", () => {
+    const items = [leveledItem("primary", 1), wholeSchool(), yearItem(1, "Books", 5)];
+    const before = JSON.stringify(items);
+    // Playgroup and PP1 pay the same (the fee with no level only), so they share a group; Grade 1 also pays its own
+    expect(labels(cardBands(items, NURSERY))).toEqual(["Every learner, boarders and day scholars", "Playgroup to PP1", "Grade 1"]);
+    expect(JSON.stringify(items)).toBe(before);
+  });
+
+  it("is the number-only grouping, exactly as before, while no fee names a level", () => {
+    const items = [yearItem(1, "Tuition", 100), yearItem(2, "Tuition", 200)];
+    expect(labels(cardBands(items, NURSERY))).toEqual(["Playgroup / PP1 / Grade 1", "PP2 / Grade 2"]);
+  });
+
+  it("says in each item's line who it is for: its year group, or every level at its number", () => {
+    const nursery = yearGroups(["playgroup", 1], ["pre_primary", 1], ["primary", 1]);
+    expect(audienceLine(leveledItem("primary", 1), { label: "Grade 1" }, nursery)).toBe("Grade 1 only");
+    expect(audienceLine(leveledItem("primary", 1), { label: "Grade 1–3" }, NURSERY)).toBe("Grade 1–3 only");
+    expect(audienceLine(yearItem(1, "Books", 5), { label: "Grade 1" }, nursery)).toBe("Playgroup / PP1 / Grade 1 only");
+    // a number only one year group has: that year group's own name
+    expect(audienceLine(yearItem(3, "Books", 5), { label: "Grade 3" }, NURSERY)).toBe("Grade 3 only");
+  });
+});

@@ -38725,6 +38725,18 @@ components:
           type:
             - integer
             - "null"
+        education_level:
+          anyOf:
+            - type: string
+              enum:
+                - playgroup
+                - pre_primary
+                - primary
+                - junior_secondary
+                - senior_school
+                - secondary
+            - type: "null"
+          description: "The level of the year group a `form_level` fee names (migration 187): the fee reaches that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every fee made before the level existed)."
         active:
           type: boolean
         archived_at:
@@ -39071,6 +39083,18 @@ components:
           type:
             - integer
             - "null"
+        education_level:
+          anyOf:
+            - type: string
+              enum:
+                - playgroup
+                - pre_primary
+                - primary
+                - junior_secondary
+                - senior_school
+                - secondary
+            - type: "null"
+          description: "The level of the year group a `form_level` fee names (migration 187): the fee reaches that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every fee made before the level existed)."
         active:
           type: boolean
         archived_at:
@@ -40522,6 +40546,18 @@ components:
               minimum: 1
               maximum: 12
             - type: "null"
+        education_level:
+          anyOf:
+            - type: string
+              enum:
+                - playgroup
+                - pre_primary
+                - primary
+                - junior_secondary
+                - senior_school
+                - secondary
+            - type: "null"
+          description: "With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it."
         amounts:
           maxItems: 24
           type: array
@@ -40589,6 +40625,18 @@ components:
               minimum: 1
               maximum: 12
             - type: "null"
+        education_level:
+          anyOf:
+            - type: string
+              enum:
+                - playgroup
+                - pre_primary
+                - primary
+                - junior_secondary
+                - senior_school
+                - secondary
+            - type: "null"
+          description: "With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it."
         source:
           type: string
           enum:

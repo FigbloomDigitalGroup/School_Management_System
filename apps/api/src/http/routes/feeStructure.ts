@@ -34,6 +34,12 @@ const UnitPeriod = z.enum(["term", "month"]);
 const UnitCount = z.number().int().min(1).max(12);
 const Scope = z.enum(["all", "boarders", "day", "form_level"]);
 const FormLevel = z.number().int().min(1).max(12).nullable().optional();
+/** The level of the year group a "one year group" fee names (migration 187); with `form_level`. Omitted or null: every class at that year number. */
+const AudienceLevel = z
+  .enum(["playgroup", "pre_primary", "primary", "junior_secondary", "senior_school", "secondary"])
+  .nullable()
+  .optional()
+  .describe("With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it.");
 /** The kinds of fee a request may name (POST creates one; PATCH only accepts the fee's own, a source never changes). */
 const FEE_SOURCES = ["fixed", "transport", "activity"] as const;
 const FeeSourceField = z.enum(FEE_SOURCES).optional();
@@ -74,6 +80,7 @@ const FeeBody = z.strictObject({
   unit_count: UnitCount.optional(),
   applies_to: Scope,
   form_level: FormLevel,
+  education_level: AudienceLevel,
   source: FeeSourceField,
   amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: FeeMinor })).max(24),
 });
@@ -88,6 +95,7 @@ const FeePatch = z
     unit_count: UnitCount.optional(),
     applies_to: Scope.optional(),
     form_level: FormLevel,
+    education_level: AudienceLevel,
     source: FeeSourceField,
     amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: FeeMinor.nullable() })).max(24).optional(),
   })
@@ -186,6 +194,7 @@ export async function registerFeeStructureRoutes(app: FastifyInstance, pool: App
             unit_count: body.unit_count,
             applies_to: body.applies_to,
             form_level: body.form_level,
+            education_level: body.education_level,
             amounts: body.amounts,
             ip,
           });
