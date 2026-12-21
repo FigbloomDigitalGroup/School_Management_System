@@ -3,8 +3,8 @@ import { buildClassIndex, classKey, csvTemplate, parseStudentCsv, type ParseCont
 
 /**
  * QA 11 (FIG-1244): the learner CSV import, as the People screen runs it before anything is written. parseStudentCsv() is the
- * whole validation step, so every rule is checked here with hand-written files. What the database then does with the rows that
- * pass is in tests/integration/learners.test.ts, and the screen is in e2e/learners.spec.ts.
+ * whole validation step, so every rule is checked here with hand-written files. What the API then does with the rows that
+ * pass is checked in apps/web/src/lib/studentImportApi.test.ts.
  *
  * The import's rule, as the code and the screen have it: every row is checked and shown, rows with a problem are skipped, and the
  * rest are saved in one go ("N of M rows ready", "N need fixing"). It is per-row errors, not all-or-nothing.

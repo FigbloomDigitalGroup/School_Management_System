@@ -2,8 +2,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, type test as PlaywrightTest } from "@playwright/test";
 
 /**
- * Shared by e2e/a11y.spec.ts (every screen at three widths) and e2e/usability.spec.ts (keyboard, dialogs, error and slow states,
- * double clicks, long names, the accessibility preferences). Not a spec itself: Playwright only runs *.spec.ts.
+ * Shared by the specs in e2e/api (the axe accessibility check and the list of known contrast pairs). Not a spec itself:
+ * Playwright only runs *.spec.ts.
  */
 
 export const PASSWORD = "figbloom-dev";
