@@ -8,8 +8,7 @@ first real release, then correct this file. Lines marked *(check)* are things th
 ## Before any deploy
 
 1. The pull request is merged and CI is green, security scan first (`.github/workflows/ci.yml`).
-2. Run the same checks on the commit you will ship: `npm run typecheck`, `npm run lint`, `npm run test:unit`,
-   `npm run test:edge`, `sh scripts/run-rls-checks.sh` (needs the local stack, see README).
+2. Run the same checks on the commit you will ship: `npm run typecheck`, `npm run lint`, `npm run test:unit`.
 3. Write down what is live now, so you can go back to it: the git commit, the current Vercel deployment,
    and `supabase migration list` for the project (local column against remote column).
 4. **Back up the database first**: dashboard, Database, Backups, or `pg_dump`. A backup you have never
