@@ -99,6 +99,7 @@ export {
   apiFetchPlatformSchoolAdmins,
   apiFetchPlatformSchools,
   apiFetchPlatformUsage,
+  apiInviteSchoolAdmin,
   apiSetPlatformPlanPrice,
   apiUpdatePlatformSubscription,
   apiLoadPlatformSession,
