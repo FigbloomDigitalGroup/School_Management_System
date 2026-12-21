@@ -250,6 +250,87 @@ describe("activities report", () => {
     conforms({ activity_report: r });
   });
 
+  it("the roster: every member by name with class, role, joined day, and what they were billed and its invoice's status; any activity, billed or not, never cut", async () => {
+    const s = await school(2);
+    await fee(s, "School fees", [10_000, 10_000]);
+    const activityFee = await fee(s, "Activity fee", [1_500, 1_800], { source: "activity" });
+    const [Karate, Ballet, Chess, Empty] = tagged(s, "Karate", "Ballet", "Chess", "Empty club") as [string, string, string, string];
+    const karate = await activity(Karate, { fee_id: activityFee });
+    const ballet = await activity(Ballet, { fee_id: activityFee, price_minor: ksh(2_000) });
+    const chess = await activity(Chess, { category: "club" }); // no fee
+    await activity(Empty, { fee_id: activityFee });
+
+    // classes for the term's academic year; a learner of another year's class and a learner with no class
+    const g4 = (await owner<{ id: string }>(`INSERT INTO classes (tenant_id, academic_year_id, name) VALUES ($1, $2, $3) RETURNING id`, [A(), s.year, `Grade 4 ${s.tag}`]))[0]!.id;
+    const otherYear = (await owner<{ id: string }>(`INSERT INTO academic_years (tenant_id, label, starts_on, ends_on) VALUES ($1, $2, '2010-01-01', '2010-12-31') RETURNING id`, [A(), `OY${s.tag}`]))[0]!.id;
+    const old = (await owner<{ id: string }>(`INSERT INTO classes (tenant_id, academic_year_id, name) VALUES ($1, $2, $3) RETURNING id`, [A(), otherYear, `Old class ${s.tag}`]))[0]!.id;
+    const [k1, k2, k3, b1, c1] = [await learner(s, "k1"), await learner(s, "k2"), await learner(s, "k3"), await learner(s, "b1"), await learner(s, "c1")];
+    await owner(`INSERT INTO class_memberships (tenant_id, learner_id, class_id, academic_year_id) VALUES ($1, $2, $3, $4)`, [A(), k1, g4, s.year]);
+    await owner(`INSERT INTO class_memberships (tenant_id, learner_id, class_id, academic_year_id) VALUES ($1, $2, $3, $4)`, [A(), k2, old, otherYear]); // a class of another year: not this term's class
+    await owner(`INSERT INTO class_memberships (tenant_id, learner_id, class_id, academic_year_id, active, archived_at) VALUES ($1, $2, $3, $4, false, now())`, [A(), b1, g4, s.year]); // an inactive membership: no class
+    await join(karate, k1, { role: "Captain" });
+    await join(karate, k2);
+    await join(ballet, b1);
+    await join(chess, c1);
+
+    // before billing: everyone is on the roster, nobody is billed; a member of a billable activity says why, one of an unbilled activity does not
+    const before = await report(s.t[0]);
+    conforms({ activity_report: before });
+    expect(row(before, Karate).participants).toEqual([
+      { learner_id: k1, admission_no: `${s.tag}-k1`, full_name: "Learner k1", class_name: `Grade 4 ${s.tag}`, role: "Captain", joined_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), billed: false, amount_minor: null, invoice_status: null, not_billed_reason: "no_invoice" },
+      { learner_id: k2, admission_no: `${s.tag}-k2`, full_name: "Learner k2", class_name: null, role: null, joined_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), billed: false, amount_minor: null, invoice_status: null, not_billed_reason: "no_invoice" },
+    ]);
+    expect(row(before, Chess).participants).toEqual([expect.objectContaining({ learner_id: c1, billed: false, amount_minor: null, invoice_status: null, not_billed_reason: null })]);
+    expect(row(before, Empty).participants).toEqual([]);
+
+    // billed: each member's own amount (the activity's own price for Ballet) and the status of their whole invoice
+    await bill(s.t[0]);
+    await join(karate, k3); // a late joiner: on the roster, not billed, and named for the reason
+    await pay(await invoiceOf(s.t[0], k1), ksh(11_500)); // school fee 10,000 + Karate 1,500: paid in full
+    await owner(`UPDATE finance_invoices SET due_on = '2020-01-31' WHERE tenant_id = $1 AND id = $2`, [A(), await invoiceOf(s.t[0], b1)]);
+    const r = await report(s.t[0]);
+    conforms({ activity_report: r });
+    const karateRoster = row(r, Karate).participants as Json[];
+    expect(karateRoster.map((p) => [p.learner_id, p.billed, p.amount_minor, p.invoice_status, p.not_billed_reason])).toEqual([
+      [k1, true, ksh(1_500), "paid", null],
+      [k2, true, ksh(1_500), "unpaid", null],
+      [k3, false, null, null, "joined_after_billing"],
+    ]);
+    expect(row(r, Ballet).participants).toEqual([expect.objectContaining({ learner_id: b1, billed: true, amount_minor: ksh(2_000), invoice_status: "overdue", not_billed_reason: null })]);
+    // the roster agrees with the figures beside it
+    for (const a of r.activities as Json[]) {
+      expect(a.participants, a.name).toHaveLength(a.members);
+      expect(a.participants.filter((p: Json) => p.billed), a.name).toHaveLength(a.learners_billed);
+      expect(a.participants.reduce((n: number, p: Json) => n + (p.amount_minor ?? 0), 0), a.name).toBe(a.billed_minor);
+      expect(a.participants.filter((p: Json) => p.not_billed_reason !== null), a.name).toHaveLength(a.members_not_billed_count);
+    }
+
+    // a learner who left the school is not on the roster, and a member moved to another activity of the fee appears only under the new one
+    await owner(`UPDATE learners SET active = false, archived_at = now() WHERE tenant_id = $1 AND id = $2`, [A(), k3]);
+    await join(ballet, k2, { replace: true });
+    const after = await report(s.t[0]);
+    expect((row(after, Karate).participants as Json[]).map((p) => p.learner_id)).toEqual([k1]);
+    expect(row(after, Ballet).participants.find((p: Json) => p.learner_id === k2)).toMatchObject({ billed: false, not_billed_reason: "joined_after_billing" }); // billed Karate, so a late joiner of Ballet
+  });
+
+  it("the roster is not cut at the unbilled-list limit", async () => {
+    const s = await school(1);
+    const activityFee = await fee(s, "Activity fee", [1_500], { source: "activity" });
+    const Big = `Big roster ${s.tag}`;
+    const club = await activity(Big, { fee_id: activityFee });
+    const total = NOT_BILLED_LIST_LIMIT + 7;
+    const rows: Array<[string, string]> = Array.from({ length: total }, (_, i) => [`${s.tag}-r${String(i).padStart(3, "0")}`, `Roster ${String(i).padStart(3, "0")}`]);
+    const learnerIds = (await owner<{ id: string }>(
+      `INSERT INTO learners (tenant_id, admission_no, full_name, gender) SELECT $1, a, n, 'male' FROM unnest($2::text[], $3::text[]) AS u(a, n) RETURNING id`,
+      [A(), rows.map((r) => r[0]), rows.map((r) => r[1])],
+    )).map((r) => r.id);
+    await owner(`INSERT INTO activity_members (activity_id, tenant_id, learner_id) SELECT $1, $2, unnest($3::uuid[])`, [club, A(), learnerIds]);
+    const big = row(await report(s.t[0]), Big);
+    expect(big.members_not_billed).toHaveLength(NOT_BILLED_LIST_LIMIT);
+    expect(big.participants).toHaveLength(total);
+    expect(names(big.participants)).toEqual(rows.map((x) => x[1]));
+  });
+
   it("activityOfLine: the exact name wins, a renamed fee item falls back to the longest matching activity name, anything else is no activity", () => {
     const cands = [{ id: "a", name: "Draughts" }, { id: "b", name: "Chess, Draughts" }, { id: "c", name: "Karate" }];
     expect(activityOfLine({ item_name: "Activity fee", line_name: "Activity fee, Karate" }, cands)).toBe("c");

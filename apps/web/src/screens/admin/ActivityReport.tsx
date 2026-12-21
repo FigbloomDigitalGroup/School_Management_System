@@ -13,6 +13,7 @@ import {
   REPORT_NOTE, activitiesCsv, activitiesWithNotBilled, cappedNote, hasNotBilledRows, notBilledCsv, notListedNote, reportFileName, reportSummary, reportView,
   statusText, unattributedNote,
 } from "./ActivityReportView";
+import { ActivityRosters } from "./ActivityRosters";
 import { pickTerm, pickYear, sortTerms, sortYears } from "./FeePeriodPick";
 
 const reportKey = (tenantId: string, ...parts: string[]) => [tenantId, "activities-report", ...parts].join(":");
@@ -33,7 +34,8 @@ function downloadCsv(text: string, fileName: string): void {
  * Activities report (admin/activity-report, API build; opened from Fees and from Sports & activities): for the term chosen, each activity with its
  * patrons, members, the price a member pays and where it comes from, the learners billed and the billed total, the status of their invoices,
  * and the members who were NOT billed, with the reason. It is what was billed, from the term's invoice lines, not what was paid. Two CSV
- * downloads are built here from the loaded report. Reading needs the Finance read right; the API decides, and its refusal is shown as said.
+ * downloads are built here from the loaded report. Under the table, "Who is in each activity" lists every member of every activity (its own
+ * file and print, ActivityRosters.tsx). Reading needs the Finance read right; the API decides, and its refusal is shown as said.
  */
 export function ActivityReport() {
   const navigate = useNavigate();
@@ -60,14 +62,14 @@ export function ActivityReport() {
   const unattributed = view ? unattributedNote(view, (m) => formatMoney(m, tenant.country)) : null;
   const capped = view ? cappedNote(view) : null;
   const withNotBilled = view ? activitiesWithNotBilled(view) : [];
-  const ready = !error && !loading && term !== null && view !== null;
+  const ready = !error && !loading && year !== null && term !== null && view !== null;
 
   return (
     <>
       <PageHead
         eyebrow={year ? `Fees · ${year.label}` : "Fees"}
         title="Activities report"
-        blurb="What each activity billed for a term: its members, price, learners billed and the status of their invoices, and the members who were not billed."
+        blurb="What each activity billed for a term, who is in each activity, and the members who were not billed."
         actions={
           <>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/activities`)}>Back to Sports & activities</Button>
@@ -191,6 +193,10 @@ export function ActivityReport() {
                   </tbody>
                 </table>
               </section>
+            )}
+
+            {!view.empty && (
+              <ActivityRosters view={view} schoolName={tenant.name} yearLabel={year.label} termLabel={term.label} currency={currency} money={(m) => formatMoney(m, tenant.country)} />
             )}
 
             {withNotBilled.length > 0 && (

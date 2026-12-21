@@ -65,7 +65,7 @@ export { earlySignOutFromApi, ATTENDANCE_WRITE_CONCURRENCY } from "./attendanceA
 export { ActivityFeeConflictError, isActivityFeeConflict, parseAlreadyInActivityOfFee } from "./activitiesApi";
 export {
   apiFetchActivityReport, ACTIVITY_NOT_BILLED_REASON_LABEL,
-  type ApiActivityReport, type ApiActivityReportRow, type ApiActivityReportMember, type ActivityNotBilledReason,
+  type ApiActivityReport, type ApiActivityReportRow, type ApiActivityReportMember, type ApiActivityReportParticipant, type ActivityNotBilledReason,
 } from "./activityReportApi";
 export type { FeeSourceValue, NewFeeSourceValue } from "./feesApi";
 export { API_LEAVE_REASON_MIN, leaveRequestFromApi, leaveStatusFromApi } from "./leaveApi";

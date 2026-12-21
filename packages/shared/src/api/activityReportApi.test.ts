@@ -24,6 +24,9 @@ const report: ApiActivityReport = {
       patrons: [{ teacher_user_id: U1, full_name: "David Kamau" }], members: 3, price_minor: 150_000, price_source: "fee", learners_billed: 2, billed_minor: 300_000,
       invoice_status: { paid: 1, part_paid: 0, unpaid: 1, overdue: 0 }, members_not_billed_count: 1,
       members_not_billed: [{ learner_id: L3, admission_no: "ADM-3", full_name: "Carol Wanjiru", joined_on: "2026-05-20", reason: "joined_after_billing" }],
+      participants: [
+        { learner_id: L3, admission_no: "ADM-3", full_name: "Carol Wanjiru", class_name: "Grade 4 East", role: null, joined_on: "2026-05-20", billed: false, amount_minor: null, invoice_status: null, not_billed_reason: "joined_after_billing" },
+      ],
     },
   ],
   unattributed: { lines: 0, learners: 0, billed_minor: 0 },

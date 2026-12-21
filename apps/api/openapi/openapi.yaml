@@ -39820,6 +39820,7 @@ components:
               - invoice_status
               - members_not_billed_count
               - members_not_billed
+              - participants
             properties:
               activity_id:
                 type: string
@@ -39939,6 +39940,74 @@ components:
                         - joined_after_billing
                         - not_on_invoice
                       description: "`no_invoice`: no live invoice for the term; `joined_after_billing`: the term's invoice was written before they joined (not billed automatically, add a charge by hand); `not_on_invoice`: already a member when the invoice was written but it has no line for this activity (the fee's audience or rules left them out, the activity was linked to the fee after billing, or they were billed under another activity of the fee)."
+              participants:
+                type: array
+                description: "The roster: EVERY member of the activity who is an active learner, by learner name, never cut (`members` is its length). Listed for any activity, billed or not."
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                    - learner_id
+                    - admission_no
+                    - full_name
+                    - class_name
+                    - role
+                    - joined_on
+                    - billed
+                    - amount_minor
+                    - invoice_status
+                    - not_billed_reason
+                  properties:
+                    learner_id:
+                      type: string
+                      format: uuid
+                    admission_no:
+                      type: string
+                    full_name:
+                      type: string
+                    class_name:
+                      type:
+                        - string
+                        - "null"
+                      description: The learner's class in the term's academic year; null when they have none that year.
+                    role:
+                      type:
+                        - string
+                        - "null"
+                      description: The role they hold in the activity (for example Captain); null when none.
+                    joined_on:
+                      type: string
+                      format: date
+                      description: The day (school local date) the learner joined the activity.
+                    billed:
+                      type: boolean
+                      description: True when the term has a live invoice line of this activity for the learner.
+                    amount_minor:
+                      type:
+                        - integer
+                        - "null"
+                      description: The sum of the learner's live line(s) of this activity this term, in minor units (cents; 100 = KES 1); null when they were not billed under it. Never a float.
+                    invoice_status:
+                      type:
+                        - string
+                        - "null"
+                      enum:
+                        - paid
+                        - part_paid
+                        - unpaid
+                        - overdue
+                        - null
+                      description: The WHOLE invoice's status (never a line's) when the learner was billed under the activity; null otherwise.
+                    not_billed_reason:
+                      type:
+                        - string
+                        - "null"
+                      enum:
+                        - no_invoice
+                        - joined_after_billing
+                        - not_on_invoice
+                        - null
+                      description: Why a member of a billable activity was not billed (the same words as `members_not_billed`); null for a billed member and for an activity that is not billable.
         unattributed:
           type: object
           additionalProperties: false

@@ -18,6 +18,11 @@ import { toMinor } from "./money.js";
  * "Billed" is what the lines say, NOT who is a member now: a learner who was billed Karate and then moved to Ballet stays billed under
  * Karate, and shows under Ballet as a member who was not billed. Payments settle an invoice, not a line, so the status counts below are
  * the WHOLE invoice's status (paid / part paid / unpaid / overdue) for the learners billed under the activity, never a per-line figure.
+ *
+ * The roster. `participants` names EVERY member of the activity who is an active learner (the cut-off list above is only the members who were
+ * not billed), with the learner's class for the term's academic year, the role they hold in the activity, and what the term billed them under
+ * it: the amount of their line(s) and the whole invoice's status. It is the answer to "who is in each activity?", for any activity, billed or
+ * not, and it is never cut: `participants.length` is `members`.
  */
 
 /** The longest list of unbilled members returned per activity; the full number is `members_not_billed_count`. */
@@ -38,6 +43,27 @@ export interface ActivityReportMember {
   /** The day (school local date) they joined the activity. */
   joined_on: string;
   reason: NotBilledReason;
+}
+
+/** One member of an activity, as the roster lists them. */
+export interface ActivityReportParticipant {
+  learner_id: string;
+  admission_no: string;
+  full_name: string;
+  /** The learner's class in the term's academic year; null when they have none that year. */
+  class_name: string | null;
+  /** The role they hold in the activity (e.g. Captain); null when none. */
+  role: string | null;
+  /** The day (school local date) they joined the activity. */
+  joined_on: string;
+  /** True when the term has a live invoice line of this activity for them. */
+  billed: boolean;
+  /** The sum of their live line(s) of this activity this term, in minor units; null when they were not billed under it. */
+  amount_minor: number | null;
+  /** The WHOLE invoice's status when they were billed under the activity; null otherwise. */
+  invoice_status: keyof ActivityReportInvoiceStatus | null;
+  /** Why they were not billed; set only for a member of a billable activity who was not billed, null otherwise (same words as `members_not_billed`). */
+  not_billed_reason: NotBilledReason | null;
 }
 
 export interface ActivityReportInvoiceStatus {
@@ -72,6 +98,8 @@ export interface ActivityReportActivity {
   members_not_billed_count: number;
   /** The first NOT_BILLED_LIST_LIMIT of them by name. */
   members_not_billed: ActivityReportMember[];
+  /** Every member who is an active learner, by name: the roster (see the note at the top of the file). */
+  participants: ActivityReportParticipant[];
 }
 
 export interface ActivityReport {
@@ -150,7 +178,7 @@ export async function activityReport(tx: Tx, input: { tenantId: string; termId: 
     list.push({ id: a.id, name: a.name });
     byFee.set(a.fee_id, list);
   }
-  type Billed = { learners: Map<string, keyof ActivityReportInvoiceStatus>; minor: number };
+  type Billed = { learners: Map<string, { status: keyof ActivityReportInvoiceStatus; minor: number }>; minor: number };
   const billed = new Map<string, Billed>();
   const orphan = { lines: 0, learners: new Set<string>(), minor: 0 };
   for (const ln of lines.rows) {
@@ -162,21 +190,31 @@ export async function activityReport(tx: Tx, input: { tenantId: string; termId: 
       continue;
     }
     const b = billed.get(id) ?? { learners: new Map(), minor: 0 };
-    b.learners.set(ln.learner_id, ln.status);
-    b.minor += toMinor(ln.amount_minor);
+    const lineMinor = toMinor(ln.amount_minor);
+    const mine = b.learners.get(ln.learner_id);
+    b.learners.set(ln.learner_id, { status: ln.status, minor: (mine?.minor ?? 0) + lineMinor });
+    b.minor += lineMinor;
     billed.set(id, b);
   }
 
   // members who are active learners, with the term's live invoice (if any) and the school-local day it was written
-  const members = await tx.query<{ activity_id: string; learner_id: string; joined_on: string; admission_no: string; full_name: string; invoiced_on: string | null }>(
-    `SELECT m.activity_id, m.learner_id, m.joined_on::text AS joined_on, l.admission_no, l.full_name,
+  // and the class each one is in for the term's academic year (the same lookup the billing planner uses)
+  const members = await tx.query<{
+    activity_id: string; learner_id: string; joined_on: string; role: string | null; admission_no: string; full_name: string; class_name: string | null; invoiced_on: string | null;
+  }>(
+    `SELECT m.activity_id, m.learner_id, m.joined_on::text AS joined_on, m.role, l.admission_no, l.full_name, cls.name AS class_name,
             (inv.created_at AT TIME ZONE COALESCE((SELECT tn.timezone FROM tenants tn WHERE tn.id = $1), 'Africa/Nairobi'))::date::text AS invoiced_on
        FROM activity_members m
        JOIN learners l ON l.tenant_id = m.tenant_id AND l.id = m.learner_id AND l.active
+       LEFT JOIN LATERAL (SELECT c.name FROM class_memberships cm
+                            JOIN classes c ON c.tenant_id = cm.tenant_id AND c.id = cm.class_id
+                           WHERE cm.tenant_id = m.tenant_id AND cm.learner_id = m.learner_id AND cm.active AND cm.academic_year_id = $3
+                           ORDER BY cm.created_at DESC, cm.id
+                           LIMIT 1) cls ON true
        LEFT JOIN finance_invoices inv ON inv.tenant_id = m.tenant_id AND inv.learner_id = m.learner_id AND inv.term_id = $2 AND inv.voided_at IS NULL
       WHERE m.tenant_id = $1
       ORDER BY lower(l.full_name), l.admission_no, m.learner_id`,
-    [t, input.termId],
+    [t, input.termId, term.academic_year_id],
   );
   const membersOf = new Map<string, typeof members.rows>();
   for (const m of members.rows) {
@@ -206,19 +244,25 @@ export async function activityReport(tx: Tx, input: { tenantId: string; termId: 
     const mine = membersOf.get(a.id) ?? [];
     const billable = a.fee_id !== null && a.active && !archived;
     const notBilled: ActivityReportMember[] = [];
+    const participants: ActivityReportParticipant[] = [];
     let notBilledCount = 0;
-    if (billable) {
-      for (const m of mine) {
-        if (b?.learners.has(m.learner_id)) continue;
+    for (const m of mine) {
+      const line = b?.learners.get(m.learner_id);
+      let reason: NotBilledReason | null = null;
+      if (billable && !line) {
+        reason = m.invoiced_on === null ? "no_invoice" : m.joined_on >= m.invoiced_on ? "joined_after_billing" : "not_on_invoice";
         notBilledCount++;
         if (notBilled.length < NOT_BILLED_LIST_LIMIT) {
-          const reason: NotBilledReason = m.invoiced_on === null ? "no_invoice" : m.joined_on >= m.invoiced_on ? "joined_after_billing" : "not_on_invoice";
           notBilled.push({ learner_id: m.learner_id, admission_no: m.admission_no, full_name: m.full_name, joined_on: m.joined_on, reason });
         }
       }
+      participants.push({
+        learner_id: m.learner_id, admission_no: m.admission_no, full_name: m.full_name, class_name: m.class_name, role: m.role, joined_on: m.joined_on,
+        billed: line !== undefined, amount_minor: line ? line.minor : null, invoice_status: line ? line.status : null, not_billed_reason: reason,
+      });
     }
     const status: ActivityReportInvoiceStatus = { paid: 0, part_paid: 0, unpaid: 0, overdue: 0 };
-    for (const s of b?.learners.values() ?? []) status[s]++;
+    for (const l of b?.learners.values() ?? []) status[l.status]++;
     const ownPrice = a.price_minor === null ? null : toMinor(a.price_minor);
     const fromFee = a.fee_id !== null ? feePrice.get(a.fee_id) ?? null : null;
     out.push({
@@ -239,6 +283,7 @@ export async function activityReport(tx: Tx, input: { tenantId: string; termId: 
       invoice_status: status,
       members_not_billed_count: notBilledCount,
       members_not_billed: notBilled,
+      participants,
     });
   }
   return {
