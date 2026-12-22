@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import { recordSecurityEvent } from "../../modules/audit/audit.js";
+import { allocateLearnerToHouse } from "../../modules/directory/boardingAllocations.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
 import { CURRENCY, toMinor } from "../../modules/finance/money.js";
 import { mayAdminister, requirePermission } from "../../modules/rbac/authorize.js";
@@ -1060,53 +1061,15 @@ export async function registerSchoolOperationsRoutes(app: FastifyInstance, pool:
 
     const created = await inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.learner.write", { ip, deferAudit: true });
-      const house = await tx.query<{ id: string; capacity: number; active: boolean }>(
-        `SELECT id, capacity, active FROM boarding_houses WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
-        [tenantId, body.house_id],
-      );
-      if (!house.rows[0] || !house.rows[0].active) throw notFound("Active boarding house not found");
-
-      const learner = await tx.query<{ id: string }>(
-        `SELECT id FROM learners WHERE tenant_id = $1 AND id = $2 AND active = true`,
-        [tenantId, body.learner_id],
-      );
-      if (!learner.rows[0]) throw notFound("Active learner not found");
-
-      const existing = await tx.query<{ id: string }>(
-        `SELECT id FROM boarding_allocations WHERE tenant_id = $1 AND learner_id = $2 AND status = 'active' LIMIT 1`,
-        [tenantId, body.learner_id],
-      );
-      if (existing.rows[0]) throw conflict("Learner already has an active boarding allocation");
-
-      const occupied = await tx.query<{ cnt: string }>(
-        `SELECT COUNT(*)::text AS cnt FROM boarding_allocations WHERE tenant_id = $1 AND house_id = $2 AND status = 'active'`,
-        [tenantId, body.house_id],
-      );
-      if (Number(occupied.rows[0]?.cnt ?? "0") >= house.rows[0].capacity) {
-        throw conflict("Boarding house is at full capacity");
-      }
-
-      const inserted = await tx.query<{
-        id: string;
-        house_id: string;
-        learner_id: string;
-        academic_year_id: string | null;
-        bed_label: string;
-        allocated_at: Date;
-        status: "active";
-        notes: string | null;
-      }>(
-        `INSERT INTO boarding_allocations (tenant_id, house_id, learner_id, academic_year_id, bed_label, notes, allocated_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING id, house_id, learner_id, academic_year_id, bed_label, allocated_at, status, notes`,
-        [tenantId, body.house_id, body.learner_id, body.academic_year_id ?? null, body.bed_label, body.notes ?? null, auth.user.id],
-      );
-      const alloc = inserted.rows[0]!;
-      await recordSecurityEvent(tx, {
-        eventType: "boarding.allocation.created",
-        actorUserId: auth.user.id,
+      // The allocation itself (house lock, learner and duplicate checks, capacity, insert, audit event) is shared with the learner updates CSV import.
+      const alloc = await allocateLearnerToHouse(tx, {
         tenantId,
-        detail: { allocationId: alloc.id, houseId: body.house_id, learnerId: body.learner_id },
+        actorUserId: auth.user.id,
+        houseId: body.house_id,
+        learnerId: body.learner_id,
+        academicYearId: body.academic_year_id ?? null,
+        bedLabel: body.bed_label,
+        notes: body.notes ?? null,
         ip,
       });
       return {
