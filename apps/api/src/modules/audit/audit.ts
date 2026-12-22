@@ -320,6 +320,8 @@ export type SecurityEventType =
   | "import.learners.applied"
   | "import.guardians.previewed"
   | "import.guardians.applied"
+  | "import.learner_updates.previewed"
+  | "import.learner_updates.applied"
   | "finance.invoice.sent"
   | "finance.bank_statement.imported"
   | "finance.bank_line.matched"

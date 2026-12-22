@@ -69,6 +69,8 @@ const LABELS: Record<string, string> = {
   "import.learners.previewed": "Learner import previewed",
   "import.guardians.applied": "Guardian import applied",
   "import.guardians.previewed": "Guardian import previewed",
+  "import.learner_updates.applied": "Learner updates import applied",
+  "import.learner_updates.previewed": "Learner updates import previewed",
   "rbac.staff_areas.changed": "Admin areas changed",
   "rbac.school_role.changed": "School role changed",
   "rbac.guardian_access.granted": "Guardian access granted",
