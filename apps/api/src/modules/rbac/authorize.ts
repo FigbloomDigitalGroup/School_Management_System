@@ -127,8 +127,11 @@ export const ATTENDANCE_AREA_IMPLIED: readonly string[] = [
   "resource.early_sign_out.read",
 ];
 
-/** The Audit area reads the school's audit log (docs/SCHOOL-AUDIT.md), and nothing else. */
-export const AUDIT_AREA_IMPLIED: readonly string[] = ["resource.audit.read"];
+/*
+ * The Audit area implies nothing: schools do not see the audit log (docs/SCHOOL-AUDIT.md, migration 196), so neither a school
+ * administrator nor a holder of the area holds `resource.audit.read`; a platform super administrator still does (role row). The
+ * name `audit` stays a known area so grants already stored and the delegable list of migrations 025 and 026 stay valid.
+ */
 
 /** The Discipline area runs the behaviour log (docs/BEHAVIOUR.md): settings, categories, recording for any learner, voiding, incidents. */
 export const DISCIPLINE_AREA_IMPLIED: readonly string[] = ["resource.discipline.read", "resource.discipline.write"];
@@ -247,7 +250,6 @@ export async function loadEffectivePermissions(
     perms.add("resource.curriculum.verify");
     perms.add("resource.inventory.read");
     perms.add("resource.inventory.write");
-    perms.add("resource.audit.read");
     perms.add("resource.discipline.read");
     perms.add("resource.discipline.write");
     perms.add("resource.leave.read");
@@ -310,9 +312,6 @@ export async function loadEffectivePermissions(
     if (areas.has("attendance")) {
       for (const code of ATTENDANCE_AREA_IMPLIED) perms.add(code);
     }
-    if (areas.has("audit")) {
-      for (const code of AUDIT_AREA_IMPLIED) perms.add(code);
-    }
     if (areas.has("discipline")) {
       for (const code of DISCIPLINE_AREA_IMPLIED) perms.add(code);
     }
@@ -362,9 +361,6 @@ export async function loadEffectivePermissions(
     }
     if (delegated.has("area.attendance")) {
       for (const code of ATTENDANCE_AREA_IMPLIED) perms.add(code);
-    }
-    if (delegated.has("area.audit")) {
-      for (const code of AUDIT_AREA_IMPLIED) perms.add(code);
     }
   }
 

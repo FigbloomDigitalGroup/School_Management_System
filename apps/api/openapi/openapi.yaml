@@ -26358,8 +26358,9 @@ paths:
     get:
       tags:
         - audit
-      summary: The school's audit log (business events, newest first)
-      description: "The school audit log (docs/SCHOOL-AUDIT.md), for a full administrator and for whoever holds the Audit area.
+      summary: A school's audit log (business events, newest first; platform super administrators only)
+      description: "A school's audit log (docs/SCHOOL-AUDIT.md). Schools do not see it: since migration 196 only a platform super
+        administrator holds resource.audit.read (a school administrator and a holder of the Audit area get the audited 403).
         Business events of THIS school only: people and setup, access changes, academic, financial, health, transport,
         communication and operations. Sign-in, session and two-step events, refusals, read events, personal settings and
         every kind of event not listed on purpose are never returned, and neither is the event's `detail` or the IP address:

@@ -572,10 +572,10 @@ describe("the school's payment details (W2.20)", () => {
       expect(await events()).toHaveLength(0);
     });
 
-    it("the school's audit log shows it to an administrator as a financial event, in plain words", async () => {
+    it("the school's audit log (platform super administrators only, migration 196) shows it as a financial event, in plain words", async () => {
       await reset();
       await patch(tokens.admin, { payment_paybill: "123456" });
-      const log = await get(`/v1/tenants/${A()}/audit-events?category=financial&limit=50`, tokens.admin);
+      const log = await get(`/v1/tenants/${A()}/audit-events?category=financial&limit=50`, tokens.super);
       expect(log.statusCode, log.body).toBe(200);
       const hit = (log.json().events as Json[]).filter((e) => e.event_type === "finance.payment_details.updated");
       expect(hit.length).toBeGreaterThanOrEqual(1); // the log is append-only: earlier tests' changes are there too, newest first

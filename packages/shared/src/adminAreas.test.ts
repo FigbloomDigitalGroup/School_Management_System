@@ -6,11 +6,12 @@ import {
 import { NAV } from "./auth";
 
 describe("admin areas", () => {
-  it("are the eleven the database knows (is_admin_area in 20261031000000)", () => {
+  it("are the twelve a school can give (the database also knows \"audit\", which opens nothing: schools do not see the audit log)", () => {
     expect([...ADMIN_AREAS]).toEqual([
       "people", "fees", "academics", "attendance", "transport", "communication",
-      "inventory", "activities", "visitors", "medical", "leave", "audit", "discipline",
+      "inventory", "activities", "visitors", "medical", "leave", "discipline",
     ]);
+    expect(isAdminArea("audit")).toBe(false);
     for (const a of ADMIN_AREAS) expect(ADMIN_AREA_INFO[a].allows.length).toBeGreaterThan(10);
   });
   it("never include settings: that stays with full admins", () => {

@@ -2,7 +2,6 @@ import { act, fireEvent, screen } from "@testing-library/react-native";
 import * as shared from "@figbloom/shared";
 import { renderIn } from "../../components/kitTestUtils";
 import { AdminActivities } from "./AdminActivities";
-import { AdminAudit } from "./AdminAudit";
 import { AdminBehaviour } from "./AdminBehaviour";
 import { AdminInventory } from "./AdminInventory";
 
@@ -33,7 +32,6 @@ jest.mock("@figbloom/shared", () => ({
   issueInventoryItem: jest.fn(),
   setItemRetired: jest.fn(),
   closeInventoryIssue: jest.fn(),
-  fetchAuditEvents: jest.fn(),
 }));
 
 const m = (fn: unknown) => fn as jest.Mock;
@@ -157,19 +155,6 @@ describe("Admin M4 operational screens", () => {
       staff: [{ id: "s-1", full_name: "Grace Njeri", role: "teacher", staff_title: "Teacher" }],
       classes: [],
     });
-
-    m(shared.fetchAuditEvents).mockResolvedValue([
-      {
-        id: "aud-1",
-        tenant_id: "tenant-1",
-        actor_id: "u-1",
-        actor_label: "Grace Njeri",
-        event: "finance.payment.recorded",
-        category: "financial",
-        metadata: {},
-        created_at: "2026-12-11T09:00:00Z",
-      },
-    ]);
   });
 
   it("renders AdminBehaviour and resolves or voids an open entry", async () => {
@@ -264,12 +249,5 @@ describe("Admin M4 operational screens", () => {
       dueOn: null,
       note: "",
     });
-  });
-
-  it("renders AdminAudit and searches events", async () => {
-    await renderIn("light", <AdminAudit session={session} />);
-    await act(async () => {});
-
-    expect(screen.getByText("finance.payment.recorded")).toBeTruthy();
   });
 });
