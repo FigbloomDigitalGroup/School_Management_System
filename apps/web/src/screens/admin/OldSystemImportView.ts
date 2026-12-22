@@ -108,7 +108,7 @@ export function stageStopNames(chosen: ReadonlyMap<string, string>, stops: reado
 
 // ---------------------------------------------------------------- what an import said, in the old file's terms
 
-/** "Line 34 (LJA-0001-2026)": where a problem the API found in the file the page made is in the person's own file. */
+/** "Line 34 (ADM-0001-2026)": where a problem the API found in the file the page made is in the person's own file. */
 export function sourceOf(csvLine: number, rows: readonly (GuardianRow | UpdateRow)[]): string {
   const r = rows[csvLine - 2];
   return r ? `Line ${r.line} (${r.admissionNo})` : `Row ${csvLine - 1}`;

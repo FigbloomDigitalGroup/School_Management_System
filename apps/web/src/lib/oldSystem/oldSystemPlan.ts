@@ -26,7 +26,7 @@ const PHONE_RE = /^[0-9+()-][0-9+()\-\s]{3,30}[0-9+()-]$/;
 const EMAIL_RE = /^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
 
 /**
- * An e-mail the old system made up for a parent who gave none: a name, a dash and a family number ("grace.wanjiku-203@liteview.com",
+ * An e-mail the old system made up for a parent who gave none: a name, a dash and a family number ("grace.wanjiku-203@school.example",
  * "peter-5412046@gmail.com"). Such an address belongs to nobody in the family (or to a stranger), so it is left out unless the office asks.
  */
 export function madeUpEmail(email: string): boolean {
