@@ -30,7 +30,7 @@ export {
   IMPORT_BATCH_ROWS, peopleErrorText, readableApiError, type NewStaffMember, type NewGuardianContact, type ImportLearnerRow, type ImportOutcome, type ImportProblem,
   GUARDIAN_IMPORT_COLUMNS, guardianImportTemplate, apiPreviewGuardianImport, apiApplyGuardianImport,
   type GuardianImportPreview, type GuardianImportResult, type GuardianImportRow,
-  LEARNER_UPDATES_COLUMNS, LEARNER_UPDATES_APPLY_TIMEOUT_MS, learnerUpdatesImportTemplate, apiPreviewLearnerUpdatesImport, apiApplyLearnerUpdatesImport,
+  LEARNER_UPDATES_COLUMNS, LEARNER_UPDATES_APPLY_TIMEOUT_MS, LEARNER_UPDATES_MAX_CHANGES, learnerUpdatesImportTemplate, apiPreviewLearnerUpdatesImport, apiApplyLearnerUpdatesImport,
   type LearnerUpdatesImportPreview, type LearnerUpdatesImportResult, type LearnerUpdatesGroup,
 } from "./peopleApi";
 export {

@@ -32,14 +32,15 @@ trimmed. `admission_no` is required, plus at least one other column. Any other c
 rows, more than 1,000,000 characters or a field of more than 1,000 characters is refused (the learner import's limits and CSV
 reader).
 
-**At most 2,000 changes in one file** (`MAX_WRITES_PER_FILE`). A change is one write: a learner's details (however many fields),
+**At most 500 changes in one file** (`MAX_WRITES_PER_FILE`). A change is one write: a learner's details (however many fields),
 a class placement, a bus assignment, each activity added, a house allocation. A file over the limit is refused at preview with a
 `400` that says how many changes it would make and to split it (one file per class, or fewer columns per file); nothing is kept.
 Why: every change goes through a screen's own write function, one after another in one transaction, so the apply's time follows
-the writes, not the rows. Measured on a local Postgres (Docker on Windows): about 20 to 25 ms a write, 117 s for 1,000 rows
-touching all five groups (5,000 writes), 41 s for 400 such rows (2,000 writes). The load balancer's idle timeout is 120 s, and
-the web client waits up to 120 s for the apply. A 1,000-row bus list or details sheet (1,000 writes) fits in one file.
-Production timing has not been measured.
+the writes, not the rows. Measured locally: about 20 to 25 ms a write in the API test harness (117 s for 1,000 rows touching all
+five groups, 41 s for 2,000 writes), but about 150 ms a write on a full local stack applying a real school's file (396 changes in
+about 60 s). The web client waits up to 120 s for the apply and the load balancer's idle timeout is 120 s, so 500 writes (about
+75 s at the slower rate) keeps a margin. A bus list of up to 500 riders fits in one file. Production timing has not been measured;
+if it is much faster, the limit can be raised (one constant).
 
 `admission_no` must be an **active** learner of this school (ignoring case and spaces). A number that is not in the school is a
 row error (*add them with Import learners first*); so is an archived learner, and so is the same number on two rows.

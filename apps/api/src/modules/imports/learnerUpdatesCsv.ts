@@ -63,12 +63,13 @@ const GROUP_PERMISSIONS: Record<LearnerUpdateGroup, readonly string[]> = {
 
 /**
  * The most writes one file may make. Every change goes through a screen's own write function (each with its own checks and audit event),
- * one after another in one transaction, so the apply takes time in proportion to the writes, not the rows: measured locally (Docker on
- * Windows) at about 25 ms a write, 117 s for 1,000 rows touching all five groups. 2,000 writes keeps the apply well inside the load
- * balancer's 120 s idle timeout; a 1,000-row file that touches one or two groups (a bus list, a details sheet) still fits in one file.
- * A write is: a learner's details (however many fields), a class placement, a bus assignment, each activity added, a house allocation.
+ * one after another in one transaction, so the apply takes time in proportion to the writes, not the rows. Measured locally: about
+ * 20-25 ms a write in the API test harness (41 s for 2,000), but about 150 ms a write on a full local stack applying a real school's file
+ * (396 changes in about 60 s, Dec 22). The web client waits 120 s for the apply and the load balancer's idle timeout is 120 s, so 500
+ * writes (about 75 s at the slower rate) keeps a margin. Production timing has not been measured. A write is: a learner's details (however
+ * many fields), a class placement, a bus assignment, each activity added, a house allocation.
  */
-export const MAX_WRITES_PER_FILE = 2_000;
+export const MAX_WRITES_PER_FILE = 500;
 
 function writesOf(p: { patch: LearnerUpdateDetails; placeInClass: unknown; setBus: unknown; addActivities: readonly unknown[]; allocateHouse: unknown }): number {
   return (Object.keys(p.patch).length > 0 ? 1 : 0) + (p.placeInClass ? 1 : 0) + (p.setBus ? 1 : 0) + p.addActivities.length + (p.allocateHouse ? 1 : 0);
