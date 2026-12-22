@@ -58,8 +58,9 @@ describe("migration 184 on a database that already has fee items, stops and ride
     const item = (await q(`SELECT id FROM finance_fee_items WHERE tenant_id = $1 AND name = 'School fees'`, [tA])).rows[0].id as string;
     await q(`INSERT INTO finance_invoice_lines (tenant_id, invoice_id, fee_item_id, name, amount_minor) VALUES ($1, $2, $3, 'School fees', 1250000)`, [tA, inv, item]);
 
-    // education_level: added to both fee tables by migration 187 (NULL on every row that existed), which this run also applies
-    const NEW = ["fare_band_id", "trip", "unit_period", "unit_count", "education_level"];
+    // education_level: added to both fee tables by migration 187 (NULL on every row that existed), which this run also applies;
+    // missed_fees_run_id: added to invoice lines by migration 195 (NULL on every line that existed), also applied by this run
+    const NEW = ["fare_band_id", "trip", "unit_period", "unit_count", "education_level", "missed_fees_run_id"];
     const snapshot = async (table: string) =>
       (await q(`SELECT md5(string_agg((to_jsonb(r) - ${NEW.map((c) => `'${c}'`).join(" - ")})::text, '|' ORDER BY r.id)) AS h, count(*)::int AS n FROM ${table} r`)).rows[0] as { h: string; n: number };
     const tables = ["finance_fees", "finance_fee_items", "route_stops", "learner_transport", "finance_invoices", "finance_invoice_lines", "learners"];
@@ -77,6 +78,7 @@ describe("migration 184 on a database that already has fee items, stops and ride
     // nothing that was there changed (only the new columns were added), and the new columns hold the defaults
     for (const t of tables) expect(await snapshot(t), t).toEqual(was[t]);
     expect((await q(`SELECT count(*)::int AS n FROM route_stops WHERE fare_band_id IS NOT NULL`)).rows[0].n).toBe(0);
+    expect((await q(`SELECT count(*)::int AS n FROM finance_invoice_lines WHERE missed_fees_run_id IS NOT NULL`)).rows[0].n).toBe(0);
     expect((await q(`SELECT trip, count(*)::int AS n FROM learner_transport GROUP BY trip`)).rows).toEqual([{ trip: "two_way", n: 3 }]);
     expect((await q(`SELECT unit_period, unit_count, source, count(*)::int AS n FROM finance_fees GROUP BY 1, 2, 3`)).rows).toEqual([{ unit_period: "term", unit_count: 1, source: "fixed", n: 4 }]);
     expect((await q(`SELECT count(*)::int AS n FROM transport_fare_bands`)).rows[0].n).toBe(0);

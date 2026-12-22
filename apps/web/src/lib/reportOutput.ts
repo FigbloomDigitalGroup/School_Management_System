@@ -43,6 +43,8 @@ export interface ReportSpec<T> {
    * browser scales a sheet that is too wide for the page down to fit, which makes every line of it smaller than the other reports'.
    */
   dense?: boolean;
+  /** Printed on A4 turned sideways: for a table with more columns of figures than a portrait sheet holds (a column per fee). */
+  landscape?: boolean;
 }
 
 /** A report with nothing to print: no groups, or only empty ones. */

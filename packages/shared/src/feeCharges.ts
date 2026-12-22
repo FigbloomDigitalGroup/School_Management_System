@@ -77,7 +77,10 @@ export async function chargeLearner(input: { studentId: string; amountCents: num
   return apiChargeLearner(input);
 }
 
-/** Cancels a charge; the invoice total comes down by its amount. Refused once it has been paid for. `invoiceId` is the invoice the charge is on: the API's route needs it. */
-export async function voidFeeCharge(chargeId: string, reason: string, invoiceId?: string): Promise<void> {
-  return apiVoidFeeCharge(chargeId, reason, invoiceId);
+/**
+ * Cancels a charge; the invoice total comes down by its amount. Refused once it has been paid for. `invoiceId` is the invoice the charge is on: the API's route needs it.
+ * `idempotencyKey` (optional) makes a retry after no answer one cancel; the invoice window on the Fees page sends one.
+ */
+export async function voidFeeCharge(chargeId: string, reason: string, invoiceId?: string, idempotencyKey?: string): Promise<void> {
+  return apiVoidFeeCharge(chargeId, reason, invoiceId, idempotencyKey);
 }

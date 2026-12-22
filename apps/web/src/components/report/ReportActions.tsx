@@ -40,6 +40,8 @@ export function ReportActions<T>({ spec, schoolName, fileParts, csvGroupLabel, b
       {printing && spec &&
         createPortal(
           <div className="report-print-root" aria-hidden="true">
+            {/* only while this sheet is printed, so no other print of the app is turned sideways */}
+            {spec.landscape && <style>{"@page { size: A4 landscape; }"}</style>}
             <ReportSheet spec={spec} schoolName={schoolName} printedOn={printedOnText()} breakBetweenGroups={breakBetweenGroups} numbered={numbered} />
           </div>,
           document.body,

@@ -1,11 +1,12 @@
-import { API_PAGE_LIMIT, apiClient, isApiError, listAcademicTerms, listAcademicYears, listAllPages } from "@figbloom/shared";
+import { API_PAGE_LIMIT, apiClient, fetchCollectionPage, isApiError, listAcademicTerms, listAcademicYears, listAllPages } from "@figbloom/shared";
 import { pageIsBeforeRange, type Payer, type ReceivedPayment } from "./CollectionsReportView";
+import type { BreakdownInvoice } from "./FeeBreakdownReportView";
 import type { StatementInvoice, StatementLearner, StatementPayment } from "./FeeStatementReportView";
 import { schoolDateOf } from "./financeReportText";
 
 /**
  * The reads behind the finance reports that the Fees page does not already make: one learner's invoices and payments across terms (the learner
- * fee statement) and the payments received between two days (collections). Every list is read to its last page (listAllPages), never the first 200. The reports' own logic is in their *View.ts files; this
+ * fee statement), the payments received between two days (collections) and every invoice of a term with its lines (fee breakdown). Every list is read to its last page (listAllPages), never the first 200. The reports' own logic is in their *View.ts files; this
  * file only asks the API and hands over plain rows.
  */
 
@@ -176,4 +177,72 @@ export async function fetchPaymentsReceived(tenantId: string, from: string, to: 
     if (payer) payerByInvoice.set(invoiceId, payer);
   }
   return { payments: inRange, payerByInvoice, namesAvailable };
+}
+
+export interface TermFeeBreakdownData {
+  invoices: BreakdownInvoice[];
+  /** The term's fee items (archived ones too: a line keeps the item it was billed from), by id: the fee each line belongs to. */
+  feeNameOf: Map<string, string>;
+}
+
+/** How many invoices are read at once for the fee breakdown: the API lists a term's invoices without their lines, so each is read on its own. */
+const INVOICE_READS_AT_ONCE = 8;
+
+/** `fn` over every item, `size` at a time, telling `onProgress` after each one. The first failure stops the reads not yet started and is thrown. */
+async function poolWithProgress<T, R>(items: readonly T[], size: number, fn: (item: T) => Promise<R>, onProgress?: (done: number, of: number) => void): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  let done = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        out[i] = await fn(items[i]!);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
+      done += 1;
+      onProgress?.(done, items.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
+  return out;
+}
+
+/**
+ * Every live invoice of the term with its lines, charges and adjustments, and the term's fee items. The invoices, learners and classes are the
+ * Fees page's own read (fetchCollectionPage, so the totals are the fee balances report's), then each invoice is read for its lines.
+ */
+export async function fetchTermFeeBreakdown(tenantId: string, termId: string, onProgress?: (done: number, of: number) => void): Promise<TermFeeBreakdownData> {
+  const [collection, feeItems] = await Promise.all([
+    fetchCollectionPage(tenantId, termId, { filter: "all", offset: 0, limit: Number.MAX_SAFE_INTEGER }),
+    listAllPages(async (cursor) => {
+      const r = await apiClient().get("/v1/tenants/{tenantId}/finance/fee-items", { path: { tenantId }, query: { termId, limit: API_PAGE_LIMIT, cursor }, tenantId });
+      return { items: r.fee_items, page: r.page };
+    }),
+  ]);
+  onProgress?.(0, collection.rows.length);
+  const invoices = await poolWithProgress(collection.rows, INVOICE_READS_AT_ONCE, async (row): Promise<BreakdownInvoice> => {
+    const d = await apiClient().get("/v1/tenants/{tenantId}/finance/invoices/{invoiceId}", { path: { tenantId, invoiceId: row.id }, tenantId });
+    return {
+      id: row.id,
+      admissionNo: row.admissionNo ?? "",
+      name: row.studentName,
+      cls: row.cls,
+      lines: d.lines.map((l) => ({
+        feeItemId: l.fee_item_id,
+        name: l.name,
+        amount: l.amount_minor,
+        categoryName: l.category_name ?? null,
+        categoryOrder: l.category_order ?? 0,
+      })),
+      charges: d.invoice.charges_minor,
+      adjustments: d.invoice.adjustments_minor,
+      total: d.invoice.total_minor,
+      paid: d.invoice.paid_minor,
+    };
+  }, onProgress);
+  return { invoices, feeNameOf: new Map(feeItems.map((i) => [i.id, i.name])) };
 }

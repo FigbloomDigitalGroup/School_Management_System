@@ -72,7 +72,7 @@ describe("migration 186 on a database that already has invoices and charges", ()
       (
         await q(
           `SELECT (SELECT md5(string_agg(to_jsonb(x)::text, '|' ORDER BY x.id)) FROM finance_invoices x) AS invoices,
-                  (SELECT md5(string_agg(to_jsonb(x)::text, '|' ORDER BY x.id)) FROM finance_invoice_lines x) AS lines,
+                  (SELECT md5(string_agg((to_jsonb(x) - 'missed_fees_run_id')::text, '|' ORDER BY x.id)) FROM finance_invoice_lines x) AS lines,
                   (SELECT md5(string_agg(to_jsonb(x)::text, '|' ORDER BY x.id)) FROM finance_charges x) AS charges,
                   (SELECT md5(string_agg(to_jsonb(x)::text, '|' ORDER BY x.id)) FROM finance_payments x) AS payments`,
         )
@@ -86,8 +86,10 @@ describe("migration 186 on a database that already has invoices and charges", ()
     expect((await verifyMigrations(ctx.pool)).verified).toHaveLength(all.length);
     expect((await runMigrations(ctx.pool)).applied).toEqual([]); // a second run is a no-op
 
-    // nothing that was there changed: not an invoice, a line, a charge or a payment
+    // nothing that was there changed: not an invoice, a line, a charge or a payment (missed_fees_run_id is a column migration 195, also
+    // applied by this run, adds to invoice lines: NULL on every line that existed, so it is left out of the comparison and checked here)
     expect(await snapshot()).toEqual(dataBefore);
+    expect((await q(`SELECT count(*)::int AS n FROM finance_invoice_lines WHERE missed_fees_run_id IS NOT NULL`)).rows[0].n).toBe(0);
     // the new tables start empty, with row security enabled AND forced, tenant and owner policies, and no worker policy
     for (const t of ["finance_uniform_items", "finance_uniform_sales"]) {
       expect((await q(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, t).toBe(0);

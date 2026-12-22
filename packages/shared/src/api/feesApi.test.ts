@@ -7,7 +7,7 @@ import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } fro
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { isApiError } from "./errors";
 import {
-  BILL_TERM_TIMEOUT_MS, FEE_CHOICES_PER_CALL, apiAddFeeChoices, apiArchiveFee, apiCreateFee, apiCreateFeeCategory, apiFetchBillingPreview, apiFetchFeeStructureReport,
+  BILL_TERM_TIMEOUT_MS, FEE_CHOICES_PER_CALL, apiAddFeeChoices, apiAddMissedFees, apiArchiveFee, apiCreateFee, apiCreateFeeCategory, apiFetchBillingPreview, apiFetchFeeStructureReport, apiFetchMissedFeesPreview,
   apiListFeeCategories, apiListFeeChoices, apiListFees, apiRemoveFeeChoices, apiUpdateFee, apiUpdateFeeCategory, feeItemFromApi, forgetTermData,
   type FeeSourceValue, type NewFeeSourceValue,
 } from "./feesApi";
@@ -335,6 +335,27 @@ describe("fee structure on the API", () => {
     expect(await apiFetchBillingPreview(TERM)).toEqual(preview);
     expect(await apiFetchFeeStructureReport(TERM)).toEqual(report);
     expect(api.callsTo(`GET ${F}/reports/fee-structure`)[0]!.query.get("term_id")).toBe(TERM);
+  });
+
+  it("reads the missed-fees preview (every fee, or only the chosen ones) and sends the run with the fee ids only", async () => {
+    const FEE2 = "50000002-1111-4111-8111-111111111111";
+    const preview = {
+      term_id: TERM, academic_year_id: YEAR, invoices: 1, lines: 1, total_minor: 150_000, paid_invoices: 1, new_comers_charged: 0, not_billed: 0,
+      by_fee: [], learners: [], learners_cut: false, same_name: [], same_name_count: 0, problems: [],
+    };
+    const run = { missed_fees_run_id: "60000001-1111-4111-8111-111111111111", invoices_changed: 1, lines_added: 1, total_minor: 150_000, paid_invoices_changed: 1, same_name_skipped: 0 };
+    boot({
+      [`GET ${F}/terms/${TERM}/missed-fees-preview`]: { body: { missed_fees_preview: preview } },
+      [`POST ${F}/missed-fees-runs`]: { status: 201, body: { missed_fees_run: run } },
+    });
+    expect(await apiFetchMissedFeesPreview(TERM)).toEqual(preview);
+    expect(api.callsTo(`GET ${F}/terms/${TERM}/missed-fees-preview`)[0]!.query.has("fee_ids")).toBe(false);
+    await apiFetchMissedFeesPreview(TERM, [FEE, FEE2, FEE]);
+    expect(api.callsTo(`GET ${F}/terms/${TERM}/missed-fees-preview`)[1]!.query.get("fee_ids")).toBe(`${FEE},${FEE2}`);
+    expect(await apiAddMissedFees({ termId: TERM, feeIds: [FEE, FEE] })).toEqual(run);
+    expect(api.callsTo(`POST ${F}/missed-fees-runs`)[0]!.body).toEqual({ term_id: TERM, fee_ids: [FEE] });
+    await expect(apiAddMissedFees({ termId: TERM, feeIds: [] })).rejects.toThrow(/at least one fee/);
+    expect(api.callsTo(`POST ${F}/missed-fees-runs`)).toHaveLength(1);
   });
 
   it("throws the API's refusal as it is, and needs a school", async () => {
