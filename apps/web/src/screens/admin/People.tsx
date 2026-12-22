@@ -270,6 +270,7 @@ export function People() {
               {mayImport && <Button onClick={() => setImportOpen(true)}>Import from CSV</Button>}
               {mayImport && <Button onClick={() => setImportGuardiansOpen(true)}>Import guardians from CSV</Button>}
               {mayImport && <Button onClick={() => setImportUpdatesOpen(true)}>Update learners from CSV</Button>}
+              {mayImport && <Button onClick={() => navigate("../admin/old-system-import")}>Import from the old system</Button>}
               <Button variant="accent" onClick={() => setAddOpen(true)}>Add a learner</Button>
             </>
           ) : (

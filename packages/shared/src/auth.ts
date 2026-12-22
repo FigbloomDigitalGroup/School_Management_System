@@ -154,7 +154,6 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: "admin/access", label: "Access & roles", icon: "access", group: "School" },
     // Who may sign in goes with who may do what: both are for full administrators only.
     { to: "admin/sign-in-invitations", label: "Sign-in invitations", icon: "invite", group: "School" },
-    { to: "admin/audit", label: "Audit log", icon: "clock", group: "School" },
     { to: "admin/my-hr", label: "My HR", icon: "hr", group: "Me" },
     { to: "admin/account", label: "My account", icon: "account", group: "Me" },
   ],

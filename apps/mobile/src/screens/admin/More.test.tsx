@@ -17,7 +17,7 @@ const session: StaffSession = {
 };
 
 /** Every screen a full admin has before HR says anything about leave. */
-const WITHOUT_HR = ["Fees", "People", "SickBay", "Buses", "Behaviour", "Visitors", "Activities", "Inventory", "Operations", "Audit", "Announcements", "Chats", "Leave"];
+const WITHOUT_HR = ["Fees", "People", "SickBay", "Buses", "Behaviour", "Visitors", "Activities", "Inventory", "Operations", "Announcements", "Chats", "Leave"];
 
 describe("which admin screens a person is offered", () => {
   it("is every screen for a full admin, once HR says they approve leave and they apply through it", () => {
@@ -63,7 +63,9 @@ describe("which admin screens a person is offered", () => {
     expect(adminScreensFor(["visitors"]).map((s) => s.to)).toEqual(["Visitors"]);
     expect(adminScreensFor(["activities"]).map((s) => s.to)).toEqual(["Activities"]);
     expect(adminScreensFor(["inventory"]).map((s) => s.to)).toEqual(["Inventory"]);
-    expect(adminScreensFor(["audit"]).map((s) => s.to)).toEqual(["Audit"]);
+  });
+  it("has no audit log: schools do not see it, only the platform console does", () => {
+    expect(ADMIN_SCREENS.map((s) => s.page)).not.toContain("admin/audit");
   });
   it("gives areas with no separate More screen (registers live on Home) an empty More list: attendance", () => {
     expect(adminScreensFor(["attendance"])).toEqual([]);
@@ -102,8 +104,6 @@ describe("the admin More list", () => {
     expect(onOpen).toHaveBeenCalledWith("Activities");
     fireEvent.press(screen.getByLabelText("Inventory"));
     expect(onOpen).toHaveBeenCalledWith("Inventory");
-    fireEvent.press(screen.getByLabelText("Audit log"));
-    expect(onOpen).toHaveBeenCalledWith("Audit");
     fireEvent.press(screen.getByLabelText("Announcements"));
     expect(onOpen).toHaveBeenCalledWith("Announcements");
     fireEvent.press(screen.getByLabelText("Chats"));

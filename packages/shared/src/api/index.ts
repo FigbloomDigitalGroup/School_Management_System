@@ -152,7 +152,6 @@ export { apiArchiveLearningMaterial, apiCreateLearningMaterial, apiSetLearningMa
 export { visitFromApi, apiSubscribeVisits } from "./visitorsApi";
 export * from "./storageApi";
 export { apiFetchMyHomework, apiCreateHomework, apiFetchHomeworkSubjectsForClass } from "./homeworkApi";
-export { auditEventFromApi, API_AUDIT_SEARCH_MAX, AUDIT_SYSTEM_ACTOR } from "./auditApi";
 export { apiCreateStudentAccount, apiFetchStudentAccountStatuses, STUDENT_ACCOUNT_STATUS_CONCURRENCY } from "./studentAccountsApi";
 
 export * from "./orgSignupApi";
@@ -162,4 +161,8 @@ export * from "./bankReconciliationApi";
 export * from "./invoiceDeliveryApi";
 export * from "./teacherReportsApi";
 export * from "./uniformApi";
+export {
+  apiFetchOldImportContext, apiCheckOldBalances, apiImportOldBalances, OLD_BALANCES_PER_CALL,
+  type OldImportContext, type OldImportLearner, type OldImportStop, type OldImportTerm, type OldBalanceCheck, type OldBalancesResult,
+} from "./oldSystemImportApi";
 export * from "./invoiceActionsApi";

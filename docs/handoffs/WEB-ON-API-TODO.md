@@ -255,7 +255,7 @@ Each step builds on the last.
 | `admin/visitors` | admin/Visitors.tsx | visitors[sb] | `/gate-visits` (+advance) | Ready. Poll for updates |
 | `admin/medical` | admin/Medical.tsx | medical, studentHealth (both partly ported) | `/health/*` (sick bay, medical settings, medication) | Nearly ready: finish, then enable |
 | `admin/access` | admin/AccessRoles.tsx | adminAreas[sb] | `/v1/rbac/permissions`, `PUT /v1/rbac/staff-areas`, `/v1/rbac/guardian-access`, `/v1/rbac/org-delegations` | Ready |
-| `admin/audit` | admin/AuditLog.tsx | audit[sb] | none (no read endpoint) | Blocked (C12, FIG-1880) |
+| `admin/audit` | (removed) | audit[sb] | `GET /v1/tenants/{t}/audit-events`, platform super administrators only | Removed 2026-12-22: schools do not see the audit log (migration 196) |
 | `admin/fleet` | inline `DeliveryModeGate` | fleet[sb], routePlanning[sb], routeTrace[sb] | `/vehicles`, `/transport-routes`, `/trips` (events, location), `/learner-transport` | Partial. Poll positions (B7); vehicle and route edits are missing (B11) |
 | `admin/assistant`, `admin/study-helper`, `admin/bloom` | admin/Assistant.tsx, admin/StudyHelper.tsx, bloom/BloomChat.tsx | guide[sb], aiHelper[sb], ai[sb], aiChat[sb], edge[sb] | `/ai/query`, `/ai/status` (contract `bloom-school/1`, chat only, 4,000-character prompts) | Partial. Lesson plans and paper import are not in the contract (C13) |
 

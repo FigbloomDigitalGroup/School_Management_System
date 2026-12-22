@@ -118,6 +118,7 @@ export function Fleet() {
         blurb="Vehicles, routes and who's driving them, plus every bus currently on the road."
         actions={
           <>
+            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/bus-riders-report`)}>Bus riders</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/transport-prices`)}>Transport prices</Button>
             {mayImport && <Button onClick={() => setImportRidersOpen(true)}>Import bus riders</Button>}
             <Button onClick={() => setAddRouteOpen(true)}>+ Add route</Button>

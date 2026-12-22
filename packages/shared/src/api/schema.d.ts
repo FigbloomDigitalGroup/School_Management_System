@@ -1798,7 +1798,7 @@ export interface paths {
         };
         /**
          * List academic terms
-         * @description With academicYearId: by term index; otherwise newest start date first. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Teacher reads (docs/TEACHER-READS.md): a caller without `resource.academics.read` who holds `resource.teaching.read` and teaches reads only the terms of the academic years of the classes they teach (an `academicYearId` outside them gives an empty list); a caller who teaches nothing gets 403.
+         * @description With academicYearId: by term index; otherwise newest start date first. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Teacher reads (docs/TEACHER-READS.md): a caller without `resource.academics.read` who holds `resource.teaching.read` and teaches reads only the terms of the academic years of the classes they teach (an `academicYearId` outside them gives an empty list); a caller who teaches nothing gets 403. An archived term (migration 192) is left out unless `include_archived=true`. The list query changed with that filter, so a cursor issued before this release is refused once (400) and the client starts the list again.
          */
         get: operations["listAcademicTerms"];
         put?: never;
@@ -1854,6 +1854,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/academic-terms/{termId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive an academic term
+         * @description For a term made by mistake. The term leaves the term lists (unless `include_archived=true`), cannot be edited or made current, and gives its slot (year and index) back so the term can be made again. Nothing is deleted. Refused with 409 when it is the current term (make another one current first) and with 409 when any fee, invoice, register, mark, homework, report card, timetable publication or other record names it (the message lists what). 400 when it is already archived. There is no restore. Migration 192.
+         */
+        post: operations["archiveAcademicTerm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/subjects": {
         parameters: {
             query?: never;
@@ -1863,7 +1883,7 @@ export interface paths {
         };
         /**
          * List subjects
-         * @description By name. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). OD-2 read scope: a caller without `resource.academics.read` who teaches (active teaching assignment or class teacher) reads only the subjects of the active teaching assignments and active timetable slots of their classes; a caller who teaches nothing gets 403.
+         * @description By name. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). OD-2 read scope: a caller without `resource.academics.read` who teaches (active teaching assignment or class teacher) reads only the subjects of the active teaching assignments and active timetable slots of their classes; a caller who teaches nothing gets 403. Archived subjects are listed too unless `active=true`; `active=false` lists only the archived ones.
          */
         get: operations["listSubjects"];
         put?: never;
@@ -1893,6 +1913,26 @@ export interface paths {
          * @description Partial update; at least one field is required and a field left out keeps its value (null clears a nullable one). Changes the code, name, level, year range or core flag. Each year bound is 1-12, the lower not above the upper, and both inside the level's own years when a level is set (400). 409 when another subject has the code. An archived subject cannot be changed (400).
          */
         patch: operations["updateSubject"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/subjects/{subjectId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a subject
+         * @description The subject stops being taught. In the same transaction its active teaching assignments (in every class) and its active timetable periods end, so it leaves the teachers' lists and the class timetables. Exams, marks, homework, materials, report cards and every other record are kept and keep showing the subject's name. The subject's code stays taken, and an archived subject cannot be edited or given new teachers or timetable periods (400). 400 when it is already archived. There is no restore.
+         */
+        post: operations["archiveSubject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/tenants/{tenantId}/classes": {
@@ -1951,9 +1991,29 @@ export interface paths {
         put?: never;
         /**
          * Archive a class
-         * @description The class stops running. Refused with 409 while an active learner is still in it (move them first). In the same transaction its active teaching assignments end, and any membership still open for an archived learner is ended. Timetable slots and history are kept. 400 when the class is already archived. There is no restore yet.
+         * @description The class stops running. Refused with 409 while an active learner is still in it (move them first). In the same transaction its active teaching assignments end, and any membership still open for an archived learner is ended. Timetable slots and history are kept. 400 when the class is already archived. `POST .../restore` brings it back.
          */
         post: operations["archiveSchoolClass"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/classes/{classId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore an archived class
+         * @description The class runs again and shows in the class lists. Only the class itself comes back: the teaching assignments and learner memberships that archiving ended stay ended (give the teachers the class again, and place the learners in it again). Its timetable periods and every record kept at archive time are still there. A class name cannot clash, because archived classes keep their name. 400 when the class is not archived. A step beyond owner decision N10 (archive without unarchive), taken at the owner's request for classes only.
+         */
+        post: operations["restoreSchoolClass"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5649,6 +5709,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/learner-transport/{learnerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The bus one learner rides now
+         * @description The record `PUT /learner-transport` answers (the learner, the route, the stop and the trip, by id), or `null` when the learner does
+         *     not ride. Any learner of the school is answered, including one who has left (archived); a learner who is not in this school is
+         *     `404`, never `null`. The office only (`resource.transport.read`); the permission is checked before the path id is read, so a
+         *     refused caller never learns a `400`.
+         */
+        get: operations["transportGetLearnerTransport"];
+        put?: never;
+        post?: never;
+        /**
+         * Take a learner off the bus
+         * @description Deletes the learner's route, stop and trip, so billing, the riders lists and the trip boarding rules no longer see them; an invoice
+         *     already written is not touched. Idempotent: `204` whether the learner was on a bus or not, and only a real removal is audited
+         *     (`transport.learner.unassigned`, with the route, stop and trip the learner had). Any learner of the school can be taken off,
+         *     including one who has left (archived); a learner who is not in this school is `404`. Needs `resource.transport.write`, checked
+         *     before the path id is read. Put the learner back with `PUT /learner-transport`.
+         */
+        delete: operations["transportUnassignLearner"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/trips": {
         parameters: {
             query?: never;
@@ -5987,7 +6078,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export school analytics report as JSON or CSV */
+        /**
+         * Export school analytics report or full_school archive as JSON, CSV, XLSX or DOCX
+         * @description When `kind=full_school`, exports a record-level school archive across 16 sections (summary, academic years, terms, classes, subjects, staff, learners, guardians, enrolments, marks, attendance, invoices, payments, boarding, exeats, and library loans). `xlsx` returns a multi-sheet workbook (one sheet per section); `json` returns `format_version: 2` structured records; `csv` returns a flattened formula-safe table; `docx` returns a multi-section document. Requires `resource.school_profile.write` for `full_school`.
+         */
         get: operations["exportAnalyticsReport"];
         put?: never;
         post?: never;
@@ -6592,7 +6686,10 @@ export interface paths {
         /** List report export jobs */
         get: operations["listReportExportJobs"];
         put?: never;
-        /** Enqueue an asynchronous XLSX, DOCX, CSV or JSON report export job */
+        /**
+         * Enqueue an asynchronous XLSX, DOCX, CSV or JSON report export job
+         * @description When `dataset=full_school`, generates a record-level multi-section school archive (multi-sheet XLSX, `format_version: 2` JSON, flattened formula-safe CSV, or multi-section DOCX) across 16 explicit allowlisted sections (requires `resource.school_profile.write`).
+         */
         post: operations["createReportExportJob"];
         delete?: never;
         options?: never;
@@ -7892,8 +7989,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The school's audit log (business events, newest first)
-         * @description The school audit log (docs/SCHOOL-AUDIT.md), for a full administrator and for whoever holds the Audit area. Business events of THIS school only: people and setup, access changes, academic, financial, health, transport, communication and operations. Sign-in, session and two-step events, refusals, read events, personal settings and every kind of event not listed on purpose are never returned, and neither is the event's `detail` or the IP address: a row says what happened, who did it and when. `category` narrows to one of the eight; `since` is a day, yyyy-mm-dd (from 00:00 UTC); `search` matches who did it and the event's words, case-insensitively, as plain text (no wildcards). Newest first. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor` (bound to the school and to every filter), fixed sort (`sort` is refused).
+         * A school's audit log (business events, newest first; platform super administrators only)
+         * @description A school's audit log (docs/SCHOOL-AUDIT.md). Schools do not see it: since migration 196 only a platform super administrator holds resource.audit.read (a school administrator and a holder of the Audit area get the audited 403). Business events of THIS school only: people and setup, access changes, academic, financial, health, transport, communication and operations. Sign-in, session and two-step events, refusals, read events, personal settings and every kind of event not listed on purpose are never returned, and neither is the event's `detail` or the IP address: a row says what happened, who did it and when. `category` narrows to one of the eight; `since` is a day, yyyy-mm-dd (from 00:00 UTC); `search` matches who did it and the event's words, case-insensitively, as plain text (no wildcards). Newest first. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor` (bound to the school and to every filter), fixed sort (`sort` is refused).
          */
         get: operations["schoolAuditEvents"];
         put?: never;
@@ -9301,7 +9398,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Bulk import opening arrears balances for learners in a term */
+        /**
+         * Bulk import opening arrears balances for learners in a term
+         * @description Adds opening arrears charges to each matched active learner's live invoice for the term (creating the invoice when absent). Duplicate rows within the same batch or matching an existing non-voided arrears import for the same `(term_id, learner_id, amount_minor, reason)` are skipped rather than double-charged. Supports an optional `Idempotency-Key` header for safe client retries.
+         */
         post: operations["importFinanceArrears"];
         delete?: never;
         options?: never;
@@ -10591,6 +10691,11 @@ export interface components {
             /** Format: date */
             ends_on: string;
             is_current: boolean;
+            /**
+             * Format: date-time
+             * @description When the term was archived (migration 192). Null for a live term.
+             */
+            archived_at?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -19788,6 +19893,7 @@ export interface operations {
         parameters: {
             query?: {
                 academicYearId?: string;
+                include_archived?: boolean;
                 /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
@@ -19967,9 +20073,46 @@ export interface operations {
             422: components["responses"]["IdempotencyKeyReused"];
         };
     };
+    archiveAcademicTerm: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                termId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        term: components["schemas"]["AcademicTerm"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
     listSubjects: {
         parameters: {
             query?: {
+                active?: boolean;
                 /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
                 limit?: components["parameters"]["PageLimit"];
                 /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
@@ -20080,6 +20223,41 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    archiveSubject: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                subjectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        subject: components["schemas"]["Subject"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["IdempotencyKeyReused"];
         };
     };
     listSchoolClasses: {
@@ -20264,6 +20442,41 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    restoreSchoolClass: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                classId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        school_class: components["schemas"]["SchoolClass"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["IdempotencyKeyReused"];
         };
     };
@@ -29422,6 +29635,66 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    transportGetLearnerTransport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The learner's bus, or null when the learner does not ride */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        assignment: components["schemas"]["LearnerTransport"] | null;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    transportUnassignLearner: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The learner is not on a bus (taken off now, or was not on one) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     transportListTrips: {
@@ -39017,6 +39290,8 @@ export interface operations {
             header?: {
                 /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
                 "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
                 tenantId: string;
@@ -39042,6 +39317,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["IdempotencyKeyReused"];
         };
     };
     financeListUniformItems: {

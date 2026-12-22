@@ -50,14 +50,14 @@ describe("access capabilities", () => {
 });
 
 describe("admin areas, one person at a time", () => {
-  it("reads every page of who holds areas, in the catalogue's order, one entry per person", async () => {
+  it("reads every page of who holds areas, in the catalogue's order, one entry per person, and drops the retired audit area", async () => {
     boot({
       "GET /v1/rbac/staff-areas": (call) => call.query.get("cursor") === "c2"
-        ? { body: { tenantId: T, items: [{ userId: U2, areas: ["audit"] }], page: page() } }
+        ? { body: { tenantId: T, items: [{ userId: U2, areas: ["audit", "leave"] }], page: page() } }
         : { body: { tenantId: T, items: [{ userId: U1, areas: ["attendance", "fees"] }], page: page("c2") } },
     });
     const areas = await apiFetchStaffAreas();
-    expect([...areas]).toEqual([[U1, ["fees", "attendance"]], [U2, ["audit"]]]);
+    expect([...areas]).toEqual([[U1, ["fees", "attendance"]], [U2, ["leave"]]]);
     expect(api.callsTo("GET /v1/rbac/staff-areas")).toHaveLength(2);
     expect(api.callsTo("GET /v1/rbac/staff-areas")[0]!.query.get("limit")).toBe("200");
   });

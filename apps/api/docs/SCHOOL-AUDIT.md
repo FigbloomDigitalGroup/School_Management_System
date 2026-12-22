@@ -1,5 +1,12 @@
 # The school's audit log
 
+> **Schools do not see it (2026-12-22, migration 196).** The owner decided schools should not see the audit log. Migration 196
+> takes `resource.audit.read` from the `school_admin` role, and the API no longer adds it for a full administrator or for the
+> Audit area (`src/modules/rbac/authorize.ts`), so only a platform super administrator reads `GET /v1/tenants/{tenantId}/audit-events`;
+> Figbloom staff normally use the platform console's Audit trail (`GET /v1/platform/audit-events`). The web page `admin/audit`, its
+> phone screen and the Audit area on Access & roles are removed. The area name `audit` stays known to the API (grants already stored,
+> the delegable list of migrations 025 and 026) and opens nothing. What the function returns, below, is unchanged.
+
 Written 2026-11-25. What a school administrator (or a holder of the Audit area) can read of the audit trail, how the
 database decides it, and what stays closed. Found while putting the web page `admin/audit` on the API build: the Supabase
 page reads its own `audit_events` table; the API had no read at all (the table `security_audit_events` has no `SELECT`
@@ -7,17 +14,13 @@ grant for the runtime role, and only `org_my_audit_events` read it, for an organ
 
 ## Who may read it
 
-The permission `resource.audit.read` (migration 106), held by:
+The permission `resource.audit.read` (migration 106), held since migration 196 by a platform super administrator only (the
+`super_admin` role row).
 
-| Who | How |
-|---|---|
-| a full school administrator | the `school_admin` role row, and the explicit administrator list in `loadEffectivePermissions` |
-| a teacher or staff member given the **Audit** area | `area.audit` (it was in the catalogue since migration 001 and in the delegable areas, but nothing used it) implies `resource.audit.read` (`AUDIT_AREA_IMPLIED`) |
-| an organisation administrator acting for the school | only through a delegation that includes `area.audit`; the same implication applies |
-| a platform super administrator | the `super_admin` role row |
-
-Everyone else (a parent, a student, a driver, a teacher without the area, a holder of another area) gets the audited 403.
-Another school's administrator is refused by path and by `X-Tenant-Id`.
+Everyone at a school gets the audited 403: a school administrator (migration 196 removed the `school_admin` role row, and the
+explicit administrator list in `loadEffectivePermissions` no longer names it), a teacher or staff member given the **Audit** area
+(`area.audit` implies nothing any more), an organisation administrator with a delegation that includes `area.audit`, a parent, a
+student, a driver, a teacher, a holder of another area.
 
 ## The read
 

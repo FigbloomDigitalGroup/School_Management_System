@@ -258,7 +258,7 @@ export function Fees() {
             />
             <p className="mt-2 text-[12px] leading-relaxed text-ink-faint">
               Two payments crossed (cash at the desk while an M-Pesa prompt was waiting), or a charge was cancelled after the
-              invoice was paid. Refund the family or agree to carry it forward; each overpayment is in the audit log.
+              invoice was paid. Refund the family or agree to carry it forward.
             </p>
           </div>
         )}
