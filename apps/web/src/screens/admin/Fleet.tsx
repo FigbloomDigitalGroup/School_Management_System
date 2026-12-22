@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { Route, Vehicle } from "@figbloom/shared";
+import { adminAccessFor, peopleCapabilities, type Route, type Vehicle } from "@figbloom/shared";
 import { acknowledgeAlert, apiListStopsWithBands, assignDriver, FLEET_ALERT_LABEL, createRoute, createVehicle, fleetCapabilities, formatMoney, listAlerts, listAssignments, listDrivers, listRouteStops, listRoutes, listVehicles, listBusesOnRoutes, type BusOnRoute, replaceRouteStops, subscribeVehicleAlerts, type AlertRow, type AssignmentRow, type DriverOption } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { FleetLiveMap } from "../../components/fleet/FleetLiveMap";
@@ -19,6 +19,8 @@ import { RouteRiderTrips } from "../../components/fleet/RouteRiderTrips";
 import { loadAllFareBands } from "../../components/fleet/fareBandLoad";
 import { LiveBusRiders } from "../../components/fleet/LiveBusRiders";
 import { bandPickerOptions, bandToSend } from "./TransportPricesView";
+import { ImportLearnerUpdatesModal } from "./ImportLearnerUpdatesModal";
+import { resultMessage as learnerUpdatesResultMessage } from "./LearnerUpdatesImportView";
 
 interface FleetData {
   vehicles: Vehicle[];
@@ -63,14 +65,19 @@ export function Fleet() {
   const toast = useToast();
   const navigate = useNavigate();
   const caps = fleetCapabilities();
-  const { profile, tenant } = useTenantSession();
+  const { profile, tenant, adminAreas, actingForTenant, delegatedOrgConsole } = useTenantSession();
+  // Importing riders is the learner import's right, so it is offered to exactly the people the People page offers its imports to.
+  const mayImport = peopleCapabilities().importByAreaHolders || adminAccessFor(profile.role, adminAreas, actingForTenant, delegatedOrgConsole) === "all";
   const [refreshKey, setRefreshKey] = useState(0);
+  // Bumped when riders were imported, so a route card that is open reads its riders again.
+  const [ridersKey, setRidersKey] = useState(0);
   // first load only: a refresh (alerts, saved stops) must not blank the page and remount the live map
   const { data, error } = useAsync(() => fetchFleet(tenant.id), [tenant.id, refreshKey], { cache: false });
   const refresh = () => setRefreshKey((k) => k + 1);
 
   const [addVehicleOpen, setAddVehicleOpen] = useState(false);
   const [addRouteOpen, setAddRouteOpen] = useState(false);
+  const [importRidersOpen, setImportRidersOpen] = useState(false);
   const [openRouteId, setOpenRouteId] = useState<string | null>(null);
   const [acking, setAcking] = useState<string | null>(null);
 
@@ -112,6 +119,7 @@ export function Fleet() {
         actions={
           <>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/transport-prices`)}>Transport prices</Button>
+            {mayImport && <Button onClick={() => setImportRidersOpen(true)}>Import bus riders</Button>}
             <Button onClick={() => setAddRouteOpen(true)}>+ Add route</Button>
             <Button variant="accent" onClick={() => setAddVehicleOpen(true)}>+ Add vehicle</Button>
           </>
@@ -223,7 +231,7 @@ export function Fleet() {
                 <ol className="grid gap-2">
                   {data.routes.map((r) => (
                     <RouteCard
-                      key={r.id}
+                      key={`${r.id}-${ridersKey}`}
                       route={r}
                       tenantId={tenant.id}
                       open={openRouteId === r.id}
@@ -286,6 +294,19 @@ export function Fleet() {
         toast={toast}
         onCreated={() => { toast("Route added"); refresh(); }}
       />
+      {importRidersOpen && (
+        <ImportLearnerUpdatesModal
+          tenantId={tenant.id}
+          mode="bus"
+          onClose={() => setImportRidersOpen(false)}
+          onImported={(result) => {
+            setImportRidersOpen(false);
+            toast(learnerUpdatesResultMessage(result));
+            setRidersKey((k) => k + 1);
+            refresh();
+          }}
+        />
+      )}
     </>
   );
 }
