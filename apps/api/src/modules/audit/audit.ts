@@ -294,6 +294,7 @@ export type SecurityEventType =
   | "auth.mfa.recovery_regenerated"
   | "auth.mfa.throttled"
   | "transport.learner.assigned"
+  | "transport.learner.unassigned"
   | "transport.trip.started"
   | "transport.trip.completed"
   | "transport.incident.acknowledged"
