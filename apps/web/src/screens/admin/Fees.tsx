@@ -24,6 +24,7 @@ import { SignTermInvoices } from "../../components/signatures/InvoiceSignatures"
 import { TermReceipts } from "../../components/signatures/ReceiptSignatures";
 import { FeeItemsEditor } from "./FeeItemsEditor";
 import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
+import { MissedFeesModal } from "./MissedFees";
 import { SellUniformModal } from "./UniformSale";
 import { InvoiceModal } from "./InvoiceActions";
 import { ArrearsCarryForwardModal, ArrearsImportModal } from "./SchoolOperations";
@@ -74,6 +75,7 @@ export function Fees() {
   const [reviewedIds, setReviewedIds] = useState<Set<string>>(new Set());
   const [editingItems, setEditingItems] = useState(false);
   const [billing, setBilling] = useState(false);
+  const [addingMissed, setAddingMissed] = useState(false);
   const [carryForwardOpen, setCarryForwardOpen] = useState(false);
   const [importArrearsOpen, setImportArrearsOpen] = useState(false);
   const [recording, setRecording] = useState<{ invoice?: PayableInvoice; proof?: PendingProof } | null>(null);
@@ -89,6 +91,7 @@ export function Fees() {
 
   function done(message: string) {
     setBilling(false);
+    setAddingMissed(false);
     setRecording(null);
     refresh();
     toast(message);
@@ -150,6 +153,7 @@ export function Fees() {
             <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>
             <Button onClick={() => setImportArrearsOpen(true)} disabled={!term}>Import arrears (CSV)</Button>
             <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
+            <Button onClick={() => setAddingMissed(true)} disabled={!term || !figures || figures.invoices === 0}>Add missed fees</Button>
             {caps.invoiceSignatures && term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
             <Button variant="accent" onClick={() => setRecording({})} disabled={!term}>Record a payment</Button>
           </>
@@ -341,6 +345,16 @@ export function Fees() {
           country={tenant.country}
           onClose={() => setBilling(false)}
           onBilled={done}
+        />
+      )}
+
+      {addingMissed && term && (
+        <MissedFeesModal
+          term={term}
+          tenantId={tenant.id}
+          country={tenant.country}
+          onClose={() => setAddingMissed(false)}
+          onDone={done}
         />
       )}
 
