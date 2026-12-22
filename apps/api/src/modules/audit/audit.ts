@@ -134,6 +134,7 @@ export type SecurityEventType =
   | "finance.transport_fare_band.created"
   | "finance.transport_fare_band.updated"
   | "finance.term.billed"
+  | "finance.term.missed_fees_added"
   | "finance.invoice.due_date_changed"
   | "finance.invoice.voided"
   | "finance.invoice.adjusted"

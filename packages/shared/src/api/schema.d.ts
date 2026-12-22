@@ -3782,6 +3782,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/terms/{termId}/missed-fees-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview adding missed fees to a billed term
+         * @description Billing skips every learner who already has the term's invoice, so a fee added to the structure after billing, an optional fee chosen after billing, an activity joined or a bus taken after billing never reaches that invoice. This uses the same planner as billing for those learners and writes nothing: per learner, the lines the rules give them that their live invoice does not carry (a fee counts as carried when the invoice has a line of that fee in this term; a yearly fee already billed in the academic year is skipped as in billing). A line whose NAME the invoice already carries (case and spaces ignored) is not added and is listed in `same_name`: the mark of a class or boarding change after billing, where adding would bill one thing twice. `fee_ids` (optional, comma-separated, at most 100) limits the preview to those fees; an id that is not a fee of this school is a 400. `problems` lists only riders whose transport line would be added and cannot be priced; the run refuses while any is left for the fees it adds. A term with no active fee items, or none of the chosen fees in it, is a 400. Permissions: `resource.finance.read`.
+         */
+        get: operations["financeMissedFeesPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/reports/fee-structure": {
         parameters: {
             query?: never;
@@ -3856,6 +3876,26 @@ export interface paths {
          * @description The SERVER computes every total: for each active learner, the sum of the term's active fee items that apply (all; boarders; day; the form level of the learner's class in the term's academic year). A learner already billed for the term is skipped and a zero total creates no invoice, so repeating a run is safe and concurrent runs never double-bill. Each invoice keeps snapshot lines. The client cannot supply totals. Permissions: `resource.finance.read` and `resource.finance.write` come from school administrators and holders of the Fees admin area (or its delegation). `resource.finance.administer` (charges, total adjustments, voids, proof rejection, AI helper settings) is for school administrators only and is NOT implied by the Fees area.
          */
         post: operations["financeBillTerm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/missed-fees-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add missed fees to a billed term
+         * @description Adds, to each live invoice of the term, the lines of the chosen fees (`fee_ids`) that the missed-fees preview shows as missing, decided again by the server under billing's lock (the client sends no amounts). Lines are snapshotted like billing's (name, amount, heading) and carry the run's id (`missed_fees_run_id` on the invoice's lines); the database derives the new total. An invoice that already has payments takes them too: its balance goes up and nothing paid moves. A voided invoice is never changed, and a learner with no invoice is left to a billing run. A second run adds nothing (the lines are there). A new comer charged a new-comers-only fee has their new-admission tick cleared, as billing does. Refused with a 422 that lists them while a line to add cannot be priced. One audit event, `finance.term.missed_fees_added`. Permissions: `resource.finance.write` (the same as a billing run: every amount comes from the fee structure).
+         */
+        post: operations["financeAddMissedFees"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12257,6 +12297,11 @@ export interface components {
             category_name?: string | null;
             /** @description The heading's sort order when the term was billed (0 for a line without a category). Always present in answers. */
             category_order?: number;
+            /**
+             * Format: uuid
+             * @description The "Add missed fees" run that added this line after the invoice was billed (migration 195); null when the line was billed with the invoice. Always present in invoice detail answers.
+             */
+            missed_fees_run_id?: string | null;
         };
         FinanceCharge: {
             /** Format: uuid */
@@ -12410,6 +12455,77 @@ export interface components {
                 total_minor: number;
             }[];
             /** @description What a run could not price (transport riders with no stop, a stop with no fare band, a switched-off band, a one-way rider on a band with no one-way price). A non-empty list makes the run refuse with a 422 that lists the same problems. */
+            problems: {
+                code: string;
+                message: string;
+                count: number;
+            }[];
+        };
+        /** @description What adding missed fees to a billed term would write. Nothing is written by the preview. */
+        FinanceMissedFeesPreview: {
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            /** @description Invoices that would gain at least one line. */
+            invoices: number;
+            lines: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            total_minor: number;
+            /** @description Of those invoices, how many already have money paid on them (their balance goes up). */
+            paid_invoices: number;
+            /** @description Learners who would be charged a new-comers-only fee (their new-admission tick is cleared by the run). */
+            new_comers_charged: number;
+            /** @description Active learners with no invoice for the term whom billing would bill now. A billing run writes theirs, not this run. */
+            not_billed: number;
+            by_fee: {
+                /** Format: uuid */
+                fee_id: string;
+                name: string;
+                /** Format: uuid */
+                category_id: string | null;
+                category_name: string | null;
+                category_order: number;
+                learners: number;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                total_minor: number;
+            }[];
+            /** @description Each learner whose invoice would gain lines, by class then name (at most 1000; `learners_cut` says when there are more). */
+            learners: {
+                /** Format: uuid */
+                learner_id: string;
+                full_name: string;
+                class_name: string | null;
+                /** Format: uuid */
+                invoice_id: string;
+                /** @description What is already paid on the invoice, in minor units. */
+                paid_minor: number;
+                /** @description What the lines add, in minor units. */
+                total_minor: number;
+                lines: {
+                    /** Format: uuid */
+                    fee_id: string;
+                    name: string;
+                    category_name: string | null;
+                    /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                    amount_minor: number;
+                }[];
+            }[];
+            learners_cut: boolean;
+            /** @description Lines NOT added because the invoice already has a line of the same name (a class or boarding change after billing?). At most 200; `same_name_count` counts all. */
+            same_name: {
+                /** Format: uuid */
+                learner_id: string;
+                full_name: string;
+                class_name: string | null;
+                /** Format: uuid */
+                fee_id: string;
+                name: string;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                amount_minor: number;
+            }[];
+            same_name_count: number;
+            /** @description Lines that would be added and cannot be priced (transport riders with no stop, a stop with no fare band, a switched-off band, a one-way rider on a band with no one-way price). The run refuses with a 422 while any is left for the fees it adds. */
             problems: {
                 code: string;
                 message: string;
@@ -12678,6 +12794,20 @@ export interface components {
             nothing_to_bill: number;
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
             total_minor: number;
+            /** @description Learners whose new-admission tick this run cleared because they were charged a new-comers-only fee. Present only when more than 0. */
+            new_admissions_cleared?: number;
+        };
+        FinanceMissedFeesRun: {
+            /** Format: uuid */
+            missed_fees_run_id: string;
+            invoices_changed: number;
+            lines_added: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            total_minor: number;
+            /** @description Of the invoices changed, how many already had money paid on them (their balance went up). */
+            paid_invoices_changed: number;
+            /** @description Lines not added because the invoice already has a line of the same name. */
+            same_name_skipped: number;
             /** @description Learners whose new-admission tick this run cleared because they were charged a new-comers-only fee. Present only when more than 0. */
             new_admissions_cleared?: number;
         };
@@ -13020,6 +13150,11 @@ export interface components {
             /** Format: uuid */
             term_id: string;
             due_on: string;
+        };
+        FinanceMissedFeesRunRequest: {
+            /** Format: uuid */
+            term_id: string;
+            fee_ids: string[];
         };
         FinanceDueDateRequest: {
             due_on: string;
@@ -24807,6 +24942,41 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    financeMissedFeesPreview: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated fee ids (at most 100) to limit the preview to. */
+                fee_ids?: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                termId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        missed_fees_preview: components["schemas"]["FinanceMissedFeesPreview"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     financeFeeStructureReport: {
         parameters: {
             query: {
@@ -24939,6 +25109,42 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["BillingProblems"];
+        };
+    };
+    financeAddMissedFees: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceMissedFeesRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        missed_fees_run: components["schemas"]["FinanceMissedFeesRun"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["BillingProblems"];
         };
     };

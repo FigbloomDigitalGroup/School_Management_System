@@ -215,6 +215,7 @@
   "finance.reconciliation.resolved": "financial",
   "finance.reconciliation.run": "financial",
   "finance.term.billed": "financial",
+  "finance.term.missed_fees_added": "financial",
   "finance.uniform.item_created": "financial",
   "finance.uniform.item_updated": "financial",
   "finance.uniform.sale_voided": "financial",
