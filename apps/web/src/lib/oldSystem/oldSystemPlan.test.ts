@@ -3,8 +3,8 @@ import { buildClassIndex } from "../studentImport";
 import type { OldGuardian, OldLedger, OldRider, OldStudent } from "./oldSystemFiles";
 import { stageKey } from "./oldSystemFiles";
 import {
-  activityItems, balancesStep, classOf, guardiansCsv, guardiansStep, learnersStep, madeUpEmail, placeholderName, ridersOf, skippedLearners, stageSummaries,
-  updatesCsv, updatesStep, type OldFiles, type SchoolLearner, type SchoolNow,
+  activityItems, balancesStep, changesOf, classOf, guardiansCsv, guardiansStep, learnersStep, madeUpEmail, placeholderName, ridersOf, skippedLearners, stageSummaries,
+  UPDATE_FILE_CHANGES, UPDATE_FILE_ROWS, updateParts, updatesCsv, updatesStep, type OldFiles, type SchoolLearner, type SchoolNow, type UpdateRow,
 } from "./oldSystemPlan";
 
 // Made-up people only.
@@ -220,6 +220,31 @@ describe("updatesStep / updatesCsv", () => {
     const step = updatesStep(files, now, choices);
     expect(updatesCsv(step.rows)).toBe("admission_no,religion,date_of_birth,route,stop,trip,activities\nA,Christian,2016-01-02,Route 1,Kag,two_way,Ballet;Karate\nB,,,,,,Ballet");
     expect(updatesCsv([{ line: 2, admissionNo: "B", activities: ["Ballet"] }])).toBe("admission_no,activities\nB,Ballet");
+  });
+});
+
+describe("changesOf / updateParts", () => {
+  it("counts a row at the most it can change: details once, the bus once, each activity", () => {
+    expect(changesOf({ line: 2, admissionNo: "A", religion: "Christian", dateOfBirth: "2016-01-02", route: "R", stop: "S", trip: "two_way", activities: ["Ballet", "Karate"] })).toBe(4);
+    expect(changesOf({ line: 2, admissionNo: "A", religion: "Christian" })).toBe(1);
+    expect(changesOf({ line: 2, admissionNo: "A" })).toBe(0);
+  });
+
+  it("cuts the rows, in order, so no part has more rows or changes than the API takes", () => {
+    const rows: UpdateRow[] = Array.from({ length: 7 }, (_, i) => ({ line: i + 2, admissionNo: `A${i}`, route: "R", stop: "S", trip: "two_way", activities: i === 3 ? ["Ballet", "Karate"] : [] }));
+    // rows: 1 1 1 3 1 1 1 changes; at most 3 rows and 4 changes a part
+    const parts = updateParts(rows, 3, 4);
+    expect(parts.map((p) => p.map((r) => r.admissionNo))).toEqual([["A0", "A1", "A2"], ["A3", "A4"], ["A5", "A6"]]);
+    expect(updateParts(rows).length).toBe(1);
+    expect(updateParts([])).toEqual([]);
+  });
+
+  it("by default a part has at most 1,000 rows (the API's limit) and 500 changes (a save that fits in a request's time)", () => {
+    expect([UPDATE_FILE_ROWS, UPDATE_FILE_CHANGES]).toEqual([1000, 500]);
+    const quiet: UpdateRow[] = Array.from({ length: 2500 }, (_, i) => ({ line: i + 2, admissionNo: `A${i}` }));
+    expect(updateParts(quiet).map((p) => p.length)).toEqual([1000, 1000, 500]);
+    const busy: UpdateRow[] = Array.from({ length: 900 }, (_, i) => ({ line: i + 2, admissionNo: `B${i}`, religion: "Christian", route: "R", stop: "S", trip: "two_way", activities: ["Ballet"] }));
+    expect(updateParts(busy).map((p) => p.length)).toEqual([166, 166, 166, 166, 166, 70]);
   });
 });
 

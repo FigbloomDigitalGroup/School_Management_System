@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  ImportRejectedError, apiApplyGuardianImport, apiCheckOldBalances, apiFetchOldImportContext, apiImportLearners, apiImportOldBalances, apiPreviewGuardianImport,
-  formatMoney, localDay, peopleErrorText, toCsv, userMessage,
-  type GuardianImportPreview, type OldBalanceCheck,
+  ImportRejectedError, apiApplyGuardianImport, apiApplyLearnerUpdatesImport, apiCheckOldBalances, apiFetchOldImportContext, apiImportLearners, apiImportOldBalances,
+  apiPreviewGuardianImport, apiPreviewLearnerUpdatesImport, formatMoney, localDay, peopleErrorText, toCsv, userMessage,
+  type GuardianImportPreview, type LearnerUpdatesImportResult, type OldBalanceCheck,
 } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Badge } from "../../components/ui/Badge";
@@ -14,8 +14,8 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useToast } from "../../components/ui/Toast";
 import { readOldFile, type OldFile } from "../../lib/oldSystem/oldSystemFiles";
 import {
-  OLD_BALANCE_REASON, activityItems, balancesStep, guardiansCsv, guardiansStep, learnersStep, skippedLearners, stageSummaries, updatesCsv, updatesStep,
-  type OldFiles, type SchoolNow,
+  OLD_BALANCE_REASON, activityItems, balancesStep, guardiansCsv, guardiansStep, learnersStep, skippedLearners, stageSummaries, updateParts, updatesCsv, updatesStep,
+  type OldFiles, type SchoolNow, type UpdateRow,
 } from "../../lib/oldSystem/oldSystemPlan";
 import { readTableFile, UnreadableFileError } from "../../lib/oldSystem/tableFiles";
 import { refetch, useQuery } from "../../lib/queryCache";
@@ -23,7 +23,8 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { buildClassIndex } from "../../lib/studentImport";
 import { canImport, errorsNote, noticeLines, planLines, readyLine } from "./GuardianImportView";
 import {
-  KIND_LABEL, balancesReady, defaultTerm, fileLine, rowNotes, sourceOf, stageStopNames, stopLabel, stopWarnings, suggestedStop, termLabel,
+  KIND_LABEL, balancesReady, canSaveUpdates, defaultTerm, fileLine, rowNotes, sourceOf, stageStopNames, stopLabel, stopWarnings, suggestedStop, termLabel,
+  updateCountLines, updateNotices, updateProblems, updatesChecked, updatesReadyLine, updatesSavedLine, type CheckedPart,
 } from "./OldSystemImportView";
 
 const CHECKBOX_STYLE = { accentColor: "#17402A" };
@@ -177,7 +178,6 @@ export function OldSystemImport() {
   const updates = useMemo(() => (school ? updatesStep(files, school, { stageStops, activityItems: ticked }) : null), [files, school, stageStops, ticked]);
   const balances = useMemo(() => (school ? balancesStep(files, school) : null), [files, school]);
   const gCsv = useMemo(() => (guardians ? guardiansCsv(guardians.rows) : ""), [guardians]);
-  const uCsv = useMemo(() => (updates ? updatesCsv(updates.rows) : ""), [updates]);
   const skipped = skippedLearners(files);
 
   // ---------------------------------------------------------------- 1. learners
@@ -231,6 +231,64 @@ export function OldSystemImport() {
       setGProblem(`Import failed: ${peopleErrorText(err)}`);
     } finally {
       setBusy(null);
+    }
+  }
+
+  // ---------------------------------------------------------------- 3. bus, activities and other details
+  // The update file goes to the Update learners import (preview, then apply), cut into parts (1,000 rows, 500 changes each: updateParts).
+  // A row the check finds a problem with stops the whole file, so the person may leave those learners out and save the rest.
+  const [uLeftOut, setULeftOut] = useState<ReadonlySet<string>>(new Set());
+  const uRows = useMemo(() => (updates ? updates.rows.filter((r) => !uLeftOut.has(r.admissionNo)) : []), [updates, uLeftOut]);
+  const uCsv = useMemo(() => updatesCsv(uRows), [uRows]);
+  const [uCheck, setUCheck] = useState<{ csv: string; parts: CheckedPart[] } | null>(null);
+  const [uProblem, setUProblem] = useState<string | null>(null);
+  const [uSaved, setUSaved] = useState<string | null>(null);
+  const uFresh = uCheck !== null && uCheck.csv === uCsv;
+  const uChecked = useMemo(() => (uCheck ? updatesChecked(uCheck.parts) : null), [uCheck]);
+  const uProblems = useMemo(() => (uCheck ? updateProblems(uCheck.parts) : null), [uCheck]);
+  const uNotices = useMemo(() => (uCheck ? updateNotices(uCheck.parts) : null), [uCheck]);
+  async function checkUpdates(rows: readonly UpdateRow[] = uRows) {
+    if (rows.length === 0) return;
+    setBusy("updates");
+    setUProblem(null);
+    setUSaved(null);
+    try {
+      const parts: CheckedPart[] = [];
+      for (const part of updateParts(rows)) parts.push({ rows: part, preview: await apiPreviewLearnerUpdatesImport(tenant.id, updatesCsv(part)) });
+      setUCheck({ csv: updatesCsv(rows), parts });
+    } catch (err) {
+      setUCheck(null);
+      setUProblem(peopleErrorText(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+  function leaveOutProblems() {
+    if (!updates || !uProblems || uProblems.admissionNos.length === 0) return;
+    const next = new Set(uLeftOut);
+    for (const a of uProblems.admissionNos) next.add(a);
+    setULeftOut(next);
+    void checkUpdates(updates.rows.filter((r) => !next.has(r.admissionNo)));
+  }
+  async function saveUpdates() {
+    if (!uCheck || !uFresh || !canSaveUpdates(uCheck.parts)) return;
+    const todo = uCheck.parts.filter((p) => p.preview.summary.learners_changed > 0);
+    const done: LearnerUpdatesImportResult[] = [];
+    setBusy("updates");
+    setUProblem(null);
+    try {
+      for (const p of todo) done.push(await apiApplyLearnerUpdatesImport(tenant.id, p.preview.import_id));
+      const line = updatesSavedLine(done);
+      toast(line);
+      setUSaved(line);
+    } catch (err) {
+      setUProblem(done.length > 0
+        ? `Part ${done.length + 1} of ${todo.length} was not saved: ${peopleErrorText(err)} The parts before it were saved (${updatesSavedLine(done)}). Check again to see what is left.`
+        : `Nothing was saved: ${peopleErrorText(err)}`);
+    } finally {
+      setUCheck(null);
+      setBusy(null);
+      reload();
     }
   }
 
@@ -419,7 +477,11 @@ export function OldSystemImport() {
             )}
 
             {(files.riders || files.ledger || files.students) && updates && (
-              <Step n={3} title="Bus, activities and other details">
+              <Step
+                n={3}
+                title="Bus, activities and other details"
+                status={uFresh && uChecked && uChecked.errors === 0 && uChecked.counts.learners_changed === 0 ? <Badge tone="ok">All in</Badge> : undefined}
+              >
                 {stages.length > 0 && (
                   <div className="grid gap-2">
                     <p>
@@ -527,8 +589,47 @@ export function OldSystemImport() {
                   ...(updates.waitingForLearners > 0 ? [`${updates.waitingForLearners.toLocaleString()} learner${updates.waitingForLearners === 1 ? " waits" : "s wait"} for step 1.`] : []),
                 ]} />
                 {updates.rows.length === 0 && <p className="text-[12.5px] text-ink-muted">Nothing to bring in here yet.</p>}
-                {updates.rows.length > 0 && (
+                {uLeftOut.size > 0 && (
+                  <p className="text-[12.5px] text-ink-muted">
+                    Left out because the check found a problem: {[...uLeftOut].slice(0, 10).join(", ")}{uLeftOut.size > 10 ? `, and ${(uLeftOut.size - 10).toLocaleString()} more` : ""}.{" "}
+                    <button type="button" className="font-medium text-leaf underline" onClick={() => { setULeftOut(new Set()); setUCheck(null); }} disabled={disabled}>Put them back</button>
+                  </p>
+                )}
+                {uSaved && !uCheck && <p className="text-[12.5px] font-medium text-ok-ink" role="status">{uSaved} Check again to see that nothing is left.</p>}
+                {uFresh && uCheck && uChecked && (
+                  <div className="grid gap-2 rounded-md bg-sunken px-3 py-2">
+                    <p className="text-[12.5px] font-medium" role="status">{updatesReadyLine(uChecked)}</p>
+                    {uCheck.parts.length > 1 && <p className="text-[12px] text-ink-muted">Checked in {uCheck.parts.length.toLocaleString()} parts, and saved part by part, so each save fits in the time one request may take.</p>}
+                    {uChecked.errors === 0 && <Lines items={updateCountLines(uChecked.counts)} />}
+                    {uProblems && uProblems.lines.length > 0 && (
+                      <ul className="grid gap-0.5 text-[12px] text-warn-ink" aria-label="Problems the check found">
+                        {uProblems.lines.map((l) => <li key={l}>{l}</li>)}
+                        {uProblems.more > 0 && <li>and {uProblems.more.toLocaleString()} more row{uProblems.more === 1 ? "" : "s"}</li>}
+                      </ul>
+                    )}
+                    {uNotices && uNotices.lines.length > 0 && (
+                      <details className="text-[12px] text-ink-muted">
+                        <summary className="cursor-pointer">{(uNotices.lines.length + uNotices.more).toLocaleString()}{uNotices.truncated ? "+" : ""} note{uNotices.lines.length + uNotices.more === 1 && !uNotices.truncated ? "" : "s"} (nothing is stopped by these)</summary>
+                        <ul className="mt-1 grid gap-0.5">
+                          {uNotices.lines.map((l) => <li key={l}>{l}</li>)}
+                          {(uNotices.more > 0 || uNotices.truncated) && <li>and more</li>}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
+                )}
+                <Problem text={uProblem} />
+                {uRows.length > 0 && (
                   <div className="flex flex-wrap gap-2">
+                    <Button onClick={() => void checkUpdates()} disabled={disabled}>{busy === "updates" && !uFresh ? "Checking…" : uFresh ? "Check again" : "Check"}</Button>
+                    {uFresh && uProblems && uProblems.admissionNos.length > 0 && (
+                      <Button onClick={leaveOutProblems} disabled={disabled}>
+                        Leave out {uProblems.admissionNos.length.toLocaleString()} learner{uProblems.admissionNos.length === 1 ? "" : "s"} with a problem
+                      </Button>
+                    )}
+                    <Button variant="accent" onClick={() => void saveUpdates()} disabled={disabled || !uFresh || !uCheck || !canSaveUpdates(uCheck.parts)}>
+                      {busy === "updates" && uFresh ? "Saving…" : "Save"}
+                    </Button>
                     <Button onClick={() => download("learner-updates-from-old-system.csv", uCsv)}>Download the update file</Button>
                   </div>
                 )}

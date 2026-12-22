@@ -1,4 +1,4 @@
-import type { ApiFareBand, OldBalanceCheck, OldImportStop, OldImportTerm } from "@figbloom/shared";
+import type { ApiFareBand, LearnerUpdatesImportPreview, LearnerUpdatesImportResult, OldBalanceCheck, OldImportStop, OldImportTerm } from "@figbloom/shared";
 import { stageKey, type FileProblem, type OldFile } from "../../lib/oldSystem/oldSystemFiles";
 import type { BalanceItem, BalancesStep, GuardianRow, StageSummary, UpdateRow } from "../../lib/oldSystem/oldSystemPlan";
 
@@ -112,6 +112,113 @@ export function stageStopNames(chosen: ReadonlyMap<string, string>, stops: reado
 export function sourceOf(csvLine: number, rows: readonly (GuardianRow | UpdateRow)[]): string {
   const r = rows[csvLine - 2];
   return r ? `Line ${r.line} (${r.admissionNo})` : `Row ${csvLine - 1}`;
+}
+
+// ---------------------------------------------------------------- 3. checking and saving the updates
+
+/** One part of the update file (the API takes at most 1,000 rows and 2,000 changes a file) and what checking it found. */
+export interface CheckedPart {
+  rows: UpdateRow[];
+  preview: LearnerUpdatesImportPreview;
+}
+
+const COUNT_KEYS = ["learners_changed", "unchanged_rows", "details_changed", "class_placed", "bus_set", "activities_added", "houses_allocated"] as const;
+export type UpdateCounts = Record<(typeof COUNT_KEYS)[number], number>;
+
+function addUp(list: readonly Partial<UpdateCounts>[]): UpdateCounts {
+  const out = Object.fromEntries(COUNT_KEYS.map((k) => [k, 0])) as UpdateCounts;
+  for (const c of list) for (const k of COUNT_KEYS) out[k] += c[k] ?? 0;
+  return out;
+}
+
+export interface UpdatesChecked {
+  rows: number;
+  /** Rows with a problem: while there is one, nothing is saved. */
+  errors: number;
+  counts: UpdateCounts;
+}
+
+/** What checking every part found, added up. */
+export function updatesChecked(parts: readonly CheckedPart[]): UpdatesChecked {
+  return {
+    rows: parts.reduce((n, p) => n + p.preview.row_count, 0),
+    errors: parts.reduce((n, p) => n + p.preview.error_count, 0),
+    counts: addUp(parts.map((p) => p.preview.summary)),
+  };
+}
+
+/** Saving is on only when no part has a problem and something would change. */
+export function canSaveUpdates(parts: readonly CheckedPart[] | null | undefined): boolean {
+  if (!parts || parts.length === 0) return false;
+  const c = updatesChecked(parts);
+  return c.errors === 0 && c.counts.learners_changed > 0;
+}
+
+export function updatesReadyLine(c: UpdatesChecked): string {
+  if (c.errors > 0) {
+    return `${plural(c.errors, "row has a problem", "rows have a problem")}: nothing is saved until ${c.errors === 1 ? "it is" : "they are"} fixed or left out.`;
+  }
+  if (c.counts.learners_changed === 0) return "Nothing to change: the school already has all of it.";
+  return `Ready to save: ${plural(c.counts.learners_changed, "learner")} to change.`;
+}
+
+/** What saving would change (or changed), in plain words. */
+export function updateCountLines(c: UpdateCounts): string[] {
+  const lines: string[] = [];
+  if (c.bus_set > 0) lines.push(`${plural(c.bus_set, "learner")} put on their bus stop.`);
+  if (c.activities_added > 0) lines.push(`${plural(c.activities_added, "activity membership")} added.`);
+  if (c.details_changed > 0) lines.push(`Religion or date of birth filled in for ${plural(c.details_changed, "learner")}.`);
+  if (c.unchanged_rows > 0) lines.push(`${plural(c.unchanged_rows, "learner is", "learners are")} already as the files say and left as they are.`);
+  return lines;
+}
+
+/** The problems the check found, each placed in the person's own file, and the learners they are about (to leave out). */
+export function updateProblems(parts: readonly CheckedPart[]): { lines: string[]; admissionNos: string[]; more: number } {
+  const lines: string[] = [];
+  const admissionNos = new Set<string>();
+  let more = 0;
+  for (const p of parts) {
+    const listed = new Set<number>();
+    for (const e of p.preview.errors) {
+      lines.push(`${sourceOf(e.line, p.rows)}: ${e.message}`);
+      listed.add(e.line);
+      const r = p.rows[e.line - 2];
+      if (r) admissionNos.add(r.admissionNo);
+    }
+    more += Math.max(0, p.preview.error_count - listed.size);
+  }
+  return { lines, admissionNos: [...admissionNos], more };
+}
+
+/**
+ * The notices (things worth knowing that stop nothing), placed in the person's own file; a notice about the whole file once. `more`: how many
+ * are not shown; `truncated`: the API itself listed only the first ones.
+ */
+export function updateNotices(parts: readonly CheckedPart[], max = 20): { lines: string[]; more: number; truncated: boolean } {
+  const all: string[] = [];
+  const seen = new Set<string>();
+  let truncated = false;
+  for (const p of parts) {
+    truncated ||= p.preview.notices_truncated;
+    for (const n of p.preview.notices) {
+      const text = n.line === 0 ? n.message : `${sourceOf(n.line, p.rows)}: ${n.message}`;
+      if (seen.has(text)) continue;
+      seen.add(text);
+      all.push(text);
+    }
+  }
+  return { lines: all.slice(0, max), more: Math.max(0, all.length - max), truncated };
+}
+
+/** The toast after saving: what the parts saved changed. */
+export function updatesSavedLine(results: readonly LearnerUpdatesImportResult[]): string {
+  const c = addUp(results);
+  const bits = [
+    c.bus_set > 0 ? `${plural(c.bus_set, "learner")} put on the bus` : null,
+    c.activities_added > 0 ? `${plural(c.activities_added, "activity membership")} added` : null,
+    c.details_changed > 0 ? `religion or date of birth filled in for ${plural(c.details_changed, "learner")}` : null,
+  ].filter((b): b is string => b !== null);
+  return bits.length > 0 ? `Saved: ${bits.join(", ")}.` : "Saved: nothing needed changing.";
 }
 
 // ---------------------------------------------------------------- older balances

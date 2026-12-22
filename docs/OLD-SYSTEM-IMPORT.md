@@ -30,8 +30,13 @@ can be run again: what is already in is not added twice.
 3. **Bus, activities and other details**: the office matches each stage once to a Figbloom stop (a stage whose areas equal a fare
    band's areas, with one stop in that band, is matched for it) and sees where the band's price differs from the old price. Ledger
    items with a Figbloom activity of the same name, taken by fewer than half the learners, are ticked as activities. Religion and date
-   of birth are filled only where Figbloom has none. Sent as an "Update learners from CSV" file (admission_no, religion,
-   date_of_birth, route, stop, trip, activities); until that import is on this branch the step offers the file to download.
+   of birth are filled only where Figbloom has none. Checked and saved through the "Update learners from CSV" import
+   (`POST .../imports/learner-updates/preview|apply`, `apps/api/docs/LEARNER-UPDATES-CSV-IMPORT.md`): admission_no and only the
+   columns in use of religion, date_of_birth, route, stop, trip, activities, since each group needs its own right. The file is cut
+   into parts of at most 1,000 rows (the API's limit) and 500 changes: the API saves a file's changes one after another in one
+   request, and 396 changes took about 60 s locally, so a part fits inside the 120 s a request may take. A row the check finds a
+   problem with stops the whole import; the office can leave those learners out (named, with "Put them back") and save the rest. The
+   file can also be downloaded. Needs the API with migration 197 released before this page.
 4. **Balances from before this term**: older balance = the students file's balance minus the ledger's invoice balance for this term.
    Figbloom bills this term itself, so only the older part comes in, as a charge "Balance brought forward from the old system"
    (`POST .../finance/arrears/import`, 200 at a time). A learner in credit is listed, not brought in (Figbloom holds no credit). The

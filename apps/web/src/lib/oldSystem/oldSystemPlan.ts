@@ -444,6 +444,41 @@ export function updatesCsv(rows: readonly UpdateRow[]): string {
   return toCsv(["admission_no", ...cols.map((c) => c.name)], rows.map((r) => [r.admissionNo, ...cols.map((c) => c.get(r))]));
 }
 
+/**
+ * What one part of the update file holds: at most 1,000 rows (the API's limit) and 500 changes (a learner's details, a bus, each activity
+ * added). The API takes 2,000 changes, but it saves them one after another inside one request: the old-system files' 396 changes took about
+ * 60 s on a local stack, so a part of 500 stays inside the 120 s a request may take.
+ */
+export const UPDATE_FILE_ROWS = 1_000;
+export const UPDATE_FILE_CHANGES = 500;
+
+/** The most changes a row can make, as the API counts them: its details (religion and date of birth together are one), its bus, each activity. */
+export function changesOf(r: UpdateRow): number {
+  return (r.religion || r.dateOfBirth ? 1 : 0) + (r.route ? 1 : 0) + (r.activities?.length ?? 0);
+}
+
+/**
+ * `rows` cut, in order, into files the API takes one at a time: at most `maxRows` rows and `maxChanges` changes each. A row is counted at
+ * the most it can change (the API counts only what really changes), so no part is ever refused as too big.
+ */
+export function updateParts(rows: readonly UpdateRow[], maxRows = UPDATE_FILE_ROWS, maxChanges = UPDATE_FILE_CHANGES): UpdateRow[][] {
+  const parts: UpdateRow[][] = [];
+  let part: UpdateRow[] = [];
+  let changes = 0;
+  for (const r of rows) {
+    const c = changesOf(r);
+    if (part.length > 0 && (part.length >= maxRows || changes + c > maxChanges)) {
+      parts.push(part);
+      part = [];
+      changes = 0;
+    }
+    part.push(r);
+    changes += c;
+  }
+  if (part.length > 0) parts.push(part);
+  return parts;
+}
+
 // ---------------------------------------------------------------- 4. balances
 
 export interface BalanceItem {

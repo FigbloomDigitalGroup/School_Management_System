@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { ApiFareBand, OldImportStop, OldImportTerm } from "@figbloom/shared";
+import type { ApiFareBand, LearnerUpdatesImportPreview, LearnerUpdatesImportResult, OldImportStop, OldImportTerm } from "@figbloom/shared";
 import { stageKey, type OldFile } from "../../lib/oldSystem/oldSystemFiles";
-import type { StageSummary } from "../../lib/oldSystem/oldSystemPlan";
+import type { StageSummary, UpdateRow } from "../../lib/oldSystem/oldSystemPlan";
 import {
-  balancesReady, bandForStage, bandPrice, defaultTerm, fileLine, rowNotes, sourceOf, stageStopNames, stopLabel, stopWarnings, suggestedStop, termLabel,
+  balancesReady, bandForStage, bandPrice, canSaveUpdates, defaultTerm, fileLine, rowNotes, sourceOf, stageStopNames, stopLabel, stopWarnings, suggestedStop, termLabel,
+  updateCountLines, updateNotices, updateProblems, updatesChecked, updatesReadyLine, updatesSavedLine, type CheckedPart,
 } from "./OldSystemImportView";
 
 const money = (c: number) => `KSh ${(c / 100).toLocaleString("en-GB")}`;
@@ -90,6 +91,56 @@ describe("sourceOf", () => {
     const rows = [{ line: 40, admissionNo: "A" }, { line: 41, admissionNo: "B" }];
     expect(sourceOf(3, rows)).toBe("Line 41 (B)");
     expect(sourceOf(9, rows)).toBe("Row 8");
+  });
+});
+
+describe("checking and saving the updates", () => {
+  const counts = { learners_changed: 0, unchanged_rows: 0, details_changed: 0, class_placed: 0, bus_set: 0, activities_added: 0, houses_allocated: 0 };
+  const preview = (o: Partial<LearnerUpdatesImportPreview> = {}, summary: Partial<typeof counts> = {}): LearnerUpdatesImportPreview => ({
+    import_id: "imp", row_count: 2, valid_count: 2, error_count: 0, errors_truncated: false, errors: [], notices_truncated: false, notices: [],
+    groups: ["bus", "activities"], summary: { ...counts, ...summary }, sample: [], ...o,
+  });
+  const rows: UpdateRow[] = [{ line: 40, admissionNo: "A", route: "R", stop: "S", trip: "two_way" }, { line: 41, admissionNo: "B", activities: ["Ballet"] }];
+  const part = (p: LearnerUpdatesImportPreview): CheckedPart => ({ rows, preview: p });
+
+  it("adds the parts up, and saves only with no problem and something to change", () => {
+    const parts = [part(preview({}, { learners_changed: 2, bus_set: 1, activities_added: 1 })), part(preview({}, { learners_changed: 1, unchanged_rows: 1, details_changed: 1 }))];
+    const c = updatesChecked(parts);
+    expect(c).toEqual({ rows: 4, errors: 0, counts: { ...counts, learners_changed: 3, unchanged_rows: 1, bus_set: 1, activities_added: 1, details_changed: 1 } });
+    expect(canSaveUpdates(parts)).toBe(true);
+    expect(updatesReadyLine(c)).toBe("Ready to save: 3 learners to change.");
+    expect(updateCountLines(c.counts)).toEqual([
+      "1 learner put on their bus stop.", "1 activity membership added.", "Religion or date of birth filled in for 1 learner.", "1 learner is already as the files say and left as they are.",
+    ]);
+    expect(canSaveUpdates([part(preview({}, { unchanged_rows: 2 }))])).toBe(false);
+    expect(updatesReadyLine(updatesChecked([part(preview({}, { unchanged_rows: 2 }))]))).toBe("Nothing to change: the school already has all of it.");
+    expect(canSaveUpdates([])).toBe(false);
+    expect(canSaveUpdates(null)).toBe(false);
+  });
+
+  it("places each problem in the person's own file and names the learners to leave out; a problem stops the save", () => {
+    const bad = part(preview({ error_count: 2, valid_count: 0, errors_truncated: true, errors: [{ line: 2, message: "boarders are not put on a bus" }, { line: 2, message: "route full" }] }, { learners_changed: 1 }));
+    const p = updateProblems([bad]);
+    expect(p.lines).toEqual(["Line 40 (A): boarders are not put on a bus", "Line 40 (A): route full"]);
+    expect(p.admissionNos).toEqual(["A"]);
+    expect(p.more).toBe(1);
+    expect(canSaveUpdates([bad])).toBe(false);
+    expect(updatesReadyLine(updatesChecked([bad]))).toBe("2 rows have a problem: nothing is saved until they are fixed or left out.");
+  });
+
+  it("lists notices in the person's own file, a whole-file notice once", () => {
+    const whole = { line: 0, message: "A learner added to a paid activity is not charged on an invoice that has already been billed." };
+    const n = updateNotices([part(preview({ notices: [whole, { line: 3, message: "the fare band of S has no one-way price" }] })), part(preview({ notices: [whole], notices_truncated: true }))], 1);
+    expect(n.lines).toEqual([whole.message]);
+    expect(n.more).toBe(1);
+    expect(n.truncated).toBe(true);
+  });
+
+  it("says what saving changed", () => {
+    const r = (o: Partial<LearnerUpdatesImportResult>): LearnerUpdatesImportResult => ({ import_id: "i", ...counts, ...o });
+    expect(updatesSavedLine([r({ learners_changed: 3, bus_set: 2, activities_added: 2 }), r({ learners_changed: 1, details_changed: 1 })]))
+      .toBe("Saved: 2 learners put on the bus, 2 activity memberships added, religion or date of birth filled in for 1 learner.");
+    expect(updatesSavedLine([r({})])).toBe("Saved: nothing needed changing.");
   });
 });
 
