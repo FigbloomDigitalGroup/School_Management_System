@@ -734,8 +734,8 @@ describe("sick bay notices to guardians (W2.4)", () => {
       expect(JSON.stringify(ev)).not.toContain("Amina");
     });
 
-    it("the school's own audit log lists the emission as a health event, and never lists the two read events", async () => {
-      const res = await get("admin", "/audit-events?limit=200");
+    it("the school's audit log (platform super administrators only, migration 196) lists the emission as a health event, and never lists the two read events", async () => {
+      const res = await get("super", "/audit-events?limit=200");
       expect(res.statusCode, res.body).toBe(200);
       const types = (res.json().events as Json[]).map((e) => e.event_type as string);
       expect(types).toContain("health.sick_bay.notices_emitted");
@@ -1170,7 +1170,7 @@ describe("sick bay notices to guardians (W2.4)", () => {
     it("the two events are class health and HIDDEN from the school's own audit log: the school cannot see who read a health record", async () => {
       expect((await get("admin", PROFILE(L.amina!))).statusCode).toBe(200);
       expect((await get("admin", MAR(L.cynthia!))).statusCode).toBe(200);
-      const log = await get("admin", "/audit-events?limit=200");
+      const log = await get("super", "/audit-events?limit=200");
       expect(log.statusCode, log.body).toBe(200);
       const types = new Set((log.json().events as Json[]).map((e) => e.event_type as string));
       expect(types.has("health.learner_profile.viewed")).toBe(false);

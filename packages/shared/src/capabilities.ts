@@ -666,8 +666,8 @@ export interface MedicalCapabilities {
   /** Whether opening a learner's medical record is written to the audit trail (on the API the server records the profile and dose-record reads). */
   recordOpenAudited: boolean;
   /**
-   * Whether the school's own audit log lists those reads. No: the server records them but hides `viewed` events from
-   * the school's log by design, so the record window must not promise the school can see them (apps/api/docs/SICK-BAY-NOTICES.md).
+   * Whether the school can see those reads. No: the server records them, but schools do not see the audit log (only the
+   * platform console does), so the record window must not promise the school can see them (apps/api/docs/SICK-BAY-NOTICES.md).
    */
   recordOpenAuditVisibleToSchool: boolean;
 }
@@ -1018,25 +1018,6 @@ export function homeworkCapabilities(): HomeworkCapabilities {
  */
 export function canManageHomework(adminAreas: readonly string[], role?: string): boolean {
   return role === "school_admin" || role === "teacher" || adminAreas.includes("academics");
-}
-
-/** The audit log screen (admin/audit). */
-export interface AuditCapabilities {
-  /**
-   * Opening an event to see which fields of which record changed, with the values. The API's audit rows carry no detail, by design
-   * (it can hold names, amounts and health information, and its shape differs by event): a row says what happened, who and when.
-   */
-  fieldChanges: boolean;
-  /**
-   * "Every change made in the school". On the API the log is the school's business events only: sign-in, session and two-step events,
-   * refusals, read events, personal settings and any kind of event nobody classified on purpose are never shown to a school.
-   */
-  everyChange: boolean;
-}
-const AUDIT_ON_API: AuditCapabilities = { fieldChanges: false, everyChange: false };
-
-export function auditCapabilities(): AuditCapabilities {
-  return AUDIT_ON_API;
 }
 
 /**

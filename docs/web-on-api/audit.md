@@ -1,5 +1,11 @@
 # Audit log (`admin/audit`)
 
+> **Removed (2026-12-22).** Schools do not see the audit log. The page, its menu entry, its phone screen, the Audit area on
+> Access & roles and the client code named below (`AuditLog.tsx`, `audit.pages.tsx`, `auditApi.ts`, `audit.ts`,
+> `auditCapabilities()`) are gone, and the API refuses a school administrator and a holder of the Audit area (migration 196,
+> `apps/api/docs/SCHOOL-AUDIT.md`). Figbloom staff read every school's events on the platform console's Audit trail
+> (`platform/audit`). The rest of this page describes the page as it was.
+
 Part of [the web app on the new API](../WEB_ON_THE_NEW_API.md), which explains why each area has its own file.
 
 Page: `admin/audit` (`AdminAuditLog`, `apps/web/src/screens/admin/AuditLog.tsx`), registered in `apps/web/src/api/pages/audit.pages.tsx`. Capability flags: `auditCapabilities()` in `packages/shared/src/capabilities.ts`. The API side is `packages/shared/src/api/auditApi.ts`, on `GET /v1/tenants/{tenantId}/audit-events` (what the API returns, and what it never returns, is in `apps/api/docs/SCHOOL-AUDIT.md`; the database function is `school_audit_events`, migration 106).

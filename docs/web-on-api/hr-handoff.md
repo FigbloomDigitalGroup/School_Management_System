@@ -33,8 +33,9 @@ fresh API build nobody sees the item. Nothing here was tried against a real plat
   "couldn't reach Figbloom HR" (also for the API's `503 hr_unavailable`, `502 hr_bad_answer` and `403 handoff_off`).
 - **The one-time link holds a code.** It is returned to the launch tab and opened. Nothing shows, stores or logs it: it is in no error, no
   message, no console line, and not in the audit row (the browser pass looked for it in the page, the console, the API's log and the audit rows).
-- **Audit.** The school's audit log (`admin/audit`) shows the two events in the Supabase wording: "Opened HR & Payroll (one-time sign-in link)"
-  and "Asked Figbloom for HR & Payroll" (`WORDING` in `api/auditApi.ts`, see hr-handoff-6).
+- **Audit.** Both events are written to the audit trail. Schools no longer see the audit log (2026-12-22, migration 196), so the
+  school-side wording that was in `api/auditApi.ts` (hr-handoff-6) is gone with that page; Figbloom staff see the events on the
+  platform console's Audit trail.
 - **The platform console** (`platform/tenants`, `ApiPlatformTenants.tsx`) shows which schools asked for HR & Payroll: an "HR asked" badge in
   the list, an "HR asked" filter with its count, and an "HR & Payroll" block in the school's detail with the date and the account that asked.
   `platformSchoolFromApi` maps `hrRequestedAt` and `hrRequestedBy` (camelCase on the API).

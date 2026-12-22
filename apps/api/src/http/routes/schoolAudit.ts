@@ -14,8 +14,8 @@ import { decodeCursor, pageFingerprint, pageFromKeysetRows } from "../pagination
 import { inTenant } from "../routeKit.js";
 
 /**
- * The school's audit log (docs/SCHOOL-AUDIT.md): the business events of this school, newest first, for a full administrator and
- * for whoever holds the Audit area (`resource.audit.read`). The database function `school_audit_events` (migration 106) decides
+ * A school's audit log (docs/SCHOOL-AUDIT.md): the business events of this school, newest first. Schools do not see it (migration
+ * 196): only a platform super administrator holds `resource.audit.read`. The database function `school_audit_events` (migration 106) decides
  * which rows exist for the caller; this route authorises the request, parses the filters and pages the result.
  */
 const SORT = "occurred_at_desc";

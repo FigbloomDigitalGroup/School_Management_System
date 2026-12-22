@@ -399,17 +399,6 @@ export interface Assignment {
   hand_in: "paper" | "in_person" | "upload";
 }
 
-export interface AuditEvent {
-  id: string;
-  tenant_id: string | null;
-  actor_id: string | null;
-  actor_label: string;
-  event: string;
-  category: "provisioning" | "access" | "academic" | "financial" | "health" | "transport" | "communication" | "operations";
-  metadata: Record<string, unknown>;
-  created_at: string;
-}
-
 export interface ImpersonationSession {
   id: string;
   tenant_id: string;
