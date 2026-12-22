@@ -214,6 +214,8 @@
   "finance.term.billed": "financial",
   "finance.uniform.item_created": "financial",
   "finance.uniform.item_updated": "financial",
+  "finance.uniform.order_cancelled": "financial",
+  "finance.uniform.orders_changed": "financial",
   "finance.uniform.sale_voided": "financial",
   "finance.uniform.sold": "financial",
   "finance.unmatched.assigned": "hidden",
