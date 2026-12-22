@@ -11,7 +11,7 @@ cannot do yet" tables for the setup screens and People still describe the web bu
 | A learner goes back into a class they left this year (finding 7) | the unique index on (learner, class, year) is gone; one ACTIVE class per learner per year still holds (`class_memberships_learner_year_active_uidx`) |
 | Archiving a learner ends their class membership (finding 8) | same transaction; restore does not give the class back, the school places the learner again |
 | Edit a class, change or clear its class teacher, a class room | `PATCH /v1/tenants/{tenantId}/classes/{classId}` (name, level, year, pathway, stream, room, `class_teacher_staff_id`; the academic year cannot change); `room` on create and on every class read |
-| Archive a class | `POST .../classes/{classId}/archive`: 409 while an active learner is in it; ends its teaching assignments; no restore yet |
+| Archive a class | `POST .../classes/{classId}/archive`: 409 while an active learner is in it; ends its teaching assignments; `POST .../classes/{classId}/restore` brings it back (added later, see CHANGELOG) |
 | Edit a subject, its level, year range and core flag | `PATCH .../subjects/{subjectId}`; `education_level`, `min_form_level`, `max_form_level`, `is_core` on create and on every subject read |
 | Change or clear a subject's teacher in a class | `PATCH .../teaching-assignments/{assignmentId}` (another teacher, same id) and `POST .../teaching-assignments/{assignmentId}/archive` |
 
@@ -27,5 +27,5 @@ may read about staff).
 - **gap-1. Restoring a learner does not put them back in a class.** The membership ended on archive stays ended; the school
   places the learner again (allowed now even in the same class). Memberships left active by archives made before
   migration 101 are not cleaned up by the migration; archiving their class ends them.
-- **gap-2. An archived class cannot be restored**, and archiving one with active learners is refused. A move endpoint (or a
+- **gap-2. An archived class can now be restored (class row only, see `restoreClass`)**, but archiving one with active learners is still refused. A move endpoint (or a
   bulk membership move) would let the web's "Promote" and "Delete class" work in one step.

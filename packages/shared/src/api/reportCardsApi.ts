@@ -189,7 +189,7 @@ export async function apiFetchUnpublishedMarks(
   const wanted = new Set(examIds);
   const [assessments, subjects] = await Promise.all([
     listAssessments(tenantId, { classId }).catch(whenForbidden([])),
-    listApiSubjects(tenantId).catch(whenForbidden([])),
+    listApiSubjects(tenantId, { includeArchived: true }).catch(whenForbidden([])), // archived subjects too: a report card keeps its subjects' names
   ]);
   const subjectName = new Map(subjects.map((s) => [s.id, s.name]));
   return assessments
@@ -267,7 +267,7 @@ export async function apiFetchClassReportCards(termId: string, classId: string):
     listAcademicYears(tenantId).catch(whenForbidden([])),
     listAcademicTerms(tenantId).catch(whenForbidden([])),
     listClasses(tenantId).catch(whenForbidden([])),
-    listApiSubjects(tenantId).catch(whenForbidden([])),
+    listApiSubjects(tenantId, { includeArchived: true }).catch(whenForbidden([])), // archived subjects too: a report card keeps its subjects' names
     listAllPages(async (cursor) => {
       const r = await apiClient().get("/v1/tenants/{tenantId}/learners", {
         path: { tenantId },
