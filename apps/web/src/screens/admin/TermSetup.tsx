@@ -13,6 +13,7 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { uploadTenantLogo } from "../../lib/uploads";
 import { DataRetentionCard } from "./SchoolOperations";
 import { ROLL_FORWARD_NOTE_API } from "./SetUpNextYearView";
+import { TermsOfYearSection } from "./ArchiveRestoreSections";
 
 const fmtDay = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
 
@@ -466,6 +467,7 @@ export function TermSetup() {
                                 {savingTerm ? "Saving…" : data.term ? "Start this term" : "Create the first term"}
                               </Button>
                             </div>
+                            <TermsOfYearSection listKey={reloadKey} onArchived={reload} />
                           </form>
                         ) : s.id === "classes" ? (
                           <div className="flex flex-wrap items-center justify-between gap-3">

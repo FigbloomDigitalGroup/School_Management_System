@@ -13,7 +13,10 @@ side is `api/setupApi.ts`, behind the functions of `schoolSetup.ts`. The API wor
 |---|---|---|
 | Change or clear a class's teacher (Classes list, and the checklist step) | `PATCH /classes/{classId}` with `class_teacher_staff_id` (null clears) | the new teacher must be an active member of staff (400) |
 | A class's room: shown, entered when the class is made, edited in the list | `room` on `POST` and `PATCH /classes` and on every class read | up to 64 characters; blank clears it |
-| Archive a class (the button the Supabase screens call Delete) | `POST /classes/{classId}/archive` | refused (409) while an active learner is in it; its teaching assignments end; no restore |
+| Archive a class (the button the Supabase screens call Delete) | `POST /classes/{classId}/archive` | refused (409) while an active learner is in it; its teaching assignments end; can be restored (next row) |
+| Restore an archived class (Classes page, "Archived classes" list under the table, `restoreClass`) | `POST /classes/{classId}/restore`; the list reads `GET /classes?academicYearId=&active=false` | 400 when it is not archived; only the class comes back: its teachers and learners stay off it and the screen says so (migration-free; a step beyond owner decision N10, for classes only) |
+| Archive a subject (Subjects page, Archive on each row, `archiveSubject`; archived ones are listed apart) | `POST /subjects/{subjectId}/archive`; the list reads `GET /subjects?active=false` | its teaching assignments and timetable periods end, every record that names it is kept, its code stays taken, no restore; an archived subject cannot be edited, given a teacher or timetabled (400) |
+| Archive a term made by mistake (School settings, Term dates step, "terms this year", `archiveTerm`) | `POST /academic-terms/{termId}/archive` (migration 192) | refused (409) for the current term and for a term any record names (the message says what); an archived term leaves the lists and gives its number back; no restore |
 | A subject's level, years and core flag: shown, entered when the subject is made | `education_level`, `min_form_level`, `max_form_level`, `is_core` on `POST /subjects` and on every subject read | years 1 to 12, and inside the level's own years when a level is set (400) |
 | Edit a subject (name, code, years; on this build also level and core) | `PATCH /subjects/{subjectId}` | a code another subject has (409); an archived subject cannot change (400) |
 | Change a subject's teacher in a class | `PATCH /teaching-assignments/{assignmentId}` (same id, so timetable slots keep their link) | the new teacher must be an active member of staff (400) |
@@ -25,7 +28,7 @@ All of them need `resource.academics.write`. The error sentences come from the A
 ## What differs from the Supabase screens
 
 - **Archive, not delete.** On the API build the button says "Archive". The confirmation says the class leaves the list, its teachers
-  are taken off it, its timetable and history are kept, it cannot be brought back yet, and a class that still has learners cannot be
+  are taken off it, its timetable and history are kept, it can be brought back from "Archived classes" (its teachers and learners are not put back), and a class that still has learners cannot be
   archived. The screen also checks the roll first and says how many learners to move; the API's own 409 is the last word. The
   Supabase build keeps "Delete" and its wording (`archives = onApi()` in `Classes.tsx`).
 - **Two controls that the Supabase screens never had**, offered on the API build only, each behind its own flag:
@@ -156,8 +159,10 @@ build before this slice, for classes and subjects. The People flags that `api-ga
    load error; if a later delegation ever grants `resource.academics.read` without write, the controls would fail on save. Then
    check `resource.academics.write` with `permissionCodes(tenantId)`, as the Gradebook (`apiFetchGradesAccess`) and report cards do, and
    pass the answer to these screens. Not built now; read from the code, not run.
-2. **An archived class cannot be restored** and nothing lists archived classes (api-gap-fixes gap-2). The screens say so before the
-   person archives. A restore route, or an "Archived" list as People has, would let the button be forgiving.
+2. **An archived class can be restored, but only the class row comes back.** `POST /classes/{classId}/restore` and the "Archived classes" list
+   under the Classes table (api-gap-fixes gap-2) were added at the owner's request; this relaxes the "archive, no restore" rule (owner decision
+   N10) for classes only. The teaching assignments and learner memberships that archiving ended stay ended: the screen tells the person to give
+   the teachers the class again and place the learners in it. Terms and subjects stay one-way.
 3. **A class whose teacher is no longer an active member of staff shows "Unassigned"** in the class-teacher select, because the select
    lists active teachers only and the class still names the old one. Read from the code, not run. Showing the stored name as a
    disabled option, or having the API clear the link when staff are archived, would remove the doubt.

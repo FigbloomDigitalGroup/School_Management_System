@@ -90,7 +90,8 @@ describe("OA-1 static contract", () => {
     //   release results, send results to the gradebook, send a report card (+6);
     // + the school calendar (migration 167): list the shared holidays and the school's days off, add a day off, archive a day off (+3).
     // + FIG-1872 (Wave 1+2): PATCH academic-terms/{termId}, POST attendance-registers/bulk, POST assessments/{assessmentId}/marks/bulk (+3).
-    expect(stage910Ops().length).toBe(136);
+    // + archive of a term, archive of a subject and restore of a class (migration 192 adds academic_terms.archived_at) (+3).
+    expect(stage910Ops().length).toBe(139);
   });
 });
 
@@ -164,11 +165,19 @@ describe("OA-1 runtime conformance tour", () => {
     await call("GET", `${T}/academic-terms/{termId}`, v);
     await call("PATCH", `${T}/academic-terms/{termId}`, v, { label: "Tour T1 edited" });
     await call("POST", `${T}/academic-terms/{termId}/set-current`, v, {});
-    v.subjectId = (await call("POST", `${T}/subjects`, v, { code: "TOUR", name: "Tour subject" })).subject.id;
+    // migration 192: a spare term nothing is recorded against, archived at once (the response carries archived_at)
+    const spareTermId = (await call("POST", `${T}/academic-terms`, v, { academic_year_id: v.academicYearId, index: 3, label: "Tour spare term", starts_on: "2020-01-01", ends_on: "2020-02-01" })).term.id as string;
+    await call("POST", `${T}/academic-terms/{termId}/archive`, { ...v, termId: spareTermId });
+    await call("GET", `${T}/academic-terms`, v, undefined, "?include_archived=true");
+    v.subjectId =(await call("POST", `${T}/subjects`, v, { code: "TOUR", name: "Tour subject" })).subject.id;
     await call("GET", `${T}/subjects`, v);
     await call("PATCH", `${T}/subjects/{subjectId}`, v, { education_level: "secondary", min_form_level: 1, max_form_level: 4, is_core: false });
     // migration 180: a Playgroup subject, so the Subject response enum is checked against a Playgroup value (create, then the list)
     await call("POST", `${T}/subjects`, v, { code: "TOURPG", name: "Tour playgroup subject", education_level: "playgroup", min_form_level: 1, max_form_level: 1 });
+    // the archive of a subject: a spare one nothing uses, then the list shows it archived
+    const spareSubjectId = (await call("POST", `${T}/subjects`, v, { code: "TOURSPARE", name: "Tour spare subject" })).subject.id as string;
+    await call("POST", `${T}/subjects/{subjectId}/archive`, { ...v, subjectId: spareSubjectId });
+    await call("GET", `${T}/subjects`, v, undefined, "?active=false");
     await call("GET", `${T}/subjects`, v);
     v.classId = (await call("POST", `${T}/classes`, v, { academic_year_id: v.academicYearId, name: "Tour class", form_level: 1, stream: "East", room: "Tour room" })).school_class.id;
     await call("GET", `${T}/classes`, v);
@@ -373,6 +382,8 @@ describe("OA-1 runtime conformance tour", () => {
     // migration 101: end the assignment, then archive the class (its only learner has just left it)
     await call("POST", `${T}/teaching-assignments/{assignmentId}/archive`, v);
     await call("POST", `${T}/classes/{classId}/archive`, v);
+    // the class comes back (only the class row: the assignment and the membership stay ended)
+    await call("POST", `${T}/classes/{classId}/restore`, v);
 
     expect(problems).toEqual([]);
     const missing = stage910Ops().filter((k) => !covered.has(k));
