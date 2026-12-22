@@ -71,7 +71,7 @@ export async function apiFetchMaterials(tenantId: string): Promise<MaterialRow[]
       return { items: r.materials, page: r.page };
     }),
     listClassesOrEmpty(tenantId),
-    listApiSubjects(tenantId).catch(whenForbidden([])),
+    listApiSubjects(tenantId, { includeArchived: true }).catch(whenForbidden([])), // archived subjects too: a material keeps its subject's name
   ]);
 
   const classById = new Map(classes.map((c) => [c.id, c.name]));

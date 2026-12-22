@@ -24,7 +24,8 @@ function directory(over: Partial<AttendanceDirectory> = {}): AttendanceDirectory
       { id: "l5", name: "Zuri Mwangi", admissionNo: "A-005" },
     ],
     learnersReadable: true,
-    memberships: [],
+    // somebody is on every class's roll, so a class that took no register is a register not taken
+    memberships: [{ learnerId: "l1", classId: "c1" }, { learnerId: "l2", classId: "c1" }, { learnerId: "l3", classId: "c2" }, { learnerId: "l4", classId: "c2" }, { learnerId: "l5", classId: "c3" }],
     membershipsReadable: true,
     years: [{ id: "y1", isCurrent: true }, { id: "y0", isCurrent: false }],
     terms: [{ id: "t1", academicYearId: "y1", label: "Term 1", startsOn: "2026-01-05", endsOn: "2026-04-03" }],
@@ -86,6 +87,43 @@ describe("absenteeReport", () => {
     const r = absenteeReport(input({ entries: morningRegisters() }));
     const notTaken = r.spec.groups.find((g) => g.heading === "Registers not taken")!;
     expect(notTaken.rows.map((x) => x.name)).toEqual(["Grade 3 — whole class"]);
+  });
+
+  const emptyClass = { id: "c4", name: "Grade 4 (empty)", formLevel: 4, academicYearId: "y1", active: true };
+  const withEmptyClass = (over: Partial<AttendanceDirectory> = {}) => directory({ classes: [...directory().classes, emptyClass], ...over });
+
+  it("does not call a class nobody is in a register not taken: it has nothing to take", () => {
+    const r = absenteeReport(input({ entries: morningRegisters(), directory: withEmptyClass() }));
+    const notTaken = r.spec.groups.find((g) => g.heading === "Registers not taken")!;
+    expect(notTaken.rows.map((x) => x.name)).toEqual(["Grade 3 — whole class"]);
+    expect(r.summary.classesNotTaken).toBe(1);
+    expect(r.spec.subtitle).toContain("1 class register not taken");
+  });
+
+  it("names no register as not taken when the only class that took none is an empty one", () => {
+    const entries = [entry("l1", "c1", "morning", "present"), entry("l3", "c2", "morning", "present"), entry("l5", "c3", "morning", "present")];
+    const r = absenteeReport(input({ entries, directory: withEmptyClass() }));
+    expect(r.spec.groups.find((g) => g.heading === "Registers not taken")).toBeUndefined();
+    expect(r.summary.classesNotTaken).toBe(0);
+  });
+
+  it("still looks for an empty class that did take a morning register when the afternoon one is missing", () => {
+    const entries = [...morningRegisters(), entry("l6", "c3", "morning", "present"), entry("l9", "c4", "morning", "present"), entry("l9", "c4", "afternoon", "present")];
+    const r = absenteeReport(input({ entries, afternoonEnabled: true, directory: withEmptyClass() }));
+    const names = r.spec.groups.find((g) => g.heading === "Registers not taken")!.rows.map((x) => x.name);
+    // Grade 1, 2 and 3 took no afternoon register; Grade 4 (empty) took both, so it is neither
+    expect(names).toEqual(["Grade 1 — whole class", "Grade 2 — whole class", "Grade 3 — whole class"]);
+    // and an empty class that took only the morning one is still told apart from one that took neither
+    const onlyMorning = absenteeReport(input({ entries: [...entries.filter((e) => !(e.class_id === "c4" && e.session === "afternoon"))], afternoonEnabled: true, directory: withEmptyClass() }));
+    expect(onlyMorning.spec.groups.find((g) => g.heading === "Registers not taken")!.rows.map((x) => x.name)).toContain("Grade 4 (empty) — whole class");
+  });
+
+  it("looks for every class when the rolls could not be read, and for the classes of a year that is over", () => {
+    const unreadable = absenteeReport(input({ entries: morningRegisters(), directory: withEmptyClass({ memberships: [], membershipsReadable: false }) }));
+    expect(unreadable.spec.groups.find((g) => g.heading === "Registers not taken")!.rows.map((x) => x.name)).toEqual(["Grade 3 — whole class", "Grade 4 (empty) — whole class"]);
+    // today's rolls say nothing about last year: its classes are all looked for
+    const overYear = absenteeReport(input({ entries: morningRegisters(), directory: withEmptyClass({ memberships: [], years: [{ id: "y1", isCurrent: false }, { id: "y0", isCurrent: true }] }) }));
+    expect(overYear.spec.groups.find((g) => g.heading === "Registers not taken")!.rows.map((x) => x.name)).toEqual(["Grade 3 — whole class", "Grade 4 (archived) — whole class", "Grade 4 (empty) — whole class"]);
   });
 
   it("lists no class as not taken for a date that is in no term", () => {

@@ -393,6 +393,8 @@ const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
  * Identity/provenance columns (id, tenant_id, created_*) must never appear.
  */
 const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
+  // Migration 029 granted (label, starts_on, ends_on, is_current, updated_at); migration 192 adds archived_at (archive a term). Nothing else.
+  academic_terms: ["archived_at", "ends_on", "is_current", "label", "starts_on", "updated_at"],
   classes: [
     "active",
     "archived_at",

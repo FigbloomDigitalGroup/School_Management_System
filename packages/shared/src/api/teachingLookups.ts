@@ -96,11 +96,11 @@ export function apiMyStaffId(tenantId?: string): Promise<string | null> {
   });
 }
 
-/** Every active subject by id. A person who may not read subjects gets an empty map. */
+/** Every subject by id, archived ones too (a record keeps showing its subject's name). A person who may not read subjects gets an empty map. */
 export function apiSubjectNames(tenantId?: string): Promise<Map<string, string>> {
   const tid = tenantIdOrThrow(tenantId);
   return remembered(`subjects:${tid}`, async () => {
-    const subjects = await listApiSubjects(tid).catch(whenRefused([]));
+    const subjects = await listApiSubjects(tid, { includeArchived: true }).catch(whenRefused([])); // archived subjects too: a record keeps its subject's name
     return new Map(subjects.map((s) => [s.id, s.name]));
   });
 }

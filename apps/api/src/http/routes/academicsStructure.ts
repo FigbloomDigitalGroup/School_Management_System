@@ -7,7 +7,9 @@ import { requirePermission } from "../../modules/rbac/authorize.js";
 import {
   archiveClass,
   archiveClassMembership,
+  archiveSubject,
   archiveTeachingAssignment,
+  archiveTerm,
   archiveTimetableSlot,
   assignLearnerToClass,
   createAcademicYear,
@@ -35,6 +37,7 @@ import {
   listTimetablePublications,
   listTimetableSlots,
   publishTimetablePublication,
+  restoreClass,
   setCurrentAcademicYear,
   setCurrentTerm,
   updateClass,
@@ -305,11 +308,12 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
     const params = request.params as { tenantId: string };
     const query = request.query as Record<string, unknown>;
     const academicYearId = optionalUuid(query.academicYearId, "academicYearId");
+    const includeArchived = optionalBool(query.include_archived, "include_archived") === true;
     const page = pageFrom(request);
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       // Teacher reads (docs/TEACHER-READS.md): a teacher sees the terms of the years of their classes.
       const scopeYearIds = await calendarReadScope(tx, auth, ip);
-      const out = await listTerms(tx, { tenantId: params.tenantId, academicYearId, page, scopeYearIds });
+      const out = await listTerms(tx, { tenantId: params.tenantId, academicYearId, page, scopeYearIds, includeArchived });
       return { terms: out.items, page: out.page };
     });
   });
@@ -356,6 +360,28 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
         status: 200,
         execute: async () => {
           const term = await setCurrentTerm(tx, { tenantId: params.tenantId, termId: params.termId, actorUserId: auth.user.id, ip });
+          return { value: { term }, resourceType: "academic_term", resourceId: term.id };
+        },
+        replay: async () => ({ term: await getTermById(tx, { tenantId: params.tenantId, termId: params.termId }) }),
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
+  });
+
+  app.post("/v1/tenants/:tenantId/academic-terms/:termId/archive", async (request, reply) => {
+    const params = request.params as { tenantId: string; termId: string };
+    assertUuid(params.termId, "termId");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: "POST /v1/tenants/:tenantId/academic-terms/:termId/archive",
+        fingerprintInput: { params },
+        status: 200,
+        execute: async () => {
+          const term = await archiveTerm(tx, { tenantId: params.tenantId, termId: params.termId, actorUserId: auth.user.id, ip });
           return { value: { term }, resourceType: "academic_term", resourceId: term.id };
         },
         replay: async () => ({ term: await getTermById(tx, { tenantId: params.tenantId, termId: params.termId }) }),
@@ -423,6 +449,28 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
       });
       return { subject };
     });
+  });
+
+  app.post("/v1/tenants/:tenantId/subjects/:subjectId/archive", async (request, reply) => {
+    const params = request.params as { tenantId: string; subjectId: string };
+    assertUuid(params.subjectId, "subjectId");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: "POST /v1/tenants/:tenantId/subjects/:subjectId/archive",
+        fingerprintInput: { params },
+        status: 200,
+        execute: async () => {
+          const subject = await archiveSubject(tx, { tenantId: params.tenantId, subjectId: params.subjectId, actorUserId: auth.user.id, ip });
+          return { value: { subject }, resourceType: "subject", resourceId: subject.id };
+        },
+        replay: async () => ({ subject: await getSubjectById(tx, { tenantId: params.tenantId, subjectId: params.subjectId }) }),
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
   });
 
   app.post("/v1/tenants/:tenantId/classes", async (request, reply) => {
@@ -518,6 +566,40 @@ export async function registerAcademicsStructureRoutes(app: FastifyInstance, poo
         status: 200,
         execute: async () => {
           const school_class = await archiveClass(tx, {
+            tenantId: params.tenantId,
+            classId: params.classId,
+            actorUserId: auth.user.id,
+            ip,
+          });
+          return { value: { school_class }, resourceType: "class", resourceId: school_class.id };
+        },
+        replay: async () => {
+          const school_class = await findClassInScope(tx, {
+            tenantId: params.tenantId,
+            classId: params.classId,
+            scopeClassIds: null,
+          });
+          return school_class ? { school_class } : null;
+        },
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
+  });
+
+  app.post("/v1/tenants/:tenantId/classes/:classId/restore", async (request, reply) => {
+    const params = request.params as { tenantId: string; classId: string };
+    assertUuid(params.classId, "classId");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.academics.write", { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: "POST /v1/tenants/:tenantId/classes/:classId/restore",
+        fingerprintInput: { params },
+        status: 200,
+        execute: async () => {
+          const school_class = await restoreClass(tx, {
             tenantId: params.tenantId,
             classId: params.classId,
             actorUserId: auth.user.id,

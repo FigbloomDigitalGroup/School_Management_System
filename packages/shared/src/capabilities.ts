@@ -30,9 +30,24 @@ export interface SetupCapabilities {
   changeClassTeacher: boolean;
   /**
    * Take a class off the list. It is ARCHIVED (`POST .../classes/{classId}/archive`): refused with 409
-   * while an active learner is in the class, its teaching assignments end, and there is no restore. The screen words it "Archive".
+   * while an active learner is in the class, and its teaching assignments end. The screen words it "Archive".
    */
   deleteClass: boolean;
+  /**
+   * Bring an archived class back (`POST .../classes/{classId}/restore`): the Classes page's "Archived classes" list. Only the class returns; the
+   * teachers and learners archiving ended are not put back, and the screen says so.
+   */
+  restoreClass: boolean;
+  /**
+   * Archive a subject (`POST .../subjects/{subjectId}/archive`): the Subjects page's "Archive" control. Its teacher assignments and timetable periods end,
+   * every record that names it is kept, its code stays taken, and there is no restore.
+   */
+  archiveSubject: boolean;
+  /**
+   * Archive a term made by mistake (`POST .../academic-terms/{termId}/archive`): the "Terms" card in School settings. The API refuses the current term and
+   * a term anything is recorded against, in its own words; there is no restore.
+   */
+  archiveTerm: boolean;
   /** A class's room: the Room column of the Classes list, and the Room field when a class is made. */
   classRoom: boolean;
   /** Change a class's room after it was made, in the Classes list. */
@@ -89,7 +104,7 @@ export interface SetupCapabilities {
 }
 
 const SETUP_ON_API: SetupCapabilities = {
-  changeClassTeacher: true, deleteClass: true, classRoom: true, editClassRoom: true, promoteClass: true, nextYearClasses: true, classTimetable: true,
+  changeClassTeacher: true, deleteClass: true, restoreClass: true, archiveSubject: true, archiveTerm: true, classRoom: true, editClassRoom: true, promoteClass: true, nextYearClasses: true, classTimetable: true,
   editSubject: true, subjectDetails: true, editSubjectLevelAndCore: true, kicdCatalogue: true, subjectLearningArea: true, changeSubjectTeacher: true,
   feeSetup: true, paymentMethods: true, schoolCrest: true, schoolLevel: true, playgroupLevel: true, aiSettings: true,
 };
