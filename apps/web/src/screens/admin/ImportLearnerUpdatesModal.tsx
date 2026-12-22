@@ -41,6 +41,8 @@ export function ImportLearnerUpdatesModal({ tenantId, mode, onClose, onImported 
   const [preview, setPreview] = useState<LearnerUpdatesImportPreview | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  // Open until a file is chosen, then folded so the check's result shows without scrolling (on a phone the rules fill the screen).
+  const [helpOpen, setHelpOpen] = useState(true);
   // Choosing a second file while the first is still being checked: only the last choice may fill the dialog.
   const choice = useRef(0);
 
@@ -50,6 +52,7 @@ export function ImportLearnerUpdatesModal({ tenantId, mode, onClose, onImported 
     if (!file) return;
     const mine = ++choice.current;
     setFileName(file.name);
+    setHelpOpen(false);
     setPreview(null);
     setProblem(null);
     setChecking(true);
@@ -110,7 +113,11 @@ export function ImportLearnerUpdatesModal({ tenantId, mode, onClose, onImported 
       }
     >
       <div className="grid gap-3.5">
-        <details className="rounded-md bg-sunken px-3 py-2 text-[12px] text-ink-muted" open>
+        <details
+          className="rounded-md bg-sunken px-3 py-2 text-[12px] text-ink-muted"
+          open={helpOpen}
+          onToggle={(e) => setHelpOpen(e.currentTarget.open)}
+        >
           <summary className="cursor-pointer text-[12.5px] font-medium text-ink">How it works</summary>
           <ul className="mt-1.5 list-disc pl-5">
             {text.rules.map((r) => <li key={r} className="py-0.5">{r}</li>)}
