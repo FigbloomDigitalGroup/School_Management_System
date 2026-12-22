@@ -138,7 +138,7 @@ export async function apiFetchExamPapers(tenantId: string): Promise<ExamPaperRow
       return { items: r.papers, page: r.page };
     }),
     listClassesOrEmpty(tenantId),
-    listApiSubjects(tenantId).catch(whenForbidden([])),
+    listApiSubjects(tenantId, { includeArchived: true }).catch(whenForbidden([])), // archived subjects too: a paper keeps its subject's name
   ]);
 
   const classById = new Map(classes.map((c) => [c.id, c.name]));
