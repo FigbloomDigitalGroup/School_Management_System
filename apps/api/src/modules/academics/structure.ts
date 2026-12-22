@@ -261,9 +261,28 @@ export interface PublicTerm {
   starts_on: string;
   ends_on: string;
   is_current: boolean;
+  /** Set when the term was archived (migration 192); null for every term in use. */
+  archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
+
+const TERM_COLS = `id, tenant_id, academic_year_id, index, label, starts_on, ends_on, is_current, archived_at,
+  created_at, updated_at`;
+
+type TermRow = {
+  id: string;
+  tenant_id: string;
+  academic_year_id: string;
+  index: number;
+  label: string;
+  starts_on: Date | string;
+  ends_on: Date | string;
+  is_current: boolean;
+  archived_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+};
 
 export async function createTerm(
   tx: Tx,
@@ -298,23 +317,11 @@ export async function createTerm(
     );
   }
   try {
-    const res = await tx.query<{
-      id: string;
-      tenant_id: string;
-      academic_year_id: string;
-      index: number;
-      label: string;
-      starts_on: Date | string;
-      ends_on: Date | string;
-      is_current: boolean;
-      created_at: Date | string;
-      updated_at: Date | string;
-    }>(
+    const res = await tx.query<TermRow>(
       `INSERT INTO academic_terms
          (tenant_id, academic_year_id, index, label, starts_on, ends_on, is_current, created_by)
        VALUES ($1, $2, $3, $4, $5::date, $6::date, $7, $8)
-       RETURNING id, tenant_id, academic_year_id, index, label, starts_on, ends_on, is_current,
-                 created_at, updated_at`,
+       RETURNING ${TERM_COLS}`,
       [
         input.tenantId,
         input.academic_year_id,
@@ -343,18 +350,7 @@ export async function createTerm(
   }
 }
 
-function mapTerm(row: {
-  id: string;
-  tenant_id: string;
-  academic_year_id: string;
-  index: number;
-  label: string;
-  starts_on: Date | string;
-  ends_on: Date | string;
-  is_current: boolean;
-  created_at: Date | string;
-  updated_at: Date | string;
-}): PublicTerm {
+function mapTerm(row: TermRow): PublicTerm {
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -364,6 +360,7 @@ function mapTerm(row: {
     starts_on: isoDate(row.starts_on),
     ends_on: isoDate(row.ends_on),
     is_current: row.is_current,
+    archived_at: row.archived_at ? isoStamp(row.archived_at) : null,
     created_at: isoStamp(row.created_at),
     updated_at: isoStamp(row.updated_at),
   };
@@ -371,26 +368,29 @@ function mapTerm(row: {
 
 export async function listTerms(
   tx: Tx,
-  /** `scopeYearIds`: null = every term; otherwise only the terms of these years (teacher reads, docs/TEACHER-READS.md). */
-  input: { tenantId: string; academicYearId?: string; page: PageInput; scopeYearIds?: string[] | null },
+  /**
+   * `scopeYearIds`: null = every term; otherwise only the terms of these years (teacher reads, docs/TEACHER-READS.md).
+   * `includeArchived`: an archived term (migration 192) is left out unless asked for.
+   */
+  input: { tenantId: string; academicYearId?: string; page: PageInput; scopeYearIds?: string[] | null; includeArchived?: boolean },
 ): Promise<Page<PublicTerm>> {
-  const cols = `SELECT id, tenant_id, academic_year_id, index, label, starts_on, ends_on, is_current,
-                created_at, updated_at FROM academic_terms`;
+  const cols = `SELECT ${TERM_COLS} FROM academic_terms`;
+  const live = input.includeArchived === true ? "" : " AND archived_at IS NULL";
   const scope = input.scopeYearIds ?? null;
   if (scope !== null && (scope.length === 0 || (input.academicYearId !== undefined && !scope.includes(input.academicYearId)))) {
     return { items: [], page: { next_cursor: null, limit: input.page.limit } };
   }
   const res = input.academicYearId
-    ? await pageQuery<Parameters<typeof mapTerm>[0]>(
+    ? await pageQuery<TermRow>(
         tx,
-        `${cols} WHERE tenant_id = $1 AND academic_year_id = $2`,
+        `${cols} WHERE tenant_id = $1 AND academic_year_id = $2${live}`,
         [input.tenantId, input.academicYearId],
         { name: "terms_in_year", expr: "q.index", type: "integer", dir: "asc" },
         input.page,
       )
-    : await pageQuery<Parameters<typeof mapTerm>[0]>(
+    : await pageQuery<TermRow>(
         tx,
-        `${cols} WHERE tenant_id = $1${scope !== null ? " AND academic_year_id = ANY($2::uuid[])" : ""}`,
+        `${cols} WHERE tenant_id = $1${scope !== null ? " AND academic_year_id = ANY($2::uuid[])" : ""}${live}`,
         scope !== null ? [input.tenantId, scope] : [input.tenantId],
         { name: "terms", expr: "q.starts_on", type: "date", dir: "desc" },
         input.page,
@@ -402,13 +402,12 @@ export async function getTermById(
   tx: Tx,
   input: { tenantId: string; termId: string },
 ): Promise<PublicTerm> {
-  const res = await tx.query(
-    `SELECT id, tenant_id, academic_year_id, index, label, starts_on, ends_on, is_current,
-            created_at, updated_at
+  const res = await tx.query<TermRow>(
+    `SELECT ${TERM_COLS}
      FROM academic_terms WHERE tenant_id = $1 AND id = $2`,
     [input.tenantId, input.termId],
   );
-  const row = res.rows[0] as Parameters<typeof mapTerm>[0] | undefined;
+  const row = res.rows[0];
   if (!row) throw notFound("Term not found");
   return mapTerm(row);
 }
@@ -417,7 +416,8 @@ export async function setCurrentTerm(
   tx: Tx,
   input: { tenantId: string; termId: string; actorUserId: string; ip?: string | null },
 ): Promise<PublicTerm> {
-  await getTermById(tx, input);
+  const target = await getTermById(tx, input);
+  if (target.archived_at) throw validationError("An archived term cannot be made the current term");
   // A9-11: serialize concurrent set-current calls (see setCurrentAcademicYear).
   await tx.query(`SELECT id FROM academic_terms WHERE tenant_id = $1 ORDER BY id FOR UPDATE`, [input.tenantId]);
   await tx.query(
@@ -425,14 +425,13 @@ export async function setCurrentTerm(
      WHERE tenant_id = $1 AND is_current = true`,
     [input.tenantId],
   );
-  const res = await tx.query(
+  const res = await tx.query<TermRow>(
     `UPDATE academic_terms SET is_current = true, updated_at = now()
-     WHERE tenant_id = $1 AND id = $2
-     RETURNING id, tenant_id, academic_year_id, index, label, starts_on, ends_on, is_current,
-               created_at, updated_at`,
+     WHERE tenant_id = $1 AND id = $2 AND archived_at IS NULL
+     RETURNING ${TERM_COLS}`,
     [input.tenantId, input.termId],
   );
-  const row = res.rows[0] as Parameters<typeof mapTerm>[0] | undefined;
+  const row = res.rows[0];
   if (!row) throw notFound("Term not found");
   await recordSecurityEvent(tx, {
     eventType: "academics.term.current_set",
@@ -457,30 +456,111 @@ export async function updateTerm(
   },
 ): Promise<PublicTerm> {
   const existing = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });
+  if (existing.archived_at) throw validationError("Archived terms cannot be updated");
   const label = input.label !== undefined ? trimRequired(input.label, "label", 64) : existing.label;
   const startsOn = input.starts_on ?? existing.starts_on;
   const endsOn = input.ends_on ?? existing.ends_on;
   if (endsOn < startsOn) {
     throw validationError("ends_on must be on or after starts_on");
   }
-  const res = await tx.query(
+  const res = await tx.query<TermRow>(
     `UPDATE academic_terms
         SET label = $3,
             starts_on = $4::date,
             ends_on = $5::date,
             updated_at = now()
-      WHERE tenant_id = $1 AND id = $2
-      RETURNING id, tenant_id, academic_year_id, index, label, starts_on, ends_on, is_current,
-                created_at, updated_at`,
+      WHERE tenant_id = $1 AND id = $2 AND archived_at IS NULL
+      RETURNING ${TERM_COLS}`,
     [input.tenantId, input.termId, label, startsOn, endsOn],
   );
-  const row = res.rows[0] as Parameters<typeof mapTerm>[0] | undefined;
+  const row = res.rows[0];
   if (!row) throw notFound("Term not found");
   await recordSecurityEvent(tx, {
     eventType: "academics.term.updated",
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
     detail: { termId: row.id, academicYearId: row.academic_year_id },
+    ip: input.ip,
+  });
+  return mapTerm(row);
+}
+
+/**
+ * Everything that holds a foreign key to `academic_terms.id`, in the words the school uses. A term with a row in ANY of these is "in use"
+ * and is not archived (archiveTerm): archiving hides a term from every list, and a term with fees, marks or registers must not vanish from
+ * under them. `test/academics.archiveRestore.test.ts` compares this list with the database's own foreign keys, so a table added later that
+ * points at a term fails that test until it is named here.
+ */
+export const TERM_RECORD_SOURCES: ReadonlyArray<{ table: string; column: string; label: string }> = [
+  { table: "assessments", column: "term_id", label: "exams and marks" },
+  { table: "attendance", column: "term_id", label: "attendance" },
+  { table: "attendance_afternoon", column: "term_id", label: "attendance" },
+  { table: "cbe_assessments", column: "term_id", label: "competency assessments" },
+  { table: "finance_ai_helper_optin_log", column: "term_id", label: "fee helper opt-ins" },
+  { table: "finance_ai_helper_optins", column: "term_id", label: "fee helper opt-ins" },
+  { table: "finance_arrears_carry_forwards", column: "source_term_id", label: "arrears carried forward" },
+  { table: "finance_arrears_carry_forwards", column: "target_term_id", label: "arrears carried forward" },
+  { table: "finance_fee_items", column: "term_id", label: "fees" },
+  { table: "finance_invoices", column: "term_id", label: "invoices" },
+  { table: "he_sections", column: "term_id", label: "course sections" },
+  { table: "homework_items", column: "term_id", label: "homework" },
+  { table: "learner_competency_ratings", column: "term_id", label: "competency ratings" },
+  { table: "report_card_comments", column: "term_id", label: "report card comments" },
+  { table: "report_card_publications", column: "term_id", label: "report cards" },
+  { table: "timetable_publications", column: "term_id", label: "published timetables" },
+  { table: "transport_fare_band_terms", column: "term_id", label: "transport prices" },
+];
+
+/** What is recorded against a term, by the school's own words (each once, in the order of TERM_RECORD_SOURCES). Empty = nothing. */
+export async function termRecordLabels(tx: Tx, input: { tenantId: string; termId: string }): Promise<string[]> {
+  // The table and column names come from the constant above, never from a request; the only parameters are the school and the term.
+  const probes = TERM_RECORD_SOURCES.map(
+    (s, i) => `SELECT ${i} AS n WHERE EXISTS (SELECT 1 FROM ${s.table} WHERE tenant_id = $1 AND ${s.column} = $2)`,
+  ).join(" UNION ALL ");
+  const res = await tx.query<{ n: number }>(`SELECT n FROM (${probes}) q ORDER BY n`, [input.tenantId, input.termId]);
+  const labels: string[] = [];
+  for (const { n } of res.rows) {
+    const label = TERM_RECORD_SOURCES[n]!.label;
+    if (!labels.includes(label)) labels.push(label);
+  }
+  return labels;
+}
+
+/**
+ * Archive a term made by mistake: it leaves the term lists, cannot be edited or made current, and gives its slot (year and index) back so
+ * the term can be made again. Nothing is deleted and nothing is recorded against it (see TERM_RECORD_SOURCES), so nobody loses a figure.
+ * Refused: 400 when it is already archived, 409 when it is the current term (make another one current first) and 409 when any fee, invoice,
+ * register, mark, homework, report card or other record names it. There is no restore. The term row is locked first, so two archives of the
+ * same term, or an archive and a set-current, cannot both succeed.
+ */
+export async function archiveTerm(
+  tx: Tx,
+  input: { tenantId: string; termId: string; actorUserId: string; ip?: string | null },
+): Promise<PublicTerm> {
+  await tx.query(`SELECT 1 FROM academic_terms WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [input.tenantId, input.termId]);
+  const current = await getTermById(tx, input);
+  if (current.archived_at) throw validationError("Term is already archived");
+  if (current.is_current) {
+    throw conflict("This is the current term. Make another term the current one first, then archive this one.");
+  }
+  const used = await termRecordLabels(tx, input);
+  if (used.length > 0) {
+    const shown = used.length > 4 ? `${used.slice(0, 4).join(", ")} and more` : used.join(", ");
+    throw conflict(`This term has records (${shown}), so it cannot be archived. Only a term nothing is recorded against can be.`);
+  }
+  const res = await tx.query<TermRow>(
+    `UPDATE academic_terms SET archived_at = now(), updated_at = now()
+      WHERE tenant_id = $1 AND id = $2 AND archived_at IS NULL AND is_current = false
+      RETURNING ${TERM_COLS}`,
+    [input.tenantId, input.termId],
+  );
+  const row = res.rows[0];
+  if (!row) throw notFound("Term not found");
+  await recordSecurityEvent(tx, {
+    eventType: "academics.term.archived",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { termId: row.id, academicYearId: row.academic_year_id, index: row.index },
     ip: input.ip,
   });
   return mapTerm(row);
@@ -746,6 +826,60 @@ export async function updateSubject(
   } catch (err) {
     subjectWriteError(err);
   }
+}
+
+/** A subject that is no longer taught cannot be given new teachers or timetable periods. */
+function assertSubjectActive(subject: PublicSubject): void {
+  if (!subject.active) throw validationError("This subject is archived, so it cannot be taught or timetabled any more");
+}
+
+/**
+ * Archive a subject: it stops being taught. In the same transaction its active teaching assignments (in every class) and its active
+ * timetable periods end, so it leaves the teachers' lists and the class timetables from the next publication. Exams, marks, homework,
+ * materials, report cards, the staff member's subject list and every other record are KEPT, and they keep showing the subject's name.
+ * The subject's code stays taken (the unique index covers archived rows), and it cannot be edited or given new teachers or periods.
+ * There is no restore. 400 when it is already archived.
+ */
+export async function archiveSubject(
+  tx: Tx,
+  input: { tenantId: string; subjectId: string; actorUserId: string; ip?: string | null },
+): Promise<PublicSubject> {
+  await tx.query(`SELECT 1 FROM subjects WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [input.tenantId, input.subjectId]);
+  const current = await getSubjectById(tx, input);
+  if (!current.active) throw validationError("Subject is already archived");
+  const endedAssignments = await tx.query<{ id: string }>(
+    `UPDATE teaching_assignments SET active = false, archived_at = now(), updated_at = now()
+      WHERE tenant_id = $1 AND subject_id = $2 AND active = true
+      RETURNING id`,
+    [input.tenantId, input.subjectId],
+  );
+  const endedSlots = await tx.query<{ id: string }>(
+    `UPDATE timetable_slots SET active = false, archived_at = now(), updated_at = now()
+      WHERE tenant_id = $1 AND subject_id = $2 AND active = true
+      RETURNING id`,
+    [input.tenantId, input.subjectId],
+  );
+  const res = await tx.query<SubjectRow>(
+    `UPDATE subjects SET active = false, archived_at = now(), updated_at = now()
+      WHERE tenant_id = $1 AND id = $2 AND active = true
+      RETURNING ${SUBJECT_COLS}`,
+    [input.tenantId, input.subjectId],
+  );
+  const row = res.rows[0];
+  if (!row) throw notFound("Subject not found");
+  await recordSecurityEvent(tx, {
+    eventType: "academics.subject.archived",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: {
+      subjectId: row.id,
+      code: row.code,
+      endedTeachingAssignmentIds: endedAssignments.rows.map((r) => r.id),
+      endedTimetableSlotIds: endedSlots.rows.map((r) => r.id),
+    },
+    ip: input.ip,
+  });
+  return mapSubject(row);
 }
 
 // ── Classes ─────────────────────────────────────────────────────────────────
@@ -1022,8 +1156,8 @@ export async function updateClass(
  * Archive a class: it stops running. Refused (409) while an ACTIVE learner is still in it, so nobody is left without a
  * class by accident: move or take them out first. In the same transaction its active teaching assignments end (so the
  * class leaves teachers' lists, as it already does for its class teacher, OD-2) and any membership still open for an
- * ARCHIVED learner (left behind before finding 8 was fixed) is ended. Timetable slots and history are kept. There is no
- * restore yet.
+ * ARCHIVED learner (left behind before finding 8 was fixed) is ended. Timetable slots and history are kept. `restoreClass`
+ * below brings the class itself back.
  */
 export async function archiveClass(
   tx: Tx,
@@ -1072,6 +1206,37 @@ export async function archiveClass(
       endedTeachingAssignmentIds: endedAssignments.rows.map((r) => r.id),
       endedArchivedLearnerMembershipIds: endedMemberships.rows.map((r) => r.id),
     },
+    ip: input.ip,
+  });
+  return mapClass(row);
+}
+
+/**
+ * Restore an archived class: it runs again and shows in the class lists. Only the class row comes back. What archiving ended
+ * stays ended: the teaching assignments (teachers are given the class again on the Teachers screen) and the learner memberships
+ * (learners are placed in it again). Timetable periods and every record kept at archive time are still there. The class name
+ * cannot clash with another class, because the unique name index covers archived rows too. 400 when it is not archived.
+ */
+export async function restoreClass(
+  tx: Tx,
+  input: { tenantId: string; classId: string; actorUserId: string; ip?: string | null },
+): Promise<PublicClass> {
+  await tx.query(`SELECT 1 FROM classes WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [input.tenantId, input.classId]);
+  const current = await getClassById(tx, input);
+  if (current.active) throw validationError("Class is not archived");
+  const res = await tx.query(
+    `UPDATE classes SET active = true, archived_at = NULL, updated_at = now()
+      WHERE tenant_id = $1 AND id = $2 AND active = false
+      RETURNING ${CLASS_COLS}`,
+    [input.tenantId, input.classId],
+  );
+  const row = res.rows[0] as Parameters<typeof mapClass>[0] | undefined;
+  if (!row) throw notFound("Class not found");
+  await recordSecurityEvent(tx, {
+    eventType: "academics.class.restored",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { classId: row.id },
     ip: input.ip,
   });
   return mapClass(row);
@@ -1371,7 +1536,7 @@ export async function createTeachingAssignment(
   },
 ): Promise<PublicTeachingAssignment> {
   await getClassById(tx, { tenantId: input.tenantId, classId: input.class_id });
-  await getSubjectById(tx, { tenantId: input.tenantId, subjectId: input.subject_id });
+  assertSubjectActive(await getSubjectById(tx, { tenantId: input.tenantId, subjectId: input.subject_id }));
   const staff = await tx.query(
     `SELECT id FROM staff_members WHERE tenant_id = $1 AND id = $2 AND active = true`,
     [input.tenantId, input.staff_member_id],
@@ -1690,7 +1855,7 @@ export async function createTimetableSlot(
     throw validationError("ends_at must be after starts_at");
   }
   await getClassById(tx, { tenantId: input.tenantId, classId: input.class_id });
-  await getSubjectById(tx, { tenantId: input.tenantId, subjectId: input.subject_id });
+  assertSubjectActive(await getSubjectById(tx, { tenantId: input.tenantId, subjectId: input.subject_id }));
   if (input.teaching_assignment_id) {
     // Review A9-7: the linked assignment must be the active one for this class and subject.
     const ta = await tx.query(
@@ -1867,7 +2032,7 @@ export async function updateTimetableSlot(
     throw validationError("ends_at must be after starts_at");
   }
   if (input.subject_id !== undefined) {
-    await getSubjectById(tx, { tenantId: input.tenantId, subjectId: nextSubjectId });
+    assertSubjectActive(await getSubjectById(tx, { tenantId: input.tenantId, subjectId: nextSubjectId }));
   }
   if (nextTeachingAssignmentId) {
     const ta = await tx.query(
@@ -2025,6 +2190,7 @@ export async function createTimetablePublication(
     if (term.academic_year_id !== klass.academic_year_id) {
       throw validationError("term_id must belong to the class's academic year");
     }
+    if (term.archived_at) throw validationError("term_id is an archived term");
   }
   await tx.query(
     `SELECT pg_advisory_xact_lock(hashtext('timetable-pub:' || $1 || ':' || $2))`,

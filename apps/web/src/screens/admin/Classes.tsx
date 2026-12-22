@@ -15,6 +15,8 @@ import { SubjectsEditor } from "./SubjectsEditor";
 import { PromoteClass } from "./PromoteClass";
 import { SetUpNextYear } from "./SetUpNextYear";
 import { confirmDialog } from "../../components/ui/Confirm";
+import { ARCHIVE_CLASS_BODY } from "./ArchiveRestoreView";
+import { ArchivedClassesSection } from "./ArchiveRestoreSections";
 
 interface TeacherOption { id: string; full_name: string }
 
@@ -83,7 +85,7 @@ export function AdminClasses() {
   const toast = useToast();
   const { profile, tenant } = useTenantSession();
   // What the backend can do (capabilities.ts). On the new API a class's teacher and room can be changed, and "Delete" is an archive: the
-  // class leaves the list, nothing is lost, and it cannot be brought back. Promotion is one call that moves learners into a class of a later academic year (W2.15); the week-grid timetable editor is not there.
+  // class leaves the list, nothing is lost, and it can be restored from the "Archived classes" list below the table. Promotion is one call that moves learners into a class of a later academic year (W2.15); the week-grid timetable editor is not there.
   const caps = setupCapabilities();
   const timetableCaps = timetableCapabilities();
   const [reloadKey, setReloadKey] = useState(0);
@@ -132,7 +134,7 @@ export function AdminClasses() {
     }
     const confirmed = await confirmDialog({
         title: `Archive ${c.name}?`,
-        body: "The class leaves this list and its teachers are taken off it. Its timetable and history are kept, but it cannot be brought back yet. A class that still has learners cannot be archived: move them to another class first.",
+        body: ARCHIVE_CLASS_BODY,
         confirmLabel: "Archive", danger: true,
       });
     if (!confirmed) return;
@@ -257,6 +259,7 @@ export function AdminClasses() {
             }}
           />
         )}
+        {!error && <ArchivedClassesSection listKey={reloadKey} onRestored={reload} />}
       </div>
 
       {creating && (

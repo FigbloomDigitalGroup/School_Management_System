@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  LEVELS, PATHWAY_LABEL, addSubjectsFromKicd, apiCreateLearningAreaForSubject, apiLinkSubjectToLearningArea, apiListSchoolLearningAreas, createSubject, createSubjects,
+  LEVELS, PATHWAY_LABEL, addSubjectsFromKicd, archiveSubject, apiCreateLearningAreaForSubject, apiLinkSubjectToLearningArea, apiListSchoolLearningAreas, createSubject, createSubjects,
   fetchKicdChoices, fetchSubjects, isValidYear, pickableLevels, setupCapabilities, updateSubject, yearLabel,
   yearRangeLabel, yearsBackwards,
   type ClassLevel, type KicdChoice, type Pathway, type SchoolLearningArea, type Subject,
@@ -12,6 +12,9 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useToast, type ToastFn } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
 import { useAsync } from "../../lib/useAsync";
+import { confirmDialog } from "../../components/ui/Confirm";
+import { archiveSubjectConfirm } from "./ArchiveRestoreView";
+import { ArchivedSubjectsSection } from "./ArchiveRestoreSections";
 import { MAKE_AREA_FROM_SUBJECT, SubjectLearningAreaView } from "./SubjectLearningAreaView";
 
 /** Quotes a field only if it needs it — a plain "History" or "CRE" stays bare. */
@@ -239,7 +242,7 @@ export function AdminSubjects() {
               )}
               <ul className="grid gap-1.5">
                 {subjects.map((s) => caps.editSubject ? (
-                  <SubjectRow key={s.id} subject={s} unit={unit} editLevelAndCore={caps.editSubjectLevelAndCore} areas={areas ?? null} onSaved={reload} toast={toast} />
+                  <SubjectRow key={s.id} subject={s} unit={unit} editLevelAndCore={caps.editSubjectLevelAndCore} areas={areas ?? null} canArchive={caps.archiveSubject} onSaved={reload} toast={toast} />
                 ) : (
                   <li key={s.id} className="flex items-center gap-2.5 rounded-lg border border-line-soft px-3 py-2">
                     <span className="min-w-0 flex-1 text-[13px] font-medium">{s.name}</span>
@@ -329,6 +332,8 @@ export function AdminSubjects() {
                 </Button>
               </div>
             )}
+
+            <ArchivedSubjectsSection listKey={reloadKey} />
           </div>
         )}
       </div>
@@ -462,8 +467,10 @@ function AddFromKicdModal({ existing, onClose, onAdded, toast }: {
   );
 }
 
-function SubjectRow({ subject, unit, editLevelAndCore, areas, onSaved, toast }: {
+function SubjectRow({ subject, unit, editLevelAndCore, areas, canArchive, onSaved, toast }: {
   subject: Subject; unit: string;
+  /** Show "Archive" on the row (`setupCapabilities().archiveSubject`). */
+  canArchive: boolean;
   /** The row also changes the subject's level and core flag (`setupCapabilities().editSubjectLevelAndCore`). */
   editLevelAndCore: boolean;
   /** The school's learning areas, for the "Learning area" choice; null = no such choice (the areas could not be read). */
@@ -502,6 +509,7 @@ function SubjectRow({ subject, unit, editLevelAndCore, areas, onSaved, toast }: 
   const [level, setLevel] = useState<ClassLevel | "">(subject.level ?? "");
   const [isCore, setIsCore] = useState(subject.is_core);
   const [saving, setSaving] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   // A subject keeps its own level in the list even when this kind of school does not usually run it.
   const levelChoices = [...new Set<ClassLevel>([...pickableLevels(tenant), ...(subject.level ? [subject.level] : [])])];
 
@@ -538,6 +546,21 @@ function SubjectRow({ subject, unit, editLevelAndCore, areas, onSaved, toast }: 
     }
   }
 
+  async function archive() {
+    if (!(await confirmDialog(archiveSubjectConfirm(subject.name)))) return;
+    setArchiving(true);
+    try {
+      await archiveSubject(subject.id);
+    } catch (err) {
+      toast(err instanceof Error ? `Could not archive ${subject.name}: ${err.message}` : `Could not archive ${subject.name}.`, "error");
+      return;
+    } finally {
+      setArchiving(false);
+    }
+    toast(`${subject.name} archived. Its records are kept; its code stays taken.`);
+    onSaved();
+  }
+
   return (
     <li className="flex flex-wrap items-center gap-2.5 rounded-lg border border-line-soft px-3 py-2">
       <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Subject name"
@@ -569,6 +592,12 @@ function SubjectRow({ subject, unit, editLevelAndCore, areas, onSaved, toast }: 
         </button>
       )}
       {areas && <SubjectLearningAreaView subject={subject} areas={areas} busy={linking} onChoose={(v) => void chooseArea(v)} />}
+      {canArchive && (
+        <button type="button" onClick={() => void archive()} disabled={archiving} aria-label={`Archive ${subject.name}`}
+          className="text-[11.5px] font-semibold text-warn-ink hover:underline disabled:opacity-50">
+          {archiving ? "Archiving…" : "Archive"}
+        </button>
+      )}
     </li>
   );
 }

@@ -67,7 +67,7 @@ export async function apiFetchMyHomework(teacherId: string, tenantId?: string): 
         : await apiClient().get("/v1/tenants/{tenantId}/me/teaching/homework-items", { path: { tenantId: tid }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId: tid });
       return { items: r.homework, page: r.page };
     }),
-    listApiSubjects(tid).catch(whenRefused([])),
+    listApiSubjects(tid, { includeArchived: true }).catch(whenRefused([])), // archived subjects too: homework keeps its subject's name
   ]);
 
   const classById = new Map(teacherClasses.map((c) => [c.id, c.name]));

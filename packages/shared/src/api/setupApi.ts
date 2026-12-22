@@ -19,7 +19,8 @@ import { permissionCodes } from "./sessionApi";
  *  - A teacher is a staff record, not a login. Every teacher id on this side is a staff id, kept opaque by the screens.
  *  - A subject is a code, a name, a level, a year range and a core flag. It has no link to a KICD learning area.
  *  - A class and a subject can be changed (migration 101: `PATCH`), and a class's teacher, room and subjects' teachers can be set and
- *    cleared. A class is ARCHIVED, not deleted: the API refuses while an active learner is in it, and has no restore. A teaching
+ *    cleared. A class is ARCHIVED, not deleted: the API refuses while an active learner is in it, and a class can be restored. A subject can be
+ *    archived too, and a term made by mistake (nothing recorded against it, not the current one), neither with a restore. A teaching
  *    assignment keeps its id when its teacher changes, and is archived to clear it.
  *  - What the API cannot do throws NotOnApiError, and the screen does not offer it (capabilities.ts).
  *  - A write that names no school (a class's teacher, a subject's code) goes to the school the tab is in.
@@ -63,12 +64,33 @@ export async function listClasses(tenantId: string, academicYearId?: string): Pr
   });
 }
 
-export async function listApiSubjects(tenantId: string): Promise<ApiSubject[]> {
+/**
+ * The school's subjects, the active ones. `includeArchived` adds the archived ones too: a screen that only NAMES a subject on a record
+ * (an exam, homework, a report card) asks for them, so the record keeps showing the subject's name after the subject is archived. A screen
+ * that PICKS a subject leaves it out.
+ */
+export async function listApiSubjects(tenantId: string, opts: { includeArchived?: boolean } = {}): Promise<ApiSubject[]> {
   const all = await listAllPages(async (cursor) => {
     const r = await apiClient().get("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, query: { limit: API_PAGE_LIMIT, cursor }, tenantId });
     return { items: r.subjects, page: r.page };
   });
-  return all.filter((s) => s.active);
+  return opts.includeArchived ? all : all.filter((s) => s.active);
+}
+
+/** The school's archived subjects only (`active=false`): the Subjects page lists them apart, so a code that is still taken can be explained. */
+export async function listArchivedApiSubjects(tenantId: string): Promise<ApiSubject[]> {
+  return listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/subjects", { path: { tenantId }, query: { active: false, limit: API_PAGE_LIMIT, cursor }, tenantId });
+    return { items: r.subjects, page: r.page };
+  });
+}
+
+/** The classes of an academic year that were archived (`active=false`), for the Classes page's "Archived classes" list. */
+export async function listArchivedClasses(tenantId: string, academicYearId?: string): Promise<SchoolClass[]> {
+  return listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/classes", { path: { tenantId }, query: { academicYearId, active: false, limit: API_PAGE_LIMIT, cursor }, tenantId });
+    return { items: r.classes, page: r.page };
+  });
 }
 
 /** The school's teachers, by name. A person who may not read the staff list (a teacher holding only Academics) gets an empty list, not an error: the screens then show every teacher as unassigned. */
@@ -245,12 +267,30 @@ export async function apiSetClassRoom(classId: string, room: string | null): Pro
 
 /**
  * Archives a class (what the screens call deleting one). The API refuses with 409 while an active learner is in it, ends the class's
- * teaching assignments, and keeps its timetable and history. There is no restore. The ApiError's message is the API's own sentence,
- * written for the person ("The class still has 2 learners. Move them to another class first.").
+ * teaching assignments, and keeps its timetable and history. `apiRestoreClass` brings the class back. The ApiError's message is the API's
+ * own sentence, written for the person ("The class still has 2 learners. Move them to another class first.").
  */
 export async function apiArchiveClass(classId: string): Promise<void> {
   const tenantId = activeTenantId();
   await apiClient().post("/v1/tenants/{tenantId}/classes/{classId}/archive", { path: { tenantId, classId }, tenantId });
+}
+
+/**
+ * Restores an archived class (`POST .../classes/{classId}/restore`). Only the class comes back: the teachers and the learners archiving ended
+ * are not put back (give the teachers the class again, and place the learners in it again).
+ */
+export async function apiRestoreClass(classId: string): Promise<void> {
+  const tenantId = activeTenantId();
+  await apiClient().post("/v1/tenants/{tenantId}/classes/{classId}/restore", { path: { tenantId, classId }, tenantId });
+}
+
+/**
+ * The current year's archived classes, youngest year first, for the Classes page's "Archived classes" list (every archived class when no year
+ * is current yet). Read when the person opens that list, not with the classes.
+ */
+export async function apiFetchArchivedClasses(tenantId: string): Promise<ClassGroup[]> {
+  const year = await currentAcademicYear(tenantId);
+  return (await listArchivedClasses(tenantId, year?.id)).map((c) => classGroupFromApi(c, tenantId)).sort(byYear);
 }
 
 /** The error for a batch that stopped part-way. Nothing made yet: the API's own error, untouched. Otherwise a message saying how far it got. */
@@ -260,6 +300,25 @@ function partialFailure(nouns: string, made: number, total: number, which: strin
 }
 
 // ---------------------------------------------------------------- the term and the school's details
+
+/**
+ * The terms of the current academic year, by number, for the "Terms" card in School settings (none when no year is current). An archived
+ * term is not listed: the API leaves it out unless asked.
+ */
+export async function apiFetchCurrentYearTerms(tenantId: string): Promise<Term[]> {
+  const year = await currentAcademicYear(tenantId);
+  if (!year) return [];
+  const terms = await listAcademicTerms(tenantId, year.id);
+  return terms.map((t) => termFromApi(t, year, tenantId)).sort((a, b) => a.index - b.index);
+}
+
+/**
+ * Archives a term made by mistake (`POST .../academic-terms/{termId}/archive`). The API refuses (409) the current term and a term anything is
+ * recorded against (fees, invoices, registers, marks, homework, report cards), and says which in its own sentence. There is no restore.
+ */
+export async function apiArchiveTerm(tenantId: string, termId: string): Promise<void> {
+  await apiClient().post("/v1/tenants/{tenantId}/academic-terms/{termId}/archive", { path: { tenantId, termId }, tenantId });
+}
 
 export interface ApiTermSetup {
   term: Term | null;
@@ -641,6 +700,20 @@ export async function apiSaveSchoolPaymentMethods(
 
 export async function apiFetchSubjects(tenantId: string): Promise<Subject[]> {
   return (await listApiSubjects(tenantId)).map((s) => subjectFromApi(s, tenantId)).sort(byName);
+}
+
+/** The archived subjects, by name (the Subjects page's "Archived subjects" list). */
+export async function apiFetchArchivedSubjects(tenantId: string): Promise<Subject[]> {
+  return (await listArchivedApiSubjects(tenantId)).map((s) => subjectFromApi(s, tenantId)).sort(byName);
+}
+
+/**
+ * Archives a subject (`POST .../subjects/{subjectId}/archive`): it stops being taught. Its teachers' assignments (in every class) and its
+ * timetable periods end; exams, marks, homework, materials and report cards that name it are kept. Its code stays taken. There is no restore.
+ */
+export async function apiArchiveSubject(subjectId: string): Promise<void> {
+  const tenantId = activeTenantId();
+  await apiClient().post("/v1/tenants/{tenantId}/subjects/{subjectId}/archive", { path: { tenantId, subjectId }, tenantId });
 }
 
 /** A subject to make. `level` is left out of the request when it is undefined, so the API's own default applies; null means any level. */
