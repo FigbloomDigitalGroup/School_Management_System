@@ -119,6 +119,19 @@ export function classesOnDate(dir: Pick<AttendanceDirectory, "classes" | "terms"
   return sortClasses(dir.classes.filter((c) => c.academicYearId === term.academicYearId && (!current || c.active)));
 }
 
+/**
+ * The classes nobody is on the roll of, for a date, as far as the rolls can tell: a class with no learners has no register to take, so a report
+ * must not call it "not taken". The memberships read are today's, so they say nothing about a year that is over (its classes are all left out of
+ * the answer), and nothing at all when they could not be read. Only the current year's classes can be named.
+ */
+export function classIdsWithNoRoll(dir: Pick<AttendanceDirectory, "classes" | "memberships" | "membershipsReadable" | "terms" | "years">, date: string): Set<string> {
+  const term = termOfDate(dir.terms, date);
+  const current = term ? (dir.years.find((y) => y.id === term.academicYearId)?.isCurrent ?? false) : false;
+  if (!term || !current || !dir.membershipsReadable) return new Set();
+  const withRoll = new Set(dir.memberships.map((m) => m.classId));
+  return new Set(dir.classes.filter((c) => c.academicYearId === term.academicYearId && !withRoll.has(c.id)).map((c) => c.id));
+}
+
 export function classNameOf(dir: Pick<AttendanceDirectory, "classes">, classId: string | null | undefined): string {
   return dir.classes.find((c) => c.id === classId)?.name ?? CLASS_UNKNOWN;
 }
