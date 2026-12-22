@@ -105,7 +105,7 @@ describe("add missed fees", () => {
   it("a fee added after billing reaches every billed invoice, paid ones too, once; the balance goes up and nothing paid moves", async () => {
     const s = await school();
     const cat = (await fin("POST", "/fee-categories", { name: `Exams ${s.tag}`, sort_order: 5 }, 201)).fee_category.id as string;
-    await fee(s, "School fees", [10_000]);
+    const schoolFees = await fee(s, "School fees", [10_000]);
     const unpaid = await learner(s, "unpaid");
     const part = await learner(s, "part");
     const full = await learner(s, "full");
@@ -157,6 +157,14 @@ describe("add missed fees", () => {
     expect(await run(s.t[0], [exam])).toMatchObject({ invoices_changed: 0, lines_added: 0, total_minor: 0 });
     expect(await preview(s.t[0])).toMatchObject({ invoices: 0 });
     expect((await bill(s.t[0])).billing_run).toMatchObject({ created: 0, already_billed: 3 });
+
+    // the term's School fees item is replaced by a new one of the same fee at a new price: the fee is on every invoice already, so nothing
+    // is added and nothing is reported as a same-named line either (the invoice carries the fee, not just its name)
+    const oldItem = (await owner<{ id: string }>(`SELECT id FROM finance_fee_items WHERE fee_id = $1 AND term_id = $2 AND active`, [schoolFees, s.t[0]]))[0]!.id;
+    await fin("POST", `/fee-items/${oldItem}/archive`, {});
+    const newItem = (await fin("POST", "/fee-items", { term_id: s.t[0], name: "School fees", amount_minor: ksh(12_000), applies_to: "all" }, 201)).fee_item.id as string;
+    expect((await owner<{ fee_id: string }>(`SELECT fee_id FROM finance_fee_items WHERE id = $1`, [newItem]))[0]!.fee_id).toBe(schoolFees);
+    expect(await preview(s.t[0])).toMatchObject({ invoices: 0, lines: 0, same_name_count: 0 });
   });
 
   it("adds an optional fee chosen, an activity joined, a bus taken and a new-comer tick set after billing, at today's prices, and clears the tick", async () => {
