@@ -1,5 +1,5 @@
 import {
-  apiFetchPromotionRoster, apiArchiveClass, apiCreateClass, apiCreateClasses, apiCreateSubject, apiCreateSubjects, apiFetchClassSubjects, apiFetchClassesOverview, apiFetchSubjects,
+  apiFetchPromotionRoster, apiArchiveClass, apiArchiveSubject, apiArchiveTerm, apiFetchArchivedClasses, apiFetchArchivedSubjects, apiFetchCurrentYearTerms, apiRestoreClass, apiCreateClass, apiCreateClasses, apiCreateSubject, apiCreateSubjects, apiFetchClassSubjects, apiFetchClassesOverview, apiFetchSubjects,
   apiFetchTermSetup, apiSaveSchoolAccent, apiSaveSchoolDetails, apiSaveSchoolLevel, apiSaveSchoolPaymentMethods, apiSetClassRoom, apiSetClassSubjectTeacher, apiSetClassTeacher, apiStartTerm,
   apiUpdateSubject, apiUpdateTerm,
 } from "./api/setupApi";
@@ -68,7 +68,7 @@ export async function createClass(tenantId: string, c: NewClass): Promise<void> 
   return apiCreateClass(tenantId, c);
 }
 
-/** Adds several classes in one request: all of them or none. */
+/** Adds several classes, one request each: it stops at the first the API refuses and says how many were made (running it again with the rest is safe). */
 export async function createClasses(tenantId: string, classes: NewClass[]): Promise<void> {
   return apiCreateClasses(tenantId, classes);
 }
@@ -88,13 +88,39 @@ export async function setClassRoom(classId: string, room: string | null): Promis
 /**
  * Takes a class off the list. It is ARCHIVED, not deleted: the API refuses (409, "The class still has
  * N learners. Move them to another class first.") while an active learner is in the class, ends the class's teaching assignments, keeps its
- * timetable and history, and has no restore. The screens word it "Archive".
+ * timetable and history. `restoreClass` brings it back. The screens word it "Archive".
  */
 export async function deleteClass(classId: string): Promise<void> {
   return apiArchiveClass(classId);
 }
 
+/**
+ * Brings an archived class back (`setupCapabilities().restoreClass`). Only the class returns: its teachers and learners that archiving ended are not
+ * put back, so the screen says so.
+ */
+export async function restoreClass(classId: string): Promise<void> {
+  return apiRestoreClass(classId);
+}
+
+/** The current year's archived classes (the Classes page's "Archived classes" list), youngest year first. */
+export async function fetchArchivedClasses(tenantId: string): Promise<ClassGroup[]> {
+  return apiFetchArchivedClasses(tenantId);
+}
+
 // ---------------------------------------------------------------- the term and the school's details
+
+/** The terms of the current academic year, by number; an archived term is not in the list (`setupCapabilities().archiveTerm`). */
+export async function fetchCurrentYearTerms(tenantId: string): Promise<Term[]> {
+  return apiFetchCurrentYearTerms(tenantId);
+}
+
+/**
+ * Archives a term made by mistake. Refused by the API (409, in its own words) for the current term and for a term anything is recorded against
+ * (fees, invoices, registers, marks, homework, report cards). The term leaves the lists and its number can be used again. There is no restore.
+ */
+export async function archiveTerm(tenantId: string, termId: string): Promise<void> {
+  return apiArchiveTerm(tenantId, termId);
+}
 
 export type SetupClassRow = Pick<ClassGroup, "id" | "name" | "level" | "form_level" | "class_teacher_id">;
 
@@ -212,7 +238,7 @@ export async function createSubject(tenantId: string, subject: NewSubject): Prom
   return apiCreateSubject(tenantId, subject);
 }
 
-/** Adds several subjects in one request: all of them or none. */
+/** Adds several subjects, one request each: it stops at the first the API refuses and says how many were made (running it again with the rest is safe). */
 export async function createSubjects(tenantId: string, subjects: NewSubject[]): Promise<void> {
   return apiCreateSubjects(tenantId, subjects);
 }
@@ -226,6 +252,19 @@ export async function updateSubject(
   fields: { name: string; code: string; minFormLevel: number | null; maxFormLevel: number | null; level?: ClassLevel | null; isCore?: boolean },
 ): Promise<void> {
   return apiUpdateSubject(subjectId, fields);
+}
+
+/** The archived subjects, by name (the Subjects page's "Archived subjects" list). */
+export async function fetchArchivedSubjects(tenantId: string): Promise<Subject[]> {
+  return apiFetchArchivedSubjects(tenantId);
+}
+
+/**
+ * Archives a subject (`setupCapabilities().archiveSubject`): it stops being taught. Its teachers' assignments in every class and its timetable
+ * periods end; the exams, marks, homework, materials and report cards that name it are kept. Its code stays taken. There is no restore.
+ */
+export async function archiveSubject(subjectId: string): Promise<void> {
+  return apiArchiveSubject(subjectId);
 }
 
 export interface ClassSubjectsData {

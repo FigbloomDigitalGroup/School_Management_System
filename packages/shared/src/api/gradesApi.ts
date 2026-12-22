@@ -285,7 +285,7 @@ export interface ExamSetPaper {
 export async function apiFetchExamPapers(examId: string, tenantId?: string): Promise<ExamSetPaper[]> {
   const tid = tenantIdOrThrow(tenantId);
   const { termId, title } = parseExamId(examId);
-  const [rows, classes, subjects] = await Promise.all([listAssessments(tid, { termId }), listClasses(tid), listApiSubjects(tid)]);
+  const [rows, classes, subjects] = await Promise.all([listAssessments(tid, { termId }), listClasses(tid), listApiSubjects(tid, { includeArchived: true })]); // archived subjects too: a paper keeps its subject's name
   const className = new Map(classes.map((c) => [c.id, c.name]));
   const subjectName = new Map(subjects.map((s) => [s.id, s.name]));
   return examPapersOf(rows)

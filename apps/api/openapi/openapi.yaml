@@ -5221,7 +5221,9 @@ paths:
         (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Teacher reads
         (docs/TEACHER-READS.md): a caller without `resource.academics.read` who holds `resource.teaching.read` and teaches
         reads only the terms of the academic years of the classes they teach (an `academicYearId` outside them gives an
-        empty list); a caller who teaches nothing gets 403."
+        empty list); a caller who teaches nothing gets 403. An archived term (migration 192) is left out unless
+        `include_archived=true`. The list query changed with that filter, so a cursor issued before this release is refused
+        once (400) and the client starts the list again."
       operationId: listAcademicTerms
       security:
         - bearerAuth: []
@@ -5243,6 +5245,11 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: include_archived
+          in: query
+          required: false
+          schema:
+            type: boolean
         - $ref: "#/components/parameters/PageLimit"
         - $ref: "#/components/parameters/PageCursor"
         - $ref: "#/components/parameters/PageSortUnsupported"
@@ -5428,6 +5435,63 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/academic-terms/{termId}/archive:
+    post:
+      tags:
+        - academics
+      summary: Archive an academic term
+      description: "For a term made by mistake. The term leaves the term lists (unless `include_archived=true`), cannot be edited
+        or made current, and gives its slot (year and index) back so the term can be made again. Nothing is deleted. Refused
+        with 409 when it is the current term (make another one current first) and with 409 when any fee, invoice, register,
+        mark, homework, report card, timetable publication or other record names it (the message lists what). 400 when it
+        is already archived. There is no restore. Migration 192."
+      operationId: archiveAcademicTerm
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: termId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - term
+                properties:
+                  term:
+                    $ref: "#/components/schemas/AcademicTerm"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/subjects:
     post:
       tags:
@@ -5487,7 +5551,8 @@ paths:
       description: "By name. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort
         (`sort` is refused). OD-2 read scope: a caller without `resource.academics.read` who teaches (active teaching assignment or
         class teacher) reads only the subjects of the active teaching assignments and active timetable slots of their classes; a
-        caller who teaches nothing gets 403."
+        caller who teaches nothing gets 403. Archived subjects are listed too unless `active=true`; `active=false` lists only the
+        archived ones."
       operationId: listSubjects
       security:
         - bearerAuth: []
@@ -5503,6 +5568,11 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: active
+          in: query
+          required: false
+          schema:
+            type: boolean
         - $ref: "#/components/parameters/PageLimit"
         - $ref: "#/components/parameters/PageCursor"
         - $ref: "#/components/parameters/PageSortUnsupported"
@@ -5591,6 +5661,61 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/subjects/{subjectId}/archive:
+    post:
+      tags:
+        - academics
+      summary: Archive a subject
+      description: "The subject stops being taught. In the same transaction its active teaching assignments (in every class) and
+        its active timetable periods end, so it leaves the teachers' lists and the class timetables. Exams, marks, homework,
+        materials, report cards and every other record are kept and keep showing the subject's name. The subject's code stays
+        taken, and an archived subject cannot be edited or given new teachers or timetable periods (400). 400 when it is already
+        archived. There is no restore."
+      operationId: archiveSubject
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: subjectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - subject
+                properties:
+                  subject:
+                    $ref: "#/components/schemas/Subject"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/classes:
     post:
       tags:
@@ -5818,7 +5943,7 @@ paths:
       summary: Archive a class
       description: The class stops running. Refused with 409 while an active learner is still in it (move them first). In
         the same transaction its active teaching assignments end, and any membership still open for an archived learner
-        is ended. Timetable slots and history are kept. 400 when the class is already archived. There is no restore yet.
+        is ended. Timetable slots and history are kept. 400 when the class is already archived. `POST .../restore` brings it back.
       operationId: archiveSchoolClass
       security:
         - bearerAuth: []
@@ -5864,6 +5989,61 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/classes/{classId}/restore:
+    post:
+      tags:
+        - academics
+      summary: Restore an archived class
+      description: "The class runs again and shows in the class lists. Only the class itself comes back: the teaching assignments
+        and learner memberships that archiving ended stay ended (give the teachers the class again, and place the learners in it
+        again). Its timetable periods and every record kept at archive time are still there. A class name cannot clash, because
+        archived classes keep their name. 400 when the class is not archived. A step beyond owner decision N10 (archive without
+        unarchive), taken at the owner's request for classes only."
+      operationId: restoreSchoolClass
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: classId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - school_class
+                properties:
+                  school_class:
+                    $ref: "#/components/schemas/SchoolClass"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/classes/{classId}/promotion:
@@ -34273,6 +34453,12 @@ components:
           format: date
         is_current:
           type: boolean
+        archived_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: When the term was archived (migration 192). Null for a live term.
         created_at:
           type: string
           format: date-time
