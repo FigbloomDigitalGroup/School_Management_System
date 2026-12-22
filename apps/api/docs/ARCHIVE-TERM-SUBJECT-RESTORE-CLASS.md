@@ -15,8 +15,8 @@ Migration `192_academic_term_archive.sql`. Code: `src/modules/academics/structur
 ## A term: only a term made by mistake
 
 A term is archived only when nothing is recorded against it. "Anything" is every foreign key to `academic_terms.id`, named in
-`TERM_RECORD_SOURCES` (17 table and column pairs: exams, attendance, competency assessments and ratings, fee-helper opt-ins,
-arrears carry-forwards, fees, invoices, course sections, homework, report card comments and publications, timetable
+`TERM_RECORD_SOURCES` (18 table and column pairs: exams, attendance, competency assessments and ratings, fee-helper opt-ins,
+arrears carry-forwards, imported arrears (migration 194), fees, invoices, course sections, homework, report card comments and publications, timetable
 publications, transport prices). The test compares that list with `pg_constraint`: **add a table that points at a term, and
 that test fails until the table is named in the list.**
 

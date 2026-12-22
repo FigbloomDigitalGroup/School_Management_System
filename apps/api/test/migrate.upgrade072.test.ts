@@ -88,7 +88,8 @@ describe("seeded upgrade 072 -> latest (migrations 073+)", () => {
       // every column that existed at 072: migration 148 legitimately adds learners.departure_reason (null until a learner is taken off the roll by a promotion);
       // migration 158 adds the home, bio-data and avatar columns (null until a school or a parent fills them in; asserted null below);
       // migration 173 adds nemis_synced_at (null until a school marks a learner's NEMIS identifiers as synced; asserted null below)
-      learners: (await q(`SELECT md5(string_agg((to_jsonb(l) - ARRAY['departure_reason', 'home_address', 'home_landmark', 'home_lat', 'home_lng', 'birth_cert_no', 'upi_no', 'nationality', 'religion', 'previous_school', 'bio_updated_at', 'bio_updated_by', 'avatar_object_id', 'nemis_synced_at', 'new_admission'])::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM learners l`)).rows[0],
+      // migration 194 adds anonymized_at (null until the retention worker anonymises a departed learner; archiving is off by default)
+      learners: (await q(`SELECT md5(string_agg((to_jsonb(l) - ARRAY['departure_reason', 'home_address', 'home_landmark', 'home_lat', 'home_lng', 'birth_cert_no', 'upi_no', 'nationality', 'religion', 'previous_school', 'bio_updated_at', 'bio_updated_by', 'avatar_object_id', 'nemis_synced_at', 'new_admission', 'anonymized_at'])::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM learners l`)).rows[0],
       guardians: (await q(`SELECT md5(string_agg(g::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM guardians g`)).rows[0],
       links: (await q(`SELECT md5(string_agg(l::text, '|' ORDER BY id)) AS h, count(*)::int AS n FROM guardian_links l`)).rows[0],
       invoice: (await q(`SELECT total_minor, paid_minor, lines_minor FROM finance_invoices WHERE id = $1`, [invoice])).rows[0],

@@ -602,3 +602,64 @@ export async function apiApplyGuardianImport(tenantId: string, importId: string)
   const { result } = await guarded(() => apiClient().post("/v1/tenants/{tenantId}/imports/guardians/apply", { path: { tenantId }, body: { import_id: importId }, tenantId }));
   return result;
 }
+
+// ---------------------------------------------------------------- updating learners already in the school from a spreadsheet
+
+/** What checking a learner-updates file found (errors and notices by line), and what applying it would change (nothing is changed by checking). */
+export type LearnerUpdatesImportPreview = components["schemas"]["LearnerUpdatesImportPreview"];
+/** What applying a learner-updates file changed. */
+export type LearnerUpdatesImportResult = components["schemas"]["LearnerUpdatesImportApplyResult"];
+/** The groups of columns a learner-updates file may have; each needs the right its own screen needs. */
+export type LearnerUpdatesGroup = LearnerUpdatesImportPreview["groups"][number];
+
+/** The columns of each group, in template order. `admission_no` (an existing learner) is always the first column. */
+export const LEARNER_UPDATES_COLUMNS: Readonly<Record<LearnerUpdatesGroup, readonly string[]>> = {
+  details: ["full_name", "gender", "date_of_birth", "boarding", "new_admission", "home_address", "home_landmark", "home_lat", "home_lng", "birth_cert_no", "upi_no", "nationality", "religion", "previous_school"],
+  class: ["class"],
+  bus: ["route", "stop", "trip"],
+  activities: ["activities"],
+  house: ["house", "bed"],
+};
+
+const LEARNER_UPDATES_EXAMPLE: Readonly<Record<string, readonly [string, string]>> = {
+  full_name: ["", "Brian Otieno Mwangi"], gender: ["", ""], date_of_birth: ["", "2015-03-14"], boarding: ["", "no"], new_admission: ["", ""],
+  home_address: ["Kahawa West, Nairobi", ""], home_landmark: ["Near the chief's office", ""], home_lat: ["", ""], home_lng: ["", ""],
+  birth_cert_no: ["", ""], upi_no: ["", ""], nationality: ["", "Kenyan"], religion: ["", ""], previous_school: ["", ""],
+  class: ["", "Grade 4 East"], route: ["Route 2", "Route 5"], stop: ["Kahawa", "Githurai 45"], trip: ["two way", "one way"],
+  activities: ["Football; Choir", "Chess"], house: ["", ""], bed: ["", ""],
+};
+
+/**
+ * The file the "Download template" button gives: `admission_no`, the columns of the groups asked for (all five when none are named; the Fleet
+ * page asks for the bus only) and two example rows. A blank cell leaves that detail as it is.
+ */
+export function learnerUpdatesImportTemplate(groups?: readonly LearnerUpdatesGroup[]): string {
+  const chosen: readonly LearnerUpdatesGroup[] = groups && groups.length > 0 ? groups : ["details", "class", "bus", "activities", "house"];
+  const columns = ["admission_no", ...chosen.flatMap((g) => LEARNER_UPDATES_COLUMNS[g])];
+  const row = (i: 0 | 1, admissionNo: string): string[] => [admissionNo, ...columns.slice(1).map((c) => LEARNER_UPDATES_EXAMPLE[c]?.[i] ?? "")];
+  return toCsv(columns, [row(0, "4501"), row(1, "4502")]);
+}
+
+/** The most changes one learner-updates file may make (the API's `MAX_WRITES_PER_FILE`; a bigger file is refused at preview with a 400). */
+export const LEARNER_UPDATES_MAX_CHANGES = 500;
+
+/**
+ * Applying writes every change of the file one after another in one request (at most 500 changes; about 150 ms a change was measured on a
+ * full local stack), so it gets far longer than the client's 30 s default; the load balancer's idle timeout (120 s) is the ceiling. It is
+ * sent once: a second apply of the same import only replays the first result.
+ */
+export const LEARNER_UPDATES_APPLY_TIMEOUT_MS = 120_000;
+
+/** Has the API check a learner-updates file against the school's learners, classes, routes, activities and houses. The file is kept for `apiApplyLearnerUpdatesImport`. */
+export async function apiPreviewLearnerUpdatesImport(tenantId: string, csv: string): Promise<LearnerUpdatesImportPreview> {
+  const { preview } = await guarded(() => apiClient().post("/v1/tenants/{tenantId}/imports/learner-updates/preview", { path: { tenantId }, body: { csv }, tenantId }));
+  return preview;
+}
+
+/** Makes the changes of a checked file (the API checks the file again against the school as it is now, and answers 409 if anything changed). */
+export async function apiApplyLearnerUpdatesImport(tenantId: string, importId: string): Promise<LearnerUpdatesImportResult> {
+  const { result } = await guarded(() =>
+    apiClient().post("/v1/tenants/{tenantId}/imports/learner-updates/apply", { path: { tenantId }, body: { import_id: importId }, tenantId, timeoutMs: LEARNER_UPDATES_APPLY_TIMEOUT_MS }),
+  );
+  return result;
+}

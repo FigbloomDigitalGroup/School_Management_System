@@ -5709,6 +5709,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/learner-transport/{learnerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The bus one learner rides now
+         * @description The record `PUT /learner-transport` answers (the learner, the route, the stop and the trip, by id), or `null` when the learner does
+         *     not ride. Any learner of the school is answered, including one who has left (archived); a learner who is not in this school is
+         *     `404`, never `null`. The office only (`resource.transport.read`); the permission is checked before the path id is read, so a
+         *     refused caller never learns a `400`.
+         */
+        get: operations["transportGetLearnerTransport"];
+        put?: never;
+        post?: never;
+        /**
+         * Take a learner off the bus
+         * @description Deletes the learner's route, stop and trip, so billing, the riders lists and the trip boarding rules no longer see them; an invoice
+         *     already written is not touched. Idempotent: `204` whether the learner was on a bus or not, and only a real removal is audited
+         *     (`transport.learner.unassigned`, with the route, stop and trip the learner had). Any learner of the school can be taken off,
+         *     including one who has left (archived); a learner who is not in this school is `404`. Needs `resource.transport.write`, checked
+         *     before the path id is read. Put the learner back with `PUT /learner-transport`.
+         */
+        delete: operations["transportUnassignLearner"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/trips": {
         parameters: {
             query?: never;
@@ -5892,6 +5923,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/imports/learner-updates/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a learner updates CSV import
+         * @description One row is one learner already in the school, found by admission_no (a learner who is not in the school, or is archived, is a row error: add them with the learner import first). Besides admission_no the file has at least one column of these groups (a blank cell leaves that detail as it is; an import never clears a value): details (full_name, gender, date_of_birth, boarding, new_admission, home_address, home_landmark, home_lat, home_lng, birth_cert_no, upi_no, nationality, religion, previous_school; home_lat and home_lng come together), class, bus (route, stop and optionally trip two_way or one_way; a route or stop that is not in the school is a row error and is never created; boarders are not put on a bus), activities (activity names separated by ;) and house (house and bed together). Health information is not imported. The import fills gaps and adds: class and boarding house are given only to a learner who has none (another class that academic year, or another house, is a notice and left as it is), activities are only ever added (a learner already in another activity of the same fee is a notice), and the bus route, stop and trip are set. Limits as the learner import: 1,000 rows, 1,000,000 characters, 1,000 characters per field, the first 100 errors and notices. `resource.import.write` and `resource.learner.read` are checked first; then each group the file's header has needs its own screen's permission: details and house `resource.learner.write`, class `resource.academics.write`, bus `resource.transport.write` and `resource.transport.read`, activities `resource.activity.write` and `resource.activity.read` (a full school administrator holds all of them). A notice on line 0 is about the whole file.
+         */
+        post: operations["importLearnerUpdatesPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/imports/learner-updates/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply a previously previewed learner updates CSV import
+         * @description Refused (400) while the preview had any row error: the import is all or nothing. Works the plan out again against the school's records as they are now, inside one transaction, and answers 409 when it is not the plan that was previewed (a learner archived, a class, stop, activity or house changed, a bus or house filled since): preview the file again. Applying a batch twice returns the first result with `replayed: true`. Only the person who previewed the file may apply it. Needs `resource.import.write` and `resource.learner.read`, and the permission of each group the previewed file has (see the preview).
+         */
+        post: operations["importLearnerUpdatesApply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/vehicles/{vehicleId}/locations": {
         parameters: {
             query?: never;
@@ -6007,7 +6078,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export school analytics report as JSON or CSV */
+        /**
+         * Export school analytics report or full_school archive as JSON, CSV, XLSX or DOCX
+         * @description When `kind=full_school`, exports a record-level school archive across 16 sections (summary, academic years, terms, classes, subjects, staff, learners, guardians, enrolments, marks, attendance, invoices, payments, boarding, exeats, and library loans). `xlsx` returns a multi-sheet workbook (one sheet per section); `json` returns `format_version: 2` structured records; `csv` returns a flattened formula-safe table; `docx` returns a multi-section document. Requires `resource.school_profile.write` for `full_school`.
+         */
         get: operations["exportAnalyticsReport"];
         put?: never;
         post?: never;
@@ -6612,7 +6686,10 @@ export interface paths {
         /** List report export jobs */
         get: operations["listReportExportJobs"];
         put?: never;
-        /** Enqueue an asynchronous XLSX, DOCX, CSV or JSON report export job */
+        /**
+         * Enqueue an asynchronous XLSX, DOCX, CSV or JSON report export job
+         * @description When `dataset=full_school`, generates a record-level multi-section school archive (multi-sheet XLSX, `format_version: 2` JSON, flattened formula-safe CSV, or multi-section DOCX) across 16 explicit allowlisted sections (requires `resource.school_profile.write`).
+         */
         post: operations["createReportExportJob"];
         delete?: never;
         options?: never;
@@ -9321,7 +9398,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Bulk import opening arrears balances for learners in a term */
+        /**
+         * Bulk import opening arrears balances for learners in a term
+         * @description Adds opening arrears charges to each matched active learner's live invoice for the term (creating the invoice when absent). Duplicate rows within the same batch or matching an existing non-voided arrears import for the same `(term_id, learner_id, amount_minor, reason)` are skipped rather than double-charged. Supports an optional `Idempotency-Key` header for safe client retries.
+         */
         post: operations["importFinanceArrears"];
         delete?: never;
         options?: never;
@@ -14832,6 +14912,70 @@ export interface components {
             guardians_created: number;
             links_created: number;
             already_linked: number;
+            replayed?: boolean;
+        };
+        LearnerUpdatesImportPreviewRequest: {
+            csv: string;
+        };
+        LearnerUpdatesImportMessage: {
+            /** @description The line of the file; 0 for a notice about the whole file. */
+            line: number;
+            message: string;
+        };
+        LearnerUpdatesImportSummary: {
+            /** @description Learners something is written for (a learner with several changes counts once). */
+            learners_changed: number;
+            /** @description Valid rows that change nothing, because every value is already what the school has. */
+            unchanged_rows: number;
+            /** @description Learners whose own details (name, home, birth certificate and so on) change. */
+            details_changed: number;
+            /** @description Learners given a class (they had none that academic year). */
+            class_placed: number;
+            /** @description Learners whose bus route, stop or trip is set. */
+            bus_set: number;
+            /** @description Activity memberships added. */
+            activities_added: number;
+            /** @description Learners given a boarding house and bed (they had none). */
+            houses_allocated: number;
+        };
+        LearnerUpdatesImportSampleRow: {
+            line: number;
+            admission_no: string;
+            full_name: string;
+            /** @description What changes for this learner, in plain words, for example "Bus: Route 2, Kahawa stop, two way". */
+            changes: string[];
+        };
+        LearnerUpdatesImportPreview: {
+            /** Format: uuid */
+            import_id: string;
+            row_count: number;
+            valid_count: number;
+            error_count: number;
+            errors_truncated: boolean;
+            errors: components["schemas"]["LearnerUpdatesImportMessage"][];
+            notices_truncated: boolean;
+            /** @description Things worth knowing that do not stop the import (a learner already in another class or house, a stop with no fare band). */
+            notices: components["schemas"]["LearnerUpdatesImportMessage"][];
+            /** @description Which groups of columns the file has. */
+            groups: ("details" | "class" | "bus" | "activities" | "house")[];
+            summary: components["schemas"]["LearnerUpdatesImportSummary"];
+            /** @description Up to 20 rows that change something, in file order. */
+            sample: components["schemas"]["LearnerUpdatesImportSampleRow"][];
+        };
+        LearnerUpdatesImportApplyRequest: {
+            /** Format: uuid */
+            import_id: string;
+        };
+        LearnerUpdatesImportApplyResult: {
+            /** Format: uuid */
+            import_id: string;
+            learners_changed: number;
+            unchanged_rows: number;
+            details_changed: number;
+            class_placed: number;
+            bus_set: number;
+            activities_added: number;
+            houses_allocated: number;
             replayed?: boolean;
         };
         PostAttendanceCoverageRequest: {
@@ -29493,6 +29637,66 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    transportGetLearnerTransport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The learner's bus, or null when the learner does not ride */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        assignment: components["schemas"]["LearnerTransport"] | null;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    transportUnassignLearner: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The learner is not on a bus (taken off now, or was not on one) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     transportListTrips: {
         parameters: {
             query?: {
@@ -29855,6 +30059,77 @@ export interface operations {
                 content: {
                     "application/json": {
                         result: components["schemas"]["GuardianImportApplyResult"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    importLearnerUpdatesPreview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LearnerUpdatesImportPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Preview with row errors, notices and what an apply would do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        preview: components["schemas"]["LearnerUpdatesImportPreview"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    importLearnerUpdatesApply: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LearnerUpdatesImportApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Applied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        result: components["schemas"]["LearnerUpdatesImportApplyResult"];
                     };
                 };
             };
@@ -39015,6 +39290,8 @@ export interface operations {
             header?: {
                 /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
                 "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
                 tenantId: string;
@@ -39040,6 +39317,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["IdempotencyKeyReused"];
         };
     };
     financeListUniformItems: {
