@@ -158,3 +158,7 @@ export * from "./bankReconciliationApi";
 export * from "./invoiceDeliveryApi";
 export * from "./teacherReportsApi";
 export * from "./uniformApi";
+export {
+  apiFetchOldImportContext, apiCheckOldBalances, apiImportOldBalances, OLD_BALANCES_PER_CALL,
+  type OldImportContext, type OldImportLearner, type OldImportStop, type OldImportTerm, type OldBalanceCheck, type OldBalancesResult,
+} from "./oldSystemImportApi";
