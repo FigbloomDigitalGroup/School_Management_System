@@ -371,11 +371,13 @@ export async function assignStudentToRoute(input: {
   await apiClient().put("/v1/tenants/{tenantId}/learner-transport", {
     path: { tenantId },
     tenantId,
+    // The API names the stop `stop_id` and refuses any field it does not know, so a stop sent under another name fails the whole save.
+    // No `as never` here: the typed body is what catches a wrong name.
     body: {
       learner_id: input.studentId,
       route_id: input.routeId,
-      ...(stopId ? { pickup_stop_id: stopId, dropoff_stop_id: stopId } : {}),
-    } as never,
+      ...(stopId ? { stop_id: stopId } : {}),
+    },
   });
   return stopId;
 }

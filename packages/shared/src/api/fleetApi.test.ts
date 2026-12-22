@@ -182,6 +182,37 @@ describe("saving a route's stops, a learner's home and a learner's route", () =>
     expect(await assignStudentToRoute({ studentId: L1, routeId: R1 })).toBeNull();
     expect(api.callsTo(`PUT ${P}/learner-transport`)[0]!.body).toEqual({ learner_id: L1, route_id: R1 });
   });
+
+  // The API reads this body with a strict schema (apps/api transport.ts LearnerTransportBody): only these four fields, anything else is a 400.
+  // This fake refuses the same way, so a stop sent under the wrong name fails here as it did on the real API.
+  const strictAssign = (call: { body: unknown }): FakeReply => {
+    const unknown = Object.keys(call.body as Record<string, unknown>).filter((k) => !["learner_id", "route_id", "stop_id", "trip"].includes(k));
+    return unknown.length > 0
+      ? refused("validation_error", 400, `Unrecognized key(s): ${unknown.join(", ")}`)
+      : { body: { assignment: { learner_id: L1, route_id: R1, stop_id: S1, trip: "two_way" } } };
+  };
+
+  it("puts a learner at a chosen stop with the field the API reads (stop_id) and no other", async () => {
+    boot({ [`PUT ${P}/learner-transport`]: strictAssign });
+    expect(await assignStudentToRoute({ studentId: L1, routeId: R1, stopId: S1 })).toBe(S1);
+    expect(api.callsTo(`PUT ${P}/learner-transport`)).toHaveLength(1);
+    expect(api.callsTo(`PUT ${P}/learner-transport`)[0]!.body).toEqual({ learner_id: L1, route_id: R1, stop_id: S1 });
+  });
+
+  it("adds a new stop to the route first, then puts the learner at that stop", async () => {
+    boot({
+      [`POST ${P}/transport-routes/${R1}/stops`]: { status: 201, body: { stop: apiStop({ name: "Kahawa Sukari" }) } },
+      [`PUT ${P}/learner-transport`]: strictAssign,
+    });
+    expect(await assignStudentToRoute({ studentId: L1, routeId: R1, newStop: { name: "Kahawa Sukari", lat: -1.18, lng: 36.93, position: 2 } })).toBe(S1);
+    expect(api.callsTo(`POST ${P}/transport-routes/${R1}/stops`)[0]!.body).toEqual({ name: "Kahawa Sukari", lat: -1.18, lng: 36.93, sequence: 2 });
+    expect(api.callsTo(`PUT ${P}/learner-transport`)[0]!.body).toEqual({ learner_id: L1, route_id: R1, stop_id: S1 });
+  });
+
+  it("surfaces the API's refusal when the save is refused, rather than reporting a stop it did not save", async () => {
+    boot({ [`PUT ${P}/learner-transport`]: refused("conflict", 409, "Assigned vehicle capacity for this route has been reached") });
+    await expect(assignStudentToRoute({ studentId: L1, routeId: R1, stopId: S1 })).rejects.toThrow(/capacity/);
+  });
 });
 
 describe("what the API still cannot do throws NotOnApiError, and nothing is asked", () => {
