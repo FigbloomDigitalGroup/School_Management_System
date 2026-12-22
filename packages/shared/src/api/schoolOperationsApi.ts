@@ -40,11 +40,13 @@ export async function apiCarryForwardArrears(
 export async function apiImportArrears(
   tenantId: string,
   body: ArrearsImportRequest,
+  opts?: { idempotencyKey?: string },
 ): Promise<ArrearsImportResponse> {
   return apiClient().post("/v1/tenants/{tenantId}/finance/arrears/import", {
     path: { tenantId },
     body,
     tenantId,
+    ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
   });
 }
 

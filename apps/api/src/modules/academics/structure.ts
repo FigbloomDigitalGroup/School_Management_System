@@ -500,6 +500,7 @@ export const TERM_RECORD_SOURCES: ReadonlyArray<{ table: string; column: string;
   { table: "finance_ai_helper_optins", column: "term_id", label: "fee helper opt-ins" },
   { table: "finance_arrears_carry_forwards", column: "source_term_id", label: "arrears carried forward" },
   { table: "finance_arrears_carry_forwards", column: "target_term_id", label: "arrears carried forward" },
+  { table: "finance_arrears_imports", column: "term_id", label: "imported arrears" },
   { table: "finance_fee_items", column: "term_id", label: "fees" },
   { table: "finance_invoices", column: "term_id", label: "invoices" },
   { table: "he_sections", column: "term_id", label: "course sections" },

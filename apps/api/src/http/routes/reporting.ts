@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { calendarDateString } from "../schemas.js";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
+import { recordSecurityEvent } from "../../modules/audit/audit.js";
 import { hasPermission, requirePermission } from "../../modules/rbac/authorize.js";
 import { academicsSummary, attendanceDaily, financeSummary, schoolOverview } from "../../modules/reporting/overview.js";
 import { toCsv } from "../../modules/reporting/exportFormat.js";
@@ -16,6 +17,7 @@ import {
   type ExportDataset,
   type ExportFormat,
 } from "../../modules/reporting/exportService.js";
+import { extractFullSchoolArchive, renderFullSchoolArtifact } from "../../modules/reporting/fullSchoolExport.js";
 import { getStorageProvider } from "../../modules/storage/storageProvider.js";
 import { assertUuid, inTenant, optionalUuid, pageFrom } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
@@ -107,7 +109,31 @@ export async function registerReportingRoutes(app: FastifyInstance, pool: AppPoo
     }
     const perm = EXPORT_DATASET_PERMISSION[kind as ExportDataset];
 
-    if (format === "xlsx" || format === "docx" || kind === "learners" || kind === "full_school") {
+    if (kind === "full_school") {
+      const filters: Record<string, unknown> = {};
+      if (q.termId) filters.termId = optionalUuid(q.termId, "termId");
+      const archive = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+        await requirePermission(tx, auth.authz, perm, { ip, deferAudit: true });
+        const result = await extractFullSchoolArchive(tx, params.tenantId, filters);
+        // The whole-school archive is the most sensitive export, so the synchronous download leaves the same
+        // audit trail as a queued one (counts only, never record contents).
+        await recordSecurityEvent(tx, {
+          eventType: "reporting.export.requested",
+          actorUserId: auth.user.id,
+          tenantId: params.tenantId,
+          ip,
+          detail: { dataset: "full_school", format, mode: "sync", rows: result.totalRows },
+        });
+        return result;
+      });
+      const artifact = renderFullSchoolArtifact(format as ExportFormat, archive);
+      return reply
+        .header("content-type", artifact.contentType)
+        .header("content-disposition", `attachment; filename="${artifact.fileName}"`)
+        .send(artifact.buffer);
+    }
+
+    if (format === "xlsx" || format === "docx" || kind === "learners") {
       const filters: Record<string, unknown> = {};
       if (q.date) filters.date = q.date;
       if (q.termId) filters.termId = optionalUuid(q.termId, "termId");

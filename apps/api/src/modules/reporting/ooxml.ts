@@ -175,39 +175,79 @@ function renderXlsxCell(ref: string, value: XlsxCellValue, styleIdx = 0): string
   return `<c r="${ref}" t="inlineStr" s="${styleIdx}"><is><t xml:space="preserve">${xmlEscape(safe)}</t></is></c>`;
 }
 
-export function buildXlsx(opts: XlsxOptions): Buffer {
-  const safeSheetName = opts.sheetName.replace(/[\\/?*[\]:]/g, "_").slice(0, 31) || "Report";
-  const nowIso = new Date().toISOString();
+export interface XlsxSheet {
+  name: string;
+  headers: string[];
+  rows: XlsxCellValue[][];
+}
+
+export interface MultiSheetXlsxOptions {
+  title: string;
+  sheets: XlsxSheet[];
+  creator?: string;
+}
+
+function uniqueSheetName(raw: string, used: Set<string>, index: number): string {
+  const cleaned = raw.replace(/[\\/?*[\]:]/g, "_").trim() || `Sheet${index + 1}`;
+  let candidate = cleaned.slice(0, 31);
+  let suffix = 2;
+  while (used.has(candidate.toLowerCase())) {
+    const tag = `_${suffix++}`;
+    candidate = `${cleaned.slice(0, 31 - tag.length)}${tag}`;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function renderSheetXml(headers: string[], rows: XlsxCellValue[][]): string {
   const rowXml: string[] = [];
-
-  // Header row (style 1 = bold)
-  const headerCells = opts.headers.map((h, ci) => renderXlsxCell(`${excelColLetter(ci)}1`, h, 1)).join("");
+  const headerCells = headers.map((h, ci) => renderXlsxCell(`${excelColLetter(ci)}1`, h, 1)).join("");
   rowXml.push(`<row r="1">${headerCells}</row>`);
-
-  // Data rows
-  for (let ri = 0; ri < opts.rows.length; ri++) {
-    const row = opts.rows[ri]!;
+  for (let ri = 0; ri < rows.length; ri++) {
+    const row = rows[ri]!;
     const cells = row.map((v, ci) => renderXlsxCell(`${excelColLetter(ci)}${ri + 2}`, v, 0)).join("");
     rowXml.push(`<row r="${ri + 2}">${cells}</row>`);
   }
-
-  const sheetXml =
+  return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
     `<sheetData>${rowXml.join("")}</sheetData>` +
-    `</worksheet>`;
+    `</worksheet>`
+  );
+}
+
+export function buildMultiSheetXlsx(opts: MultiSheetXlsxOptions): Buffer {
+  const nowIso = new Date().toISOString();
+  const usedNames = new Set<string>();
+  const sheets = opts.sheets.length > 0 ? opts.sheets : [{ name: "Report", headers: ["Info"], rows: [["No data"]] }];
+
+  const sheetMeta = sheets.map((sheet, idx) => ({
+    index: idx + 1,
+    rId: `rId${idx + 1}`,
+    safeName: uniqueSheetName(sheet.name, usedNames, idx),
+    path: `xl/worksheets/sheet${idx + 1}.xml`,
+    xml: renderSheetXml(sheet.headers, sheet.rows),
+  }));
+  const stylesRId = `rId${sheetMeta.length + 1}`;
 
   const workbookXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-    `<sheets><sheet name="${xmlEscape(safeSheetName)}" sheetId="1" r:id="rId1"/></sheets>` +
+    `<sheets>${sheetMeta
+      .map((s) => `<sheet name="${xmlEscape(s.safeName)}" sheetId="${s.index}" r:id="${s.rId}"/>`)
+      .join("")}</sheets>` +
     `</workbook>`;
 
   const workbookRelsXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
-    `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+    sheetMeta
+      .map(
+        (s) =>
+          `<Relationship Id="${s.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${s.index}.xml"/>`,
+      )
+      .join("") +
+    `<Relationship Id="${stylesRId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
     `</Relationships>`;
 
   const stylesXml =
@@ -234,7 +274,12 @@ export function buildXlsx(opts: XlsxOptions): Buffer {
     `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
     `<Default Extension="xml" ContentType="application/xml"/>` +
     `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-    `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+    sheetMeta
+      .map(
+        (s) =>
+          `<Override PartName="/${s.path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`,
+      )
+      .join("") +
     `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
     `<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>` +
     `</Types>`;
@@ -253,8 +298,16 @@ export function buildXlsx(opts: XlsxOptions): Buffer {
     { name: "xl/workbook.xml", content: workbookXml },
     { name: "xl/_rels/workbook.xml.rels", content: workbookRelsXml },
     { name: "xl/styles.xml", content: stylesXml },
-    { name: "xl/worksheets/sheet1.xml", content: sheetXml },
+    ...sheetMeta.map((s) => ({ name: s.path, content: s.xml })),
   ]);
+}
+
+export function buildXlsx(opts: XlsxOptions): Buffer {
+  return buildMultiSheetXlsx({
+    title: opts.title,
+    creator: opts.creator,
+    sheets: [{ name: opts.sheetName, headers: opts.headers, rows: opts.rows }],
+  });
 }
 
 // ---------------------------------------------------------------------------

@@ -6078,7 +6078,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export school analytics report as JSON or CSV */
+        /**
+         * Export school analytics report or full_school archive as JSON, CSV, XLSX or DOCX
+         * @description When `kind=full_school`, exports a record-level school archive across 16 sections (summary, academic years, terms, classes, subjects, staff, learners, guardians, enrolments, marks, attendance, invoices, payments, boarding, exeats, and library loans). `xlsx` returns a multi-sheet workbook (one sheet per section); `json` returns `format_version: 2` structured records; `csv` returns a flattened formula-safe table; `docx` returns a multi-section document. Requires `resource.school_profile.write` for `full_school`.
+         */
         get: operations["exportAnalyticsReport"];
         put?: never;
         post?: never;
@@ -6683,7 +6686,10 @@ export interface paths {
         /** List report export jobs */
         get: operations["listReportExportJobs"];
         put?: never;
-        /** Enqueue an asynchronous XLSX, DOCX, CSV or JSON report export job */
+        /**
+         * Enqueue an asynchronous XLSX, DOCX, CSV or JSON report export job
+         * @description When `dataset=full_school`, generates a record-level multi-section school archive (multi-sheet XLSX, `format_version: 2` JSON, flattened formula-safe CSV, or multi-section DOCX) across 16 explicit allowlisted sections (requires `resource.school_profile.write`).
+         */
         post: operations["createReportExportJob"];
         delete?: never;
         options?: never;
@@ -9392,7 +9398,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Bulk import opening arrears balances for learners in a term */
+        /**
+         * Bulk import opening arrears balances for learners in a term
+         * @description Adds opening arrears charges to each matched active learner's live invoice for the term (creating the invoice when absent). Duplicate rows within the same batch or matching an existing non-voided arrears import for the same `(term_id, learner_id, amount_minor, reason)` are skipped rather than double-charged. Supports an optional `Idempotency-Key` header for safe client retries.
+         */
         post: operations["importFinanceArrears"];
         delete?: never;
         options?: never;
@@ -39281,6 +39290,8 @@ export interface operations {
             header?: {
                 /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
                 "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
                 tenantId: string;
@@ -39306,6 +39317,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["IdempotencyKeyReused"];
         };
     };
     financeListUniformItems: {
