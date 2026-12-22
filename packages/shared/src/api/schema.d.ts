@@ -9317,6 +9317,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/uniform/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List uniform orders
+         * @description Uniform chosen for a learner before it is billed (migration 191), newest first, filtered by `learner_id` and `status` (`waiting`: not billed and not cancelled, `billed`, `cancelled`; omitted: all). A waiting order carries the price list's price today; a billed one the price it was sold at. `invoiced_this_term` says the learner already has a live invoice for the current term, so a term run skips them and a waiting order needs "bill now". Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Permissions: `resource.finance.read` to read, `resource.finance.write` to choose, cancel and bill uniform orders (school administrators and holders of the Fees admin area; the bursar).
+         */
+        get: operations["financeListUniformOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/uniform/orders/learners/{learnerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the uniform waiting to be billed for a learner
+         * @description `lines` is the WHOLE set of waiting orders the learner has afterwards: an item left out is cancelled, an item already waiting takes the new quantity, a new item is added, an empty list cancels everything waiting; a line that does not change is left alone. Nothing goes on an invoice: the orders are billed once, by the next Bill term run for the CURRENT term (the billing preview counts them) or by the bill action below. A new or changed line must be a price list item that is switched on and sold to the learner's class this year (the rule of a sale); an order carries no price, the price list's price is read when it is billed. Answers the learner's waiting orders. 404: the learner or an item does not exist. 409: the learner is archived, or their orders were changed by another request at the same moment. 422: an item is switched off or not sold to the learner, or the school has no current term. Permissions: `resource.finance.read` to read, `resource.finance.write` to choose, cancel and bill uniform orders (school administrators and holders of the Fees admin area; the bursar).
+         */
+        put: operations["financePutUniformOrders"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/uniform/orders/learners/{learnerId}/bill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bill a learner's waiting uniform now
+         * @description Puts every waiting order of the learner on their live invoice for the CURRENT term, as a sale of the same lines (one charge and one sale per order, in one transaction) and marks each order billed with its sale: for a learner a term run skipped because they were already invoiced. All or nothing. 422: the learner has nothing waiting, has no live invoice for the current term ("Bill the term for this learner first"), an item is switched off, or an item is not sold to the learner. An `Idempotency-Key` makes a repeated request answer the same lines instead of billing twice. Permissions: `resource.finance.read` to read, `resource.finance.write` to choose, cancel and bill uniform orders (school administrators and holders of the Fees admin area; the bursar).
+         */
+        post: operations["financeBillUniformOrders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/uniform/orders/{orderId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a waiting uniform order
+         * @description Cancels one waiting order (final; the row is kept). 409: the order is already billed (void its sale instead) or already cancelled. Permissions: `resource.finance.read` to read, `resource.finance.write` to choose, cancel and bill uniform orders (school administrators and holders of the Fees admin area; the bursar).
+         */
+        post: operations["financeCancelUniformOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/reports/uniform": {
         parameters: {
             query?: never;
@@ -12323,6 +12403,13 @@ export interface components {
             total_minor: number;
             /** @description Learners who would be charged at least one new-comers-only fee (their new-admission tick is cleared by the run). */
             new_comers_charged: number;
+            /** @description The waiting uniform orders the run would bill (migration 191). They are inside `total_minor` and not in `by_category` or `by_fee`, which are fees. Only the current term's run bills them. */
+            uniform: {
+                learners: number;
+                orders: number;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                total_minor: number;
+            };
             by_category: {
                 /** Format: uuid */
                 category_id: string | null;
@@ -12615,6 +12702,8 @@ export interface components {
             total_minor: number;
             /** @description Learners whose new-admission tick this run cleared because they were charged a new-comers-only fee. Present only when more than 0. */
             new_admissions_cleared?: number;
+            /** @description Waiting uniform orders this run put on invoices as uniform sales (migration 191). Present only when more than 0. */
+            uniform_orders_billed?: number;
         };
         FinancePayment: {
             /** Format: uuid */
@@ -15601,6 +15690,43 @@ export interface components {
             uniform_sale: components["schemas"]["FinanceUniformSale"];
             invoice: components["schemas"]["FinanceInvoice"];
         };
+        FinanceUniformOrder: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            learner_id: string;
+            admission_no: string;
+            learner_name: string;
+            /** @description The learner's class in their latest year, or null when they have none. */
+            class_name: string | null;
+            /** Format: uuid */
+            uniform_item_id: string;
+            /** @description The item's name (a billed order shows the name it was sold under). */
+            item_name: string;
+            size_label: string | null;
+            quantity: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. A waiting order shows the price list's price today; a billed order the price it was sold at. */
+            unit_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. `quantity` times `unit_minor`. */
+            total_minor: number;
+            /** @description Whether the item is still sold. A waiting order for a switched-off item stops the term being billed until it is cancelled. */
+            item_active: boolean;
+            /** @enum {string} */
+            status: "waiting" | "billed" | "cancelled";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            billed_at: string | null;
+            /**
+             * Format: uuid
+             * @description The sale that put a billed order on an invoice.
+             */
+            sale_id: string | null;
+            /** Format: date-time */
+            cancelled_at: string | null;
+            /** @description The learner has a live invoice for the current term, so a term run skips them and a waiting order is billed by the bill action. */
+            invoiced_this_term: boolean;
+        };
         FinanceUniformReport: {
             /** Format: date */
             from: string | null;
@@ -15657,6 +15783,13 @@ export interface components {
         FinanceSellUniformRequest: {
             /** Format: uuid */
             learner_id: string;
+            lines: {
+                /** Format: uuid */
+                uniform_item_id: string;
+                quantity: number;
+            }[];
+        };
+        FinancePutUniformOrdersRequest: {
             lines: {
                 /** Format: uuid */
                 uniform_item_id: string;
@@ -38882,6 +39015,166 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeListUniformOrders: {
+        parameters: {
+            query?: {
+                learner_id?: string;
+                status?: "waiting" | "billed" | "cancelled";
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_orders: components["schemas"]["FinanceUniformOrder"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financePutUniformOrders: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinancePutUniformOrdersRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_orders: components["schemas"]["FinanceUniformOrder"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description An item is no longer on the price list, an item is not sold to the learner, or the school has no current term */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    financeBillUniformOrders: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinanceUniformSold"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description Nothing is waiting, no live invoice for the current term, an item is no longer on the price list, an item is not sold to the learner, or the Idempotency-Key was already used for a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    financeCancelUniformOrder: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        uniform_order: components["schemas"]["FinanceUniformOrder"];
+                    };
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

@@ -1,6 +1,6 @@
 import { formatMoney } from "@figbloom/shared";
 import { Mono } from "../../components/ui/DataTable";
-import { alreadyBilledLine, newComersLine, nothingMessage, nothingToBillLine, willBillLine, type PreviewView } from "./BillingPreviewView";
+import { alreadyBilledLine, newComersLine, nothingMessage, nothingToBillLine, uniformLine, uniformProblemHint, willBillLine, type PreviewView } from "./BillingPreviewView";
 import { transportProblemHint } from "./TransportPricesView";
 
 /**
@@ -12,7 +12,7 @@ import { transportProblemHint } from "./TransportPricesView";
  */
 export function BillingPreviewPanel({ view, country }: { view: PreviewView; country: string }) {
   const money = (minor: number | null) => (minor === null ? "—" : formatMoney(minor, country));
-  const notes = [newComersLine(view.newComers), alreadyBilledLine(view.alreadyBilled), nothingToBillLine(view.nothingToBill)].filter((n): n is string => n !== null);
+  const notes = [newComersLine(view.newComers), uniformLine(view.uniform, (m) => money(m)), alreadyBilledLine(view.alreadyBilled), nothingToBillLine(view.nothingToBill)].filter((n): n is string => n !== null);
 
   return (
     <div className="grid gap-4">
@@ -21,7 +21,7 @@ export function BillingPreviewPanel({ view, country }: { view: PreviewView; coun
           <p className="font-semibold">{view.blockedReason}</p>
           <ul className="mt-1.5 grid gap-1">
             {view.problems.map((p) => {
-              const hint = transportProblemHint(p.code);
+              const hint = transportProblemHint(p.code) ?? uniformProblemHint(p.code);
               return (
                 <li key={`${p.code}:${p.message}`}>
                   {p.message}

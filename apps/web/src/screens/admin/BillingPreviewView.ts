@@ -40,6 +40,8 @@ export interface PreviewView {
   nothingToBill: number;
   totalMinor: number;
   newComers: number;
+  /** The waiting uniform orders the run would bill, inside `totalMinor` (migration 191). */
+  uniform: { learners: number; orders: number; totalMinor: number };
   sections: PreviewSection[];
   problems: PreviewProblem[];
   /** Whether the Bill button may be pressed. */
@@ -99,6 +101,7 @@ export function previewView(preview: ApiBillingPreview): PreviewView {
     nothingToBill: preview.nothing_to_bill,
     totalMinor: preview.total_minor,
     newComers: preview.new_comers_charged,
+    uniform: { learners: preview.uniform.learners, orders: preview.uniform.orders, totalMinor: preview.uniform.total_minor },
     sections: ordered,
     problems,
     canBill: state === "ready",
@@ -123,6 +126,20 @@ export function willBillLine(wouldCreate: number): string {
 export function newComersLine(newComers: number): string | null {
   if (newComers <= 0) return null;
   return `${plural(newComers, "new comer", "new comers")} will be charged one-off fees. Their new admission tick is cleared once billed.`;
+}
+
+/** The uniform line, or null when no uniform is waiting for a learner this run bills. */
+export function uniformLine(uniform: PreviewView["uniform"], money: (cents: number) => string): string | null {
+  if (uniform.orders <= 0) return null;
+  return `${plural(uniform.learners, "learner has", "learners have")} uniform on order (${plural(uniform.orders, "item line", "item lines")}, ${money(uniform.totalMinor)}). It is added to their invoice and is inside the total above.`;
+}
+
+/** What to do about a uniform order that stops the run, or null for any other problem. */
+export function uniformProblemHint(code: string): string | null {
+  if (code === "uniform_item_inactive") return "Cancel or change the order under Uniform orders on the Fees page, or switch the item back on under Uniform prices.";
+  if (code === "uniform_item_not_for_learner") return "Change or cancel the order under Uniform orders on the Fees page: the item is not sold to the learner's year group.";
+  if (code === "uniform_order_too_large") return "Lower the quantity under Uniform orders on the Fees page.";
+  return null;
 }
 
 /** The already-billed line, or null when there are none. */

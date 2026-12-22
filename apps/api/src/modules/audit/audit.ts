@@ -140,6 +140,8 @@ export type SecurityEventType =
   | "finance.uniform.item_updated"
   | "finance.uniform.sold"
   | "finance.uniform.sale_voided"
+  | "finance.uniform.orders_changed"
+  | "finance.uniform.order_cancelled"
   | "finance.payment.recorded"
   | "finance.payment.overpaid" // historical: before the overpayment policy a payment could credit beyond the total
   | "finance.payment.unapplied"

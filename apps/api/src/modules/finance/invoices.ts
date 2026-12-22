@@ -7,6 +7,7 @@ import { pageQuery, type Page, type PageInput } from "../academics/pagination.js
 import { pgCode } from "../academics/pgError.js";
 import { assertWholeShillings, balanceMinor, CURRENCY, toMinor, type InvoiceStatus } from "./money.js";
 import { billingProblemsError, planTermBilling } from "./billingPlan.js";
+import { recordUniformSales } from "./uniformBilling.js";
 
 export interface PublicInvoice {
   id: string;
@@ -237,6 +238,8 @@ export interface BillingRunResult {
   total_minor: number;
   /** Learners whose "new admission" tick this run cleared (they were charged a new-comers-only fee). Present only when more than 0. */
   new_admissions_cleared?: number;
+  /** Waiting uniform orders this run put on invoices as uniform sales (migration 191). Present only when more than 0. */
+  uniform_orders_billed?: number;
 }
 
 /**
@@ -247,7 +250,8 @@ export interface BillingRunResult {
  * carry snapshot lines (name, amount and the fee's category heading); the database derives the total from them. Concurrent runs cannot
  * double-bill (unique live invoice per learner and term; runs of one academic year also queue on an advisory lock so a yearly fee is
  * billed once even when two terms are billed at the same moment). A learner who got a new-comers-only line has their "new admission"
- * tick cleared in the same transaction, so the one-off fee is not charged again.
+ * tick cleared in the same transaction, so the one-off fee is not charged again. For the CURRENT term the learner's waiting uniform orders
+ * (uniformOrders.ts) are written after their invoice as the same charge and sale a uniform sale writes, and marked billed.
  */
 export async function billTerm(
   tx: Tx,
@@ -270,6 +274,7 @@ export async function billTerm(
   let created = 0;
   let totalMinor = 0;
   let cleared = 0;
+  let uniformBilled = 0;
   const size = Math.max(1, Math.floor(input.batchSize ?? BILLING_BATCH));
   for (let from = 0; from < plan.toCreate.length; from += size) {
     const batch = plan.toCreate.slice(from, from + size);
@@ -303,6 +308,20 @@ export async function billTerm(
       if (p.clears_new_admission) clear.push(p.learner_id);
       created++;
       totalMinor += p.sum;
+      if (p.uniform.length > 0) {
+        // the orders are read again under a lock: one cancelled since the plan was read is not billed (and not counted)
+        const waiting = await tx.query<{ id: string }>(
+          `SELECT id FROM finance_uniform_orders WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND billed_at IS NULL AND cancelled_at IS NULL ORDER BY id FOR UPDATE`,
+          [input.tenantId, p.uniform.map((u) => u.order_id)],
+        );
+        const stillWaiting = new Set(waiting.rows.map((r) => r.id));
+        const billed = p.uniform.filter((u) => u.order_id !== null && stillWaiting.has(u.order_id));
+        totalMinor -= p.uniform.reduce((acc, u) => acc + u.total_minor, 0) - billed.reduce((acc, u) => acc + u.total_minor, 0);
+        if (billed.length > 0) {
+          await recordUniformSales(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, learnerId: p.learner_id, invoiceId, lines: billed, ip: input.ip });
+          uniformBilled += billed.length;
+        }
+      }
     }
     if (lines.invoice.length > 0) {
       await tx.query(
@@ -322,11 +341,28 @@ export async function billTerm(
     eventType: "finance.term.billed",
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
-    detail: { termId: input.term_id, billingRunId: runId, created, alreadyBilled: already, nothingToBill: nothing, totalMinor, ...(cleared > 0 ? { newAdmissionsCleared: cleared } : {}) },
+    detail: {
+      termId: input.term_id,
+      billingRunId: runId,
+      created,
+      alreadyBilled: already,
+      nothingToBill: nothing,
+      totalMinor,
+      ...(cleared > 0 ? { newAdmissionsCleared: cleared } : {}),
+      ...(uniformBilled > 0 ? { uniformOrdersBilled: uniformBilled } : {}),
+    },
     ip: input.ip,
   });
   // `new_admissions_cleared` is only present when it is more than 0, so an answer for a term with no new comers is exactly what it always was.
-  return { billing_run_id: runId, created, already_billed: already, nothing_to_bill: nothing, total_minor: totalMinor, ...(cleared > 0 ? { new_admissions_cleared: cleared } : {}) };
+  return {
+    billing_run_id: runId,
+    created,
+    already_billed: already,
+    nothing_to_bill: nothing,
+    total_minor: totalMinor,
+    ...(cleared > 0 ? { new_admissions_cleared: cleared } : {}),
+    ...(uniformBilled > 0 ? { uniform_orders_billed: uniformBilled } : {}),
+  };
 }
 
 export async function setDueDate(

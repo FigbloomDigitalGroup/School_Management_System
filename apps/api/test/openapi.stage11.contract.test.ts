@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(73); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report
+    expect(financeOps().length).toBe(77); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + uniform orders (migration 191: list, set a learner's, bill now, cancel)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -200,6 +200,15 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     const voidedUniform = await call("POST", `${F}/uniform/sales/{saleId}/void`, { ...v, saleId: soldUniform.uniform_sales[0].id }, { reason: "Wrong size" });
     expect(voidedUniform.invoice.charges_minor).toBe(0);
     await call("GET", `${F}/reports/uniform`, v, undefined, "?from=2020-01-01&to=2035-12-31");
+    // uniform orders (migration 191): choose, bill now (then void that sale again so the total is what the adjustment below expects), choose again, list, cancel
+    const chosen = await call("PUT", `${F}/uniform/orders/learners/{learnerId}`, { ...v, learnerId: learner }, { lines: [{ uniform_item_id: trackSuit, quantity: 1 }] });
+    expect(chosen.uniform_orders).toHaveLength(1);
+    const billedOrders = await call("POST", `${F}/uniform/orders/learners/{learnerId}/bill`, { ...v, learnerId: learner });
+    expect(billedOrders.invoice.charges_minor).toBe(190_000);
+    await call("POST", `${F}/uniform/sales/{saleId}/void`, { ...v, saleId: billedOrders.uniform_sales[0].id }, { reason: "Wrong size" });
+    const again = await call("PUT", `${F}/uniform/orders/learners/{learnerId}`, { ...v, learnerId: learner }, { lines: [{ uniform_item_id: trackSuit, quantity: 3 }] });
+    await call("GET", `${F}/uniform/orders`, v, undefined, `?learner_id=${learner}&status=waiting`);
+    await call("POST", `${F}/uniform/orders/{orderId}/cancel`, { ...v, orderId: again.uniform_orders[0].id });
     await call("POST", `${F}/invoices/{invoiceId}/adjustments`, v, { expected_total_minor: 5_000_000, new_total_minor: 4_900_000, reason: "Bursary" });
 
     const proof = await call("POST", `${F}/proofs`, v, { invoice_id: v.invoiceId, sms_text: "QCT1234567 Confirmed. Ksh1,000.00 paid to the school.", txn_code: "QCT1234567", txn_source: "mpesa", txn_amount_minor: 100_000 });

@@ -143,6 +143,7 @@ export function Fees() {
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure`)}>Fee structure</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/optional-fees`)}>Optional fees</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-prices`)}>Uniform prices</Button>
+            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-orders`)}>Uniform orders</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-report`)}>Uniform report</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/activity-report`)}>Activities report</Button>
             <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>

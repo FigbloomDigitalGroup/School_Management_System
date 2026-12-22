@@ -2,7 +2,8 @@ import type { Tx } from "../../db/sql.js";
 import { AppError, validationError } from "../../http/errors.js";
 import { getTermById, type PublicTerm } from "../academics/structure.js";
 import { loadActivityBilling } from "./activityFees.js";
-import { feeApplies, toMinor, type FeeScope } from "./money.js";
+import { feeApplies, MAX_AMOUNT_MINOR, toMinor, type FeeScope } from "./money.js";
+import { audienceWords, lineOfOrder, loadWaitingOrders, uniformFits, uniformLabel, type PlannedUniformLine, type WaitingUniformOrder } from "./uniformBilling.js";
 
 /**
  * The ONE billing planner (docs/handoffs/FEE-STRUCTURE-DESIGN.md, "Billing"): it reads and never writes. `billTerm`
@@ -20,7 +21,10 @@ import { feeApplies, toMinor, type FeeScope } from "./money.js";
  *      x the fee's `unit_count` (resolveAmount). Riding (a `learner_transport` row) is the opt-in to a
  *      transport fee. A rider who cannot be priced (no stop, a stop with no band, a band that is switched off, a one-way rider on a
  *      band with no one-way price) is never skipped silently: it is a `problem`, the preview lists it and `billTerm` refuses.
- * A learner already billed for the term is skipped; a sum of zero bills nothing.
+ *   6. waiting uniform orders (uniformOrders.ts, migration 191): when the term is the CURRENT term, each waiting order of the learner is billed once, at
+ *      the price list's price today, as a charge and a sale on the new invoice (billTerm, uniformBilling.ts). An order whose item is switched off, or
+ *      is not sold to the learner's class, is a `problem` like an unpriced rider: the run refuses until the order is cancelled or the item fixed.
+ * A learner already billed for the term is skipped (their orders wait for "bill now"); a sum of zero bills nothing.
  */
 
 export type FeeSource = "fixed" | "transport" | "activity";
@@ -49,6 +53,9 @@ export interface PlannedLine {
 export interface PlannedInvoice {
   learner_id: string;
   lines: PlannedLine[];
+  /** The waiting uniform orders this run bills to the learner (rule 6), each as a charge and a sale after the invoice is written. */
+  uniform: PlannedUniformLine[];
+  /** What the invoice comes to: the fee lines and the uniform. */
   sum: number;
   /** The learner got at least one new_learners_only line: their new-admission tick is cleared once the invoice is written. */
   clears_new_admission: boolean;
@@ -280,6 +287,16 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
   // rule 5, activity fees (slice 3, activityFees.ts): who is a member of which activity of the fees this term bills
   const activityBilling = await loadActivityBilling(tx, input.tenantId, [...new Set(items.rows.filter((it) => it.source === "activity").map((it) => it.fee_id))]);
 
+  // rule 6: the waiting uniform orders, by learner. Only the current term's run bills them (the charges of a sale go to the current term's invoice).
+  const uniformOf = new Map<string, WaitingUniformOrder[]>();
+  if (term.is_current) {
+    for (const o of await loadWaitingOrders(tx, input.tenantId)) {
+      const list = uniformOf.get(o.learner_id);
+      if (list) list.push(o);
+      else uniformOf.set(o.learner_id, [o]);
+    }
+  }
+
   const toCreate: PlannedInvoice[] = [];
   let already = 0;
   let nothing = 0;
@@ -319,13 +336,29 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
         new_learners_only: it.new_learners_only,
       });
     }
-    const sum = lines.reduce((acc, l) => acc + l.amount_minor, 0);
+    const uniform: PlannedUniformLine[] = [];
+    for (const o of uniformOf.get(learner.id) ?? []) {
+      const label = uniformLabel({ name: o.item_name, size_label: o.size_label });
+      if (!o.active) {
+        book.add("uniform_item_inactive", o.uniform_item_id, `Uniform "${label}" is on order but is switched off on the price list`, learner);
+        unpriced = true;
+      } else if (!uniformFits(o, learner)) {
+        book.add("uniform_item_not_for_learner", o.uniform_item_id, `Uniform "${label}" is on order for learners it is not sold to (it is only sold to ${audienceWords(o)})`, learner);
+        unpriced = true;
+      } else if (o.price_minor * o.quantity > MAX_AMOUNT_MINOR) {
+        book.add("uniform_order_too_large", o.uniform_item_id, `Uniform "${label}" on order comes to more than the largest amount a charge can carry`, learner);
+        unpriced = true;
+      } else {
+        uniform.push(lineOfOrder(o));
+      }
+    }
+    const sum = lines.reduce((acc, l) => acc + l.amount_minor, 0) + uniform.reduce((acc, u) => acc + u.total_minor, 0);
     if (sum === 0) {
       // a learner with an unpriced line is a problem to fix, not "nothing to bill"
       if (!unpriced) nothing++;
       continue;
     }
-    toCreate.push({ learner_id: learner.id, lines, sum, clears_new_admission: lines.some((l) => l.new_learners_only) });
+    toCreate.push({ learner_id: learner.id, lines, uniform, sum, clears_new_admission: lines.some((l) => l.new_learners_only) });
   }
   return { term, toCreate, already_billed: already, nothing_to_bill: nothing, problems: book.list() };
 }
@@ -340,6 +373,8 @@ export interface BillingPreview {
   total_minor: number;
   /** Learners who would get at least one new-comers-only fee (their new-admission tick is cleared by the run). */
   new_comers_charged: number;
+  /** The waiting uniform orders the run would bill (they are inside `total_minor`, not in `by_category` / `by_fee`, which are fees). */
+  uniform: { learners: number; orders: number; total_minor: number };
   by_category: Array<{ category_id: string | null; category_name: string | null; category_order: number; learners: number; total_minor: number }>;
   by_fee: Array<{
     fee_id: string;
@@ -359,9 +394,15 @@ export function previewOf(plan: TermBillingPlan): BillingPreview {
   const fees = new Map<string, BillingPreview["by_fee"][number]>();
   let total = 0;
   let newComers = 0;
+  const uniform = { learners: 0, orders: 0, total_minor: 0 };
   for (const inv of plan.toCreate) {
     total += inv.sum;
     if (inv.clears_new_admission) newComers++;
+    if (inv.uniform.length > 0) {
+      uniform.learners++;
+      uniform.orders += inv.uniform.length;
+      uniform.total_minor += inv.uniform.reduce((acc, u) => acc + u.total_minor, 0);
+    }
     for (const line of inv.lines) {
       const ck = line.category_id ?? "";
       let cat = cats.get(ck);
@@ -393,6 +434,7 @@ export function previewOf(plan: TermBillingPlan): BillingPreview {
     nothing_to_bill: plan.nothing_to_bill,
     total_minor: total,
     new_comers_charged: newComers,
+    uniform,
     by_category: [...cats.values()].map(({ seen: _seen, ...c }) => c).sort(byOrder),
     by_fee: [...fees.values()].sort((a, b) => byOrder(a, b) || a.name.localeCompare(b.name) || a.fee_id.localeCompare(b.fee_id)),
     problems: plan.problems,

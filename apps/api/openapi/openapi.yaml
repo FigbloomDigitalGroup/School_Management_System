@@ -30246,6 +30246,248 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/uniform/orders:
+    get:
+      tags:
+        - finance
+      summary: List uniform orders
+      description: "Uniform chosen for a learner before it is billed (migration 191), newest first, filtered by `learner_id` and
+        `status` (`waiting`: not billed and not cancelled, `billed`, `cancelled`; omitted: all). A waiting order carries the
+        price list's price today; a billed one the price it was sold at. `invoiced_this_term` says the learner already has a live
+        invoice for the current term, so a term run skips them and a waiting order needs \"bill now\". Paged (FIG-1621): `limit`
+        1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Permissions: `resource.finance.read` to read, `resource.finance.write` to choose, cancel and bill uniform orders (school administrators and holders of the Fees admin area; the bursar)."
+      operationId: financeListUniformOrders
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learner_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - waiting
+              - billed
+              - cancelled
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - uniform_orders
+                  - page
+                properties:
+                  uniform_orders:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceUniformOrder"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/finance/uniform/orders/learners/{learnerId}:
+    put:
+      tags:
+        - finance
+      summary: Set the uniform waiting to be billed for a learner
+      description: "`lines` is the WHOLE set of waiting orders the learner has afterwards: an item left out is cancelled, an item
+        already waiting takes the new quantity, a new item is added, an empty list cancels everything waiting; a line that does
+        not change is left alone. Nothing goes on an invoice: the orders are billed once, by the next Bill term run for the
+        CURRENT term (the billing preview counts them) or by the bill action below. A new or changed line must be a price list
+        item that is switched on and sold to the learner's class this year (the rule of a sale); an order carries no price, the
+        price list's price is read when it is billed. Answers the learner's waiting orders. 404: the learner or an item does not
+        exist. 409: the learner is archived, or their orders were changed by another request at the same moment. 422: an item is
+        switched off or not sold to the learner, or the school has no current term. Permissions: `resource.finance.read` to read, `resource.finance.write` to choose, cancel and bill uniform orders (school administrators and holders of the Fees admin area; the bursar)."
+      operationId: financePutUniformOrders
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinancePutUniformOrdersRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - uniform_orders
+                properties:
+                  uniform_orders:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceUniformOrder"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          description: An item is no longer on the price list, an item is not sold to the learner, or the school has no current term
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/tenants/{tenantId}/finance/uniform/orders/learners/{learnerId}/bill:
+    post:
+      tags:
+        - finance
+      summary: Bill a learner's waiting uniform now
+      description: "Puts every waiting order of the learner on their live invoice for the CURRENT term, as a sale of the same lines
+        (one charge and one sale per order, in one transaction) and marks each order billed with its sale: for a learner a term
+        run skipped because they were already invoiced. All or nothing. 422: the learner has nothing waiting, has no live invoice
+        for the current term (\"Bill the term for this learner first\"), an item is switched off, or an item is not sold to the
+        learner. An `Idempotency-Key` makes a repeated request answer the same lines instead of billing twice. Permissions: `resource.finance.read` to read, `resource.finance.write` to choose, cancel and bill uniform orders (school administrators and holders of the Fees admin area; the bursar)."
+      operationId: financeBillUniformOrders
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FinanceUniformSold"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          description: Nothing is waiting, no live invoice for the current term, an item is no longer on the price list, an item is not sold to the learner, or the Idempotency-Key was already used for a different request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/tenants/{tenantId}/finance/uniform/orders/{orderId}/cancel:
+    post:
+      tags:
+        - finance
+      summary: Cancel a waiting uniform order
+      description: "Cancels one waiting order (final; the row is kept). 409: the order is already billed (void its sale instead) or
+        already cancelled. Permissions: `resource.finance.read` to read, `resource.finance.write` to choose, cancel and bill uniform orders (school administrators and holders of the Fees admin area; the bursar)."
+      operationId: financeCancelUniformOrder
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - uniform_order
+                properties:
+                  uniform_order:
+                    $ref: "#/components/schemas/FinanceUniformOrder"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/finance/reports/uniform:
     get:
       tags:
@@ -39296,6 +39538,7 @@ components:
         - nothing_to_bill
         - total_minor
         - new_comers_charged
+        - uniform
         - by_category
         - by_fee
         - problems
@@ -39319,6 +39562,22 @@ components:
         new_comers_charged:
           type: integer
           description: Learners who would be charged at least one new-comers-only fee (their new-admission tick is cleared by the run).
+        uniform:
+          type: object
+          additionalProperties: false
+          description: The waiting uniform orders the run would bill (migration 191). They are inside `total_minor` and not in `by_category` or `by_fee`, which are fees. Only the current term's run bills them.
+          required:
+            - learners
+            - orders
+            - total_minor
+          properties:
+            learners:
+              type: integer
+            orders:
+              type: integer
+            total_minor:
+              type: integer
+              description: Money in minor units (cents; 100 = KES 1). Never a float.
         by_category:
           type: array
           items:
@@ -40049,6 +40308,9 @@ components:
         new_admissions_cleared:
           type: integer
           description: Learners whose new-admission tick this run cleared because they were charged a new-comers-only fee. Present only when more than 0.
+        uniform_orders_billed:
+          type: integer
+          description: Waiting uniform orders this run put on invoices as uniform sales (migration 191). Present only when more than 0.
     FinancePayment:
       type: object
       additionalProperties: false
@@ -47785,6 +48047,95 @@ components:
           $ref: "#/components/schemas/FinanceUniformSale"
         invoice:
           $ref: "#/components/schemas/FinanceInvoice"
+    FinanceUniformOrder:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - learner_id
+        - admission_no
+        - learner_name
+        - class_name
+        - uniform_item_id
+        - item_name
+        - size_label
+        - quantity
+        - unit_minor
+        - total_minor
+        - item_active
+        - status
+        - created_at
+        - billed_at
+        - sale_id
+        - cancelled_at
+        - invoiced_this_term
+      properties:
+        id:
+          type: string
+          format: uuid
+        learner_id:
+          type: string
+          format: uuid
+        admission_no:
+          type: string
+        learner_name:
+          type: string
+        class_name:
+          type:
+            - string
+            - "null"
+          description: The learner's class in their latest year, or null when they have none.
+        uniform_item_id:
+          type: string
+          format: uuid
+        item_name:
+          type: string
+          description: The item's name (a billed order shows the name it was sold under).
+        size_label:
+          type:
+            - string
+            - "null"
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 20
+        unit_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. A waiting order shows the price list's price today; a billed order the price it was sold at.
+        total_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. `quantity` times `unit_minor`.
+        item_active:
+          type: boolean
+          description: Whether the item is still sold. A waiting order for a switched-off item stops the term being billed until it is cancelled.
+        status:
+          type: string
+          enum:
+            - waiting
+            - billed
+            - cancelled
+        created_at:
+          type: string
+          format: date-time
+        billed_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        sale_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: The sale that put a billed order on an invoice.
+        cancelled_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        invoiced_this_term:
+          type: boolean
+          description: The learner has a live invoice for the current term, so a term run skips them and a waiting order is billed by the bill action.
     FinanceUniformReport:
       type: object
       additionalProperties: false
@@ -47985,6 +48336,30 @@ components:
             additionalProperties: false
       required:
         - learner_id
+        - lines
+      additionalProperties: false
+    FinancePutUniformOrdersRequest:
+      type: object
+      properties:
+        lines:
+          maxItems: 30
+          type: array
+          items:
+            type: object
+            properties:
+              uniform_item_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 20
+            required:
+              - uniform_item_id
+              - quantity
+            additionalProperties: false
+      required:
         - lines
       additionalProperties: false
     NemisLearnerRow:
