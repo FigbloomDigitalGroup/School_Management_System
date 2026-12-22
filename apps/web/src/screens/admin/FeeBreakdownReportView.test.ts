@@ -1,0 +1,150 @@
+import { describe, expect, it } from "vitest";
+import { reportCsv, reportRowCount } from "../../lib/reportOutput";
+import {
+  NO_CLASS, amountText, breakdownClasses, breakdownColumns, breakdownGroups, breakdownSummary, feeBreakdownSpec, invoicesNotAddingUp,
+  type BreakdownInvoice, type BreakdownLine,
+} from "./FeeBreakdownReportView";
+
+const KSH = 100;
+const line = (feeItemId: string, name: string, shillings: number, categoryName: string | null = "Tuition", categoryOrder = 1): BreakdownLine =>
+  ({ feeItemId, name, amount: shillings * KSH, categoryName, categoryOrder });
+
+let n = 0;
+function inv(over: Partial<BreakdownInvoice> & { lines?: BreakdownLine[] } = {}): BreakdownInvoice {
+  n += 1;
+  const lines = over.lines ?? [line("tuition-g4", "Tuition", 10_000)];
+  const charges = over.charges ?? 0;
+  const adjustments = over.adjustments ?? 0;
+  return {
+    id: `i${n}`, admissionNo: `A${n}`, name: `Learner ${n}`, cls: "Grade 4", paid: 0,
+    total: lines.reduce((s, l) => s + l.amount, 0) + charges + adjustments,
+    ...over, lines, charges, adjustments,
+  };
+}
+
+// the term's fee items: two year-group items of one Tuition fee, the transport fee, lunch under Meals
+const feeNameOf = new Map([
+  ["tuition-g4", "Tuition"], ["tuition-g5", "Tuition"], ["transport", "Transport"], ["lunch", "Lunch"], ["trip", "Trip"],
+]);
+const transportLine = (band: string, shillings: number) => line("transport", `Transport, ${band} (two way)`, shillings, "Transport", 3);
+const lunchLine = (shillings: number) => line("lunch", "Lunch", shillings, "Meals", 2);
+
+const spec = (invoices: BreakdownInvoice[], over: Partial<Parameters<typeof feeBreakdownSpec>[0]> = {}) =>
+  feeBreakdownSpec({ invoices, feeNameOf, mode: "fee", onlyClass: null, country: "KE", yearLabel: "2026", termLabel: "Term 1", ...over });
+const texts = (s: ReturnType<typeof spec>, gi: number, ri: number) => s.columns.map((c) => c.text(s.groups[gi]!.rows[ri]!));
+
+describe("breakdownColumns", () => {
+  it("puts every transport band and every year group of a fee in the fee's one column, in the school's heading order", () => {
+    const cols = breakdownColumns([
+      inv({ lines: [line("tuition-g4", "Tuition", 10_000), transportLine("Zone A", 6_000), lunchLine(4_000)] }),
+      inv({ lines: [line("tuition-g5", "Tuition", 12_000), transportLine("Zone B", 8_000)] }),
+    ], "fee", feeNameOf);
+    expect(cols.map((c) => c.header)).toEqual(["Tuition", "Lunch", "Transport"]);
+  });
+
+  it("puts lines with no heading last and keeps the line's own name when its fee item is unknown", () => {
+    const cols = breakdownColumns([inv({ lines: [line("gone", "Old levy", 500, null, 0), line("tuition-g4", "Tuition", 10_000)] })], "fee", feeNameOf);
+    expect(cols.map((c) => c.header)).toEqual(["Tuition", "Old levy"]);
+  });
+
+  it("tells apart one fee name under two headings", () => {
+    const cols = breakdownColumns([
+      inv({ lines: [line("trip", "Trip", 1_000, "Activities", 4), line("trip", "Trip", 2_000, "Boarding", 5)] }),
+    ], "fee", feeNameOf);
+    expect(cols.map((c) => c.header)).toEqual(["Trip (Activities)", "Trip (Boarding)"]);
+  });
+
+  it("is one column per heading in heading mode, and one 'Fees' column when the school uses no headings", () => {
+    const withHeadings = [inv({ lines: [line("tuition-g4", "Tuition", 10_000), lunchLine(4_000), line("x", "Levy", 100, null, 0)] })];
+    expect(breakdownColumns(withHeadings, "category", feeNameOf).map((c) => c.header)).toEqual(["Tuition", "Meals", "Other"]);
+    const without = [inv({ lines: [line("tuition-g4", "Tuition", 10_000, null, 0), line("lunch", "Lunch", 4_000, null, 0)] })];
+    expect(breakdownColumns(without, "category", feeNameOf).map((c) => c.header)).toEqual(["Fees"]);
+  });
+});
+
+describe("breakdownGroups", () => {
+  it("is a table per class in reading order, no class last, learners by name", () => {
+    const g = breakdownGroups([
+      inv({ cls: "Grade 10", name: "Zed" }),
+      inv({ cls: "—", name: "Nobody" }),
+      inv({ cls: "Grade 2", name: "Wanjiku" }),
+      inv({ cls: "Grade 2", name: "Akinyi" }),
+    ], "fee", feeNameOf);
+    expect(g.map((x) => x.cls)).toEqual(["Grade 2", "Grade 10", NO_CLASS]);
+    expect(g[0]!.rows.map((r) => r.name)).toEqual(["Akinyi", "Wanjiku"]);
+  });
+
+  it("keeps one class when asked", () => {
+    const invoices = [inv({ cls: "Grade 2" }), inv({ cls: "Grade 3" }), inv({ cls: "Grade 3" })];
+    expect(breakdownGroups(invoices, "fee", feeNameOf, "Grade 3").map((g) => [g.cls, g.rows.length])).toEqual([["Grade 3", 2]]);
+    expect(breakdownClasses(invoices)).toEqual(["Grade 2", "Grade 3"]);
+  });
+
+  it("adds up two lines of one fee and works out the balance, never below nothing", () => {
+    const [g] = breakdownGroups([
+      inv({ lines: [line("tuition-g4", "Tuition", 10_000), line("tuition-g4", "Tuition", 1_000)], paid: 12_000 * KSH }),
+    ], "fee", feeNameOf);
+    const row = g!.rows[0]!;
+    expect([...row.amounts.values()]).toEqual([11_000 * KSH]);
+    expect(row.balance).toBe(0);
+  });
+});
+
+describe("feeBreakdownSpec", () => {
+  it("lists each fee, then total billed, paid and balance, with a blank where a learner was not billed a fee", () => {
+    const s = spec([
+      inv({ name: "Akinyi", admissionNo: "101", lines: [line("tuition-g4", "Tuition", 10_000), transportLine("Zone A", 6_000)], paid: 4_000 * KSH }),
+      inv({ name: "Baraka", admissionNo: "102", lines: [line("tuition-g4", "Tuition", 10_000)] }),
+    ]);
+    expect(s.columns.map((c) => c.header)).toEqual(["Adm no", "Learner", "Tuition", "Transport", "Total billed", "Paid", "Balance"]);
+    expect(texts(s, 0, 0)).toEqual(["101", "Akinyi", "10,000", "6,000", "16,000", "4,000", "12,000"]);
+    expect(texts(s, 0, 1)).toEqual(["102", "Baraka", "10,000", "", "10,000", "0", "10,000"]);
+    expect(s.groups[0]!.totals).toEqual(["", "2 learners", "20,000", "6,000", "26,000", "4,000", "22,000"]);
+    expect(s.totals).toEqual(["", "", "20,000", "6,000", "26,000", "4,000", "22,000"]);
+    expect(s.subtitle).toBe("2026 Term 1 · all classes · by fee · amounts in KSh");
+    expect(s).toMatchObject({ dense: true, landscape: true, title: "Fee breakdown" });
+  });
+
+  it("shows other charges and adjustments only when an invoice of the term has them, and the row still adds up to its total", () => {
+    const s = spec([
+      inv({ lines: [line("tuition-g4", "Tuition", 10_000)], charges: 500 * KSH, adjustments: -1_000 * KSH }),
+      inv({ cls: "Grade 5", lines: [line("tuition-g5", "Tuition", 12_000)] }),
+    ]);
+    expect(s.columns.map((c) => c.header)).toEqual(["Adm no", "Learner", "Tuition", "Other charges", "Adjustments", "Total billed", "Paid", "Balance"]);
+    expect(texts(s, 0, 0).slice(2)).toEqual(["10,000", "500", "-1,000", "9,500", "0", "9,500"]);
+    expect(texts(s, 1, 0).slice(2)).toEqual(["12,000", "0", "0", "12,000", "0", "12,000"]);
+  });
+
+  it("totals one class only when a class is picked, and says so", () => {
+    const s = spec([inv({ cls: "Grade 2" }), inv({ cls: "Grade 3" }), inv({ cls: "Grade 3" })], { onlyClass: "Grade 3" });
+    expect(reportRowCount(s)).toBe(2);
+    expect(s.groups[0]!.totals?.[1]).toBe("2 learners");
+    expect(s.totals?.slice(2, 3)).toEqual(["20,000"]);
+    expect(s.subtitle).toContain("Grade 3");
+  });
+
+  it("downloads one CSV row per learner with the class first and figures a spreadsheet reads", () => {
+    const s = spec([inv({ name: "Akinyi", admissionNo: "101", lines: [line("tuition-g4", "Tuition", 10_000), lunchLine(4_000)] })], { mode: "category" });
+    const csv = reportCsv(s, "Class").replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+    expect(csv[0]).toBe("Class,Adm no,Learner,Tuition,Meals,Total billed,Paid,Balance");
+    expect(csv[1]).toBe('Grade 4,101,Akinyi,"10,000","4,000","14,000",0,"14,000"');
+    expect(csv).toHaveLength(2);
+  });
+});
+
+describe("amountText, breakdownSummary, invoicesNotAddingUp", () => {
+  it("writes a figure with no currency, cents only when there are some", () => {
+    expect(amountText(1_250_000, "KE")).toBe("12,500");
+    expect(amountText(1_250_050, "KE")).toBe("12,500.50");
+    expect(amountText(-100_000, "KE")).toBe("-1,000");
+  });
+
+  it("sums the learners shown", () => {
+    const g = breakdownGroups([inv({ paid: 2_000 * KSH }), inv({ paid: 12_000 * KSH })], "fee", feeNameOf);
+    expect(breakdownSummary(g)).toEqual({ learners: 2, billed: 20_000 * KSH, paid: 14_000 * KSH, balance: 8_000 * KSH });
+  });
+
+  it("names an invoice whose lines, charges and adjustments do not make its total", () => {
+    expect(invoicesNotAddingUp([inv(), inv({ total: 1 })])).toBe(1);
+  });
+});

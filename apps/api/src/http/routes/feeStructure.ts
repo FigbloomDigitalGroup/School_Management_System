@@ -16,6 +16,7 @@ import {
   updateFeeCategory,
 } from "../../modules/finance/fees.js";
 import { planTermBilling, previewOf } from "../../modules/finance/billingPlan.js";
+import { previewMissedFees } from "../../modules/finance/missedFees.js";
 import { MAX_BAND_MINOR, createFareBand, listFareBands, updateFareBand } from "../../modules/finance/fareBands.js";
 import { feeStructureReport } from "../../modules/finance/feeStructureReport.js";
 import { validationError } from "../errors.js";
@@ -40,6 +41,8 @@ const AudienceLevel = z
   .nullable()
   .optional()
   .describe("With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it.");
+/** The most fees one missed-fees preview or run names. */
+export const MAX_MISSED_FEES = 100;
 /** The kinds of fee a request may name (POST creates one; PATCH only accepts the fee's own, a source never changes). */
 const FEE_SOURCES = ["fixed", "transport", "activity"] as const;
 const FeeSourceField = z.enum(FEE_SOURCES).optional();
@@ -308,6 +311,25 @@ export async function registerFeeStructureRoutes(app: FastifyInstance, pool: App
       await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
       const plan = await planTermBilling(tx, { tenantId: params.tenantId, termId: params.termId });
       return { billing_preview: previewOf(plan) };
+    });
+  });
+
+  // ------------------------------------------------------------------ missed fees preview (migration 195): what a term's invoices are missing, nothing written
+  app.get(`${P}/terms/:termId/missed-fees-preview`, async (request) => {
+    const params = request.params as { tenantId: string; termId: string };
+    assertUuid(params.termId, "termId");
+    const raw = (request.query as Record<string, unknown>).fee_ids;
+    let feeIds: string[] | undefined;
+    if (typeof raw === "string" && raw !== "") {
+      feeIds = raw.split(",");
+      if (feeIds.length > MAX_MISSED_FEES) throw validationError(`fee_ids takes at most ${MAX_MISSED_FEES} ids`);
+      for (const id of feeIds) assertUuid(id, "fee_ids");
+    } else if (raw !== undefined && raw !== "") {
+      throw validationError("fee_ids must be a comma-separated list of UUIDs");
+    }
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
+      return { missed_fees_preview: await previewMissedFees(tx, { tenantId: params.tenantId, termId: params.termId, ...(feeIds ? { feeIds } : {}) }) };
     });
   });
 
