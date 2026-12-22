@@ -56,6 +56,8 @@ export {
   type ApiFeeCategory, type ApiFee, type ApiFeeChoice, type ApiFeeChoicesChange, type ApiBillingPreview, type ApiFeeStructureReport,
   type NewStructuredFee, type FeeFrequencyValue, type FeeAudienceValue,
 } from "./feesApi";
+// "Add missed fees" (migration 195): what a billed term's invoices are missing, and the run that adds it
+export { apiFetchMissedFeesPreview, apiAddMissedFees, type ApiMissedFeesPreview, type ApiMissedFeesRun } from "./feesApi";
 export {
   apiListFareBands, apiCreateFareBand, apiUpdateFareBand, apiListStopsWithBands, apiAssignStopsToBand, apiSetRiderTrip, apiFetchTransportReport,
   type ApiFareBand, type ApiBandTermPrice, type ApiTransportReport, type ApiTransportStop, type ApiRiderAssignment, type RiderTrip, type NewFareBand,
@@ -164,3 +166,4 @@ export {
   apiFetchOldImportContext, apiCheckOldBalances, apiImportOldBalances, OLD_BALANCES_PER_CALL,
   type OldImportContext, type OldImportLearner, type OldImportStop, type OldImportTerm, type OldBalanceCheck, type OldBalancesResult,
 } from "./oldSystemImportApi";
+export * from "./invoiceActionsApi";
