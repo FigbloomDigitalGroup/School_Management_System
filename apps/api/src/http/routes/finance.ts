@@ -3,7 +3,7 @@ import { calendarDateString } from "../schemas.js";
 import { ArrearsImportBody, CarryForwardBody } from "./schoolOperations.js";
 import { UNIFORM_REQUEST_SCHEMAS } from "./uniform.js";
 import { MpesaConnectionBody } from "./mpesaConnection.js";
-import { FEE_STRUCTURE_REQUEST_SCHEMAS } from "./feeStructure.js";
+import { FEE_STRUCTURE_REQUEST_SCHEMAS, MAX_MISSED_FEES } from "./feeStructure.js";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import { withSystemTenantTransaction } from "../../db/systemTenantTransaction.js";
@@ -23,6 +23,7 @@ import {
   voidInvoice,
 } from "../../modules/finance/invoices.js";
 import { buildInvoicePdfForTenant } from "../../modules/finance/invoicePdf.js";
+import { addMissedFees } from "../../modules/finance/missedFees.js";
 import {
   dispatchExternalInvoiceDelivery,
   prepareInvoiceDelivery,
@@ -70,6 +71,8 @@ const FeeItemPatch = z
   })
   .refine((v) => Object.keys(v).length > 0, { message: "at least one field" });
 const BillingRunBody = z.strictObject({ term_id: z.guid(), due_on: DateString });
+/** "Add missed fees" (migration 195): the term and the fees whose missing lines to add. */
+const MissedFeesRunBody = z.strictObject({ term_id: z.guid(), fee_ids: z.array(z.guid()).min(1).max(MAX_MISSED_FEES) });
 const DueDateBody = z.strictObject({ due_on: DateString });
 const ReasonBody = z.strictObject({ reason: z.string().min(3).max(300) });
 const ChargeBody = z.strictObject({ amount_minor: Minor, reason: z.string().min(1).max(200), inventory_issue_id: z.guid().optional() });
@@ -179,6 +182,7 @@ export const FINANCE_REQUEST_SCHEMAS = {
   [`POST ${T}/fee-items`]: FeeItemBody,
   [`PATCH ${T}/fee-items/{feeItemId}`]: FeeItemPatch,
   [`POST ${T}/billing-runs`]: BillingRunBody,
+  [`POST ${T}/missed-fees-runs`]: MissedFeesRunBody,
   [`PUT ${T}/invoices/{invoiceId}/due-date`]: DueDateBody,
   [`POST ${T}/invoices/{invoiceId}/void`]: ReasonBody,
   [`POST ${T}/invoices/{invoiceId}/charges`]: ChargeBody,
@@ -323,6 +327,18 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
       return billTerm(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip });
     });
     return reply.status(201).send({ billing_run: result });
+  });
+
+  // "Add missed fees" (migration 195): the lines a billed learner's invoice is missing, for the fees the school picked. Like a billing run it
+  // is naturally idempotent (a second run finds the lines there) and needs the same permission: the amounts come from the fee structure only.
+  app.post(`${P}/missed-fees-runs`, async (request, reply) => {
+    const params = request.params as { tenantId: string };
+    const body = parseOrThrow(MissedFeesRunBody, request.body, "term_id and fee_ids are required");
+    const result = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return addMissedFees(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip });
+    });
+    return reply.status(201).send({ missed_fees_run: result });
   });
 
   app.post(`${P}/opening-balances`, async (request, reply) => {

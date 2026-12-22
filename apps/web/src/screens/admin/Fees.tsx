@@ -24,7 +24,9 @@ import { SignTermInvoices } from "../../components/signatures/InvoiceSignatures"
 import { TermReceipts } from "../../components/signatures/ReceiptSignatures";
 import { FeeItemsEditor } from "./FeeItemsEditor";
 import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
+import { MissedFeesModal } from "./MissedFees";
 import { SellUniformModal } from "./UniformSale";
+import { InvoiceModal } from "./InvoiceActions";
 import { ArrearsCarryForwardModal, ArrearsImportModal } from "./SchoolOperations";
 import { MpesaConnectionStrip } from "./MpesaConnectionStrip";
 import { NO_REGULAR_FEES_NOTE, TOTALS_UNKNOWN_NOTE, audienceLine, cardBands, leftOutNote, splitTermItems, totalsHeading, type LeftOutGroup } from "./FeeItemsCardView";
@@ -73,11 +75,13 @@ export function Fees() {
   const [reviewedIds, setReviewedIds] = useState<Set<string>>(new Set());
   const [editingItems, setEditingItems] = useState(false);
   const [billing, setBilling] = useState(false);
+  const [addingMissed, setAddingMissed] = useState(false);
   const [carryForwardOpen, setCarryForwardOpen] = useState(false);
   const [importArrearsOpen, setImportArrearsOpen] = useState(false);
   const [recording, setRecording] = useState<{ invoice?: PayableInvoice; proof?: PendingProof } | null>(null);
   const [rejecting, setRejecting] = useState<PendingProof | null>(null);
   const [sellingUniform, setSellingUniform] = useState<{ id: string; studentName: string; cls: string } | null>(null);
+  const [openInvoice, setOpenInvoice] = useState<{ id: string; studentName: string; cls: string } | null>(null);
 
   /** After billing, a payment, a proof or an item edit: everything fee-related refetches. */
   function refresh() {
@@ -87,6 +91,7 @@ export function Fees() {
 
   function done(message: string) {
     setBilling(false);
+    setAddingMissed(false);
     setRecording(null);
     refresh();
     toast(message);
@@ -149,6 +154,7 @@ export function Fees() {
             <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>
             <Button onClick={() => setImportArrearsOpen(true)} disabled={!term}>Import arrears (CSV)</Button>
             <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
+            <Button onClick={() => setAddingMissed(true)} disabled={!term || !figures || figures.invoices === 0}>Add missed fees</Button>
             {caps.invoiceSignatures && term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
             <Button variant="accent" onClick={() => setRecording({})} disabled={!term}>Record a payment</Button>
           </>
@@ -228,6 +234,7 @@ export function Fees() {
             money={money}
             onRecord={(r) => setRecording({ invoice: { id: r.id, studentName: r.studentName, cls: r.cls, balanceCents: Math.max(r.total - r.paid, 0) } })}
             onSellUniform={(r) => setSellingUniform({ id: r.id, studentName: r.studentName, cls: r.cls })}
+            onOpenInvoice={(r) => setOpenInvoice({ id: r.id, studentName: r.studentName, cls: r.cls })}
           />
         )}
         {extras.data && extras.data.overpaid.length > 0 && (
@@ -342,6 +349,16 @@ export function Fees() {
         />
       )}
 
+      {addingMissed && term && (
+        <MissedFeesModal
+          term={term}
+          tenantId={tenant.id}
+          country={tenant.country}
+          onClose={() => setAddingMissed(false)}
+          onDone={done}
+        />
+      )}
+
       {recording && term && (
         <RecordPaymentModal
           termId={term.id}
@@ -355,6 +372,18 @@ export function Fees() {
 
       {term && sellingUniform && (
         <SellUniformModal invoice={sellingUniform} tenantId={tenant.id} country={tenant.country} onClose={() => setSellingUniform(null)} onChanged={refresh} />
+      )}
+
+      {term && openInvoice && (
+        <InvoiceModal
+          invoice={openInvoice}
+          termName={term.name}
+          tenantId={tenant.id}
+          country={tenant.country}
+          onClose={() => setOpenInvoice(null)}
+          // the figures behind the window are read again, and the change is said in a toast as well as in the window
+          onChanged={(message) => { refresh(); toast(message); }}
+        />
       )}
 
       {rejecting && (
@@ -594,12 +623,14 @@ const STATUS_BADGE = (r: CollectionRow) =>
   : r.paid > 0 ? <Badge tone="info">Part paid</Badge>
   : <Badge>Nothing paid</Badge>;
 
-function CollectionTable({ tenantId, termId, filter, onFilter, query, onQuery, figures, money, onRecord, onSellUniform }: {
+function CollectionTable({ tenantId, termId, filter, onFilter, query, onQuery, figures, money, onRecord, onSellUniform, onOpenInvoice }: {
   tenantId: string; termId: string; filter: CollectionFilter; onFilter: (f: CollectionFilter) => void;
   query: string; onQuery: (q: string) => void; figures: ReturnType<typeof termFigures> | null;
   money: (c: number) => string; onRecord: (r: CollectionRow) => void;
   /** Sell uniform onto this learner's invoice. Absent where the button is not shown. */
   onSellUniform?: (r: CollectionRow) => void;
+  /** Open this learner's invoice to change its due date, add or cancel a charge, change its total or void it. Absent where the button is not shown. */
+  onOpenInvoice?: (r: CollectionRow) => void;
 }) {
   const [typed, setTyped] = useState(query);
   const q = query.trim();
@@ -644,8 +675,9 @@ function CollectionTable({ tenantId, termId, filter, onFilter, query, onQuery, f
               { key: "bal", header: "Balance", align: "right", render: (r: CollectionRow) => r.total > r.paid ? <span className="font-mono text-[12.5px] font-medium text-warn-ink">{money(r.total - r.paid)}</span> : <span className="text-ink-faint">—</span> },
               { key: "due", header: "Due", render: (r: CollectionRow) => <span className="text-[13px]">{r.dueOn ? formatShortDate(r.dueOn) : "—"}</span> },
               { key: "st", header: "Status", render: STATUS_BADGE },
-              { key: "pay", header: "", align: "right", width: onSellUniform ? "1.8fr" : undefined, render: (r: CollectionRow) => (
+              { key: "pay", header: "", align: "right", width: onSellUniform ? (onOpenInvoice ? "2.4fr" : "1.8fr") : undefined, render: (r: CollectionRow) => (
                 <span className="flex flex-wrap justify-end gap-2">
+                  {onOpenInvoice && <Button onClick={() => onOpenInvoice(r)} aria-label={`Open ${r.studentName}'s invoice`}>Invoice</Button>}
                   {onSellUniform && <Button onClick={() => onSellUniform(r)}>Sell uniform</Button>}
                   {r.status !== "paid" ? <Button onClick={() => onRecord(r)}>Record payment</Button> : null}
                 </span>

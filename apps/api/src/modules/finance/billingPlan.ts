@@ -24,7 +24,8 @@ import { audienceWords, lineOfOrder, loadWaitingOrders, uniformFits, uniformLabe
  *   6. waiting uniform orders (uniformOrders.ts, migration 191): when the term is the CURRENT term, each waiting order of the learner is billed once, at
  *      the price list's price today, as a charge and a sale on the new invoice (billTerm, uniformBilling.ts). An order whose item is switched off, or
  *      is not sold to the learner's class, is a `problem` like an unpriced rider: the run refuses until the order is cancelled or the item fixed.
- * A learner already billed for the term is skipped (their orders wait for "bill now"); a sum of zero bills nothing.
+ * A learner already billed for the term is skipped (their orders wait for "bill now"); a sum of zero bills nothing. `planMissedFees` applies the same rules to the learners
+ * billing skips (those who already have the term's invoice) and plans only what their invoice is missing (missedFees.ts writes it); it reads rules 1-5 only, never the uniform orders.
  */
 
 export type FeeSource = "fixed" | "transport" | "activity";
@@ -201,23 +202,53 @@ function resolveAmount(item: ItemRow, learner: { id: string; full_name: string }
   }
 }
 
-/** The 422 `billTerm` answers while the plan has problems: the first one in the message, every one (code and sentence) in `details`. */
-export function billingProblemsError(problems: BillingProblem[]): AppError {
+/**
+ * The 422 `billTerm` (and the missed-fees run) answers while the plan has problems: the first one in the message, every one (code and
+ * sentence) in `details`. `lead` starts the message (billing's own words unless another run names its own).
+ */
+export function billingProblemsError(problems: BillingProblem[], lead = "The term cannot be billed yet"): AppError {
   const first = problems[0]!;
   const more = problems.length > 1 ? ` (and ${problems.length - 1} more)` : "";
   return new AppError(
     422,
     "validation_error",
-    `The term cannot be billed yet: ${first.message}${more}`,
+    `${lead}: ${first.message}${more}`,
     true,
     undefined,
     problems.slice(0, 100).map((p) => ({ field: "problems", code: p.code, message: p.message })),
   );
 }
 
-export async function planTermBilling(tx: Tx, input: { tenantId: string; termId: string }): Promise<TermBillingPlan> {
+type LearnerRow = {
+  id: string;
+  full_name: string;
+  boarding: boolean;
+  new_admission: boolean;
+  form_level: number | null;
+  education_level: string | null;
+  /** The learner's class in the term's academic year (null: no class that year). */
+  class_name: string | null;
+  /** The learner's live (not voided) invoice for the term, if they are billed. */
+  invoice_id: string | null;
+  paid_minor: string | null;
+};
+
+/** Everything the rules read, loaded once per plan (billing, its preview and the missed-fees run share it). */
+interface PlanContext {
+  term: PublicTerm;
+  items: ItemRow[];
+  learners: LearnerRow[];
+  riders: Map<string, Rider>;
+  chosen: Set<string>;
+  billedThisYear: Set<string>;
+  activityBilling: Awaited<ReturnType<typeof loadActivityBilling>>;
+  /** The waiting uniform orders by learner (rule 6): only billing loads them, so it is empty for the missed-fees run. */
+  uniformOf: Map<string, WaitingUniformOrder[]>;
+}
+
+async function loadPlanContext(tx: Tx, input: { tenantId: string; termId: string; feeIds?: ReadonlySet<string>; withUniform?: boolean }): Promise<PlanContext> {
   const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });
-  const items = await tx.query<ItemRow>(
+  const itemRows = await tx.query<ItemRow>(
     `SELECT i.id, i.fee_id, i.name, i.amount_minor, i.applies_to, i.form_level, i.education_level,
             f.frequency, f.new_learners_only, f.optional, f.source, f.unit_period, f.unit_count, f.category_id,
             c.name AS category_name, COALESCE(c.sort_order, 0) AS category_order
@@ -227,25 +258,22 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
       WHERE i.tenant_id = $1 AND i.term_id = $2 AND i.active ORDER BY lower(i.name), i.id`,
     [input.tenantId, input.termId],
   );
-  if (items.rowCount === 0) throw validationError("This term has no active fee items to bill");
-  const learners = await tx.query<{
-    id: string;
-    full_name: string;
-    boarding: boolean;
-    new_admission: boolean;
-    form_level: number | null;
-    education_level: string | null;
-    billed: boolean;
-  }>(
-    `SELECT l.id, l.full_name, l.boarding, l.new_admission, cls.form_level, cls.education_level,
-            EXISTS (SELECT 1 FROM finance_invoices i WHERE i.tenant_id = l.tenant_id AND i.learner_id = l.id
-                     AND i.term_id = $3 AND i.voided_at IS NULL) AS billed
+  if (itemRows.rowCount === 0) throw validationError("This term has no active fee items to bill");
+  const feeIds = input.feeIds;
+  const items = feeIds ? itemRows.rows.filter((it) => feeIds.has(it.fee_id)) : itemRows.rows;
+  if (items.length === 0) throw validationError("None of the chosen fees is billed in this term");
+  const learners = await tx.query<LearnerRow>(
+    `SELECT l.id, l.full_name, l.boarding, l.new_admission, cls.form_level, cls.education_level, cls.name AS class_name,
+            inv.id AS invoice_id, inv.paid_minor
        FROM learners l
-       LEFT JOIN LATERAL (SELECT c.form_level, c.education_level FROM class_memberships cm
+       LEFT JOIN LATERAL (SELECT c.form_level, c.education_level, c.name FROM class_memberships cm
                             JOIN classes c ON c.tenant_id = cm.tenant_id AND c.id = cm.class_id
                            WHERE cm.tenant_id = l.tenant_id AND cm.learner_id = l.id AND cm.active
                              AND cm.academic_year_id = $2
                            LIMIT 1) cls ON true
+       LEFT JOIN LATERAL (SELECT i.id, i.paid_minor FROM finance_invoices i
+                           WHERE i.tenant_id = l.tenant_id AND i.learner_id = l.id AND i.term_id = $3 AND i.voided_at IS NULL
+                           LIMIT 1) inv ON true
       WHERE l.tenant_id = $1 AND l.active
       ORDER BY l.id`,
     [input.tenantId, term.academic_year_id, input.termId],
@@ -253,13 +281,12 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
 
   // rule 5 (transport): every rider with their stop's band, read once when the term bills a transport fee
   const riders = new Map<string, Rider>();
-  if (items.rows.some((it) => it.source === "transport")) {
+  if (items.some((it) => it.source === "transport")) {
     for (const [id, r] of await loadRiders(tx, input.tenantId, input.termId)) riders.set(id, r);
   }
-  const book = new ProblemBook();
 
   // rule 3: who chose which optional fee (only the fees this term bills)
-  const optionalFeeIds = [...new Set(items.rows.filter((it) => it.optional).map((it) => it.fee_id))];
+  const optionalFeeIds = [...new Set(items.filter((it) => it.optional).map((it) => it.fee_id))];
   const chosen = new Set<string>();
   if (optionalFeeIds.length > 0) {
     const rows = await tx.query<{ learner_id: string; fee_id: string }>(
@@ -269,7 +296,7 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
     for (const r of rows.rows) chosen.add(`${r.learner_id}:${r.fee_id}`);
   }
   // rule 4: a yearly fee already on a live invoice of the learner in ANY term of this academic year
-  const yearlyFeeIds = [...new Set(items.rows.filter((it) => it.frequency === "year").map((it) => it.fee_id))];
+  const yearlyFeeIds = [...new Set(items.filter((it) => it.frequency === "year").map((it) => it.fee_id))];
   const billedThisYear = new Set<string>();
   if (yearlyFeeIds.length > 0) {
     const rows = await tx.query<{ learner_id: string; fee_id: string }>(
@@ -285,11 +312,12 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
   }
 
   // rule 5, activity fees (slice 3, activityFees.ts): who is a member of which activity of the fees this term bills
-  const activityBilling = await loadActivityBilling(tx, input.tenantId, [...new Set(items.rows.filter((it) => it.source === "activity").map((it) => it.fee_id))]);
+  const activityBilling = await loadActivityBilling(tx, input.tenantId, [...new Set(items.filter((it) => it.source === "activity").map((it) => it.fee_id))]);
 
   // rule 6: the waiting uniform orders, by learner. Only the current term's run bills them (the charges of a sale go to the current term's invoice).
+  // Only billing reads them (`withUniform`): the missed-fees run adds fee lines to invoices that exist and never bills an order.
   const uniformOf = new Map<string, WaitingUniformOrder[]>();
-  if (term.is_current) {
+  if (input.withUniform && term.is_current) {
     for (const o of await loadWaitingOrders(tx, input.tenantId)) {
       const list = uniformOf.get(o.learner_id);
       if (list) list.push(o);
@@ -297,61 +325,89 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
     }
   }
 
+  return { term, items, learners: learners.rows, riders, chosen, billedThisYear, activityBilling, uniformOf };
+}
+
+/**
+ * Rules 1-5 for one learner: the lines the term's items give them. `skip` leaves out an item before it is priced (the missed-fees run skips
+ * what the invoice already carries, so a rider already billed for transport is never a problem). An unpriced rider is recorded in `book`.
+ */
+function linesFor(ctx: PlanContext, learner: LearnerRow, book: ProblemBook, skip?: (item: ItemRow) => boolean): { lines: PlannedLine[]; unpriced: boolean } {
+  const lines: PlannedLine[] = [];
+  let unpriced = false;
+  for (const it of ctx.items) {
+    if (!feeApplies(it, learner)) continue; // 1
+    if (it.new_learners_only && !learner.new_admission) continue; // 2
+    if (it.optional && !ctx.chosen.has(`${learner.id}:${it.fee_id}`)) continue; // 3
+    if (it.frequency === "year" && ctx.billedThisYear.has(`${learner.id}:${it.fee_id}`)) continue; // 4
+    if (skip?.(it)) continue;
+    if (it.source === "activity") {
+      // 5, activity: billed only to a member of an activity of the fee, at that activity's price (else the item's amount)
+      const line = ctx.activityBilling.plannedLine(it, learner.id);
+      if (line) lines.push(line);
+      continue;
+    }
+    const resolved = resolveAmount(it, learner, ctx.riders, book); // 5
+    if (resolved.kind === "skip") continue;
+    if (resolved.kind === "problem") {
+      unpriced = true;
+      continue;
+    }
+    lines.push({
+      fee_item_id: it.id,
+      fee_id: it.fee_id,
+      name: resolved.name,
+      fee_name: it.name,
+      amount_minor: resolved.amount,
+      category_id: it.category_id,
+      category_name: it.category_name,
+      category_order: Number(it.category_order ?? 0),
+      new_learners_only: it.new_learners_only,
+    });
+  }
+  return { lines, unpriced };
+}
+
+/**
+ * Rule 6 for one learner: the waiting uniform orders this run bills them, each priced at the price list's price today. An order that cannot be
+ * billed (its item switched off, not sold to the learner, too large for a charge) is recorded in `book` and `unpriced` is set, so the run refuses.
+ */
+function uniformFor(ctx: PlanContext, learner: LearnerRow, book: ProblemBook): { uniform: PlannedUniformLine[]; unpriced: boolean } {
+  const uniform: PlannedUniformLine[] = [];
+  let unpriced = false;
+  for (const o of ctx.uniformOf.get(learner.id) ?? []) {
+    const label = uniformLabel({ name: o.item_name, size_label: o.size_label });
+    if (!o.active) {
+      book.add("uniform_item_inactive", o.uniform_item_id, `Uniform "${label}" is on order but is switched off on the price list`, learner);
+      unpriced = true;
+    } else if (!uniformFits(o, learner)) {
+      book.add("uniform_item_not_for_learner", o.uniform_item_id, `Uniform "${label}" is on order for learners it is not sold to (it is only sold to ${audienceWords(o)})`, learner);
+      unpriced = true;
+    } else if (o.price_minor * o.quantity > MAX_AMOUNT_MINOR) {
+      book.add("uniform_order_too_large", o.uniform_item_id, `Uniform "${label}" on order comes to more than the largest amount a charge can carry`, learner);
+      unpriced = true;
+    } else {
+      uniform.push(lineOfOrder(o));
+    }
+  }
+  return { uniform, unpriced };
+}
+
+export async function planTermBilling(tx: Tx, input: { tenantId: string; termId: string }): Promise<TermBillingPlan> {
+  const ctx = await loadPlanContext(tx, { ...input, withUniform: true });
+  const book = new ProblemBook();
   const toCreate: PlannedInvoice[] = [];
   let already = 0;
   let nothing = 0;
-  for (const learner of learners.rows) {
-    if (learner.billed) {
+  for (const learner of ctx.learners) {
+    if (learner.invoice_id) {
       already++;
       continue;
     }
-    const lines: PlannedLine[] = [];
-    let unpriced = false;
-    for (const it of items.rows) {
-      if (!feeApplies(it, learner)) continue; // 1
-      if (it.new_learners_only && !learner.new_admission) continue; // 2
-      if (it.optional && !chosen.has(`${learner.id}:${it.fee_id}`)) continue; // 3
-      if (it.frequency === "year" && billedThisYear.has(`${learner.id}:${it.fee_id}`)) continue; // 4
-      if (it.source === "activity") {
-        // 5, activity: billed only to a member of an activity of the fee, at that activity's price (else the item's amount)
-        const line = activityBilling.plannedLine(it, learner.id);
-        if (line) lines.push(line);
-        continue;
-      }
-      const resolved = resolveAmount(it, learner, riders, book); // 5
-      if (resolved.kind === "skip") continue;
-      if (resolved.kind === "problem") {
-        unpriced = true;
-        continue;
-      }
-      lines.push({
-        fee_item_id: it.id,
-        fee_id: it.fee_id,
-        name: resolved.name,
-        fee_name: it.name,
-        amount_minor: resolved.amount,
-        category_id: it.category_id,
-        category_name: it.category_name,
-        category_order: Number(it.category_order ?? 0),
-        new_learners_only: it.new_learners_only,
-      });
-    }
-    const uniform: PlannedUniformLine[] = [];
-    for (const o of uniformOf.get(learner.id) ?? []) {
-      const label = uniformLabel({ name: o.item_name, size_label: o.size_label });
-      if (!o.active) {
-        book.add("uniform_item_inactive", o.uniform_item_id, `Uniform "${label}" is on order but is switched off on the price list`, learner);
-        unpriced = true;
-      } else if (!uniformFits(o, learner)) {
-        book.add("uniform_item_not_for_learner", o.uniform_item_id, `Uniform "${label}" is on order for learners it is not sold to (it is only sold to ${audienceWords(o)})`, learner);
-        unpriced = true;
-      } else if (o.price_minor * o.quantity > MAX_AMOUNT_MINOR) {
-        book.add("uniform_order_too_large", o.uniform_item_id, `Uniform "${label}" on order comes to more than the largest amount a charge can carry`, learner);
-        unpriced = true;
-      } else {
-        uniform.push(lineOfOrder(o));
-      }
-    }
+    const fees = linesFor(ctx, learner, book);
+    const lines = fees.lines;
+    const { uniform, unpriced: uniformUnpriced } = uniformFor(ctx, learner, book);
+    const unpriced = fees.unpriced || uniformUnpriced;
     const sum = lines.reduce((acc, l) => acc + l.amount_minor, 0) + uniform.reduce((acc, u) => acc + u.total_minor, 0);
     if (sum === 0) {
       // a learner with an unpriced line is a problem to fix, not "nothing to bill"
@@ -360,7 +416,101 @@ export async function planTermBilling(tx: Tx, input: { tenantId: string; termId:
     }
     toCreate.push({ learner_id: learner.id, lines, uniform, sum, clears_new_admission: lines.some((l) => l.new_learners_only) });
   }
-  return { term, toCreate, already_billed: already, nothing_to_bill: nothing, problems: book.list() };
+  return { term: ctx.term, toCreate, already_billed: already, nothing_to_bill: nothing, problems: book.list() };
+}
+
+/** A learner whose live invoice for the term is missing fees the rules give them: the lines a missed-fees run adds. */
+export interface PlannedAddition {
+  learner_id: string;
+  full_name: string;
+  class_name: string | null;
+  invoice_id: string;
+  /** What is already paid on the invoice (its balance goes up by `sum`; nothing paid moves). */
+  paid_minor: number;
+  lines: PlannedLine[];
+  sum: number;
+  /** A new-comers-only line is among them: the new-admission tick is cleared once they are written, as billing does. */
+  clears_new_admission: boolean;
+}
+
+/** A line the rules give a learner that is NOT added because the invoice already has a line of the same name (see planMissedFees). */
+export interface SameNameLine {
+  learner_id: string;
+  full_name: string;
+  class_name: string | null;
+  fee_id: string;
+  name: string;
+  amount_minor: number;
+}
+
+export interface MissedFeesPlan {
+  term: PublicTerm;
+  toAdd: PlannedAddition[];
+  /** Active learners with no live invoice for the term whom billing would bill now: "Bill learners" writes theirs, not this run. */
+  not_billed: number;
+  sameName: SameNameLine[];
+  problems: BillingProblem[];
+}
+
+/**
+ * The missed-fees plan (the same rules as billing, for the learners billing skips): for each active learner who HAS a live invoice for the
+ * term, the lines rules 1-5 give them minus what the invoice already carries. A fee counts as carried when the invoice has a line of that
+ * fee item or of any item of that fee (so an activity fee billed for Karate is not added again for Ballet after a move, and a yearly fee
+ * is skipped by rule 4 as in billing). A line whose NAME the invoice already carries (case and spaces ignored) is not added either and is
+ * listed in `sameName`: it is the mark of a learner whose class or boarding changed after billing ("Tuition" of Grade 3 billed, "Tuition"
+ * of Grade 4 planned), where adding would bill them twice for one thing. `feeIds` limits the plan to those fees (the run adds only the
+ * fees the school picked). Problems are only those of lines that would be added (an unpriced rider already billed for transport is none).
+ */
+export async function planMissedFees(tx: Tx, input: { tenantId: string; termId: string; feeIds?: ReadonlySet<string> }): Promise<MissedFeesPlan> {
+  const ctx = await loadPlanContext(tx, input);
+  const onInvoice = await tx.query<{ invoice_id: string; fee_item_id: string; fee_id: string; name_key: string }>(
+    `SELECT ln.invoice_id, ln.fee_item_id, fi.fee_id, lower(btrim(ln.name)) AS name_key
+       FROM finance_invoice_lines ln
+       JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.term_id = $2 AND inv.voided_at IS NULL
+       JOIN finance_fee_items fi ON fi.tenant_id = ln.tenant_id AND fi.id = ln.fee_item_id
+      WHERE ln.tenant_id = $1`,
+    [input.tenantId, input.termId],
+  );
+  const carried = new Set<string>();
+  const names = new Set<string>();
+  for (const r of onInvoice.rows) {
+    carried.add(`${r.invoice_id}:item:${r.fee_item_id}`);
+    carried.add(`${r.invoice_id}:fee:${r.fee_id}`);
+    names.add(`${r.invoice_id}:${r.name_key}`);
+  }
+  const book = new ProblemBook();
+  const unbilledBook = new ProblemBook(); // a learner with no invoice is billing's business: their problems are not this run's
+  const toAdd: PlannedAddition[] = [];
+  const sameName: SameNameLine[] = [];
+  let notBilled = 0;
+  for (const learner of ctx.learners) {
+    const invoiceId = learner.invoice_id;
+    if (!invoiceId) {
+      if (linesFor(ctx, learner, unbilledBook).lines.length > 0) notBilled++;
+      continue;
+    }
+    const { lines } = linesFor(ctx, learner, book, (it) => carried.has(`${invoiceId}:item:${it.id}`) || carried.has(`${invoiceId}:fee:${it.fee_id}`));
+    const add: PlannedLine[] = [];
+    for (const line of lines) {
+      if (names.has(`${invoiceId}:${line.name.trim().toLowerCase()}`)) {
+        sameName.push({ learner_id: learner.id, full_name: learner.full_name, class_name: learner.class_name, fee_id: line.fee_id, name: line.name, amount_minor: line.amount_minor });
+      } else {
+        add.push(line);
+      }
+    }
+    if (add.length === 0) continue;
+    toAdd.push({
+      learner_id: learner.id,
+      full_name: learner.full_name,
+      class_name: learner.class_name,
+      invoice_id: invoiceId,
+      paid_minor: toMinor(learner.paid_minor ?? "0"),
+      lines: add,
+      sum: add.reduce((acc, l) => acc + l.amount_minor, 0),
+      clears_new_admission: add.some((l) => l.new_learners_only),
+    });
+  }
+  return { term: ctx.term, toAdd, not_billed: notBilled, sameName, problems: book.list() };
 }
 
 export interface BillingPreview {

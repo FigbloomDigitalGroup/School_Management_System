@@ -584,6 +584,63 @@ describe("uniform orders: chosen before billing, billed with the term or now", (
       expect(invoice).toBeTruthy();
     });
   });
+  // ------------------------------------------------------------------------------------------------ with Add missed fees (migration 195)
+  describe("with Add missed fees on one invoice", () => {
+    const missedPreview = async (termId: string) => (await ok("GET", `/terms/${termId}/missed-fees-preview`)).missed_fees_preview as Json;
+    const missedRun = async (termId: string, feeIds: string[]) => (await ok("POST", "/missed-fees-runs", { term_id: termId, fee_ids: feeIds }, 201)).missed_fees_run as Json;
+
+    it("a fee added after billing and a uniform order both reach the same invoice, in either order, and a missed-fees run never bills an order", async () => {
+      const s = await school();
+      await sheet(s);
+      const l1 = await learner(s, "one", 4);
+      const l2 = await learner(s, "two", 4);
+      expect(await bill(s.t[0])).toMatchObject({ created: 2 });
+      const inv1 = (await invoiceOf(s.t[0], l1))!;
+      const inv2 = (await invoiceOf(s.t[0], l2))!;
+      const suit = await item("Track suit", 1_800);
+      const shirt = await item("Shirt", 600);
+      await ok("PUT", `/uniform/orders/learners/${l1}`, { lines: [{ uniform_item_id: suit.id, quantity: 1 }] });
+      await ok("PUT", `/uniform/orders/learners/${l2}`, { lines: [{ uniform_item_id: shirt.id, quantity: 2 }] });
+      // a third learner, not billed yet, with an order waiting too
+      const l3 = await learner(s, "three", 4);
+      await ok("PUT", `/uniform/orders/learners/${l3}`, { lines: [{ uniform_item_id: shirt.id, quantity: 1 }] });
+      // a fee found missing after billing
+      const trip = (await ok("POST", "/fees", { name: `Trip ${s.tag}`, applies_to: "all", amounts: [{ term_id: s.t[0], amount_minor: ksh(1_000) }, { term_id: s.t[1], amount_minor: ksh(1_000) }] }, 201)).fee.id as string;
+
+      // learner two: the uniform goes onto the invoice first, then the missed fee
+      const b2 = await ok("POST", `/uniform/orders/learners/${l2}/bill`, undefined, 201);
+      expect(b2.invoice).toMatchObject({ id: inv2, charges_minor: ksh(1_200), total_minor: ksh(16_500 + 1_200) });
+
+      // the preview counts fee lines only: the two invoiced learners, and the learner with no invoice is only counted as not billed
+      const p = await missedPreview(s.t[0]);
+      expect(p).toMatchObject({ invoices: 2, lines: 2, total_minor: ksh(2_000), not_billed: 1, problems: [] });
+      const r = await missedRun(s.t[0], [trip]);
+      expect(r).toMatchObject({ invoices_changed: 2, lines_added: 2, total_minor: ksh(2_000) });
+      // the run billed no order and made no invoice for learner three
+      expect(await waiting(l1)).toHaveLength(1);
+      expect(await waiting(l3)).toHaveLength(1);
+      expect(await invoiceOf(s.t[0], l3)).toBeUndefined();
+      expect(await invoiceNow(inv1)).toMatchObject({ charges_minor: 0, total_minor: ksh(17_500) });
+      expect(await invoiceNow(inv2)).toMatchObject({ charges_minor: ksh(1_200), total_minor: ksh(16_500 + 1_200 + 1_000) });
+
+      // learner one: the missed fee is already on, then the uniform
+      const b1 = await ok("POST", `/uniform/orders/learners/${l1}/bill`, undefined, 201);
+      expect(b1.invoice).toMatchObject({ id: inv1, charges_minor: ksh(1_800), total_minor: ksh(16_500 + 1_000 + 1_800) });
+      const detail = await ok("GET", `/invoices/${inv1}`);
+      expect(detail.lines.filter((l: Json) => l.missed_fees_run_id === r.missed_fees_run_id)).toHaveLength(1);
+      expect(detail.charges).toHaveLength(1);
+      // a second missed-fees run adds nothing (the line is there; a uniform charge is not a line)
+      expect(await missedPreview(s.t[0])).toMatchObject({ invoices: 0, lines: 0, total_minor: 0 });
+
+      // the term run bills learner three: the fees (the missed one too), and the order beside them, once
+      const pv = await preview(s.t[0]);
+      expect(pv).toMatchObject({ would_create: 1, already_billed: 2, uniform: { learners: 1, orders: 1, total_minor: ksh(600) }, total_minor: ksh(16_500 + 1_000 + 600) });
+      expect(await bill(s.t[0])).toMatchObject({ created: 1, already_billed: 2, uniform_orders_billed: 1, total_minor: ksh(16_500 + 1_000 + 600) });
+      expect(await invoiceNow((await invoiceOf(s.t[0], l3))!)).toMatchObject({ charges_minor: ksh(600), total_minor: ksh(16_500 + 1_000 + 600) });
+      expect(await waiting(l3)).toHaveLength(0);
+      expect(await missedPreview(s.t[0])).toMatchObject({ invoices: 0, lines: 0, not_billed: 0 });
+    });
+  });
   async function schoolOf(learnerId: string): Promise<School> {
     const row = (await owner<{ academic_year_id: string }>(`SELECT academic_year_id FROM class_memberships WHERE learner_id = $1 LIMIT 1`, [learnerId]))[0]!;
     const terms = await owner<{ id: string }>(`SELECT id FROM academic_terms WHERE academic_year_id = $1 ORDER BY index`, [row.academic_year_id]);
