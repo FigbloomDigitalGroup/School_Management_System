@@ -202,6 +202,9 @@ export function ActivityReport() {
             {withNotBilled.length > 0 && (
               <section aria-label="Members not billed" className="grid gap-3">
                 <h2 className="text-small font-semibold">Members not billed for {term.label}</h2>
+                <p className="text-[12.5px] leading-relaxed text-ink-muted">
+                  A member who joined after the term was billed: <span className="font-medium">Add missed fees</span> on the Fees page adds the activity fee to their invoice. A member with no invoice yet is billed by Bill learners.
+                </p>
                 {withNotBilled.map((r) => (
                   <div key={r.activityId} className="overflow-x-auto rounded-lg border border-line bg-white">
                     <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line bg-sunken px-4 py-2.5">
