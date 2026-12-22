@@ -150,8 +150,10 @@ export interface InvoiceDetail {
   /**
    * In heading order (see invoiceLineOrderSql). `category_name` is the heading at billing time, null when the fee had none. Both fields
    * are always set by getInvoiceDetail; they are optional in the type only so a hand-built detail (a test fixture) still type-checks.
+   * `missed_fees_run_id` (migration 195) names the "Add missed fees" run that added the line after billing; null when it was billed with
+   * the invoice. Optional in the type for the same reason.
    */
-  lines: Array<{ id: string; fee_item_id: string; name: string; amount_minor: number; category_name?: string | null; category_order?: number }>;
+  lines: Array<{ id: string; fee_item_id: string; name: string; amount_minor: number; category_name?: string | null; category_order?: number; missed_fees_run_id?: string | null }>;
   charges: Array<{
     id: string;
     inventory_issue_id: string | null;
@@ -175,8 +177,8 @@ export interface InvoiceDetail {
 
 export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoiceId: string }): Promise<InvoiceDetail> {
   const invoice = await getInvoice(tx, input);
-  const lines = await tx.query<{ id: string; fee_item_id: string; name: string; amount_minor: string; category_name: string | null; category_order: number }>(
-    `SELECT l.id, l.fee_item_id, l.name, l.amount_minor, l.category_name, l.category_order
+  const lines = await tx.query<{ id: string; fee_item_id: string; name: string; amount_minor: string; category_name: string | null; category_order: number; missed_fees_run_id: string | null }>(
+    `SELECT l.id, l.fee_item_id, l.name, l.amount_minor, l.category_name, l.category_order, l.missed_fees_run_id
        FROM finance_invoice_lines l WHERE l.tenant_id = $1 AND l.invoice_id = $2 ORDER BY ${invoiceLineOrderSql("l")}`,
     [input.tenantId, input.invoiceId],
   );
@@ -203,6 +205,7 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
       amount_minor: toMinor(l.amount_minor),
       category_name: l.category_name,
       category_order: Number(l.category_order),
+      missed_fees_run_id: l.missed_fees_run_id,
     })),
     charges: charges.rows.map((c) => ({
       id: c.id,
