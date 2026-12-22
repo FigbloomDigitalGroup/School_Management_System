@@ -133,6 +133,23 @@ html[data-a11y-reduce-motion] *::after {
   body.printing-fees .fee-print tfoot { display: table-row-group; }
 }
 
+/* Reports (components/report): "Print" on any report prints that report's sheet alone, from its first line and over as many pages as it needs.
+   The sheet is rendered under <body> as .report-print-root only while printing (body.printing-report is set for the print by ReportActions,
+   and removed after). Column headings repeat on every page, rows are never cut in half, the totals print once, and a group marked
+   .report-print-break starts a new page. */
+.report-print-root { display: none; }
+@media print {
+  body.printing-report { height: auto; overflow: visible; background: #fff; }
+  body.printing-report > *:not(.report-print-root) { display: none !important; }
+  body.printing-report .report-print-root { display: block; }
+  body.printing-report .report-print { padding: 0; }
+  body.printing-report .report-print tr { break-inside: avoid; }
+  body.printing-report .report-print thead { display: table-header-group; }
+  body.printing-report .report-print tfoot { display: table-row-group; }
+  body.printing-report .report-print h3 { break-after: avoid; }
+  body.printing-report .report-print .report-print-break { break-before: page; }
+}
+
 /* Activities report: "Print" on the rosters prints the rosters alone, each activity starting on a new sheet. They are rendered under <body> as
    .roster-print-root only while printing (body.printing-rosters is set for the print by the page's Print button, and removed after). */
 .roster-print-root { display: none; }
