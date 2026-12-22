@@ -7,6 +7,7 @@ import {
   listVehicles, markRider, myActiveTrip, myAssignment, pingLocation, replaceRouteStops, reportBreakdown, startTrip, stopsOfRiders,
   subscribeVehiclePositions, undoRiderMark,
 } from "../fleet";
+import { fetchLearnerHomeAndTransport } from "../learners";
 import { isRetryable, WriteQueue, type QueuedWrite } from "../queue";
 import { sendQueuedWrite } from "../queueSend";
 import { assignStudentToRoute, listRoutesWithStops, setLearnerHome } from "../routePlanning";
@@ -156,7 +157,7 @@ describe("saving a route's stops, a learner's home and a learner's route", () =>
     expect(api.callsTo(`PATCH ${P}/learners/${L1}`)).toHaveLength(2);
   });
 
-  it("lists the active routes with their stops in order, leaving out a stop with no position", async () => {
+  it("lists the active routes with their stops in order; a stop with no position is not planned against but is kept apart, by name", async () => {
     boot({
       [`GET ${P}/transport-routes`]: list("routes", [apiRoute(), apiRoute({ id: "a3333333-3333-4333-8333-333333333333", name: "Retired", active: false })]),
       [`GET ${P}/transport-routes/${R1}/stops`]: list("stops", [
@@ -171,16 +172,64 @@ describe("saving a route's stops, a learner's home and a learner's route", () =>
         { id: "b2222222-2222-4222-8222-222222222222", name: "Gate", lat: -1.1, lng: 36.9, sequence: 1 },
         { id: S1, name: "Kahawa", lat: -1.18, lng: 36.93, sequence: 2 },
       ],
+      unpositioned: [{ id: "b3333333-3333-4333-8333-333333333333", name: "Nowhere", sequence: 3 }],
     }]);
     expect(api.callsTo(`GET ${P}/transport-routes`)[0]!.query.get("limit")).toBe("200");
   });
 
-  it("takes a learner off the bus without asking, and puts one on a route with one PUT", async () => {
+  it("puts a learner on a route with one PUT", async () => {
     boot({ [`PUT ${P}/learner-transport`]: { body: { assignment: { learner_id: L1, route_id: R1 } } } });
-    expect(await assignStudentToRoute({ studentId: L1, routeId: null })).toBeNull();
-    expect(api.calls).toHaveLength(0);
     expect(await assignStudentToRoute({ studentId: L1, routeId: R1 })).toBeNull();
+    expect(api.calls).toHaveLength(1);
     expect(api.callsTo(`PUT ${P}/learner-transport`)[0]!.body).toEqual({ learner_id: L1, route_id: R1 });
+  });
+
+  it("takes a learner off the bus with one DELETE for that learner (a null route is not a no-op)", async () => {
+    boot({ [`DELETE ${P}/learner-transport/${L1}`]: { status: 204 } });
+    expect(await assignStudentToRoute({ studentId: L1, routeId: null })).toBeNull();
+    expect(api.calls).toHaveLength(1);
+    expect(api.callsTo(`DELETE ${P}/learner-transport/${L1}`)).toHaveLength(1);
+    expect(api.callsTo(`PUT ${P}/learner-transport`)).toHaveLength(0);
+  });
+
+  it("surfaces a refusal to take a learner off the bus instead of reporting it done", async () => {
+    boot({ [`DELETE ${P}/learner-transport/${L1}`]: refused("forbidden", 403, "Missing permission resource.transport.write") });
+    await expect(assignStudentToRoute({ studentId: L1, routeId: null })).rejects.toThrow(/permission/);
+  });
+
+  describe("reading a learner's home and bus for Manage learner", () => {
+    const learnerUrl = `GET ${P}/learners/${L1}`;
+    const busUrl = `GET ${P}/learner-transport/${L1}`;
+    const apiLearner = { learner: { id: L1, home_address: "Kahawa", home_landmark: null, home_lat: -1.18, home_lng: 36.93, boarding: false } };
+
+    it("gives the bus the learner rides now: route, stop and trip", async () => {
+      boot({ [learnerUrl]: { body: apiLearner }, [busUrl]: { body: { assignment: { id: "x", tenant_id: T, learner_id: L1, route_id: R1, stop_id: S1, trip: "one_way" } } } });
+      expect(await fetchLearnerHomeAndTransport(L1)).toEqual({
+        home: { home_address: "Kahawa", home_landmark: null, home_lat: -1.18, home_lng: 36.93, boarding: false },
+        transport: { route_id: R1, stop_id: S1, trip: "one_way" },
+        transport_known: true,
+      });
+    });
+
+    it("says there is no bus (known) when the learner does not ride", async () => {
+      boot({ [learnerUrl]: { body: apiLearner }, [busUrl]: { body: { assignment: null } } });
+      expect(await fetchLearnerHomeAndTransport(L1)).toMatchObject({ transport: null, transport_known: true });
+    });
+
+    it("does NOT say 'no bus' when the caller may not read buses (403): the bus is unknown", async () => {
+      boot({ [learnerUrl]: { body: apiLearner }, [busUrl]: refused("forbidden", 403, "Missing permission") });
+      expect(await fetchLearnerHomeAndTransport(L1)).toMatchObject({ transport: null, transport_known: false });
+    });
+
+    it("treats an API that has no such read yet (404 after the learner was found) as unknown too", async () => {
+      boot({ [learnerUrl]: { body: apiLearner } });
+      expect(await fetchLearnerHomeAndTransport(L1)).toMatchObject({ transport: null, transport_known: false });
+    });
+
+    it("passes on any other failure, so the editor says it could not load rather than guessing", async () => {
+      boot({ [learnerUrl]: { body: apiLearner }, [busUrl]: refused("internal_error", 500, "boom") });
+      await expect(fetchLearnerHomeAndTransport(L1)).rejects.toThrow();
+    });
   });
 
   // The API reads this body with a strict schema (apps/api transport.ts LearnerTransportBody): only these four fields, anything else is a 400.

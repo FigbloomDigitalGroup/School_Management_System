@@ -1,6 +1,7 @@
 import { apiClient } from "./api/client";
 import { apiActiveRole } from "./api/ownLearner";
 import { activeTenantId } from "./api/peopleApi";
+import { apiUnassignLearnerTransport } from "./api/transportPricesApi";
 
 /**
  * Planning bus routes from where learners live (students.home_lat/home_lng,
@@ -310,15 +311,21 @@ export async function setLearnerHome(studentId: string, home: LearnerHome): Prom
   return;
 }
 
-/** Every route with its stops in order: what suggestRouteForHome plans against. */
-export async function listRoutesWithStops(tenantId: string): Promise<(PlanRoute & { stops: (PlanStop & { id: string; sequence: number })[] })[]> {
+/** A stop with no position on the map (named, e.g. for its fare band, but never pinned): planning cannot use it, a rider can still be at it. */
+export interface UnpositionedStop { id: string; name: string; sequence: number }
+
+/**
+ * Every route with its stops in order: what suggestRouteForHome plans against. `stops` are the stops with a position; `unpositioned` are
+ * the route's other stops, so a screen that shows where a learner rides can name a stop that was never pinned.
+ */
+export async function listRoutesWithStops(tenantId: string): Promise<(PlanRoute & { stops: (PlanStop & { id: string; sequence: number })[]; unpositioned: UnpositionedStop[] })[]> {
   const routesRes = await apiClient().get("/v1/tenants/{tenantId}/transport-routes", {
     path: { tenantId },
     query: { limit: 200 },
     tenantId,
   });
   const active = routesRes.routes.filter((r) => r.active);
-  const out: (PlanRoute & { stops: (PlanStop & { id: string; sequence: number })[] })[] = [];
+  const out: (PlanRoute & { stops: (PlanStop & { id: string; sequence: number })[]; unpositioned: UnpositionedStop[] })[] = [];
   for (const r of active) {
     const stopsRes = await apiClient().get("/v1/tenants/{tenantId}/transport-routes/{routeId}/stops", {
       path: { tenantId, routeId: r.id },
@@ -332,6 +339,10 @@ export async function listRoutesWithStops(tenantId: string): Promise<(PlanRoute 
         .filter((s) => s.lat != null && s.lng != null)
         .sort((a, b) => a.sequence - b.sequence)
         .map((s) => ({ id: s.id, name: s.name, lat: Number(s.lat), lng: Number(s.lng), sequence: s.sequence })),
+      unpositioned: stopsRes.stops
+        .filter((s) => s.lat == null || s.lng == null)
+        .sort((a, b) => a.sequence - b.sequence)
+        .map((s) => ({ id: s.id, name: s.name, sequence: s.sequence })),
     });
   }
   return out;
@@ -345,6 +356,8 @@ export async function suggestRouteForLearnerHome(tenantId: string, home: LatLngP
 /**
  * Put a learner on a route: at an existing stop, at a new stop slotted into
  * the route, or (routeId null) off the bus. Returns their stop id.
+ * Off the bus really removes the learner's route, stop and trip (and answers the same for a learner who was not on one), so only
+ * pass a null route when the learner is meant to stop riding: it is not "leave the bus as it is".
  */
 export async function assignStudentToRoute(input: {
   studentId: string;
@@ -353,7 +366,10 @@ export async function assignStudentToRoute(input: {
   newStop?: { name: string; lat: number; lng: number; position: number } | null;
 }): Promise<string | null> {
   const tenantId = activeTenantId();
-  if (!input.routeId) return null;
+  if (!input.routeId) {
+    await apiUnassignLearnerTransport(input.studentId, tenantId);
+    return null;
+  }
   let stopId = input.stopId ?? null;
   if (input.newStop) {
     const created = await apiClient().post("/v1/tenants/{tenantId}/transport-routes/{routeId}/stops", {
