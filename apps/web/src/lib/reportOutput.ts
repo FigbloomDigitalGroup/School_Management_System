@@ -38,6 +38,13 @@ export interface ReportSpec<T> {
   totals?: string[];
   /** Printed as the last line of the sheet and nowhere else ("Fees owing are for the term only."). */
   note?: string;
+  /**
+   * A wide table (many columns of figures) is set a little smaller on the printed sheet, so it fits A4 portrait at full size. Without it the
+   * browser scales a sheet that is too wide for the page down to fit, which makes every line of it smaller than the other reports'.
+   */
+  dense?: boolean;
+  /** Printed on A4 turned sideways: for a table with more columns of figures than a portrait sheet holds (a column per fee). */
+  landscape?: boolean;
 }
 
 /** A report with nothing to print: no groups, or only empty ones. */
