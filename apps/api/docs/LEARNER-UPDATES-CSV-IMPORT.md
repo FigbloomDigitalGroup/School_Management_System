@@ -3,7 +3,7 @@
 A school changes what it knows about learners **already on its roster** from one spreadsheet: their details, their class, their
 bus route and stop, their activities and their boarding house. It is the third kind of import, next to the learner CSV
 (`apps/api/src/modules/imports/learnersCsv.ts`, which creates learners) and the guardian CSV (`guardiansCsv.ts`): the same
-preview-then-apply shape, the same ledger table (`import_batches`, kind `learner_updates_csv`, migration 195), the same seven-day
+preview-then-apply shape, the same ledger table (`import_batches`, kind `learner_updates_csv`, migration 197), the same seven-day
 retention of a preview. The module is `apps/api/src/modules/imports/learnerUpdatesCsv.ts`.
 
 The learner CSV only **creates** learners (and refuses an admission number that is already there). This import is for the

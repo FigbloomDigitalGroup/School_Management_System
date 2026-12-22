@@ -6,7 +6,7 @@ import { createTestApp, type FixtureIds } from "./support.js";
 
 const PASSWORD = "correct-horse-battery";
 
-/** Learner updates CSV import (migration 195): what each group of columns does, what it refuses, and who may do it. */
+/** Learner updates CSV import (migration 197): what each group of columns does, what it refuses, and who may do it. */
 describe("learner updates CSV import", () => {
   let ctx: Awaited<ReturnType<typeof createTestApp>>;
   let ids: FixtureIds;

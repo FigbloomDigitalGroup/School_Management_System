@@ -104,7 +104,7 @@ export async function registerImportRoutes(app: FastifyInstance, pool: AppPool):
     });
   });
 
-  // Learner updates CSV import (migration 195). A file of changes to learners already in the school. The import right and the right to read learners
+  // Learner updates CSV import (migration 197). A file of changes to learners already in the school. The import right and the right to read learners
   // come first, before anything of the file is read; then each group of columns the file has needs what its own screen needs, checked as soon as the
   // header is known (on the apply, from the groups the batch remembers).
   const requireLearnerUpdatesBaseRights = async (
