@@ -796,9 +796,9 @@ describe("learner updates CSV import", () => {
 
   // ------------------------------------------------------------------ timing (measured on demand)
 
-  it("refuses, before anything is kept, a file that would make more than 2,000 changes", async () => {
+  it("refuses, before anything is kept, a file that would make more than 500 changes", async () => {
     const T = ids.tenantA;
-    const N = 401; // 401 learners x 5 writes (details, class, bus, activity, house) = 2,005
+    const N = 101; // 101 learners x 5 writes (details, class, bus, activity, house) = 505
     await q(`INSERT INTO learners (tenant_id, admission_no, full_name, gender) SELECT $1, 'CAP-' || lpad(g::text, 4, '0'), 'Cap ' || g, 'female' FROM generate_series(1, $2::int) g`, [T, N]);
     await q(`INSERT INTO classes (tenant_id, academic_year_id, name) VALUES ($1, $2, 'Cap Class')`, [T, y.cur]);
     const capRoute = (await q(`INSERT INTO transport_routes (tenant_id, name) VALUES ($1, 'Cap Route') RETURNING id`, [T])).rows[0].id as string;
@@ -813,18 +813,18 @@ describe("learner updates CSV import", () => {
     const header = "admission_no,full_name,class,route,stop,activities,house,bed";
     const over = await preview([header, ...Array.from({ length: N }, (_, i) => row(i + 1))].join("\n"));
     expect(over.statusCode, over.body.slice(0, 300)).toBe(400);
-    expect(over.body).toContain("would make 2,005 changes");
-    expect(over.body).toContain("at most 2,000");
+    expect(over.body).toContain("would make 505 changes");
+    expect(over.body).toContain("at most 500");
     expect(Number((await q(`SELECT count(*)::int AS n FROM import_batches WHERE tenant_id = $1`, [T])).rows[0].n)).toBe(batchesBefore);
     // Exactly at the limit is accepted.
-    const at = await preview([header, ...Array.from({ length: 400 }, (_, i) => row(i + 1))].join("\n"));
+    const at = await preview([header, ...Array.from({ length: 100 }, (_, i) => row(i + 1))].join("\n"));
     expect(at.statusCode, at.body.slice(0, 300)).toBe(200);
     expect(at.json().preview.error_count).toBe(0);
   }, 120_000);
 
-  it.skipIf(!process.env.LU_TIMING)("measures a file at the 2,000-change limit (400 rows touching every group)", async () => {
+  it.skipIf(!process.env.LU_TIMING)("measures a file at the 500-change limit (100 rows touching every group)", async () => {
     const T = ids.tenantA;
-    const N = Number(process.env.LU_ROWS ?? 400);
+    const N = Number(process.env.LU_ROWS ?? 100);
     await q(`INSERT INTO learners (tenant_id, admission_no, full_name, gender) SELECT $1, 'TM-' || lpad(g::text, 4, '0'), 'Timing ' || g, 'female' FROM generate_series(1, $2::int) g`, [T, N]);
     const tClass = (await q(`INSERT INTO classes (tenant_id, academic_year_id, name) VALUES ($1, $2, 'Timing Class') RETURNING id`, [T, y.cur])).rows[0].id as string;
     const tRoute = (await q(`INSERT INTO transport_routes (tenant_id, name) VALUES ($1, 'Timing Route') RETURNING id`, [T])).rows[0].id as string;

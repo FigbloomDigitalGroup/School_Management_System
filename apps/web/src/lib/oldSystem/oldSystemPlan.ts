@@ -1,4 +1,4 @@
-import { toCsv, type ImportLearnerRow } from "@figbloom/shared";
+import { LEARNER_UPDATES_MAX_CHANGES, toCsv, type ImportLearnerRow } from "@figbloom/shared";
 import { classKey } from "../studentImport";
 import {
   ledgerTransportItem, ridersFromLedger, stageKey, type OldLedger, type OldRider, type OldStudent, type Trip,
@@ -445,12 +445,12 @@ export function updatesCsv(rows: readonly UpdateRow[]): string {
 }
 
 /**
- * What one part of the update file holds: at most 1,000 rows (the API's limit) and 500 changes (a learner's details, a bus, each activity
- * added). The API takes 2,000 changes, but it saves them one after another inside one request: the old-system files' 396 changes took about
- * 60 s on a local stack, so a part of 500 stays inside the 120 s a request may take.
+ * What one part of the update file holds: the API's limits, 1,000 rows and 500 changes (a learner's details, a bus, each activity added).
+ * The API saves a file's changes one after another inside one request (the old-system files' 396 changes took about 60 s on a local
+ * stack), so it takes at most 500 a file to stay inside the 120 s a request may take.
  */
 export const UPDATE_FILE_ROWS = 1_000;
-export const UPDATE_FILE_CHANGES = 500;
+export const UPDATE_FILE_CHANGES = LEARNER_UPDATES_MAX_CHANGES;
 
 /** The most changes a row can make, as the API counts them: its details (religion and date of birth together are one), its bus, each activity. */
 export function changesOf(r: UpdateRow): number {

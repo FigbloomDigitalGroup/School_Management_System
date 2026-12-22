@@ -640,10 +640,13 @@ export function learnerUpdatesImportTemplate(groups?: readonly LearnerUpdatesGro
   return toCsv(columns, [row(0, "4501"), row(1, "4502")]);
 }
 
+/** The most changes one learner-updates file may make (the API's `MAX_WRITES_PER_FILE`; a bigger file is refused at preview with a 400). */
+export const LEARNER_UPDATES_MAX_CHANGES = 500;
+
 /**
- * Applying writes every change of the file one after another in one request (at most 2,000 changes, measured locally at about 41 s for
- * 2,000), so it gets far longer than the client's 30 s default; the load balancer's idle timeout (120 s) is the ceiling. It is sent once:
- * a second apply of the same import only replays the first result.
+ * Applying writes every change of the file one after another in one request (at most 500 changes; about 150 ms a change was measured on a
+ * full local stack), so it gets far longer than the client's 30 s default; the load balancer's idle timeout (120 s) is the ceiling. It is
+ * sent once: a second apply of the same import only replays the first result.
  */
 export const LEARNER_UPDATES_APPLY_TIMEOUT_MS = 120_000;
 
