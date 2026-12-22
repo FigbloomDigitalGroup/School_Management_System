@@ -172,9 +172,29 @@ activity_members: a BEFORE INSERT trigger raises 23514 when the activity has a f
   `replace: true` which removes the learner from their other activity of the same fee in the same transaction
 * `GET /reports/activities?term_id=` (and a CSV download in the web): per activity: patrons, members, price, learners billed and the
   billed total, learners by invoice status, members NOT billed this term (joined after billing or no invoice). A late joiner is
-  NOT billed automatically (a manual charge exists); the report names them
+  NOT billed automatically; the report names them, and "Add missed fees" (below) adds the activity fee to their invoice
 * Web: activities page shows the fee and price, "move to" when picking a second activity of the same fee, a per-activity
   report with CSV; fee form option "Activity"
+
+## Add missed fees (migration 195)
+
+Bill learners skips every learner who already has the term's invoice, so a fee added after billing, an activity joined, a bus route
+started, an optional fee chosen or a new-comer tick set later never reaches an invoice that exists. "Add missed fees" (Fees page) fixes that
+without a second planner:
+
+* `planMissedFees` (billingPlan.ts) runs the SAME rules as billing (`linesFor`: audience, new comers, optional choice, yearly once a year,
+  fixed / activity / transport pricing) for learners who HAVE a live invoice, and keeps what the invoice does not carry yet: a fee item or a
+  fee already on the invoice is never added again
+* a line whose NAME the invoice already carries (e.g. "Tuition" of the learner's old class after a class move, or Day vs Boarding) is NOT
+  added; the preview lists it under `same_name` and the office corrects that invoice with Change total
+* `GET /finance/terms/{termId}/missed-fees-preview?fee_ids=` (finance read, writes nothing); `POST /finance/missed-fees-runs`
+  `{ term_id, fee_ids[1..100] }` (finance write): the school ticks which fees to add. Same advisory lock as billing; unpriced transport
+  answers 422 like billing; `ON CONFLICT (invoice, fee item) DO NOTHING`, so a repeat or a parallel run adds nothing twice
+* lines carry `missed_fees_run_id`; the lines guard (migration 037, re-created in 195) still refuses ANY line on a voided invoice and a billing
+  line on an invoice with payments, but accepts a missed-fees line there: the balance goes up, nothing paid moves
+* new comers charged a one-off fee have `new_admission` cleared, as billing does; audit `finance.term.missed_fees_added`
+* today's prices are used; a line added cannot be removed (lines have no UPDATE/DELETE grant): correct with Change total. Uniform orders
+  are not part of it. Invoices are not re-sent.
 
 ## Slice 4: uniform (migration 186)
 

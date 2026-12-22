@@ -482,6 +482,8 @@ export type ApiFee = components["schemas"]["FinanceFee"];
 export type ApiFeeChoice = components["schemas"]["FinanceFeeChoice"];
 export type ApiFeeChoicesChange = components["schemas"]["FinanceFeeChoicesChange"];
 export type ApiBillingPreview = components["schemas"]["FinanceBillingPreview"];
+export type ApiMissedFeesPreview = components["schemas"]["FinanceMissedFeesPreview"];
+export type ApiMissedFeesRun = components["schemas"]["FinanceMissedFeesRun"];
 export type ApiFeeStructureReport = components["schemas"]["FinanceFeeStructureReport"];
 
 export type FeeFrequencyValue = ApiFee["frequency"];
@@ -678,6 +680,40 @@ export async function apiFetchBillingPreview(termId: string, tenantId?: string):
   const tid = tenantIdOrThrow(tenantId);
   const r = await apiClient().get("/v1/tenants/{tenantId}/finance/terms/{termId}/billing-preview", { path: { tenantId: tid, termId }, tenantId: tid });
   return r.billing_preview;
+}
+
+/**
+ * "Add missed fees" (migration 195): what the term's invoices are missing, from the server's own planner (the billing rules, for the learners
+ * billing skips because they already have the term's invoice). `feeIds` limits it to those fees; left out, every fee that is missing
+ * somewhere is listed. Writes nothing.
+ */
+export async function apiFetchMissedFeesPreview(termId: string, feeIds?: readonly string[], tenantId?: string): Promise<ApiMissedFeesPreview> {
+  const tid = tenantIdOrThrow(tenantId);
+  const ids = feeIds ? [...new Set(feeIds)] : [];
+  const r = await apiClient().get("/v1/tenants/{tenantId}/finance/terms/{termId}/missed-fees-preview", {
+    path: { tenantId: tid, termId },
+    ...(ids.length > 0 ? { query: { fee_ids: ids.join(",") } } : {}),
+    tenantId: tid,
+  });
+  return r.missed_fees_preview;
+}
+
+/**
+ * Adds the missing lines of the chosen fees to the term's invoices (the server decides them again; no amount is sent). As long as a billing
+ * run may take, and as safe to repeat: a second run finds the lines there and adds nothing.
+ */
+export async function apiAddMissedFees(input: { termId: string; feeIds: readonly string[] }, tenantId?: string): Promise<ApiMissedFeesRun> {
+  const tid = tenantIdOrThrow(tenantId);
+  const feeIds = [...new Set(input.feeIds)];
+  if (feeIds.length === 0) throw new Error("Choose at least one fee to add.");
+  const r = await apiClient().post("/v1/tenants/{tenantId}/finance/missed-fees-runs", {
+    path: { tenantId: tid },
+    body: { term_id: input.termId, fee_ids: feeIds },
+    tenantId: tid,
+    timeoutMs: BILL_TERM_TIMEOUT_MS,
+  });
+  forgetTermData();
+  return r.missed_fees_run;
 }
 
 /**

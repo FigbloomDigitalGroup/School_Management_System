@@ -12524,6 +12524,69 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/finance/terms/{termId}/missed-fees-preview:
+    get:
+      tags:
+        - finance
+      summary: Preview adding missed fees to a billed term
+      description: "Billing skips every learner who already has the term's invoice, so a fee added to the structure after billing,
+        an optional fee chosen after billing, an activity joined or a bus taken after billing never reaches that invoice. This
+        uses the same planner as billing for those learners and writes nothing: per learner, the lines the rules give them that
+        their live invoice does not carry (a fee counts as carried when the invoice has a line of that fee in this term; a yearly
+        fee already billed in the academic year is skipped as in billing). A line whose NAME the invoice already carries (case
+        and spaces ignored) is not added and is listed in `same_name`: the mark of a class or boarding change after billing, where
+        adding would bill one thing twice. `fee_ids` (optional, comma-separated, at most 100) limits the preview to those fees;
+        an id that is not a fee of this school is a 400. `problems` lists only riders whose transport line would be added and
+        cannot be priced; the run refuses while any is left for the fees it adds. A term with no active fee items, or none of the
+        chosen fees in it, is a 400. Permissions: `resource.finance.read`."
+      operationId: financeMissedFeesPreview
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: termId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: fee_ids
+          in: query
+          required: false
+          description: Comma-separated fee ids (at most 100) to limit the preview to.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - missed_fees_preview
+                properties:
+                  missed_fees_preview:
+                    $ref: "#/components/schemas/FinanceMissedFeesPreview"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/reports/fee-structure:
     get:
       tags:
@@ -12753,6 +12816,63 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/BillingProblems"
+  /v1/tenants/{tenantId}/finance/missed-fees-runs:
+    post:
+      tags:
+        - finance
+      summary: Add missed fees to a billed term
+      description: "Adds, to each live invoice of the term, the lines of the chosen fees (`fee_ids`) that the missed-fees preview
+        shows as missing, decided again by the server under billing's lock (the client sends no amounts). Lines are snapshotted
+        like billing's (name, amount, heading) and carry the run's id (`missed_fees_run_id` on the invoice's lines); the database
+        derives the new total. An invoice that already has payments takes them too: its balance goes up and nothing paid moves.
+        A voided invoice is never changed, and a learner with no invoice is left to a billing run. A second run adds nothing (the
+        lines are there). A new comer charged a new-comers-only fee has their new-admission tick cleared, as billing does. Refused
+        with a 422 that lists them while a line to add cannot be priced. One audit event, `finance.term.missed_fees_added`.
+        Permissions: `resource.finance.write` (the same as a billing run: every amount comes from the fee structure)."
+      operationId: financeAddMissedFees
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceMissedFeesRunRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - missed_fees_run
+                properties:
+                  missed_fees_run:
+                    $ref: "#/components/schemas/FinanceMissedFeesRun"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/BillingProblems"
   /v1/tenants/{tenantId}/finance/invoices:
@@ -38989,6 +39109,10 @@ components:
         category_order:
           type: integer
           description: The heading's sort order when the term was billed (0 for a line without a category). Always present in answers.
+        missed_fees_run_id:
+          type: [string, "null"]
+          format: uuid
+          description: The "Add missed fees" run that added this line after the invoice was billed (migration 195); null when the line was billed with the invoice. Always present in invoice detail answers.
     FinanceCharge:
       type: object
       additionalProperties: false
@@ -39386,6 +39510,192 @@ components:
         problems:
           type: array
           description: What a run could not price (transport riders with no stop, a stop with no fare band, a switched-off band, a one-way rider on a band with no one-way price). A non-empty list makes the run refuse with a 422 that lists the same problems.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - code
+              - message
+              - count
+            properties:
+              code:
+                type: string
+              message:
+                type: string
+              count:
+                type: integer
+    FinanceMissedFeesPreview:
+      type: object
+      additionalProperties: false
+      description: What adding missed fees to a billed term would write. Nothing is written by the preview.
+      required:
+        - term_id
+        - academic_year_id
+        - invoices
+        - lines
+        - total_minor
+        - paid_invoices
+        - new_comers_charged
+        - not_billed
+        - by_fee
+        - learners
+        - learners_cut
+        - same_name
+        - same_name_count
+        - problems
+      properties:
+        term_id:
+          type: string
+          format: uuid
+        academic_year_id:
+          type: string
+          format: uuid
+        invoices:
+          type: integer
+          description: Invoices that would gain at least one line.
+        lines:
+          type: integer
+        total_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float.
+        paid_invoices:
+          type: integer
+          description: Of those invoices, how many already have money paid on them (their balance goes up).
+        new_comers_charged:
+          type: integer
+          description: Learners who would be charged a new-comers-only fee (their new-admission tick is cleared by the run).
+        not_billed:
+          type: integer
+          description: Active learners with no invoice for the term whom billing would bill now. A billing run writes theirs, not this run.
+        by_fee:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - fee_id
+              - name
+              - category_id
+              - category_name
+              - category_order
+              - learners
+              - total_minor
+            properties:
+              fee_id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              category_id:
+                type:
+                  - string
+                  - "null"
+                format: uuid
+              category_name:
+                type:
+                  - string
+                  - "null"
+              category_order:
+                type: integer
+              learners:
+                type: integer
+              total_minor:
+                type: integer
+                description: Money in minor units (cents; 100 = KES 1). Never a float.
+        learners:
+          type: array
+          description: Each learner whose invoice would gain lines, by class then name (at most 1000; `learners_cut` says when there are more).
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - learner_id
+              - full_name
+              - class_name
+              - invoice_id
+              - paid_minor
+              - total_minor
+              - lines
+            properties:
+              learner_id:
+                type: string
+                format: uuid
+              full_name:
+                type: string
+              class_name:
+                type:
+                  - string
+                  - "null"
+              invoice_id:
+                type: string
+                format: uuid
+              paid_minor:
+                type: integer
+                description: What is already paid on the invoice, in minor units.
+              total_minor:
+                type: integer
+                description: What the lines add, in minor units.
+              lines:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                    - fee_id
+                    - name
+                    - category_name
+                    - amount_minor
+                  properties:
+                    fee_id:
+                      type: string
+                      format: uuid
+                    name:
+                      type: string
+                    category_name:
+                      type:
+                        - string
+                        - "null"
+                    amount_minor:
+                      type: integer
+                      description: Money in minor units (cents; 100 = KES 1). Never a float.
+        learners_cut:
+          type: boolean
+        same_name:
+          type: array
+          description: Lines NOT added because the invoice already has a line of the same name (a class or boarding change after billing?). At most 200; `same_name_count` counts all.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - learner_id
+              - full_name
+              - class_name
+              - fee_id
+              - name
+              - amount_minor
+            properties:
+              learner_id:
+                type: string
+                format: uuid
+              full_name:
+                type: string
+              class_name:
+                type:
+                  - string
+                  - "null"
+              fee_id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              amount_minor:
+                type: integer
+                description: Money in minor units (cents; 100 = KES 1). Never a float.
+        same_name_count:
+          type: integer
+        problems:
+          type: array
+          description: Lines that would be added and cannot be priced (transport riders with no stop, a stop with no fare band, a switched-off band, a one-way rider on a band with no one-way price). The run refuses with a 422 while any is left for the fees it adds.
           items:
             type: object
             additionalProperties: false
@@ -40047,6 +40357,36 @@ components:
         total_minor:
           type: integer
           description: Money in minor units (cents; 100 = KES 1). Never a float.
+        new_admissions_cleared:
+          type: integer
+          description: Learners whose new-admission tick this run cleared because they were charged a new-comers-only fee. Present only when more than 0.
+    FinanceMissedFeesRun:
+      type: object
+      additionalProperties: false
+      required:
+        - missed_fees_run_id
+        - invoices_changed
+        - lines_added
+        - total_minor
+        - paid_invoices_changed
+        - same_name_skipped
+      properties:
+        missed_fees_run_id:
+          type: string
+          format: uuid
+        invoices_changed:
+          type: integer
+        lines_added:
+          type: integer
+        total_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float.
+        paid_invoices_changed:
+          type: integer
+          description: Of the invoices changed, how many already had money paid on them (their balance went up).
+        same_name_skipped:
+          type: integer
+          description: Lines not added because the invoice already has a line of the same name.
         new_admissions_cleared:
           type: integer
           description: Learners whose new-admission tick this run cleared because they were charged a new-comers-only fee. Present only when more than 0.
@@ -41063,6 +41403,25 @@ components:
       required:
         - term_id
         - due_on
+      additionalProperties: false
+    FinanceMissedFeesRunRequest:
+      type: object
+      properties:
+        term_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        fee_ids:
+          minItems: 1
+          maxItems: 100
+          type: array
+          items:
+            type: string
+            format: uuid
+            pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+      required:
+        - term_id
+        - fee_ids
       additionalProperties: false
     FinanceDueDateRequest:
       type: object
