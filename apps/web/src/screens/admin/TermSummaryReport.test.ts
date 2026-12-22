@@ -52,6 +52,10 @@ describe("termSummarySpec", () => {
     expect(termSummarySpec(report({ term: null }), "KE")).toBeNull();
   });
 
+  it("asks for the dense print layout: nine columns with seven-digit shilling figures are wider than A4 at full size", () => {
+    expect(termSummarySpec(report(), "KE")!.dense).toBe(true);
+  });
+
   it("has one row per class and the all-classes row as the table's totals", () => {
     const spec = termSummarySpec(report(), "KE")!;
     expect(spec.groups).toHaveLength(1);

@@ -1,14 +1,15 @@
 import { MARK_LABEL, type AttendanceMark, type SessionEntry, type SignOutDay } from "@figbloom/shared";
 import type { ReportColumn, ReportGroup, ReportSpec } from "../../lib/reportOutput";
-import { CLASS_UNKNOWN, classNameOf, classesOnDate, dateWords, learnerLabel, sortClasses, type AttendanceDirectory } from "./AttendanceReportCore";
+import { CLASS_UNKNOWN, classIdsWithNoRoll, classNameOf, classesOnDate, dateWords, learnerLabel, sortClasses, type AttendanceDirectory } from "./AttendanceReportCore";
 
 /**
  * The daily absentee list as one spec (screen table, printed sheet and CSV all draw from it). For one date: every learner marked absent, late or
  * excused in the morning or the afternoon register, by class, with the two marks side by side; then the classes whose register was not taken.
  * Pure: it only arranges what was read, and decides nothing about what counts as attendance.
  *
- * Two readings worth knowing (both are the school's own, in countAttendance):
+ * Three readings worth knowing (all but the empty-class one are the school's own, in countAttendance):
  *  - An afternoon absent or excused mark of a learner signed out early that day is not an absence ("Left early"): the learner is not listed for it.
+ *  - A class with nobody on its roll (and no register for the date) is not looked for: it has nothing to take. That is only known for the current year.
  *  - A class is "not taken" for a session when it has no entries at all for the date in that register. Only classes of the year of the term the
  *    date falls in are looked for, and nothing is listed as not taken when no class took a register that day (a Sunday, the holidays).
  */
@@ -150,8 +151,10 @@ export function absenteeReport(input: AbsenteeInput): AbsenteeReport {
   const noRegisters = dayEntries.length === 0;
   const notTakenRows: AbsenteeRow[] = [];
   if (!noRegisters) {
+    const noRoll = classIdsWithNoRoll(directory, date);
     for (const c of classesOnDate(directory, date)) {
       const t = taken.get(c.id) ?? { am: false, pm: false };
+      if (noRoll.has(c.id) && !t.am && !t.pm) continue;   // nobody is in the class and it took no register: there was nothing to take
       const pmMissing = showAfternoon && input.afternoonDue && !t.pm;
       if (t.am && !pmMissing) continue;
       notTakenRows.push({
