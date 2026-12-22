@@ -5892,6 +5892,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/imports/learner-updates/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a learner updates CSV import
+         * @description One row is one learner already in the school, found by admission_no (a learner who is not in the school, or is archived, is a row error: add them with the learner import first). Besides admission_no the file has at least one column of these groups (a blank cell leaves that detail as it is; an import never clears a value): details (full_name, gender, date_of_birth, boarding, new_admission, home_address, home_landmark, home_lat, home_lng, birth_cert_no, upi_no, nationality, religion, previous_school; home_lat and home_lng come together), class, bus (route, stop and optionally trip two_way or one_way; a route or stop that is not in the school is a row error and is never created; boarders are not put on a bus), activities (activity names separated by ;) and house (house and bed together). Health information is not imported. The import fills gaps and adds: class and boarding house are given only to a learner who has none (another class that academic year, or another house, is a notice and left as it is), activities are only ever added (a learner already in another activity of the same fee is a notice), and the bus route, stop and trip are set. Limits as the learner import: 1,000 rows, 1,000,000 characters, 1,000 characters per field, the first 100 errors and notices. `resource.import.write` and `resource.learner.read` are checked first; then each group the file's header has needs its own screen's permission: details and house `resource.learner.write`, class `resource.academics.write`, bus `resource.transport.write` and `resource.transport.read`, activities `resource.activity.write` and `resource.activity.read` (a full school administrator holds all of them). A notice on line 0 is about the whole file.
+         */
+        post: operations["importLearnerUpdatesPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/imports/learner-updates/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply a previously previewed learner updates CSV import
+         * @description Refused (400) while the preview had any row error: the import is all or nothing. Works the plan out again against the school's records as they are now, inside one transaction, and answers 409 when it is not the plan that was previewed (a learner archived, a class, stop, activity or house changed, a bus or house filled since): preview the file again. Applying a batch twice returns the first result with `replayed: true`. Only the person who previewed the file may apply it. Needs `resource.import.write` and `resource.learner.read`, and the permission of each group the previewed file has (see the preview).
+         */
+        post: operations["importLearnerUpdatesApply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/vehicles/{vehicleId}/locations": {
         parameters: {
             query?: never;
@@ -14832,6 +14872,70 @@ export interface components {
             guardians_created: number;
             links_created: number;
             already_linked: number;
+            replayed?: boolean;
+        };
+        LearnerUpdatesImportPreviewRequest: {
+            csv: string;
+        };
+        LearnerUpdatesImportMessage: {
+            /** @description The line of the file; 0 for a notice about the whole file. */
+            line: number;
+            message: string;
+        };
+        LearnerUpdatesImportSummary: {
+            /** @description Learners something is written for (a learner with several changes counts once). */
+            learners_changed: number;
+            /** @description Valid rows that change nothing, because every value is already what the school has. */
+            unchanged_rows: number;
+            /** @description Learners whose own details (name, home, birth certificate and so on) change. */
+            details_changed: number;
+            /** @description Learners given a class (they had none that academic year). */
+            class_placed: number;
+            /** @description Learners whose bus route, stop or trip is set. */
+            bus_set: number;
+            /** @description Activity memberships added. */
+            activities_added: number;
+            /** @description Learners given a boarding house and bed (they had none). */
+            houses_allocated: number;
+        };
+        LearnerUpdatesImportSampleRow: {
+            line: number;
+            admission_no: string;
+            full_name: string;
+            /** @description What changes for this learner, in plain words, for example "Bus: Route 2, Kahawa stop, two way". */
+            changes: string[];
+        };
+        LearnerUpdatesImportPreview: {
+            /** Format: uuid */
+            import_id: string;
+            row_count: number;
+            valid_count: number;
+            error_count: number;
+            errors_truncated: boolean;
+            errors: components["schemas"]["LearnerUpdatesImportMessage"][];
+            notices_truncated: boolean;
+            /** @description Things worth knowing that do not stop the import (a learner already in another class or house, a stop with no fare band). */
+            notices: components["schemas"]["LearnerUpdatesImportMessage"][];
+            /** @description Which groups of columns the file has. */
+            groups: ("details" | "class" | "bus" | "activities" | "house")[];
+            summary: components["schemas"]["LearnerUpdatesImportSummary"];
+            /** @description Up to 20 rows that change something, in file order. */
+            sample: components["schemas"]["LearnerUpdatesImportSampleRow"][];
+        };
+        LearnerUpdatesImportApplyRequest: {
+            /** Format: uuid */
+            import_id: string;
+        };
+        LearnerUpdatesImportApplyResult: {
+            /** Format: uuid */
+            import_id: string;
+            learners_changed: number;
+            unchanged_rows: number;
+            details_changed: number;
+            class_placed: number;
+            bus_set: number;
+            activities_added: number;
+            houses_allocated: number;
             replayed?: boolean;
         };
         PostAttendanceCoverageRequest: {
@@ -29855,6 +29959,77 @@ export interface operations {
                 content: {
                     "application/json": {
                         result: components["schemas"]["GuardianImportApplyResult"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    importLearnerUpdatesPreview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LearnerUpdatesImportPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Preview with row errors, notices and what an apply would do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        preview: components["schemas"]["LearnerUpdatesImportPreview"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    importLearnerUpdatesApply: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LearnerUpdatesImportApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Applied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        result: components["schemas"]["LearnerUpdatesImportApplyResult"];
                     };
                 };
             };

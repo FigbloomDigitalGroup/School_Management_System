@@ -20074,6 +20074,123 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/imports/learner-updates/preview:
+    post:
+      tags:
+        - import
+      summary: Preview a learner updates CSV import
+      description: >-
+        One row is one learner already in the school, found by admission_no (a learner who is not in the school, or is archived, is a row
+        error: add them with the learner import first). Besides admission_no the file has at least one column of these groups (a blank cell
+        leaves that detail as it is; an import never clears a value): details (full_name, gender, date_of_birth, boarding, new_admission,
+        home_address, home_landmark, home_lat, home_lng, birth_cert_no, upi_no, nationality, religion, previous_school; home_lat and home_lng
+        come together), class, bus (route, stop and optionally trip two_way or one_way; a route or stop that is not in the school is a row
+        error and is never created; boarders are not put on a bus), activities (activity names separated by ;) and house (house and bed
+        together). Health information is not imported. The import fills gaps and adds: class and boarding house are given only to a learner who has
+        none (another class that academic year, or another house, is a notice and left as it is), activities are only ever added (a learner
+        already in another activity of the same fee is a notice), and the bus route, stop and trip are set. Limits as the learner import:
+        1,000 rows, 1,000,000 characters, 1,000 characters per field, the first 100 errors and notices. `resource.import.write` and
+        `resource.learner.read` are checked first; then each group the file's header has needs its own screen's permission: details and
+        house `resource.learner.write`, class `resource.academics.write`, bus `resource.transport.write` and `resource.transport.read`,
+        activities `resource.activity.write` and `resource.activity.read` (a full school administrator holds all of them). A notice on
+        line 0 is about the whole file.
+      operationId: importLearnerUpdatesPreview
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.import.write
+        - resource.learner.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LearnerUpdatesImportPreviewRequest"
+      responses:
+        "200":
+          description: Preview with row errors, notices and what an apply would do
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - preview
+                properties:
+                  preview:
+                    $ref: "#/components/schemas/LearnerUpdatesImportPreview"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /v1/tenants/{tenantId}/imports/learner-updates/apply:
+    post:
+      tags:
+        - import
+      summary: Apply a previously previewed learner updates CSV import
+      description: >-
+        Refused (400) while the preview had any row error: the import is all or nothing. Works the plan out again against the school's records
+        as they are now, inside one transaction, and answers 409 when it is not the plan that was previewed (a learner archived, a class,
+        stop, activity or house changed, a bus or house filled since): preview the file again. Applying a batch twice returns the first result
+        with `replayed: true`. Only the person who previewed the file may apply it. Needs `resource.import.write` and `resource.learner.read`,
+        and the permission of each group the previewed file has (see the preview).
+      operationId: importLearnerUpdatesApply
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.import.write
+        - resource.learner.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LearnerUpdatesImportApplyRequest"
+      responses:
+        "200":
+          description: Applied
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - result
+                properties:
+                  result:
+                    $ref: "#/components/schemas/LearnerUpdatesImportApplyResult"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/vehicles/{vehicleId}/locations:
     post:
       tags:
@@ -46299,6 +46416,197 @@ components:
           type: integer
           minimum: 0
         already_linked:
+          type: integer
+          minimum: 0
+        replayed:
+          type: boolean
+    LearnerUpdatesImportPreviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - csv
+      properties:
+        csv:
+          type: string
+          minLength: 1
+          maxLength: 1000000
+    LearnerUpdatesImportMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - line
+        - message
+      properties:
+        line:
+          type: integer
+          minimum: 0
+          description: The line of the file; 0 for a notice about the whole file.
+        message:
+          type: string
+    LearnerUpdatesImportSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - learners_changed
+        - unchanged_rows
+        - details_changed
+        - class_placed
+        - bus_set
+        - activities_added
+        - houses_allocated
+      properties:
+        learners_changed:
+          type: integer
+          minimum: 0
+          description: Learners something is written for (a learner with several changes counts once).
+        unchanged_rows:
+          type: integer
+          minimum: 0
+          description: Valid rows that change nothing, because every value is already what the school has.
+        details_changed:
+          type: integer
+          minimum: 0
+          description: Learners whose own details (name, home, birth certificate and so on) change.
+        class_placed:
+          type: integer
+          minimum: 0
+          description: Learners given a class (they had none that academic year).
+        bus_set:
+          type: integer
+          minimum: 0
+          description: Learners whose bus route, stop or trip is set.
+        activities_added:
+          type: integer
+          minimum: 0
+          description: Activity memberships added.
+        houses_allocated:
+          type: integer
+          minimum: 0
+          description: Learners given a boarding house and bed (they had none).
+    LearnerUpdatesImportSampleRow:
+      type: object
+      additionalProperties: false
+      required:
+        - line
+        - admission_no
+        - full_name
+        - changes
+      properties:
+        line:
+          type: integer
+          minimum: 1
+        admission_no:
+          type: string
+        full_name:
+          type: string
+        changes:
+          type: array
+          description: 'What changes for this learner, in plain words, for example "Bus: Route 2, Kahawa stop, two way".'
+          items:
+            type: string
+    LearnerUpdatesImportPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - import_id
+        - row_count
+        - valid_count
+        - error_count
+        - errors_truncated
+        - errors
+        - notices_truncated
+        - notices
+        - groups
+        - summary
+        - sample
+      properties:
+        import_id:
+          type: string
+          format: uuid
+        row_count:
+          type: integer
+          minimum: 0
+        valid_count:
+          type: integer
+          minimum: 0
+        error_count:
+          type: integer
+          minimum: 0
+        errors_truncated:
+          type: boolean
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/LearnerUpdatesImportMessage"
+        notices_truncated:
+          type: boolean
+        notices:
+          type: array
+          description: Things worth knowing that do not stop the import (a learner already in another class or house, a stop with no fare band).
+          items:
+            $ref: "#/components/schemas/LearnerUpdatesImportMessage"
+        groups:
+          type: array
+          description: Which groups of columns the file has.
+          items:
+            type: string
+            enum:
+              - details
+              - class
+              - bus
+              - activities
+              - house
+        summary:
+          $ref: "#/components/schemas/LearnerUpdatesImportSummary"
+        sample:
+          type: array
+          description: Up to 20 rows that change something, in file order.
+          items:
+            $ref: "#/components/schemas/LearnerUpdatesImportSampleRow"
+    LearnerUpdatesImportApplyRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - import_id
+      properties:
+        import_id:
+          type: string
+          format: uuid
+    LearnerUpdatesImportApplyResult:
+      type: object
+      additionalProperties: false
+      required:
+        - import_id
+        - learners_changed
+        - unchanged_rows
+        - details_changed
+        - class_placed
+        - bus_set
+        - activities_added
+        - houses_allocated
+      properties:
+        import_id:
+          type: string
+          format: uuid
+        learners_changed:
+          type: integer
+          minimum: 0
+        unchanged_rows:
+          type: integer
+          minimum: 0
+        details_changed:
+          type: integer
+          minimum: 0
+        class_placed:
+          type: integer
+          minimum: 0
+        bus_set:
+          type: integer
+          minimum: 0
+        activities_added:
+          type: integer
+          minimum: 0
+        houses_allocated:
           type: integer
           minimum: 0
         replayed:
