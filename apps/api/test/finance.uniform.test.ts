@@ -467,7 +467,10 @@ describe("uniform: price list, sales on the invoice, voids and the report", () =
       const mistake = (await sell(l2, [{ uniform_item_id: fleece.id, quantity: 5 }])).json().uniform_sales[0] as Json;
       await ok("POST", `/uniform/sales/${mistake.id}/void`, { reason: "Entered on the wrong learner" });
 
-      const today = new Date().toISOString().slice(0, 10);
+      // the school's today, the day the report puts a sale on (not the UTC date: from midnight to 03:00 in Nairobi they differ)
+      const today = (
+        await owner<{ d: string }>(`SELECT (now() AT TIME ZONE COALESCE(timezone, 'Africa/Nairobi'))::date::text AS d FROM tenants WHERE id = $1`, [A()])
+      )[0]!.d;
       const res = await ok("GET", `/reports/uniform?from=2020-01-01&to=2099-12-31`);
       conforms("GET", `${T}/reports/uniform`, res);
       const r = res.uniform_report as Json;
