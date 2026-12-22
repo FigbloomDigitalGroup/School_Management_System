@@ -757,7 +757,7 @@ export async function listLearnerPoints(
   const settings = await getBehaviourSettings(tx, input.tenantId);
   const on = input.on ?? (await schoolToday(tx, input.tenantId));
   const terms = await tx.query<{ academic_year_id: string; starts_on: string }>(
-    `SELECT academic_year_id, starts_on::text AS starts_on FROM academic_terms WHERE tenant_id = $1`,
+    `SELECT academic_year_id, starts_on::text AS starts_on FROM academic_terms WHERE tenant_id = $1 AND archived_at IS NULL`,
     [input.tenantId],
   );
   const period = behaviourPeriod(settings.reset, terms.rows, on);

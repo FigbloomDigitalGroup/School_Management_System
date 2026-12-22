@@ -112,7 +112,7 @@ export async function markVisitAttendance(
   if (!inClass.rows[0]) throw conflict("This learner is not in a class.");
   const term = await tx.query<{ id: string; academic_year_id: string }>(
     `SELECT id, academic_year_id FROM academic_terms
-      WHERE tenant_id = $1 AND $2::date BETWEEN starts_on AND ends_on
+      WHERE tenant_id = $1 AND $2::date BETWEEN starts_on AND ends_on AND archived_at IS NULL
       ORDER BY is_current DESC, starts_on DESC LIMIT 1`,
     [input.tenantId, p.day],
   );

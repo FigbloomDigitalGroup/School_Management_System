@@ -170,13 +170,13 @@ async function assertRegisterTarget(
                      WHERE cm.tenant_id = $1 AND cm.learner_id = $2 AND cm.class_id = $3) AS member,
             EXISTS (SELECT 1 FROM classes c
                       JOIN academic_terms t ON t.tenant_id = c.tenant_id AND t.academic_year_id = c.academic_year_id
-                     WHERE c.tenant_id = $1 AND c.id = $3 AND t.id = $4) AS term_ok`,
+                     WHERE c.tenant_id = $1 AND c.id = $3 AND t.id = $4 AND t.archived_at IS NULL) AS term_ok`,
     [input.tenantId, input.learner_id, input.class_id, input.term_id],
   );
   const row = res.rows[0];
   if (!row?.learner) throw validationError("learner_id must belong to this school");
   if (!row.member) throw validationError("learner_id is not a member of class_id");
-  if (!row.term_ok) throw validationError("term_id must belong to the class's academic year");
+  if (!row.term_ok) throw validationError("term_id must belong to the class's academic year and not be archived");
 }
 
 const REGISTER_TABLE: Record<AttendanceSession, "attendance" | "attendance_afternoon"> = {

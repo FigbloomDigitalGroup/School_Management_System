@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { attendanceFigures, countAttendance, type AttendanceMark, type PercentageMode, type SessionEntry, type SignOutDay } from "@figbloom/shared";
 import {
-  MAX_RANGE_DAYS, NAME_HIDDEN, NAME_UNKNOWN, addDays, classesOnDate, countingNote, dateWords, defaultRange, eachDay, isDateText, learnerFigures, learnerRows,
+  MAX_RANGE_DAYS, NAME_HIDDEN, NAME_UNKNOWN, addDays, classIdsWithNoRoll, classesOnDate, countingNote, dateWords, defaultRange, eachDay, isDateText, learnerFigures, learnerRows,
   mapPool, percentText, rangeProblem, sortClasses, termOfDate, unitWord, type AttendanceDirectory,
 } from "./AttendanceReportCore";
 
@@ -93,6 +93,19 @@ describe("classes", () => {
     expect(classesOnDate(directory(), "2026-02-10").map((c) => c.id)).toEqual(["c2", "c10", "cx"]);
     expect(classesOnDate(directory(), "2025-10-01").map((c) => c.id)).toEqual(["c-last"]);
     expect(classesOnDate(directory(), "2026-06-01")).toEqual([]);
+  });
+
+  it("names the current year's classes nobody is on the roll of, and no other class", () => {
+    // c2 and c10 have learners; cx and c1 have none; c-last belongs to last year
+    expect([...classIdsWithNoRoll(directory(), "2026-02-10")].sort()).toEqual(["c1", "cx"]);
+  });
+
+  it("names none when the rolls could not be read, or when the date is in a year that is over, or in no term", () => {
+    expect(classIdsWithNoRoll(directory({ membershipsReadable: false, memberships: [] }), "2026-02-10").size).toBe(0);
+    expect(classIdsWithNoRoll(directory(), "2025-10-01").size).toBe(0);
+    expect(classIdsWithNoRoll(directory(), "2026-06-01").size).toBe(0);
+    // today's rolls say nothing about a year that is no longer the current one
+    expect(classIdsWithNoRoll(directory({ years: [{ id: "y1", isCurrent: false }, { id: "y0", isCurrent: false }], memberships: [] }), "2026-02-10").size).toBe(0);
   });
 });
 

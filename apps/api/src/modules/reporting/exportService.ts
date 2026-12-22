@@ -104,7 +104,7 @@ export async function extractDatasetTable(
       academicsSummary(tx, tenantId, termId),
       tx.query<{ active_terms: string; active_classes: string }>(
         `SELECT
-           (SELECT COUNT(*)::text FROM academic_terms WHERE tenant_id = $1) AS active_terms,
+           (SELECT COUNT(*)::text FROM academic_terms WHERE tenant_id = $1 AND archived_at IS NULL) AS active_terms,
            (SELECT COUNT(*)::text FROM classes WHERE tenant_id = $1 AND active = true AND archived_at IS NULL) AS active_classes`,
         [tenantId],
       ),

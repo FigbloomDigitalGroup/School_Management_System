@@ -213,7 +213,7 @@ async function termsById(tenantId: string): Promise<Map<string, { label: string;
 
 async function subjectNames(tenantId: string): Promise<Map<string, string>> {
   try {
-    return new Map((await listApiSubjects(tenantId)).map((s) => [s.id, s.name]));
+    return new Map((await listApiSubjects(tenantId, { includeArchived: true })).map((s) => [s.id, s.name]));
   } catch (err) {
     if (isApiError(err) && err.code === "forbidden") throw new Error(PERFORMANCE_REFUSED);
     throw err;

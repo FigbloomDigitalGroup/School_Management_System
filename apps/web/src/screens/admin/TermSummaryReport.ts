@@ -60,6 +60,8 @@ export function termSummarySpec(data: TermReport | null, country: string): Repor
   return {
     title: "School term report",
     subtitle: `${data.term.name} so far`,
+    // nine columns, four of them seven-digit shilling figures: at full size this is wider than A4 and the browser would shrink the whole sheet
+    dense: true,
     columns,
     groups: [{
       rows: data.classes.map((c) => classSummaryRow(data, c, country)),
