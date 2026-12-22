@@ -155,8 +155,11 @@ export async function apiChargeLearner(input: { studentId: string; amountCents: 
   return invoice.id;
 }
 
-/** Cancels a charge (kept, marked cancelled); the invoice total comes down by its amount. The API needs the invoice the charge is on. */
-export async function apiVoidFeeCharge(chargeId: string, reason: string, invoiceId?: string): Promise<void> {
+/**
+ * Cancels a charge (kept, marked cancelled); the invoice total comes down by its amount. The API needs the invoice the charge is on.
+ * `idempotencyKey` is sent only when given (the invoice window keeps one per click), so a call without it is the call it always was.
+ */
+export async function apiVoidFeeCharge(chargeId: string, reason: string, invoiceId?: string, idempotencyKey?: string): Promise<void> {
   const tenantId = activeTenantId();
   const text = reason.trim();
   if (text.length < 3) throw new Error("Say why the charge is being cancelled, in at least 3 characters.");
@@ -167,6 +170,7 @@ export async function apiVoidFeeCharge(chargeId: string, reason: string, invoice
       path: { tenantId, invoiceId, chargeId },
       body: { reason: text },
       tenantId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     });
   } catch (err) {
     chargeRefusal(err);
