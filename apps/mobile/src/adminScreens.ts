@@ -1,4 +1,4 @@
-import { Building2, Bus, CalendarOff, CalendarPlus, ClipboardCheck, Eye, HeartPulse, Megaphone, MessageSquare, Package, Phone, ScrollText, ShieldAlert, Trophy, UserCheck, Users, Wallet, type LucideIcon } from "lucide-react-native";
+import { Building2, Bus, CalendarOff, CalendarPlus, ClipboardCheck, Eye, HeartPulse, Megaphone, MessageSquare, Package, Phone, ShieldAlert, Trophy, UserCheck, Users, Wallet, type LucideIcon } from "lucide-react-native";
 import { chatCapabilities, mayOpenAdminPage, showsLeaveToApprove, showsStaffLeave, type AdminAccess, type HrLeaveAccess } from "@figbloom/shared";
 import type { StaffSession } from "./lib/staffSession";
 
@@ -20,7 +20,7 @@ export function hrScreensFor(role: StaffSession["role"], hr: HrLeaveAccess | nul
 
 /** The admin screens listed under More. `page` is the web console page it mirrors: its area decides who sees it (mayOpenAdminPage). */
 export interface AdminScreen {
-  to: "Fees" | "People" | "SickBay" | "Buses" | "Behaviour" | "Visitors" | "Activities" | "Inventory" | "Operations" | "Audit" | "Announcements" | "Chats" | "SchoolChats" | "CallLog" | "Leave" | "LeaveToApprove" | "MyLeave";
+  to: "Fees" | "People" | "SickBay" | "Buses" | "Behaviour" | "Visitors" | "Activities" | "Inventory" | "Operations" | "Announcements" | "Chats" | "SchoolChats" | "CallLog" | "Leave" | "LeaveToApprove" | "MyLeave";
   label: string;
   blurb: string;
   page: string;
@@ -44,7 +44,6 @@ export const ADMIN_SCREENS: readonly AdminScreen[] = [
   { to: "Activities", label: "Sports & activities", blurb: "Clubs, teams, member counts and events", page: "admin/activities", icon: Trophy },
   { to: "Inventory", label: "Inventory", blurb: "School stock, issued items and returns", page: "admin/inventory", icon: Package },
   { to: "Operations", label: "School operations", blurb: "Exeats, library loans and boarding houses", page: "admin/operations", icon: Building2 },
-  { to: "Audit", label: "Audit log", blurb: "Who changed what across the school", page: "admin/audit", icon: ScrollText },
   { to: "Announcements", label: "Announcements", blurb: "Send a notice to the school, a year group or a class", page: "admin/announcements", icon: Megaphone },
   { to: "Chats", label: "Chats", blurb: "Your chats with parents and staff", page: "admin/chats", icon: MessageSquare },
   { to: "SchoolChats", label: "All school chats", blurb: "Read every chat in the school. You can't join them", page: "admin/chats", icon: Eye, onlyWithOversight: true },

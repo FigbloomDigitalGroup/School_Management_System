@@ -13,7 +13,6 @@ import { accentFor, fontSize } from "./theme";
 import { NAV_THEME, tabIcon, useTabBarStyle } from "./navShared";
 import { AdminActivities } from "./screens/admin/AdminActivities";
 import { AdminAnnouncements } from "./screens/admin/Announcements";
-import { AdminAudit } from "./screens/admin/AdminAudit";
 import { AdminBehaviour } from "./screens/admin/AdminBehaviour";
 import { AdminInventory } from "./screens/admin/AdminInventory";
 import { AdminOperations } from "./screens/admin/AdminOperations";
@@ -98,7 +97,6 @@ function MoreStack({ session, screens }: { session: StaffSession; screens: reado
       <Stack.Screen name="Activities">{() => <AdminActivities session={session} />}</Stack.Screen>
       <Stack.Screen name="Inventory">{() => <AdminInventory session={session} />}</Stack.Screen>
       <Stack.Screen name="Operations">{() => <AdminOperations session={session} />}</Stack.Screen>
-      <Stack.Screen name="Audit">{() => <AdminAudit session={session} />}</Stack.Screen>
       <Stack.Screen name="Announcements">{() => <AdminAnnouncements session={session} />}</Stack.Screen>
       {/* The office's own chats, as the teacher has them; a chat opens in ChatThread, with the call buttons. */}
       <Stack.Screen name="Chats">

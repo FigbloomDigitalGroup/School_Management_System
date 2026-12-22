@@ -302,6 +302,53 @@ export async function assignLearnerTransport(
   return res.rows[0]!;
 }
 
+/**
+ * The bus a learner rides today: the record `PUT /learner-transport` answers, or `null` when they do not ride. Any learner of the school,
+ * including one who has left (archived), is answered; a learner who is not in this school is "not found", never `null`, so a wrong id
+ * cannot pass for "no bus".
+ */
+export async function getLearnerTransport(
+  tx: Tx,
+  input: { tenantId: string; learnerId: string },
+): Promise<LearnerTransport | null> {
+  await assertLearnerInSchool(tx, input.tenantId, input.learnerId);
+  const res = await tx.query<LearnerTransport>(
+    `SELECT ${LT_COLS} FROM learner_transport WHERE tenant_id = $1 AND learner_id = $2`,
+    [input.tenantId, input.learnerId],
+  );
+  return res.rows[0] ?? null;
+}
+
+/**
+ * Takes a learner off the bus: the row that says which route, stop and trip they ride is deleted, so billing, the riders lists and the trip
+ * boarding rules no longer see them (an invoice already written is not touched). Idempotent: a learner who is not on a bus is answered like
+ * one who was, and nothing is audited because nothing changed. Any learner of the school, including one who has left, can be taken off;
+ * a learner who is not in this school is "not found".
+ */
+export async function unassignLearnerTransport(
+  tx: Tx,
+  input: { tenantId: string; learnerId: string; actorUserId: string },
+): Promise<void> {
+  await assertLearnerInSchool(tx, input.tenantId, input.learnerId);
+  const res = await tx.query<{ route_id: string; stop_id: string | null; trip: LearnerTransport["trip"] }>(
+    `DELETE FROM learner_transport WHERE tenant_id = $1 AND learner_id = $2 RETURNING route_id, stop_id, trip`,
+    [input.tenantId, input.learnerId],
+  );
+  const removed = res.rows[0];
+  if (!removed) return;
+  await recordSecurityEvent(tx, {
+    eventType: "transport.learner.unassigned",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { learnerId: input.learnerId, routeId: removed.route_id, stopId: removed.stop_id, trip: removed.trip },
+  });
+}
+
+async function assertLearnerInSchool(tx: Tx, tenantId: string, learnerId: string): Promise<void> {
+  const learner = await tx.query(`SELECT 1 FROM learners WHERE tenant_id = $1 AND id = $2`, [tenantId, learnerId]);
+  if (!learner.rows[0]) throw notFound("Learner not found");
+}
+
 export async function startTrip(
   tx: Tx,
   input: {

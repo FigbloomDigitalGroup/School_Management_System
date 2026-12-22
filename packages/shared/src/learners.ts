@@ -2,7 +2,9 @@ import { apiClient } from "./api/client";
 import { apiFetchActiveLearnerOptions } from "./api/coursesApi";
 import { apiActiveRole } from "./api/ownLearner";
 import { apiFetchChildren } from "./api/parentApi";
+import { isApiError } from "./api/errors";
 import { activeTenantId, apiArchiveLearners, apiFetchArchivedLearners, apiRestoreLearners } from "./api/peopleApi";
+import { apiFetchLearnerTransport, type RiderTrip } from "./api/transportPricesApi";
 import { NotOnApiError } from "./capabilities";
 
 /**
@@ -109,16 +111,32 @@ export async function fetchProfileDisplayName(_profileId: string): Promise<{ ful
 
 export interface LearnerHomeAndTransport {
   home: LearnerHomeDetails & { boarding: boolean };
-  transport: { route_id: string; stop_id: string | null } | null;
+  /** The bus the learner rides now; `null` = none. Only means "no bus" when `transport_known` is true. */
+  transport: { route_id: string; stop_id: string | null; trip: RiderTrip } | null;
+  /**
+   * false: the bus could not be read (the caller has no transport access, or the API is older than the read), so `transport: null` is
+   * "not known", never "no bus". Nothing may be taken off the bus on that basis.
+   */
+  transport_known: boolean;
 }
 
 /** A learner's saved home details (with boarding flag) and current bus assignment, for Manage learner. */
 export async function fetchLearnerHomeAndTransport(studentId: string): Promise<LearnerHomeAndTransport> {
   const tenantId = activeTenantId();
-  const { learner } = await apiClient().get("/v1/tenants/{tenantId}/learners/{learnerId}", {
-    path: { tenantId, learnerId: studentId },
-    tenantId,
-  });
+  const [{ learner }, bus] = await Promise.all([
+    apiClient().get("/v1/tenants/{tenantId}/learners/{learnerId}", {
+      path: { tenantId, learnerId: studentId },
+      tenantId,
+    }),
+    apiFetchLearnerTransport(studentId, tenantId).then(
+      (assignment) => ({ known: true, assignment }),
+      (err: unknown) => {
+        // 403: People access without transport access. 404 (the learner is found, so the READ is what is missing): an API without it yet.
+        if (isApiError(err) && (err.status === 403 || err.status === 404)) return { known: false, assignment: null };
+        throw err;
+      },
+    ),
+  ]);
   return {
     home: {
       home_address: learner.home_address ?? null,
@@ -127,6 +145,7 @@ export async function fetchLearnerHomeAndTransport(studentId: string): Promise<L
       home_lng: learner.home_lng ?? null,
       boarding: learner.boarding,
     },
-    transport: null,
+    transport: bus.assignment ? { route_id: bus.assignment.route_id, stop_id: bus.assignment.stop_id, trip: bus.assignment.trip } : null,
+    transport_known: bus.known,
   };
 }

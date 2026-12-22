@@ -7,10 +7,13 @@ import {
   sendInAppNotices, fetchPromotionRoster, pickableLevels, saveSchoolAccent, saveSchoolDetails, saveSchoolLevel, saveSchoolLogo, saveSchoolPaymentMethods, setClassRoom, setClassSubjectTeacher, setClassTeacher, startTerm,
   updateSubject, updateTerm,
 } from "../schoolSetup";
+import { archiveSubject, archiveTerm, fetchArchivedClasses, fetchArchivedSubjects, fetchCurrentYearTerms, restoreClass } from "../schoolSetup";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { userMessage } from "./errors";
 import { forgetApiSchools } from "./sessionApi";
+import { listApiSubjects } from "./setupApi";
+import { apiSubjectNames, clearTeachingLookups } from "./teachingLookups";
 import { apiFetchPromotionRosterRead, apiFetchPromotionTargets, apiMayTakeLearnersOffRoll, apiPromoteClass, classGroupFromApi, subjectFromApi, termFromApi, yearNumberOf } from "./setupApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -990,6 +993,131 @@ describe("promoting a class (W2.15)", () => {
       const err = await apiFetchPromotionTargets(T, C1).then(() => null, (e: unknown) => e);
       expect(userMessage(err)).toContain("not on the school's list of classes any more");
     });
+  });
+});
+
+describe("archive a term, archive a subject, restore a class (migration 192)", () => {
+  const ARCHIVED_AT = "2026-03-01T00:00:00Z";
+
+  describe("restoring a class", () => {
+    const restore = `POST ${P}/classes/${C1}/restore`;
+
+    it("is one POST to the restore route, and nothing else", async () => {
+      boot({ [restore]: { body: { school_class: klass() } } });
+      await restoreClass(C1);
+      expect(api.calls.map((c) => `${c.method} ${c.path.replace(P, "")}`)).toEqual([`POST /classes/${C1}/restore`]);
+    });
+
+    it("is refused for a class that is not archived, in the API's own words", async () => {
+      boot({ [restore]: refused("validation_error", 400, "Class is not archived") });
+      expect(userMessage(await restoreClass(C1).then(() => null, (e: unknown) => e))).toBe("Class is not archived");
+    });
+
+    it("tells a person without the Academics area why, and does not retry", async () => {
+      boot({ [restore]: refused("forbidden", 403, "Missing permission: resource.academics.write") });
+      const err = await restoreClass(C1).then(() => null, (e: unknown) => e);
+      expect(err).toMatchObject({ status: 403 });
+      expect(api.callsTo(restore)).toHaveLength(1);
+    });
+
+    it("lists the current year's archived classes, youngest year first, asking the API for the archived ones of that year only", async () => {
+      boot({
+        [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+        [`GET ${P}/classes`]: list("classes", [
+          klass({ id: C2, name: "Form 3 East", form_level: 3, active: false, archived_at: ARCHIVED_AT }),
+          klass({ id: C1, name: "Form 1 West", form_level: 1, active: false, archived_at: ARCHIVED_AT }),
+        ]),
+      });
+      const rows = await fetchArchivedClasses(T);
+      expect(rows.map((c) => c.name)).toEqual(["Form 1 West", "Form 3 East"]);
+      const ask = api.callsTo(`GET ${P}/classes`)[0]!;
+      expect(ask.query.get("academicYearId")).toBe(YEAR);
+      expect(ask.query.get("active")).toBe("false");
+    });
+  });
+
+  describe("archiving a subject", () => {
+    const archive = `POST ${P}/subjects/${S1}/archive`;
+
+    it("is one POST to the archive route, to the school the tab is in", async () => {
+      boot({ [archive]: { body: { subject: subject({ active: false, archived_at: ARCHIVED_AT }) } } });
+      await archiveSubject(S1);
+      expect(api.calls.map((c) => `${c.method} ${c.path.replace(P, "")}`)).toEqual([`POST /subjects/${S1}/archive`]);
+    });
+
+    it("says it plainly when the subject is already archived", async () => {
+      boot({ [archive]: refused("validation_error", 400, "Subject is already archived") });
+      expect(userMessage(await archiveSubject(S1).then(() => null, (e: unknown) => e))).toBe("Subject is already archived");
+    });
+
+    it("tells a person without the Academics area why, and does not retry", async () => {
+      boot({ [archive]: refused("forbidden", 403, "Missing permission: resource.academics.write") });
+      expect(await archiveSubject(S1).then(() => null, (e: unknown) => e)).toMatchObject({ status: 403 });
+      expect(api.callsTo(archive)).toHaveLength(1);
+    });
+
+    it("lists the archived subjects apart, by name, asking for active=false", async () => {
+      boot({
+        [`GET ${P}/subjects`]: list("subjects", [
+          subject({ id: S2, name: "Woodwork", code: "WW", active: false, archived_at: ARCHIVED_AT }),
+          subject({ name: "Agriculture", code: "AGR", active: false, archived_at: ARCHIVED_AT }),
+        ]),
+      });
+      expect((await fetchArchivedSubjects(T)).map((s) => s.name)).toEqual(["Agriculture", "Woodwork"]);
+      expect(api.callsTo(`GET ${P}/subjects`)[0]!.query.get("active")).toBe("false");
+    });
+
+    it("the subject list a screen PICKS from leaves archived subjects out; the list that only NAMES a subject keeps them", async () => {
+      boot({
+        [`GET ${P}/subjects`]: list("subjects", [subject(), subject({ id: S2, name: "Woodwork", code: "WW", active: false, archived_at: ARCHIVED_AT })]),
+      });
+      expect((await listApiSubjects(T)).map((s) => s.name)).toEqual(["English"]);
+      expect((await listApiSubjects(T, { includeArchived: true })).map((s) => s.name)).toEqual(["English", "Woodwork"]);
+      clearTeachingLookups();
+      const names = await apiSubjectNames(T);
+      expect(names.get(S2)).toBe("Woodwork");
+    });
+  });
+
+  describe("archiving a term", () => {
+    const archive = `POST ${P}/academic-terms/${CURRENT_TERM}/archive`;
+
+    it("is one POST to the archive route", async () => {
+      boot({ [archive]: { body: { term: term({ is_current: false, archived_at: ARCHIVED_AT }) } } });
+      await archiveTerm(T, CURRENT_TERM);
+      expect(api.calls.map((c) => `${c.method} ${c.path.replace(P, "")}`)).toEqual([`POST /academic-terms/${CURRENT_TERM}/archive`]);
+    });
+
+    it("gives the person the API's sentence for the current term and for a term with records", async () => {
+      boot({ [archive]: refused("conflict", 409, "This is the current term. Make another term the current one first, then archive this one.") });
+      expect(userMessage(await archiveTerm(T, CURRENT_TERM).then(() => null, (e: unknown) => e))).toContain("current term");
+      boot({ [archive]: refused("conflict", 409, "This term has records (fees, homework), so it cannot be archived. Only a term nothing is recorded against can be.") });
+      expect(userMessage(await archiveTerm(T, CURRENT_TERM).then(() => null, (e: unknown) => e))).toContain("(fees, homework)");
+    });
+
+    it("lists the current year's terms by number, asking only for that year (the API leaves archived terms out by default)", async () => {
+      boot({
+        [`GET ${P}/academic-years`]: list("academic_years", [year()]),
+        [`GET ${P}/academic-terms`]: list("terms", [term(), term({ id: "t1", index: 1, label: "Term 1, 2026", is_current: false })]),
+      });
+      const rows = await fetchCurrentYearTerms(T);
+      expect(rows.map((r) => r.name)).toEqual(["Term 1, 2026", "Term 2, 2026"]);
+      const ask = api.callsTo(`GET ${P}/academic-terms`)[0]!;
+      expect(ask.query.get("academicYearId")).toBe(YEAR);
+      expect(ask.query.has("include_archived")).toBe(false);
+    });
+
+    it("has no terms to list while no year is current", async () => {
+      boot({ [`GET ${P}/academic-years`]: list("academic_years", [year({ is_current: false })]) });
+      expect(await fetchCurrentYearTerms(T)).toEqual([]);
+      expect(api.callsTo(`GET ${P}/academic-terms`)).toHaveLength(0);
+    });
+  });
+
+  it("the three controls are on where the API has the endpoints", () => {
+    initBackend({ kind: "api", apiUrl: BASE });
+    const caps = setupCapabilities();
+    for (const name of ["restoreClass", "archiveSubject", "archiveTerm"] as const) expect(caps[name], name).toBe(true);
   });
 });
 

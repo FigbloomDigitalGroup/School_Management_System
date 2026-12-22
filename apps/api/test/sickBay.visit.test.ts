@@ -1078,6 +1078,22 @@ describe("sick bay visit: time in, medicine given, stock picker, register mark (
       expect(await morningOf(L.noclass!, "2026-03-04")).toEqual([]);
     });
 
+    it("a day that only an ARCHIVED term covers answers exactly like a day no term covers (409, nothing written)", async () => {
+      await setAfternoon(false);
+      const term = await rows(`INSERT INTO academic_terms (tenant_id, academic_year_id, index, label, starts_on, ends_on) VALUES ($1, $2, 3, 'Term 3', '2026-09-01', '2026-12-18') RETURNING id`, [A(), year26]);
+      try {
+        await q(`UPDATE academic_terms SET archived_at = now() WHERE id = $1`, [term[0]!.id]);
+        const v = await visit(A(), L.amina!, "2026-09-10T06:00:00Z", { out: "2026-09-10T06:30:00Z", outcome: "home" });
+        const r = await att("nurse", v);
+        expect(r.statusCode, r.body).toBe(409);
+        expect(r.json().error.message).toContain("No term at this school covers 2026-09-10");
+        expect((await visitRow(v)).attendance_mark).toBeNull();
+        expect(await morningOf(L.amina!, "2026-09-10")).toEqual([]);
+      } finally {
+        await q(`DELETE FROM academic_terms WHERE id = $1`, [term[0]!.id]);
+      }
+    });
+
     it("marks the morning register with the note for the outcome, under the learner's class and the term, stamps the visit, and answers what was written", async () => {
       await setAfternoon(false);
       const cases: Array<[string, string, string, string?]> = [

@@ -46,6 +46,17 @@ stop's sequence (a learner with no stop last), then by id; keyset-paged like the
 not a rider. `learner_transport` holds one row per learner, so a rider has no direction or leg to report. The office only: a driver
 already has the learners of their own trip, with names, in the trip's manifest. A route of another school is `404`.
 
+**One learner's bus, and taking a learner off it (migration 193).** `GET .../learner-transport/{learnerId}` answers
+`{ assignment }`: the record `PUT /learner-transport` answers (with `trip`), or `null` for a learner who does not ride. Manage learner
+needs it to show the bus a learner really has (it used to show "Doesn't take the bus" for everybody). A learner who has left the school
+(archived) is still answered, so the office can see and clear what they were left on. A learner who is not of this school is `404`.
+`DELETE .../learner-transport/{learnerId}` takes the learner off the bus: `204`, and `204` again for a learner who was not on one (so a
+retry is safe; nothing is audited the second time). One audit event, `transport.learner.unassigned` (route, stop and trip they were on).
+Both need `resource.transport.read` / `resource.transport.write` (school admin and the Transport area), and the permission is checked
+before the id is, as on the other transport calls. Taking a learner off frees the seat on the vehicle and the learner is no longer a
+rider in the lists above; an invoice already written is **not** reversed, the next term simply does not bill the bus. `DELETE` is a new
+grant on `learner_transport` (`057` gave it, `060` took it away): see the CHANGELOG entry.
+
 ## 3. Who drives which vehicle (`fleet-3`)
 
 `GET .../vehicle-assignments` answers `{ assignments, page }`, one row per **active vehicle that has an active assignment**: `id`,

@@ -5221,7 +5221,9 @@ paths:
         (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Teacher reads
         (docs/TEACHER-READS.md): a caller without `resource.academics.read` who holds `resource.teaching.read` and teaches
         reads only the terms of the academic years of the classes they teach (an `academicYearId` outside them gives an
-        empty list); a caller who teaches nothing gets 403."
+        empty list); a caller who teaches nothing gets 403. An archived term (migration 192) is left out unless
+        `include_archived=true`. The list query changed with that filter, so a cursor issued before this release is refused
+        once (400) and the client starts the list again."
       operationId: listAcademicTerms
       security:
         - bearerAuth: []
@@ -5243,6 +5245,11 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: include_archived
+          in: query
+          required: false
+          schema:
+            type: boolean
         - $ref: "#/components/parameters/PageLimit"
         - $ref: "#/components/parameters/PageCursor"
         - $ref: "#/components/parameters/PageSortUnsupported"
@@ -5428,6 +5435,63 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/academic-terms/{termId}/archive:
+    post:
+      tags:
+        - academics
+      summary: Archive an academic term
+      description: "For a term made by mistake. The term leaves the term lists (unless `include_archived=true`), cannot be edited
+        or made current, and gives its slot (year and index) back so the term can be made again. Nothing is deleted. Refused
+        with 409 when it is the current term (make another one current first) and with 409 when any fee, invoice, register,
+        mark, homework, report card, timetable publication or other record names it (the message lists what). 400 when it
+        is already archived. There is no restore. Migration 192."
+      operationId: archiveAcademicTerm
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: termId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - term
+                properties:
+                  term:
+                    $ref: "#/components/schemas/AcademicTerm"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/subjects:
     post:
       tags:
@@ -5487,7 +5551,8 @@ paths:
       description: "By name. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort
         (`sort` is refused). OD-2 read scope: a caller without `resource.academics.read` who teaches (active teaching assignment or
         class teacher) reads only the subjects of the active teaching assignments and active timetable slots of their classes; a
-        caller who teaches nothing gets 403."
+        caller who teaches nothing gets 403. Archived subjects are listed too unless `active=true`; `active=false` lists only the
+        archived ones."
       operationId: listSubjects
       security:
         - bearerAuth: []
@@ -5503,6 +5568,11 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: active
+          in: query
+          required: false
+          schema:
+            type: boolean
         - $ref: "#/components/parameters/PageLimit"
         - $ref: "#/components/parameters/PageCursor"
         - $ref: "#/components/parameters/PageSortUnsupported"
@@ -5591,6 +5661,61 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/subjects/{subjectId}/archive:
+    post:
+      tags:
+        - academics
+      summary: Archive a subject
+      description: "The subject stops being taught. In the same transaction its active teaching assignments (in every class) and
+        its active timetable periods end, so it leaves the teachers' lists and the class timetables. Exams, marks, homework,
+        materials, report cards and every other record are kept and keep showing the subject's name. The subject's code stays
+        taken, and an archived subject cannot be edited or given new teachers or timetable periods (400). 400 when it is already
+        archived. There is no restore."
+      operationId: archiveSubject
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: subjectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - subject
+                properties:
+                  subject:
+                    $ref: "#/components/schemas/Subject"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/classes:
     post:
       tags:
@@ -5818,7 +5943,7 @@ paths:
       summary: Archive a class
       description: The class stops running. Refused with 409 while an active learner is still in it (move them first). In
         the same transaction its active teaching assignments end, and any membership still open for an archived learner
-        is ended. Timetable slots and history are kept. 400 when the class is already archived. There is no restore yet.
+        is ended. Timetable slots and history are kept. 400 when the class is already archived. `POST .../restore` brings it back.
       operationId: archiveSchoolClass
       security:
         - bearerAuth: []
@@ -5864,6 +5989,61 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/classes/{classId}/restore:
+    post:
+      tags:
+        - academics
+      summary: Restore an archived class
+      description: "The class runs again and shows in the class lists. Only the class itself comes back: the teaching assignments
+        and learner memberships that archiving ended stay ended (give the teachers the class again, and place the learners in it
+        again). Its timetable periods and every record kept at archive time are still there. A class name cannot clash, because
+        archived classes keep their name. 400 when the class is not archived. A step beyond owner decision N10 (archive without
+        unarchive), taken at the owner's request for classes only."
+      operationId: restoreSchoolClass
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.academics.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: classId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - school_class
+                properties:
+                  school_class:
+                    $ref: "#/components/schemas/SchoolClass"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/classes/{classId}/promotion:
@@ -19371,6 +19551,100 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/learner-transport/{learnerId}:
+    get:
+      tags:
+        - transport
+      summary: The bus one learner rides now
+      description: |
+        The record `PUT /learner-transport` answers (the learner, the route, the stop and the trip, by id), or `null` when the learner does
+        not ride. Any learner of the school is answered, including one who has left (archived); a learner who is not in this school is
+        `404`, never `null`. The office only (`resource.transport.read`); the permission is checked before the path id is read, so a
+        refused caller never learns a `400`.
+      operationId: transportGetLearnerTransport
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.transport.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The learner's bus, or null when the learner does not ride
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - assignment
+                properties:
+                  assignment:
+                    anyOf:
+                      - $ref: "#/components/schemas/LearnerTransport"
+                      - type: "null"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags:
+        - transport
+      summary: Take a learner off the bus
+      description: |
+        Deletes the learner's route, stop and trip, so billing, the riders lists and the trip boarding rules no longer see them; an invoice
+        already written is not touched. Idempotent: `204` whether the learner was on a bus or not, and only a real removal is audited
+        (`transport.learner.unassigned`, with the route, stop and trip the learner had). Any learner of the school can be taken off,
+        including one who has left (archived); a learner who is not in this school is `404`. Needs `resource.transport.write`, checked
+        before the path id is read. Put the learner back with `PUT /learner-transport`.
+      operationId: transportUnassignLearner
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.transport.write
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The learner is not on a bus (taken off now, or was not on one)
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/trips:
     get:
       tags:
@@ -19884,6 +20158,123 @@ paths:
                 properties:
                   result:
                     $ref: "#/components/schemas/GuardianImportApplyResult"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/imports/learner-updates/preview:
+    post:
+      tags:
+        - import
+      summary: Preview a learner updates CSV import
+      description: >-
+        One row is one learner already in the school, found by admission_no (a learner who is not in the school, or is archived, is a row
+        error: add them with the learner import first). Besides admission_no the file has at least one column of these groups (a blank cell
+        leaves that detail as it is; an import never clears a value): details (full_name, gender, date_of_birth, boarding, new_admission,
+        home_address, home_landmark, home_lat, home_lng, birth_cert_no, upi_no, nationality, religion, previous_school; home_lat and home_lng
+        come together), class, bus (route, stop and optionally trip two_way or one_way; a route or stop that is not in the school is a row
+        error and is never created; boarders are not put on a bus), activities (activity names separated by ;) and house (house and bed
+        together). Health information is not imported. The import fills gaps and adds: class and boarding house are given only to a learner who has
+        none (another class that academic year, or another house, is a notice and left as it is), activities are only ever added (a learner
+        already in another activity of the same fee is a notice), and the bus route, stop and trip are set. Limits as the learner import:
+        1,000 rows, 1,000,000 characters, 1,000 characters per field, the first 100 errors and notices. `resource.import.write` and
+        `resource.learner.read` are checked first; then each group the file's header has needs its own screen's permission: details and
+        house `resource.learner.write`, class `resource.academics.write`, bus `resource.transport.write` and `resource.transport.read`,
+        activities `resource.activity.write` and `resource.activity.read` (a full school administrator holds all of them). A notice on
+        line 0 is about the whole file.
+      operationId: importLearnerUpdatesPreview
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.import.write
+        - resource.learner.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LearnerUpdatesImportPreviewRequest"
+      responses:
+        "200":
+          description: Preview with row errors, notices and what an apply would do
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - preview
+                properties:
+                  preview:
+                    $ref: "#/components/schemas/LearnerUpdatesImportPreview"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /v1/tenants/{tenantId}/imports/learner-updates/apply:
+    post:
+      tags:
+        - import
+      summary: Apply a previously previewed learner updates CSV import
+      description: >-
+        Refused (400) while the preview had any row error: the import is all or nothing. Works the plan out again against the school's records
+        as they are now, inside one transaction, and answers 409 when it is not the plan that was previewed (a learner archived, a class,
+        stop, activity or house changed, a bus or house filled since): preview the file again. Applying a batch twice returns the first result
+        with `replayed: true`. Only the person who previewed the file may apply it. Needs `resource.import.write` and `resource.learner.read`,
+        and the permission of each group the previewed file has (see the preview).
+      operationId: importLearnerUpdatesApply
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.import.write
+        - resource.learner.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LearnerUpdatesImportApplyRequest"
+      responses:
+        "200":
+          description: Applied
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - result
+                properties:
+                  result:
+                    $ref: "#/components/schemas/LearnerUpdatesImportApplyResult"
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -20436,7 +20827,8 @@ paths:
     get:
       tags:
         - reporting
-      summary: Export school analytics report as JSON or CSV
+      summary: Export school analytics report or full_school archive as JSON, CSV, XLSX or DOCX
+      description: "When `kind=full_school`, exports a record-level school archive across 16 sections (summary, academic years, terms, classes, subjects, staff, learners, guardians, enrolments, marks, attendance, invoices, payments, boarding, exeats, and library loans). `xlsx` returns a multi-sheet workbook (one sheet per section); `json` returns `format_version: 2` structured records; `csv` returns a flattened formula-safe table; `docx` returns a multi-section document. Requires `resource.school_profile.write` for `full_school`."
       operationId: exportAnalyticsReport
       security:
         - bearerAuth: []
@@ -22296,6 +22688,7 @@ paths:
       tags:
         - Reporting
       summary: Enqueue an asynchronous XLSX, DOCX, CSV or JSON report export job
+      description: "When `dataset=full_school`, generates a record-level multi-section school archive (multi-sheet XLSX, `format_version: 2` JSON, flattened formula-safe CSV, or multi-section DOCX) across 16 explicit allowlisted sections (requires `resource.school_profile.write`)."
       parameters:
         - name: tenantId
           in: path
@@ -26478,8 +26871,9 @@ paths:
     get:
       tags:
         - audit
-      summary: The school's audit log (business events, newest first)
-      description: "The school audit log (docs/SCHOOL-AUDIT.md), for a full administrator and for whoever holds the Audit area.
+      summary: A school's audit log (business events, newest first; platform super administrators only)
+      description: "A school's audit log (docs/SCHOOL-AUDIT.md). Schools do not see it: since migration 196 only a platform super
+        administrator holds resource.audit.read (a school administrator and a holder of the Audit area get the audited 403).
         Business events of THIS school only: people and setup, access changes, academic, financial, health, transport,
         communication and operations. Sign-in, session and two-step events, refusals, read events, personal settings and
         every kind of event not listed on purpose are never returned, and neither is the event's `detail` or the IP address:
@@ -29980,6 +30374,7 @@ paths:
       tags:
         - finance
       summary: Bulk import opening arrears balances for learners in a term
+      description: "Adds opening arrears charges to each matched active learner's live invoice for the term (creating the invoice when absent). Duplicate rows within the same batch or matching an existing non-voided arrears import for the same `(term_id, learner_id, amount_minor, reason)` are skipped rather than double-charged. Supports an optional `Idempotency-Key` header for safe client retries."
       operationId: importFinanceArrears
       security:
         - bearerAuth: []
@@ -29989,6 +30384,7 @@ paths:
       x-figbloom-tenantScope: path.tenantId
       parameters:
         - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
         - name: tenantId
           in: path
           required: true
@@ -30016,6 +30412,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/finance/uniform/items:
     get:
       tags:
@@ -34398,6 +34796,12 @@ components:
           format: date
         is_current:
           type: boolean
+        archived_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: When the term was archived (migration 192). Null for a live term.
         created_at:
           type: string
           format: date-time
@@ -46375,6 +46779,197 @@ components:
           type: integer
           minimum: 0
         already_linked:
+          type: integer
+          minimum: 0
+        replayed:
+          type: boolean
+    LearnerUpdatesImportPreviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - csv
+      properties:
+        csv:
+          type: string
+          minLength: 1
+          maxLength: 1000000
+    LearnerUpdatesImportMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - line
+        - message
+      properties:
+        line:
+          type: integer
+          minimum: 0
+          description: The line of the file; 0 for a notice about the whole file.
+        message:
+          type: string
+    LearnerUpdatesImportSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - learners_changed
+        - unchanged_rows
+        - details_changed
+        - class_placed
+        - bus_set
+        - activities_added
+        - houses_allocated
+      properties:
+        learners_changed:
+          type: integer
+          minimum: 0
+          description: Learners something is written for (a learner with several changes counts once).
+        unchanged_rows:
+          type: integer
+          minimum: 0
+          description: Valid rows that change nothing, because every value is already what the school has.
+        details_changed:
+          type: integer
+          minimum: 0
+          description: Learners whose own details (name, home, birth certificate and so on) change.
+        class_placed:
+          type: integer
+          minimum: 0
+          description: Learners given a class (they had none that academic year).
+        bus_set:
+          type: integer
+          minimum: 0
+          description: Learners whose bus route, stop or trip is set.
+        activities_added:
+          type: integer
+          minimum: 0
+          description: Activity memberships added.
+        houses_allocated:
+          type: integer
+          minimum: 0
+          description: Learners given a boarding house and bed (they had none).
+    LearnerUpdatesImportSampleRow:
+      type: object
+      additionalProperties: false
+      required:
+        - line
+        - admission_no
+        - full_name
+        - changes
+      properties:
+        line:
+          type: integer
+          minimum: 1
+        admission_no:
+          type: string
+        full_name:
+          type: string
+        changes:
+          type: array
+          description: 'What changes for this learner, in plain words, for example "Bus: Route 2, Kahawa stop, two way".'
+          items:
+            type: string
+    LearnerUpdatesImportPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - import_id
+        - row_count
+        - valid_count
+        - error_count
+        - errors_truncated
+        - errors
+        - notices_truncated
+        - notices
+        - groups
+        - summary
+        - sample
+      properties:
+        import_id:
+          type: string
+          format: uuid
+        row_count:
+          type: integer
+          minimum: 0
+        valid_count:
+          type: integer
+          minimum: 0
+        error_count:
+          type: integer
+          minimum: 0
+        errors_truncated:
+          type: boolean
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/LearnerUpdatesImportMessage"
+        notices_truncated:
+          type: boolean
+        notices:
+          type: array
+          description: Things worth knowing that do not stop the import (a learner already in another class or house, a stop with no fare band).
+          items:
+            $ref: "#/components/schemas/LearnerUpdatesImportMessage"
+        groups:
+          type: array
+          description: Which groups of columns the file has.
+          items:
+            type: string
+            enum:
+              - details
+              - class
+              - bus
+              - activities
+              - house
+        summary:
+          $ref: "#/components/schemas/LearnerUpdatesImportSummary"
+        sample:
+          type: array
+          description: Up to 20 rows that change something, in file order.
+          items:
+            $ref: "#/components/schemas/LearnerUpdatesImportSampleRow"
+    LearnerUpdatesImportApplyRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - import_id
+      properties:
+        import_id:
+          type: string
+          format: uuid
+    LearnerUpdatesImportApplyResult:
+      type: object
+      additionalProperties: false
+      required:
+        - import_id
+        - learners_changed
+        - unchanged_rows
+        - details_changed
+        - class_placed
+        - bus_set
+        - activities_added
+        - houses_allocated
+      properties:
+        import_id:
+          type: string
+          format: uuid
+        learners_changed:
+          type: integer
+          minimum: 0
+        unchanged_rows:
+          type: integer
+          minimum: 0
+        details_changed:
+          type: integer
+          minimum: 0
+        class_placed:
+          type: integer
+          minimum: 0
+        bus_set:
+          type: integer
+          minimum: 0
+        activities_added:
+          type: integer
+          minimum: 0
+        houses_allocated:
           type: integer
           minimum: 0
         replayed:

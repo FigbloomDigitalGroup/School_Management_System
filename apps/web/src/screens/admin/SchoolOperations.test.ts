@@ -53,7 +53,9 @@ describe("FIG-1883 standalone web cards and modals", () => {
   it("renders DataRetentionCard shell", () => {
     const html = stripHtml(renderToStaticMarkup(createElement(DataRetentionCard, { tenantId: "t1" })));
     expect(html).toContain("Data retention policy");
+    expect(html).toContain("anonymised in place");
     expect(html).toContain("Full school data export");
+    expect(html).toContain("one sheet per area");
   });
 
   it("renders ArrearsCarryForwardModal only when open", () => {

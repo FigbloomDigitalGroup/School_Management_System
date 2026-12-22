@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import { recordSecurityEvent } from "../../modules/audit/audit.js";
+import { allocateLearnerToHouse } from "../../modules/directory/boardingAllocations.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
 import { CURRENCY, toMinor } from "../../modules/finance/money.js";
+import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/idempotency.js";
 import { mayAdminister, requirePermission } from "../../modules/rbac/authorize.js";
 import { conflict, forbidden, notFound, validationError } from "../errors.js";
 import { assertUuid, inTenant } from "../routeKit.js";
@@ -273,6 +276,7 @@ export async function registerSchoolOperationsRoutes(app: FastifyInstance, pool:
   // ---------------------------------------------------------------- finance: arrears bulk import
   app.post("/v1/tenants/:tenantId/finance/arrears/import", async (request, reply) => {
     const { tenantId } = request.params as { tenantId: string };
+    const idempotencyKey = parseIdempotencyKey(request.headers["idempotency-key"]);
     const body = parseOrThrow(ArrearsImportBody, request.body, "term_id, due_on and items (1 to 200) are required");
     for (const item of body.items) {
       if (!item.learner_id && !item.admission_no) {
@@ -281,92 +285,166 @@ export async function registerSchoolOperationsRoutes(app: FastifyInstance, pool:
     }
     const defaultReason = (body.reason ?? "Opening arrears balance").trim();
 
-    const result = await inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
+    const out = await inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.finance.administer", { ip, deferAudit: true });
       await assertRecentAuth(tx, app.appConfig, auth.session.id);
 
-      const term = await tx.query<{ id: string }>(
-        `SELECT id FROM academic_terms WHERE tenant_id = $1 AND id = $2`,
-        [tenantId, body.term_id],
-      );
-      if (!term.rows[0]) throw notFound("Term not found");
-
-      let imported = 0;
-      let totalMinor = 0;
-      const items: Array<{ learner_id: string; invoice_id: string; charge_id: string; amount_minor: number }> = [];
-      const skipped_items: Array<{ index: number; reference: string; reason: string }> = [];
-
-      for (const [index, item] of body.items.entries()) {
-        const learnerRow = item.learner_id
-          ? await tx.query<{ id: string }>(
-              `SELECT id FROM learners WHERE tenant_id = $1 AND id = $2 AND active = true AND archived_at IS NULL`,
-              [tenantId, item.learner_id],
-            )
-          : await tx.query<{ id: string }>(
-              `SELECT id FROM learners WHERE tenant_id = $1 AND lower(admission_no) = lower($2) AND active = true AND archived_at IS NULL`,
-              [tenantId, item.admission_no],
-            );
-        const learnerId = learnerRow.rows[0]?.id;
-        if (!learnerId) {
-          skipped_items.push({
-            index,
-            reference: item.learner_id ?? item.admission_no ?? "",
-            reason: "Active learner not found",
-          });
-          continue;
-        }
-
-        const existingTarget = await tx.query<{ id: string }>(
-          `SELECT id FROM finance_invoices
-            WHERE tenant_id = $1 AND learner_id = $2 AND term_id = $3 AND voided_at IS NULL
-            LIMIT 1 FOR UPDATE`,
-          [tenantId, learnerId, body.term_id],
-        );
-        let invoiceId = existingTarget.rows[0]?.id;
-        if (!invoiceId) {
-          const inserted = await tx.query<{ id: string }>(
-            `INSERT INTO finance_invoices (tenant_id, learner_id, term_id, currency, due_on, created_by)
-             VALUES ($1, $2, $3, $4, $5::date, $6)
-             RETURNING id`,
-            [tenantId, learnerId, body.term_id, CURRENCY, body.due_on, auth.user.id],
+      return runIdempotent(tx, {
+        key: idempotencyKey,
+        config: app.appConfig,
+        routeTemplate: "POST /v1/tenants/:tenantId/finance/arrears/import",
+        fingerprintInput: { tenantId, body },
+        status: 201,
+        execute: async () => {
+          const term = await tx.query<{ id: string }>(
+            `SELECT id FROM academic_terms WHERE tenant_id = $1 AND id = $2`,
+            [tenantId, body.term_id],
           );
-          invoiceId = inserted.rows[0]!.id;
-        }
+          if (!term.rows[0]) throw notFound("Term not found");
 
-        const charge = await tx.query<{ id: string }>(
-          `INSERT INTO finance_charges (tenant_id, invoice_id, amount_minor, reason, created_by)
-           VALUES ($1, $2, $3, $4, $5)
-           RETURNING id`,
-          [tenantId, invoiceId, item.amount_minor, (item.reason ?? defaultReason).trim(), auth.user.id],
-        );
+          // Serialise imports for one school and term so two concurrent identical uploads cannot both pass
+          // the duplicate check below (each would otherwise not see the other's uncommitted rows).
+          await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, [`arrears-import:${tenantId}:${body.term_id}`]);
 
-        imported++;
-        totalMinor += item.amount_minor;
-        items.push({
-          learner_id: learnerId,
-          invoice_id: invoiceId,
-          charge_id: charge.rows[0]!.id,
-          amount_minor: item.amount_minor,
-        });
-      }
+          const batchId = randomUUID();
+          const seenInBatch = new Set<string>();
+          let imported = 0;
+          let totalMinor = 0;
+          const items: Array<{ learner_id: string; invoice_id: string; charge_id: string; amount_minor: number }> = [];
+          const skipped_items: Array<{ index: number; reference: string; reason: string }> = [];
 
-      await recordSecurityEvent(tx, {
-        eventType: "finance.arrears.imported",
-        actorUserId: auth.user.id,
-        tenantId,
-        detail: {
-          termId: body.term_id,
-          imported,
-          skipped: skipped_items.length,
-          totalMinor,
+          for (const [index, item] of body.items.entries()) {
+            const learnerRow = item.learner_id
+              ? await tx.query<{ id: string }>(
+                  `SELECT id FROM learners WHERE tenant_id = $1 AND id = $2 AND active = true AND archived_at IS NULL`,
+                  [tenantId, item.learner_id],
+                )
+              : await tx.query<{ id: string }>(
+                  `SELECT id FROM learners WHERE tenant_id = $1 AND lower(admission_no) = lower($2) AND active = true AND archived_at IS NULL`,
+                  [tenantId, item.admission_no],
+                );
+            const learnerId = learnerRow.rows[0]?.id;
+            const reference = item.learner_id ?? item.admission_no ?? "";
+            if (!learnerId) {
+              skipped_items.push({ index, reference, reason: "Active learner not found" });
+              continue;
+            }
+
+            const itemReason = (item.reason ?? defaultReason).trim();
+            const dedupeKey = `${learnerId}|${item.amount_minor}|${itemReason.toLowerCase()}`;
+            if (seenInBatch.has(dedupeKey)) {
+              skipped_items.push({ index, reference, reason: "Duplicate arrears row in this batch" });
+              continue;
+            }
+
+            const existingTarget = await tx.query<{ id: string }>(
+              `SELECT id FROM finance_invoices
+                WHERE tenant_id = $1 AND learner_id = $2 AND term_id = $3 AND voided_at IS NULL
+                LIMIT 1 FOR UPDATE`,
+              [tenantId, learnerId, body.term_id],
+            );
+            let invoiceId = existingTarget.rows[0]?.id;
+            if (!invoiceId) {
+              const inserted = await tx.query<{ id: string }>(
+                `INSERT INTO finance_invoices (tenant_id, learner_id, term_id, currency, due_on, created_by)
+                 VALUES ($1, $2, $3, $4, $5::date, $6)
+                 RETURNING id`,
+                [tenantId, learnerId, body.term_id, CURRENCY, body.due_on, auth.user.id],
+              );
+              invoiceId = inserted.rows[0]!.id;
+            }
+
+            const already = await tx.query<{ id: string }>(
+              `SELECT ai.id
+                 FROM finance_arrears_imports ai
+                 JOIN finance_charges c ON c.id = ai.charge_id AND c.tenant_id = ai.tenant_id
+                WHERE ai.tenant_id = $1
+                  AND ai.term_id = $2
+                  AND ai.learner_id = $3
+                  AND ai.amount_minor = $4
+                  AND lower(btrim(ai.reason)) = lower(btrim($5))
+                  AND c.voided_at IS NULL
+                LIMIT 1`,
+              [tenantId, body.term_id, learnerId, item.amount_minor, itemReason],
+            );
+            if (already.rows[0]) {
+              seenInBatch.add(dedupeKey);
+              skipped_items.push({
+                index,
+                reference,
+                reason: "Duplicate arrears already imported for this learner in this term",
+              });
+              continue;
+            }
+
+            const charge = await tx.query<{ id: string }>(
+              `INSERT INTO finance_charges (tenant_id, invoice_id, amount_minor, reason, created_by)
+               VALUES ($1, $2, $3, $4, $5)
+               RETURNING id`,
+              [tenantId, invoiceId, item.amount_minor, itemReason, auth.user.id],
+            );
+            const chargeId = charge.rows[0]!.id;
+
+            await tx.query(
+              `INSERT INTO finance_arrears_imports
+                 (tenant_id, batch_id, term_id, learner_id, invoice_id, charge_id, amount_minor, reason, created_by)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+              [tenantId, batchId, body.term_id, learnerId, invoiceId, chargeId, item.amount_minor, itemReason, auth.user.id],
+            );
+
+            seenInBatch.add(dedupeKey);
+            imported++;
+            totalMinor += item.amount_minor;
+            items.push({ learner_id: learnerId, invoice_id: invoiceId, charge_id: chargeId, amount_minor: item.amount_minor });
+          }
+
+          await recordSecurityEvent(tx, {
+            eventType: "finance.arrears.imported",
+            actorUserId: auth.user.id,
+            tenantId,
+            detail: {
+              batchId,
+              termId: body.term_id,
+              imported,
+              skipped: skipped_items.length,
+              totalMinor,
+            },
+            ip,
+          });
+
+          return {
+            value: { imported, skipped: skipped_items.length, total_minor: totalMinor, items, skipped_items },
+            resourceType: "finance_arrears_import_batch",
+            resourceId: batchId,
+          };
         },
-        ip,
+        replay: async (_resourceType, resourceId) => {
+          const rows = await tx.query<{
+            learner_id: string;
+            invoice_id: string;
+            charge_id: string;
+            amount_minor: string;
+          }>(
+            `SELECT learner_id, invoice_id, charge_id, amount_minor::text
+               FROM finance_arrears_imports
+              WHERE tenant_id = $1 AND batch_id = $2
+              ORDER BY created_at ASC, id ASC`,
+            [tenantId, resourceId],
+          );
+          const items = rows.rows.map((r) => ({
+            learner_id: r.learner_id,
+            invoice_id: r.invoice_id,
+            charge_id: r.charge_id,
+            amount_minor: toMinor(r.amount_minor),
+          }));
+          const totalMinor = items.reduce((sum, item) => sum + item.amount_minor, 0);
+          return { imported: items.length, skipped: 0, total_minor: totalMinor, items, skipped_items: [] };
+        },
       });
-
-      return { imported, skipped: skipped_items.length, total_minor: totalMinor, items, skipped_items };
     });
 
-    return reply.status(201).send(result);
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
   });
 
   // ---------------------------------------------------------------- learners: NEMIS export & identifier sync
@@ -1060,53 +1138,15 @@ export async function registerSchoolOperationsRoutes(app: FastifyInstance, pool:
 
     const created = await inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.learner.write", { ip, deferAudit: true });
-      const house = await tx.query<{ id: string; capacity: number; active: boolean }>(
-        `SELECT id, capacity, active FROM boarding_houses WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
-        [tenantId, body.house_id],
-      );
-      if (!house.rows[0] || !house.rows[0].active) throw notFound("Active boarding house not found");
-
-      const learner = await tx.query<{ id: string }>(
-        `SELECT id FROM learners WHERE tenant_id = $1 AND id = $2 AND active = true`,
-        [tenantId, body.learner_id],
-      );
-      if (!learner.rows[0]) throw notFound("Active learner not found");
-
-      const existing = await tx.query<{ id: string }>(
-        `SELECT id FROM boarding_allocations WHERE tenant_id = $1 AND learner_id = $2 AND status = 'active' LIMIT 1`,
-        [tenantId, body.learner_id],
-      );
-      if (existing.rows[0]) throw conflict("Learner already has an active boarding allocation");
-
-      const occupied = await tx.query<{ cnt: string }>(
-        `SELECT COUNT(*)::text AS cnt FROM boarding_allocations WHERE tenant_id = $1 AND house_id = $2 AND status = 'active'`,
-        [tenantId, body.house_id],
-      );
-      if (Number(occupied.rows[0]?.cnt ?? "0") >= house.rows[0].capacity) {
-        throw conflict("Boarding house is at full capacity");
-      }
-
-      const inserted = await tx.query<{
-        id: string;
-        house_id: string;
-        learner_id: string;
-        academic_year_id: string | null;
-        bed_label: string;
-        allocated_at: Date;
-        status: "active";
-        notes: string | null;
-      }>(
-        `INSERT INTO boarding_allocations (tenant_id, house_id, learner_id, academic_year_id, bed_label, notes, allocated_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING id, house_id, learner_id, academic_year_id, bed_label, allocated_at, status, notes`,
-        [tenantId, body.house_id, body.learner_id, body.academic_year_id ?? null, body.bed_label, body.notes ?? null, auth.user.id],
-      );
-      const alloc = inserted.rows[0]!;
-      await recordSecurityEvent(tx, {
-        eventType: "boarding.allocation.created",
-        actorUserId: auth.user.id,
+      // The allocation itself (house lock, learner and duplicate checks, capacity, insert, audit event) is shared with the learner updates CSV import.
+      const alloc = await allocateLearnerToHouse(tx, {
         tenantId,
-        detail: { allocationId: alloc.id, houseId: body.house_id, learnerId: body.learner_id },
+        actorUserId: auth.user.id,
+        houseId: body.house_id,
+        learnerId: body.learner_id,
+        academicYearId: body.academic_year_id ?? null,
+        bedLabel: body.bed_label,
+        notes: body.notes ?? null,
         ip,
       });
       return {

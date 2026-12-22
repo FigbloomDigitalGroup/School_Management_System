@@ -30,6 +30,8 @@ export {
   IMPORT_BATCH_ROWS, peopleErrorText, readableApiError, type NewStaffMember, type NewGuardianContact, type ImportLearnerRow, type ImportOutcome, type ImportProblem,
   GUARDIAN_IMPORT_COLUMNS, guardianImportTemplate, apiPreviewGuardianImport, apiApplyGuardianImport,
   type GuardianImportPreview, type GuardianImportResult, type GuardianImportRow,
+  LEARNER_UPDATES_COLUMNS, LEARNER_UPDATES_APPLY_TIMEOUT_MS, LEARNER_UPDATES_MAX_CHANGES, learnerUpdatesImportTemplate, apiPreviewLearnerUpdatesImport, apiApplyLearnerUpdatesImport,
+  type LearnerUpdatesImportPreview, type LearnerUpdatesImportResult, type LearnerUpdatesGroup,
 } from "./peopleApi";
 export {
   apiInviteStaff, apiRevokeStaffInvitation, apiInviteGuardian, apiListGuardianInvitations, apiRevokeGuardianInvitation, apiIssueMemberReset,
@@ -150,7 +152,6 @@ export { apiArchiveLearningMaterial, apiCreateLearningMaterial, apiSetLearningMa
 export { visitFromApi, apiSubscribeVisits } from "./visitorsApi";
 export * from "./storageApi";
 export { apiFetchMyHomework, apiCreateHomework, apiFetchHomeworkSubjectsForClass } from "./homeworkApi";
-export { auditEventFromApi, API_AUDIT_SEARCH_MAX, AUDIT_SYSTEM_ACTOR } from "./auditApi";
 export { apiCreateStudentAccount, apiFetchStudentAccountStatuses, STUDENT_ACCOUNT_STATUS_CONCURRENCY } from "./studentAccountsApi";
 
 export * from "./orgSignupApi";
@@ -160,4 +161,8 @@ export * from "./bankReconciliationApi";
 export * from "./invoiceDeliveryApi";
 export * from "./teacherReportsApi";
 export * from "./uniformApi";
+export {
+  apiFetchOldImportContext, apiCheckOldBalances, apiImportOldBalances, OLD_BALANCES_PER_CALL,
+  type OldImportContext, type OldImportLearner, type OldImportStop, type OldImportTerm, type OldBalanceCheck, type OldBalancesResult,
+} from "./oldSystemImportApi";
 export * from "./invoiceActionsApi";

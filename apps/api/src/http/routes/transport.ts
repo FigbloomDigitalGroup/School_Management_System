@@ -17,11 +17,13 @@ import {
 
   createRoute,
   createVehicle,
+  getLearnerTransport,
   listRoutes,
   listVehicleLocations,
   listVehicles,
   recordVehicleLocation,
   startTrip,
+  unassignLearnerTransport,
 } from "../../modules/transport/transport.js";
 import { finishTrip, recordTripStarted } from "../../modules/transport/operations.js";
 import { assertUuid, inTenant, pageFrom } from "../routeKit.js";
@@ -212,6 +214,31 @@ export async function registerTransportRoutes(app: FastifyInstance, pool: AppPoo
       });
     });
     return reply.status(200).send({ assignment });
+  });
+
+  // The bus one learner rides now (the record the PUT above answers), or null: what Manage learner needs to show the learner's bus and to
+  // know whether there is anything to take off. The office only. The permission is checked before the path id is read, so a refused caller
+  // never learns a 400.
+  app.get(`${P}/learner-transport/:learnerId`, async (request) => {
+    const params = request.params as { tenantId: string; learnerId: string };
+    const assignment = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.transport.read", { ip, deferAudit: true });
+      assertUuid(params.learnerId, "learnerId");
+      return getLearnerTransport(tx, { tenantId: params.tenantId, learnerId: params.learnerId });
+    });
+    return { assignment };
+  });
+
+  // Takes a learner off the bus ("Doesn't take the bus" in Manage learner). 204 whether or not the learner was on one (idempotent; only a
+  // real removal is audited), 404 for a learner who is not in this school.
+  app.delete(`${P}/learner-transport/:learnerId`, async (request, reply) => {
+    const params = request.params as { tenantId: string; learnerId: string };
+    await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.transport.write", { ip, deferAudit: true });
+      assertUuid(params.learnerId, "learnerId");
+      await unassignLearnerTransport(tx, { tenantId: params.tenantId, learnerId: params.learnerId, actorUserId: auth.user.id });
+    });
+    return reply.status(204).send();
   });
 
   app.post(`${P}/trips`, async (request, reply) => {

@@ -121,7 +121,7 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "school_audit_events(text,timestamp with time zone,text,timestamp with time zone,uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "security_audit_events has no SELECT grant: the business events of the school of the request (tenant from app.tenant_id, no tenant argument; refused without a school and an account); sign-in, session, two-step, refusal, read and unlisted events are never returned, nor the detail and ip columns; at most 201 rows" },
   "transport_fanout_notifications(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "tenant-bound fan-out of a trip event to linked guardian accounts (deduplicated); guardian_accounts is owner-only" },
   "worker_prune_vehicle_locations(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded privacy retention cleanup for expired GPS locations" },
-  "worker_enforce_retention_policies(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded cleanup of departed visitor logs past configured school_retention_policies when auto_archive_enabled is true" },
+  "worker_enforce_retention_policies(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded retention cleanup (departed visitor logs, departed-learner PII anonymisation, old attendance rows) past configured school_retention_policies when auto_archive_enabled is true" },
   "auth_mfa_state(uuid,uuid,text[])": { secdef: true, grantees: ["figbloom_app"], why: "identity-level MFA decision (required / assured / enrolled) for one session; the one enforcement query" },
   "mfa_clear_own_assurance()": { secdef: true, grantees: ["figbloom_app"], why: "drops MFA assurance on the caller's own sessions when the factor is disabled" },
   "mfa_admin_reset(uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "audited lost-device reset by an authorised administrator; never self, never a peer administrator" },
@@ -482,7 +482,7 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 043 (remediation batch 2).
   "finance_payments_no_not_sent()": { secdef: false, grantees: [], why: "trigger; an unacknowledged prompt is never recorded as not sent (only the provider's own answer fails a prompt)" },
   // Migration 037 (finance core). All invoker functions: RLS applies.
-  "finance_school_today(uuid)": { secdef: false, grantees: ["figbloom_app", "figbloom_worker"], why: "the school's local date for invoice status" },
+  "finance_school_today(uuid)": { secdef: true, grantees: ["figbloom_app", "figbloom_worker"], why: "the school's local date for invoice status; made SECURITY DEFINER in 194 (with tenant-binding check for figbloom_worker) so async exports do not require granting tenants SELECT to the worker" },
   "finance_invoice_status(bigint,bigint,date,date)": { secdef: false, grantees: ["figbloom_app", "figbloom_worker"], why: "SQL twin of money.ts invoiceStatus (agreement tested)" },
   "finance_invoices_recompute()": { secdef: false, grantees: [], why: "trigger; derives an invoice's totals from lines, live charges, adjustments and successful payments" },
   "finance_touch_invoice()": { secdef: false, grantees: [], why: "trigger; a change to a source row recomputes its invoice" },
@@ -690,6 +690,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "auth_rehash_password(uuid,text,text)",
   "auth_session_idle_seconds(uuid)",
   "finance_ops_snapshot()",
+  "finance_school_today(uuid)",
   "platform_usage_counts()",
   "platform_incidents_list(uuid,text,timestamp with time zone,uuid,integer)",
   "platform_incident_declare(text,text,text,integer)",

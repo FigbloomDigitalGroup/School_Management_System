@@ -76,17 +76,22 @@ describe("schoolOperationsApi (FIG-1883)", () => {
         body: { imported: 1, skipped: 0, total_minor: 250000, items: [], skipped_items: [] },
       },
     });
-    const res = await apiImportArrears(T, {
-      term_id: "term-1",
-      due_on: "2027-02-01",
-      items: [{ admission_no: "ADM-001", amount_minor: 250000 }],
-    });
+    const res = await apiImportArrears(
+      T,
+      {
+        term_id: "term-1",
+        due_on: "2027-02-01",
+        items: [{ admission_no: "ADM-001", amount_minor: 250000 }],
+      },
+      { idempotencyKey: "arrears-import-key-1" },
+    );
     expect(res.imported).toBe(1);
     expect(api.calls[0]?.body).toEqual({
       term_id: "term-1",
       due_on: "2027-02-01",
       items: [{ admission_no: "ADM-001", amount_minor: 250000 }],
     });
+    expect(api.calls[0]?.headers["idempotency-key"]).toBe("arrears-import-key-1");
   });
 
   it("exports and updates learner NEMIS fields", async () => {

@@ -83,7 +83,7 @@ describe("the console menus", () => {
 
   it("keep the full administrators' pages together under School, sign-in invitations beside access", () => {
     const school = groupNav(NAV.school_admin).find((s) => s.label === "School");
-    expect(school?.items.map((i) => i.to)).toEqual(["admin/reports", "admin/settings", "admin/access", "admin/sign-in-invitations", "admin/audit"]);
+    expect(school?.items.map((i) => i.to)).toEqual(["admin/reports", "admin/settings", "admin/access", "admin/sign-in-invitations"]);
   });
 
   it("tell a school admin's two exam pages and two report pages apart by name", () => {

@@ -754,13 +754,19 @@ export async function restoreLearner(
   }>(
     `UPDATE learners
         SET active = true, archived_at = NULL, departure_reason = NULL, updated_at = now()
-      WHERE id = $1 AND tenant_id = $2 AND active = false
+      WHERE id = $1 AND tenant_id = $2 AND active = false AND anonymized_at IS NULL
       RETURNING ${SELECT_COLS}`,
     [input.learnerId, input.tenantId],
   );
   const row = result.rows[0];
   if (!row) {
-    const existing = await getLearnerById(db, input);
+    const check = await db.query<{ active: boolean; anonymized_at: Date | string | null }>(
+      `SELECT active, anonymized_at FROM learners WHERE id = $1 AND tenant_id = $2`,
+      [input.learnerId, input.tenantId],
+    );
+    const existing = check.rows[0];
+    if (!existing) throw notFound("Learner not found");
+    if (existing.anonymized_at !== null) throw conflict("An anonymised learner cannot be restored");
     if (existing.active) throw validationError("Learner is not archived");
     throw notFound("Learner not found");
   }

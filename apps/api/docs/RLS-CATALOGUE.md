@@ -127,7 +127,7 @@ no mode GUC and no application-settable bypass.
 | `transport_routes` | tenant | same | 057 | `stage13.transport` |
 | `route_stops` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial` |
 | `vehicle_assignments` | tenant | same | 057 | `stage13.transport` |
-| `learner_transport` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial` |
+| `learner_transport` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial`, `transport.learnerUnassign` (policy unchanged; migration 193 only grants DELETE) |
 | `trips` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial` |
 | `trip_events` | tenant (append-only: `SELECT, INSERT` only) | same | 086 | `transport.operations` |
 | `trip_event_corrections` | tenant (append-only: `SELECT, INSERT` only; a child's drop-off or not-here mark taken back; `UNIQUE (event_id)`; composite keys to the trip, the event and the learner) | same | 139 | `fleet.reads` |
@@ -184,7 +184,8 @@ no mode GUC and no application-settable bypass.
 | `library_loans` | tenant (`SELECT, INSERT` + column-level `UPDATE (status, returned_at, returned_by, condition_note)`; no `DELETE`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
 | `boarding_houses` | tenant (`SELECT, INSERT` + column-level `UPDATE (name, gender, capacity, patron_user_id, active, updated_at)`; no `DELETE`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
 | `boarding_allocations` | tenant (`SELECT, INSERT` + column-level `UPDATE (status, vacated_at, bed_label, notes, updated_at)`; partial unique active index per `(tenant_id, learner_id)`) | same | 173 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
-| `school_retention_policies` | tenant (`SELECT, INSERT` + column-level `UPDATE (audit_retention_days, attendance_retention_days, finance_retention_days, learner_records_retention_days, visitor_log_retention_days, auto_archive_enabled, updated_by, updated_at)`; no `DELETE`; `tenant_id` primary key) | same | 174 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
+| `school_retention_policies` | tenant (`SELECT, INSERT` + column-level `UPDATE (audit_retention_days, attendance_retention_days, finance_retention_days, learner_records_retention_days, visitor_log_retention_days, auto_archive_enabled, updated_by, updated_at)`; no `DELETE`; `tenant_id` primary key; worker `SELECT` via `school_retention_policies_worker_select` from 194) | same | 174, 194 | `schoolOperations.fig1883`, `stage910.rlsCatalogue` |
+| `finance_arrears_imports` | tenant (`SELECT, INSERT` only; append-only arrears import batch ledger for duplicate detection and `Idempotency-Key` replay; no `UPDATE`, no `DELETE`) | same | 194 | `fig1883.exportRetentionArrears`, `stage910.rlsCatalogue` |
 
 Not in this table on purpose: `security_audit_events` carries `tenant_id` for attribution but is an
 append-only log; the runtime role holds `INSERT` only (asserted in `phase3.runtimeIsolation`). Identity-plane
@@ -255,6 +256,14 @@ write path is the definer function `auth_update_own_profile()`); the object-link
 `finance_payment_proofs`, whose guard trigger refuses any change outside the review columns, so its link is set on `INSERT`); and
 `org_school_admins()` (164: a definer reader, no table). 163 adds only permission rows. 165 narrows what 158 and 160 granted on the
 new tables to column-level `UPDATE` (and archives `staff_subjects` rows instead of deleting them).
+
+Migration 194 (`FIG-1883`) adds `learners.anonymized_at` (no `UPDATE` grant to `figbloom_app`; written only by `worker_enforce_retention_policies`),
+the append-only `finance_arrears_imports` table above, and read-only `figbloom_worker` `SELECT` grants with tenant-bound `*_worker_select` policies
+(matching migration 091: `FOR ALL TO figbloom_worker USING (tenant_id = app_current_tenant_id()) WITH CHECK (tenant_id = app_current_tenant_id())`,
+with `SELECT` only) on the 25 existing forced-RLS tables read by async `full_school` exports: `school_retention_policies`, `academic_years`,
+`subjects`, `guardians`, `guardian_links`, `class_memberships`, `mark_entries`, `attendance_afternoon`, `early_sign_outs`, `boarding_houses`, `boarding_allocations`,
+`learner_exeats`, `library_books`, `library_loans`, `school_memberships`, `vehicles`, `transport_routes`, `inventory_items`, `leave_requests`,
+`gate_visits`, `sick_bay_visits`, `cbe_assessments`, `report_card_publications`, `learner_competency_ratings`, and `learning_areas`.
 
 ## Updating this file
 

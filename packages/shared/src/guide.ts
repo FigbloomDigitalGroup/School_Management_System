@@ -47,7 +47,6 @@ export const PAGE_ABOUT: Record<string, string> = {
   "admin/access": "Access & roles: make roles from admin areas (or use presets such as Bursar or Deputy) and give them to teachers or staff on their card in Students & staff.",
   "admin/sign-in-invitations": "Sign-in invitations: who has not been invited or has not signed in yet (staff, guardians, learners), then invite everyone who has not been invited, or send again to those whose invitation ran out; learners get logins on a printable slip.",
   "admin/behaviour": "The behaviour log: every merit, demerit and serious incident in the school, filtered by class, kind, category, date or teacher; what was done about each incident; and the points settings (mode, starting balance, reset, categories, thresholds, what parents see).",
-  "admin/audit": "The audit log: every change in the school, who made it and when. Read only.",
   "admin/assistant": "The School assistant: a checklist of what is set up and what is left, and a chat that sets up classes, subjects, a term, exams and fee items, or explains how to do the rest.",
   "admin/account": "Your own name, phone, photo and password.",
   "admin/leave-to-approve": "Leave applications from Figbloom HR waiting on you: open one, see its document, approve or decline it with a comment. HR decides whose turn it is.",

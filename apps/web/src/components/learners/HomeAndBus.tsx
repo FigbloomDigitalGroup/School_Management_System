@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   assignStudentToRoute, describeSuggestion, fetchLearnerHomeAndTransport, listRoutesWithStops, setLearnerHome, stopNameFor, suggestRouteForHome,
-  type LatLngPoint, type PlanRoute, type RouteSuggestion,
+  type LatLngPoint, type PlanRoute, type RouteSuggestion, type UnpositionedStop,
 } from "@figbloom/shared";
 import { Button } from "../ui/Button";
 import type { ToastFn } from "../ui/Toast";
+import { decideBusChange, type CurrentBus } from "../../lib/homeBusChange";
 import { useAsync } from "../../lib/useAsync";
 import { HomePinPicker } from "./HomePinPicker";
 
@@ -31,7 +32,16 @@ export interface HomeBusValue {
 
 export const EMPTY_HOME_BUS: HomeBusValue = { address: "", landmark: "", pin: null, bus: { mode: "auto" } };
 
-type Routes = (PlanRoute & { stops: { id: string; name: string; lat: number; lng: number; sequence: number }[] })[];
+type Routes = (PlanRoute & {
+  stops: { id: string; name: string; lat: number; lng: number; sequence: number }[];
+  /** the route's stops that were never pinned on the map: a learner can still ride from one, so the stop list names them */
+  unpositioned?: UnpositionedStop[];
+})[];
+
+/** Every stop of a route a learner can be at, in order: the pinned ones and the ones never pinned. */
+function pickableStops(route: Routes[number]): { id: string; name: string; sequence: number }[] {
+  return [...route.stops, ...(route.unpositioned ?? [])].sort((a, b) => a.sequence - b.sequence);
+}
 
 /** What a choice comes to, given the school's routes as they are. null: no bus. */
 export function planBus(value: HomeBusValue, routes: Routes, childName: string):
@@ -52,7 +62,11 @@ export function planBus(value: HomeBusValue, routes: Routes, childName: string):
   return { routeId, stopId: stopId || null };
 }
 
-/** Write the bus part of a choice for a learner who already exists. */
+/**
+ * Write the bus part of a choice for a learner who already exists. A null plan takes the learner OFF the bus (it removes their route, stop and
+ * trip), so only pass null when that is meant: Manage learner decides it with `decideBusChange` (lib/homeBusChange.ts), and adding a learner
+ * never calls this without a plan.
+ */
 export async function saveBus(studentId: string, plan: ReturnType<typeof planBus>): Promise<void> {
   if (!plan) { await assignStudentToRoute({ studentId, routeId: null }); return; }
   const s = plan.suggestion;
@@ -67,13 +81,15 @@ export function useSchoolRoutes(tenantId: string | null, reloadKey = 0) {
   return useAsync(() => (tenantId ? listRoutesWithStops(tenantId) : Promise.resolve([] as Awaited<ReturnType<typeof listRoutesWithStops>>)), [tenantId, reloadKey]);
 }
 
-export function HomeAndBusFields({ value, onChange, routes, boarding, childName, compact }: {
+export function HomeAndBusFields({ value, onChange, routes, boarding, childName, compact, busNote }: {
   value: HomeBusValue;
   onChange: (v: HomeBusValue) => void;
   routes: Routes;
   boarding: boolean;
   childName: string;
   compact?: boolean;
+  /** Said instead of the School bus choice when it cannot be offered (the learner's bus could not be read), so nothing misleading is shown. */
+  busNote?: string;
 }) {
   const set = (patch: Partial<HomeBusValue>) => onChange({ ...value, ...patch });
   const nearby = useMemo(() => routes.flatMap((r) => r.stops.map((s) => ({ lat: s.lat, lng: s.lng, name: `${r.name}: ${s.name}` }))), [routes]);
@@ -100,6 +116,8 @@ export function HomeAndBusFields({ value, onChange, routes, boarding, childName,
 
       {boarding ? (
         <p className="text-[12px] text-ink-muted">Boarders don't ride the school bus day to day, so no route is set.</p>
+      ) : busNote ? (
+        <p className="text-[12px] text-ink-muted">{busNote}</p>
       ) : (
         <div className="grid gap-1.5">
           <span className={label}>School bus</span>
@@ -126,7 +144,7 @@ export function HomeAndBusFields({ value, onChange, routes, boarding, childName,
               >
                 {value.pin && <option value="suggested">Nearest stop, or a new one at home</option>}
                 <option value="">No stop yet</option>
-                {pickedRoute.stops.map((s) => <option key={s.id} value={s.id}>{s.sequence}. {s.name}</option>)}
+                {pickableStops(pickedRoute).map((s) => <option key={s.id} value={s.id}>{s.sequence}. {s.name}</option>)}
               </select>
             )}
           </div>
@@ -145,7 +163,7 @@ function BusPlanNote({ value, plan, routes }: { value: HomeBusValue; plan: Retur
   else if (plan?.suggestion) text = describeSuggestion(plan.suggestion);
   else if (plan) {
     const route = routes.find((r) => r.id === plan.routeId);
-    const stop = route?.stops.find((s) => s.id === plan.stopId);
+    const stop = route ? pickableStops(route).find((s) => s.id === plan.stopId) : undefined;
     text = stop ? `Rides ${route?.name} from ${stop.name}.` : `Rides ${route?.name ?? "this route"}; no stop picked yet.`;
   } else text = "Not on a bus route.";
   return <p className="text-[12px] text-ink-muted">{text}</p>;
@@ -177,7 +195,18 @@ export function HomeAndBusEditor({ tenantId, studentId, childName, toast }: {
     setSaving(true);
     try {
       await setLearnerHome(studentId, { lat: value.pin?.lat ?? null, lng: value.pin?.lng ?? null, landmark: value.landmark.trim() || null, address: value.address.trim() });
-      if (!stored.home.boarding) await saveBus(studentId, planBus(value, routes, childName));
+      if (!stored.home.boarding) {
+        // Only a real change is sent: "Doesn't take the bus" takes a rider off (the one thing that removes anything), a route and stop the
+        // learner already has send nothing, and a choice that came to no route (no pin yet) leaves the bus alone. When the learner's bus
+        // could not be read the choice is not even offered (see busNote below) and nothing is taken off. See lib/homeBusChange.ts.
+        const plan = planBus(value, routes, childName);
+        const current: CurrentBus = stored.transport_known
+          ? { known: true, ride: stored.transport ? { routeId: stored.transport.route_id, stopId: stored.transport.stop_id } : null }
+          : { known: false };
+        const change = decideBusChange({ mode: value.bus.mode, plan, current });
+        if (change === "assign") await saveBus(studentId, plan);
+        else if (change === "unassign") await assignStudentToRoute({ studentId, routeId: null });
+      }
       toast("Home and bus saved.");
       setReload((k) => k + 1);
     } catch (err) {
@@ -196,7 +225,10 @@ export function HomeAndBusEditor({ tenantId, studentId, childName, toast }: {
         <p className="text-small text-ink-faint">Loading…</p>
       ) : (
         <>
-          <HomeAndBusFields value={value} onChange={setValue} routes={routes} boarding={stored.home.boarding} childName={childName} compact />
+          <HomeAndBusFields
+            value={value} onChange={setValue} routes={routes} boarding={stored.home.boarding} childName={childName} compact
+            busNote={stored.transport_known ? undefined : "Which bus this learner rides is shown and changed by people with transport access."}
+          />
           <Button variant="primary" className="mt-3" onClick={() => void save()} disabled={saving}>
             {saving ? "Saving…" : "Save home and bus"}
           </Button>

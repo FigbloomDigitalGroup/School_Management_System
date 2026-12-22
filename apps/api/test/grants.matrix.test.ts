@@ -156,7 +156,9 @@ const EXPECTED: Record<string, string[]> = {
   transport_routes: ["INSERT", "SELECT"],
   route_stops: ["INSERT", "SELECT"],
   vehicle_assignments: ["INSERT", "SELECT"],
-  learner_transport: ["INSERT", "SELECT"],
+  // Migration 193: a learner is taken off the bus by deleting the one row that says which route they ride (a junction, like activity_members;
+  // no money in it, audited as transport.learner.unassigned). UPDATE stays column-level (route_id, stop_id, trip).
+  learner_transport: ["DELETE", "INSERT", "SELECT"],
   trips: ["INSERT", "SELECT"],
   trip_events: ["INSERT", "SELECT"],
   // Migration 139 (W2.5): a child's mark taken back is a row beside the event, never an edit of it: append-only like the ledger.
@@ -205,6 +207,7 @@ const EXPECTED: Record<string, string[]> = {
   boarding_houses: ["INSERT", "SELECT"],
   boarding_allocations: ["INSERT", "SELECT"],
   school_retention_policies: ["INSERT", "SELECT"],
+  finance_arrears_imports: ["INSERT", "SELECT"],
 };
 
 /** Stage 12: columns figbloom_app may UPDATE on announcements (identity/provenance never listed). */
@@ -396,6 +399,8 @@ const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
  * Identity/provenance columns (id, tenant_id, created_*) must never appear.
  */
 const EXPECTED_ACADEMICS_079_UPDATE_COLUMNS: Record<string, string[]> = {
+  // Migration 029 granted (label, starts_on, ends_on, is_current, updated_at); migration 192 adds archived_at (archive a term). Nothing else.
+  academic_terms: ["archived_at", "ends_on", "is_current", "label", "starts_on", "updated_at"],
   classes: [
     "active",
     "archived_at",

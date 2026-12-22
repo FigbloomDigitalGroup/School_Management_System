@@ -7,11 +7,12 @@ import { loadSpec, responseSchema, validate } from "./support/openapiConformance
 import { createTestApp, type FixtureIds } from "./support.js";
 
 /**
- * The school's audit log (docs/SCHOOL-AUDIT.md, migration 106), through the real figbloom_app login. Negative first: who may
- * not read it (a parent, a student, a driver, a teacher without the Audit area, a holder of another area, another school's
- * administrator, an archived member, a suspended school, a disabled account, anonymous), what is never returned (sign-in, session
- * and two-step events, refusals, read events, personal settings, other schools' events, the detail and the IP address), and that
- * every event kind the code writes has been classified on purpose.
+ * A school's audit log (docs/SCHOOL-AUDIT.md, migrations 106 and 196), through the real figbloom_app login. Schools do not see it
+ * (migration 196): negative first, nobody at the school may read it (a school administrator, of this school or another, a teacher
+ * holding the Audit area, a holder of another area, a teacher, a parent, a student, a driver; a disabled account and anonymous);
+ * only a platform super administrator does. Then what is never returned (sign-in, session and two-step events, refusals, read
+ * events, personal settings, other schools' events, the detail and the IP address), and that every event kind the code writes has
+ * been classified on purpose.
  */
 
 type Ctx = Awaited<ReturnType<typeof createTestApp>>;
@@ -134,6 +135,7 @@ describe("school audit log", () => {
     tok.parent = await login(A, "PT-0001");
     tok.student = await login(A, "ST-0001");
     tok.driver = await login(A, "DR-0001");
+    tok.super = (await ctx.app.inject({ method: "POST", url: "/v1/auth/login/email", payload: { email: "super@example.com", password: "correct-horse-battery" } })).json().token;
 
     // School A: the visible events (actor = the administrator, or null for the system one), the hidden ones, all with a secret detail and an IP.
     for (const [i, [type]] of VISIBLE.entries()) {
@@ -151,58 +153,37 @@ describe("school audit log", () => {
   });
 
   describe("who may read it", () => {
-    it("a parent, a student, a driver, a teacher without the Audit area and a holder of another area get the audited 403", async () => {
-      for (const who of ["parent", "student", "driver", "teacher", "teacherA", "feesTeacher"]) {
+    it("nobody at the school: a school administrator, a teacher holding the Audit area, a holder of another area, a teacher, a parent, a student and a driver get the audited 403", async () => {
+      for (const who of ["admin", "auditTeacher", "feesTeacher", "teacher", "teacherA", "parent", "student", "driver"]) {
         const res = await get(who);
         expect(res.statusCode, who).toBe(403);
         expect(res.json().error.code).toBe("forbidden");
       }
-      const audit = await q(
-        `SELECT 1 FROM security_audit_events WHERE actor_user_id = $1 AND event_type = 'rbac.permission.denied' AND detail->>'permission' = 'resource.audit.read'`,
-        [ids.parentA],
-      );
-      expect(audit.rowCount).toBeGreaterThan(0);
+      // another school's administrator, in their own school and in this one
+      expect((await get("adminB", "", { tenant: ids.tenantB })).statusCode).toBe(403);
+      expect((await get("adminB")).statusCode).toBe(403);
+      for (const user of [ids.adminA, id.teacher2, ids.parentA]) {
+        const audit = await q(
+          `SELECT 1 FROM security_audit_events WHERE actor_user_id = $1 AND event_type = 'rbac.permission.denied' AND detail->>'permission' = 'resource.audit.read'`,
+          [user],
+        );
+        expect(audit.rowCount, user).toBeGreaterThan(0);
+      }
     });
 
-    it("anonymous gets 401, a disabled account 401, an archived member and a suspended school 403", async () => {
+    it("the school's own grants cannot open it: the school_admin role row is gone (migration 196) and the super_admin one stays", async () => {
+      expect((await q(`SELECT 1 FROM role_permissions WHERE role = 'school_admin' AND permission_code = 'resource.audit.read'`)).rowCount).toBe(0);
+      expect((await q(`SELECT 1 FROM role_permissions WHERE role = 'super_admin' AND permission_code = 'resource.audit.read'`)).rowCount).toBe(1);
+    });
+
+    it("a platform super administrator reads it; anonymous gets 401, and so does a disabled account", async () => {
+      expect(types(await events("super", "?limit=200")).length).toBe(VISIBLE.length);
       expect((await ctx.app.inject({ method: "GET", url: `/v1/tenants/${ids.tenantA}${path}` })).statusCode).toBe(401);
       await whileChanged(
         `UPDATE users SET status = 'disabled' WHERE id = $1`,
         `UPDATE users SET status = 'active' WHERE id = $1`,
-        [ids.adminA],
-        async () => expect((await get("admin")).statusCode).toBe(401),
-      );
-      await whileChanged(
-        `UPDATE school_memberships SET archived_at = now() WHERE user_id = $1 AND tenant_id = $2`,
-        `UPDATE school_memberships SET archived_at = NULL WHERE user_id = $1 AND tenant_id = $2`,
-        [ids.adminA, ids.tenantA],
-        async () => expect((await get("admin")).statusCode).toBe(403),
-      );
-      await whileChanged(
-        `UPDATE tenants SET status = 'suspended' WHERE id = $1`,
-        `UPDATE tenants SET status = 'active' WHERE id = $1`,
-        [ids.tenantA],
-        async () => expect((await get("admin")).statusCode).toBe(403),
-      );
-    });
-
-    it("another school's administrator is refused here, by path and by header, and reads only their own school", async () => {
-      expect((await get("adminB")).statusCode).toBe(403);
-      expect((await get("admin", "", { tenant: ids.tenantB })).statusCode).toBe(403);
-      expect((await get("admin", "", { header: ids.tenantB })).statusCode).toBe(403);
-      const own = await events("adminB", "", { tenant: ids.tenantB });
-      expect(types(own)).toContain("finance.payment.recorded");
-      expect(own.every((e) => e.actor_user_id === id.adminB)).toBe(true);
-      expect(own.length).toBe(1);
-    });
-
-    it("the Audit area opens it, and ending the area closes it again", async () => {
-      expect(types(await events("auditTeacher")).length).toBe(VISIBLE.length);
-      await whileChanged(
-        `DELETE FROM staff_area_grants WHERE user_id = $1 AND tenant_id = $2 AND area = 'audit'`,
-        `INSERT INTO staff_area_grants (tenant_id, user_id, area) VALUES ($2, $1, 'audit')`,
-        [id.teacher2, ids.tenantA],
-        async () => expect((await get("auditTeacher")).statusCode).toBe(403),
+        [ids.superAdmin],
+        async () => expect((await get("super")).statusCode).toBe(401),
       );
     });
 
@@ -215,14 +196,14 @@ describe("school audit log", () => {
 
   describe("what it returns", () => {
     it("exactly the school's business events, newest first, and nothing from sign-in, refusals, reads, other schools or no school", async () => {
-      const rows = await events("admin", "?limit=200");
+      const rows = await events("super", "?limit=200");
       expect(types(rows)).toEqual(VISIBLE.map(([t]) => t));
       for (const hidden of HIDDEN) expect(types(rows), hidden).not.toContain(hidden);
       expect(types(rows)).not.toContain("curriculum.catalogue.batch_imported");
     });
 
     it("each row says what happened, who and when, and carries no detail and no IP address", async () => {
-      const res = await get("admin", "?limit=200");
+      const res = await get("super", "?limit=200");
       conforms(res.json());
       const rows = res.json().events as Row[];
       for (const r of rows) expect(Object.keys(r).sort()).toEqual(["actor_name", "actor_user_id", "category", "event_type", "id", "label", "occurred_at"]);
@@ -249,53 +230,53 @@ describe("school audit log", () => {
   describe("filters and pages", () => {
     it("a category narrows to its own events; an unknown category is refused", async () => {
       for (const category of AUDIT_CATEGORIES) {
-        const rows = await events("admin", `?category=${category}`);
+        const rows = await events("super", `?category=${category}`);
         const expected = VISIBLE.filter(([, c]) => c === category).map(([t]) => t);
         expect(types(rows), category).toEqual(expected);
       }
-      expect((await get("admin", "?category=secrets")).statusCode).toBe(400);
+      expect((await get("super", "?category=secrets")).statusCode).toBe(400);
     });
 
     it("since keeps that day and later; a bad date is refused", async () => {
       // The events are minutes old, so yesterday (UTC) always keeps them, even just after midnight UTC, and tomorrow never does.
       const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
       const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-      expect(await events("admin", `?since=${tomorrow}`)).toEqual([]);
-      expect((await events("admin", `?since=${yesterday}&limit=200`)).length).toBe(VISIBLE.length);
-      for (const bad of ["2026-02-31", "yesterday", "2026-1-1"]) expect((await get("admin", `?since=${bad}`)).statusCode, bad).toBe(400);
+      expect(await events("super", `?since=${tomorrow}`)).toEqual([]);
+      expect((await events("super", `?since=${yesterday}&limit=200`)).length).toBe(VISIBLE.length);
+      for (const bad of ["2026-02-31", "yesterday", "2026-1-1"]) expect((await get("super", `?since=${bad}`)).statusCode, bad).toBe(400);
     });
 
     it("search matches who did it and the event's words, as plain text", async () => {
-      expect(types(await events("admin", "?search=payment"))).toEqual(["finance.payment.recorded"]);
-      expect(types(await events("admin", "?search=LEARNER%20created"))).toEqual(["directory.learner.created"]);
-      expect((await events("admin", "?search=nobody%20by%20this%20name")).length).toBe(0);
+      expect(types(await events("super", "?search=payment"))).toEqual(["finance.payment.recorded"]);
+      expect(types(await events("super", "?search=LEARNER%20created"))).toEqual(["directory.learner.created"]);
+      expect((await events("super", "?search=nobody%20by%20this%20name")).length).toBe(0);
       // a wildcard is just a character: it matches nothing here
-      expect(await events("admin", "?search=%25")).toEqual([]);
-      expect(await events("admin", "?search=_")).toEqual([]);
-      const adminName = (await events("admin")).find((r) => r.actor_name)!.actor_name as string;
-      expect((await events("admin", `?search=${encodeURIComponent(adminName.slice(0, 3).toLowerCase())}&limit=200`)).length).toBeGreaterThan(0);
-      expect((await get("admin", `?search=${"x".repeat(81)}`)).statusCode).toBe(400);
+      expect(await events("super", "?search=%25")).toEqual([]);
+      expect(await events("super", "?search=_")).toEqual([]);
+      const adminName = (await events("super")).find((r) => r.actor_name)!.actor_name as string;
+      expect((await events("super", `?search=${encodeURIComponent(adminName.slice(0, 3).toLowerCase())}&limit=200`)).length).toBeGreaterThan(0);
+      expect((await get("super", `?search=${"x".repeat(81)}`)).statusCode).toBe(400);
     });
 
     it("pages in a fixed order, and a cursor cannot be replayed under another filter or by another school", async () => {
       const seen: string[] = [];
       let cursor: string | null = null;
       for (let i = 0; i < 12; i++) {
-        const res = await get("admin", `?limit=5${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+        const res = await get("super", `?limit=5${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
         expect(res.statusCode, res.body).toBe(200);
         seen.push(...types(res.json().events));
         cursor = res.json().page.next_cursor as string | null;
         if (!cursor) break;
       }
       expect(seen).toEqual(VISIBLE.map(([t]) => t));
-      const first = await get("admin", "?limit=5");
+      const first = await get("super", "?limit=5");
       const token = first.json().page.next_cursor as string;
       expect(token).toBeTruthy();
-      expect((await get("admin", `?limit=5&category=access&cursor=${encodeURIComponent(token)}`)).statusCode).toBe(400);
-      expect((await get("admin", `?limit=5&search=a&cursor=${encodeURIComponent(token)}`)).statusCode).toBe(400);
-      expect((await get("adminB", `?limit=5&cursor=${encodeURIComponent(token)}`, { tenant: ids.tenantB })).statusCode).toBe(400);
-      expect((await get("admin", "?sort=occurred_at_desc")).statusCode).toBe(400);
-      expect((await get("admin", "?limit=0")).statusCode).toBe(400);
+      expect((await get("super", `?limit=5&category=access&cursor=${encodeURIComponent(token)}`)).statusCode).toBe(400);
+      expect((await get("super", `?limit=5&search=a&cursor=${encodeURIComponent(token)}`)).statusCode).toBe(400);
+      expect((await get("super", `?limit=5&cursor=${encodeURIComponent(token)}`, { tenant: ids.tenantB })).statusCode).toBe(400);
+      expect((await get("super", "?sort=occurred_at_desc")).statusCode).toBe(400);
+      expect((await get("super", "?limit=0")).statusCode).toBe(400);
     });
   });
 
@@ -334,12 +315,12 @@ describe("school audit log", () => {
     it("the log shows each kind in the category written down in test/fixtures/schoolAuditClassification.json, or hides it", async () => {
       const kinds = written();
       expect(kinds.length).toBeGreaterThan(150);
-      // School B is this test's own: one event of each kind, then read back what its administrator sees.
+      // School B is this test's own: one event of each kind, then read back what the log shows.
       for (const k of kinds) await event(ids.tenantB, k, id.adminB ?? null, 0, { snapshot: true });
       const seen = new Map<string, string>();
       let cursor: string | null = null;
       for (let i = 0; i < 40; i++) {
-        const res = await get("adminB", `?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { tenant: ids.tenantB });
+        const res = await get("super", `?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { tenant: ids.tenantB });
         expect(res.statusCode, res.body).toBe(200);
         for (const e of res.json().events as Row[]) seen.set(String(e.event_type), String(e.category));
         cursor = res.json().page.next_cursor as string | null;
