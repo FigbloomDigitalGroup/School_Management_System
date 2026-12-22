@@ -108,7 +108,7 @@ The gate run did exactly this. Each step is a page on the web; nothing needs a d
    teachers and **teaching assignments** (who teaches which subject in which class: a teacher can only write homework, materials
    and papers for the class and subject they are assigned).
 3. **Import learners** (CSV), then **their guardians** (`Import guardians from CSV`, `apps/api/docs/GUARDIAN-CSV-IMPORT.md`). A guardian needs an **e-mail address** to be invited: for a guardian known only by phone, the
-   office adds one on the learner's guardian row ("Add e-mail"). Then invite staff and guardians.
+   office adds one on the learner's guardian row ("Add e-mail"). Bus lists, classes, activities and houses the school already holds in spreadsheets go in with `Update learners from CSV` (People) or `Import bus riders` (Fleet), after the routes, stops, classes, activities and houses exist (`apps/api/docs/LEARNER-UPDATES-CSV-IMPORT.md`; at most 1,000 rows and 500 changes per file). Then invite staff and guardians.
 4. **Timetable: add the periods, then press Publish** (class Timetable window). Until it is published, learners see no timetable.
 5. Fees: fee items, invoices, and the school's **payment details** (paybill, till or bank) so parents see how to pay.
 6. Exams and marks, and the publishing of results (the office publishes; a teacher cannot).

@@ -140,3 +140,7 @@ Not verified: a real phone's GPS (the browser's position was set by hand), the m
 the map shows its notice and the sheets are what was checked), more than a few vehicles, a driver with two vehicles, a trip over
 midnight, a held position past 10 minutes, a long dead zone, the Supabase build's fleet pages against the demo (not re-run), the
 phone app (it still queues Supabase rows).
+
+## Import bus riders (admin/fleet)
+
+The Fleet page has an **Import bus riders** button (full school administrators) that opens the learner-updates import in bus mode: a CSV of `admission_no, route, stop, trip` for learners already on the roster, checked first and applied all or nothing. The route and stop must already exist (the import never makes one), a boarder is not put on a bus, and a stop with no fare band is a notice (it cannot be billed transport). See `people.md` and `apps/api/docs/LEARNER-UPDATES-CSV-IMPORT.md`.
