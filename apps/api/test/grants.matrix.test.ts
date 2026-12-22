@@ -203,6 +203,7 @@ const EXPECTED: Record<string, string[]> = {
   boarding_houses: ["INSERT", "SELECT"],
   boarding_allocations: ["INSERT", "SELECT"],
   school_retention_policies: ["INSERT", "SELECT"],
+  finance_arrears_imports: ["INSERT", "SELECT"],
 };
 
 /** Stage 12: columns figbloom_app may UPDATE on announcements (identity/provenance never listed). */

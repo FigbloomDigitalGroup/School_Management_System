@@ -185,6 +185,13 @@ function shortDateTime(iso: string | null | undefined): string {
   return d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+function makeIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `arrears-import-${crypto.randomUUID()}`;
+  }
+  return `arrears-import-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 /** School data retention settings and full-school data export panel (`FIG-1883`). */
 export function DataRetentionCard({ tenantId }: { tenantId: string }) {
   const toast = useToast();
@@ -283,6 +290,9 @@ export function DataRetentionCard({ tenantId }: { tenantId: string }) {
           <h2 className="text-[14px] font-semibold">Data retention policy</h2>
           <p className="mt-1 text-[12.5px] leading-relaxed text-ink-muted">
             Configure how long audit, attendance, finance, learner, and visitor records are retained on the API build.
+            When automatic archiving is enabled, completed visitor logs are purged, departed learners past the learner
+            retention window are anonymised in place, and old attendance registers are pruned. Bus GPS history expires
+            automatically after 30 days; financial and audit ledgers are never auto-deleted.
           </p>
         </div>
         {policy && (
@@ -346,7 +356,9 @@ export function DataRetentionCard({ tenantId }: { tenantId: string }) {
           <div>
             <h3 className="text-[13.5px] font-semibold">Full school data export</h3>
             <p className="mt-0.5 text-[12px] text-ink-muted">
-              Download or queue a school-wide archive combining overview, finance, academics, counts, and retention settings.
+              Download or queue a school-wide archive of structure, staff, learners, guardians, enrolments, marks,
+              attendance, invoices, payments, boarding, exeats, library loans, and summaries. Excel (.xlsx) gives one
+              sheet per area; JSON gives structured records.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -568,6 +580,8 @@ export function ArrearsImportModal({
   const [reason, setReason] = useState("Opening arrears balance");
   const [csvText, setCsvText] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => makeIdempotencyKey());
+  const [skipSummary, setSkipSummary] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -575,7 +589,15 @@ export function ArrearsImportModal({
     setDueOn(today());
     setReason("Opening arrears balance");
     setCsvText("");
+    setSkipSummary(null);
+    setIdempotencyKey(makeIdempotencyKey());
   }, [open, currentTermId]);
+
+  useEffect(() => {
+    if (!open) return;
+    setIdempotencyKey(makeIdempotencyKey());
+    setSkipSummary(null);
+  }, [open, targetTermId, dueOn, reason, csvText]);
 
   const parsed = useMemo(() => parseArrearsImportCsv(csvText), [csvText]);
   const totalMinor = useMemo(() => parsed.rows.reduce((sum, r) => sum + r.amount_minor, 0), [parsed.rows]);
@@ -606,13 +628,27 @@ export function ArrearsImportModal({
     }
     setSubmitting(true);
     try {
-      const res = await apiImportArrears(tenantId, {
-        term_id: targetTermId,
-        due_on: dueOn,
-        reason: reason.trim() || undefined,
-        items: parsed.rows,
-      });
-      toast(`Imported ${res.imported} arrears (${formatMoney(res.total_minor, country)}), skipped ${res.skipped}.`);
+      const res = await apiImportArrears(
+        tenantId,
+        {
+          term_id: targetTermId,
+          due_on: dueOn,
+          reason: reason.trim() || undefined,
+          items: parsed.rows,
+        },
+        { idempotencyKey },
+      );
+      if (res.imported === 0 && res.skipped > 0) {
+        const preview = res.skipped_items
+          .slice(0, 3)
+          .map((s) => `${s.reference}: ${s.reason}`)
+          .join("; ");
+        setSkipSummary(`No new charges added — ${res.skipped} skipped (${preview}).`);
+        toast(`Skipped ${res.skipped} duplicate or unmatched rows.`, "error");
+        return;
+      }
+      const skipNote = res.skipped > 0 ? `, skipped ${res.skipped}` : "";
+      toast(`Imported ${res.imported} arrears (${formatMoney(res.total_minor, country)})${skipNote}.`);
       onDone();
       onClose();
     } catch (err) {
@@ -633,7 +669,7 @@ export function ArrearsImportModal({
       onClose={onClose}
       eyebrow="Finance · Arrears"
       title="Import arrears (CSV)"
-      blurb="Upload or paste learner arrears as admission_no,amount_kes[,reason] (up to 200 learners per batch)."
+      blurb="Upload or paste learner arrears as admission_no,amount_kes[,reason] (up to 200 learners per batch). Duplicate rows for the same learner, term, amount, and reason are skipped automatically."
     >
       {error ? (
         <p className="text-[12.5px] text-warn-ink">Could not load academic terms: {userMessage(error)}</p>
@@ -701,6 +737,11 @@ export function ArrearsImportModal({
                   ))}
                 </ul>
               )}
+            </div>
+          )}
+          {skipSummary && (
+            <div className="rounded-lg border border-line bg-[#FFFBEB] p-3 text-[12px] text-warn-ink">
+              {skipSummary}
             </div>
           )}
           <div className="flex justify-end gap-2 pt-2">

@@ -20316,7 +20316,8 @@ paths:
     get:
       tags:
         - reporting
-      summary: Export school analytics report as JSON or CSV
+      summary: Export school analytics report or full_school archive as JSON, CSV, XLSX or DOCX
+      description: "When `kind=full_school`, exports a record-level school archive across 16 sections (summary, academic years, terms, classes, subjects, staff, learners, guardians, enrolments, marks, attendance, invoices, payments, boarding, exeats, and library loans). `xlsx` returns a multi-sheet workbook (one sheet per section); `json` returns `format_version: 2` structured records; `csv` returns a flattened formula-safe table; `docx` returns a multi-section document. Requires `resource.school_profile.write` for `full_school`."
       operationId: exportAnalyticsReport
       security:
         - bearerAuth: []
@@ -22176,6 +22177,7 @@ paths:
       tags:
         - Reporting
       summary: Enqueue an asynchronous XLSX, DOCX, CSV or JSON report export job
+      description: "When `dataset=full_school`, generates a record-level multi-section school archive (multi-sheet XLSX, `format_version: 2` JSON, flattened formula-safe CSV, or multi-section DOCX) across 16 explicit allowlisted sections (requires `resource.school_profile.write`)."
       parameters:
         - name: tenantId
           in: path
@@ -29860,6 +29862,7 @@ paths:
       tags:
         - finance
       summary: Bulk import opening arrears balances for learners in a term
+      description: "Adds opening arrears charges to each matched active learner's live invoice for the term (creating the invoice when absent). Duplicate rows within the same batch or matching an existing non-voided arrears import for the same `(term_id, learner_id, amount_minor, reason)` are skipped rather than double-charged. Supports an optional `Idempotency-Key` header for safe client retries."
       operationId: importFinanceArrears
       security:
         - bearerAuth: []
@@ -29869,6 +29872,7 @@ paths:
       x-figbloom-tenantScope: path.tenantId
       parameters:
         - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
         - name: tenantId
           in: path
           required: true
@@ -29896,6 +29900,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/finance/uniform/items:
     get:
       tags:
