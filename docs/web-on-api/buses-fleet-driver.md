@@ -98,7 +98,9 @@ set aside the same way, instead of being retried for ever and stopping the queue
 - **fleet-2. A route's stops cannot be read. THE READ IS FIXED in W2.5; changing a stop is not.** There is no `GET` for stops and `GET /transport-routes` carries none. They can be
   added (`POST .../stops`, with a sequence) but never listed, changed or removed. So there are no stops on any map, no editor, no
   next stop for the driver, and no list of a route's riders (`learner_transport` has no read). Ask: `stops` in the route, or
-  `GET /transport-routes/{id}/stops`, plus a read of a route's riders.
+  `GET /transport-routes/{id}/stops`, plus a read of a route's riders. (Since then: one learner's bus is read at
+  `GET /learner-transport/{learnerId}` and cleared at `DELETE` on the same path, migration 193. Manage learner uses both: it shows the
+  bus a learner really rides, "Doesn't take the bus" now takes them off, and a save that left the bus alone sends nothing.)
 - **fleet-3. Who drives which vehicle cannot be read. FIXED in W2.5 (the office's read).** The only read of an assignment is a driver's own (`GET /driver/assignments`).
   The office cannot list assignments, so "Assigned", the Driver & route column and "Currently ..." are hidden, and a bus with no
   trip has no driver on the map. Ask: an assignment on each vehicle, or `GET /vehicle-assignments`.

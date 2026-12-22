@@ -341,6 +341,7 @@
   "transport.incident.resolved": "transport",
   "transport.incident_escalated": "transport",
   "transport.learner.assigned": "transport",
+  "transport.learner.unassigned": "transport",
   "transport.route.created": "transport",
   "transport.stop.added": "transport",
   "transport.stop.fare_band_changed": "transport",
