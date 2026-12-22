@@ -126,7 +126,7 @@ no mode GUC and no application-settable bypass.
 | `transport_routes` | tenant | same | 057 | `stage13.transport` |
 | `route_stops` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial` |
 | `vehicle_assignments` | tenant | same | 057 | `stage13.transport` |
-| `learner_transport` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial` |
+| `learner_transport` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial`, `transport.learnerUnassign` (policy unchanged; migration 193 only grants DELETE) |
 | `trips` | tenant | same | 057, 064 | `stage13.transport`, `stage13.adversarial` |
 | `trip_events` | tenant (append-only: `SELECT, INSERT` only) | same | 086 | `transport.operations` |
 | `trip_event_corrections` | tenant (append-only: `SELECT, INSERT` only; a child's drop-off or not-here mark taken back; `UNIQUE (event_id)`; composite keys to the trip, the event and the learner) | same | 139 | `fleet.reads` |

@@ -5709,6 +5709,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/learner-transport/{learnerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The bus one learner rides now
+         * @description The record `PUT /learner-transport` answers (the learner, the route, the stop and the trip, by id), or `null` when the learner does
+         *     not ride. Any learner of the school is answered, including one who has left (archived); a learner who is not in this school is
+         *     `404`, never `null`. The office only (`resource.transport.read`); the permission is checked before the path id is read, so a
+         *     refused caller never learns a `400`.
+         */
+        get: operations["transportGetLearnerTransport"];
+        put?: never;
+        post?: never;
+        /**
+         * Take a learner off the bus
+         * @description Deletes the learner's route, stop and trip, so billing, the riders lists and the trip boarding rules no longer see them; an invoice
+         *     already written is not touched. Idempotent: `204` whether the learner was on a bus or not, and only a real removal is audited
+         *     (`transport.learner.unassigned`, with the route, stop and trip the learner had). Any learner of the school can be taken off,
+         *     including one who has left (archived); a learner who is not in this school is `404`. Needs `resource.transport.write`, checked
+         *     before the path id is read. Put the learner back with `PUT /learner-transport`.
+         */
+        delete: operations["transportUnassignLearner"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/trips": {
         parameters: {
             query?: never;
@@ -29604,6 +29635,66 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    transportGetLearnerTransport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The learner's bus, or null when the learner does not ride */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        assignment: components["schemas"]["LearnerTransport"] | null;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    transportUnassignLearner: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                learnerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The learner is not on a bus (taken off now, or was not on one) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     transportListTrips: {

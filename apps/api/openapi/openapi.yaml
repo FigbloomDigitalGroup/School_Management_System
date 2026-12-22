@@ -19551,6 +19551,100 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/learner-transport/{learnerId}:
+    get:
+      tags:
+        - transport
+      summary: The bus one learner rides now
+      description: |
+        The record `PUT /learner-transport` answers (the learner, the route, the stop and the trip, by id), or `null` when the learner does
+        not ride. Any learner of the school is answered, including one who has left (archived); a learner who is not in this school is
+        `404`, never `null`. The office only (`resource.transport.read`); the permission is checked before the path id is read, so a
+        refused caller never learns a `400`.
+      operationId: transportGetLearnerTransport
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.transport.read
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The learner's bus, or null when the learner does not ride
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - assignment
+                properties:
+                  assignment:
+                    anyOf:
+                      - $ref: "#/components/schemas/LearnerTransport"
+                      - type: "null"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags:
+        - transport
+      summary: Take a learner off the bus
+      description: |
+        Deletes the learner's route, stop and trip, so billing, the riders lists and the trip boarding rules no longer see them; an invoice
+        already written is not touched. Idempotent: `204` whether the learner was on a bus or not, and only a real removal is audited
+        (`transport.learner.unassigned`, with the route, stop and trip the learner had). Any learner of the school can be taken off,
+        including one who has left (archived); a learner who is not in this school is `404`. Needs `resource.transport.write`, checked
+        before the path id is read. Put the learner back with `PUT /learner-transport`.
+      operationId: transportUnassignLearner
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.transport.write
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: learnerId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The learner is not on a bus (taken off now, or was not on one)
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/trips:
     get:
       tags:

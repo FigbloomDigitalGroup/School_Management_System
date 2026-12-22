@@ -165,6 +165,26 @@ export async function apiSetRiderTrip(input: { learnerId: string; routeId: strin
   return r.assignment;
 }
 
+/**
+ * The bus one learner rides now (route, stop and trip, by id), or `null` when they do not ride. A learner of another school is "not found"
+ * (an ApiError, never `null`). Needs the transport permission to read: a caller without it gets the client's 403 ApiError, which is not "no bus".
+ */
+export async function apiFetchLearnerTransport(learnerId: string, tenantId?: string): Promise<ApiRiderAssignment | null> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await apiClient().get("/v1/tenants/{tenantId}/learner-transport/{learnerId}", { path: { tenantId: tid, learnerId }, tenantId: tid });
+  return r.assignment;
+}
+
+/**
+ * Takes a learner off the bus: their route, stop and trip are removed (an invoice already written is not touched). Safe to repeat: a learner who
+ * is not on a bus is answered like one who was. Put them back with `apiSetRiderTrip` or `assignStudentToRoute`; the trip then starts at two way.
+ * Needs the transport permission to write.
+ */
+export async function apiUnassignLearnerTransport(learnerId: string, tenantId?: string): Promise<void> {
+  const tid = tenantIdOrThrow(tenantId);
+  await apiClient().delete("/v1/tenants/{tenantId}/learner-transport/{learnerId}", { path: { tenantId: tid, learnerId }, tenantId: tid });
+}
+
 // ---------------------------------------------------------------- the report
 
 /**
