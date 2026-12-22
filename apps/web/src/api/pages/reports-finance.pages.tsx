@@ -7,9 +7,10 @@ import type { AreaPages } from "./types";
 const FeeBalancesReport = lazy(() => import("../../screens/admin/FeeBalancesReport").then((m) => ({ default: m.FeeBalancesReport })));
 const FeeStatementReport = lazy(() => import("../../screens/admin/FeeStatementReport").then((m) => ({ default: m.FeeStatementReport })));
 const CollectionsReport = lazy(() => import("../../screens/admin/CollectionsReport").then((m) => ({ default: m.CollectionsReport })));
+const FeeBreakdownReport = lazy(() => import("../../screens/admin/FeeBreakdownReport").then((m) => ({ default: m.FeeBreakdownReport })));
 
 /**
- * The finance reports (fee balances, learner fee statement, collections). They are opened from the School reports page ("All reports") and from
+ * The finance reports (fee balances, learner fee statement, collections, fee breakdown). They are opened from the School reports page ("All reports") and from
  * Fees, so each has a route and no menu entry of its own: the Fees entry gates them, as it gates the other fee reports. The API decides who may
  * read the figures.
  */
@@ -18,6 +19,7 @@ export const pages: AreaPages = {
     { path: "admin/fee-balances", menu: "admin/fees", inMenu: false, element: <Lazy><FeeBalancesReport /></Lazy> },
     { path: "admin/fee-statement", menu: "admin/fees", inMenu: false, element: <Lazy><FeeStatementReport /></Lazy> },
     { path: "admin/collections", menu: "admin/fees", inMenu: false, element: <Lazy><CollectionsReport /></Lazy> },
+    { path: "admin/fee-breakdown", menu: "admin/fees", inMenu: false, element: <Lazy><FeeBreakdownReport /></Lazy> },
   ],
 };
 
@@ -25,4 +27,5 @@ export const reportEntries: ReportEntry[] = [
   { path: "admin/fee-balances", title: "Fee balances", blurb: "Who owes what for a term, by class, largest balance first. Print or download.", group: "Finance" },
   { path: "admin/fee-statement", title: "Learner fee statement", blurb: "One learner's invoices and payments across all terms, with a running balance, to hand to a parent.", group: "Finance" },
   { path: "admin/collections", title: "Collections", blurb: "Money received between two days, by day and payment method, with every payment listed.", group: "Finance" },
+  { path: "admin/fee-breakdown", title: "Fee breakdown", blurb: "Every learner billed for a term with each fee they were charged, what they paid and what they owe, by class.", group: "Finance" },
 ];

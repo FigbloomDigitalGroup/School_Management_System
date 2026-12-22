@@ -70,7 +70,7 @@ function ApiBillTermModal({ term, tenantId, country, onClose, onBilled }: BillTe
       eyebrow="Fees"
       title={`Bill learners for ${term.name}`}
       blurb="One invoice per active learner, totalling the fees that apply to them. This is what the school's fee structure bills now."
-      footNote="Changing the fee structure later doesn't change invoices already created. Learners who opt in to an optional fee after this run are charged by the next one."
+      footNote="Changing the fee structure later doesn't change invoices already created, and a learner who already has an invoice for this term is not billed again. For a fee added or chosen since, use Add missed fees on the Fees page; to change one invoice, open it under Learners and invoices."
       width={680}
       actions={
         <>

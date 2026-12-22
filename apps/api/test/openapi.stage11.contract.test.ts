@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(73); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report
+    expect(financeOps().length).toBe(75); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -245,6 +245,13 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     const term2 = (await plain("/academic-terms", { academic_year_id: year, index: 2, label: "C T2", starts_on: "2020-01-01", ends_on: "2035-12-31" })).term.id;
     await call("POST", `${F}/fee-items`, { ...v, termId: term2 }, { term_id: term2, name: "T2 fee", amount_minor: 100_000, applies_to: "all" });
     await call("POST", `${F}/billing-runs`, v, { term_id: term2, due_on: "2035-12-31" });
+    // add missed fees (migration 195): a fee added to term 2 after it was billed reaches its invoice (still unpaid, so the void below stands)
+    const lateItem = (await call("POST", `${F}/fee-items`, { ...v, termId: term2 }, { term_id: term2, name: "T2 late fee", amount_minor: 20_000, applies_to: "all" })).fee_item.id as string;
+    const lateFee = (await ctx.pool.query<{ fee_id: string }>(`SELECT fee_id FROM finance_fee_items WHERE id = $1`, [lateItem])).rows[0]!.fee_id;
+    const missed = await call("GET", `${F}/terms/{termId}/missed-fees-preview`, { ...v, termId: term2 }, undefined, `?fee_ids=${lateFee}`);
+    expect(missed.missed_fees_preview.lines).toBe(1);
+    const added = await call("POST", `${F}/missed-fees-runs`, v, { term_id: term2, fee_ids: [lateFee] });
+    expect(added.missed_fees_run.lines_added).toBe(1);
     const unused = (await call("GET", `${F}/invoices`, v, undefined, `?termId=${term2}`)).invoices[0].id;
     await call("POST", `${F}/invoices/{invoiceId}/void`, { ...v, invoiceId: unused }, { reason: "Billed in error" });
 
