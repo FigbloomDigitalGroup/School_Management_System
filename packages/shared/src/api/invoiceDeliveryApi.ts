@@ -1,5 +1,7 @@
 import { apiClient } from "./client";
+import { isApiError } from "./errors";
 import type { components } from "./schema";
+import { permissionCodes } from "./sessionApi";
 
 /**
  * Sending fee invoices to parents and downloading an invoice as a PDF, on apps/api. Every call goes through the app's one client
@@ -19,10 +21,33 @@ const PDF = "/v1/tenants/{tenantId}/finance/invoices/{invoiceId}/pdf" as const;
 const SEND_ONE = "/v1/tenants/{tenantId}/finance/invoices/{invoiceId}/send" as const;
 const SEND_TERM = "/v1/tenants/{tenantId}/finance/terms/{termId}/invoices/send" as const;
 
+/**
+ * A whole term's send reads, builds and sends up to 500 invoices in one request, so it can run far longer than the client's usual 30 s. The
+ * load balancer in front of the API gives up at 120 s, so this waits just under that. It is sent once: a send that got no answer may have gone,
+ * and the screen says so instead of offering to repeat it.
+ */
+export const TERM_SEND_TIMEOUT_MS = 115_000;
+
 function sendBody(input: InvoiceSend): { channels: DeliveryChannel[]; custom_message?: string } {
   if (input.channels.length === 0) throw new Error("Select at least one delivery channel.");
   const note = input.customMessage?.trim();
   return { channels: [...input.channels], ...(note ? { custom_message: note } : {}) };
+}
+
+/** The Fees area's write permission: what both send endpoints need (`resource.finance.write`, the same as changing an invoice's due date). */
+const SEND_PERMISSION = "resource.finance.write";
+
+/**
+ * May the signed-in person send invoices to parents? A screen shows its "Send to parents" button only when this is true. A person the API refuses the
+ * permission list to may not; any other failure is passed on. Everything the API decides still happens on the API.
+ */
+export async function apiMaySendInvoices(tenantId: string): Promise<boolean> {
+  try {
+    return (await permissionCodes(tenantId)).includes(SEND_PERMISSION);
+  } catch (err) {
+    if (isApiError(err) && err.code === "forbidden") return false;
+    throw err;
+  }
 }
 
 /** One invoice as a PDF file. */
@@ -101,6 +126,6 @@ export async function apiSendInvoice(tenantId: string, invoiceId: string, input:
 
 /** Sends every unpaid invoice of a term to the parents on the chosen channels, and says what happened in total. */
 export async function apiSendTermInvoices(tenantId: string, termId: string, input: InvoiceSend): Promise<InvoiceSendResult> {
-  const r = await apiClient().post(SEND_TERM, { path: { tenantId, termId }, body: sendBody(input) });
+  const r = await apiClient().post(SEND_TERM, { path: { tenantId, termId }, body: sendBody(input), timeoutMs: TERM_SEND_TIMEOUT_MS });
   return termResultFrom(r.bulk_delivery);
 }

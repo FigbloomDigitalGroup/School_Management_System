@@ -13,7 +13,13 @@ The web half of texts to parents through Figbloom's one Celcom Africa account. T
   texts and that Figbloom sets the limit, and the log newest first (when in Nairobi time, what it was for, the phone number masked as the
   API gives it, how many texts it counted as, its status in plain words and the reason when it did not go), a filter by what it was for and
   "Load more". An empty log, a failed read (with Try again) and a failed later page (the rows already read stay) each say so.
-- **Fee invoice window (`SendInvoicesModal.tsx`)**. The text box reads `GET /sms`: it is **never ticked for the person** and is
+- **Fee invoice window (`SendInvoicesModal.tsx`)**, opened from two places, both only for a person who holds `resource.finance.write` (the
+  permission both send endpoints need; `apiMaySendInvoices`): the **"Send to parents"** button in a learner's invoice window
+  (`InvoiceActions.tsx`, not shown on a voided invoice) and the **"Send invoices to parents"** button in the Fees page's actions (off while the
+  term has no unpaid invoice). One invoice is sent at once. **A whole term has a confirmation step** (`SendInvoicesView.tsx`, `termSendPlan`): how
+  many unpaid invoices go out, by which ways, and, with texts ticked, "about N" texts (one to each parent phone number on file) against the
+  texts left this month, with a warning when N is more than is left. The API sends at most 500 invoices per term send (the confirmation says how
+  many will not go). A send that gets no clear answer says it cannot tell what was sent and not to send again yet. The text box reads `GET /sms`: it is **never ticked for the person** and is
   disabled with a reason when texts are not set up ("Text messages are not set up yet") or none are left ("No texts left this month"),
   and while the answer is not known or could not be read. When it is offered it says "N texts left this month". After sending, the window says
   what the API says happened (`external_outcomes` for one invoice, the totals for a term): "Sent: e-mail 3, text 2. Not sent: text 1
@@ -36,9 +42,11 @@ Pinned in `packages/shared/src/smsPages.test.ts`.
 
 ## Things to know
 
-- **`SendInvoicesModal` is not opened from any page yet** (`CHANGELOG.md`, 13 Dec: "not used by any page yet"). It is fixed and tested as
-  far as its pure parts go, but a school cannot reach it until a page mounts it. The Fees page's own invoice window (`InvoiceActions.tsx`) has
-  no send button.
+- **`SendInvoicesModal` is opened from the invoice window and the Fees page** (above). The text count in a term's confirmation is an
+  estimate: the API cannot say how many parents have a phone number before sending, so it counts one text per invoice. Reported API gaps, not
+  changed here: the in-app and phone notification channels never queue anything (`prepareInvoiceDelivery` sets every guardian's `userId` to
+  null), a term's send is one synchronous request (a large term can pass the load balancer's 120 s), the term send cannot go past the first
+  500 unpaid invoices, and the invoice text has no dedupe key (sending twice texts twice).
 - **A whole term's send cannot be split by channel.** The API returns one set of totals for e-mail, text and WhatsApp together, so the
   window names a channel only when it is the only one asked for ("Sent: text 70") and otherwise says "Sent: 70 messages". Over the limit and
   wrong number only happen to texts, so those always say "text". (Ask for the API to return the split if schools want it.)
@@ -49,6 +57,7 @@ Pinned in `packages/shared/src/smsPages.test.ts`.
 ## Verified, and not
 
 - Unit tests: the client calls (paths, headers, query, paging, the body of a limit change), the outcome counts of a send, every sentence a
-  send can say, the offer rules, the limit parser, the status card and log words, and both views as markup.
+  send can say, the offer rules, the limit parser, the status card and log words, both views as markup, every sentence of a term send's
+  confirmation (`SendInvoicesView.test.ts`) and checks that the two buttons are gated on the right and a term goes through its confirmation.
 - **Not run: a browser pass** against a real API (no school page, platform page or invoice window was opened in a browser, and no real text
   was sent).

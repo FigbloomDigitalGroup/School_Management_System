@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { TextField } from "../../components/ui/Field";
 import { useToast } from "../../components/ui/Toast";
 import { useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
+import { TermSendConfirmation, sendNotConfirmed, termSendPlan } from "./SendInvoicesView";
 import {
   apiDownloadInvoicePdf, apiSendInvoice, apiSendTermInvoices, apiSmsStatus, invoiceSendSummary, smsCapabilities, smsInvoiceOffer, userMessage,
   type DeliveryChannel, type InvoiceSendSummary,
@@ -33,6 +34,8 @@ export async function downloadInvoicePdf(tenantId: string, invoiceId: string): P
  * to parents via Email (PDF), text message, WhatsApp, Push, and In-app notifications.
  *
  * The text box is offered only while texts are set up and the school has some left this month (`GET /sms`), and is never ticked for the person.
+ * A whole term's send has a second step: the window says how many invoices go out, by which ways, and, with texts ticked, about how many texts that
+ * is and how many the school has left this month, and sends only when the person confirms it (`termSendPlan`).
  * After sending, the window says what really happened on each channel, from the API's answer: it says "Sent" only for what was sent, and names
  * what was not sent and why (over this month's limit, a wrong number, not set up). When everything went it closes; otherwise it stays open to say so.
  */
@@ -41,11 +44,16 @@ export function SendInvoicesModal({
   onClose,
   invoiceId,
   termId,
+  termName,
+  invoiceCount,
 }: {
   open: boolean;
   onClose: () => void;
   invoiceId?: string;
   termId?: string;
+  /** For a term's send: the term's name and how many unpaid invoices it has, said in the confirmation (the API sends the unpaid ones only). */
+  termName?: string;
+  invoiceCount?: number;
 }) {
   const toast = useToast();
   const { tenant } = useTenantSession();
@@ -53,6 +61,10 @@ export function SendInvoicesModal({
   const [customMessage, setCustomMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<InvoiceSendSummary | null>(null);
+  const [step, setStep] = useState<"choose" | "confirm">("choose");
+  const wholeTerm = !invoiceId && !!termId;
+  // set at once, before the next render, so a second click on the same frame cannot send (and text) a second time
+  const inFlight = useRef(false);
   const textsOn = smsCapabilities().invoiceTextOption;
   const statusQ = useQuery(open && textsOn ? `${tenant.id}:sms-status` : null, () => apiSmsStatus(tenant.id), { staleTime: 0 });
   const offer = textsOn ? smsInvoiceOffer(statusQ.data ?? null, !!statusQ.error && !statusQ.data) : { available: false, note: "" };
@@ -64,8 +76,16 @@ export function SendInvoicesModal({
 
   // a window opened again starts clean
   useEffect(() => {
-    if (open) setOutcome(null);
+    if (open) {
+      setOutcome(null);
+      setStep("choose");
+    }
   }, [open]);
+
+  // what a send would use: a text that cannot go is never counted
+  const chosen = new Set(channels);
+  if (!offer.available) chosen.delete("sms");
+  const plan = wholeTerm ? termSendPlan({ invoices: invoiceCount ?? null, termName, channels: chosen, sms: statusQ.data ?? null, note: customMessage }) : null;
 
   function toggle(ch: DeliveryChannel) {
     setChannels((prev) => {
@@ -76,14 +96,25 @@ export function SendInvoicesModal({
     });
   }
 
-  async function send() {
-    const chosen = new Set(channels);
-    if (!offer.available) chosen.delete("sms");
+  /** A term's send goes to its confirmation first; one invoice is sent at once. */
+  function primary() {
     if (chosen.size === 0) {
       toast("Select at least one delivery channel.", "error");
       return;
     }
+    if (wholeTerm && step === "choose") {
+      setStep("confirm");
+      return;
+    }
+    void send();
+  }
+
+  async function send() {
+    if (chosen.size === 0) return;
     if (!invoiceId && !termId) return;
+    if (plan && !plan.canSend) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
 
     setBusy(true);
     try {
@@ -100,8 +131,12 @@ export function SendInvoicesModal({
       // the texts left this month have changed
       statusQ.retry();
     } catch (err) {
-      toast(userMessage(err), "error");
+      // no clear answer: part of it may have gone, and sending again could send it twice, so it is said here and not in a toast that disappears
+      const unsure = sendNotConfirmed(err);
+      if (unsure) setOutcome({ tone: "warn", text: unsure });
+      else toast(userMessage(err), "error");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -114,11 +149,18 @@ export function SendInvoicesModal({
       actions={
         outcome ? (
           <Button variant="accent" onClick={onClose}>Close</Button>
+        ) : wholeTerm && step === "confirm" ? (
+          <>
+            <Button disabled={busy} onClick={() => setStep("choose")}>Back</Button>
+            <Button variant="accent" disabled={busy || !plan?.canSend} onClick={primary}>
+              {busy ? "Sending…" : plan?.confirmLabel ?? "Send"}
+            </Button>
+          </>
         ) : (
           <>
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="accent" disabled={busy} onClick={() => void send()}>
-              {busy ? "Sending…" : "Send now"}
+            <Button variant="accent" disabled={busy} onClick={primary}>
+              {wholeTerm ? "Continue" : busy ? "Sending…" : "Send now"}
             </Button>
           </>
         )
@@ -131,6 +173,8 @@ export function SendInvoicesModal({
         >
           {outcome.text}
         </p>
+      ) : plan && step === "confirm" ? (
+        <TermSendConfirmation plan={plan} />
       ) : (
       <div className="space-y-4">
         <div>
