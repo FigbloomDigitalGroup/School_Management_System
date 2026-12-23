@@ -84,7 +84,9 @@ SMS is **configured** only when the API key, partner ID and sender ID are all no
 2. **Announcements**: publishing with the `sms` channel enqueues job `announcement.sms`; the worker sends to the guardians of the
    audience (whole school, parents, class, year group; staff and learners are never texted), one text per distinct phone, and writes a
    `communications_announcement_deliveries` row with the counts. The composer shows how many phones it reaches and how many texts the
-   school has left this month.
+   school has left this month. Built in slice S2 (migration `200_announcement_sms.sql`): `src/modules/communications/announcementSms.ts` is the
+   job, the composer's count is the additive `sms` part of `GET .../communications/announcements/reach`
+   (`communications_announcement_sms_reach()`), and a guardian is texted at `guardians.phone` only (`alt_phone` is not used, like the fee invoice).
 3. **Sign-in invitations by text**: a guardian invitation by `sms` (single or bulk) is texted to the guardian's phone with the link
    `${ACCOUNT_LINK_BASE_URL}/accept-invite?token=...` when SMS is available and the school has texts left; otherwise the one-time code is
    shown to the issuer as today.

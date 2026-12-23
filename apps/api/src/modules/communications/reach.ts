@@ -14,9 +14,20 @@ export interface AnnouncementReach {
   classes: { class_id: string; parents: number; students: number; staff: number }[];
   /** Every form level that has an active class: the accounts a `form_level` audience reaches (current academic year for parents and learners). */
   form_levels: { form_level: number; parents: number; students: number; staff: number }[];
+  /**
+   * Text messages (docs/SMS.md, migration 200): the DISTINCT guardian phone numbers a text to each audience reaches (one text per phone, however
+   * many children), counting only numbers that can be texted. `form_levels` is the year number only, in the current academic year.
+   */
+  sms: {
+    whole_school: number;
+    classes: { class_id: string; phones: number }[];
+    form_levels: { form_level: number; phones: number }[];
+  };
 }
 
 export async function getAnnouncementReach(tx: Tx): Promise<AnnouncementReach> {
-  const res = await tx.query<{ reach: AnnouncementReach }>(`SELECT public.communications_announcement_reach() AS reach`);
-  return res.rows[0]!.reach;
+  const res = await tx.query<{ reach: Omit<AnnouncementReach, "sms">; sms: AnnouncementReach["sms"] }>(
+    `SELECT public.communications_announcement_reach() AS reach, public.communications_announcement_sms_reach() AS sms`,
+  );
+  return { ...res.rows[0]!.reach, sms: res.rows[0]!.sms };
 }

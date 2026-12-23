@@ -49,10 +49,10 @@ afterEach(() => {
 });
 
 describe("capabilities & helpers", () => {
-  it("shows the reach counts and attachments but not the parents/learners/both choice on the API (the server ignores it), hides signatures, aiHelper and smsAndEmail", () => {
+  it("shows the reach counts, attachments and the SMS channel but not the parents/learners/both choice on the API (the server ignores it), hides signatures, aiHelper and e-mail", () => {
     initBackend({ kind: "api", apiUrl: BASE });
     expect(announcementsCapabilities()).toEqual({
-      reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, smsAndEmail: false,
+      reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, sms: true, smsAndEmail: false,
     });
   });
 
@@ -149,6 +149,11 @@ const REACH = {
     { form_level: 1, parents: 25, students: 18, staff: 4 },
     { form_level: 2, parents: 30, students: 22, staff: 5 },
   ],
+  sms: {
+    whole_school: 55,
+    classes: [{ class_id: C1, phones: 11 }, { class_id: C2, phones: 0 }],
+    form_levels: [{ form_level: 1, phones: 22 }, { form_level: 2, phones: 28 }],
+  },
 };
 
 describe("reach counts (W2.18)", () => {
@@ -161,6 +166,22 @@ describe("reach counts (W2.18)", () => {
     // the server matches a year group on its number only: Grade 1 and Form 1 would both be level 1
     expect(r.reachByYear.get("primary:1")).toEqual({ guardians: 25, students: 18, both: 47 });
     expect(r.reachByYear.get("secondary:2")).toEqual({ guardians: 30, students: 22, both: 57 });
+  });
+
+  it("maps the phones a text reaches: the whole school, each class, and each year group by its number", () => {
+    const years = [{ key: "primary:1", level: "primary", year: 1 }, { key: "secondary:2", level: "secondary", year: 2 }, { key: "primary:5", level: "primary", year: 5 }] as never;
+    const sms = reachFromApi(REACH, years).sms!;
+    expect(sms.wholeSchool).toBe(55);
+    expect(sms.byClass.get(C1)).toBe(11);
+    expect(sms.byClass.get(C2)).toBe(0);
+    expect(sms.byYear.get("primary:1")).toBe(22);
+    expect(sms.byYear.get("secondary:2")).toBe(28);
+    expect(sms.byYear.has("primary:5")).toBe(false); // no row for that year group
+  });
+
+  it("has no phone counts, rather than zeros, from a server that sends no sms part", () => {
+    const { sms: _sms, ...older } = REACH;
+    expect(reachFromApi(older as never, []).sms).toBeNull();
   });
 
   it("leaves a year group with no reach row out, and counts staff as every role the composer's All staff sends to (teachers included)", () => {
@@ -186,6 +207,8 @@ describe("reach counts (W2.18)", () => {
     expect(d.byRole.everyone).toBe(100);
     expect(d.reachByClass.get(C1)?.both).toBe(24);
     expect(d.reachByYear.get("secondary:2")?.both).toBe(57);
+    expect(d.sms?.wholeSchool).toBe(55);
+    expect(d.sms?.byYear.get("secondary:2")).toBe(28);
     expect(api.callsTo(`GET ${P}/communications/announcements/reach`)).toHaveLength(1);
   });
 

@@ -183,8 +183,8 @@ export function peopleCapabilities(): PeopleCapabilities {
 export interface AnnouncementsCapabilities {
   /**
    * The headcount beside each audience, "Reaches N people" before sending and "Sent to N people" after. On the API (W2.18) it is the
-   * number of accounts that would see the announcement (`GET .../announcements/reach`), not of people. The SMS cost preview is
-   * `smsAndEmail`.
+   * number of accounts that would see the announcement (`GET .../announcements/reach`), not of people. The number of phones a
+   * text reaches is the `sms` part of the same read.
    */
   reachCounts: boolean;
   /**
@@ -198,12 +198,17 @@ export interface AnnouncementsCapabilities {
   signatures: boolean;
   /** AI writing helper. */
   aiHelper: boolean;
-  /** SMS and email delivery channels (deferred on the API until B8 / FIG-1876). */
+  /**
+   * The SMS channel (apps/api/docs/SMS.md): publishing texts the guardians the audience reaches, within the school's monthly limit. The
+   * composer also needs `apiSmsStatus` to say SMS is set up before it offers the channel, and shows "Texts N phones" from the reach read.
+   */
+  sms: boolean;
+  /** E-mail delivery of announcements, and the e-mail channel (still not built on the API: it records skipped_no_provider). */
   smsAndEmail: boolean;
 }
 
 const API_ANNOUNCEMENTS: AnnouncementsCapabilities = {
-  reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, smsAndEmail: false,
+  reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, sms: true, smsAndEmail: false,
 };
 
 export function announcementsCapabilities(): AnnouncementsCapabilities {

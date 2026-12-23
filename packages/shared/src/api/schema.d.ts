@@ -4871,7 +4871,7 @@ export interface paths {
         };
         /**
          * How many accounts an announcement reaches
-         * @description For the composer's "Reaches N people". It is the rule that decides what each person sees, counted for the whole school, so the number is the number of accounts that would see an announcement to that audience: `everyone` and `roles` count accounts with a live membership; for each active class and each form level, the parent accounts, the learner accounts and the staff accounts (a class teacher or a teacher assigned to the class) it reaches. A parent or learner is an account with a live link to a learner on the class roll; a guardian or learner with no account is not counted, because nobody can see the announcement for them. Form levels count the current academic year for parents and learners, and match the form level number only (Grade 1 and Form 1 are both level 1), as the server does. The `recipients` field some composers put in an audience is not read by the server: a class or form-level announcement reaches parents, learners and staff alike. Counts and class ids only; no person is named. Requires `resource.announcement.write`.
+         * @description For the composer's "Reaches N people". It is the rule that decides what each person sees, counted for the whole school, so the number is the number of accounts that would see an announcement to that audience: `everyone` and `roles` count accounts with a live membership; for each active class and each form level, the parent accounts, the learner accounts and the staff accounts (a class teacher or a teacher assigned to the class) it reaches. A parent or learner is an account with a live link to a learner on the class roll; a guardian or learner with no account is not counted, because nobody can see the announcement for them. Form levels count the current academic year for parents and learners, and match the form level number only (Grade 1 and Form 1 are both level 1), as the server does. The `recipients` field some composers put in an audience is not read by the server: a class or form-level announcement reaches parents, learners and staff alike. The `sms` part counts text messages instead: the distinct guardian phone numbers a text to the whole school, to a class or to a form level reaches (one text per phone), for the composer's "Texts N phones". Counts and class ids only; no person or number is named. Requires `resource.announcement.write`.
          */
         get: operations["communicationsAnnouncementReach"];
         put?: never;
@@ -4931,7 +4931,7 @@ export interface paths {
         put?: never;
         /**
          * Publish an announcement
-         * @description Sets published_at once. Enqueues `announcement.push` when push is among channels. SMS/email channels record `skipped_no_provider` delivery rows (owner disposition pending). Requires `resource.announcement.write`. Idempotent when already published.
+         * @description Sets published_at once. Enqueues `announcement.push` when push is among channels, and `announcement.sms` when sms is (the worker texts the guardians the audience reaches, within the school's monthly text limit, and records one `sms` delivery row with counts only). The e-mail channel records a `skipped_no_provider` delivery row (owner disposition pending). Requires `resource.announcement.write`. Idempotent when already published.
          */
         post: operations["communicationsPublishAnnouncement"];
         delete?: never;
@@ -13541,6 +13541,20 @@ export interface components {
                 students: number;
                 staff: number;
             }[];
+            /** @description Text messages (docs/SMS.md): the distinct guardian phone numbers a text to each audience reaches. One text goes to each phone, however many children the guardian has, and only numbers that can be texted are counted. A `form_levels` entry is the year number only, in the current academic year. Staff and learners are never texted. */
+            sms: {
+                /** @description Every guardian with a child at the school (a whole-school notice, or one to parents). */
+                whole_school: number;
+                classes: {
+                    /** Format: uuid */
+                    class_id: string;
+                    phones: number;
+                }[];
+                form_levels: {
+                    form_level: number;
+                    phones: number;
+                }[];
+            };
         };
         CommunicationsAnnouncement: {
             /** Format: uuid */

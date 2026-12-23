@@ -72,6 +72,9 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "platform_sms_limit_set(uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "super-admin-only (the route also needs a recent sign-in) change of one school's monthly text limit; writes the previous and new limit to the immutable audit log in the same transaction" },
   "sms_settings_seed()": { secdef: true, grantees: [], why: "trigger on tenant creation; creates the default text settings row (limit 1000) for the school" },
   "sms_messages_guard()": { secdef: false, grantees: [], why: "trigger; a text log row only moves from queued to sent or failed" },
+  // Migration 200 (announcement texts, docs/SMS.md)
+  "sms_normalise_kenya_phone(text)": { secdef: false, grantees: [], why: "pure helper (digits only, 2547XXXXXXXX / 2541XXXXXXXX); no table access; only the reach function below calls it, as its owner, so no runtime role is granted EXECUTE" },
+  "communications_announcement_sms_reach()": { secdef: true, grantees: ["figbloom_app"], why: "composer's 'texts N phones' (200): distinct normalised guardian phones for a whole-school, class or year-group text, by the rules of the announcement.sms job; the composer's permission (resource.announcement.write) does not include reading guardians; no argument, school and person from the transaction (42501 without them); answers counts and class ids only, never a number or a person" },
   "platform_subscription_seed()": { secdef: true, grantees: [], why: "trigger on tenant creation; creates the known standard-plan subscription default without a price; the platform table is owner-only" },
   "platform_billing_subscriptions_list(uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "owner-only subscriptions and tenant directory fields for platform super_admin; keyset by school name/id; no billing data is read directly by the runtime role" },
   "platform_billing_plan_prices()": { secdef: true, grantees: ["figbloom_app"], why: "owner-only Figbloom plan price list for platform super_admin; no school fee data" },
@@ -784,6 +787,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "finance_mpesa_quarantine_has_receipt(text,text)",
   "communications_audience_reaches(uuid,jsonb,uuid)",
   "communications_announcement_reach()",
+  "communications_announcement_sms_reach()",
   "device_tokens_register(uuid,text,text)",
   "device_tokens_revoke(uuid,text)",
   "medication_learner_guardian_users(uuid)",

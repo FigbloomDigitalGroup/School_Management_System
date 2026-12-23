@@ -6,7 +6,7 @@ import type { Audience, ClassGroup } from "./types";
 
 /**
  * The school's announcement composer: who a notice can go to and how many people that reaches, how it goes out
- * and what the SMS part costs, and the insert and the push that send it. It was inline in the web's
+ * and how many phones a text reaches, and the insert and the push that send it. It was inline in the web's
  * Announcements screen; it lives here so the phone's composer sends the same way. The database decides who an
  * audience reaches (20261026030000); the counts here only tell the sender what to expect.
  */
@@ -39,7 +39,7 @@ export const DEFAULT_CHANNELS: ChannelFlags = { in_app: true, push: true, sms: f
 export const CHANNEL_OPTIONS: { key: keyof ChannelFlags; label: string; note: string }[] = [
   { key: "in_app", label: "In the app", note: "Free. Everyone with an account sees it." },
   { key: "push", label: "Push notification", note: "Free. Android only for now — reaches the phone even if the app is closed." },
-  { key: "sms", label: "SMS", note: "Charged per recipient. Reaches parents with no smartphone." },
+  { key: "sms", label: "SMS", note: "Texts each parent's phone number on file, so it reaches parents with no smartphone. Counts toward the school's texts this month." },
   { key: "email", label: "Email", note: "Free, but many parents have no working address." },
 ];
 
@@ -48,7 +48,10 @@ export function activeChannels(flags: ChannelFlags): (keyof ChannelFlags)[] {
   return (Object.keys(flags) as (keyof ChannelFlags)[]).filter((k) => flags[k]);
 }
 
-/** What one SMS costs the school, in the school's currency. SMS costs real money per recipient, so the sender sees the total first. */
+/**
+ * What one SMS cost per recipient in the old composer's cost line. The web composer no longer shows a price (Figbloom bills each school
+ * for its texts; the app shows counts: apps/api/docs/SMS.md), but the phone composer still calls this.
+ */
 export const SMS_COST_PER_RECIPIENT = 0.8;
 
 /** The bill for texting this many people, in cents. */
@@ -65,6 +68,16 @@ export interface RecentAnnouncement {
 /** How many people, per side, a class or year group reaches. */
 export interface Reach { guardians: number; students: number; both: number }
 
+/**
+ * How many distinct guardian phone numbers a text reaches (one text per phone, however many children): the whole school, each class, and each
+ * year group (keyed like `reachByYear`; the server matches the year number only, in the current academic year).
+ */
+export interface SmsReach {
+  wholeSchool: number;
+  byClass: Map<string, number>;
+  byYear: Map<string, number>;
+}
+
 export interface AnnouncementsData {
   classes: Pick<ClassGroup, "id" | "name" | "level" | "form_level">[];
   /** Accounts at the school, by role. */
@@ -74,6 +87,8 @@ export interface AnnouncementsData {
   /** Year groups that actually have classes, youngest first. */
   years: YearGroup[];
   reachByClass: Map<string, Reach>;
+  /** Phones a text reaches. Null or absent when the server did not say (the reach could not be read, or an older server). */
+  sms?: SmsReach | null;
   recent: RecentAnnouncement[];
   /**
    * False when the headcounts could not be read (when the reach read is refused or fails): the composer then shows no
@@ -102,6 +117,68 @@ export function announcementReach(data: AnnouncementsData, choice: AudienceChoic
     case "year": return data.reachByYear.get(yearKey)?.[recipients] ?? 0;
     case "class": return data.reachByClass.get(classId)?.[recipients] ?? 0;
   }
+}
+
+/**
+ * How many phones a text to this choice reaches, or null when that is not known. Texts go to guardians' phone numbers only: staff and
+ * learners are never texted, so an audience of teachers, staff or students reaches none. `yearKey` is a year group's key, `classId` a class's id.
+ */
+export function announcementSmsPhones(data: AnnouncementsData, choice: AudienceChoice, yearKey: string, classId: string): number | null {
+  const sms = data.sms;
+  if (!sms) return null;
+  switch (choice) {
+    case "whole_school":
+    case "parents": return sms.wholeSchool;
+    case "students":
+    case "teachers":
+    case "staff": return 0;
+    case "year": return sms.byYear.get(yearKey) ?? 0;
+    case "class": return sms.byClass.get(classId) ?? 0;
+  }
+}
+
+/**
+ * What a text to `phones` phones comes to when the school has `remaining` texts left this month. The texts go out in order and stop at the
+ * limit, so only the first `remaining` phones are texted.
+ */
+export function smsSendPlan(phones: number, remaining: number): { texts: number; skipped: number; short: boolean } {
+  const left = Math.max(0, remaining);
+  const texts = Math.min(Math.max(0, phones), left);
+  return { texts, skipped: Math.max(0, phones) - texts, short: phones > left };
+}
+
+const phoneWord = (n: number) => (n === 1 ? "phone" : "phones");
+const textWord = (n: number) => (n === 1 ? "text" : "texts");
+
+export interface SmsComposerSummary {
+  /** "Texts 412 phones · the school has 880 texts left this month". */
+  headline: string;
+  /** Said when part of the audience would not get the text (the monthly limit): the sender must see it before sending. */
+  warning: string | null;
+  /** Said when nobody would be texted at all. */
+  note: string | null;
+  /** How many phones would really be texted. */
+  texts: number;
+}
+
+/**
+ * What the composer says about a text before the send button. `phones` is how many phones the audience reaches (null when unknown);
+ * `status` is the school's `GET /sms` answer: the texts it has left this month and its monthly limit. Counts only, never a price.
+ */
+export function smsComposerSummary(phones: number | null, status: { remaining: number; monthly_limit: number }): SmsComposerSummary {
+  const left = Math.max(0, status.remaining);
+  const lead = phones === null ? "Texts go to parents' phone numbers" : `Texts ${phones.toLocaleString("en-US")} ${phoneWord(phones)}`;
+  const headline = `${lead} · the school has ${left.toLocaleString("en-US")} ${textWord(left)} left this month`;
+  if (phones === null) return { headline, warning: null, note: null, texts: 0 };
+  const plan = smsSendPlan(phones, left);
+  const note = phones === 0 ? "Nobody would be texted: texts go to parents' phone numbers only, never to staff or learners." : null;
+  let warning: string | null = null;
+  if (plan.short) {
+    warning = plan.texts === 0
+      ? "The school has no texts left this month, so nobody would get the text."
+      : `Only the first ${plan.texts.toLocaleString("en-US")} ${phoneWord(plan.texts)} will get the text. The other ${plan.skipped.toLocaleString("en-US")} are over the school's limit of ${status.monthly_limit.toLocaleString("en-US")} texts a month.`;
+  }
+  return { headline, warning, note, texts: plan.texts };
 }
 
 /** The Audience the database stores for this choice. */

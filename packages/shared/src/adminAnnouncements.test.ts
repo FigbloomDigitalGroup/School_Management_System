@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  activeChannels, announcementAudience, announcementReach, AUDIENCE_CHOICES, DEFAULT_CHANNELS,
-  RECIPIENT_OPTIONS, smsCostCents, type AnnouncementsData,
+  activeChannels, announcementAudience, announcementReach, announcementSmsPhones, AUDIENCE_CHOICES, CHANNEL_OPTIONS, DEFAULT_CHANNELS,
+  RECIPIENT_OPTIONS, smsComposerSummary, smsCostCents, smsSendPlan, type AnnouncementsData,
 } from "./adminAnnouncements";
 
 describe("who a choice reaches", () => {
@@ -63,6 +63,83 @@ describe("the audience a choice stores", () => {
   });
   it("falls back to year 1 when a school has no year groups yet", () => {
     expect(announcementAudience("year", "both", null, "")).toEqual({ kind: "form_level", form_level: 1, recipients: "both" });
+  });
+});
+
+describe("how many phones a text reaches", () => {
+  const data: AnnouncementsData = {
+    classes: [],
+    byRole: { everyone: 10, parents: 3, students: 2, teachers: 2, staff: 5 },
+    reachByClass: new Map(),
+    reachByYear: new Map(),
+    years: [],
+    recent: [],
+    sms: { wholeSchool: 40, byClass: new Map([["c1", 12]]), byYear: new Map([["primary:1", 25]]) },
+  };
+
+  it("is the guardians' phones: the whole school and all parents are the same number, a class and a year group their own", () => {
+    expect(announcementSmsPhones(data, "whole_school", "", "")).toBe(40);
+    expect(announcementSmsPhones(data, "parents", "", "")).toBe(40);
+    expect(announcementSmsPhones(data, "class", "", "c1")).toBe(12);
+    expect(announcementSmsPhones(data, "year", "primary:1", "")).toBe(25);
+  });
+  it("is nobody for staff, teachers and learners, who are never texted, and for a class or year group with no phones", () => {
+    expect(announcementSmsPhones(data, "teachers", "", "")).toBe(0);
+    expect(announcementSmsPhones(data, "staff", "", "")).toBe(0);
+    expect(announcementSmsPhones(data, "students", "", "")).toBe(0);
+    expect(announcementSmsPhones(data, "class", "", "c-unknown")).toBe(0);
+    expect(announcementSmsPhones(data, "year", "secondary:2", "")).toBe(0);
+  });
+  it("is unknown, not zero, when the server did not say", () => {
+    expect(announcementSmsPhones({ ...data, sms: null }, "whole_school", "", "")).toBeNull();
+    const { sms: _sms, ...without } = data;
+    expect(announcementSmsPhones(without, "class", "", "c1")).toBeNull();
+  });
+});
+
+describe("what a text comes to against the school's texts left", () => {
+  it("texts everybody when the school has enough left", () => {
+    expect(smsSendPlan(40, 1000)).toEqual({ texts: 40, skipped: 0, short: false });
+    expect(smsSendPlan(40, 40)).toEqual({ texts: 40, skipped: 0, short: false });
+    expect(smsSendPlan(0, 0)).toEqual({ texts: 0, skipped: 0, short: false });
+  });
+  it("texts only the first M phones when M is all that is left", () => {
+    expect(smsSendPlan(40, 15)).toEqual({ texts: 15, skipped: 25, short: true });
+    expect(smsSendPlan(40, 0)).toEqual({ texts: 0, skipped: 40, short: true });
+    expect(smsSendPlan(40, -3)).toEqual({ texts: 0, skipped: 40, short: true });
+  });
+});
+
+describe("what the composer says before a text goes out", () => {
+  const status = (remaining: number, monthly_limit = 1000) => ({ remaining, monthly_limit });
+
+  it("says how many phones and how many texts are left, with no warning when it fits", () => {
+    expect(smsComposerSummary(412, status(880))).toEqual({
+      headline: "Texts 412 phones · the school has 880 texts left this month", warning: null, note: null, texts: 412,
+    });
+    expect(smsComposerSummary(1, status(1)).headline).toBe("Texts 1 phone · the school has 1 text left this month");
+  });
+  it("warns that only the first M phones will get it when M < N", () => {
+    const s = smsComposerSummary(412, status(100, 1000));
+    expect(s.headline).toBe("Texts 412 phones · the school has 100 texts left this month");
+    expect(s.warning).toBe("Only the first 100 phones will get the text. The other 312 are over the school's limit of 1,000 texts a month.");
+    expect(s.texts).toBe(100);
+  });
+  it("says so when no texts are left, and when nobody would be texted", () => {
+    expect(smsComposerSummary(12, status(0)).warning).toBe("The school has no texts left this month, so nobody would get the text.");
+    const none = smsComposerSummary(0, status(500));
+    expect(none.note).toMatch(/Nobody would be texted/);
+    expect(none.warning).toBeNull();
+  });
+  it("still shows the texts left when the number of phones is unknown, and never warns on a guess", () => {
+    const s = smsComposerSummary(null, status(50));
+    expect(s.headline).toBe("Texts go to parents' phone numbers · the school has 50 texts left this month");
+    expect(s.warning).toBeNull();
+  });
+  it("never shows a price", () => {
+    const s = smsComposerSummary(412, status(100));
+    expect(`${s.headline} ${s.warning} ${s.note}`).not.toMatch(/KES|Ksh|cost|\$/i);
+    expect(CHANNEL_OPTIONS.find((c) => c.key === "sms")!.note).not.toMatch(/charged|cost|KES|Ksh/i);
   });
 });
 
