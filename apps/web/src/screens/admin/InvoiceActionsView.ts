@@ -175,15 +175,28 @@ export function totalRows(
 
 // ---------------------------------------------------------------- what the person may do
 
-export type InvoiceActionKind = "due" | "charge" | "discount" | "total" | "void";
+export type InvoiceActionKind = "due" | "custom_fee" | "charge" | "discount" | "total" | "void";
 
 export interface ActionChoice { kind: InvoiceActionKind; label: string }
+
+/**
+ * Said before a custom fee is saved when the invoice already has a line of that name (case and spaces at the ends ignored, as the
+ * missed-fees run compares them): the run would not add it, so the fee would be saved in Fee structure and never billed. Null when the name is free.
+ */
+export function customFeeNameTaken(lines: readonly Pick<ApiInvoiceLine, "name">[], name: string): string | null {
+  const key = name.trim().toLowerCase();
+  if (!key || !lines.some((l) => l.name.trim().toLowerCase() === key)) return null;
+  return `This invoice already has a line named "${name.trim()}". Give the fee another name, for example "Additional ${name.trim().toLowerCase()}".`;
+}
 
 /** The changes this person may make to this invoice, as buttons. A voided invoice has none; a person without a right does not see the button. */
 export function availableActions(inv: Pick<ApiInvoiceView, "status">, rights: InvoiceRights): ActionChoice[] {
   if (inv.status === "voided") return [];
   const out: ActionChoice[] = [];
-  if (rights.changeDueDate) out.push({ kind: "due", label: "Change due date" });
+  if (rights.changeDueDate) {
+    out.push({ kind: "custom_fee", label: "Add custom fee" });
+    out.push({ kind: "due", label: "Change due date" });
+  }
   if (rights.administer) {
     out.push({ kind: "charge", label: "Add a charge" });
     out.push({ kind: "discount", label: "Give a discount" });

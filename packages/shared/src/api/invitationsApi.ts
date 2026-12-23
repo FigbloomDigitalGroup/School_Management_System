@@ -7,6 +7,9 @@ import { apiClient } from "./client";
  *  - STAFF are invited by e-mail (`POST /v1/tenants/{id}/invitations`, role teacher, staff or driver). The link is valid once for
  *    72 hours. Nothing lists open staff invitations, and nothing links the new sign-in to the staff record by itself (the record's
  *    `userId` is set by hand, and nothing says which user accepted).
+ *  - A DRIVER can also be invited by PHONE (`apiInviteDriverByPhone`, migration 204): the link is texted, no code ever comes back, and
+ *    the sign-in it makes is linked to the driver's staff record. When the text cannot go the invitation is cancelled and the call
+ *    fails with the reason (not a Kenyan mobile, the school's texts for the month are used up, texts are not set up, Celcom refused).
  *  - GUARDIANS are invited per guardian record and learner, by e-mail or SMS (`.../guardians/{id}/invitations`); a new invitation
  *    replaces any open one, which is how "send again" works. The open ones are listed (contact masked).
  *  - A member's password is reset by the school with a one-time link (`.../members/{userId}/password-reset`).
@@ -43,6 +46,30 @@ export async function apiInviteStaff(input: { tenantId: string; email: string; r
   });
   const i = res.invitation;
   return { id: i.id, expiresAt: i.expires_at, delivery: i.delivery, token: i.token ?? null };
+}
+
+/**
+ * Invites a driver by phone (apps/api migration 204). The invitation link is texted to `phone` (any Kenyan mobile format); a new one
+ * replaces any open one to that number or from that staff record, which is how "send again" works. Never returns a code.
+ */
+export async function apiInviteDriverByPhone(input: {
+  tenantId: string;
+  phone: string;
+  staffId?: string;
+  fullName?: string;
+}): Promise<{ id: string; expiresAt: string; phoneHint: string | null }> {
+  const res = await apiClient().post("/v1/tenants/{tenantId}/invitations", {
+    path: { tenantId: input.tenantId },
+    tenantId: input.tenantId,
+    body: {
+      phone: input.phone.trim(),
+      role: "driver",
+      ...(input.staffId ? { staff_id: input.staffId } : {}),
+      ...(input.fullName?.trim() ? { full_name: input.fullName.trim() } : {}),
+    },
+  });
+  const i = res.invitation;
+  return { id: i.id, expiresAt: i.expires_at, phoneHint: i.phone_hint ?? null };
 }
 
 export async function apiRevokeStaffInvitation(tenantId: string, invitationId: string): Promise<void> {

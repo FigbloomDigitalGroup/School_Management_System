@@ -33,7 +33,7 @@ const FeeMinor = z.number().int().min(0).max(100_000_000_000);
 const BandMinor = z.number().int().positive().max(MAX_BAND_MINOR);
 const UnitPeriod = z.enum(["term", "month"]);
 const UnitCount = z.number().int().min(1).max(12);
-const Scope = z.enum(["all", "boarders", "day", "form_level"]);
+const Scope = z.enum(["all", "boarders", "day", "form_level", "learner"]);
 const FormLevel = z.number().int().min(1).max(12).nullable().optional();
 /** The level of the year group a "one year group" fee names (migration 187); with `form_level`. Omitted or null: every class at that year number. */
 const AudienceLevel = z
@@ -41,6 +41,12 @@ const AudienceLevel = z
   .nullable()
   .optional()
   .describe("With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it.");
+/** The learner a custom fee targets (migration 206); required with `applies_to: 'learner'`. */
+const LearnerId = z
+  .guid()
+  .nullable()
+  .optional()
+  .describe("With `applies_to: 'learner'`: the learner this custom fee is billed to. Omitted or `null` for any other audience.");
 /** The most fees one missed-fees preview or run names. */
 export const MAX_MISSED_FEES = 100;
 /** The kinds of fee a request may name (POST creates one; PATCH only accepts the fee's own, a source never changes). */
@@ -89,7 +95,7 @@ const FareBandPatch = z
 const FeeBody = z.strictObject({
   name: z.string().min(1).max(120),
   category_id: z.guid().nullable().optional(),
-  frequency: z.enum(["term", "year"]).optional(),
+  frequency: z.enum(["term", "year", "one_off"]).optional(),
   new_learners_only: z.boolean().optional(),
   optional: z.boolean().optional(),
   unit_period: UnitPeriod.optional(),
@@ -97,6 +103,7 @@ const FeeBody = z.strictObject({
   applies_to: Scope,
   form_level: FormLevel,
   education_level: AudienceLevel,
+  learner_id: LearnerId,
   source: FeeSourceField,
   amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: FeeMinor })).max(24),
 });
@@ -104,7 +111,7 @@ const FeePatch = z
   .strictObject({
     name: z.string().min(1).max(120).optional(),
     category_id: z.guid().nullable().optional(),
-    frequency: z.enum(["term", "year"]).optional(),
+    frequency: z.enum(["term", "year", "one_off"]).optional(),
     new_learners_only: z.boolean().optional(),
     optional: z.boolean().optional(),
     unit_period: UnitPeriod.optional(),
@@ -112,6 +119,7 @@ const FeePatch = z
     applies_to: Scope.optional(),
     form_level: FormLevel,
     education_level: AudienceLevel,
+    learner_id: LearnerId,
     source: FeeSourceField,
     amounts: z.array(z.strictObject({ term_id: z.guid(), amount_minor: FeeMinor.nullable() })).max(24).optional(),
   })
@@ -211,6 +219,7 @@ export async function registerFeeStructureRoutes(app: FastifyInstance, pool: App
             applies_to: body.applies_to,
             form_level: body.form_level,
             education_level: body.education_level,
+            learner_id: body.learner_id,
             amounts: body.amounts,
             ip,
           });

@@ -10,7 +10,7 @@
 |---|---|---|---|
 | First platform administrator | `node scripts/bootstrap-admin.mjs` (operator, owner connection) | operator with `FIGBLOOM_BOOTSTRAP_CONFIRM=yes` | refuses if any super administrator exists or the e-mail is taken; creates an `invited` account with an **unusable** credential and prints a 30-minute setup token once; the person sets their own password through `/v1/auth/password-reset/complete` |
 | Provision a school | `POST /v1/platform/schools` | super administrator (DB-enforced) | creates organisation (or uses one) + school (`onboarding`) + the initial school-administrator **invitation** |
-| Invite staff | `POST /v1/tenants/:t/invitations` | `identity.accounts.manage` (school administrator); `school_admin` invitations only by a super administrator | teacher/staff/driver; no duplicate open invitation; expired ones are retired automatically |
+| Invite staff | `POST /v1/tenants/:t/invitations` | `identity.accounts.manage` (school administrator); `school_admin` invitations only by a super administrator | teacher/staff/driver by `email`; no duplicate open invitation; expired ones are retired automatically. A **driver** can instead be invited by `phone` (+ optional `staff_id`): see "Drivers invited by text (204)" |
 | Revoke invitation | `POST …/invitations/:id/revoke` | same | permanent |
 | Accept invitation | `POST /v1/invitations/accept` | public, rate limited | new person sets an Argon2id password; **an existing account must present its own bearer token** (an emailed token alone never attaches a school to someone else's login); all failure causes answer identically; school becomes `active` when its first administrator accepts |
 | Request reset | `POST /v1/auth/password-reset/request` | public, rate limited | always `202` with the same body; a newer request revokes the older token |
@@ -32,7 +32,36 @@ and the account has no staff record in that school yet. Then `user_id` is set in
 e-mail, the record already linked to someone, the account already linked, an archived record, a record in another school)
 links nothing, and a People administrator sets `userId` on the record as before. No new power: whoever can set a staff
 record's e-mail can already set its `userId`, and the `staff_members_check_user_link` trigger (022) still requires an
-active membership of the same school. The invitation itself does not take a staff id.
+active membership of the same school. An e-mail invitation does not take a staff id (a phone invitation does, below).
+
+### Drivers invited by text (204)
+
+Many drivers have only a phone. Since migration 204 a school administrator can invite a **driver** by phone number: the same
+`POST /v1/tenants/:t/invitations` with `{ phone, role: "driver", staff_id?, full_name? }` instead of `email` (only `driver`; e-mail and
+phone together are refused). It is the parents' texted-invitation pattern (migration 202, `docs/SMS.md`) for a member of staff:
+
+- The API normalises the number (a Kenyan mobile, else 400), needs texts to be set up (`ACCOUNT_LINK_BASE_URL` and Celcom, else 503),
+  then `account_create_phone_invitation` stores an invitation with the phone, the staff record named (it must be an active record of
+  the school with no sign-in: 404 / 409 otherwise) and NO e-mail. Once the new invitation has been **texted** it replaces any open one
+  to the same number or from the same staff record ("send again"; a number typed wrong stops working the moment the right one is
+  texted; each one replaced is audited `account.invitation.revoked` with `replacedBy`). A resend whose text does not go replaces nothing,
+  so the link the driver already has keeps working.
+- The link `${ACCOUNT_LINK_BASE_URL}/accept-invite?token=...` is texted through Celcom (purpose `invitation`, `dedupeKey`
+  `staff-invitation:<id>`, stored with `[link]`). Only once Celcom accepted the text does `account_mark_invitation_texted` record it
+  (and replace the earlier ones);
+  otherwise the API **revokes** the invitation and the call fails: 409 when the school's texts for the month are used up, 503 when texts
+  are not set up or Celcom refused, 400 for a number Celcom's rules call invalid. No code is ever returned or shown: the texted link is
+  the proof that the phone is the driver's. The answer is `delivery: "sms_sent"` with `phone_hint` (`***678`).
+- `account_accept_invitation` (same signature): a phone invitation is accepted only if it was texted; it always makes a **new** account
+  with no e-mail (a session on the accepting browser changes nothing), a `driver` membership with the next `DR-` login ID, links exactly
+  the staff record the invitation names (if still active and unlinked), and records the new user on the token. The accept answer adds
+  `login_id`, `school_code` and `login_id_texted`; the login ID is texted to the invited number (`dedupeKey`
+  `staff-invitation-login:<id>`, never the password), read through `account_phone_login_for_token` (token holder, that acceptance's
+  account, 30 minutes).
+- The driver signs in with the school code, the `DR-` login ID and their password (`POST /v1/auth/login/login-id`). A forgotten password
+  goes through the administrator reset as for any member (`POST .../members/:userId/password-reset`, a link the office hands over).
+- Not changed: e-mail invitations, the "who has not signed in yet" read (`invitation_people`), which still knows a staff invitation only
+  by e-mail (a driver invited by phone shows "not invited" there until they accept, then "accepted").
 
 ## Password hashing (068)
 Argon2id via `node:crypto` (`crypto.argon2`, Node ≥ 24.7 — `engines` raised; **no silent fallback**). Parameters m=47104 KiB, t=1, p=1, 32-byte tag, 16-byte salt (OWASP first choice; ≈45 ms on the development machine; benchmark on the deployment hardware before launch). The legacy scrypt format stays verifiable; after a **successful** login against a legacy/weaker hash the API stores a fresh Argon2id hash through `auth_rehash_password` — a compare-and-swap on the exact hash verified, Argon2id-only (no downgrade), audited without hash material. Concurrent logins therefore cannot corrupt or downgrade a hash. Verification caps stored parameters (≤256 MiB, ≤10 passes) so a corrupt row cannot demand unbounded memory; concurrent memory is bounded by the libuv pool (4 threads) and the login token buckets. No forced resets.

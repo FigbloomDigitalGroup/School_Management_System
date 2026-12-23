@@ -17,6 +17,13 @@ On the API a sign-in is made by an **invitation**, not by the school choosing a 
   again (the sign-in's return path only allows console pages).
 - **Staff card, Sign-in:** a staff record with no sign-in is invited by e-mail (a teacher, other staff or a driver; an administrator's sign-in is made
   by the platform). A record that has a sign-in can have a one-time **reset link** made (needs the password confirmed again).
+- **A driver can be invited by text message** (apps/api migration 204, `apps/api/docs/ACCOUNT-LIFECYCLE.md` "Drivers invited by text"): a
+  driver's card offers **By text message** / **By e-mail** (it opens on text unless the record has an e-mail and no phone). **Text the
+  invitation** sends the link to the phone number shown (the record's, editable); the card then says "Invitation texted to ***678. It ends
+  on ...", with **Send again** (replaces it) and **Cancel invitation**. No code is ever shown. When the text cannot go the server cancels the
+  invitation and the card shows why (not a Kenyan mobile, the school's texts for the month are used up, texts not set up, Celcom refused).
+  The driver opens the link, sets a password on `/accept-invite` (the staff form), and the page then shows their driver login ID (`DR-...`) and
+  the school code once (also texted); they sign in with those and the password. Their sign-in is joined to the staff record by itself.
 - Every invitation or reset answers `delivery`. When the message was not sent (no e-mail provider, or it failed; a local API never sends) the
   single-use code or link comes back once and is shown for the school to hand over, with a Copy button. Staff links are the web's own
   `/accept-invite?token=` and `/reset-password?token=` addresses.
@@ -30,7 +37,7 @@ On the API a sign-in is made by an **invitation**, not by the school choosing a 
 | Hidden or missing on the API build | Why |
 |---|---|
 | A list of open staff invitations (the staff card shows only the one sent in this visit, which can be cancelled) | no endpoint lists them (finding 35) |
-| Joining the new sign-in to the staff record by itself | nothing tells the web which sign-in accepted: the record's `userId` can only be set with a user id the web cannot find (finding 36) |
+| Joining the new sign-in to the staff record by itself (e-mail invitations; a driver invited by text IS joined, migration 204) | nothing tells the web which sign-in accepted: the record's `userId` can only be set with a user id the web cannot find (finding 36) |
 | Signing in from the accept page for an existing account | the page links to `/signin` and the person returns to enter the code again; an inline sign-in would need the sign-in's return path to allow `/accept-invite` |
 | Guardian invitations by e-mail text | the server sends no e-mail for guardian invitations (they are "handed over as a code or QR by the school"), so a guardian invitation always shows the code |
 | Making a reset link for yourself or for an administrator | the server refuses both |

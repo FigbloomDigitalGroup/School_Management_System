@@ -75,6 +75,37 @@ export async function createInvitation(
   }
 }
 
+/**
+ * A driver invited by PHONE (migration 204). `phone` is already normalised (2547XXXXXXXX). The invitation can make an account only once
+ * `markInvitationTexted` has recorded that Celcom accepted the text carrying its link (the route does both, and revokes it otherwise).
+ */
+export async function createPhoneInvitation(
+  db: Db,
+  input: { tenantId: string; phone: string; role: string; fullName?: string | null; staffId?: string | null },
+): Promise<{ invitationId: string; token: string; expiresAt: Date }> {
+  const t = newAccountToken();
+  const expiresAt = expiry(INVITATION_TTL_HOURS * 3_600_000);
+  try {
+    const r = await db.query<{ id: string }>(
+      `SELECT public.account_create_phone_invitation($1::uuid, $2::text, $3::text, $4::text, $5::uuid, $6::text, $7::timestamptz) AS id`,
+      [input.tenantId, input.phone, input.role, input.fullName ?? null, input.staffId ?? null, t.hash, expiresAt],
+    );
+    return { invitationId: r.rows[0]!.id, token: t.token, expiresAt };
+  } catch (err) {
+    return mapDb(err);
+  }
+}
+
+/** Only after Celcom accepted the text with the link (migration 204). False when the invitation is no longer open. */
+export async function markInvitationTexted(db: Db, input: { tenantId: string; invitationId: string }): Promise<boolean> {
+  try {
+    const r = await db.query<{ ok: boolean }>(`SELECT public.account_mark_invitation_texted($1::uuid, $2::uuid) AS ok`, [input.tenantId, input.invitationId]);
+    return r.rows[0]?.ok === true;
+  } catch (err) {
+    return mapDb(err);
+  }
+}
+
 export async function revokeInvitation(db: Db, input: { tenantId: string; invitationId: string }): Promise<void> {
   let ok = false;
   try {

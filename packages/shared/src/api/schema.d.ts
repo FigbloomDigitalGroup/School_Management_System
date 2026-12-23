@@ -607,7 +607,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a staff member
-         * @description Issues a single-use, expiring (72 h), revocable invitation. A school administrator invites teacher/staff/driver for their own school; inviting a school_admin is a super-administrator act. Requires `identity.accounts.manage`.
+         * @description Issues a single-use, expiring (72 h), revocable invitation. A school administrator invites teacher/staff/driver for their own school; inviting a school_admin is a super-administrator act. Requires `identity.accounts.manage`. Send `email`, or, for a driver only (migration 204), `phone` (a Kenyan mobile) and optionally `staff_id` (the driver's staff record, linked on acceptance). A phone invitation's link is TEXTED through Celcom and its code is never returned; once texted it replaces any open invitation to that number or from that staff record. When the text cannot go the invitation is revoked, nothing is replaced, and the call fails, 400 (not a Kenyan mobile), 409 (the school's texts for this month are used up) or 503 (texts not set up, or Celcom refused).
          */
         post: operations["accountsCreateInvitation"];
         delete?: never;
@@ -12629,10 +12629,12 @@ export interface components {
              */
             currency: "KES";
             /** @enum {string} */
-            applies_to: "all" | "boarders" | "day" | "form_level";
+            applies_to: "all" | "boarders" | "day" | "form_level" | "learner";
             form_level: number | null;
             /** @description The level of the year group a `form_level` fee names (migration 187): the fee reaches that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every fee made before the level existed). */
             education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            /** @description The learner a `learner`-scoped custom fee targets (migration 206); `null` for non-learner fees. */
+            learner_id?: string | null;
             active: boolean;
             /** Format: date-time */
             archived_at: string | null;
@@ -12774,10 +12776,10 @@ export interface components {
             category_name: string | null;
             category_order: number | null;
             /**
-             * @description `term`: billed every term; `year`: billed once in the academic year (skipped when the learner already has a live invoice line for it in any term of the year).
+             * @description `term`: billed every term; `year`: billed once in the academic year (skipped when the learner already has a live invoice line for it in any term of the year); `one_off`: billed once ever per learner (skipped when the learner already has a live invoice line for it in any term of any academic year).
              * @enum {string}
              */
-            frequency: "term" | "year";
+            frequency: "term" | "year" | "one_off";
             /** @description Billed only to learners ticked as a new admission; the tick is cleared once such a line is billed. */
             new_learners_only: boolean;
             /** @description Billed only to learners with a choice (PUT /fees/{feeId}/choices). */
@@ -12795,10 +12797,16 @@ export interface components {
             /** @description How many `unit_period`s a transport fee bills at once (months only; a per-term fee is 1). Every other fee is 1. */
             unit_count: number;
             /** @enum {string} */
-            applies_to: "all" | "boarders" | "day" | "form_level";
+            applies_to: "all" | "boarders" | "day" | "form_level" | "learner";
             form_level: number | null;
             /** @description The level of the year group a `form_level` fee names (migration 187): the fee reaches that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every fee made before the level existed). */
             education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            /** @description The learner a `learner`-scoped custom fee targets (migration 206); `null` for non-learner fees. */
+            learner_id?: string | null;
+            /** @description The targeted learner's full name (migration 206); `null` for non-learner fees. */
+            learner_name?: string | null;
+            /** @description The targeted learner's admission number (migration 206); `null` for non-learner fees. */
+            learner_admission_no?: string | null;
             active: boolean;
             /** Format: date-time */
             archived_at: string | null;
@@ -13572,7 +13580,7 @@ export interface components {
             name: string;
             category_id?: string | null;
             /** @enum {string} */
-            frequency?: "term" | "year";
+            frequency?: "term" | "year" | "one_off";
             new_learners_only?: boolean;
             optional?: boolean;
             /** @enum {string} */
@@ -13581,10 +13589,12 @@ export interface components {
             unit_period?: "term" | "month";
             unit_count?: number;
             /** @enum {string} */
-            applies_to: "all" | "boarders" | "day" | "form_level";
+            applies_to: "all" | "boarders" | "day" | "form_level" | "learner";
             form_level?: number | null;
             /** @description With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it. */
             education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            /** @description With `applies_to: 'learner'`: the learner this custom fee is billed to. Omitted or `null` for any other audience. */
+            learner_id?: string | null;
             amounts: {
                 /** Format: uuid */
                 term_id: string;
@@ -13595,17 +13605,19 @@ export interface components {
             name?: string;
             category_id?: string | null;
             /** @enum {string} */
-            frequency?: "term" | "year";
+            frequency?: "term" | "year" | "one_off";
             new_learners_only?: boolean;
             optional?: boolean;
             /** @enum {string} */
             unit_period?: "term" | "month";
             unit_count?: number;
             /** @enum {string} */
-            applies_to?: "all" | "boarders" | "day" | "form_level";
+            applies_to?: "all" | "boarders" | "day" | "form_level" | "learner";
             form_level?: number | null;
             /** @description With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it. */
             education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            /** @description With `applies_to: 'learner'`: the learner this custom fee is billed to. Omitted or `null` for any other audience. */
+            learner_id?: string | null;
             /** @enum {string} */
             source?: "fixed" | "transport" | "activity";
             amounts?: {
@@ -18077,7 +18089,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    email: string;
+                    email?: string;
+                    phone?: string;
+                    /** Format: uuid */
+                    staff_id?: string;
                     /** @enum {string} */
                     role: "school_admin" | "teacher" | "staff" | "driver";
                     full_name?: string;
@@ -18099,10 +18114,15 @@ export interface operations {
                             role: "school_admin" | "teacher" | "staff" | "driver";
                             /** Format: date-time */
                             expires_at: string;
-                            /** @enum {string} */
-                            delivery: "sent" | "not_configured";
-                            /** @description Returned ONCE, only when delivery is not_configured; never logged */
+                            /**
+                             * @description sms_sent for a phone invitation (its link was texted)
+                             * @enum {string}
+                             */
+                            delivery: "sent" | "not_configured" | "failed" | "sms_sent";
+                            /** @description Returned ONCE, only when delivery is not_configured; never logged; never for a phone invitation */
                             token?: string;
+                            /** @description A phone invitation only, the number with all but its last three digits hidden (***678) */
+                            phone_hint?: string | null;
                         };
                     };
                 };
@@ -18111,6 +18131,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            /** @description A phone invitation could not be texted (texts are not set up, or Celcom refused); the invitation was revoked */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     accountsRevokeInvitation: {
@@ -18515,6 +18544,12 @@ export interface operations {
                         status: "accepted";
                         /** Format: uuid */
                         tenant_id: string | null;
+                        /** @description A driver invited by phone (migration 204) only, the DR- login ID the acceptance made, shown once */
+                        login_id?: string;
+                        /** @description With login_id, the school code (the school's slug) to sign in with */
+                        school_code?: string;
+                        /** @description With login_id, whether the login ID was also texted to the driver */
+                        login_id_texted?: boolean;
                     };
                 };
             };
