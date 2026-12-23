@@ -332,6 +332,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/platform/schools/{schoolId}/sms-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A school's own SMS account, if it has one
+         * @description Super administrators only (`platform.billing.read`). Whether this deployment can keep schools' SMS keys (`available`: the credentials key is configured) and the school's own SMS account (`connection`; null when the school sends through Figbloom's account). The API key and the client or partner ID are never returned. See docs/SMS-SCHOOL-ACCOUNTS.md.
+         */
+        get: operations["getPlatformSchoolSmsConnection"];
+        /**
+         * Connect (or replace) a school's own SMS account
+         * @description Super administrators only (`platform.billing.manage`). Requires a recently confirmed password. Stores the provider, the sender name and the school's keys (encrypted; never returned). Saving replaces any earlier keys and clears the last test. From the moment it is saved the school's texts go ONLY through this account: until a test succeeds (`POST .../sms-connection/test`) they are recorded as `not_configured`, and they are never sent through Figbloom's account instead. Figbloom's monthly limit does not apply to texts sent on the school's own account. The audit log records the provider and the sender name, never a key.
+         */
+        put: operations["setPlatformSchoolSmsConnection"];
+        post?: never;
+        /**
+         * Disconnect a school's own SMS account (back to Figbloom's account)
+         * @description Super administrators only (`platform.billing.manage`). Requires a recently confirmed password. The keys are erased (the row stays, for the audit trail). The school's texts go through Figbloom's account again, under its monthly limit. `disconnected` is false when the school had no own account.
+         */
+        delete: operations["deletePlatformSchoolSmsConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/schools/{schoolId}/sms-connection/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a school's own SMS account
+         * @description Super administrators only (`platform.billing.manage`). Asks the provider for the account's balance with the saved keys; no text is sent and the sender name is not checked. `ok` turns the account on (the school's texts are sent through it); `rejected` (the provider refused the keys) turns it off until the keys are saved again and tested; `unreachable` (no answer, a timeout, a 5xx) changes nothing. When the keys were replaced or disconnected while the test ran, nothing is recorded (`recorded` false). 409 when the school has no own account or its saved keys can no longer be read (save them again).
+         */
+        post: operations["testPlatformSchoolSmsConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/platform/subscriptions": {
         parameters: {
             query?: never;
@@ -15688,11 +15736,26 @@ export interface components {
             holiday_date: string;
             name: string;
         };
+        /** @description On Figbloom's account (`account` figbloom) the limit applies: `used_this_month` counts the school's texts on Figbloom's account and `remaining` is what is left of `monthly_limit`. On the school's own account (`account` school, docs/SMS-SCHOOL-ACCOUNTS.md) `limit_applies` is false, `used_this_month` counts the texts sent on the school's own account this month and `remaining` is 10000000 (no limit from Figbloom). `configured` says whether a text would actually be sent now: on the school's own account it is false until the account has passed a test. */
         SmsStatus: {
             configured: boolean;
             monthly_limit: number;
             used_this_month: number;
             remaining: number;
+            /**
+             * @description Whose SMS account the school's texts go through.
+             * @enum {string}
+             */
+            account: "figbloom" | "school";
+            /**
+             * @description The provider the texts go through (null when SMS is not set up on Figbloom's account).
+             * @enum {string|null}
+             */
+            provider: "celcom" | "onfon" | null;
+            /** @description The sender name of the school's own account (null on Figbloom's account). */
+            sender_id: string | null;
+            /** @description False on the school's own account (Figbloom's monthly limit does not apply). */
+            limit_applies: boolean;
         };
         SmsPreferences: {
             /** @description Text the guardians a receipt when the office records a payment (default true). */
@@ -15723,6 +15786,16 @@ export interface components {
             /** @enum {string} */
             status: "queued" | "sent" | "failed" | "refused_limit" | "not_configured" | "invalid_number";
             error_code: string | null;
+            /**
+             * @description Whose SMS account the text went through (texts before migration 211 are figbloom).
+             * @enum {string}
+             */
+            account: "figbloom" | "school";
+            /**
+             * @description The provider asked to send it (null for texts before migration 211 and when SMS was not set up).
+             * @enum {string|null}
+             */
+            provider: "celcom" | "onfon" | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -15737,6 +15810,20 @@ export interface components {
             school_id: string;
             name: string;
             monthly_limit: number;
+            /** @description Segments sent this month on Figbloom's account only (what Figbloom bills). */
+            used_this_month: number;
+            /** @description The school's own SMS account, or null when it sends through Figbloom's account. */
+            own_account: components["schemas"]["PlatformSmsOwnAccountSummary"] | null;
+        };
+        PlatformSmsOwnAccountSummary: {
+            /** @enum {string} */
+            provider: "celcom" | "onfon";
+            sender_id: string;
+            /** @description The keys passed a test since they were last saved (texts are sent only then). */
+            verified: boolean;
+            /** @enum {string|null} */
+            last_test_outcome: "ok" | "rejected" | "unreachable" | null;
+            /** @description Segments sent this month on the school's own account (not billed by Figbloom). */
             used_this_month: number;
         };
         PlatformSmsOverview: {
@@ -15752,6 +15839,50 @@ export interface components {
         PlatformSmsLimitResponse: {
             changed: boolean;
             monthly_limit: number;
+        };
+        /** @description A school's own SMS account. There is no field that could hold a key. */
+        PlatformSmsConnection: {
+            /** @enum {string} */
+            provider: "celcom" | "onfon";
+            sender_id: string;
+            /** @description The keys passed a test since they were last saved. The school's texts are sent only when true. */
+            verified: boolean;
+            /** Format: date-time */
+            verified_at: string | null;
+            /** @enum {string|null} */
+            last_test_outcome: "ok" | "rejected" | "unreachable" | null;
+            /** Format: date-time */
+            last_tested_at: string | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PlatformSmsConnectionState: {
+            /** @description This deployment can keep schools' SMS keys (the credentials key is configured). */
+            available: boolean;
+            /** @description Null when the school sends through Figbloom's account. */
+            connection: components["schemas"]["PlatformSmsConnection"] | null;
+        };
+        PlatformSmsConnectionRequest: {
+            /** @enum {string} */
+            provider: "celcom" | "onfon";
+            /** @description The sender name registered on the school's account (letters, digits, space, dot, dash, underscore). */
+            sender_id: string;
+            /** @description The account's API key. Write-only; never returned. */
+            api_key: string;
+            /** @description Celcom's partner ID or Onfon's client ID. Write-only; never returned. */
+            account_id: string;
+        };
+        PlatformSmsDisconnectResponse: {
+            disconnected: boolean;
+        };
+        PlatformSmsConnectionTestResult: {
+            /** @enum {string} */
+            outcome: "ok" | "rejected" | "unreachable";
+            /** @description The account's remaining credit when the provider said it, else null. */
+            balance: number | null;
+            /** @description False when the keys were replaced or disconnected while the test ran (nothing was recorded). */
+            recorded: boolean;
+            connection: components["schemas"]["PlatformSmsConnection"] | null;
         };
         FinanceInvoiceExternalOutcome: {
             /** @enum {string} */
@@ -17679,6 +17810,133 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getPlatformSchoolSmsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schoolId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The school's SMS account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSmsConnectionState"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setPlatformSchoolSmsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schoolId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformSmsConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description The school's SMS account as saved (not tested yet) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSmsConnectionState"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description This deployment cannot keep schools' SMS keys (the credentials key is not configured) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deletePlatformSchoolSmsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schoolId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether an own account was disconnected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSmsDisconnectResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    testPlatformSchoolSmsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schoolId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the provider answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSmsConnectionTestResult"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description This deployment cannot keep schools' SMS keys (the credentials key is not configured) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listPlatformSubscriptions: {

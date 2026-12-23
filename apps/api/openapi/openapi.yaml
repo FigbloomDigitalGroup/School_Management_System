@@ -769,6 +769,183 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/platform/schools/{schoolId}/sms-connection:
+    get:
+      tags:
+        - platform
+      summary: A school's own SMS account, if it has one
+      description: >
+        Super administrators only (`platform.billing.read`). Whether this deployment can keep schools' SMS keys
+        (`available`: the credentials key is configured) and the school's own SMS account (`connection`; null when the
+        school sends through Figbloom's account). The API key and the client or partner ID are never returned. See
+        docs/SMS-SCHOOL-ACCOUNTS.md.
+      operationId: getPlatformSchoolSmsConnection
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.billing.read
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: schoolId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The school's SMS account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSmsConnectionState"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags:
+        - platform
+      summary: Connect (or replace) a school's own SMS account
+      description: >
+        Super administrators only (`platform.billing.manage`). Requires a recently confirmed password. Stores the
+        provider, the sender name and the school's keys (encrypted; never returned). Saving replaces any earlier keys and
+        clears the last test. From the moment it is saved the school's texts go ONLY through this account: until a test
+        succeeds (`POST .../sms-connection/test`) they are recorded as `not_configured`, and they are never sent through
+        Figbloom's account instead. Figbloom's monthly limit does not apply to texts sent on the school's own account.
+        The audit log records the provider and the sender name, never a key.
+      operationId: setPlatformSchoolSmsConnection
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.billing.manage
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: schoolId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlatformSmsConnectionRequest"
+      responses:
+        "200":
+          description: The school's SMS account as saved (not tested yet)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSmsConnectionState"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          description: This deployment cannot keep schools' SMS keys (the credentials key is not configured)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags:
+        - platform
+      summary: Disconnect a school's own SMS account (back to Figbloom's account)
+      description: >
+        Super administrators only (`platform.billing.manage`). Requires a recently confirmed password. The keys are
+        erased (the row stays, for the audit trail). The school's texts go through Figbloom's account again, under its
+        monthly limit. `disconnected` is false when the school had no own account.
+      operationId: deletePlatformSchoolSmsConnection
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.billing.manage
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: schoolId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Whether an own account was disconnected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSmsDisconnectResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/platform/schools/{schoolId}/sms-connection/test:
+    post:
+      tags:
+        - platform
+      summary: Test a school's own SMS account
+      description: >
+        Super administrators only (`platform.billing.manage`). Asks the provider for the account's balance with the saved
+        keys; no text is sent and the sender name is not checked. `ok` turns the account on (the school's texts are sent
+        through it); `rejected` (the provider refused the keys) turns it off until the keys are saved again and tested;
+        `unreachable` (no answer, a timeout, a 5xx) changes nothing. When the keys were replaced or disconnected while the
+        test ran, nothing is recorded (`recorded` false). 409 when the school has no own account or its saved keys can no
+        longer be read (save them again).
+      operationId: testPlatformSchoolSmsConnection
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.billing.manage
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: schoolId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: What the provider answered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSmsConnectionTestResult"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          description: This deployment cannot keep schools' SMS keys (the credentials key is not configured)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/platform/subscriptions:
     get:
       tags:
@@ -48805,11 +48982,21 @@ components:
     SmsStatus:
       type: object
       additionalProperties: false
+      description: >
+        On Figbloom's account (`account` figbloom) the limit applies: `used_this_month` counts the school's texts on
+        Figbloom's account and `remaining` is what is left of `monthly_limit`. On the school's own account (`account`
+        school, docs/SMS-SCHOOL-ACCOUNTS.md) `limit_applies` is false, `used_this_month` counts the texts sent on the
+        school's own account this month and `remaining` is 10000000 (no limit from Figbloom). `configured` says whether a
+        text would actually be sent now: on the school's own account it is false until the account has passed a test.
       required:
         - configured
         - monthly_limit
         - used_this_month
         - remaining
+        - account
+        - provider
+        - sender_id
+        - limit_applies
       properties:
         configured:
           type: boolean
@@ -48822,6 +49009,29 @@ components:
         remaining:
           type: integer
           minimum: 0
+        account:
+          type: string
+          description: Whose SMS account the school's texts go through.
+          enum:
+            - figbloom
+            - school
+        provider:
+          type:
+            - string
+            - "null"
+          description: The provider the texts go through (null when SMS is not set up on Figbloom's account).
+          enum:
+            - celcom
+            - onfon
+            - null
+        sender_id:
+          type:
+            - string
+            - "null"
+          description: The sender name of the school's own account (null on Figbloom's account).
+        limit_applies:
+          type: boolean
+          description: False on the school's own account (Figbloom's monthly limit does not apply).
     SmsPreferences:
       type: object
       additionalProperties: false
@@ -48863,6 +49073,8 @@ components:
         - segments
         - status
         - error_code
+        - account
+        - provider
         - created_at
         - sent_at
       properties:
@@ -48908,6 +49120,21 @@ components:
           type:
             - string
             - "null"
+        account:
+          type: string
+          description: Whose SMS account the text went through (texts before migration 211 are figbloom).
+          enum:
+            - figbloom
+            - school
+        provider:
+          type:
+            - string
+            - "null"
+          description: The provider asked to send it (null for texts before migration 211 and when SMS was not set up).
+          enum:
+            - celcom
+            - onfon
+            - null
         created_at:
           type: string
           format: date-time
@@ -48937,6 +49164,7 @@ components:
         - name
         - monthly_limit
         - used_this_month
+        - own_account
       properties:
         school_id:
           type: string
@@ -48949,6 +49177,45 @@ components:
         used_this_month:
           type: integer
           minimum: 0
+          description: Segments sent this month on Figbloom's account only (what Figbloom bills).
+        own_account:
+          description: The school's own SMS account, or null when it sends through Figbloom's account.
+          anyOf:
+            - $ref: "#/components/schemas/PlatformSmsOwnAccountSummary"
+            - type: "null"
+    PlatformSmsOwnAccountSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - provider
+        - sender_id
+        - verified
+        - last_test_outcome
+        - used_this_month
+      properties:
+        provider:
+          type: string
+          enum:
+            - celcom
+            - onfon
+        sender_id:
+          type: string
+        verified:
+          type: boolean
+          description: The keys passed a test since they were last saved (texts are sent only then).
+        last_test_outcome:
+          type:
+            - string
+            - "null"
+          enum:
+            - ok
+            - rejected
+            - unreachable
+            - null
+        used_this_month:
+          type: integer
+          minimum: 0
+          description: Segments sent this month on the school's own account (not billed by Figbloom).
     PlatformSmsOverview:
       type: object
       additionalProperties: false
@@ -48994,6 +49261,131 @@ components:
           type: integer
           minimum: 0
           maximum: 10000000
+    PlatformSmsConnection:
+      type: object
+      additionalProperties: false
+      description: A school's own SMS account. There is no field that could hold a key.
+      required:
+        - provider
+        - sender_id
+        - verified
+        - verified_at
+        - last_test_outcome
+        - last_tested_at
+        - updated_at
+      properties:
+        provider:
+          type: string
+          enum:
+            - celcom
+            - onfon
+        sender_id:
+          type: string
+        verified:
+          type: boolean
+          description: The keys passed a test since they were last saved. The school's texts are sent only when true.
+        verified_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        last_test_outcome:
+          type:
+            - string
+            - "null"
+          enum:
+            - ok
+            - rejected
+            - unreachable
+            - null
+        last_tested_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    PlatformSmsConnectionState:
+      type: object
+      additionalProperties: false
+      required:
+        - available
+        - connection
+      properties:
+        available:
+          type: boolean
+          description: This deployment can keep schools' SMS keys (the credentials key is configured).
+        connection:
+          description: Null when the school sends through Figbloom's account.
+          anyOf:
+            - $ref: "#/components/schemas/PlatformSmsConnection"
+            - type: "null"
+    PlatformSmsConnectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - provider
+        - sender_id
+        - api_key
+        - account_id
+      properties:
+        provider:
+          type: string
+          enum:
+            - celcom
+            - onfon
+        sender_id:
+          type: string
+          description: The sender name registered on the school's account (letters, digits, space, dot, dash, underscore).
+          minLength: 1
+          maxLength: 11
+          pattern: "^[A-Za-z0-9 ._-]+$"
+        api_key:
+          type: string
+          description: The account's API key. Write-only; never returned.
+          minLength: 8
+          maxLength: 512
+        account_id:
+          type: string
+          description: Celcom's partner ID or Onfon's client ID. Write-only; never returned.
+          minLength: 1
+          maxLength: 128
+    PlatformSmsDisconnectResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - disconnected
+      properties:
+        disconnected:
+          type: boolean
+    PlatformSmsConnectionTestResult:
+      type: object
+      additionalProperties: false
+      required:
+        - outcome
+        - balance
+        - recorded
+        - connection
+      properties:
+        outcome:
+          type: string
+          enum:
+            - ok
+            - rejected
+            - unreachable
+        balance:
+          description: The account's remaining credit when the provider said it, else null.
+          type:
+            - number
+            - "null"
+        recorded:
+          type: boolean
+          description: False when the keys were replaced or disconnected while the test ran (nothing was recorded).
+        connection:
+          anyOf:
+            - $ref: "#/components/schemas/PlatformSmsConnection"
+            - type: "null"
     FinanceInvoiceExternalOutcome:
       type: object
       additionalProperties: false
