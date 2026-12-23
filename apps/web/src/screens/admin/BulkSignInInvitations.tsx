@@ -3,7 +3,7 @@ import {
   BULK_CHUNK_SIZE, administratorsNote, apiSmsStatus, apiBulkCreateStudentAccounts, apiBulkInviteGuardians, apiBulkInvitePhoneGuardians, apiBulkInviteStaff,
   apiBulkResetStudentPasswords, apiSignInAccess, apiSignInStatusAll,
   bulkChunks, guardianNoEmailNote, holdsSecrets, inviteTargets, learnerResendNote, mergeResults, progressText, rateWaitText, resendTargets,
-  runChunks, runFailureText, summaryLine, tallyResults, userMessage,
+  runChunks, runFailureText, smsCanSendNow, summaryLine, tallyResults, userMessage,
   type BulkAnswer, type BulkKind, type BulkMode, type BulkResult, type InviteLink, type LearnerLogin, type SignInAccess, type SignInCounts,
   type SignInPerson, type WaitInfo,
 } from "@figbloom/shared";
@@ -173,7 +173,7 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
   useEffect(() => {
     if (!opened || kind !== "guardians") return;
     let live = true;
-    void apiSmsStatus(tenantId).then((s) => { if (live) setSmsOn(s.configured && s.remaining > 0); }, () => { if (live) setSmsOn(false); });
+    void apiSmsStatus(tenantId).then((s) => { if (live) setSmsOn(smsCanSendNow(s)); }, () => { if (live) setSmsOn(false); });
     return () => { live = false; };
   }, [opened, kind, tenantId]);
 

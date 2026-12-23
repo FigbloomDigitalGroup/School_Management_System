@@ -1,7 +1,7 @@
 import type { AppPool, Db } from "../../db/pool.js";
 import type { Tx } from "../../db/sql.js";
 import { hashAccountToken } from "./service.js";
-import { getSmsProvider, normaliseKenyaPhone, sendSms, smsRunnerForRoute, type SmsItem, type SmsOutcomeStatus } from "../sms/index.js";
+import { normaliseKenyaPhone, sendSms, smsConfiguredForTenant, smsRunnerForRoute, type SmsItem, type SmsOutcomeStatus } from "../sms/index.js";
 
 /**
  * Sign-in invitations by text for parents who have only a phone number (docs/web-on-api/sign-in-invitations.md item 37, apps/api/docs/SMS.md).
@@ -45,9 +45,17 @@ export function accountLinkBaseUrl(appEnv: string, env: NodeJS.ProcessEnv = proc
   return url.origin;
 }
 
-/** True when a text could go out at all: SMS is configured and the web address for the link is known. */
-export function guardianInviteSmsAvailable(appEnv: string): boolean {
-  return getSmsProvider().configured && accountLinkBaseUrl(appEnv) !== null;
+/**
+ * True when a text could go out at all for THIS school: the school's SMS account is ready (Figbloom's, or the school's own once it has been
+ * tested: docs/SMS-SCHOOL-ACCOUNTS.md) and the web address for the link is known. Asked inside the school's own tenant transaction.
+ */
+export async function guardianInviteSmsAvailable(tx: Tx, tenantId: string, appEnv: string): Promise<boolean> {
+  return accountLinkBaseUrl(appEnv) !== null && (await smsConfiguredForTenant(tx, tenantId));
+}
+
+/** The same question for a caller that has no transaction open (it asks in a short one of its own). */
+export async function smsReadyForTenant(pool: AppPool, tenantId: string, userId: string | null): Promise<boolean> {
+  return smsRunnerForRoute(pool, tenantId, userId)((tx) => smsConfiguredForTenant(tx, tenantId));
 }
 
 /** "27 Dec", in the school's time zone: GSM-7 characters only. */
@@ -100,7 +108,7 @@ export async function textGuardianInvitations(
   const out = new Map<string, PhoneInviteReason | null>();
   if (input.invites.length === 0) return out;
   const base = accountLinkBaseUrl(input.appEnv);
-  if (!base || !getSmsProvider().configured) {
+  if (!base || !(await smsReadyForTenant(pool, input.tenantId, input.userId))) {
     for (const i of input.invites) out.set(i.invitationId, "not_configured");
     return out;
   }
@@ -146,7 +154,7 @@ export async function textGuardianLoginId(
   input: { made: PhoneAccountMade; phone: string; appEnv: string },
 ): Promise<boolean> {
   const base = accountLinkBaseUrl(input.appEnv);
-  if (!base || !getSmsProvider().configured) return false;
+  if (!base) return false;
   const { made } = input;
   const item: SmsItem = {
     purpose: "invitation",
@@ -157,6 +165,7 @@ export async function textGuardianLoginId(
     dedupeKey: `invitation-login:${made.invitationId}`,
   };
   try {
+    if (!(await smsReadyForTenant(pool, made.tenantId, null))) return false;
     const r = await sendSms(smsRunnerForRoute(pool, made.tenantId, null), [item], { createdBy: null });
     return r.outcomes[0]?.status === "sent";
   } catch {

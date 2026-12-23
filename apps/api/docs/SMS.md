@@ -4,9 +4,11 @@ Owner decisions (23 Dec 2026):
 
 - Provider: **Celcom Africa** (`https://isms.celcomafrica.com/api/services/...`), replacing the Africa's Talking default that
   `docs/handoffs/PHASE0-DECISIONS-AND-HIDDEN-CONTROLS.md` recommended.
-- **One Figbloom Celcom account** for every school. The app counts each school's texts and stops at a **monthly limit the platform
-  sets per school**. Figbloom bills the schools; the app shows counts, not prices.
-- **One shared sender ID** (for example `FIGBLOOM`). Every text starts with the school's name.
+- **By default one Figbloom Celcom account** for every school. The app counts each school's texts and stops at a **monthly limit the
+  platform sets per school**. Figbloom bills the schools; the app shows counts, not prices. **A school can instead send through its
+  OWN account** (Celcom Africa or Onfon Media), set up by Figbloom staff in the platform console: see the section "A school's own
+  account" below and `docs/SMS-SCHOOL-ACCOUNTS.md`. The monthly limit and the bill are about Figbloom's account only.
+- **One shared sender ID** (for example `FIGBLOOM`) on Figbloom's account (a school's own account uses its own sender name). Every text starts with the school's name.
 - Three kinds of text, all to **guardian phone numbers on file** (not to accounts, so parents without the app are reached):
   announcements, fee invoices and balances, and sign-in invitations for parents who only have a phone.
 - A fourth, added the same day (migration 207): a **payment receipt** when the office records a fee payment or matches a bank statement
@@ -135,7 +137,7 @@ phone-app screens for the SMS pages, and a retention rule for `sms_messages`.
 |---|---|
 | `sendSms(run, items, opts?)` | The one call most features need: reserve, deliver, record. Returns `{ outcomes, counts, segmentsSent }`; `outcomes[i]` is the answer for `items[i]` (`status`: `sent`, `failed`, `refused_limit`, `not_configured`, `invalid_number`, `duplicate`; plus `messageId` (the log row, null for a duplicate), `segments`, `errorCode`, `providerMessageId`). Never throws for a provider problem; throws only for a database error or an empty text. |
 | `reserveSms(tx, items, opts?)` / `deliverQueuedSms(reservation, provider?)` / `recordSmsResults(tx, results)` | The three steps of `sendSms`, for a caller that wants its own flow. `reserveSms` and `recordSmsResults` run inside a tenant transaction; `deliverQueuedSms` must run with none open. |
-| `smsStatus(tx, tenantId, provider?)` | `{ configured, monthly_limit, used_this_month, remaining }` (what `GET /sms` returns). Use it for "this reaches N phones, the school has M texts left". |
+| `smsStatus(tx, tenantId, figbloomProvider?)` | `{ configured, monthly_limit, used_this_month, remaining, account, provider, sender_id, limit_applies }` (what `GET /sms` returns; on a school's own account `limit_applies` is false and `remaining` is 10000000). Use it for "this reaches N phones, the school has M texts left". |
 | `listSmsMessages(tx, ...)` | The log page behind `GET /sms/messages` (phones masked). |
 | `smsRunnerForRoute(pool, tenantId, userId)` | The `TenantRunner` a route passes to `sendSms`. |
 | `type TenantRunner = <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>` | Opens one tenant transaction per call. `sendSms` calls it twice, never while Celcom is being called. |
@@ -172,3 +174,20 @@ async function handler(ctx: JobContext) {
 **Database objects** (migration 199; 207 adds the `payment` purpose and `sms_school_preferences`): `sms_settings` (read-only for the app and worker), `sms_messages` (insert and `queued` -> `sent`/`failed` only), `sms_tenant_display_name()`, `platform_sms_overview(uuid, integer)`, `platform_sms_limit_set(uuid, integer)`, job types `announcement.sms` and `attendance.absence_notice`. The worker already reads `guardians`, `guardian_links`, `class_memberships`, `classes`, `learners` and `attendance` (091, 194): nothing more is needed for the announcement job.
 
 **Deviations from the first draft of this document** (all deliberate): the settings row is seeded for every school and the runtime roles have only `SELECT` on it (so a school can never raise its own limit by inserting or updating a row); there is no `FOR UPDATE` (a per-school advisory lock does the serialising); a trigger stops a sent text being turned into a failed one; the default limit is 1,000, not 0; absence notices are in-app, not texts.
+
+## A school's own account (migration 211)
+
+A school can send through its own Celcom or Onfon account instead of Figbloom's: the design, the owner decisions, the data, the code and
+the HTTP contract are in `docs/SMS-SCHOOL-ACCOUNTS.md`. In short:
+
+- Figbloom staff (super administrators, recent password) save the provider, sender name and keys in the platform console
+  (`PUT /v1/platform/schools/{schoolId}/sms-connection`); the keys are stored encrypted (`MPESA_CREDENTIALS_KEY`) and never returned.
+  `POST .../sms-connection/test` asks the provider for its balance; only after an `ok` are the school's texts sent through it.
+- While a school has an own account (saved, not disconnected) its texts go ONLY through it: untested or unreadable keys mean the texts
+  are recorded `not_configured` / `failed`, never sent through Figbloom's account. Disconnecting puts the school back on Figbloom's
+  account and its monthly limit.
+- Figbloom's monthly limit does not apply to a school's own account, and its texts are not counted in `platform_sms_overview` or billed
+  (`sms_messages.account` is `figbloom` or `school`, `provider` is `celcom` or `onfon`); `GET /v1/platform/sms` shows each school's
+  `own_account` and its own-account use this month.
+- The sending code asks per school (`smsForTenant`, `src/modules/sms/source.ts`) inside the reservation transaction, so Figbloom's
+  provider (`getSmsProvider()`) is only ever used for a school with no connected row.

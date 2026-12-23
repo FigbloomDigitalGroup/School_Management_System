@@ -43,6 +43,15 @@ export const CHANNEL_OPTIONS: { key: keyof ChannelFlags; label: string; note: st
   { key: "email", label: "Email", note: "Free, but many parents have no working address." },
 ];
 
+/**
+ * The note beside the SMS choice. On the school's own SMS account (`limit_applies` false) the texts are not counted against Figbloom's limit
+ * and Figbloom does not charge for them: the school's own provider does.
+ */
+export function channelNote(option: { key: keyof ChannelFlags; note: string }, status: { limit_applies?: boolean } | null | undefined): string {
+  if (option.key !== "sms" || !status || status.limit_applies !== false) return option.note;
+  return "Texts each parent's phone number on file, so it reaches parents with no smartphone. Charged by the school's own SMS provider, not counted against Figbloom's limit.";
+}
+
 /** The channels switched on, as the database stores them. */
 export function activeChannels(flags: ChannelFlags): (keyof ChannelFlags)[] {
   return (Object.keys(flags) as (keyof ChannelFlags)[]).filter((k) => flags[k]);
@@ -165,9 +174,14 @@ export interface SmsComposerSummary {
  * What the composer says about a text before the send button. `phones` is how many phones the audience reaches (null when unknown);
  * `status` is the school's `GET /sms` answer: the texts it has left this month and its monthly limit. Counts only, never a price.
  */
-export function smsComposerSummary(phones: number | null, status: { remaining: number; monthly_limit: number }): SmsComposerSummary {
-  const left = Math.max(0, status.remaining);
+export function smsComposerSummary(phones: number | null, status: { remaining: number; monthly_limit: number; limit_applies?: boolean }): SmsComposerSummary {
   const lead = phones === null ? "Texts go to parents' phone numbers" : `Texts ${phones.toLocaleString("en-US")} ${phoneWord(phones)}`;
+  if (status.limit_applies === false) {
+    // the school's own SMS account: Figbloom's monthly limit does not apply, so there is no "texts left" and nothing is cut off
+    const none = phones === 0 ? "Nobody would be texted: texts go to parents' phone numbers only, never to staff or learners." : null;
+    return { headline: `${lead} · sent through the school's own SMS account`, warning: null, note: none, texts: phones ?? 0 };
+  }
+  const left = Math.max(0, status.remaining);
   const headline = `${lead} · the school has ${left.toLocaleString("en-US")} ${textWord(left)} left this month`;
   if (phones === null) return { headline, warning: null, note: null, texts: 0 };
   const plan = smsSendPlan(phones, left);

@@ -4,10 +4,14 @@ import { describe, expect, it } from "vitest";
 import type { SmsMessage, SmsStatus } from "@figbloom/shared";
 import { SmsMessagesView, type SmsMessagesViewProps } from "./SmsMessagesView";
 
-const status = (o: Partial<SmsStatus> = {}): SmsStatus => ({ configured: true, monthly_limit: 1000, used_this_month: 412, remaining: 588, ...o });
+const status = (o: Partial<SmsStatus> = {}): SmsStatus =>
+  ({ configured: true, monthly_limit: 1000, used_this_month: 412, remaining: 588, account: "figbloom", provider: "celcom", sender_id: null, limit_applies: true, ...o });
+/** The school's own SMS account: `remaining` is the API's "no limit" number, `used_this_month` the texts sent on that account. */
+const ownStatus = (o: Partial<SmsStatus> = {}): SmsStatus =>
+  status({ account: "school", provider: "onfon", sender_id: "KIJANI", limit_applies: false, remaining: 10_000_000, used_this_month: 37, ...o });
 const msg = (o: Partial<SmsMessage> = {}): SmsMessage => ({
   id: "88888888-8888-4888-8888-888888888888", purpose: "announcement", source_id: null, guardian_id: null, phone_masked: "07******123", body: "Hello",
-  segments: 1, status: "sent", error_code: null, created_at: "2026-12-23T08:05:00.000Z", sent_at: "2026-12-23T08:05:02.000Z", ...o,
+  segments: 1, status: "sent", error_code: null, account: "figbloom", provider: "celcom", created_at: "2026-12-23T08:05:00.000Z", sent_at: "2026-12-23T08:05:02.000Z", ...o,
 });
 
 const html = (p: Partial<SmsMessagesViewProps> = {}) =>
@@ -44,7 +48,77 @@ describe("the status card", () => {
   });
 });
 
+describe("the status card on the school's own SMS account", () => {
+  it("says the texts go through its own account, the sender name and that Figbloom's limit does not apply, with this month's count", () => {
+    const out = html({ status: ownStatus() });
+    expect(out).toContain("Your school&#x27;s texts go through its own Onfon account (sender name KIJANI). Figbloom&#x27;s monthly limit doesn&#x27;t apply.");
+    expect(out).toContain("37 texts this month");
+    expect(out).toContain(">On<");
+    expect(out).not.toContain('role="alert"');
+  });
+
+  it("shows no limit bar and no 'texts left', and never the huge no-limit number", () => {
+    const out = html({ status: ownStatus() });
+    expect(out).not.toContain('role="progressbar"');
+    expect(out).not.toContain("texts used this month");
+    expect(out).not.toMatch(/texts? left/);
+    expect(out).not.toContain("10,000,000");
+    expect(out).not.toContain("Figbloom sets your school");
+    expect(out).toContain("own SMS provider charges for these texts");
+  });
+
+  it("names Celcom for a school on its own Celcom account, and does not name a missing sender", () => {
+    const out = html({ status: ownStatus({ provider: "celcom", sender_id: null }) });
+    expect(out).toContain("its own Celcom account.");
+    expect(out).not.toContain("sender name");
+  });
+
+  it("warns clearly that texts are NOT being sent, and to contact Figbloom, when the own account is not working yet", () => {
+    const out = html({ status: ownStatus({ configured: false, used_this_month: 0 }) });
+    expect(out).toContain('data-testid="own-account-not-sending"');
+    expect(out).toContain('role="alert"');
+    expect(out).toContain("Not sending");
+    expect(out).toContain("NOT being sent");
+    expect(out).toContain("contact Figbloom");
+    // not the wording of Figbloom's account
+    expect(out).not.toContain("Not set up");
+    expect(out).not.toContain("Limit reached");
+    expect(out).not.toContain('role="progressbar"');
+  });
+
+  it("ignores the stored limit: a school whose own account works is On even with a limit of 0, and a huge use is not 'Limit reached'", () => {
+    expect(html({ status: ownStatus({ monthly_limit: 0 }) })).toContain(">On<");
+    expect(html({ status: ownStatus({ monthly_limit: 10, used_this_month: 50 }) })).not.toContain("Limit reached");
+  });
+
+  it("leaves Figbloom's account as it was: the limit bar, the texts left and the note about Figbloom's limit", () => {
+    const out = html({ status: status() });
+    expect(out).toContain('role="progressbar"');
+    expect(out).toContain("588 texts left this month");
+    expect(out).not.toContain("own SMS provider");
+    expect(out).not.toContain("Own Onfon account");
+  });
+});
+
 describe("the log", () => {
+  it("says which of the texts went through the school's own account, and gives the own-account reasons", () => {
+    const out = html({
+      messages: [
+        msg({ id: "o1", account: "school", provider: "onfon" }),
+        msg({ id: "o2", account: "school", provider: "celcom", status: "not_configured" }),
+        msg({ id: "o3", account: "school", provider: "onfon", status: "failed", error_code: "low_credit" }),
+        msg({ id: "f1", status: "failed", error_code: "low_credit" }),
+      ],
+    });
+    expect(out).toContain("Own Onfon account");
+    expect(out).toContain("Own Celcom account");
+    expect(out).toContain("The school&#x27;s own text account is not working yet");
+    expect(out).toContain("The school&#x27;s own text credit has run out. Top it up with your SMS provider.");
+    // a Figbloom text keeps the Figbloom wording, and is not labelled as an own account
+    expect(out).toContain("Figbloom&#x27;s text credit has run out");
+    expect(out.match(/Own (Onfon|Celcom) account/g)).toHaveLength(3);
+  });
+
   it("shows when, what it was for, the masked number as given, the status and the error", () => {
     const out = html({
       messages: [

@@ -1,4 +1,4 @@
-import { smsBalanceText, smsCount, type PlatformSmsSchool } from "@figbloom/shared";
+import { smsAccountBadge, smsAccountLabel, smsBalanceText, smsCount, smsOwnUsageNote, type PlatformSmsSchool } from "@figbloom/shared";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { DataTable, type Column } from "../../components/ui/DataTable";
@@ -25,6 +25,8 @@ export interface PlatformSmsViewProps {
   edit: SmsLimitEdit | null;
   onFilter: (value: string) => void;
   onEdit: (school: PlatformSmsSchool) => void;
+  /** Opens the "SMS account" dialog of a school. */
+  onAccount: (school: PlatformSmsSchool) => void;
   onEditText: (text: string) => void;
   onSave: () => void;
   onCancel: () => void;
@@ -35,27 +37,54 @@ export interface PlatformSmsViewProps {
  * and use this month, with the limit changed in place. Figbloom bills the schools, so this shows counts, not prices. The parent loads and saves;
  * this only shows.
  */
-export function PlatformSmsView({ configured, balance, schools, total, filter, edit, onFilter, onEdit, onEditText, onSave, onCancel }: PlatformSmsViewProps) {
+export function PlatformSmsView({ configured, balance, schools, total, filter, edit, onFilter, onEdit, onAccount, onEditText, onSave, onCancel }: PlatformSmsViewProps) {
   const working = edit?.saving ?? false;
 
   const columns: Column<PlatformSmsSchool>[] = [
-    { key: "school", header: "School", width: "2fr", render: (s) => <span className="font-medium">{s.name}</span> },
+    { key: "school", header: "School", width: "1.6fr", render: (s) => <span className="font-medium">{s.name}</span> },
+    {
+      key: "account",
+      header: "SMS account",
+      width: "2.2fr",
+      render: (s) => {
+        const own = s.own_account;
+        const badge = own ? smsAccountBadge(own) : null;
+        return (
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={own ? "text-[13px] font-medium" : "text-[13px] text-ink-muted"}>{smsAccountLabel(own)}</span>
+              {badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
+            </div>
+            <div className="mt-1.5">
+              <Button onClick={() => onAccount(s)} disabled={working} aria-label={`Change the SMS account for ${s.name}`}>SMS account</Button>
+            </div>
+          </div>
+        );
+      },
+    },
     {
       key: "used",
       header: "Used this month",
-      width: "1.2fr",
+      width: "1.3fr",
       align: "right",
-      render: (s) => (
-        <span className="inline-flex items-center justify-end gap-2">
-          <span className="font-mono text-[12.5px]">{smsCount(s.used_this_month)}</span>
-          {s.monthly_limit > 0 && s.used_this_month >= s.monthly_limit && <Badge tone="warn">At limit</Badge>}
-        </span>
-      ),
+      render: (s) => {
+        const ownNote = smsOwnUsageNote(s.own_account);
+        return (
+          <div className="min-w-0">
+            <span className="inline-flex items-center justify-end gap-2">
+              <span className="font-mono text-[12.5px]">{smsCount(s.used_this_month)}</span>
+              {/* the limit only means something on Figbloom's account */}
+              {!s.own_account && s.monthly_limit > 0 && s.used_this_month >= s.monthly_limit && <Badge tone="warn">At limit</Badge>}
+            </span>
+            {ownNote && <div className="mt-1 text-[11.5px] leading-snug text-ink-muted">{ownNote}</div>}
+          </div>
+        );
+      },
     },
     {
       key: "limit",
       header: "Monthly limit",
-      width: "2.2fr",
+      width: "2fr",
       render: (s) => {
         if (edit?.schoolId === s.school_id) {
           return (
@@ -85,7 +114,7 @@ export function PlatformSmsView({ configured, balance, schools, total, filter, e
         return (
           <span className="inline-flex items-center gap-2.5">
             <span className="font-mono text-[12.5px]">{smsCount(s.monthly_limit)}</span>
-            {s.monthly_limit === 0 && <Badge tone="muted">Cannot send</Badge>}
+            {s.own_account ? <span className="text-[11.5px] text-ink-faint">not applied</span> : s.monthly_limit === 0 && <Badge tone="muted">Cannot send</Badge>}
             <Button onClick={() => onEdit(s)} disabled={working} aria-label={`Change the monthly limit for ${s.name}`}>Change</Button>
           </span>
         );
@@ -106,7 +135,7 @@ export function PlatformSmsView({ configured, balance, schools, total, filter, e
         columns={columns}
         rows={schools}
         rowKey={(s) => s.school_id}
-        minWidth="720px"
+        minWidth="960px"
         filters={
           <div className="w-[240px]">
             <TextField id="sms-school-filter" label="Find a school" placeholder="Part of its name" value={filter} onChange={(e) => onFilter(e.target.value)} />
@@ -119,6 +148,11 @@ export function PlatformSmsView({ configured, balance, schools, total, filter, e
       <p className="max-w-[640px] text-[12.5px] leading-relaxed text-ink-faint">
         A school can send up to its monthly limit; 1,000 unless you set another. A limit of 0 means the school cannot send. Texts a school sent in the
         month so far are counted as the phone company counts them: a long message is 2 or 3 texts. Changing a limit asks you to confirm your password.
+      </p>
+      <p className="max-w-[640px] text-[12.5px] leading-relaxed text-ink-faint">
+        A school can instead send through its own Celcom or Onfon account. Its texts are then not billed by Figbloom, are not counted above and are not
+        held to the monthly limit (the limit stays saved and applies again if the school goes back to Figbloom&apos;s account). Until a test passes on
+        the school&apos;s own account its texts are not sent at all. Connecting, changing or disconnecting an account asks you to confirm your password.
       </p>
     </div>
   );

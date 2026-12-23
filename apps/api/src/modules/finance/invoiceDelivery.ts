@@ -290,7 +290,8 @@ function smsOutcome(r: GuardianRecipient, result: SmsSendResult, index: number):
     guardianId: r.guardianId,
     target: r.phone ?? "",
     status,
-    provider: status === "sent" || status === "failed" ? "celcom" : status === "not_configured" ? "not_configured" : "not_sent",
+    // the provider that was asked (the school's own, when it has one): Celcom or Onfon
+    provider: status === "sent" || status === "failed" ? (o.provider ?? "celcom") : status === "not_configured" ? "not_configured" : "not_sent",
     messageId: o.providerMessageId,
     error: status === "sent" ? null : o.errorCode,
   };

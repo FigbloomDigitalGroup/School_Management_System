@@ -1,4 +1,4 @@
-import { isApiError, isRetryableApiError, smsCount, textsPhrase, type DeliveryChannel, type SmsStatus } from "@figbloom/shared";
+import { isApiError, isRetryableApiError, smsCount, smsProviderLabel, textsPhrase, type DeliveryChannel, type SmsStatus } from "@figbloom/shared";
 
 /**
  * The words of the "send invoices to parents" window (SendInvoicesModal): what a whole term's send says before it goes, and what is said when the
@@ -91,9 +91,13 @@ export function termSendPlan(input: {
     if (!input.sms) {
       lines.push("Texts: we could not check how many your school has left.");
     } else {
-      const left = `Your school has ${textsPhrase(Math.max(input.sms.remaining, 0))} left this month.`;
+      // On the school's own SMS account there is no limit from Figbloom: no "texts left", and no warning about going over.
+      const provider = smsProviderLabel(input.sms.provider);
+      const left = input.sms.limit_applies
+        ? `Your school has ${textsPhrase(Math.max(input.sms.remaining, 0))} left this month.`
+        : `They go through your school's own ${provider ? `${provider} ` : "SMS "}account, which has no limit from Figbloom.`;
       lines.push(going === null ? `Texts: one to each parent phone number on file. ${left}` : `Texts: about ${smsCount(going)}, one to each parent phone number on file. ${left}`);
-      if (going !== null && going > input.sms.remaining) {
+      if (input.sms.limit_applies && going !== null && going > input.sms.remaining) {
         warnings.push("That is more than your school has left. Texts over the limit are not sent. The other ways of sending still go.");
       }
     }

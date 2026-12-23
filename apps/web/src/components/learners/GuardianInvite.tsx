@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  apiInviteGuardian, apiRevokeGuardianInvitation, apiSetGuardianEmail, apiSmsStatus, guardianEmailProblem, guardianInviteMethod, userMessage,
+  apiInviteGuardian, apiRevokeGuardianInvitation, apiSetGuardianEmail, apiSmsStatus, guardianEmailProblem, guardianInviteMethod, smsCanSendNow, userMessage,
   type GuardianInvitation, type InvitationSent, type LearnerGuardianContact, type SmsInviteReason,
 } from "@figbloom/shared";
 import { Button } from "../ui/Button";
@@ -146,7 +146,7 @@ function useSmsOn(tenantId: string, wanted: boolean): boolean {
   useEffect(() => {
     if (!wanted) return;
     let live = true;
-    void apiSmsStatus(tenantId).then((s) => { if (live) setOn(s.configured && s.remaining > 0); }, () => { if (live) setOn(false); });
+    void apiSmsStatus(tenantId).then((s) => { if (live) setOn(smsCanSendNow(s)); }, () => { if (live) setOn(false); });
     return () => { live = false; };
   }, [tenantId, wanted]);
   return on;

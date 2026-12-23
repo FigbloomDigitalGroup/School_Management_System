@@ -1,5 +1,8 @@
+import { isApiError, userMessage } from "./api/errors";
 import type { ChannelCounts, ExternalChannel, InvoiceSendResult } from "./api/invoiceDeliveryApi";
-import type { PaymentReceipt, PlatformSmsSchool, SmsMessage, SmsPurpose, SmsStatus } from "./api/smsApi";
+import type {
+  PaymentReceipt, PlatformSmsConnectionTestResult, PlatformSmsOwnAccountSummary, PlatformSmsSchool, SmsConnectionInput, SmsMessage, SmsProviderName, SmsPurpose, SmsStatus,
+} from "./api/smsApi";
 
 /**
  * The words and rules of the text-message screens (apps/api/docs/SMS.md): the school's "Text messages" page, the text option of the fee
@@ -31,8 +34,56 @@ export function smsLeftLine(status: Pick<SmsStatus, "remaining">): string {
   return status.remaining <= 0 ? "No texts left this month" : `${textsPhrase(status.remaining)} left this month`;
 }
 
+// ---------------------------------------------------------------- a school's own SMS account (migration 211)
+
+/** "Celcom" or "Onfon"; "" when the provider is not known. */
+export function smsProviderLabel(provider: SmsProviderName | null | undefined): string {
+  return provider === "onfon" ? "Onfon" : provider === "celcom" ? "Celcom" : "";
+}
+
+/** "its own Onfon account" (or "its own SMS account" when the provider is not named). */
+function ownAccountPhrase(provider: SmsProviderName | null | undefined): string {
+  const name = smsProviderLabel(provider);
+  return name ? `own ${name} account` : "own SMS account";
+}
+
+/** True when the school's texts go through its own SMS account, where Figbloom's monthly limit does not apply. */
+export function smsIsOwnAccount(status: Pick<SmsStatus, "account">): boolean {
+  return status.account === "school";
+}
+
+/**
+ * Whether a text would be sent now: SMS is set up (on the school's own account: its account has passed a test) and, only on Figbloom's account,
+ * the month's texts are not all used. On the school's own account `remaining` is a huge number that means "no limit", never "texts left".
+ */
+export function smsCanSendNow(status: Pick<SmsStatus, "configured" | "limit_applies" | "remaining">): boolean {
+  return status.configured && (!status.limit_applies || status.remaining > 0);
+}
+
+/** "Your school's texts go through its own Onfon account (sender name KIJANI). Figbloom's monthly limit doesn't apply." */
+export function smsOwnAccountSentence(status: Pick<SmsStatus, "provider" | "sender_id">): string {
+  const sender = status.sender_id ? ` (sender name ${status.sender_id})` : "";
+  return `Your school's texts go through its ${ownAccountPhrase(status.provider)}${sender}. Figbloom's monthly limit doesn't apply.`;
+}
+
+/** "37 texts this month": the texts sent on the school's own account. */
+export function smsOwnUsageLine(status: Pick<SmsStatus, "used_this_month">): string {
+  return `${textsPhrase(status.used_this_month)} this month`;
+}
+
 /** What the status card says about whether texts are on: a label, a tone for its badge and one sentence of detail. */
 export function smsStatusCard(status: SmsStatus): { label: string; tone: "ok" | "warn" | "muted"; detail: string } {
+  if (smsIsOwnAccount(status)) {
+    // The school's own account is never replaced by Figbloom's: until it has passed a test, nothing is sent.
+    if (!status.configured) {
+      return {
+        label: "Not sending",
+        tone: "warn",
+        detail: `Your school's ${ownAccountPhrase(status.provider)} is not working yet, so your texts are NOT being sent. Please contact Figbloom to get it working.`,
+      };
+    }
+    return { label: "On", tone: "ok", detail: smsOwnAccountSentence(status) };
+  }
   if (!status.configured) {
     return { label: "Not set up", tone: "muted", detail: "Text messages are not set up yet. Figbloom switches them on for every school together, and nothing is sent until then." };
   }
@@ -48,6 +99,10 @@ export function smsStatusCard(status: SmsStatus): { label: string; tone: "ok" | 
 /** The plain note under the status card. */
 export const SMS_LIMIT_NOTE =
   "A text of up to 160 letters counts as 1 text. A longer message counts as 2 or 3 texts, and nothing longer than 3 is sent in full. Figbloom sets your school's limit for each month.";
+
+/** The same note for a school on its own SMS account: its provider, not Figbloom, charges for the texts and sets what is left. */
+export const SMS_OWN_ACCOUNT_NOTE =
+  "A text of up to 160 letters counts as 1 text. A longer message counts as 2 or 3 texts, and nothing longer than 3 is sent in full. Your school's own SMS provider charges for these texts; Figbloom does not.";
 
 // ---------------------------------------------------------------- the text log
 
@@ -87,7 +142,13 @@ export function smsMessageStatus(status: SmsMessageStatus): { label: string; ton
 }
 
 /** The reason in words when a text did not go, from its status and the error code the log keeps; "" when there is nothing to add. */
-export function smsErrorText(status: SmsMessageStatus, code: string | null): string {
+export function smsErrorText(status: SmsMessageStatus, code: string | null, account: SmsMessage["account"] = "figbloom"): string {
+  if (account === "school") {
+    // the school's own account: Figbloom's credit and Figbloom's limit are not involved
+    if (status === "not_configured") return "The school's own text account is not working yet, so this was not sent. Contact Figbloom.";
+    if (status === "failed" && code === "low_credit") return "The school's own text credit has run out. Top it up with your SMS provider.";
+    if (status === "failed" && code === "configuration") return "The school's own text account is not set up correctly. Contact Figbloom.";
+  }
   if (status === "refused_limit") return "Over this month's limit.";
   if (status === "not_configured") return "Text messages were not set up.";
   if (status === "invalid_number") return "Not a valid Kenyan mobile number.";
@@ -103,6 +164,11 @@ export function smsErrorText(status: SmsMessageStatus, code: string | null): str
     case null: return "";
     default: return "The text service refused it.";
   }
+}
+
+/** "Own Onfon account" for a text sent on the school's own account; "" for one sent on Figbloom's. */
+export function smsMessageAccountLabel(message: Pick<SmsMessage, "account" | "provider">): string {
+  return message.account === "school" ? `Own ${smsProviderLabel(message.provider) || "SMS"} account` : "";
 }
 
 /** "23 Dec, 14:05" in Nairobi time (the schools are in Kenya), or "" for a time that is missing or not a date. */
@@ -174,7 +240,13 @@ export interface SmsOffer {
 export function smsInvoiceOffer(status: SmsStatus | null, failed: boolean): SmsOffer {
   if (failed) return { available: false, note: "Could not check text messages" };
   if (!status) return { available: false, note: "Checking text messages…" };
-  if (!status.configured) return { available: false, note: "Text messages are not set up yet" };
+  if (!status.configured) {
+    return smsIsOwnAccount(status)
+      ? { available: false, note: "Your school's own text account is not working yet: texts are not being sent. Contact Figbloom" }
+      : { available: false, note: "Text messages are not set up yet" };
+  }
+  // On the school's own account there is no limit from Figbloom: no "texts left".
+  if (!status.limit_applies) return { available: true, note: `Sent through your school's ${ownAccountPhrase(status.provider)}` };
   if (status.remaining <= 0) return { available: false, note: "No texts left this month" };
   return { available: true, note: smsLeftLine(status) };
 }
@@ -264,4 +336,109 @@ export function filterSmsSchools<T extends Pick<PlatformSmsSchool, "name">>(scho
 /** The Celcom balance in words: a number, or that it cannot be read. */
 export function smsBalanceText(balance: number | null | undefined): string {
   return balance === null || balance === undefined ? "Not available" : smsCount(balance);
+}
+
+// ---------------------------------------------------------------- a school's own SMS account on the platform page (migration 211)
+
+/** "Figbloom's account" or "Own Onfon account · KIJANI". */
+export function smsAccountLabel(own: Pick<PlatformSmsOwnAccountSummary, "provider" | "sender_id"> | null | undefined): string {
+  return own ? `Own ${smsProviderLabel(own.provider)} account · ${own.sender_id}` : "Figbloom's account";
+}
+
+/**
+ * The badge beside a school's own account. A school's texts are sent only while the account is "Working" (it passed a test since its keys were
+ * saved); in every other state they are NOT sent, and Figbloom's account never stands in.
+ */
+export function smsAccountBadge(own: Pick<PlatformSmsOwnAccountSummary, "verified" | "last_test_outcome">): { label: string; tone: "ok" | "warn" | "info" } {
+  if (own.verified) return { label: "Working", tone: "ok" };
+  if (own.last_test_outcome === "rejected") return { label: "Keys refused", tone: "warn" };
+  if (own.last_test_outcome === "unreachable") return { label: "Couldn't reach provider", tone: "warn" };
+  return { label: "Not tested", tone: "info" };
+}
+
+/** "412 on own account (not billed)" for a school with texts sent on its own account this month; "" when there are none. */
+export function smsOwnUsageNote(own: Pick<PlatformSmsOwnAccountSummary, "used_this_month"> | null | undefined): string {
+  return own && own.used_this_month > 0 ? `${smsCount(own.used_this_month)} on own account (not billed)` : "";
+}
+
+export type SmsAccountChoice = "figbloom" | SmsProviderName;
+
+export const SMS_ACCOUNT_CHOICES: ReadonlyArray<{ value: SmsAccountChoice; label: string }> = [
+  { value: "figbloom", label: "Figbloom's account" },
+  { value: "celcom", label: "The school's own Celcom account" },
+  { value: "onfon", label: "The school's own Onfon account" },
+];
+
+/** What Onfon calls the second key is its client ID; Celcom calls it the partner ID. */
+export function smsAccountIdLabel(provider: SmsProviderName): string {
+  return provider === "onfon" ? "Client ID" : "Partner ID";
+}
+
+export const SMS_SENDER_NAME_MAX = 11;
+
+export interface SmsConnectionDraft {
+  provider: SmsProviderName;
+  senderId: string;
+  apiKey: string;
+  accountId: string;
+}
+
+export interface SmsConnectionProblems {
+  senderId?: string;
+  apiKey?: string;
+  accountId?: string;
+}
+
+/**
+ * Checks what Figbloom staff typed before it is sent (the same limits as the API: apps/api/openapi `PlatformSmsConnectionRequest`). All four are
+ * needed on every save, because the API never gives a saved key back. Values are trimmed, as the server trims them.
+ */
+export function checkSmsConnection(draft: SmsConnectionDraft): { ok: true; value: SmsConnectionInput } | { ok: false; problems: SmsConnectionProblems } {
+  const senderId = draft.senderId.trim();
+  const apiKey = draft.apiKey.trim();
+  const accountId = draft.accountId.trim();
+  const problems: SmsConnectionProblems = {};
+  if (senderId === "") problems.senderId = "Enter the sender name.";
+  else if (senderId.length > SMS_SENDER_NAME_MAX) problems.senderId = `The sender name can have at most ${SMS_SENDER_NAME_MAX} characters.`;
+  else if (!/^[A-Za-z0-9 ._-]+$/.test(senderId)) problems.senderId = "Use only letters, digits, spaces, dots, dashes and underscores.";
+  if (apiKey === "") problems.apiKey = "Enter the API key.";
+  else if (apiKey.length < 8) problems.apiKey = "That API key is too short.";
+  else if (apiKey.length > 512) problems.apiKey = "That API key is too long.";
+  const idLabel = smsAccountIdLabel(draft.provider);
+  if (accountId === "") problems.accountId = `Enter the ${idLabel}.`;
+  else if (accountId.length > 128) problems.accountId = `That ${idLabel} is too long.`;
+  if (Object.keys(problems).length > 0) return { ok: false, problems };
+  return { ok: true, value: { provider: draft.provider, senderId, apiKey, accountId } };
+}
+
+/** What the platform is told after "Test connection": a tone and one plain sentence. `provider` names the provider that was tested. */
+export function smsTestResultText(result: Pick<PlatformSmsConnectionTestResult, "outcome" | "balance" | "recorded">, provider: SmsProviderName): { tone: "ok" | "warn"; text: string } {
+  const name = smsProviderLabel(provider);
+  // Nothing was recorded when the keys changed during the test, so what the provider said does not describe the saved account.
+  if (!result.recorded) return { tone: "warn", text: "The account changed while testing. Test again." };
+  switch (result.outcome) {
+    case "ok":
+      return { tone: "ok", text: result.balance === null ? "Working. The provider did not say how much credit is left." : `Working. Credit: ${smsCount(result.balance)}` };
+    case "rejected":
+      return { tone: "warn", text: `${name} refused these keys. Check them and save again.` };
+    default:
+      return { tone: "warn", text: `Couldn't reach ${name}. Try again.` };
+  }
+}
+
+/** The sentence shown after the keys were saved: the account is saved but is not used until a test passes. */
+export const SMS_SAVED_NOT_TESTED =
+  "Saved. Not tested yet: the school's texts are not being sent until a test passes.";
+
+/** The note under the choice, for a school that already has an own account (the API never gives a saved key back). */
+export const SMS_KEYS_AGAIN_NOTE = "Enter the keys again to change anything.";
+
+/** What to say when a change to a school's SMS account was refused or failed. Never contains anything that was typed. */
+export function smsAccountErrorText(err: unknown): string {
+  if (isApiError(err)) {
+    if (err.status === 503) return "This server can't keep schools' SMS keys yet, so a school's own account can't be connected here. Ask the developers to set it up.";
+    if (err.status === 404) return "That school was not found. Refresh the page and try again.";
+    if (err.status === 409) return "This school has no own SMS account, or its saved keys can no longer be read. Enter the keys again and save.";
+  }
+  return userMessage(err);
 }

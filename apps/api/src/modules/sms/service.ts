@@ -3,16 +3,19 @@ import type { AppPool } from "../../db/pool.js";
 import type { Tx } from "../../db/sql.js";
 import { withSystemTenantTransaction } from "../../db/systemTenantTransaction.js";
 import { logWarn } from "../../log.js";
-import { getSmsProvider, type SmsProvider, type SmsProviderMessage, type SmsProviderResult } from "./celcom.js";
+import type { SmsProvider, SmsProviderMessage, SmsProviderResult } from "./celcom.js";
 import { maskPhone, normaliseKenyaPhone } from "./phone.js";
+import { smsForTenant, type SmsAccount, type SmsProviderName } from "./source.js";
 import { prepareSmsBody } from "./text.js";
 
 /**
- * Text messages to guardians (docs/SMS.md, "Code"). Three steps, so that no database transaction is ever open while Celcom is called:
- *   1. reserveSms     (inside a tenant transaction, under a per-school advisory lock): works out this month's usage, inserts a `queued`
- *                     row for every text that fits under the school's monthly limit and a final row (`refused_limit`, `not_configured`,
- *                     `invalid_number`) for the rest. A school can never go over its limit, even with two senders at once.
- *   2. deliverQueuedSms (no transaction): Celcom, in chunks of 100.
+ * Text messages to guardians (docs/SMS.md, "Code"). Three steps, so that no database transaction is ever open while the provider is called:
+ *   1. reserveSms     (inside a tenant transaction, under a per-school advisory lock): works out whose SMS account the school uses (Figbloom's,
+ *                     or its own: docs/SMS-SCHOOL-ACCOUNTS.md), this month's usage, inserts a `queued` row for every text that fits under the
+ *                     school's monthly limit (Figbloom's account only: the limit does not apply to a school's own account) and a final row
+ *                     (`refused_limit`, `not_configured`, `invalid_number`) for the rest. A school can never go over its limit, even with
+ *                     two senders at once. Every row says which account and provider it went through.
+ *   2. deliverQueuedSms (no transaction): the provider that step 1 chose (Celcom or Onfon), in chunks of 100.
  *   3. recordSmsResults (a second tenant transaction): `queued` becomes `sent` or `failed`.
  * `sendSms` does all three. A route passes `smsRunnerForRoute(pool, tenantId, userId)`; a worker job passes `ctx.fenced`.
  */
@@ -41,7 +44,10 @@ export interface SmsItem {
 export interface SmsOptions {
   /** The user the text is sent for (null for a job). */
   createdBy?: string | null;
-  /** Tests pass a fake; otherwise the configured Celcom provider. */
+  /**
+   * Tests pass a fake FIGBLOOM account (otherwise the configured Celcom). It is only ever used for a school with no own account: a school
+   * that has one sends through it alone, whatever is passed here.
+   */
   provider?: SmsProvider;
 }
 
@@ -56,13 +62,19 @@ export interface SmsItemOutcome {
   segments: number;
   errorCode: string | null;
   providerMessageId: string | null;
+  /** Whose account the text was (to be) sent through. */
+  account: SmsAccount;
+  /** The provider asked to send it (null when SMS is not set up on Figbloom's account). */
+  provider: SmsProviderName | null;
 }
 
 export interface SmsSendResult {
   outcomes: SmsItemOutcome[];
   counts: Record<SmsOutcomeStatus, number>;
-  /** Segments of the texts Celcom accepted. */
+  /** Segments of the texts the provider accepted. */
   segmentsSent: number;
+  account: SmsAccount;
+  provider: SmsProviderName | null;
 }
 
 interface ReservedItem {
@@ -77,6 +89,10 @@ interface ReservedItem {
 
 export interface SmsReservation {
   items: ReservedItem[];
+  /** The provider the school's texts go through (step 2 uses it). */
+  provider: SmsProvider;
+  account: SmsAccount;
+  providerName: SmsProviderName | null;
 }
 
 export interface SmsDeliveryResult extends SmsProviderResult {
@@ -91,14 +107,18 @@ export function smsRunnerForRoute(pool: AppPool, tenantId: string, userId: strin
   return (fn) => withSystemTenantTransaction(pool, { tenantId, userId }, fn);
 }
 
-async function usageThisMonth(tx: Tx, tenantId: string): Promise<number> {
+/** Segments of the texts `queued` or `sent` this month on one account. Figbloom's limit and bill count only `figbloom`. */
+async function usageThisMonth(tx: Tx, tenantId: string, account: SmsAccount = "figbloom"): Promise<number> {
   const r = await tx.query<{ used: number }>(
     `SELECT COALESCE(sum(segments), 0)::int AS used FROM sms_messages
-      WHERE tenant_id = $1 AND status IN ('queued', 'sent') AND created_at >= ${MONTH_START_SQL}`,
-    [tenantId],
+      WHERE tenant_id = $1 AND account = $2 AND status IN ('queued', 'sent') AND created_at >= ${MONTH_START_SQL}`,
+    [tenantId, account],
   );
   return r.rows[0]?.used ?? 0;
 }
+
+/** What `remaining` says on a school's own account: no limit from Figbloom (an older client that only tests `remaining > 0` keeps working). */
+export const OWN_ACCOUNT_REMAINING = 10_000_000;
 
 /** The monthly default (also what the database column defaults to): a school with no settings row is treated as having this many. */
 export const DEFAULT_SMS_MONTHLY_LIMIT = 1000;
@@ -110,15 +130,19 @@ async function monthlyLimit(tx: Tx, tenantId: string): Promise<number> {
 
 /** Step 1. Run it inside a tenant transaction (`ctx.fenced` / `ctx.inTenant` in a job, `smsRunnerForRoute` in a route). */
 export async function reserveSms(tx: Tx, items: SmsItem[], opts: SmsOptions = {}): Promise<SmsReservation> {
-  const provider = opts.provider ?? getSmsProvider();
   const tenantId = tx.tenantId;
   // One writer at a time per school: usage is read, and the rows that fit are inserted, before the next writer reads it.
   // (No FOR UPDATE: the runtime roles hold no such privilege on sms_settings.)
   await tx.query(`SELECT pg_advisory_xact_lock(hashtext('sms:' || $1::text))`, [tenantId]);
 
+  // Whose account: the school's own when it has one (only ever that one: no fallback to Figbloom's), else Figbloom's.
+  const source = await smsForTenant(tx, tenantId, opts.provider);
+  const { provider, account, providerName } = source;
+  const limitApplies = account === "figbloom";
+
   const name = (await tx.query<{ name: string | null }>(`SELECT public.sms_tenant_display_name() AS name`)).rows[0]?.name?.trim() ?? "";
-  const limit = await monthlyLimit(tx, tenantId);
-  let used = await usageThisMonth(tx, tenantId);
+  const limit = limitApplies ? await monthlyLimit(tx, tenantId) : Number.POSITIVE_INFINITY;
+  let used = limitApplies ? await usageThisMonth(tx, tenantId, "figbloom") : 0;
 
   const keys = [...new Set(items.map((i) => i.dedupeKey).filter((k): k is string => typeof k === "string" && k !== ""))];
   const existing = new Set<string>();
@@ -167,7 +191,7 @@ export async function reserveSms(tx: Tx, items: SmsItem[], opts: SmsOptions = {}
     } else if (!provider.configured) {
       status = "not_configured";
       errorCode = "not_configured";
-    } else if (used + real.segments <= limit) {
+    } else if (!limitApplies || used + real.segments <= limit) {
       status = "queued";
       used += real.segments;
     } else {
@@ -195,8 +219,8 @@ export async function reserveSms(tx: Tx, items: SmsItem[], opts: SmsOptions = {}
   for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
     const part = rows.slice(i, i + INSERT_CHUNK);
     const r = await tx.query<{ id: string }>(
-      `INSERT INTO sms_messages (id, tenant_id, purpose, source_id, guardian_id, phone, body, segments, status, error_code, dedupe_key, created_by)
-       SELECT r.id, $1::uuid, r.purpose, r.source_id, r.guardian_id, r.phone, r.body, r.segments, r.status, r.error_code, r.dedupe_key, $2::uuid
+      `INSERT INTO sms_messages (id, tenant_id, purpose, source_id, guardian_id, phone, body, segments, status, error_code, dedupe_key, created_by, account, provider)
+       SELECT r.id, $1::uuid, r.purpose, r.source_id, r.guardian_id, r.phone, r.body, r.segments, r.status, r.error_code, r.dedupe_key, $2::uuid, $13::text, $14::text
          FROM unnest($3::uuid[], $4::text[], $5::uuid[], $6::uuid[], $7::text[], $8::text[], $9::smallint[], $10::text[], $11::text[], $12::text[])
               AS r(id, purpose, source_id, guardian_id, phone, body, segments, status, error_code, dedupe_key)
        ON CONFLICT (tenant_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
@@ -214,6 +238,8 @@ export async function reserveSms(tx: Tx, items: SmsItem[], opts: SmsOptions = {}
         part.map((p) => p.status),
         part.map((p) => p.errorCode),
         part.map((p) => p.dedupeKey),
+        account,
+        providerName,
       ],
     );
     for (const row of r.rows) inserted.add(row.id);
@@ -226,11 +252,11 @@ export async function reserveSms(tx: Tx, items: SmsItem[], opts: SmsOptions = {}
       item.to = null;
     }
   }
-  return { items: reserved };
+  return { items: reserved, provider, account, providerName };
 }
 
-/** Step 2. No transaction may be open. Never throws; one result per `queued` item. */
-export async function deliverQueuedSms(reservation: SmsReservation, provider: SmsProvider = getSmsProvider()): Promise<SmsDeliveryResult[]> {
+/** Step 2. No transaction may be open. Never throws; one result per `queued` item. Goes through the provider step 1 chose, unless one is passed. */
+export async function deliverQueuedSms(reservation: SmsReservation, provider: SmsProvider = reservation.provider): Promise<SmsDeliveryResult[]> {
   const queued = reservation.items.filter((i) => i.status === "queued" && i.rowId && i.to);
   if (queued.length === 0) return [];
   const messages: SmsProviderMessage[] = queued.map((i) => ({ clientId: i.rowId!, to: i.to!, message: i.message }));
@@ -290,19 +316,18 @@ function summarise(reservation: SmsReservation, results: SmsDeliveryResult[]): S
       errorCode = i.status === "duplicate" ? null : i.status === "refused_limit" ? "monthly_limit" : i.status;
     }
     counts[status] += 1;
-    return { index: i.index, status, messageId: i.rowId, segments: i.segments, errorCode, providerMessageId };
+    return { index: i.index, status, messageId: i.rowId, segments: i.segments, errorCode, providerMessageId, account: reservation.account, provider: reservation.providerName };
   });
-  return { outcomes, counts, segmentsSent };
+  return { outcomes, counts, segmentsSent, account: reservation.account, provider: reservation.providerName };
 }
 
 /**
- * Reserve, deliver, record. `run` opens one tenant transaction per call (it is called twice, never while Celcom is being called).
+ * Reserve, deliver, record. `run` opens one tenant transaction per call (it is called twice, never while the provider is being called).
  * The result says what happened to each item, in order.
  */
 export async function sendSms(run: TenantRunner, items: SmsItem[], opts: SmsOptions = {}): Promise<SmsSendResult> {
-  const provider = opts.provider ?? getSmsProvider();
-  const reservation = await run((tx) => reserveSms(tx, items, { ...opts, provider }));
-  const results = await deliverQueuedSms(reservation, provider);
+  const reservation = await run((tx) => reserveSms(tx, items, opts));
+  const results = await deliverQueuedSms(reservation);
   if (results.length > 0) {
     try {
       await run((tx) => recordSmsResults(tx, results));
@@ -314,17 +339,55 @@ export async function sendSms(run: TenantRunner, items: SmsItem[], opts: SmsOpti
   return summarise(reservation, results);
 }
 
+/** The `SmsStatus` of openapi. On a school's own account the limit does not apply (see OWN_ACCOUNT_REMAINING). */
 export interface SmsStatus {
+  /** Whether a text would actually be sent now (on the school's own account: only after a test has succeeded). */
   configured: boolean;
+  /** The school's Figbloom limit (it does not apply while the school sends through its own account). */
   monthly_limit: number;
+  /** Segments this month on the school's current account. */
   used_this_month: number;
   remaining: number;
+  account: SmsAccount;
+  provider: SmsProviderName | null;
+  /** The sender name of the school's own account; null on Figbloom's. */
+  sender_id: string | null;
+  limit_applies: boolean;
 }
 
-export async function smsStatus(tx: Tx, tenantId: string, provider: SmsProvider = getSmsProvider()): Promise<SmsStatus> {
+/** `figbloom` is Figbloom's provider for a school with no own account (tests pass a fake). */
+export async function smsStatus(tx: Tx, tenantId: string, figbloom?: SmsProvider): Promise<SmsStatus> {
+  const source = await smsForTenant(tx, tenantId, figbloom);
   const limit = await monthlyLimit(tx, tenantId);
-  const used = await usageThisMonth(tx, tenantId);
-  return { configured: provider.configured, monthly_limit: limit, used_this_month: used, remaining: Math.max(0, limit - used) };
+  if (source.account === "school") {
+    const used = await usageThisMonth(tx, tenantId, "school");
+    return {
+      configured: source.provider.configured,
+      monthly_limit: limit,
+      used_this_month: used,
+      remaining: OWN_ACCOUNT_REMAINING,
+      account: "school",
+      provider: source.providerName,
+      sender_id: source.senderId,
+      limit_applies: false,
+    };
+  }
+  const used = await usageThisMonth(tx, tenantId, "figbloom");
+  return {
+    configured: source.provider.configured,
+    monthly_limit: limit,
+    used_this_month: used,
+    remaining: Math.max(0, limit - used),
+    account: "figbloom",
+    provider: source.providerName,
+    sender_id: null,
+    limit_applies: true,
+  };
+}
+
+/** Whether a text for this school would actually be sent now (its own account, once tested, or Figbloom's). */
+export async function smsConfiguredForTenant(tx: Tx, tenantId: string, figbloom?: SmsProvider): Promise<boolean> {
+  return (await smsForTenant(tx, tenantId, figbloom)).provider.configured;
 }
 
 export interface SmsMessageRow {
@@ -337,6 +400,8 @@ export interface SmsMessageRow {
   segments: number;
   status: string;
   error_code: string | null;
+  account: SmsAccount;
+  provider: SmsProviderName | null;
   created_at: string;
   sent_at: string | null;
   sort_created: string;
@@ -359,7 +424,7 @@ export async function listSmsMessages(
   }
   params.push(input.limit + 1);
   const r = await tx.query<Omit<SmsMessageRow, "phone"> & { phone: string }>(
-    `SELECT id, purpose, source_id, guardian_id, phone, body, segments, status, error_code,
+    `SELECT id, purpose, source_id, guardian_id, phone, body, segments, status, error_code, account, provider,
             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
             to_char(sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS sent_at,
             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS sort_created
