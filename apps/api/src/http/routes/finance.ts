@@ -24,6 +24,7 @@ import {
 } from "../../modules/finance/invoices.js";
 import { buildInvoicePdfForTenant } from "../../modules/finance/invoicePdf.js";
 import { addMissedFees } from "../../modules/finance/missedFees.js";
+import { FEE_REMOVAL_MAX_LINES, previewFeeRemoval, removeFeeLines } from "../../modules/finance/feeRemovals.js";
 import { smsRunnerForRoute } from "../../modules/sms/index.js";
 import { discountReport, giveInvoiceDiscount } from "../../modules/finance/invoiceDiscounts.js";
 import {
@@ -77,6 +78,8 @@ const FeeItemPatch = z
 const BillingRunBody = z.strictObject({ term_id: z.guid(), due_on: DateString });
 /** "Add missed fees" (migration 195): the term and the fees whose missing lines to add. */
 const MissedFeesRunBody = z.strictObject({ term_id: z.guid(), fee_ids: z.array(z.guid()).min(1).max(MAX_MISSED_FEES) });
+/** "Take a fee off invoices" (migration 205): the term, the fee lines to take off (from the preview) and the reason. */
+const FeeRemovalBody = z.strictObject({ term_id: z.guid(), line_ids: z.array(z.guid()).min(1).max(FEE_REMOVAL_MAX_LINES), reason: z.string().min(3).max(300) });
 const DueDateBody = z.strictObject({ due_on: DateString });
 const ReasonBody = z.strictObject({ reason: z.string().min(3).max(300) });
 const ChargeBody = z.strictObject({ amount_minor: Minor, reason: z.string().min(1).max(200), inventory_issue_id: z.guid().optional() });
@@ -194,6 +197,7 @@ export const FINANCE_REQUEST_SCHEMAS = {
   [`PATCH ${T}/fee-items/{feeItemId}`]: FeeItemPatch,
   [`POST ${T}/billing-runs`]: BillingRunBody,
   [`POST ${T}/missed-fees-runs`]: MissedFeesRunBody,
+  [`POST ${T}/fee-removals`]: FeeRemovalBody,
   [`PUT ${T}/invoices/{invoiceId}/due-date`]: DueDateBody,
   [`POST ${T}/invoices/{invoiceId}/void`]: ReasonBody,
   [`POST ${T}/invoices/{invoiceId}/charges`]: ChargeBody,
@@ -351,6 +355,38 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
       return addMissedFees(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip });
     });
     return reply.status(201).send({ missed_fees_run: result });
+  });
+
+  // "Take a fee off invoices" (migration 205), the preview: every fee with a line on the term's live invoices and, for the fees asked
+  // (`fee_ids`), each of those lines with its learner and whether it can come off. Writes nothing.
+  app.get(`${P}/terms/:termId/fee-removal-preview`, async (request) => {
+    const params = request.params as { tenantId: string; termId: string };
+    assertUuid(params.termId, "termId");
+    const raw = (request.query as Record<string, unknown>).fee_ids;
+    let feeIds: string[] | undefined;
+    if (typeof raw === "string" && raw !== "") {
+      feeIds = raw.split(",");
+      if (feeIds.length > MAX_MISSED_FEES) throw validationError(`fee_ids takes at most ${MAX_MISSED_FEES} ids`);
+      for (const id of feeIds) assertUuid(id, "fee_ids");
+    } else if (raw !== undefined && raw !== "") {
+      throw validationError("fee_ids must be a comma-separated list of UUIDs");
+    }
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
+      return { fee_removal_preview: await previewFeeRemoval(tx, { tenantId: params.tenantId, termId: params.termId, ...(feeIds ? { feeIds } : {}) }) };
+    });
+  });
+
+  // ... and the run: the chosen lines come off their invoices, one change of the total each. School administrators only, as "Change total":
+  // it lowers what families owe. Naturally idempotent: a line already taken off is left and listed, never taken off twice.
+  app.post(`${P}/fee-removals`, async (request, reply) => {
+    const params = request.params as { tenantId: string };
+    const body = parseOrThrow(FeeRemovalBody, request.body, "term_id, line_ids and reason are required");
+    const result = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, ADMIN, { ip, deferAudit: true });
+      return removeFeeLines(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip });
+    });
+    return reply.status(201).send({ fee_removal: result });
   });
 
   app.post(`${P}/opening-balances`, async (request, reply) => {

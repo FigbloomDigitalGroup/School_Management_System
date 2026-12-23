@@ -3,11 +3,12 @@ import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import {
-  acceptInviteLink, apiAcceptGuardianInvitation, apiInviteGuardian, apiInviteStaff, apiIssueMemberReset, apiListGuardianInvitations,
+  acceptInviteLink, apiAcceptGuardianInvitation, apiInviteDriverByPhone, apiInviteGuardian, apiInviteStaff, apiIssueMemberReset, apiListGuardianInvitations,
   apiPreviewGuardianInvitation, apiRevokeGuardianInvitation, apiRevokeStaffInvitation, apiSetGuardianEmail, guardianEmailProblem,
   guardianInviteMethod, resetPasswordLink,
 } from "./invitationsApi";
 import { createMemoryTokenStore } from "./tokenStore";
+import { apiAcceptInvitation } from "./authApi";
 
 const T = "11111111-1111-4111-8111-111111111111";
 const G = "22222222-2222-4222-8222-222222222222";
@@ -55,6 +56,31 @@ describe("inviting a member of staff", () => {
     await expect(apiInviteStaff({ tenantId: T, email: "a@b.co", role: "teacher" })).rejects.toMatchObject({ code: "conflict", message: "This person already belongs to the school" });
     api.on(`POST ${P}/invitations`, refused(403, "forbidden"));
     await expect(apiInviteStaff({ tenantId: T, email: "a@b.co", role: "teacher" })).rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("invites a driver by phone (migration 204): sends the number, the driver role, the staff record and the name; no code comes back", async () => {
+    const S = "66666666-6666-4666-8666-666666666666";
+    boot({ [`POST ${P}/invitations`]: { status: 201, body: { invitation: { id: INV, role: "driver", expires_at: "2026-12-26T10:00:00Z", delivery: "sms_sent", phone_hint: "***678" } } } });
+    const r = await apiInviteDriverByPhone({ tenantId: T, phone: " 0712 345 678 ", staffId: S, fullName: " Otieno Ouma " });
+    expect(r).toEqual({ id: INV, expiresAt: "2026-12-26T10:00:00Z", phoneHint: "***678" });
+    expect(api.callsTo(`POST ${P}/invitations`)[0]!.body).toEqual({ phone: "0712 345 678", role: "driver", staff_id: S, full_name: "Otieno Ouma" });
+  });
+
+  it("passes on why a driver's text could not go (the invitation was cancelled)", async () => {
+    boot({ [`POST ${P}/invitations`]: refused(409, "conflict", "This school has used all its text messages for this month, so the invitation was not sent.") });
+    await expect(apiInviteDriverByPhone({ tenantId: T, phone: "0712345678" })).rejects.toMatchObject({ code: "conflict" });
+    expect(api.callsTo(`POST ${P}/invitations`)[0]!.body).toEqual({ phone: "0712345678", role: "driver" });
+    api.on(`POST ${P}/invitations`, refused(503, "service_unavailable", "Text messages are not set up"));
+    await expect(apiInviteDriverByPhone({ tenantId: T, phone: "0712345678" })).rejects.toMatchObject({ code: "service_unavailable" });
+  });
+
+  it("accepting a driver's texted invitation answers the login ID and school code; an e-mail one answers neither", async () => {
+    boot({ "POST /v1/invitations/accept": { status: 200, body: { status: "accepted", tenant_id: T, login_id: "DR-0003", school_code: "kijani", login_id_texted: true } } });
+    expect(await apiAcceptInvitation({ token: "t".repeat(43), password: "brand-new-passw0rd" })).toEqual({
+      status: "accepted", tenantId: T, loginId: "DR-0003", schoolCode: "kijani", loginIdTexted: true,
+    });
+    api.on("POST /v1/invitations/accept", { status: 200, body: { status: "accepted", tenant_id: T } });
+    expect(await apiAcceptInvitation({ token: "t".repeat(43), password: "brand-new-passw0rd" })).toEqual({ status: "accepted", tenantId: T });
   });
 
   it("revokes an open invitation by its id", async () => {

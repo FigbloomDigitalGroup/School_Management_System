@@ -104,6 +104,10 @@ SMS is **configured** only when the API key, partner ID and sender ID are all no
    one-time code is shown to the issuer as before, with `sms_reason`. A texted link may make an account with no session (e-mail NULL,
    parent `PT-` login ID, password chosen by the parent); the accept answer carries `login_id` and `school_code`, and the login ID is texted
    (`dedupeKey` `invitation-login:<id>`, never the password). A code handed over by hand still needs a signed-in person.
+   **Drivers too** (migration 204): a driver invited by phone (`POST .../invitations` with `phone`, `docs/ACCOUNT-LIFECYCLE.md` "Drivers
+   invited by text") gets the same kind of link text (`dedupeKey` `staff-invitation:<id>`, `guardian_id` NULL) and, on acceptance, a
+   `DR-` login ID text (`staff-invitation-login:<id>`). A driver's text that does not go revokes the invitation instead of handing a code
+   over. These are the only texts to staff: a sign-in invitation, never announcements or invoices.
 
 4. **Payment receipts** (migration 207, `src/modules/finance/paymentReceipt.ts`): `POST .../finance/payments` (a payment recorded by hand,
    including one that confirms a parent's proof) and `POST .../finance/bank-reconciliation/lines/{lineId}/match` with an `invoice_id`
@@ -120,8 +124,8 @@ SMS is **configured** only when the API key, partner ID and sender ID are all no
 
 ## Not in the first version
 
-Delivery reports (`getdlr`), replies, opt-out handling, texts to staff, phone-app screens for the SMS pages, and a retention rule for
-`sms_messages`.
+Delivery reports (`getdlr`), replies, opt-out handling, texts to staff (other than a driver's sign-in invitation, migration 204),
+phone-app screens for the SMS pages, and a retention rule for `sms_messages`.
 
 ## Code
 

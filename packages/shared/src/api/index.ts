@@ -34,7 +34,7 @@ export {
   type LearnerUpdatesImportPreview, type LearnerUpdatesImportResult, type LearnerUpdatesGroup,
 } from "./peopleApi";
 export {
-  apiInviteStaff, apiRevokeStaffInvitation, apiInviteGuardian, apiListGuardianInvitations, apiRevokeGuardianInvitation, apiIssueMemberReset,
+  apiInviteStaff, apiInviteDriverByPhone, apiRevokeStaffInvitation, apiInviteGuardian, apiListGuardianInvitations, apiRevokeGuardianInvitation, apiIssueMemberReset,
   apiPreviewGuardianInvitation, apiAcceptGuardianInvitation,
   guardianInviteMethod, guardianEmailProblem, apiSetGuardianEmail, acceptInviteLink, resetPasswordLink,
   type InvitationDelivery, type InvitationSent, type StaffInviteRole, type GuardianInviteMethod, type GuardianInvitation, type GuardianInvitationStatus,
@@ -169,3 +169,4 @@ export {
 export * from "./invoiceActionsApi";
 export * from "./notificationsApi";
 export * from "./feeDiscountsApi";
+export * from "./feeRemovalApi";

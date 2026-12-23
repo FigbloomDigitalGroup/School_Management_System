@@ -166,9 +166,10 @@ export interface InvoiceDetail {
     void_reason: string | null;
   }>;
   /**
-   * `kind` (migration 198) is "discount" for a discount on the fees (invoiceDiscounts.ts), null for any other change of the total;
-   * `discount_percent` is the percentage of the fees a discount was given as, null when given as an amount. Both are always set by
-   * getInvoiceDetail; optional in the type only so a hand-built detail (a test fixture) still type-checks.
+   * `kind` (migration 198) is "discount" for a discount on the fees (invoiceDiscounts.ts), "fee_removed" for a fee taken off (migration 205,
+   * feeRemovals.ts; `removed_line_id` names the line in `lines`), null for any other change of the total; `discount_percent` is the
+   * percentage of the fees a discount was given as, null when given as an amount. All are always set by getInvoiceDetail; optional in the
+   * type only so a hand-built detail (a test fixture) still type-checks.
    */
   adjustments: Array<{
     id: string;
@@ -178,8 +179,9 @@ export interface InvoiceDetail {
     reason: string;
     created_by: string;
     created_at: string;
-    kind?: "discount" | null;
+    kind?: "discount" | "fee_removed" | null;
     discount_percent?: number | null;
+    removed_line_id?: string | null;
   }>;
 }
 
@@ -199,10 +201,12 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
   );
   const adjustments = await tx.query<{
     id: string; from_total_minor: string; to_total_minor: string; delta_minor: string; reason: string; created_by: string; created_at: Date;
-    kind: "discount" | null; discount_percent: string | null;
+    kind: "discount" | "fee_removed" | null; discount_percent: string | null; removed_line_id: string | null;
   }>(
-    `SELECT id, from_total_minor, to_total_minor, delta_minor, reason, created_by, created_at, kind, discount_percent
-       FROM finance_invoice_adjustments WHERE tenant_id = $1 AND invoice_id = $2 ORDER BY created_at, id`,
+    // created_at is the transaction's time, so the changes one fee-removal run writes share it; each of those lowers the total from where the
+    // one before left it, so the highest "from" comes first and the list reads as the chain it is
+    `SELECT id, from_total_minor, to_total_minor, delta_minor, reason, created_by, created_at, kind, discount_percent, removed_line_id
+       FROM finance_invoice_adjustments WHERE tenant_id = $1 AND invoice_id = $2 ORDER BY created_at, from_total_minor DESC, id`,
     [input.tenantId, input.invoiceId],
   );
   return {
@@ -236,6 +240,7 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
       created_at: a.created_at.toISOString(),
       kind: a.kind,
       discount_percent: a.discount_percent === null ? null : Number(a.discount_percent),
+      removed_line_id: a.removed_line_id,
     })),
   };
 }

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, apiListFees, apiMaySendInvoices, balanceStanding, feesCapabilities, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances,
+  COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, apiInvoiceRights, apiListFees, apiMaySendInvoices, balanceStanding, feesCapabilities, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances,
   fetchSchoolYearGroups, fetchTenantCurrentTerm, fetchTermAmounts, fetchTermFeeItems, formatMoney, formatShortDate, itemsForStudent,
   proofFlags, proofToConfirm, rejectPaymentProof, rejectionReason, termFigures, totalCents, yearLabel,
 } from "@figbloom/shared";
@@ -28,6 +28,7 @@ import { TermReceipts } from "../../components/signatures/ReceiptSignatures";
 import { FeeItemsEditor } from "./FeeItemsEditor";
 import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
 import { MissedFeesModal } from "./MissedFees";
+import { FeeRemovalModal } from "./FeeRemoval";
 import { SellUniformModal } from "./UniformSale";
 import { InvoiceModal } from "./InvoiceActions";
 import { SendInvoicesModal } from "./SendInvoicesModal";
@@ -83,6 +84,8 @@ export function Fees() {
   const largest = useQuery(amounts.data ? feesKey(tenant.id, "largest", termId, amounts.data.length, amounts.data.reduce((a, r) => a + r.paid_cents, 0)) : null,
     () => fetchLargestBalances(amounts.data!));
   const extras = useQuery(termQ.data !== undefined && !termQ.loading ? feesKey(tenant.id, "extras", termId) : null, () => fetchFeesExtras(tenant.id, termId));
+  // Taking a fee off invoices lowers what families owe, so only a school administrator is offered it (as Change total on an invoice is).
+  const rights = useQuery(feesKey(tenant.id, "invoice-rights"), () => apiInvoiceRights(tenant.id), { staleTime: 60_000 });
 
   const termPending = termQ.loading;
   const figures = amounts.data ? termFigures(amounts.data) : null;
@@ -98,6 +101,7 @@ export function Fees() {
   const [editingItems, setEditingItems] = useState(false);
   const [billing, setBilling] = useState(false);
   const [addingMissed, setAddingMissed] = useState(false);
+  const [removingFee, setRemovingFee] = useState(false);
   const [sendingInvoices, setSendingInvoices] = useState(false);
   const [carryForwardOpen, setCarryForwardOpen] = useState(false);
   const [importArrearsOpen, setImportArrearsOpen] = useState(false);
@@ -115,6 +119,7 @@ export function Fees() {
   function done(message: string) {
     setBilling(false);
     setAddingMissed(false);
+    setRemovingFee(false);
     setRecording(null);
     refresh();
     toast(message);
@@ -178,6 +183,9 @@ export function Fees() {
             <Button onClick={() => setImportArrearsOpen(true)} disabled={!term}>Import arrears (CSV)</Button>
             <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
             <Button onClick={() => setAddingMissed(true)} disabled={!term || !figures || figures.invoices === 0}>Add missed fees</Button>
+            {rights.data?.administer && (
+              <Button onClick={() => setRemovingFee(true)} disabled={!term || !figures || figures.invoices === 0}>Take a fee off</Button>
+            )}
             {maySend.data === true && <Button onClick={() => setSendingInvoices(true)} disabled={!term || !figures || figures.owing === 0}>Send invoices to parents</Button>}
             {caps.invoiceSignatures && term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
             <Button variant="accent" onClick={() => setRecording({})} disabled={!term}>Record a payment</Button>
@@ -392,6 +400,16 @@ export function Fees() {
           tenantId={tenant.id}
           country={tenant.country}
           onClose={() => setAddingMissed(false)}
+          onDone={done}
+        />
+      )}
+
+      {removingFee && term && (
+        <FeeRemovalModal
+          term={term}
+          tenantId={tenant.id}
+          country={tenant.country}
+          onClose={() => setRemovingFee(false)}
           onDone={done}
         />
       )}
