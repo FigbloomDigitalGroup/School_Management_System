@@ -698,6 +698,7 @@ export function People() {
           tenantId={tenant.id}
           mode="all"
           onClose={() => setImportUpdatesOpen(false)}
+          onOpenOldSystemImport={() => navigate("../admin/old-system-import")}
           onImported={(result) => {
             setImportUpdatesOpen(false);
             setReloadKey((k) => k + 1);
