@@ -189,6 +189,8 @@ export type SecurityEventType =
   | "finance.mpesa.connection_removed" // a school disconnected; the secrets were wiped
   | "finance.reconciliation.resolved"
   | "finance.ai_helper.settings_updated"
+  // Migration 207 (docs/SMS.md): a school administrator turned payment receipt texts on or off.
+  | "sms.preferences.updated"
   | "job.succeeded"
   | "job.retry_scheduled"
   | "job.dead"

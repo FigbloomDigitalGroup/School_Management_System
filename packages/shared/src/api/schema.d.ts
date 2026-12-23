@@ -248,6 +248,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/sms/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The school's own text message choices
+         * @description Migration 207. `payment_receipts`: whether the guardians get a receipt text when the office records a fee payment or matches a bank statement line to an invoice (on unless a school administrator turned it off; a school that never chose is on). Readable by the same people as `GET /sms`: `resource.announcement.write`, `resource.finance.write` or `identity.accounts.manage` (any one of them). See docs/SMS.md.
+         */
+        get: operations["getSmsPreferences"];
+        /**
+         * Turn the school's payment receipt texts on or off
+         * @description Migration 207. Full school administrators only (`identity.accounts.manage`): each receipt uses one of the school's monthly texts. The in-app notice to parents with the app is not affected. A change writes the audit event `sms.preferences.updated` (the old and new value only); setting the value it already has changes nothing (`changed: false`).
+         */
+        put: operations["setSmsPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/sms/messages": {
         parameters: {
             query?: never;
@@ -4214,7 +4238,7 @@ export interface paths {
         put?: never;
         /**
          * Record a payment made outside the app
-         * @description Cash, bank deposit, cheque, or an M-Pesa receipt the family paid directly. The amount must be above zero and not exceed the outstanding balance (400); whole shillings unless it is exactly the remaining balance. Non-cash needs a reference. An M-Pesa receipt is recorded once system-wide and a bank or cheque reference once per invoice (409). Naming a pending proof confirms it together with this payment, atomically. Concurrent payments are serialised on the invoice. A recorded payment is final: there is no edit, delete, reversal or refund in the product (owner decision). Amounts are integer minor units (cents). Never send or expect a float. Permissions: `resource.finance.read` and `resource.finance.write` come from school administrators and holders of the Fees admin area (or its delegation). `resource.finance.administer` (charges, total adjustments, voids, proof rejection, AI helper settings) is for school administrators only and is NOT implied by the Fees area.
+         * @description Cash, bank deposit, cheque, or an M-Pesa receipt the family paid directly. The amount must be above zero and not exceed the outstanding balance (400); whole shillings unless it is exactly the remaining balance. Non-cash needs a reference. An M-Pesa receipt is recorded once system-wide and a bank or cheque reference once per invoice (409). Naming a pending proof confirms it together with this payment, atomically. Concurrent payments are serialised on the invoice. A recorded payment is final: there is no edit, delete, reversal or refund in the product (owner decision). Amounts are integer minor units (cents). Never send or expect a float. Permissions: `resource.finance.read` and `resource.finance.write` come from school administrators and holders of the Fees admin area (or its delegation). `resource.finance.administer` (charges, total adjustments, voids, proof rejection, AI helper settings) is for school administrators only and is NOT implied by the Fees area. Receipt (migration 207, docs/SMS.md): the learner's guardians are texted a receipt (one text per distinct phone, purpose `payment`, unless the school turned receipt texts off) after the payment has committed, and each live parent account gets an in-app notice (`finance.payment.received`) that commits with the payment. A text that cannot go never fails the payment; `receipt` says what happened. A replayed request tells nobody again.
          */
         post: operations["financeRecordPayment"];
         delete?: never;
@@ -7386,7 +7410,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Match a bank credit line to an existing payment or record a new bank payment against an invoice */
+        /**
+         * Match a bank credit line to an existing payment or record a new bank payment against an invoice
+         * @description Matching to an `invoice_id` records a bank payment; its guardians then get the same receipt as a payment recorded by hand (migration 207: a text unless the school turned receipt texts off, and an in-app notice), and the answer carries `receipt` (see FinancePaymentReceipt). Matching to an existing `payment_id` records nothing new and tells nobody.
+         */
         post: operations["financeMatchBankLine"];
         delete?: never;
         options?: never;
@@ -13387,6 +13414,29 @@ export interface components {
         FinancePaymentRecorded: {
             payment: components["schemas"]["FinancePayment"];
             invoice: components["schemas"]["FinanceInvoice"];
+            /** @description What the guardians were told about this payment (migration 207). Null for a replayed request, which recorded nothing new. */
+            receipt?: components["schemas"]["FinancePaymentReceipt"] | null;
+        };
+        /** @description The receipt for a recorded payment (docs/SMS.md, migration 207): a text to each distinct guardian phone on file (unless the school turned receipt texts off) and an in-app notice to each live parent account. Counts only. */
+        FinancePaymentReceipt: {
+            /** @description The school's switch for receipt texts (`GET /sms/preferences`). When false no text is asked for. */
+            texts_on: boolean;
+            /** @description Parent accounts told in the app. */
+            in_app_queued: number;
+            /** @description Live guardians of the learner with no phone on file. */
+            guardians_without_phone: number;
+            sms: {
+                /** @description Distinct guardian phones a text was asked for. */
+                phones: number;
+                sent: number;
+                failed: number;
+                /** @description Not sent because the school's monthly limit was used up. */
+                refused_limit: number;
+                /** @description Not sent because text messages are not set up. */
+                not_configured: number;
+                /** @description Not sent because the number is not a Kenyan mobile number. */
+                invalid_number: number;
+            };
         };
         FinanceMpesaPrompt: {
             payment: components["schemas"]["FinancePayment"];
@@ -15644,11 +15694,25 @@ export interface components {
             used_this_month: number;
             remaining: number;
         };
+        SmsPreferences: {
+            /** @description Text the guardians a receipt when the office records a payment (default true). */
+            payment_receipts: boolean;
+        };
+        SmsPreferencesRequest: {
+            payment_receipts: boolean;
+        };
+        SmsPreferencesResponse: {
+            changed: boolean;
+            payment_receipts: boolean;
+        };
         SmsMessage: {
             /** Format: uuid */
             id: string;
-            /** @enum {string} */
-            purpose: "announcement" | "invoice" | "invitation";
+            /**
+             * @description What the text was for. `payment` is a payment receipt (migration 207); its `source_id` is the payment.
+             * @enum {string}
+             */
+            purpose: "announcement" | "invoice" | "invitation" | "payment";
             /** Format: uuid */
             source_id: string | null;
             /** Format: uuid */
@@ -17461,6 +17525,66 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    getSmsPreferences: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The school's text message choices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmsPreferences"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setSmsPreferences: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SmsPreferencesRequest"];
+            };
+        };
+        responses: {
+            /** @description Whether the choice changed, and its value now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmsPreferencesResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     listSmsMessages: {
         parameters: {
             query?: {
@@ -17470,7 +17594,7 @@ export interface operations {
                 cursor?: components["parameters"]["PageCursor"];
                 /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
                 sort?: components["parameters"]["PageSortUnsupported"];
-                purpose?: "announcement" | "invoice" | "invitation";
+                purpose?: "announcement" | "invoice" | "invitation" | "payment";
             };
             header?: {
                 /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */

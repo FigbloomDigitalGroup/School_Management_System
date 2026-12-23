@@ -104,6 +104,21 @@ describe("recording a payment for a balance", () => {
     expect(onRecorded).toHaveBeenCalledWith("KSh 5,000 recorded for Ann Wanjiru");
   });
 
+  it("adds what the parents were told when the API sends a receipt (migration 207)", async () => {
+    recordPayment.mockResolvedValue({
+      texts_on: true,
+      in_app_queued: 1,
+      guardians_without_phone: 0,
+      sms: { phones: 2, sent: 1, failed: 0, refused_limit: 1, not_configured: 0, invalid_number: 0 },
+    });
+    await open();
+    fireEvent.changeText(screen.getByLabelText("Amount received"), "5000");
+    await pressAndConfirm("Record payment", "Record payment");
+    expect(onRecorded).toHaveBeenCalledWith(
+      "KSh 5,000 recorded for Ann Wanjiru. Receipt texted to 1 phone and sent in the app to 1 parent. Not texted to 1 phone (over this month's text limit).",
+    );
+  });
+
   it("records cash with no number", async () => {
     await open();
     fireEvent.changeText(screen.getByLabelText("Amount received"), "6000");

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { PAYMENT_METHODS, apiFetchBillingPreview, billTerm, formatMoney, learnerNameOf, paymentFormStart, readPaymentEntry, recordPayment, searchPayableInvoices, today, userMessage, type FeeItem, type PayableInvoice, type PaymentMethodValue, type ProofToConfirm, type Term } from "@figbloom/shared";
+import { PAYMENT_METHODS, apiFetchBillingPreview, billTerm, formatMoney, learnerNameOf, paymentFormStart, paymentReceiptSummary, readPaymentEntry, recordPayment, searchPayableInvoices, today, userMessage, type FeeItem, type PayableInvoice, type PaymentMethodValue, type ProofToConfirm, type Term } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { SelectField, TextField } from "../../components/ui/Field";
@@ -149,8 +149,10 @@ export function RecordPaymentModal({ termId, country, invoice: preset, proof, on
     if (!entry.ok) { setError(entry.message); return; }
     setSaving(true);
     try {
-      await recordPayment({ invoiceId: invoice.id, cents: entry.cents, method, reference, proofId: proof?.id });
-      onRecorded(`${formatMoney(entry.cents, country)} recorded for ${learnerNameOf(invoice.studentName)}`);
+      const receipt = await recordPayment({ invoiceId: invoice.id, cents: entry.cents, method, reference, proofId: proof?.id });
+      // what the parents were told (migration 207): a text and an in-app notice, or why not
+      const told = paymentReceiptSummary(receipt);
+      onRecorded(`${formatMoney(entry.cents, country)} recorded for ${learnerNameOf(invoice.studentName)}${told ? `. ${told}` : ""}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not record the payment.");
     } finally {

@@ -1,5 +1,5 @@
 import type { ChannelCounts, ExternalChannel, InvoiceSendResult } from "./api/invoiceDeliveryApi";
-import type { PlatformSmsSchool, SmsMessage, SmsPurpose, SmsStatus } from "./api/smsApi";
+import type { PaymentReceipt, PlatformSmsSchool, SmsMessage, SmsPurpose, SmsStatus } from "./api/smsApi";
 
 /**
  * The words and rules of the text-message screens (apps/api/docs/SMS.md): the school's "Text messages" page, the text option of the fee
@@ -56,12 +56,14 @@ export const SMS_PURPOSE_FILTERS: ReadonlyArray<{ value: SmsPurpose | ""; label:
   { value: "announcement", label: "Announcements" },
   { value: "invoice", label: "Fee invoices" },
   { value: "invitation", label: "Sign-in invitations" },
+  { value: "payment", label: "Payment receipts" },
 ];
 
 const PURPOSE_LABEL: Record<SmsPurpose, string> = {
   announcement: "Announcement",
   invoice: "Fee invoice",
   invitation: "Sign-in invitation",
+  payment: "Payment receipt",
 };
 
 export function smsPurposeLabel(purpose: SmsPurpose): string {
@@ -109,6 +111,51 @@ export function formatSmsTime(iso: string | null | undefined): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   return new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Nairobi", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
+}
+
+// ---------------------------------------------------------------- payment receipts (migration 207)
+
+/** The school's switch on the "Text messages" page. */
+export const PAYMENT_RECEIPTS_SWITCH = {
+  title: "Payment receipts",
+  label: "Text parents a receipt for each payment",
+  detail:
+    "When the office records a fee payment or matches a bank deposit to an invoice, each parent phone number on file gets a receipt " +
+    "with the amount paid and the balance left. Each receipt uses 1 of your school's texts. Parents who use the app also get the receipt " +
+    "in the app, whether this is on or off.",
+} as const;
+
+function phonesPhrase(n: number): string {
+  return `${smsCount(n)} ${n === 1 ? "phone" : "phones"}`;
+}
+
+/**
+ * What to add after "KES 5,000 recorded for Jane": what the parents were told about the payment, in one or two sentences, for example
+ * "Receipt texted to 2 phones and sent in the app to 1 parent." Only what really went is called sent. "" when there is no receipt
+ * (a replayed request, or a bank line tied to an existing payment).
+ */
+export function paymentReceiptSummary(receipt: PaymentReceipt | null | undefined): string {
+  if (!receipt) return "";
+  const s = receipt.sms;
+  const went: string[] = [];
+  if (s.sent > 0) went.push(`texted to ${phonesPhrase(s.sent)}`);
+  if (receipt.in_app_queued > 0) went.push(`sent in the app to ${smsCount(receipt.in_app_queued)} ${receipt.in_app_queued === 1 ? "parent" : "parents"}`);
+  const notTexted = [
+    { n: s.refused_limit, reason: "over this month's text limit" },
+    { n: s.not_configured, reason: "text messages are not set up" },
+    { n: s.invalid_number, reason: "not a valid phone number" },
+    { n: s.failed, reason: "the text service did not take it" },
+  ]
+    .filter((r) => r.n > 0)
+    .map((r) => `${phonesPhrase(r.n)} (${r.reason})`);
+  const note = !receipt.texts_on ? "Receipt texts are turned off" : s.phones === 0 ? "No parent phone number on file" : "";
+
+  if (went.length === 0 && notTexted.length === 0) return note ? `No receipt sent: ${note.charAt(0).toLowerCase()}${note.slice(1)}.` : "No receipt sent.";
+  const parts: string[] = [];
+  if (went.length > 0) parts.push(`Receipt ${went.join(" and ")}.`);
+  if (notTexted.length > 0) parts.push(`${went.length > 0 ? "Not texted to" : "Receipt not texted to"} ${notTexted.join(", ")}.`);
+  if (note) parts.push(`${note}.`);
+  return parts.join(" ");
 }
 
 // ---------------------------------------------------------------- the fee invoice window

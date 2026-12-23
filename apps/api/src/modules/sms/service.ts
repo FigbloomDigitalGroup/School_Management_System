@@ -16,7 +16,7 @@ import { prepareSmsBody } from "./text.js";
  *   3. recordSmsResults (a second tenant transaction): `queued` becomes `sent` or `failed`.
  * `sendSms` does all three. A route passes `smsRunnerForRoute(pool, tenantId, userId)`; a worker job passes `ctx.fenced`.
  */
-export type SmsPurpose = "announcement" | "invoice" | "invitation";
+export type SmsPurpose = "announcement" | "invoice" | "invitation" | "payment";
 export type TenantRunner = <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
 
 export interface SmsItem {
@@ -32,7 +32,7 @@ export interface SmsItem {
   logBody?: string;
   prefixSchool?: boolean;
   guardianId?: string | null;
-  /** The announcement / invoice / invitation the text is about. */
+  /** The announcement / invoice / invitation / payment the text is about. */
   sourceId?: string | null;
   /** At most one text per key in a school (a re-run job, a double click). A conflicting item gets outcome `duplicate` and no row. */
   dedupeKey?: string | null;
