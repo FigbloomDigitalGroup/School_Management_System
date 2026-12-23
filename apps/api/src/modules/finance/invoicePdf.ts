@@ -58,8 +58,12 @@ export function invoicePdfLines(data: InvoicePdfData): string[] {
   lines.push("FEE BREAKDOWN");
 
   const headings = detail.lines.some((l) => l.category_name != null);
-  // a fee taken off (migration 205) stays listed as billed, says so, and comes off below with the other changes of the total
-  const takenOff = new Set(detail.adjustments.map((a) => a.removed_line_id).filter((id): id is string => typeof id === "string"));
+  // a fee taken off (migration 205) stays listed as billed, says so, and comes off below with the other changes of the total; once put back
+  // (migration 210) it is billed again: a removal some put-back reverses no longer marks its line
+  const putBack = new Set(detail.adjustments.map((a) => a.restores_adjustment_id).filter((id): id is string => typeof id === "string"));
+  const takenOff = new Set(
+    detail.adjustments.filter((a) => !putBack.has(a.id)).map((a) => a.removed_line_id).filter((id): id is string => typeof id === "string"),
+  );
   const lineName = new Map(detail.lines.map((l) => [l.id, l.name]));
   for (const group of groupInvoiceLines(detail.lines)) {
     if (headings) lines.push(`  ${group.heading ?? OTHER_HEADING}`);
@@ -77,6 +81,7 @@ export function invoicePdfLines(data: InvoicePdfData): string[] {
     const what =
       adj.kind === "discount" ? (adj.discount_percent != null ? `Discount, ${adj.discount_percent}% of fees` : "Discount")
       : adj.kind === "fee_removed" ? `Taken off: ${(adj.removed_line_id && lineName.get(adj.removed_line_id)) || "a fee"}`
+      : adj.kind === "fee_restored" ? `Put back: ${(adj.restored_line_id && lineName.get(adj.restored_line_id)) || "a fee"}`
       : "Adjustment";
     lines.push(`  * ${what} (${adj.reason}): ${sign}${formatKesMinor(Math.abs(adj.delta_minor), inv.currency)}`);
   }

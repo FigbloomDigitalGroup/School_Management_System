@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
-import { apiFetchFeeRemovalPreview, apiRemoveFees } from "./feeRemovalApi";
+import { apiFetchFeeRemovalPreview, apiRemoveFees, apiRestoreFees } from "./feeRemovalApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -15,6 +15,7 @@ const LINE2 = "70000002-1111-4111-8111-111111111111";
 const F = `/v1/tenants/${T}/finance`;
 const PREVIEW = `GET ${F}/terms/${TERM}/fee-removal-preview`;
 const RUN = `POST ${F}/fee-removals`;
+const PUT_BACK = `POST ${F}/fee-restorations`;
 
 const refused = (code: string, status: number, message = "no") => ({ status, body: { error: { code, message } } });
 
@@ -90,5 +91,38 @@ describe("apiRemoveFees", () => {
     await expect(apiFetchFeeRemovalPreview(TERM, [FEE], T)).rejects.toThrow("could not be found");
     boot({ [PREVIEW]: refused("forbidden", 403, "Forbidden") });
     await expect(apiFetchFeeRemovalPreview(TERM, [FEE], T)).rejects.toThrow("Only a school administrator");
+  });
+});
+
+describe("apiRestoreFees (put a fee back, migration 210)", () => {
+  it("sends the term, the ticked lines (once each) and the trimmed reason, and gives the run back", async () => {
+    const run = { invoices_changed: 1, lines_restored: 1, total_minor: 200_000, skipped: [] };
+    boot({ [PUT_BACK]: { status: 201, body: { fee_restoration: run } } });
+    expect(await apiRestoreFees({ termId: TERM, lineIds: [LINE1, LINE1, LINE2], reason: " Billed after all " }, T)).toEqual(run);
+    expect(api.callsTo(PUT_BACK)[0]!.body).toEqual({ term_id: TERM, line_ids: [LINE1, LINE2], reason: "Billed after all" });
+  });
+
+  it("refuses no lines, too many lines or a short reason before asking the API", async () => {
+    boot({ [PUT_BACK]: { status: 201, body: { fee_restoration: {} } } });
+    await expect(apiRestoreFees({ termId: TERM, lineIds: [], reason: "Billed after all" }, T)).rejects.toThrow("at least one fee to put back");
+    const many = Array.from({ length: 5001 }, (_, i) => `70000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    await expect(apiRestoreFees({ termId: TERM, lineIds: many, reason: "Billed after all" }, T)).rejects.toThrow("at most 5,000");
+    await expect(apiRestoreFees({ termId: TERM, lineIds: [LINE1], reason: "ab" }, T)).rejects.toThrow("at least 3");
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("says in words why the API refused", async () => {
+    const input = { termId: TERM, lineIds: [LINE1], reason: "Billed after all" };
+    const cases: Array<[ReturnType<typeof refused>, string]> = [
+      [refused("forbidden", 403, "Forbidden"), "Only a school administrator can put a fee back"],
+      [refused("conflict", 409, "An invoice changed"), "while the fees were being put back"],
+      [refused("validation_error", 400, "line_ids must be fee lines on this term's invoices"), "not on this term's invoices any more"],
+      [refused("validation_error", 400, "reason must be 3–300 characters"), "why the fee is being put back"],
+      [refused("not_found", 404, "Term not found"), "term could not be found"],
+    ];
+    for (const [reply, said] of cases) {
+      boot({ [PUT_BACK]: reply });
+      await expect(apiRestoreFees(input, T)).rejects.toThrow(said);
+    }
   });
 });

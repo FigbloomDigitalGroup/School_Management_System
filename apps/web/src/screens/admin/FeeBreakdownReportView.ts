@@ -80,8 +80,11 @@ export interface BreakdownWho {
 export interface BreakdownDetail {
   invoice: { charges_minor: number; adjustments_minor: number; total_minor: number; paid_minor: number };
   lines: ReadonlyArray<{ id: string; fee_item_id: string; name: string; amount_minor: number; category_name?: string | null; category_order?: number }>;
-  /** `removed_line_id` (migration 205) names the line a fee taken off took off; it may be missing from a hand-built change. */
-  adjustments: ReadonlyArray<{ removed_line_id?: string | null }>;
+  /**
+   * `removed_line_id` (migration 205) names the line a fee taken off took off, and `restores_adjustment_id` (migration 210) the removal a fee
+   * put back reverses (by the removal's `id`); they may be missing from a hand-built change.
+   */
+  adjustments: ReadonlyArray<{ id?: string; removed_line_id?: string | null; restores_adjustment_id?: string | null }>;
 }
 
 /**

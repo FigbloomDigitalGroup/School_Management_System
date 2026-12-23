@@ -206,7 +206,7 @@ run instead of one Change total per learner:
 * lines never change, so a line comes off as ONE row in `finance_invoice_adjustments` per line: `kind = 'fee_removed'`, `removed_line_id`
   naming the line, the total lowered by exactly the line's amount. The line stays on the invoice, shown taken off (window, PDF)
 * the database holds it: `finance_adjustments_guard` (037, re-created in 205) also checks the line is on that invoice and the delta is minus
-  its amount; a unique index takes a line off at most once; the old rules stand (not voided, "from" = the total now, never below paid or
+  its amount; a line comes off at most once at a time (205: a unique index; 210: the guard, so a line put back may come off again); the old rules stand (not voided, "from" = the total now, never below paid or
   charged), so a family that has paid more than the invoice would come to keeps the fee and the office settles it (refund or credit)
 * `GET /finance/terms/{termId}/fee-removal-preview?fee_ids=` (finance read, writes nothing): every fee billed on the term's live invoices,
   and the lines of the fees asked for, each with `chose` (the learner chose the optional fee) and `blocked` (`removed`, `paid`, `charges`,
@@ -214,10 +214,30 @@ run instead of one Change total per learner:
   under its invoice's lock and left, with why, when it cannot come off. Audit `finance.term.fees_removed` (the reason is not copied in)
 * what was BILLED per fee, heading, activity and route (`lineNotTakenOffSql`) leaves taken-off lines out; a discount's "fees" are the lines
   left. Billing is NOT changed: a yearly fee taken off is not billed again later in the year, and Add missed fees does not put it back on the
-  same invoice (the line is still there): charge it with Add a charge
+  same invoice (the line is still there): put it back with "Put a fee back" (below)
 * it does not change the fee itself: mark it optional (and tick who takes it) in Fee structure, or the next term bills it again
 * the family's own read (parent and learner Fees screens, `family/fees.ts`) leaves a taken-off line out; the invoice detail lists the
-  changes one run made in order (`created_at, from_total_minor DESC`: they share the transaction's time)
+  changes one run made in order (`created_at`, then the chain: the highest "from" first for a run that lowers, the lowest first for one
+  that raises; they share the transaction's time)
+
+## Put a fee back (migration 210)
+
+The undo of Take a fee off: a fee taken off should be billed after all. "Put a fee back" (Fees page, school administrators only) lists the
+fees with a line taken off now, and puts the ticked lines back in one run:
+
+* nothing is updated or deleted: a line goes back on as one more `finance_invoice_adjustments` row, `kind = 'fee_restored'`,
+  `restores_adjustment_id` naming the removal it reverses, the total raised by exactly what that removal took off. A line is taken off
+  while a removal names it that no put-back reverses (`lineNotTakenOffSql`, `liveRemovalOn` in `feeRemovals.ts`)
+* the database holds it: the guard (re-created in 210) checks a put-back reverses a `fee_removed` row of the same invoice and adds back
+  exactly its amount; a unique index puts a removal back at most once; 205's unique index on `removed_line_id` became a plain index and
+  the guard refuses a removal of a line taken off now (same code, 23505), so a line can go off, back on, and off again
+* raising a total is never blocked by what is paid or charged: a paid invoice takes the fee back and its balance goes up
+* no new read: the preview's lines with `blocked: "removed"` are the ones that can be put back. `POST /finance/fee-restorations`
+  `{ term_id, line_ids[1..5000], reason }` (finance administer): each line is checked again under its invoice's lock and left, with why
+  (`not_removed`, `voided`). Audit `finance.term.fees_restored` (the reason is not copied in)
+* once back, the line is billed again everywhere a taken-off line is not (reports, the family's Fees screen, a discount's fees, the PDF
+  and the print view). A discount given while it was off keeps its shillings
+* it does not change the fee or the choices: an optional fee put back on a learner who did not choose it is billed this term only
 
 ## Slice 4: uniform (migration 186)
 

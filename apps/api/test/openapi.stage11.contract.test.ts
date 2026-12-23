@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(83); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report) + take a fee off invoices (migration 205: preview, run)
+    expect(financeOps().length).toBe(84); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report) + take a fee off invoices (migration 205: preview, run) + put a fee back (migration 210)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -271,6 +271,9 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     expect(removal.fee_removal_preview.totals.can_remove).toBe(1);
     const removed = await call("POST", `${F}/fee-removals`, v, { term_id: term2, line_ids: [removal.fee_removal_preview.lines[0].line_id], reason: "Billed by mistake" });
     expect(removed.fee_removal.lines_removed).toBe(1);
+    // put a fee back (migration 210): the late fee goes back on that invoice (still unpaid, so the void below still stands)
+    const restored = await call("POST", `${F}/fee-restorations`, v, { term_id: term2, line_ids: [removal.fee_removal_preview.lines[0].line_id], reason: "Billed after all" });
+    expect(restored.fee_restoration.lines_restored).toBe(1);
     const unused = (await call("GET", `${F}/invoices`, v, undefined, `?termId=${term2}`)).invoices[0].id;
     await call("POST", `${F}/invoices/{invoiceId}/void`, { ...v, invoiceId: unused }, { reason: "Billed in error" });
 

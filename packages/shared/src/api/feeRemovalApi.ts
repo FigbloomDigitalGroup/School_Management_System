@@ -17,12 +17,17 @@ import type { components } from "./schema";
  *    whether the signed-in person holds it. A line already taken off is left and listed, so a second run of the same lines changes nothing.
  *  - The invoice keeps the line, marked taken off, and its total goes down by the line's amount. Nothing is voided or deleted.
  *  - A refused request is said in words (`feeRemovalRefusal`), so a screen can show `error.message` as it is.
+ *
+ * "Put a fee back" (migration 210) undoes it: the preview's lines with `blocked: "removed"` are the ones taken off now, and `apiRestoreFees`
+ * puts the ticked ones back on, each raising its invoice's total by exactly what came off. Same permission, same reason rule; a line not taken
+ * off now (or put back already) is left and listed (`skipped`, `not_removed`), and a line put back may be taken off again.
  */
 
 export type ApiFeeRemovalPreview = components["schemas"]["FinanceFeeRemovalPreview"];
 export type ApiFeeRemovalFee = components["schemas"]["FinanceFeeRemovalFee"];
 export type ApiFeeRemovalLine = components["schemas"]["FinanceFeeRemovalLine"];
 export type ApiFeeRemovalRun = components["schemas"]["FinanceFeeRemovalRun"];
+export type ApiFeeRestoreRun = components["schemas"]["FinanceFeeRestoreRun"];
 
 /** The most lines one preview lists and one run takes off. */
 export const FEE_REMOVAL_MAX_LINES = 5000;
@@ -83,5 +88,45 @@ export async function apiRemoveFees(input: { termId: string; lineIds: readonly s
     return r.fee_removal;
   } catch (err) {
     return feeRemovalRefusal(err);
+  }
+}
+
+/** What a refused "Put a fee back" means to the office, in words; anything else is passed on as it is. */
+export function feeRestoreRefusal(err: unknown): never {
+  if (isApiError(err)) {
+    const m = err.message;
+    if (err.code === "forbidden") throw new Error("Only a school administrator can put a fee back on invoices.");
+    if (err.code === "not_found") throw new Error("That term could not be found. Close this window, refresh the page and try again.");
+    if (err.code === "conflict") throw new Error("An invoice changed while the fees were being put back. Nothing was changed: try again.");
+    if (err.code === "validation_error") {
+      if (/must be fee lines on this term/i.test(m)) throw new Error("Some of the chosen fees are not on this term's invoices any more. The list has been read again: check it and try again.");
+      if (/reason must be/i.test(m)) throw new Error("Say why the fee is being put back, in 3 to 300 characters.");
+      if (/takes at most/i.test(m)) throw new Error("At most 5,000 fees can be put back in one go. Put back fewer, then run it again.");
+    }
+  }
+  throw err;
+}
+
+/**
+ * Puts the chosen fee lines, taken off the term's invoices earlier, back on, with the reason (the API checks each line again and says which
+ * it left, and why). As long as a billing run may take.
+ */
+export async function apiRestoreFees(input: { termId: string; lineIds: readonly string[]; reason: string }, tenantId: string): Promise<ApiFeeRestoreRun> {
+  const lineIds = [...new Set(input.lineIds)];
+  if (lineIds.length === 0) throw new Error("Tick at least one fee to put back.");
+  if (lineIds.length > FEE_REMOVAL_MAX_LINES) throw new Error("Put back at most 5,000 fees at a time.");
+  const bad = invoiceReasonProblem(input.reason, "the fee is being put back");
+  if (bad) throw new Error(bad);
+  try {
+    const r = await apiClient().post("/v1/tenants/{tenantId}/finance/fee-restorations", {
+      path: { tenantId },
+      body: { term_id: input.termId, line_ids: lineIds, reason: input.reason.trim() },
+      tenantId,
+      timeoutMs: BILL_TERM_TIMEOUT_MS,
+    });
+    forgetTermData();
+    return r.fee_restoration;
+  } catch (err) {
+    return feeRestoreRefusal(err);
   }
 }

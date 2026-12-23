@@ -188,6 +188,23 @@ describe("breakdownInvoiceOf: a fee taken off the invoice (migration 205)", () =
     expect(invoicesNotAddingUp([row])).toBe(0);
   });
 
+  it("bills a fee put back (migration 210) in its column again, and its pair of changes leaves the adjustments figure alone", () => {
+    // Lunch taken off (-4,000) and put back (+4,000): 14,500 billed with the 500 charge
+    const row = breakdownInvoiceOf(who, detail({
+      invoice: { charges_minor: 500 * KSH, adjustments_minor: 0, total_minor: 14_500 * KSH, paid_minor: 0 },
+      adjustments: [{ id: "r1", removed_line_id: "l2" }, { id: "p1", removed_line_id: null, restores_adjustment_id: "r1" }],
+    }));
+    expect(row.lines.map((l) => [l.name, l.amount])).toEqual([["Tuition", 10_000 * KSH], ["Lunch", 4_000 * KSH]]);
+    expect(row.adjustments).toBe(0);
+    expect(invoicesNotAddingUp([row])).toBe(0);
+    // taken off once more after that: off again
+    const again = breakdownInvoiceOf(who, detail({
+      adjustments: [{ id: "r1", removed_line_id: "l2" }, { id: "p1", restores_adjustment_id: "r1" }, { id: "r2", removed_line_id: "l2" }],
+    }));
+    expect(again.lines.map((l) => l.name)).toEqual(["Tuition"]);
+    expect(invoicesNotAddingUp([again])).toBe(0);
+  });
+
   it("gives a line with no heading the no-heading values, and a fee taken off no column of its own", () => {
     const row = breakdownInvoiceOf(who, detail({
       lines: [{ id: "l1", fee_item_id: "tuition-g4", name: "Tuition", amount_minor: 10_000 * KSH }, apiLine("l2", "lunch", "Lunch", 4_000)],

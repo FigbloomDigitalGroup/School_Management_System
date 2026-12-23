@@ -24,7 +24,7 @@ import {
 } from "../../modules/finance/invoices.js";
 import { buildInvoicePdfForTenant } from "../../modules/finance/invoicePdf.js";
 import { addMissedFees } from "../../modules/finance/missedFees.js";
-import { FEE_REMOVAL_MAX_LINES, previewFeeRemoval, removeFeeLines } from "../../modules/finance/feeRemovals.js";
+import { FEE_REMOVAL_MAX_LINES, previewFeeRemoval, removeFeeLines, restoreFeeLines } from "../../modules/finance/feeRemovals.js";
 import { smsRunnerForRoute } from "../../modules/sms/index.js";
 import { discountReport, giveInvoiceDiscount } from "../../modules/finance/invoiceDiscounts.js";
 import {
@@ -80,6 +80,8 @@ const BillingRunBody = z.strictObject({ term_id: z.guid(), due_on: DateString })
 const MissedFeesRunBody = z.strictObject({ term_id: z.guid(), fee_ids: z.array(z.guid()).min(1).max(MAX_MISSED_FEES) });
 /** "Take a fee off invoices" (migration 205): the term, the fee lines to take off (from the preview) and the reason. */
 const FeeRemovalBody = z.strictObject({ term_id: z.guid(), line_ids: z.array(z.guid()).min(1).max(FEE_REMOVAL_MAX_LINES), reason: z.string().min(3).max(300) });
+/** "Put a fee back" (migration 210): the same shape as taking it off. */
+const FeeRestoreBody = FeeRemovalBody;
 const DueDateBody = z.strictObject({ due_on: DateString });
 const ReasonBody = z.strictObject({ reason: z.string().min(3).max(300) });
 const ChargeBody = z.strictObject({ amount_minor: Minor, reason: z.string().min(1).max(200), inventory_issue_id: z.guid().optional() });
@@ -198,6 +200,7 @@ export const FINANCE_REQUEST_SCHEMAS = {
   [`POST ${T}/billing-runs`]: BillingRunBody,
   [`POST ${T}/missed-fees-runs`]: MissedFeesRunBody,
   [`POST ${T}/fee-removals`]: FeeRemovalBody,
+  [`POST ${T}/fee-restorations`]: FeeRestoreBody,
   [`PUT ${T}/invoices/{invoiceId}/due-date`]: DueDateBody,
   [`POST ${T}/invoices/{invoiceId}/void`]: ReasonBody,
   [`POST ${T}/invoices/{invoiceId}/charges`]: ChargeBody,
@@ -387,6 +390,19 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
       return removeFeeLines(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip });
     });
     return reply.status(201).send({ fee_removal: result });
+  });
+
+  // "Put a fee back" (migration 210): lines taken off go back on their invoices, one change of the total each, raising it by exactly what came
+  // off. School administrators only, as taking it off. The preview above lists the lines taken off (`blocked: "removed"`). Naturally
+  // idempotent: a line not taken off (or put back already) is left and listed, never put back twice.
+  app.post(`${P}/fee-restorations`, async (request, reply) => {
+    const params = request.params as { tenantId: string };
+    const body = parseOrThrow(FeeRestoreBody, request.body, "term_id, line_ids and reason are required");
+    const result = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, ADMIN, { ip, deferAudit: true });
+      return restoreFeeLines(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip });
+    });
+    return reply.status(201).send({ fee_restoration: result });
   });
 
   app.post(`${P}/opening-balances`, async (request, reply) => {

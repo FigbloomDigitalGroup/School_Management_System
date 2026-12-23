@@ -21,15 +21,27 @@ import { toMinor } from "./money.js";
  * each again under the invoices' locks and says which it left and why.
  *
  * Taking a line off does not change what billing thinks was billed: a yearly fee taken off in Term 1 is not billed again in Term 2, and "Add
- * missed fees" does not put a taken-off fee back on the same invoice (the line is still there). To charge it again, add a charge.
+ * missed fees" does not put a taken-off fee back on the same invoice (the line is still there). To charge it again, put it back
+ * (restoreFeeLines, migration 210): one more change of the total, `kind = 'fee_restored'`, naming the removal it reverses and raising the total
+ * by exactly what came off. A line is taken off while it has a removal no put-back names; once put back it may be taken off again.
  */
 
 /**
- * SQL that is true while the invoice line `alias` has not been taken off. Every report of what a term BILLED per fee, heading, activity or
- * route reads lines through it, so a fee taken off is not counted as billed.
+ * SQL that is true while the adjustment `alias` (a fee taken off) has not been put back (migration 210).
+ */
+const notPutBackSql = (alias: string): string =>
+  `NOT EXISTS (SELECT 1 FROM finance_invoice_adjustments put_back WHERE put_back.tenant_id = ${alias}.tenant_id AND put_back.restores_adjustment_id = ${alias}.id)`;
+
+/**
+ * SQL that is true while the invoice line `alias` is not taken off: it has no removal that was not put back. Every report of what a term
+ * BILLED per fee, heading, activity or route reads lines through it, so a fee taken off is not counted as billed, and a fee put back is.
  */
 export const lineNotTakenOffSql = (alias: string): string =>
-  `NOT EXISTS (SELECT 1 FROM finance_invoice_adjustments taken_off WHERE taken_off.tenant_id = ${alias}.tenant_id AND taken_off.removed_line_id = ${alias}.id)`;
+  `NOT EXISTS (SELECT 1 FROM finance_invoice_adjustments taken_off WHERE taken_off.tenant_id = ${alias}.tenant_id AND taken_off.removed_line_id = ${alias}.id AND ${notPutBackSql("taken_off")})`;
+
+/** A LEFT JOIN condition for `adj` on the removal of line `lineIdSql` that is in force (not put back): at most one such row per line. */
+const liveRemovalOn = (adj: string, lineIdSql: string): string =>
+  `${adj}.tenant_id = $1 AND ${adj}.removed_line_id = ${lineIdSql} AND ${notPutBackSql(adj)}`;
 
 /** The most lines one preview lists and one run takes. */
 export const FEE_REMOVAL_MAX_LINES = 5000;
@@ -52,7 +64,7 @@ export interface FeeRemovalFee {
   source: string;
   /** Lines of this fee on the term's live invoices, taken off or not. */
   lines: number;
-  /** Of those, how many are already taken off. */
+  /** Of those, how many are taken off now (a line put back, migration 210, is not). */
   removed: number;
   /** Of those not taken off, how many belong to a learner who chose this fee. */
   chose: number;
@@ -81,7 +93,7 @@ export interface FeeRemovalLine {
   chose: boolean;
   /** Null when it can be taken off now; else why not. */
   blocked: FeeRemovalBlock | null;
-  /** When it was taken off, and the reason given; null when it is still on the invoice. */
+  /** When it was taken off, and the reason given; null when it is on the invoice (never taken off, or put back since). */
   removed_at: string | null;
   removed_reason: string | null;
 }
@@ -148,7 +160,7 @@ export async function previewFeeRemoval(tx: Tx, input: { tenantId: string; termI
        FROM live ln
        JOIN finance_fees f ON f.tenant_id = $1 AND f.id = ln.fee_id
        LEFT JOIN finance_fee_categories cat ON cat.tenant_id = f.tenant_id AND cat.id = f.category_id
-       LEFT JOIN finance_invoice_adjustments a ON a.tenant_id = $1 AND a.removed_line_id = ln.line_id
+       LEFT JOIN finance_invoice_adjustments a ON ${liveRemovalOn("a", "ln.line_id")}
        LEFT JOIN finance_fee_choices fc ON fc.tenant_id = $1 AND fc.learner_id = ln.learner_id AND fc.fee_id = ln.fee_id
       GROUP BY f.id, f.name, cat.name, cat.sort_order, f.applies_to, f.form_level, f.education_level, f.optional, f.frequency, f.source
       ORDER BY (cat.name IS NULL), cat.sort_order, cat.name, lower(f.name), f.form_level NULLS FIRST, f.id`,
@@ -173,7 +185,7 @@ export async function previewFeeRemoval(tx: Tx, input: { tenantId: string; termI
                              WHERE cm.tenant_id = $1 AND cm.learner_id = ln.learner_id AND cm.academic_year_id = $3
                              ORDER BY cm.active DESC, cm.created_at DESC, cm.id
                              LIMIT 1) cls ON true
-         LEFT JOIN finance_invoice_adjustments a ON a.tenant_id = $1 AND a.removed_line_id = ln.line_id
+         LEFT JOIN finance_invoice_adjustments a ON ${liveRemovalOn("a", "ln.line_id")}
          LEFT JOIN finance_fee_choices fc ON fc.tenant_id = $1 AND fc.learner_id = ln.learner_id AND fc.fee_id = ln.fee_id
         WHERE ln.fee_id = ANY($4::uuid[])
         ORDER BY cls.form_level NULLS LAST, cls.name NULLS LAST, lower(l.full_name), l.admission_no, ln.category_order, lower(ln.name), ln.line_id`,
@@ -284,7 +296,7 @@ export async function removeFeeLines(
   }>(
     `SELECT ln.id AS line_id, ln.invoice_id, inv.learner_id, l.full_name, ln.name, ln.amount_minor, ln.category_order,
             inv.total_minor, inv.paid_minor, inv.charges_minor, (inv.voided_at IS NOT NULL) AS voided, fi.fee_id,
-            EXISTS (SELECT 1 FROM finance_invoice_adjustments a WHERE a.tenant_id = ln.tenant_id AND a.removed_line_id = ln.id) AS removed
+            NOT ${lineNotTakenOffSql("ln")} AS removed
        FROM finance_invoice_lines ln
        JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.term_id = $2
        JOIN finance_fee_items fi ON fi.tenant_id = ln.tenant_id AND fi.id = ln.fee_item_id
@@ -360,4 +372,126 @@ export async function removeFeeLines(
     ip: input.ip,
   });
   return { invoices_changed: changed, lines_removed: removed, total_minor: total, paid_invoices_changed: paidInvoices.size, skipped };
+}
+
+export interface FeeRestoreRunResult {
+  invoices_changed: number;
+  lines_restored: number;
+  /** What went back on the invoices in all. */
+  total_minor: number;
+  /** Lines asked for and not put back, with why: it is not taken off (never was, or was put back already), or its invoice is voided. */
+  skipped: Array<{ line_id: string; invoice_id: string; learner_id: string; full_name: string; name: string; amount_minor: number; why: "not_removed" | "voided" }>;
+}
+
+/**
+ * "Put a fee back" (migration 210): the chosen lines, taken off the term's invoices earlier, go back on. One change of the total per line,
+ * marked `fee_restored`, naming the removal it reverses and raising the total by exactly what that removal took off, with the office's reason.
+ * Raising a total is never blocked by what is paid or charged, so the only lines left are those not taken off now (never taken off, or put
+ * back already) and those on an invoice voided meanwhile; they are listed. Every line must be a fee line on an invoice of this term (else 400,
+ * nothing written). Naturally idempotent: a line put back is no longer taken off, so a second run leaves it and lists it.
+ *
+ * The line counts as billed again everywhere a line taken off did not (reports, the family's Fees screen, the discount's fees, the PDF), and
+ * it may be taken off again later. A discount given while it was off keeps its shillings.
+ */
+export async function restoreFeeLines(
+  tx: Tx,
+  input: { tenantId: string; actorUserId: string; term_id: string; line_ids: string[]; reason: string; ip?: string | null },
+): Promise<FeeRestoreRunResult> {
+  const reason = input.reason.trim();
+  if (reason.length < 3 || reason.length > 300) throw validationError("reason must be 3–300 characters");
+  const lineIds = [...new Set(input.line_ids)];
+  if (lineIds.length === 0) throw validationError("line_ids must name at least one fee line");
+  if (lineIds.length > FEE_REMOVAL_MAX_LINES) throw validationError(`line_ids takes at most ${FEE_REMOVAL_MAX_LINES} lines`);
+  const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.term_id });
+  // billing's lock, as taking a fee off takes it: a billing run, a missed-fees run, a removal and this never work on one academic year at once
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`finance-billing:${input.tenantId}:${term.academic_year_id}`]);
+
+  const owners = await tx.query<{ invoice_id: string }>(
+    `SELECT DISTINCT ln.invoice_id FROM finance_invoice_lines ln
+       JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.term_id = $2
+      WHERE ln.tenant_id = $1 AND ln.id = ANY($3::uuid[])`,
+    [input.tenantId, term.id, lineIds],
+  );
+  // lock the invoices in id order (as every other writer of one invoice locks it), then read what they are now
+  const invoiceIds = owners.rows.map((r) => r.invoice_id).sort();
+  if (invoiceIds.length > 0) {
+    await tx.query(`SELECT id FROM finance_invoices WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, [input.tenantId, invoiceIds]);
+  }
+  const rows = await tx.query<{
+    line_id: string; invoice_id: string; learner_id: string; full_name: string; name: string; amount_minor: string;
+    total_minor: string; voided: boolean; fee_id: string; removal_id: string | null; removed_minor: string | null;
+  }>(
+    `SELECT ln.id AS line_id, ln.invoice_id, inv.learner_id, l.full_name, ln.name, ln.amount_minor,
+            inv.total_minor, (inv.voided_at IS NOT NULL) AS voided, fi.fee_id, a.id AS removal_id, -a.delta_minor AS removed_minor
+       FROM finance_invoice_lines ln
+       JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.term_id = $2
+       JOIN finance_fee_items fi ON fi.tenant_id = ln.tenant_id AND fi.id = ln.fee_item_id
+       JOIN learners l ON l.tenant_id = inv.tenant_id AND l.id = inv.learner_id
+       LEFT JOIN finance_invoice_adjustments a ON ${liveRemovalOn("a", "ln.id")}
+      WHERE ln.tenant_id = $1 AND ln.id = ANY($3::uuid[])
+      ORDER BY ln.invoice_id, ln.category_order, lower(ln.name), ln.id`,
+    [input.tenantId, term.id, lineIds],
+  );
+  if (rows.rows.length !== lineIds.length) throw validationError("line_ids must be fee lines on this term's invoices");
+
+  // plan per invoice against its running total; the k-th line put back on each invoice goes in round k (one row per invoice per statement)
+  const skipped: FeeRestoreRunResult["skipped"] = [];
+  const rounds: Array<{ invoice: string[]; removal: string[]; from: number[]; to: number[] }> = [];
+  const running = new Map<string, number>();
+  const taken = new Map<string, number>(); // invoice -> lines planned
+  const feeIds = new Set<string>();
+  let total = 0;
+  for (const r of rows.rows) {
+    const amount = r.removed_minor === null ? toMinor(r.amount_minor) : toMinor(r.removed_minor);
+    const skip = (why: "not_removed" | "voided") =>
+      skipped.push({ line_id: r.line_id, invoice_id: r.invoice_id, learner_id: r.learner_id, full_name: r.full_name, name: r.name, amount_minor: amount, why });
+    if (r.voided) { skip("voided"); continue; }
+    if (r.removal_id === null) { skip("not_removed"); continue; }
+    const now = running.get(r.invoice_id) ?? toMinor(r.total_minor);
+    const k = taken.get(r.invoice_id) ?? 0;
+    const round = (rounds[k] ??= { invoice: [], removal: [], from: [], to: [] });
+    round.invoice.push(r.invoice_id);
+    round.removal.push(r.removal_id);
+    round.from.push(now);
+    round.to.push(now + amount);
+    running.set(r.invoice_id, now + amount);
+    taken.set(r.invoice_id, k + 1);
+    feeIds.add(r.fee_id);
+    total += amount;
+  }
+
+  let restored = 0;
+  for (const round of rounds) {
+    try {
+      const res = await tx.query(
+        `INSERT INTO finance_invoice_adjustments (tenant_id, invoice_id, from_total_minor, to_total_minor, delta_minor, reason, created_by, kind, restores_adjustment_id)
+         SELECT $1, x.invoice_id, x.from_total, x.to_total, x.to_total - x.from_total, $6, $7, 'fee_restored', x.removal_id
+           FROM unnest($2::uuid[], $3::uuid[], $4::bigint[], $5::bigint[]) AS x (invoice_id, removal_id, from_total, to_total)`,
+        [input.tenantId, round.invoice, round.removal, round.from, round.to, reason, input.actorUserId],
+      );
+      restored += res.rowCount ?? 0;
+    } catch (err) {
+      // the invoices are locked and read after locking, so these mean another writer got past the locks: nothing is written
+      const code = pgCode(err);
+      if (code === "FB409" || code === "23514" || code === "23505") throw conflict("An invoice changed while the fees were being put back. Nothing was changed: try again.");
+      throw err;
+    }
+  }
+
+  const changed = taken.size;
+  await recordSecurityEvent(tx, {
+    eventType: "finance.term.fees_restored",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: {
+      termId: term.id,
+      feeIds: [...feeIds].sort(),
+      invoicesChanged: changed,
+      linesRestored: restored,
+      totalMinor: total,
+      skipped: skipped.length,
+    },
+    ip: input.ip,
+  });
+  return { invoices_changed: changed, lines_restored: restored, total_minor: total, skipped };
 }

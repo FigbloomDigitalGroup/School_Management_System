@@ -63,6 +63,7 @@ const LABELS: Record<string, string> = {
   "finance.term.billed": "Term billed",
   "finance.term.missed_fees_added": "Missed fees added to invoices",
   "finance.term.fees_removed": "Fees taken off invoices",
+  "finance.term.fees_restored": "Fees put back on invoices",
   "finance.invoice.sent": "Invoice sent",
   "finance.invoice.voided": "Invoice voided",
   "finance.invoice.adjusted": "Invoice adjusted",
