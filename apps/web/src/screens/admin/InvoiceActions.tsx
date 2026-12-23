@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useNavigate } from "react-router-dom";
 import {
   apiAddInvoiceCharge, apiAddMissedFees, apiChangeInvoiceTotal, apiCreateFee, apiFetchInvoiceDetail, apiInvoiceRights, apiListFeeCategories,
-  apiSetInvoiceDueDate, apiVoidInvoice, formatMoney, formatShortDate, newIdempotencyKey, parseShillings, userMessage, voidFeeCharge,
+  apiMaySendInvoices, apiSetInvoiceDueDate, apiVoidInvoice, formatMoney, formatShortDate, newIdempotencyKey, parseShillings, userMessage, voidFeeCharge,
   type ApiFeeCategory,
 } from "@figbloom/shared";
 import { Badge } from "../../components/ui/Badge";
@@ -16,6 +16,7 @@ import { invalidate, useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import type { FeeStatementLink } from "./FeeStatementReport";
 import { categoryChoices } from "./FeeStructureView";
+import { SendInvoicesModal } from "./SendInvoicesModal";
 import {
   VOID_NOTE, actionFingerprint, adjustmentLine, availableActions, customFeeNameTaken, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, dueDateEntry,
   dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups, mayCancelCharges, reasonEntry, statusView, totalChangeNote, totalChangedMessage, totalEntry,
@@ -31,7 +32,9 @@ const invoiceKey = (tenantId: string, ...parts: string[]) => [tenantId, "fees", 
  * One learner's invoice (opened from a learner's name or the Invoice button on the Fees page, and from a learner's name on the fee reports and
  * the People page): what it is made of, fee by fee, what has been paid, a way to the learner's fee statement across all terms, and the changes
  * an office may make to it: a new due date, an extra charge, cancelling a charge, a new total (a waiver, a discount or a
- * correction) and voiding it. Each change shows only to a person who holds the right for it, and says in a line when it will be refused. There is no
+ * correction) and voiding it. Each change shows only to a person who holds the right for it, and says in a line when it will be refused. "Send to
+ * parents" (a person who may write to Fees, and not for a voided invoice) opens the send window over this one: e-mail, text and the rest, with what
+ * really happened said afterwards. There is no
  * delete: a voided invoice stays on record, marked void with the reason, and the next Bill learners run bills the learner again.
  *
  * Sending twice by accident is safe: one Idempotency-Key is kept for as long as a request is unchanged and is dropped once a change went through.
@@ -50,10 +53,14 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
   const navigate = useNavigate();
   const detailQ = useQuery(invoiceKey(tenantId, invoice.id), () => apiFetchInvoiceDetail(tenantId, invoice.id), { staleTime: 0 });
   const rightsQ = useQuery(invoiceKey(tenantId, "rights"), () => apiInvoiceRights(tenantId), { staleTime: 60_000 });
-  const [printing, setPrinting] = useState(false);
+  const maySendQ = useQuery(invoiceKey(tenantId, "may-send"), () => apiMaySendInvoices(tenantId), { staleTime: 60_000 });
+
   const [active, setActive] = useState<InvoiceActionKind | null>(null);
   // the school's headings, read only once "Add custom fee" is open (under the key Fee structure reads them with)
   const categoriesQ = useQuery(active === "custom_fee" ? `${tenantId}:fee-structure:headings` : null, () => apiListFeeCategories(tenantId), { staleTime: 60_000 });
+  // the send and print windows are shown instead of this one (not over it), so Escape closes only the window in front
+  const [sending, setSending] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -259,7 +266,7 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
   return (
     <>
     <Modal
-      open
+      open={!sending && !printing}
       onClose={onClose}
       eyebrow="Invoice"
       title={invoice.studentName}
@@ -267,6 +274,7 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
       width={740}
       actions={
         <>
+          {inv && !voided && maySendQ.data === true && <Button onClick={() => setSending(true)}>Send to parents</Button>}
           {inv && (
             <Button onClick={() => setPrinting(true)}>Print invoice</Button>
           )}
@@ -479,6 +487,7 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
         onClose={() => setPrinting(false)}
       />
     )}
+    {inv && !voided && <SendInvoicesModal open={sending} onClose={() => setSending(false)} invoiceId={inv.id} />}
     </>
   );
 }

@@ -15,6 +15,7 @@ import { ParentPay } from "./screens/parent/Pay";
 import { ParentHomework } from "./screens/parent/Homework";
 import { ParentMaterials } from "./screens/parent/Materials";
 import { ParentResults } from "./screens/parent/Results";
+import { ParentAlerts } from "./screens/parent/Alerts";
 import { ParentInbox } from "./screens/parent/Inbox";
 import { ParentBus } from "./screens/parent/Bus";
 import { ParentAccount } from "./screens/parent/Account";
@@ -65,8 +66,9 @@ let afterReady: (() => void) | null = null;
 const whenReady = (run: () => void) => { if (navRef.isReady()) run(); else afterReady = run; };
 
 /**
- * Opens what a tapped push is about: a chat (a parent or a learner), or the
- * Health screen on the child a sick bay notice names (a parent). Anything else
+ * Opens what a tapped push is about: a chat (a parent or a learner), the
+ * Health screen on the child a sick bay notice names (a parent), or Alerts for
+ * an absence notice (a parent). Anything else
  * just opens the app, as it always has.
  */
 async function openPushTarget(target: PushTarget, isParent: boolean) {
@@ -79,6 +81,9 @@ async function openPushTarget(target: PushTarget, isParent: boolean) {
     });
   } else if (target.kind === "health" && isParent) {
     whenReady(() => navRef.navigate("Health", { studentId: target.studentId }));
+  } else if (target.kind === "alerts" && isParent) {
+    // The absence notice: the Alerts screen, where the same notice is waiting (it is written in-app whether or not the push arrives).
+    whenReady(() => navRef.navigate("Alerts"));
   }
 }
 
@@ -133,6 +138,8 @@ export function Navigation({ role, accent, profileId, driver }: NavigationProps)
           <Stack.Screen name="Items" component={ParentItems} />
           <Stack.Screen name="Health" component={ParentHealth} />
           <Stack.Screen name="StudyHelper" component={ParentStudyHelper} />
+          {/* Alerts opens from a Home card (and from an absence push), not a seventh tab. */}
+          <Stack.Screen name="Alerts" component={ParentAlerts} />
         </Stack.Navigator>
       ) : (
         <Stack.Navigator screenOptions={{ headerShown: false }}>

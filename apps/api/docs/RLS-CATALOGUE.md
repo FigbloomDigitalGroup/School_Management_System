@@ -138,6 +138,8 @@ no mode GUC and no application-settable bypass.
 | `storage_objects` | tenant (server-generated key trigger; immutable identity; worker cleans abandoned uploads) | tenant + worker | 090 | `storage.s3` |
 | `export_jobs` | tenant (`SELECT, INSERT` for app; worker updates status/artifact) | tenant + worker | 091 | `exports.ooxml` |
 | `learner_health_profiles` | tenant (restricted to `resource.medication.read/write`) | same | 092 | `health.medication` |
+| `sms_settings` | tenant (`SELECT` only for app and worker: the monthly limit is written solely by the audited definer `platform_sms_limit_set`, rows are seeded for every school by 199 and a trigger on `tenants`; no `INSERT`, `UPDATE` or `DELETE`) + owner policy for the definers | same (SELECT) | 199 | `sms` |
+| `sms_messages` | tenant, the text message log (`SELECT, INSERT` + column-level `UPDATE (status, provider_message_id, error_code, sent_at)`; a trigger lets a row move only `queued` to `sent` / `failed`; no `DELETE`; unique `(tenant_id, dedupe_key)` where set; invitation bodies are stored with the link replaced by `[link]`) + owner policy for the definers | same (`SELECT, INSERT` + the same column `UPDATE`) | 199 | `sms` |
 | `medication_authorizations` | tenant (trigger enforces explicit guardian consent before approval) | same | 092 | `health.medication` |
 | `medication_schedules` | tenant (trigger enforces approved + consented authorization & active learner) | same | 092 | `health.medication` |
 | `medication_administration_records` | tenant (append-only MAR; `SELECT, INSERT` only; unique per schedule+slot) | same | 092 | `health.medication` |

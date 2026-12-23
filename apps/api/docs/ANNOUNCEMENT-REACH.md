@@ -90,3 +90,15 @@ inbox of every account in the world**, and check that the accounts that see it a
 | --- | --- | --- |
 | `Announcements.reachCounts`: "N people" beside each audience, "Reaches N people" before sending, "Sent to N people" afterwards | **Yes.** `by role` for the whole school, parents, learners, teachers and staff; `classes` and `form_levels` for a class and a year group. | Map `roles` onto the composer's rows (staff = every role that is not parent, student or teacher). Show **accounts**, say so, and do not show a "parents only" or "learners only" number for a class or year group: the server sends to all of them, so the honest number is parents + learners + staff, and the choice should not be offered on the API build (finding above). |
 | `Announcements.smsAndEmail` (SMS cost) | No. | Stays off. |
+
+## Texts: the `sms` part (slice S2, migration 200)
+
+The same read also answers "this reaches N phones" for the SMS channel, in an additive `sms` part:
+`{ whole_school, classes: [{ class_id, phones }], form_levels: [{ form_level, phones }] }`. It is a different count from the account counts above:
+a text goes to the guardian's phone number on file, not to an account, so a parent without the app is counted, a parent with three children is
+counted once (one text per distinct normalised phone), and only numbers that can be texted are counted (`sms_normalise_kenya_phone`, the rule of
+`normaliseKenyaPhone`). It follows the rules of the `announcement.sms` job (`src/modules/communications/announcementSms.ts`): an active, not archived guardian with a
+live link to an active, not archived learner; a class is the learners on its roll now; a form level is the year NUMBER in the current academic
+year; staff and learners are never texted. `communications_announcement_sms_reach()` is a second function next to `communications_announcement_reach()`
+(which is unchanged) and returns counts and class ids only.
+

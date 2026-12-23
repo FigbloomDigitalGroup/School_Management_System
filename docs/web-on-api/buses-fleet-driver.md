@@ -10,7 +10,7 @@ area were lighter than usual (see "Verified").
 
 | Page | On the API build |
 |---|---|
-| `admin/fleet` | Vehicles (list, add), routes (list, add), the live map of every bus, the children on each bus on the road, the drivers' breakdown reports (read, acknowledge), trip history with a replay, and "Assign a driver" |
+| `admin/fleet` | Vehicles (list, add), routes (list, add, rename, archive: "Edit" and "Archive" on a route's card, `apps/api/docs/TRANSPORT-ROUTE-EDIT-ARCHIVE.md`), the live map of every bus, the children on each bus on the road, the drivers' breakdown reports (read, acknowledge), trip history with a replay, and "Assign a driver" |
 | `teacher/buses` | The same live map, read only. A plain teacher cannot open it (see "What a person can do") |
 | `driver` | The driver's vehicle and route, start a trip (to or from school), their position sent every 10 s, the list of children on the route with their stops, mark a child on the bus, got off or not here, report a breakdown, end the trip |
 | `driver/profile` | The account sections (password, two-step, how the school reaches them). No photo |
@@ -55,7 +55,7 @@ A teacher who holds the Transport area lands in the admin console and gets the F
 | The stop editor (rename, move, remove, reorder, add a stop on a route's card) | the API can add a stop and, since W2.5, read them, but cannot change, remove or reorder one (`DELETE` on stops is revoked on purpose: riders point at them). `Fleet.routeStopEditor` is off; a route's card lists its stops read only (fleet-2) |
 | Who rides a route with names and homes, "Rebuild stops from riders' homes" | the riders read (W2.5) lists ids only, a learner has no home pin (W2.7) and stops cannot be saved. `Fleet.routeRiders` stays off (fleet-2) |
 | Speeding and off-route alerts, the alert count in trip history | the API raises none. Breakdown reports are shown instead |
-| Edit or remove a vehicle or a route, make a vehicle inactive | no change or delete for either (B11) |
+| Edit or remove a vehicle, make a vehicle inactive | no change or delete for a vehicle (B11). A route can be renamed and archived (not deleted, no restore) since `PATCH` and `POST .../archive` on `transport-routes` |
 | "Families are told" after a breakdown | an incident tells nobody (fleet-8) |
 | The driver's photo | needs file storage (A5); the API holds no photo |
 | Adding a learner to a route from People, "Home and bus" | the People slice hides it; `routePlanning.ts` throws `NotOnApiError` for it |

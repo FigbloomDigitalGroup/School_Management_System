@@ -249,6 +249,7 @@ active key. `release` never changes the database's key: on a mismatch it stops w
 | `mpesa-credentials-key` | API, worker | **Encrypts each school's own Daraja keys. Losing or changing it makes saved connections unreadable.** |
 | `mpesa-callback-secret` | API | Authenticates Daraja STK callbacks on `/v1/mpesa/callback` (`MPESA_CALLBACK_URL`). |
 | `resend-api-key` | API | Created as a random placeholder (e-mail off). Store the real key as below. |
+| `sms-celcom` | API, worker | Celcom Africa SMS account, JSON `{"apiKey","partnerId","senderId"}`. Created with the three fields empty (SMS off). Store the real values as below. |
 
 ### Turning on e-mail (Resend)
 
@@ -262,6 +263,28 @@ active key. `release` never changes the database's key: on a mismatch it stops w
    The API log then says `"msg":"account_email","outcome":"resend"`.
 
 From then on, the API e-mails invitations and password resets **instead of** handing the one-time code to whoever issued it. The links open `https://schoolmanagement.figbloom.org/accept-invite` and `/reset-password`, so they only work once that site runs the API build. A send that Resend refuses falls back to handing the code to the issuer (log line `account_email_failed`).
+
+### Turning on SMS (Celcom Africa)
+
+Texts to parents (announcements, fee invoices, sign-in invitations) go through Figbloom's one Celcom Africa account, from one shared
+sender ID (`apps/api/docs/SMS.md`). Each school can send up to its monthly limit (1,000 unless the platform console sets another).
+
+1. In the Celcom dashboard (https://isms.celcomafrica.com), click **GET API KEY & PARTNER ID**. The sender ID must be approved by
+   Celcom first (about 3-5 business days); until then SMS stays off.
+2. Put the three values in a file, store it, then delete the file. Never type the key into the command line or paste it in chat:
+   ```json
+   {"apiKey":"...","partnerId":"...","senderId":"FIGBLOOM"}
+   ```
+   ```sh
+   aws secretsmanager put-secret-value --profile figbloom-prod --region eu-west-1 \
+     --secret-id figbloom/schools-api/sms-celcom --secret-string file://celcom.json
+   ```
+3. Force new tasks for **both** services (the worker sends announcement texts):
+   `aws ecs update-service --profile figbloom-prod --region eu-west-1 --cluster figbloom-schools-api-prod --service api --force-new-deployment`
+   and the same with `--service worker`.
+
+While any of the three values is empty, nothing is sent and every text is recorded as "not configured". The platform console's SMS
+page shows whether SMS is on and the Celcom balance.
 
 After changing a secret's value, force new tasks:
 `aws ecs update-service --cluster figbloom-schools-api-prod --service api --force-new-deployment`.

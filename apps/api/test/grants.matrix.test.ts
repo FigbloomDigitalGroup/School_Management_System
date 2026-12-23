@@ -113,6 +113,10 @@ const EXPECTED: Record<string, string[]> = {
   finance_mpesa_events: ["INSERT", "SELECT"],
   // Migration 176: a school's own M-Pesa connection: connected (INSERT), changed, tested and disconnected (column-level UPDATE); never deleted.
   finance_mpesa_connections: ["INSERT", "SELECT"],
+  // Migration 199 (text messages, docs/SMS.md): the log is insert + a one-way status update (column-level, asserted below); the settings are read-only
+  // (the limit is written only by the platform_sms_limit_set definer, so a school can never raise its own).
+  sms_messages: ["INSERT", "SELECT"],
+  sms_settings: ["SELECT"],
   finance_payment_proofs: ["INSERT", "SELECT"],
   finance_reconciliation_runs: ["INSERT", "SELECT"],
   finance_reconciliation_findings: ["INSERT", "SELECT"],

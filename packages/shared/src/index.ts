@@ -114,6 +114,7 @@ export * from "./hrLeave";
 export * from "./medical";
 export * from "./legalLinks";
 export * from "./guide";
+export * from "./smsPages";
 export * from "./suspended";
 export * from "./backend";
 export * from "./api";

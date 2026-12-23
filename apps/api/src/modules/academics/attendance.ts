@@ -4,6 +4,7 @@ import { hasPermission } from "../rbac/authorize.js";
 import type { AuthzContext } from "../rbac/authorize.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { userMayTeachClass } from "./structure.js";
+import { enqueueAbsenceNotice } from "./absenceNotice.js";
 import { pgCode, pgMessage } from "./pgError.js";
 import { pageQuery, type Page, type PageInput } from "./pagination.js";
 import { decodeCursor, pageFingerprint, pageFromKeysetRows } from "../../http/pagination.js";
@@ -293,8 +294,21 @@ function sameRegister(a: RegisterRow, b: RegisterRow): boolean {
   );
 }
 
-export function upsertMorningRegister(tx: Tx, input: RegisterInput) {
-  return upsertRegister(tx, "morning", input);
+/**
+ * The morning register write. A mark of `absent` that this call applied (not an identical retry, not a stale replay) on the
+ * school's today queues the in-app notice to the learner's parents, in this same transaction (absenceNotice.ts).
+ */
+export async function upsertMorningRegister(tx: Tx, input: RegisterInput) {
+  const result = await upsertRegister(tx, "morning", input);
+  if (result.outcome === "applied" && result.register.mark === "absent") {
+    await enqueueAbsenceNotice(tx, {
+      tenantId: input.tenantId,
+      learnerId: result.register.learner_id,
+      takenOn: result.register.taken_on,
+      actorUserId: input.actorUserId,
+    });
+  }
+  return result;
 }
 
 export function upsertAfternoonRegister(tx: Tx, input: RegisterInput) {

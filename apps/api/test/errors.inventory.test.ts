@@ -26,6 +26,7 @@ import { financeHarness } from "./support/financeHarness.js";
  * | platform/figbloomUsers.ts         | 1 | Platform POST /users answered without a user sub    | operational | no: only the figbloom-backfill operator script calls it, and its main() catches and reports |
  * | modules/identity/password.ts      | 1 | crypto.argon2 unavailable (Node < 24.7)            | startup/environment | no |
  * | modules/storage/storageProvider.ts| 2 | S3 provider built with neither static keys nor a credentials provider; signing with static keys that are not there | invariant | no: storageProviderFromEnv builds it only when one of the two exists, and signs with static keys only when they are set |
+ * | modules/sms/service.ts            | 1 | a text that is empty after GSM-7 cleaning (programming error in the caller) | invariant | no: callers build the text from their own data |
  * | src/worker/index.ts               | 1 | worker configuration                               | startup     | n/a (not an HTTP path) |
  */
 const EXPECTED: Record<string, number> = {
@@ -50,6 +51,7 @@ const EXPECTED: Record<string, number> = {
   "modules/finance/payheroProvider.ts": 4,
   "modules/inventory/inventory.ts": 1, // database bigint outside JS safe range; the write path cannot create this condition
   "modules/identity/password.ts": 1,
+  "modules/sms/service.ts": 1, // programming error: a caller passed a text that is empty once cleaned (callers build the text from their own data; no request supplies it)
   "modules/storage/storageProvider.ts": 2, // programming errors: an S3 provider without any credentials source; the env builder never creates one
   "platform/figbloomUsers.ts": 1, // Platform POST /users answered without a sub; only the operator backfill script calls it
   "worker/index.ts": 1,

@@ -36,7 +36,7 @@ interface SubscriptionRow {
 
 interface PlanPriceRow { plan: string; price_cents: number; updated_at_text: string }
 
-async function requireBillingActor(db: IdentityDb, request: FastifyRequest, permission: string) {
+export async function requireBillingActor(db: IdentityDb, request: FastifyRequest, permission: string) {
   const { user, session } = await requireSessionAuth(db, request);
   const authz = await buildAuthzContext(db, { userId: user.id, tenantId: null });
   await requirePermission(db, authz, permission, { ip: clientIp(request) });

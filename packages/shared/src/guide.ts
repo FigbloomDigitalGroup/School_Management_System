@@ -34,6 +34,7 @@ export const PAGE_ABOUT: Record<string, string> = {
   "admin/fees": "Fee items per term, billing learners (one invoice each), recording cash, bank, cheque and M-Pesa payments, checking parents' proofs of payment, and receipts.",
   "admin/study-helper": "Who has the Bloom study helper for learners, and how much it is used.",
   "admin/announcements": "Announcements to the whole school, a class or parents. In the app always; SMS only when it can't wait.",
+  "admin/sms": "Text messages: how many texts the school has used and has left this month, and the log of every text sent to parents (announcements, fee invoices, sign-in invitations) with its status.",
   "admin/activities": "Sports, clubs and societies: members, patrons, fixtures, events and awards.",
   "admin/chats": "Your chats with parents and staff, and every chat in the school, which you can read but not join.",
   "admin/leave": "Approve or decline teachers' and staff's leave requests; they are told either way.",

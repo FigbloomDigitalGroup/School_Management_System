@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, apiListFees, balanceStanding, feesCapabilities, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances,
+  COLLECTION_FILTERS, PAYMENT_SMS_FLAG_LABEL, REJECT_REASONS, apiListFees, apiMaySendInvoices, balanceStanding, feesCapabilities, fetchCollectionPage, fetchFeesExtras, fetchLargestBalances,
   fetchSchoolYearGroups, fetchTenantCurrentTerm, fetchTermAmounts, fetchTermFeeItems, formatMoney, formatShortDate, itemsForStudent,
   proofFlags, proofToConfirm, rejectPaymentProof, rejectionReason, termFigures, totalCents, yearLabel,
 } from "@figbloom/shared";
@@ -31,6 +31,7 @@ import { MissedFeesModal } from "./MissedFees";
 import { SellUniformModal } from "./UniformSale";
 import { InvoiceModal } from "./InvoiceActions";
 import { PrintInvoiceModal } from "./InvoicePrint";
+import { SendInvoicesModal } from "./SendInvoicesModal";
 import { ArrearsCarryForwardModal, ArrearsImportModal } from "./SchoolOperations";
 import { MpesaConnectionStrip } from "./MpesaConnectionStrip";
 import { NO_REGULAR_FEES_NOTE, TOTALS_UNKNOWN_NOTE, audienceLine, cardBands, leftOutNote, splitTermItems, totalsHeading, type LeftOutGroup } from "./FeeItemsCardView";
@@ -78,6 +79,8 @@ export function Fees() {
   const feeDetails = useQuery(yearId ? feesKey(tenant.id, "fee-details", yearId) : null, () => apiListFees(yearId!, tenant.id), { staleTime: 60_000 });
   const groups = useQuery(feesKey(tenant.id, "yeargroups"), () => fetchSchoolYearGroups(tenant.id), { staleTime: 10 * 60_000 });
   const amounts = useQuery(termId ? feesKey(tenant.id, "amounts", termId) : null, () => fetchTermAmounts(tenant.id, termId!));
+  // "Send invoices to parents" shows only to a person the API will let send (Fees write permission)
+  const maySend = useQuery(feesKey(tenant.id, "may-send"), () => apiMaySendInvoices(tenant.id), { staleTime: 60_000 });
   const largest = useQuery(amounts.data ? feesKey(tenant.id, "largest", termId, amounts.data.length, amounts.data.reduce((a, r) => a + r.paid_cents, 0)) : null,
     () => fetchLargestBalances(amounts.data!));
   const extras = useQuery(termQ.data !== undefined && !termQ.loading ? feesKey(tenant.id, "extras", termId) : null, () => fetchFeesExtras(tenant.id, termId));
@@ -96,6 +99,7 @@ export function Fees() {
   const [editingItems, setEditingItems] = useState(false);
   const [billing, setBilling] = useState(false);
   const [addingMissed, setAddingMissed] = useState(false);
+  const [sendingInvoices, setSendingInvoices] = useState(false);
   const [carryForwardOpen, setCarryForwardOpen] = useState(false);
   const [importArrearsOpen, setImportArrearsOpen] = useState(false);
   const [recording, setRecording] = useState<{ invoice?: PayableInvoice; proof?: PendingProof } | null>(null);
@@ -176,6 +180,7 @@ export function Fees() {
             <Button onClick={() => setImportArrearsOpen(true)} disabled={!term}>Import arrears (CSV)</Button>
             <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
             <Button onClick={() => setAddingMissed(true)} disabled={!term || !figures || figures.invoices === 0}>Add missed fees</Button>
+            {maySend.data === true && <Button onClick={() => setSendingInvoices(true)} disabled={!term || !figures || figures.owing === 0}>Send invoices to parents</Button>}
             {caps.invoiceSignatures && term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
             <Button variant="accent" onClick={() => setRecording({})} disabled={!term}>Record a payment</Button>
           </>
@@ -407,6 +412,10 @@ export function Fees() {
 
       {term && sellingUniform && (
         <SellUniformModal invoice={sellingUniform} tenantId={tenant.id} country={tenant.country} onClose={() => setSellingUniform(null)} onChanged={refresh} />
+      )}
+
+      {term && figures && sendingInvoices && (
+        <SendInvoicesModal open onClose={() => setSendingInvoices(false)} termId={term.id} termName={term.name} invoiceCount={figures.owing} />
       )}
 
       {term && openInvoice && (

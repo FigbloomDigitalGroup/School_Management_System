@@ -14,6 +14,7 @@ import { PendingSignatures } from "../../components/PendingSignatures";
 import { Skeleton } from "../../components/Skeleton";
 import { leftEarlyLine } from "../../lib/leftEarlyLine";
 import { useChildSignOuts } from "../../lib/useChildSignOuts";
+import { useAlertsUnread } from "../../lib/alertsUnread";
 import { useMedicalUnread } from "../../lib/medicalUnread";
 import { useCbeResults } from "../../lib/useCbeResults";
 import { useMpesaPrompt } from "../../lib/useMpesaPrompt";
@@ -35,6 +36,7 @@ export function ParentHome() {
   const termLabel = useTermLabel();
   const tenantId = useTenantId();
   const unreadHealth = useMedicalUnread(useParentProfileId());
+  const unreadAlerts = useAlertsUnread(tenantId);
   // Only needed when there is no exam mean: a CBE learner's results are strand levels, not marks.
   const cbe = useCbeResults(child.mean === null ? child.id : null, country);
   const signOut = useChildSignOuts().get(child.id);
@@ -148,6 +150,9 @@ export function ParentHome() {
             {!!signOut.reason && <Text style={[s.small, { marginTop: 4 }]}>Reason: {signOut.reason}</Text>}
           </View>
         )}
+
+        {/* What the school's system has told the parent (a child marked absent, a bus update, an invoice): high up, since an absence is what they would want to know. */}
+        <LinkCard label="Alerts" blurb="Absence notices and other updates from the school." tint={tint} to="Alerts" badge={unreadAlerts} />
 
         <HomeworkCard childId={child.id} childFirst={child.first} tint={tint} onOpen={() => nav.navigate("Homework")} />
 

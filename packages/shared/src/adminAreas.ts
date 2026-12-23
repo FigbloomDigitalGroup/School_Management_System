@@ -199,6 +199,8 @@ export const ADMIN_PAGE_AREA: Record<string, AdminArea | "full" | null> = {
   // who has the study helper on and how much they use it (the bursar answers families about its charge)
   "admin/study-helper": "fees",
   "admin/announcements": "communication",
+  // the school's text-message use and log (apps/api/docs/SMS.md): school administrators only; the log also needs identity.accounts.manage
+  "admin/sms": "full",
   "admin/chats": "communication",
   "admin/activities": "activities",
   "admin/leave": "leave",

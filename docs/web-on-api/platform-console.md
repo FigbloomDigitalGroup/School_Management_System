@@ -119,3 +119,8 @@ organisation half is not in this PR (finding org-5: the API build's school sessi
 1. **Billing (Q2, approved by D3) is built** (migrations 122 and 123). Before a production API cutover, transfer the historical Supabase invoice rows (the API table starts empty). Do not link overdue invoices to school suspension or invent MRR/seat counts.
 2. **Open owner decisions**: Q1, Q3, Q5, Q7 and Q8 remain open; see section 6 of `apps/api/docs/PLATFORM-CONSOLE.md`.
 3. **Sign-up visibility**: API-owned school sign-ups still need an explicit contract with `console.figbloom.org`; do not guess its integration.
+
+## SMS (Dec 2026)
+
+`platform/sms` (`ApiPlatformSms.tsx`): Figbloom's Celcom account (on or off, the credit left) and each school's monthly text limit and use, with
+the limit changed in place; `smsPage` in `platformCapabilities()`. See [sms.md](sms.md).

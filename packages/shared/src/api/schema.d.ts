@@ -228,6 +228,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/sms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Can this school send text messages, and how many are left this month
+         * @description Whether SMS is set up (`configured`), the monthly limit the platform has set for the school (0 means the school cannot send yet), the segments used this month (Africa/Nairobi; only texts that were queued or sent count) and what is left. Readable by anyone who can send a kind of text: `resource.announcement.write`, `resource.finance.write` or `identity.accounts.manage` (any one of them). See docs/SMS.md.
+         */
+        get: operations["getSmsStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/sms/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The school's text message log, newest first
+         * @description Every text the school asked to send, including the ones that were refused (monthly limit, SMS not set up) or had a number that could not be used. School administrators only (`identity.accounts.manage`). Phone numbers are masked except the last 3 digits. A sign-in invitation is logged with its link replaced by `[link]`. Cursor-paginated, newest first; filter with `purpose`.
+         */
+        get: operations["listSmsMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/sms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every school's monthly text limit and this month's usage
+         * @description Super administrators only (`platform.billing.read`). Whether Celcom is set up, the remaining Celcom credit when it can be read (`balance` is null when it cannot; the failure is never an error), and each school's limit and segments used this month. Keyset-paginated by school name and id. The caller's school is ignored.
+         */
+        get: operations["getPlatformSms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/schools/{schoolId}/sms-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a school's monthly text message limit
+         * @description Super administrators only (`platform.billing.manage`). Requires a recently confirmed password. 0 stops the school from sending. The previous and new limit are written to the audit log in the same transaction.
+         */
+        put: operations["setPlatformSchoolSmsLimit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/platform/subscriptions": {
         parameters: {
             query?: never;
@@ -567,7 +647,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a guardian to link an account
-         * @description Invitation-based linking only. Issues a single-use, expiring (72 h), revocable invitation bound to this school, this guardian record and one live learner relationship; supersedes any open invitation for the guardian. Refused (409) when the guardian already has a live login. Requires `identity.accounts.manage`.
+         * @description Invitation-based linking only. Issues a single-use, expiring (72 h), revocable invitation bound to this school, this guardian record and one live learner relationship; supersedes any open invitation for the guardian. Refused (409) when the guardian already has a live login. Requires `identity.accounts.manage`. With method `sms` the link is TEXTED to the guardian's phone when SMS is on (docs/SMS.md), `delivery` is then `sms_sent`, `phone_hint` is the masked number and NO `token` is returned (the texted link proves the phone is theirs and lets the parent make an account with a password). When the text cannot go (SMS off, school over its monthly limit, not a Kenyan mobile number, Celcom refused) the one-time `token` is returned to the issuer as before, with `sms_reason`.
          */
         post: operations["guardianCreateInvitation"];
         delete?: never;
@@ -647,7 +727,7 @@ export interface paths {
         put?: never;
         /**
          * Preview a guardian invitation
-         * @description Public, rate limited. Reveals only the school name and relationship to the holder of a live token; every failure answers {valid:false}.
+         * @description Public, rate limited. Reveals only the school name and relationship to the holder of a live token; every failure answers {valid:false}. `existing_account` is false for an e-mail invitation nobody has an account for and for a phone invitation whose link was texted (the page asks for a password), true otherwise.
          */
         post: operations["guardianPreviewInvitation"];
         delete?: never;
@@ -667,7 +747,7 @@ export interface paths {
         put?: never;
         /**
          * Accept a guardian invitation
-         * @description Public, rate limited. Requires the token, the invited contact (echo) and explicit confirm=true. A new e-mail-invited person sets a password (Argon2id); an existing account (and every phone invitation) must send its own bearer token, otherwise 401. A guardian record is linked to at most one live login. Every failure cause answers identically.
+         * @description Public, rate limited. Requires the token, the invited contact (echo) and explicit confirm=true. A new e-mail-invited person sets a password (Argon2id); an existing account must send its own bearer token, otherwise 401. A phone invitation whose link was TEXTED (docs/SMS.md) can make a new account with no session. The person sets a password, no e-mail is stored, the answer carries the new parent `login_id` (PT-xxxx) and the `school_code`, and the login ID is texted to the number typed (never the password). A phone invitation that was not texted still needs the bearer token (401). A guardian record is linked to at most one live login. Every failure cause answers identically.
          */
         post: operations["guardianAcceptInvitation"];
         delete?: never;
@@ -4831,7 +4911,7 @@ export interface paths {
         };
         /**
          * How many accounts an announcement reaches
-         * @description For the composer's "Reaches N people". It is the rule that decides what each person sees, counted for the whole school, so the number is the number of accounts that would see an announcement to that audience: `everyone` and `roles` count accounts with a live membership; for each active class and each form level, the parent accounts, the learner accounts and the staff accounts (a class teacher or a teacher assigned to the class) it reaches. A parent or learner is an account with a live link to a learner on the class roll; a guardian or learner with no account is not counted, because nobody can see the announcement for them. Form levels count the current academic year for parents and learners, and match the form level number only (Grade 1 and Form 1 are both level 1), as the server does. The `recipients` field some composers put in an audience is not read by the server: a class or form-level announcement reaches parents, learners and staff alike. Counts and class ids only; no person is named. Requires `resource.announcement.write`.
+         * @description For the composer's "Reaches N people". It is the rule that decides what each person sees, counted for the whole school, so the number is the number of accounts that would see an announcement to that audience: `everyone` and `roles` count accounts with a live membership; for each active class and each form level, the parent accounts, the learner accounts and the staff accounts (a class teacher or a teacher assigned to the class) it reaches. A parent or learner is an account with a live link to a learner on the class roll; a guardian or learner with no account is not counted, because nobody can see the announcement for them. Form levels count the current academic year for parents and learners, and match the form level number only (Grade 1 and Form 1 are both level 1), as the server does. The `recipients` field some composers put in an audience is not read by the server: a class or form-level announcement reaches parents, learners and staff alike. The `sms` part counts text messages instead: the distinct guardian phone numbers a text to the whole school, to a class or to a form level reaches (one text per phone), for the composer's "Texts N phones". Counts and class ids only; no person or number is named. Requires `resource.announcement.write`.
          */
         get: operations["communicationsAnnouncementReach"];
         put?: never;
@@ -4891,7 +4971,7 @@ export interface paths {
         put?: never;
         /**
          * Publish an announcement
-         * @description Sets published_at once. Enqueues `announcement.push` when push is among channels. SMS/email channels record `skipped_no_provider` delivery rows (owner disposition pending). Requires `resource.announcement.write`. Idempotent when already published.
+         * @description Sets published_at once. Enqueues `announcement.push` when push is among channels, and `announcement.sms` when sms is (the worker texts the guardians the audience reaches, within the school's monthly text limit, and records one `sms` delivery row with counts only). The e-mail channel records a `skipped_no_provider` delivery row (owner disposition pending). Requires `resource.announcement.write`. Idempotent when already published.
          */
         post: operations["communicationsPublishAnnouncement"];
         delete?: never;
@@ -5626,6 +5706,60 @@ export interface paths {
         put?: never;
         /** Create transport route */
         post: operations["transportCreateRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/transport-routes/{routeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename a route or change its description
+         * @description Changes a route's name, its description or both (at least one). The name is trimmed and may not be blank. A name another route
+         *     of the school has is `409`, an archived route's name included (names stay taken: the message says when the route that has it is
+         *     archived). Only a route in use can be changed: an archived route, another school's or a missing one is `404`. A call that
+         *     changes nothing answers the route as it is. Audited as `transport.route.updated`, naming the fields that changed, never their
+         *     text. The office only (`resource.transport.write`); the permission is checked before the path id and the body are read, so a
+         *     refused caller never learns a `400`.
+         */
+        patch: operations["transportUpdateRoute"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/transport-routes/{routeId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a route
+         * @description Nothing is deleted and there is no restore: the route leaves the list of routes (`GET /transport-routes` lists routes in use),
+         *     cannot be changed, given stops, riders, buses or trips, and its name stays taken. Its trips, its stops and the invoices and audit
+         *     events that name it are kept, and the office can still read its stops and riders. Refused (`409`) while a learner of the school
+         *     rides it (move them to another route or take them off the bus first) and while a trip on it is under way. In the same
+         *     transaction a learner who has left the school and was still on the route is taken off it (audited `transport.learner.unassigned`,
+         *     as `DELETE /learner-transport/{learnerId}` does), a bus whose current assignment names the route keeps its driver and has no
+         *     route, and the route's stops are switched off, so a fare band is no longer counted as used by them. Audited as
+         *     `transport.route.archived` (the route, the buses that lost it, how many stops and departed learners). Archiving an archived
+         *     route answers it unchanged and audits nothing. The office only (`resource.transport.write`); the permission is checked before
+         *     the path id is read, so a refused caller never learns a `400`.
+         */
+        post: operations["transportArchiveRoute"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9127,7 +9261,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Bulk generate shareable invitation links/codes for phone-only guardians (up to 25 per batch) */
+        /**
+         * Bulk invite phone-only guardians (up to 25 per batch); the link is texted when SMS is on
+         * @description One text call for the batch (docs/SMS.md). A created invitation whose text went has `invitation.delivery` `sms_sent` and a masked `phone_hint`, with NO token (the texted link lets the parent make an account). Any other created invitation keeps `delivery` `manual_sms_code`, its one-time `token` and an `sms_reason` (`not_configured`, `refused_limit`, `invalid_number` or `failed`). `texted` is how many texts went.
+         */
         post: operations["bulkInvitePhoneGuardians"];
         delete?: never;
         options?: never;
@@ -13577,6 +13714,20 @@ export interface components {
                 students: number;
                 staff: number;
             }[];
+            /** @description Text messages (docs/SMS.md): the distinct guardian phone numbers a text to each audience reaches. One text goes to each phone, however many children the guardian has, and only numbers that can be texted are counted. A `form_levels` entry is the year number only, in the current academic year. Staff and learners are never texted. */
+            sms: {
+                /** @description Every guardian with a child at the school (a whole-school notice, or one to parents). */
+                whole_school: number;
+                classes: {
+                    /** Format: uuid */
+                    class_id: string;
+                    phones: number;
+                }[];
+                form_levels: {
+                    form_level: number;
+                    phones: number;
+                }[];
+            };
         };
         CommunicationsAnnouncement: {
             /** Format: uuid */
@@ -14834,6 +14985,10 @@ export interface components {
             name: string;
             description?: string;
         };
+        TransportRoutePatchRequest: {
+            name?: string;
+            description?: string;
+        };
         RouteStop: {
             /** Format: uuid */
             id: string;
@@ -15260,6 +15415,96 @@ export interface components {
             country_code?: string;
             holiday_date: string;
             name: string;
+        };
+        SmsStatus: {
+            configured: boolean;
+            monthly_limit: number;
+            used_this_month: number;
+            remaining: number;
+        };
+        SmsMessage: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            purpose: "announcement" | "invoice" | "invitation";
+            /** Format: uuid */
+            source_id: string | null;
+            /** Format: uuid */
+            guardian_id: string | null;
+            phone_masked: string;
+            body: string;
+            segments: number;
+            /** @enum {string} */
+            status: "queued" | "sent" | "failed" | "refused_limit" | "not_configured" | "invalid_number";
+            error_code: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            sent_at: string | null;
+        };
+        SmsMessageList: {
+            messages: components["schemas"]["SmsMessage"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        PlatformSmsSchool: {
+            /** Format: uuid */
+            school_id: string;
+            name: string;
+            monthly_limit: number;
+            used_this_month: number;
+        };
+        PlatformSmsOverview: {
+            configured: boolean;
+            /** @description Remaining Celcom credit, or null when it cannot be read. */
+            balance: number | null;
+            schools: components["schemas"]["PlatformSmsSchool"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        PlatformSmsLimitRequest: {
+            monthly_limit: number;
+        };
+        PlatformSmsLimitResponse: {
+            changed: boolean;
+            monthly_limit: number;
+        };
+        FinanceInvoiceExternalOutcome: {
+            /** @enum {string} */
+            channel: "email" | "sms" | "whatsapp";
+            guardianId: string;
+            target: string;
+            /**
+             * @description `refused_limit` and `invalid_number` only occur for the sms channel (the school's monthly limit is used up, or the guardian's number is not a Kenyan mobile number).
+             * @enum {string}
+             */
+            status: "sent" | "failed" | "not_configured" | "refused_limit" | "invalid_number";
+            provider: string;
+            messageId?: string | null;
+            error?: string | null;
+        };
+        FinanceInvoiceDeliveryResponse: {
+            delivery: {
+                /** Format: uuid */
+                invoice_id: string;
+                reference: string;
+                filename: string;
+                recipients_count: number;
+                in_app_queued: number;
+                outbox_id: string | null;
+                external_outcomes: components["schemas"]["FinanceInvoiceExternalOutcome"][];
+            };
+        };
+        FinanceTermInvoiceDeliveryResponse: {
+            bulk_delivery: {
+                /** Format: uuid */
+                term_id: string;
+                invoices_processed: number;
+                in_app_queued: number;
+                external_sent: number;
+                external_failed: number;
+                external_not_configured: number;
+                external_refused_limit: number;
+                external_invalid_number: number;
+            };
         };
         GenericObject: {
             [key: string]: unknown;
@@ -16965,6 +17210,130 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    getSmsStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The school's text message status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmsStatus"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listSmsMessages: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+                purpose?: "announcement" | "invoice" | "invitation";
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the text message log */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmsMessageList"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getPlatformSms: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Text message limits and usage */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSmsOverview"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setPlatformSchoolSmsLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schoolId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformSmsLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description Whether the limit changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSmsLimitResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listPlatformSubscriptions: {
         parameters: {
             query?: {
@@ -17604,7 +17973,14 @@ export interface operations {
                             /** Format: date-time */
                             expires_at: string;
                             /** @enum {string} */
-                            delivery: "sent" | "not_configured" | "failed";
+                            delivery: "sent" | "not_configured" | "failed" | "sms_sent";
+                            /** @description Only with delivery `sms_sent`. The guardian's phone with all but the last three digits hidden. */
+                            phone_hint?: string | null;
+                            /**
+                             * @description Only for method `sms` when the text did not go, and then `token` is returned.
+                             * @enum {string}
+                             */
+                            sms_reason?: "not_configured" | "refused_limit" | "invalid_number" | "failed";
                             /** @description Returned ONCE to the issuing administrator, only when delivery did not succeed; never logged */
                             token?: string;
                         };
@@ -17806,6 +18182,12 @@ export interface operations {
                         status: "accepted";
                         /** Format: uuid */
                         tenant_id: string;
+                        /** @description Only when this acceptance made a new account for a texted phone invitation. Sign in with it, the school code and the password. */
+                        login_id?: string;
+                        /** @description The school's address (slug), present with `login_id`. */
+                        school_code?: string;
+                        /** @description Present with `login_id`. True when the login ID was also texted to the parent. */
+                        login_id_texted?: boolean;
                     };
                 };
             };
@@ -29687,6 +30069,76 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    transportUpdateRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                routeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransportRoutePatchRequest"];
+            };
+        };
+        responses: {
+            /** @description The route as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        route: components["schemas"]["TransportRoute"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    transportArchiveRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                routeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The archived route (`active` is false) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        route: components["schemas"]["TransportRoute"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     transportListRouteStops: {
         parameters: {
             query?: {
@@ -34895,7 +35347,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GenericObject"];
+                    "application/json": components["schemas"]["FinanceInvoiceDeliveryResponse"];
                 };
             };
             400: components["responses"]["ValidationError"];
@@ -34926,7 +35378,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GenericObject"];
+                    "application/json": components["schemas"]["FinanceTermInvoiceDeliveryResponse"];
                 };
             };
             400: components["responses"]["ValidationError"];
@@ -38968,6 +39420,8 @@ export interface operations {
                         counts: {
                             [key: string]: number;
                         };
+                        /** @description How many invitation links were texted */
+                        texted?: number;
                         results: {
                             [key: string]: unknown;
                         }[];
