@@ -17,7 +17,7 @@ import { assertMayRead } from "./sessionApi";
 /**
  * Buses, fleet and the driver's trip on apps/api: the API side of fleet.ts.
  *
- * What the API has: vehicles and routes (list and add), a route's stops (add, and since W2.5 read in order), an assignment of a
+ * What the API has: vehicles (list and add) and routes (list, add, rename and archive), a route's stops (add, and since W2.5 read in order), an assignment of a
  * driver to a vehicle (make, and since W2.5 the office's read of them all), trips (list; start, finish and cancel; events; a driver's
  * own start, position and finish; since W2.5 taking back a child's "Dropped off" or "Not here"), a vehicle's recorded positions,
  * incidents of a trip, and a guardian's own `me/transport`. What it does not have, and so what this file cannot give the screens
@@ -84,6 +84,31 @@ export async function apiCreateRoute(input: { tenantId: string; name: string; de
   const r = await apiClient().post("/v1/tenants/{tenantId}/transport-routes", {
     path: { tenantId: input.tenantId },
     body: { name: input.name, ...(input.description ? { description: input.description } : {}) },
+    tenantId: input.tenantId,
+  });
+  return routeFromApi(r.route);
+}
+
+/**
+ * Renames a route or changes its description (`PATCH .../transport-routes/{routeId}`). `description: ""` clears it. A name another route
+ * has, an archived one's included, is refused (409); so is a route that is archived (404).
+ */
+export async function apiUpdateRoute(input: { tenantId: string; routeId: string; name?: string; description?: string }): Promise<Route> {
+  const r = await apiClient().patch("/v1/tenants/{tenantId}/transport-routes/{routeId}", {
+    path: { tenantId: input.tenantId, routeId: input.routeId },
+    body: { ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) },
+    tenantId: input.tenantId,
+  });
+  return routeFromApi(r.route);
+}
+
+/**
+ * Archives a route (`POST .../transport-routes/{routeId}/archive`): it leaves the route lists, its buses keep their drivers with no route,
+ * nothing is deleted and there is no restore. Refused (409, with a sentence to show) while a learner rides it or a trip on it is under way.
+ */
+export async function apiArchiveRoute(input: { tenantId: string; routeId: string }): Promise<Route> {
+  const r = await apiClient().post("/v1/tenants/{tenantId}/transport-routes/{routeId}/archive", {
+    path: { tenantId: input.tenantId, routeId: input.routeId },
     tenantId: input.tenantId,
   });
   return routeFromApi(r.route);

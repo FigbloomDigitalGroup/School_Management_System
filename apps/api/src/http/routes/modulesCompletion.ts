@@ -325,7 +325,8 @@ export async function registerModulesCompletionRoutes(app: FastifyInstance, pool
     const body = parseOrThrow(ReplaceStopsBody, request.body, "stops array is required");
     return inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "resource.transport.write", { ip, deferAudit: true });
-      const route = await tx.query(`SELECT 1 FROM transport_routes WHERE tenant_id = $1 AND id = $2`, [tenantId, routeId]);
+      // An archived route's stops cannot be changed (they were switched off with it). FOR SHARE: archiving the route waits for this save.
+      const route = await tx.query(`SELECT 1 FROM transport_routes WHERE tenant_id = $1 AND id = $2 AND active = true FOR SHARE`, [tenantId, routeId]);
       if (route.rowCount !== 1) throw notFound("Transport route not found");
 
       if (body.speed_limit_kph !== undefined) {

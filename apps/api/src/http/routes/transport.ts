@@ -12,6 +12,7 @@ import {
 } from "../../modules/transport/fleetReads.js";
 import {
   addRouteStop,
+  archiveRoute,
   assignDriver,
   assignLearnerTransport,
 
@@ -24,6 +25,7 @@ import {
   recordVehicleLocation,
   startTrip,
   unassignLearnerTransport,
+  updateRoute,
 } from "../../modules/transport/transport.js";
 import { finishTrip, recordTripStarted } from "../../modules/transport/operations.js";
 import { assertUuid, inTenant, pageFrom } from "../routeKit.js";
@@ -39,6 +41,19 @@ const RouteBody = z.strictObject({
   name: z.string().min(1).max(120),
   description: z.string().max(1000).optional(),
 });
+
+/** A route's new name and/or description; at least one. */
+const RoutePatchBody = z
+  .strictObject({
+    name: z.string().min(1).max(120).optional(),
+    description: z.string().max(1000).optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: "at least one field" });
+
+/** Request bodies by OpenAPI operation key, compared with the spec by test/openapi.global.contract.test.ts (REQ-19). */
+export const TRANSPORT_ROUTE_REQUEST_SCHEMAS = {
+  "PATCH /v1/tenants/{tenantId}/transport-routes/{routeId}": RoutePatchBody,
+} as const;
 
 const StopBody = z.strictObject({
   name: z.string().min(1).max(120),
@@ -115,6 +130,31 @@ export async function registerTransportRoutes(app: FastifyInstance, pool: AppPoo
       await requirePermission(tx, auth.authz, "resource.transport.read", { ip, deferAudit: true });
       return listRoutes(tx, params.tenantId, page.limit, page.rawCursor);
     });
+  });
+
+  // Rename a route or change its description. The office only. The permission is checked before the path id and the body are read, so a
+  // refused caller never learns a 400.
+  app.patch(`${P}/transport-routes/:routeId`, async (request) => {
+    const params = request.params as { tenantId: string; routeId: string };
+    const route = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.transport.write", { ip, deferAudit: true });
+      assertUuid(params.routeId, "routeId");
+      const body = parseOrThrow(RoutePatchBody, request.body, "name or description is required");
+      return updateRoute(tx, { tenantId: params.tenantId, routeId: params.routeId, actorUserId: auth.user.id, ...body });
+    });
+    return { route };
+  });
+
+  // Archive a route (there is no delete and no restore). Refused while a learner rides it or a trip on it is under way; its buses keep
+  // their drivers with no route, its stops are switched off. Archiving an archived route answers it unchanged. The office only.
+  app.post(`${P}/transport-routes/:routeId/archive`, async (request) => {
+    const params = request.params as { tenantId: string; routeId: string };
+    const route = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "resource.transport.write", { ip, deferAudit: true });
+      assertUuid(params.routeId, "routeId");
+      return archiveRoute(tx, { tenantId: params.tenantId, routeId: params.routeId, actorUserId: auth.user.id });
+    });
+    return { route };
   });
 
   app.post(`${P}/transport-routes/:routeId/stops`, async (request, reply) => {
