@@ -154,8 +154,8 @@ describe("where the send window is opened from", () => {
     expect(invoice).toContain("apiMaySendInvoices(tenantId)");
     expect(invoice).toMatch(/inv && !voided && maySendQ\.data === true && <Button onClick=\{\(\) => setSending\(true\)\}>Send to parents<\/Button>/);
     expect(invoice).toMatch(/<SendInvoicesModal open=\{sending\} .*invoiceId=\{inv\.id\}/);
-    // shown instead of the invoice window, so one Escape closes one window
-    expect(invoice).toContain("open={!sending}");
+    // shown instead of the invoice window (as the print window is), so one Escape closes one window
+    expect(invoice).toContain("open={!sending && !printing}");
   });
 
   it("a whole term's send goes through the confirmation step before anything is sent", () => {

@@ -11,10 +11,11 @@ import { audienceWords, lineOfOrder, loadWaitingOrders, uniformFits, uniformLabe
  * with the run that follows it.
  *
  * For learner L, term T (academic year Y), each ACTIVE item I of fee F:
- *   1. audience: feeApplies(I, L) (all / boarders / day / form level of L's class in Y)
+ *   1. audience: feeApplies(I, L) (all / boarders / day / form level of L's class in Y / the one learner a `learner` fee names, migration 206)
  *   2. F.new_learners_only requires L.new_admission
  *   3. F.optional requires a choice (L, F)
  *   4. F.frequency = 'year' is skipped when L already has a live (not voided) invoice LINE for F in any term of Y
+ *   4b. F.frequency = 'one_off' (migration 206) is skipped when L already has a live invoice LINE for F in any term of ANY academic year
  *   5. F.source: `fixed` bills I.amount_minor; `activity` bills the members of an activity of the fee at the activity's price (activityFees.ts,
  *      read before resolveAmount, so a non-member is skipped and never reaches it); `transport` bills the learner's stop's fare band price
  *      for their trip type, as THIS term prices it (the band's price for the term where it names one, else its usual price: migration 190),
@@ -80,7 +81,9 @@ type ItemRow = {
   form_level: number | null;
   /** The level a "one year group" fee names (migration 187); null = every class at that year number. */
   education_level: string | null;
-  frequency: "term" | "year";
+  /** The learner a "learner"-scoped custom fee targets (migration 206); null for non-learner fees. */
+  learner_id: string | null;
+  frequency: "term" | "year" | "one_off";
   new_learners_only: boolean;
   optional: boolean;
   source: FeeSource;
@@ -203,6 +206,17 @@ function resolveAmount(item: ItemRow, learner: { id: string; full_name: string }
 }
 
 /**
+ * Billing's advisory locks, taken before planning and held to commit by every run that writes invoice lines from the plan (`billTerm`, the
+ * missed-fees run), always in this order so two runs never wait on each other the other way round: the school's academic year (rule 4: a
+ * once-a-year fee is billed once even when two terms of the year are billed at the same moment), then the school as a whole (rule 4b: a
+ * one-off fee, migration 206, is billed once ever even when terms of two academic years are billed at the same moment).
+ */
+export async function lockBillingRuns(tx: Tx, tenantId: string, academicYearId: string): Promise<void> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`finance-billing:${tenantId}:${academicYearId}`]);
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`finance-billing-one-off:${tenantId}`]);
+}
+
+/**
  * The 422 `billTerm` (and the missed-fees run) answers while the plan has problems: the first one in the message, every one (code and
  * sentence) in `details`. `lead` starts the message (billing's own words unless another run names its own).
  */
@@ -241,6 +255,8 @@ interface PlanContext {
   riders: Map<string, Rider>;
   chosen: Set<string>;
   billedThisYear: Set<string>;
+  /** Rule 4b: learners already billed a one_off fee in ANY term of ANY academic year. */
+  billedEver: Set<string>;
   activityBilling: Awaited<ReturnType<typeof loadActivityBilling>>;
   /** The waiting uniform orders by learner (rule 6): only billing loads them, so it is empty for the missed-fees run. */
   uniformOf: Map<string, WaitingUniformOrder[]>;
@@ -249,7 +265,7 @@ interface PlanContext {
 async function loadPlanContext(tx: Tx, input: { tenantId: string; termId: string; feeIds?: ReadonlySet<string>; withUniform?: boolean }): Promise<PlanContext> {
   const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });
   const itemRows = await tx.query<ItemRow>(
-    `SELECT i.id, i.fee_id, i.name, i.amount_minor, i.applies_to, i.form_level, i.education_level,
+    `SELECT i.id, i.fee_id, i.name, i.amount_minor, i.applies_to, i.form_level, i.education_level, i.learner_id,
             f.frequency, f.new_learners_only, f.optional, f.source, f.unit_period, f.unit_count, f.category_id,
             c.name AS category_name, COALESCE(c.sort_order, 0) AS category_order
        FROM finance_fee_items i
@@ -310,6 +326,20 @@ async function loadPlanContext(tx: Tx, input: { tenantId: string; termId: string
     );
     for (const r of rows.rows) billedThisYear.add(`${r.learner_id}:${r.fee_id}`);
   }
+  // rule 4b: a one-off fee already on a live invoice of the learner in ANY term of ANY academic year
+  const oneOffFeeIds = [...new Set(items.filter((it) => it.frequency === "one_off").map((it) => it.fee_id))];
+  const billedEver = new Set<string>();
+  if (oneOffFeeIds.length > 0) {
+    const rows = await tx.query<{ learner_id: string; fee_id: string }>(
+      `SELECT DISTINCT inv.learner_id, fi.fee_id
+         FROM finance_invoice_lines ln
+         JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.voided_at IS NULL
+         JOIN finance_fee_items fi ON fi.tenant_id = ln.tenant_id AND fi.id = ln.fee_item_id
+        WHERE ln.tenant_id = $1 AND fi.fee_id = ANY($2::uuid[])`,
+      [input.tenantId, oneOffFeeIds],
+    );
+    for (const r of rows.rows) billedEver.add(`${r.learner_id}:${r.fee_id}`);
+  }
 
   // rule 5, activity fees (slice 3, activityFees.ts): who is a member of which activity of the fees this term bills
   const activityBilling = await loadActivityBilling(tx, input.tenantId, [...new Set(items.filter((it) => it.source === "activity").map((it) => it.fee_id))]);
@@ -325,7 +355,7 @@ async function loadPlanContext(tx: Tx, input: { tenantId: string; termId: string
     }
   }
 
-  return { term, items, learners: learners.rows, riders, chosen, billedThisYear, activityBilling, uniformOf };
+  return { term, items, learners: learners.rows, riders, chosen, billedThisYear, billedEver, activityBilling, uniformOf };
 }
 
 /**
@@ -340,6 +370,7 @@ function linesFor(ctx: PlanContext, learner: LearnerRow, book: ProblemBook, skip
     if (it.new_learners_only && !learner.new_admission) continue; // 2
     if (it.optional && !ctx.chosen.has(`${learner.id}:${it.fee_id}`)) continue; // 3
     if (it.frequency === "year" && ctx.billedThisYear.has(`${learner.id}:${it.fee_id}`)) continue; // 4
+    if (it.frequency === "one_off" && ctx.billedEver.has(`${learner.id}:${it.fee_id}`)) continue; // 4b
     if (skip?.(it)) continue;
     if (it.source === "activity") {
       // 5, activity: billed only to a member of an activity of the fee, at that activity's price (else the item's amount)

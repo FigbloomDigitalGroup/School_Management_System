@@ -27,8 +27,8 @@ export interface NewFeeItem {
   termId: string;
   name: string;
   amountCents: number;
-  /** Who pays it; a year group's item names the year group. */
-  appliesTo: FeeItem["applies_to"];
+  /** Who pays it; a year group's item names the year group. A fee for one learner is made in Fee structure (migration 206), never here. */
+  appliesTo: Exclude<FeeItem["applies_to"], "learner">;
   yearGroup?: Pick<YearGroup, "level" | "year"> | null;
 }
 

@@ -18,6 +18,8 @@ export interface PublicFeeItem {
   form_level: number | null;
   /** The level of the year group the item's fee names (migration 187); null = every class at that year number. Set through the fee, never here. */
   education_level: EducationLevel | null;
+  /** The learner a "learner"-scoped custom fee names (migration 206); null for non-learner fees. Set through the fee, never here. */
+  learner_id: string | null;
   active: boolean;
   archived_at: string | null;
   created_at: string;
@@ -34,13 +36,14 @@ type Row = {
   applies_to: FeeScope;
   form_level: number | null;
   education_level: EducationLevel | null;
+  learner_id: string | null;
   active: boolean;
   archived_at: Date | null;
   created_at: Date;
   updated_at: Date;
 };
 
-const COLS = `id, tenant_id, term_id, name, amount_minor, currency, applies_to, form_level, education_level, active, archived_at, created_at, updated_at`;
+const COLS = `id, tenant_id, term_id, name, amount_minor, currency, applies_to, form_level, education_level, learner_id, active, archived_at, created_at, updated_at`;
 
 function map(row: Row): PublicFeeItem {
   return {
@@ -53,6 +56,7 @@ function map(row: Row): PublicFeeItem {
     applies_to: row.applies_to,
     form_level: row.form_level,
     education_level: row.education_level,
+    learner_id: row.learner_id,
     active: row.active,
     archived_at: row.archived_at ? row.archived_at.toISOString() : null,
     created_at: row.created_at.toISOString(),
@@ -61,6 +65,7 @@ function map(row: Row): PublicFeeItem {
 }
 
 function checkScope(applies_to: FeeScope, form_level: number | null | undefined): number | null {
+  if (applies_to === "learner") throw validationError("Learner-specific custom fees are managed through /finance/fees");
   if (applies_to === "form_level") {
     if (form_level === null || form_level === undefined) throw validationError("form_level is required when applies_to is form_level");
     return form_level;
@@ -159,8 +164,12 @@ export async function updateFeeItem(
 ): Promise<PublicFeeItem> {
   const current = await getFeeItem(tx, input);
   if (!current.active) throw validationError("An archived fee item cannot change");
+  // a rename or an amount is fine here (a rename goes through the fee, which keeps its learner); who pays a fee for one learner is changed on the fee
+  if (current.applies_to === "learner" && (input.applies_to !== undefined || input.form_level !== undefined)) {
+    throw validationError("Who pays a fee for one learner is changed on the fee (PATCH /finance/fees/{feeId}), not on one term's item");
+  }
   const applies_to = input.applies_to ?? current.applies_to;
-  const form_level = checkScope(applies_to, input.form_level !== undefined ? input.form_level : current.form_level);
+  const form_level = current.applies_to === "learner" ? null : checkScope(applies_to, input.form_level !== undefined ? input.form_level : current.form_level);
   if (input.amount_minor !== undefined) assertWholeShillings(input.amount_minor, "amount_minor");
   const name = input.name !== undefined ? input.name.trim() : current.name;
   const amount = input.amount_minor ?? current.amount_minor;

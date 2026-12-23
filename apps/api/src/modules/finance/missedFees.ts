@@ -3,7 +3,7 @@ import type { Tx } from "../../db/sql.js";
 import { validationError } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { getTermById } from "../academics/structure.js";
-import { billingProblemsError, planMissedFees, type BillingProblem, type MissedFeesPlan } from "./billingPlan.js";
+import { billingProblemsError, lockBillingRuns, planMissedFees, type BillingProblem, type MissedFeesPlan } from "./billingPlan.js";
 
 /**
  * "Add missed fees" (migration 195): a term is billed, and later the school finds a fee that should be on some invoices and is not: a fee
@@ -160,8 +160,8 @@ export async function addMissedFees(
   const feeIds = [...new Set(input.fee_ids)];
   await assertSchoolFees(tx, input.tenantId, feeIds);
   const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.term_id });
-  // billing's lock: a billing run and a missed-fees run of the same school and academic year never plan at the same time
-  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`finance-billing:${input.tenantId}:${term.academic_year_id}`]);
+  // billing's locks: a billing run and a missed-fees run of the same school never plan at the same time (lockBillingRuns)
+  await lockBillingRuns(tx, input.tenantId, term.academic_year_id);
   const plan = await planMissedFees(tx, { tenantId: input.tenantId, termId: input.term_id, feeIds: new Set(feeIds) });
   if (plan.problems.length > 0) throw billingProblemsError(plan.problems, "The missed fees cannot be added yet");
   const runId = randomUUID();
