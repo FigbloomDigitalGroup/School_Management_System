@@ -2,7 +2,9 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import { withIdentityAccess, withIdentityUserScope } from "../../db/identityAccess.js";
+import { recordSecurityEvent } from "../../modules/audit/audit.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
+import { paymentReceiptTextsOn } from "../../modules/finance/paymentReceipt.js";
 import { hasPermission, requirePermission } from "../../modules/rbac/authorize.js";
 import { getSmsProvider, listSmsMessages, smsStatus, type SmsPurpose } from "../../modules/sms/index.js";
 import { notFound, validationError } from "../errors.js";
@@ -13,7 +15,8 @@ import { parseOrThrow } from "../validation.js";
 import { requireBillingActor } from "./platformBilling.js";
 
 /**
- * Text messages (docs/SMS.md). School: the status (`GET /sms`) and the log (`GET /sms/messages`). Platform: every school's limit and
+ * Text messages (docs/SMS.md). School: the status (`GET /sms`), the log (`GET /sms/messages`) and the school's own choices
+ * (`GET`/`PUT /sms/preferences`: payment receipt texts on or off, migration 207). Platform: every school's limit and
  * usage (`GET /v1/platform/sms`) and the audited limit change (`PUT /v1/platform/schools/{schoolId}/sms-limit`).
  * The sending itself is the SMS service, called by the feature that sends (invoices, announcements, invitations).
  */
@@ -22,9 +25,12 @@ const P = "/v1/tenants/:tenantId/sms";
 const STATUS_PERMISSIONS = ["resource.announcement.write", "resource.finance.write", "identity.accounts.manage"] as const;
 /** The log shows what was texted to whom: school administrators only. */
 const LOG_PERMISSION = "identity.accounts.manage" as const;
-const PURPOSES = ["announcement", "invoice", "invitation"] as const;
+/** The school's own text choices (they spend the school's texts): full school administrators only. */
+const PREFERENCES_WRITE_PERMISSION = "identity.accounts.manage" as const;
+const PURPOSES = ["announcement", "invoice", "invitation", "payment"] as const;
 
 const LimitBody = z.strictObject({ monthly_limit: z.number().int().min(0).max(10_000_000) });
+const PreferencesBody = z.strictObject({ payment_receipts: z.boolean() });
 
 interface OverviewRow {
   tenant_id: string;
@@ -51,13 +57,53 @@ export async function registerSmsRoutes(app: FastifyInstance, pool: AppPool): Pr
     });
   });
 
+  // Migration 207: the school's own choices. Readable by the same people as the status (so a sending screen can say whether a receipt
+  // will be texted); changed only by a full school administrator, audited (the old and new value, nothing else).
+  app.get(`${P}/preferences`, async (request) => {
+    const params = request.params as { tenantId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      let allowed = false;
+      for (const permission of STATUS_PERMISSIONS) {
+        if (await hasPermission(tx, auth.authz, permission)) {
+          allowed = true;
+          break;
+        }
+      }
+      if (!allowed) await requirePermission(tx, auth.authz, STATUS_PERMISSIONS[0], { ip, deferAudit: true });
+      return { payment_receipts: await paymentReceiptTextsOn(tx, params.tenantId) };
+    });
+  });
+
+  app.put(`${P}/preferences`, async (request) => {
+    const params = request.params as { tenantId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, PREFERENCES_WRITE_PERMISSION, { ip, deferAudit: true });
+      const body = parseOrThrow(PreferencesBody, request.body, "payment_receipts (true or false) is required");
+      const before = await paymentReceiptTextsOn(tx, params.tenantId);
+      if (before === body.payment_receipts) return { changed: false, payment_receipts: before };
+      await tx.query(
+        `INSERT INTO sms_school_preferences (tenant_id, payment_receipts, updated_by, updated_at) VALUES ($1, $2, $3, now())
+         ON CONFLICT (tenant_id) DO UPDATE SET payment_receipts = EXCLUDED.payment_receipts, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [params.tenantId, body.payment_receipts, auth.user.id],
+      );
+      await recordSecurityEvent(tx, {
+        eventType: "sms.preferences.updated",
+        actorUserId: auth.user.id,
+        tenantId: params.tenantId,
+        detail: { paymentReceipts: body.payment_receipts, previousPaymentReceipts: before },
+        ip,
+      });
+      return { changed: true, payment_receipts: body.payment_receipts };
+    });
+  });
+
   app.get(`${P}/messages`, async (request) => {
     const params = request.params as { tenantId: string };
     assertUuid(params.tenantId, "tenantId");
     const query = request.query as Record<string, unknown>;
     let purpose: SmsPurpose | null = null;
     if (typeof query.purpose === "string" && query.purpose !== "") {
-      if (!(PURPOSES as readonly string[]).includes(query.purpose)) throw validationError("purpose must be announcement, invoice or invitation");
+      if (!(PURPOSES as readonly string[]).includes(query.purpose)) throw validationError("purpose must be announcement, invoice, invitation or payment");
       purpose = query.purpose as SmsPurpose;
     }
     const list = parseListQuery(query, {

@@ -133,6 +133,19 @@ html[data-a11y-reduce-motion] *::after {
   body.printing-fees .fee-print tfoot { display: table-row-group; }
 }
 
+/* Single learner invoice: "Print invoice" prints the formatted A4 invoice alone, from its first line over as many sheets as it needs.
+   Rendered under <body> as .invoice-print-root, hidden on screen; body.printing-invoice is set just for the print and removed after. */
+.invoice-print-root { display: none; }
+@media print {
+  body.printing-invoice { height: auto; overflow: visible; background: #fff; }
+  body.printing-invoice > *:not(.invoice-print-root) { display: none !important; }
+  body.printing-invoice .invoice-print-root { display: block; }
+  body.printing-invoice .invoice-print { padding: 0; }
+  body.printing-invoice .invoice-print tr { break-inside: avoid; }
+  body.printing-invoice .invoice-print thead { display: table-header-group; }
+  body.printing-invoice .invoice-print tfoot { display: table-row-group; }
+}
+
 /* Reports (components/report): "Print" on any report prints that report's sheet alone, from its first line and over as many pages as it needs.
    The sheet is rendered under <body> as .report-print-root only while printing (body.printing-report is set for the print by ReportActions,
    and removed after). Column headings repeat on every page, rows are never cut in half, the totals print once, and a group marked

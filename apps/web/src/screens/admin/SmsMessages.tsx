@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiSmsMessagesPage, apiSmsStatus, smsCapabilities, userMessage, type SmsMessage, type SmsPurpose } from "@figbloom/shared";
+import { apiSetSmsPreferences, apiSmsMessagesPage, apiSmsPreferences, apiSmsStatus, smsCapabilities, userMessage, type SmsMessage, type SmsPurpose } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { SectionError } from "../../components/ui/SectionError";
 import { Skeleton } from "../../components/ui/Skeleton";
@@ -25,6 +25,12 @@ export function SmsMessages() {
   const { tenant } = useTenantSession();
   const on = smsCapabilities().textMessagesPage;
   const statusQ = useQuery(on ? `${tenant.id}:sms-status` : null, () => apiSmsStatus(tenant.id), { staleTime: 0 });
+  // The school's payment receipt switch (migration 207). While it is read, or if it cannot be, the switch is not shown.
+  const prefsQ = useQuery(on ? `${tenant.id}:sms-preferences` : null, () => apiSmsPreferences(tenant.id), { staleTime: 0 });
+  const [receiptsOn, setReceiptsOn] = useState<boolean | null>(null);
+  const [receiptsSaving, setReceiptsSaving] = useState(false);
+  const [receiptsError, setReceiptsError] = useState<string | null>(null);
+  const receiptsShown = receiptsOn ?? prefsQ.data?.payment_receipts ?? null;
   const [filter, setFilter] = useState<SmsPurpose | "">("");
   const [log, setLog] = useState<Log>(FRESH);
   const [reload, setReload] = useState(0);
@@ -62,6 +68,15 @@ export function SmsMessages() {
       });
   }, [tenant.id, filter, log.next]);
 
+  const changeReceipts = useCallback((next: boolean) => {
+    setReceiptsSaving(true);
+    setReceiptsError(null);
+    apiSetSmsPreferences(tenant.id, { paymentReceipts: next })
+      .then((r) => setReceiptsOn(r.paymentReceipts))
+      .catch((err: unknown) => setReceiptsError(`Could not change it: ${userMessage(err)}`))
+      .finally(() => setReceiptsSaving(false));
+  }, [tenant.id]);
+
   return (
     <>
       <PageHead
@@ -90,6 +105,8 @@ export function SmsMessages() {
           onFilter={setFilter}
           onLoadMore={loadMore}
           onRetry={() => setReload((n) => n + 1)}
+          receipts={receiptsShown === null ? null : { on: receiptsShown, saving: receiptsSaving, error: receiptsError }}
+          onReceiptsChange={changeReceipts}
         />
       )}
     </>

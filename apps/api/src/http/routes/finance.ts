@@ -36,6 +36,7 @@ import {
   type InvoiceDeliveryChannel,
 } from "../../modules/finance/invoiceDelivery.js";
 import { getPayment, listPayments, recordPayment } from "../../modules/finance/payments.js";
+import { preparePaymentReceipt, sendPaymentReceiptTexts, type PreparedPaymentReceipt } from "../../modules/finance/paymentReceipt.js";
 import { createPrompt, recordPushOutcome } from "../../modules/finance/mpesa.js";
 import { callbackUrlWithToken } from "../../modules/finance/mpesaProvider.js";
 import { getProof, listProofs, rejectProof, submitProof } from "../../modules/finance/proofs.js";
@@ -718,8 +719,13 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
   app.post(`${P}/payments`, async (request, reply) => {
     const params = request.params as { tenantId: string };
     const body = parseOrThrow(PaymentBody, request.body, "invoice_id, amount_minor and method are required");
+    // The receipt (migration 207) is prepared with the payment (its in-app notice commits with it) and texted after the commit.
+    // A replayed request recorded nothing new, so it tells nobody again: its `receipt` is null.
+    const pending: { receipt: PreparedPaymentReceipt | null; userId: string | null } = { receipt: null, userId: null };
     const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      pending.receipt = null;
+      pending.userId = auth.user.id;
       return runIdempotent(tx, {
         key: parseIdempotencyKey(request.headers["idempotency-key"]),
         config: app.appConfig,
@@ -728,6 +734,7 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
         status: 201,
         execute: async () => {
           const done = await recordPayment(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip });
+          pending.receipt = await preparePaymentReceipt(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, paymentId: done.payment.id });
           return { value: done, resourceType: "payment", resourceId: done.payment.id };
         },
         replay: async (_t, id) => {
@@ -737,7 +744,11 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
       });
     });
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
-    return reply.status(out.status).send(out.value);
+    const receipt =
+      !out.replayed && pending.receipt
+        ? await sendPaymentReceiptTexts(pending.receipt, { runSms: smsRunnerForRoute(pool, params.tenantId, pending.userId), createdBy: pending.userId })
+        : null;
+    return reply.status(out.status).send({ ...out.value, receipt });
   });
 
   app.get(`${P}/payments`, async (request) => {
@@ -1090,17 +1101,26 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
   app.post(`${P}/bank-reconciliation/lines/:lineId/match`, async (request) => {
     const params = request.params as { tenantId: string; lineId: string };
     assertUuid(params.lineId, "lineId");
-    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+    // Matching a line to an INVOICE records a bank payment: its guardians get a receipt (migration 207), texted after the commit.
+    // Matching to an existing payment records nothing new and tells nobody (`receipt` is absent).
+    const { matched, prepared, userId } = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
       const body = parseOrThrow(BankLineMatchBody, request.body, "payment_id or invoice_id is required");
-      return matchBankStatementLine(tx, {
+      const result = await matchBankStatementLine(tx, {
         tenantId: params.tenantId,
         actorUserId: auth.user.id,
         lineId: params.lineId,
         ...body,
         ip,
       });
+      const receipt = result.created_payment
+        ? await preparePaymentReceipt(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, paymentId: result.created_payment.id })
+        : null;
+      return { matched: result, prepared: receipt, userId: auth.user.id };
     });
+    if (!prepared) return matched;
+    const receipt = await sendPaymentReceiptTexts(prepared, { runSms: smsRunnerForRoute(pool, params.tenantId, userId), createdBy: userId });
+    return { ...matched, receipt };
   });
 
   app.post(`${P}/bank-reconciliation/lines/:lineId/ignore`, async (request) => {

@@ -33,9 +33,11 @@ export function choiceGroup(choice: string, groups: readonly YearGroup[]): YearG
 /**
  * Whether a learner of this year group is billed the fee, as far as who it is aimed at: a fee for every learner, for boarders or for day scholars
  * reaches every year group; a year-group fee reaches the year group it names (and, if it names no level, every class at that year number).
- * With no year group (print them all) every fee is on the page.
+ * With no year group (print them all) every fee is on the page, except a fee for one learner (migration 206): that is never printed, the
+ * sheet goes to parents and names no learner.
  */
 export function feeReaches(fee: Pick<ApiFee, "applies_to" | "form_level" | "education_level">, group: { level: ClassLevel; year: number } | null): boolean {
+  if (fee.applies_to === "learner") return false;
   if (group === null || fee.applies_to !== "form_level") return true;
   return fee.form_level != null && yearMatches({ level: fee.education_level, year: fee.form_level }, group);
 }

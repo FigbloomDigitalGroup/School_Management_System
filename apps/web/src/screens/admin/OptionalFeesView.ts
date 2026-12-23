@@ -84,18 +84,19 @@ export function pickFeeForClass(classFees: readonly ApiFee[], picked: PickedFee 
   return { fee, missing: picked !== null && fee !== null ? picked.name : null };
 }
 
-/** Who a fee is for, in a word or two: "Every learner", "Boarders", "Day scholars", or the year group ("PP1", "Grade 5"). */
-export function feeFor(fee: Pick<ApiFee, "applies_to" | "form_level" | "education_level">, groups: readonly YearGroup[]): string {
+/** Who a fee is for, in a word or two: "Every learner", "Boarders", "Day scholars", the year group ("PP1", "Grade 5"), or a learner's name. */
+export function feeFor(fee: Pick<ApiFee, "applies_to" | "form_level" | "education_level" | "learner_name">, groups: readonly YearGroup[]): string {
   switch (fee.applies_to) {
     case "all": return "Every learner";
     case "boarders": return "Boarders";
     case "day": return "Day scholars";
     case "form_level": return yearWords({ formLevel: fee.form_level, educationLevel: fee.education_level ?? null }, groups) ?? "One year group";
+    case "learner": return fee.learner_name?.trim() || "One learner";
   }
 }
 
 /**
- * What the fee costs, as the list says it: "KSh 300 a term", "KSh 1,000 once a year", or "KSh 300 to KSh 500 a term" where the terms differ.
+ * What the fee costs, as the list says it: "KSh 300 a term", "KSh 1,000 once a year", "KSh 1,000 one-off", or "KSh 300 to KSh 500 a term" where the terms differ.
  * Null when it has no amount in the year shown.
  */
 export function feeAmountWords(fee: Pick<ApiFee, "items" | "frequency">, money: (minor: number) => string): string | null {
@@ -103,7 +104,7 @@ export function feeAmountWords(fee: Pick<ApiFee, "items" | "frequency">, money: 
   const amounts = fee.items.map((i) => i.amount_minor);
   const low = Math.min(...amounts);
   const high = Math.max(...amounts);
-  const per = fee.frequency === "year" ? "once a year" : "a term";
+  const per = fee.frequency === "one_off" ? "one-off" : fee.frequency === "year" ? "once a year" : "a term";
   return low === high ? `${money(low)} ${per}` : `${money(low)} to ${money(high)} ${per}`;
 }
 

@@ -12,24 +12,28 @@ import { yearNumberLabel } from "./FeeStructureView";
  */
 
 /** Why a fee is not in the regular totals. When more than one applies, the first of these is named. */
-export type LeftOutReason = "transport" | "activity" | "optional" | "new_comers" | "yearly";
+export type LeftOutReason = "transport" | "activity" | "learner" | "optional" | "new_comers" | "one_off" | "yearly";
 
-export const LEFT_OUT_ORDER: readonly LeftOutReason[] = ["new_comers", "yearly", "optional", "activity", "transport"];
+export const LEFT_OUT_ORDER: readonly LeftOutReason[] = ["new_comers", "one_off", "yearly", "optional", "learner", "activity", "transport"];
 
 export const LEFT_OUT_LABEL: Record<LeftOutReason, string> = {
   new_comers: "new comers only",
+  one_off: "one-off",
   yearly: "once a year",
   optional: "optional",
+  learner: "for one learner",
   activity: "billed to the members of its activity",
   transport: "priced by route band",
 };
 
-/** Null for a regular fee: a fixed amount, billed every term, not optional, not for new comers only. */
-export function leftOutReason(fee: Pick<ApiFee, "source" | "frequency" | "optional" | "new_learners_only">): LeftOutReason | null {
+/** Null for a regular fee: a fixed amount, billed every term, not optional, not for new comers only, not for one learner. */
+export function leftOutReason(fee: Pick<ApiFee, "source" | "frequency" | "optional" | "new_learners_only"> & Partial<Pick<ApiFee, "applies_to">>): LeftOutReason | null {
   if (fee.source === "transport") return "transport";
   if (fee.source === "activity") return "activity";
+  if (fee.applies_to === "learner") return "learner";
   if (fee.optional) return "optional";
   if (fee.new_learners_only) return "new_comers";
+  if (fee.frequency === "one_off") return "one_off";
   if (fee.frequency === "year") return "yearly";
   return null;
 }
@@ -152,6 +156,7 @@ export function cardBands(items: readonly FeeItem[], groups: readonly YearGroup[
   const byYear = new Map<number, FeeItem[]>();
   const schoolWide: FeeItem[] = [];
   for (const item of items) {
+    if (item.applies_to === "learner") continue;
     if (item.applies_to !== "form_level" || item.form_level == null) { schoolWide.push(item); continue; }
     byYear.set(item.form_level, [...(byYear.get(item.form_level) ?? []), item]);
   }
@@ -191,6 +196,7 @@ function levelAwareBands(items: readonly FeeItem[], groups: readonly YearGroup[]
     return made;
   };
   for (const item of items) {
+    if (item.applies_to === "learner") continue;
     if (item.applies_to !== "form_level" || item.form_level == null) { schoolWide.push(item); continue; }
     if (item.level) { slotOf(item.level, item.form_level).items.push(item); continue; }
     const here = groups.filter((g) => g.year === item.form_level);
@@ -237,7 +243,7 @@ export function audienceLine(item: FeeItem, band: Pick<FeeBand, "label">, groups
 export const totalsHeading = (leftOutAny: boolean): string => (leftOutAny ? "What each year group pays each term, regular fees" : "What each year group pays in total");
 
 /** Said under the card when the fee details could not be read: the items are listed, but nothing is added up that might be wrong. */
-export const TOTALS_UNKNOWN_NOTE = "Could not read which fees are optional, once a year or for new comers, so no totals are shown. Open Fee structure for the full sheet.";
+export const TOTALS_UNKNOWN_NOTE = "Could not read which fees are optional, once a year, one-off, for new comers or for one learner, so no totals are shown. Open Fee structure for the full sheet.";
 
 /** Said in place of "no fee items" when the term has items but none of them is a regular fee. */
-export const NO_REGULAR_FEES_NOTE = "Every fee this term is optional, once a year, for new comers only or priced separately, so there is no every-term total.";
+export const NO_REGULAR_FEES_NOTE = "Every fee this term is optional, once a year, one-off, for new comers only, for one learner or priced separately, so there is no every-term total.";

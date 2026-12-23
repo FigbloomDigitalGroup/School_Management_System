@@ -8,6 +8,7 @@ import { apiClient } from "./client";
 import { isApiError } from "./errors";
 import { API_PAGE_LIMIT, listAllPages } from "./paging";
 import type { components } from "./schema";
+import type { PaymentReceipt } from "./smsApi";
 import { classGroupFromApi, currentAcademicYear, listAcademicTerms, listAcademicYears, termFromApi } from "./setupApi";
 
 /**
@@ -49,6 +50,8 @@ export function feeItemFromApi(f: ApiFeeItem): FeeItem {
     form_level: f.form_level,
     // the level of the year group a fee names (migration 187); null on a fee made before that or made without one: every class at that year number
     level: f.education_level ?? null,
+    // the learner a custom fee targets (migration 206); null for non-learner fees
+    learner_id: f.learner_id ?? null,
   };
 }
 
@@ -439,12 +442,13 @@ export async function apiSearchPayableInvoices(termId: string, q: string, tenant
   return out;
 }
 
+/** Records the payment; answers what the parents were told (null when the server sends no receipt, as for a replayed request). */
 export async function apiRecordPayment(
   input: { invoiceId: string; cents: number; method: PaymentMethodValue; reference: string; proofId?: string | null },
   tenantId?: string,
-): Promise<void> {
+): Promise<PaymentReceipt | null> {
   const tid = tenantIdOrThrow(tenantId);
-  await apiClient().post("/v1/tenants/{tenantId}/finance/payments", {
+  const r = await apiClient().post("/v1/tenants/{tenantId}/finance/payments", {
     path: { tenantId: tid },
     body: {
       invoice_id: input.invoiceId,
@@ -456,6 +460,7 @@ export async function apiRecordPayment(
     tenantId: tid,
   });
   forgetTermData();
+  return r.receipt ?? null;
 }
 
 export async function apiRejectPaymentProof(input: { proofId: string; reason: string }, tenantId?: string): Promise<void> {
@@ -546,7 +551,7 @@ export async function apiListFees(academicYearId: string, tenantId?: string, act
 export interface NewStructuredFee {
   name: string;
   categoryId?: string | null;
-  /** `term`: billed every term it has an amount for. `year`: billed once a year, in the first term the learner is billed. Default `term`. */
+  /** `term`: billed every term it has an amount for. `year`: billed once a year, in the first term the learner is billed. `one_off`: billed once ever per learner. Default `term`. */
   frequency?: FeeFrequencyValue;
   /** Charged once, to learners ticked as new admissions. */
   newLearnersOnly?: boolean;
@@ -560,6 +565,8 @@ export interface NewStructuredFee {
    * out or null: every class at that year number, whatever its level. A change of `formLevel` that sends no level clears it.
    */
   educationLevel?: ClassLevel | null;
+  /** Required with `appliesTo: "learner"`: the learner this custom fee is billed to (migration 206). */
+  learnerId?: string | null;
   /**
    * `fixed` (the default): the amounts below. `transport`: billed to every learner who rides, at the price of their stop's fare band for their
    * trip type (transportPricesApi.ts); its amounts are 0. `activity`: billed to the members of the activities linked to the fee (see
@@ -584,6 +591,7 @@ function feeIdentityBody(input: Partial<Omit<NewStructuredFee, "amounts">>) {
     ...(input.appliesTo === undefined ? {} : { applies_to: input.appliesTo }),
     ...(input.formLevel === undefined ? {} : { form_level: input.formLevel }),
     ...(input.educationLevel === undefined ? {} : { education_level: input.educationLevel }),
+    ...(input.learnerId === undefined ? {} : { learner_id: input.learnerId }),
     ...(input.unitPeriod === undefined ? {} : { unit_period: input.unitPeriod }),
     ...(input.unitCount === undefined ? {} : { unit_count: input.unitCount }),
     ...(input.source === undefined ? {} : { source: input.source }),

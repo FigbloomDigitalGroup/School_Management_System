@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import type { ApiFee, ApiFeeCategory, YearGroup } from "@figbloom/shared";
 import { FeeSheet } from "./FeeStructureSheet";
 import {
-  ACTIVITY_ROW_HINT, ACTIVITY_TOTAL_NOTE, PAID_NOTE, PRICED_BY_BAND, TRANSPORT_TOTAL_NOTE, addedMessage, audienceLabel, blanksEveryTerm, buildSheet, categoryChoices, checkCategoryName, createFees, emptyFeeForm, feeChange,
-  feeTags, formFromFee, isActivityForm, isTransportForm, moveCategory, newFeeInput, newFeeInputs, partlyAddedMessage, readAmounts, readUnit, readYearChoice, sameInEveryTerm, transportTags, withKind, yearChoices,
+  ACTIVITY_ROW_HINT, ACTIVITY_TOTAL_NOTE, AUDIENCE_OPTIONS, FREQUENCY_OPTIONS, KIND_OPTIONS, PAID_NOTE, PRICED_BY_BAND, TRANSPORT_TOTAL_NOTE, addedMessage, audienceLabel, audienceOptions, blanksEveryTerm, buildSheet, categoryChoices, checkCategoryName, createFees, emptyFeeForm, feeChange,
+  feeTags, formFromFee, isActivityForm, isCustomLearnerForm, isTransportForm, moveCategory, newFeeInput, newFeeInputs, partlyAddedMessage, readAmounts, readUnit, readYearChoice, sameInEveryTerm, transportTags, withKind, yearChoices,
   yearNumberLabel, yearOptions, yearSelectOptions, yearValueOf, type SheetTerm,
 } from "./FeeStructureView";
 
@@ -744,5 +744,96 @@ describe("the sheet with a fee per year group", () => {
     const fees = [levy("primary", 2, "z"), levy("primary", 1, "y"), levy("playgroup", 1, "x"), levy(null, 1, "w"), fee({ id: "v", name: "Levy", amounts: { [T1]: 5 } })];
     const sheet = buildSheet(fees, [], terms, NURSERY_AND_FORMS);
     expect(sheet.sections[0]!.rows.map((r) => r.audience)).toEqual(["Every learner", "Playgroup only", "Grade 1 only", "Grade 2 only", "Playgroup / PP1 / Grade 1 / Form 1 only"]);
+  });
+});
+
+describe("a fee for one learner, and one-off fees", () => {
+  const AMINA = "10000001-1111-4111-8111-111111111111", BRIAN = "10000002-1111-4111-8111-111111111111";
+  const filled = (patch: Partial<ReturnType<typeof emptyFeeForm>> = {}) => ({ ...emptyFeeForm(terms), name: "Remedial maths", amounts: { [T1]: "3,000", [T2]: "", [T3]: "" }, ...patch });
+  const forAmina = (over: Partial<ApiFee> & { amounts?: Record<string, number> } = {}) =>
+    fee({ name: "Remedial maths", applies_to: "learner", learner_id: AMINA, learner_name: "Amina Otieno", learner_admission_no: "1042", frequency: "one_off", amounts: { [T1]: 3_000 }, ...over });
+
+  it("offers One-off beside every term and once a year, and a custom fee for one learner", () => {
+    expect(FREQUENCY_OPTIONS.map((o) => [o.value, o.label])).toEqual([["term", "Every term"], ["year", "Once a year"], ["one_off", "One-off"]]);
+    expect(AUDIENCE_OPTIONS.map((o) => o.value)).toContain("learner");
+    expect(KIND_OPTIONS.map((o) => [o.value, o.label])).toContainEqual(["custom", "Custom fee (one learner)"]);
+  });
+
+  it("offers One learner only for a fee with an amount: never for transport or an activity, new or existing", () => {
+    const values = (o: { value: string }[]) => o.map((x) => x.value);
+    expect(values(audienceOptions({}, null))).toContain("learner");
+    expect(values(audienceOptions({ kind: "fixed" }, null))).toContain("learner");
+    expect(values(audienceOptions({ kind: "custom" }, null))).toContain("learner");
+    expect(values(audienceOptions({ kind: "transport" }, null))).not.toContain("learner");
+    expect(values(audienceOptions({ kind: "activity" }, null))).not.toContain("learner");
+    expect(values(audienceOptions({}, fee()))).toContain("learner");
+    expect(values(audienceOptions({}, fee({ source: "activity" })))).not.toContain("learner");
+    expect(values(audienceOptions({ kind: "transport" }, fee({ source: "transport" })))).toEqual(["all", "boarders", "day", "form_level"]);
+  });
+
+  it("aims a custom fee at one learner and never makes it optional; another kind of fee goes back to every learner", () => {
+    const custom = withKind({ ...filled(), optional: true }, "custom", terms);
+    expect(custom).toMatchObject({ kind: "custom", appliesTo: "learner", optional: false });
+    expect(isCustomLearnerForm(custom)).toBe(true);
+    expect(withKind(custom, "fixed", terms)).toMatchObject({ kind: "fixed", appliesTo: "all" });
+    expect(withKind(custom, "activity", terms)).toMatchObject({ kind: "activity", appliesTo: "all" });
+    expect(withKind(custom, "transport", terms)).toMatchObject({ kind: "transport", appliesTo: "all" });
+    // a fee aimed at a year group keeps it when the kind changes
+    expect(withKind(filled({ appliesTo: "form_level", year: "5" }), "fixed", terms)).toMatchObject({ appliesTo: "form_level", year: "5" });
+    expect(isCustomLearnerForm(filled())).toBe(false);
+  });
+
+  it("is refused until a learner is picked, then sent with the learner, one-off and never optional", () => {
+    expect(newFeeInput(filled({ appliesTo: "learner" }), terms)).toEqual({ ok: false, errors: { learner: "Pick which learner pays this fee." } });
+    expect(newFeeInput(filled({ appliesTo: "learner", learnerId: "  " }), terms)).toEqual({ ok: false, errors: { learner: "Pick which learner pays this fee." } });
+    expect(newFeeInput(filled({ appliesTo: "learner", name: "" }), terms)).toEqual({ ok: false, errors: { name: "Give the fee a name.", learner: "Pick which learner pays this fee." } });
+    const r = newFeeInput({ ...withKind(filled(), "custom", terms), learnerId: AMINA, frequency: "one_off", optional: true }, terms);
+    expect(r).toEqual({
+      ok: true,
+      input: {
+        name: "Remedial maths", categoryId: null, frequency: "one_off", newLearnersOnly: false, optional: false, appliesTo: "learner", formLevel: null, learnerId: AMINA,
+        amounts: [{ termId: T1, amountCents: 300_000 }],
+      },
+    });
+    expect(newFeeInputs({ ...filled({ appliesTo: "learner" }), learnerId: AMINA }, ["5"], terms)).toMatchObject({ ok: true, inputs: [{ appliesTo: "learner", learnerId: AMINA, formLevel: null }] });
+    // a learner picked earlier is not sent for a fee that is no longer for one learner
+    const plain = newFeeInput({ ...filled({ appliesTo: "all" }), learnerId: AMINA }, terms);
+    expect(plain).toMatchObject({ ok: true, input: { appliesTo: "all" } });
+    expect(plain.ok && plain.input).not.toHaveProperty("learnerId");
+  });
+
+  it("reads a fee for one learner into the form with the learner named", () => {
+    expect(formFromFee(forAmina(), terms)).toMatchObject({ appliesTo: "learner", frequency: "one_off", learnerId: AMINA, learnerLabel: "Amina Otieno · ADM 1042", optional: false });
+    expect(formFromFee(forAmina({ learner_admission_no: null }), terms).learnerLabel).toBe("Amina Otieno");
+    expect(formFromFee(fee(), terms)).not.toHaveProperty("learnerId");
+  });
+
+  it("sends the learner with who pays when it changes, and null when the fee stops being for one learner", () => {
+    const original = forAmina();
+    expect(feeChange(original, formFromFee(original, terms), terms)).toEqual({ ok: true, change: null });
+    expect(feeChange(original, { ...formFromFee(original, terms), name: "Extra maths" }, terms)).toEqual({ ok: true, change: { name: "Extra maths" } });
+    expect(feeChange(original, { ...formFromFee(original, terms), learnerId: BRIAN }, terms))
+      .toEqual({ ok: true, change: { appliesTo: "learner", formLevel: null, educationLevel: null, learnerId: BRIAN } });
+    expect(feeChange(original, { ...formFromFee(original, terms), appliesTo: "all" }, terms))
+      .toEqual({ ok: true, change: { appliesTo: "all", formLevel: null, educationLevel: null, learnerId: null } });
+    expect(feeChange(original, { ...formFromFee(original, terms), learnerId: "" }, terms)).toEqual({ ok: false, errors: { learner: "Pick which learner pays this fee." } });
+    // ticking optional on a fee for one learner is not sent: the API refuses it
+    expect(feeChange(original, { ...formFromFee(original, terms), optional: true }, terms)).toEqual({ ok: true, change: null });
+    const everyone = fee({ name: "Remedial maths" });
+    expect(feeChange(everyone, { ...formFromFee(everyone, terms), appliesTo: "learner", learnerId: AMINA }, terms))
+      .toEqual({ ok: true, change: { appliesTo: "learner", formLevel: null, educationLevel: null, learnerId: AMINA } });
+    expect(feeChange(everyone, { ...formFromFee(everyone, terms), appliesTo: "boarders" }, terms))
+      .toEqual({ ok: true, change: { appliesTo: "boarders", formLevel: null, educationLevel: null } });
+    expect(feeChange(fee({ frequency: "term" }), { ...formFromFee(fee({ frequency: "term" }), terms), frequency: "one_off" }, terms)).toMatchObject({ ok: true, change: { frequency: "one_off" } });
+  });
+
+  it("names the learner on the sheet, tags a one-off fee, and lists a fee for one learner after the others of its name", () => {
+    expect(audienceLabel(forAmina(), groups)).toBe("Amina Otieno (ADM 1042) only");
+    expect(audienceLabel(forAmina({ learner_admission_no: null }), groups)).toBe("Amina Otieno only");
+    expect(audienceLabel(forAmina({ learner_name: null, learner_admission_no: null }), groups)).toBe("One learner");
+    expect(feeTags(forAmina())).toEqual(["One-off"]);
+    expect(feeTags(fee({ frequency: "one_off", new_learners_only: true }))).toEqual(["One-off", "New comers only"]);
+    const fees = [forAmina({ id: "a" }), fee({ id: "b", name: "Remedial maths", applies_to: "form_level", form_level: 5 }), fee({ id: "c", name: "Remedial maths" })];
+    expect(buildSheet(fees, [], terms, groups).sections[0]!.rows.map((r) => r.audience)).toEqual(["Every learner", "Grade 5 only", "Amina Otieno (ADM 1042) only"]);
   });
 });

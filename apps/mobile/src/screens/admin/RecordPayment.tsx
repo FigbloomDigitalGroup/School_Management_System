@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, ScrollView, Text, View } from "react-native";
 import {
-  PAYMENT_METHODS, PAYMENT_METHOD_SHORT, formatMoney, learnerNameOf, paymentFormStart, readPaymentEntry, recordPayment, searchPayableInvoices,
+  PAYMENT_METHODS, PAYMENT_METHOD_SHORT, formatMoney, learnerNameOf, paymentFormStart, paymentReceiptSummary, readPaymentEntry, recordPayment, searchPayableInvoices,
   type PayableInvoice, type PaymentMethodValue,
 } from "@figbloom/shared";
 import { PillPicker } from "../../components/PillPicker";
@@ -45,8 +45,10 @@ export function RecordPayment({ session, params, onRecorded }: { session: StaffS
     if (!invoice) return;
     setSaving(true);
     try {
-      await recordPayment({ invoiceId: invoice.id, cents, method, reference, proofId: proof?.id });
-      onRecorded(`${formatMoney(cents, country)} recorded for ${learnerNameOf(invoice.studentName)}`);
+      const receipt = await recordPayment({ invoiceId: invoice.id, cents, method, reference, proofId: proof?.id });
+      // what the parents were told (migration 207): a text and an in-app notice, or why not
+      const told = paymentReceiptSummary(receipt);
+      onRecorded(`${formatMoney(cents, country)} recorded for ${learnerNameOf(invoice.studentName)}${told ? `. ${told}` : ""}`);
     } catch (err) {
       setProblem(err instanceof Error ? err.message : "Could not record the payment.");
       setSaving(false);

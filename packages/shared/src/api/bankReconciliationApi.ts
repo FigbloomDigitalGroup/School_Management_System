@@ -1,4 +1,5 @@
 import { apiClient } from "./client";
+import type { PaymentReceipt } from "./smsApi";
 
 /**
  * Bank reconciliation on apps/api: import a bank statement, see its lines, match a credit to a payment or an invoice, or ignore a
@@ -93,16 +94,20 @@ export async function apiImportBankStatement(tenantId: string, input: BankStatem
   return res.statement;
 }
 
-/** Ties one bank credit to a payment, or records a bank payment against an invoice. */
-export async function apiMatchBankLine(tenantId: string, lineId: string, input: BankLineMatch): Promise<void> {
+/**
+ * Ties one bank credit to a payment, or records a bank payment against an invoice. Recording one sends the parents a receipt
+ * (migration 207): the answer says what they were told; null when the line was tied to an existing payment.
+ */
+export async function apiMatchBankLine(tenantId: string, lineId: string, input: BankLineMatch): Promise<PaymentReceipt | null> {
   const paymentId = input.paymentId?.trim();
   const invoiceId = input.invoiceId?.trim();
   const note = input.note?.trim();
   if (!paymentId && !invoiceId) throw new Error("Name a payment or an invoice to match this line to.");
-  await apiClient().post(MATCH, {
+  const res = (await apiClient().post(MATCH, {
     path: { tenantId, lineId },
     body: { ...(paymentId ? { payment_id: paymentId } : {}), ...(invoiceId ? { invoice_id: invoiceId } : {}), ...(note ? { note } : {}) },
-  });
+  })) as { receipt?: PaymentReceipt | null };
+  return res.receipt ?? null;
 }
 
 /** Marks a line that is not a fee deposit as ignored, with the reason. */

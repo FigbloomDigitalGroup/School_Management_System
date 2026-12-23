@@ -117,6 +117,9 @@ const EXPECTED: Record<string, string[]> = {
   // (the limit is written only by the platform_sms_limit_set definer, so a school can never raise its own).
   sms_messages: ["INSERT", "SELECT"],
   sms_settings: ["SELECT"],
+  // Migration 207: the school's own text choices (payment receipts on/off): added, then changed through column-level
+  // UPDATE (payment_receipts, updated_by, updated_at); never deleted. The worker holds nothing on it.
+  sms_school_preferences: ["INSERT", "SELECT"],
   finance_payment_proofs: ["INSERT", "SELECT"],
   finance_reconciliation_runs: ["INSERT", "SELECT"],
   finance_reconciliation_findings: ["INSERT", "SELECT"],
@@ -268,10 +271,10 @@ const EXPECTED_COMMUNICATIONS_UPDATE_COLUMNS: Record<string, string[]> = {
  */
 const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker", Record<string, string[]>> = {
   figbloom_app: {
-    finance_fee_items: ["active", "amount_minor", "applies_to", "archived_at", "education_level", "form_level", "name", "updated_at"],
+    finance_fee_items: ["active", "amount_minor", "applies_to", "archived_at", "education_level", "form_level", "learner_id", "name", "updated_at"],
     // Migration 183: a category and a fee are edited by name, heading, rules and archive state; a fee's source and a fee item's fee are never writable.
     finance_fee_categories: ["active", "name", "sort_order", "updated_at"],
-    finance_fees: ["active", "applies_to", "archived_at", "category_id", "education_level", "form_level", "frequency", "name", "new_learners_only", "optional", "unit_count", "unit_period", "updated_at"],
+    finance_fees: ["active", "applies_to", "archived_at", "category_id", "education_level", "form_level", "frequency", "learner_id", "name", "new_learners_only", "optional", "unit_count", "unit_period", "updated_at"],
     finance_invoices: ["due_on", "updated_at", "void_reason", "voided_at", "voided_by"],
     // Migration 209 (owner decision 23 Dec 2026, "Edit" on a fee in the invoice window): a line's amount changes in place, under
     // finance_invoice_line_amount_guard (whole shillings above zero, invoice live, not a line taken off, total never below paid or charges).

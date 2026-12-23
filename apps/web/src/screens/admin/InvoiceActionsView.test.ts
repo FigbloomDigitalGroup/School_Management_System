@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { ApiInvoiceCharge, ApiInvoiceLine, ApiInvoiceView, InvoiceRights } from "@figbloom/shared";
 import {
-  actionFingerprint, adjustmentLine, availableActions, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, discountEntry,
+  actionFingerprint, adjustmentLine, availableActions, customFeeNameTaken, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, discountEntry,
   discountGivenMessage, discountNote, discountPreview, discountsGivenMinor, dueDateEntry, dueDateMessage, feeEditEntry, feeEditPreview, feeEditedMessage,
-  invoiceVoidedMessage, keyForAction, lineGroups, lineNameMap, mayCancelCharges, mayEditFees, parsePercent, percentOfFeesCents, reasonEntry, statusView, takenOffLineIds, takenOffMinor, totalChangeNote, totalChangedMessage,
+  invoiceVoidedMessage, keyForAction, lineGroups, lineNameMap, mayCancelCharges, mayEditFees, parsePercent, percentOfFeesCents, reasonEntry, statusView,
+  takenOffLineIds, takenOffMinor, totalChangeNote, totalChangedMessage,
   totalEntry, totalFloorMinor, totalFloorNote, totalRows, typedDiscountCents, voidCheck,
 } from "./InvoiceActionsView";
 
@@ -234,15 +235,24 @@ describe("a fee taken off the invoice (migration 205)", () => {
 });
 
 describe("what the person may do", () => {
-  it("shows the due date to a person with the write right, and the rest only to an administrator", () => {
-    expect(availableActions(invoice(), { changeDueDate: true, administer: false }).map((a) => a.kind)).toEqual(["due"]);
+  it("shows the custom fee and the due date to a person with the write right, and the rest only to an administrator", () => {
+    expect(availableActions(invoice(), { changeDueDate: true, administer: false }).map((a) => a.kind)).toEqual(["custom_fee", "due"]);
     expect(availableActions(invoice(), { changeDueDate: false, administer: true }).map((a) => a.kind)).toEqual(["charge", "discount", "total", "void"]);
-    expect(availableActions(invoice(), admin).map((a) => a.kind)).toEqual(["due", "charge", "discount", "total", "void"]);
+    expect(availableActions(invoice(), admin).map((a) => a.kind)).toEqual(["custom_fee", "due", "charge", "discount", "total", "void"]);
     expect(availableActions(invoice(), { changeDueDate: false, administer: false })).toEqual([]);
   });
 
   it("uses plain words on the buttons", () => {
-    expect(availableActions(invoice(), admin).map((a) => a.label)).toEqual(["Change due date", "Add a charge", "Give a discount", "Change total", "Void invoice"]);
+    expect(availableActions(invoice(), admin).map((a) => a.label)).toEqual(["Add custom fee", "Change due date", "Add a charge", "Give a discount", "Change total", "Void invoice"]);
+  });
+
+  it("says before saving a custom fee that the invoice already has a line of that name, case and spaces ignored", () => {
+    const lines = [{ name: "Tuition" }, { name: "Remedial maths " }];
+    expect(customFeeNameTaken(lines, "Extra tuition")).toBeNull();
+    expect(customFeeNameTaken(lines, "  tuition ")).toBe('This invoice already has a line named "tuition". Give the fee another name, for example "Additional tuition".');
+    expect(customFeeNameTaken(lines, "REMEDIAL MATHS")).not.toBeNull();
+    expect(customFeeNameTaken([], "Tuition")).toBeNull();
+    expect(customFeeNameTaken(lines, "  ")).toBeNull();
   });
 
   it("offers nothing on a voided invoice", () => {
