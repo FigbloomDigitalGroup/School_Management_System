@@ -1,10 +1,8 @@
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { LEAVE_STATUS_LABEL, fetchAllLeaveRequests, type LeaveStatus } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
 import { ReportTable } from "../../components/report/ReportTable";
-import { Button } from "../../components/ui/Button";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useQuery } from "../../lib/queryCache";
@@ -12,6 +10,7 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { leaveRegisterSpec, type LeaveStatusFilter } from "./LeaveRegisterReportView";
 import { peopleReportKey } from "./PeopleReportData";
 import { rangeProblem } from "./VisitorsReportView";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 const INPUT = "rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-[13px]";
 const STATUSES: LeaveStatus[] = ["approved", "pending", "rejected", "cancelled"];
@@ -28,7 +27,7 @@ function thisYear(now = new Date()): { from: string; to: string } {
  * shown as said.
  */
 export function LeaveRegisterReport() {
-  const navigate = useNavigate();
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const [range, setRange] = useState(() => thisYear());
   const [status, setStatus] = useState<LeaveStatusFilter>("all");
@@ -40,15 +39,11 @@ export function LeaveRegisterReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="Staff"
         title="Leave register"
         blurb="Staff leave requests in a range of days: who, which dates, how many days, why, and whether it was approved."
-        actions={
-          <>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/reports`)}>All reports</Button>
-            <ReportActions spec={spec} schoolName={tenant.name} fileParts={[tenant.name, "leave register", range.from, range.to, status === "all" ? "" : status]} />
-          </>
-        }
+        actions={<ReportActions spec={spec} schoolName={tenant.name} fileParts={[tenant.name, "leave register", range.from, range.to, status === "all" ? "" : status]} />}
       />
       <div className="grid gap-4 px-7 py-6">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px]">

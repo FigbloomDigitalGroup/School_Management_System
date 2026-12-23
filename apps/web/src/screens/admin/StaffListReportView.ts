@@ -93,6 +93,7 @@ export function staffListSpec({ staff, subjects, subjectIdsByTeacher, teacherLab
     .filter((g) => g.rows.length > 0);
   return {
     title: "Staff list",
+    rowNoun: ["person", "people"],
     subtitle: groups.length === 0 ? undefined : staffCountText(staff.length),
     columns: COLUMNS,
     groups,

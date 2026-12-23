@@ -10,6 +10,7 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { absenteeReport, absenteeSummaryText } from "./AbsenteesReportView";
 import { dateWords, isDateText } from "./AttendanceReportCore";
 import { useAttendanceDay, useAttendanceDirectory } from "./attendanceReportData";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 /**
  * Daily absentee list (admin/attendance-absentees, API build): for one date (today to begin with), the learners marked absent, late or excused in
@@ -18,6 +19,7 @@ import { useAttendanceDay, useAttendanceDirectory } from "./attendanceReportData
  * teacher's own classes); the API decides, and its refusal is shown as said.
  */
 export function AbsenteesReport() {
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const todayText = today(tenant.timezone);
   const [date, setDate] = useState(todayText);
@@ -47,6 +49,7 @@ export function AbsenteesReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="Attendance"
         title="Daily absentee list"
         blurb="Who was absent, late or excused on a day, by class, for calling the families. Registers not taken are listed at the end."

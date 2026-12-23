@@ -11,6 +11,7 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import { historySpec } from "./LearnerResultsHistoryView";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 /**
  * Learner results history (admin/learner-results, School reports > All reports): pick a class and a learner, and see their published results exam by
@@ -19,6 +20,7 @@ import { historySpec } from "./LearnerResultsHistoryView";
  * decides who may read the marks and the roster; its refusal is shown as said.
  */
 export function LearnerResultsHistory() {
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const key = (...parts: string[]) => [tenant.id, "learner-history", ...parts].join(":");
   const period = useReportPeriod(tenant.id, "learner-history");
@@ -57,6 +59,7 @@ export function LearnerResultsHistory() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow={period.year ? `Academic reports · ${period.year.label}` : "Academic reports"}
         title="Learner results history"
         blurb="One learner's published results exam by exam this year, subject by subject, with the class mean and class position. Print it to hand to a parent."

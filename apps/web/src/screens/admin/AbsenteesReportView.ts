@@ -191,7 +191,7 @@ export function absenteeReport(input: AbsenteeInput): AbsenteeReport {
   if (!directory.learnersReadable) notes.push("Learner names are not shown because your access does not include the learner list.");
 
   return {
-    spec: { title: "Daily absentee list", subtitle: subtitleParts.join(" · "), columns, groups, note: notes.join(" ") },
+    spec: { title: "Daily absentee list", subtitle: subtitleParts.join(" · "), columns, groups, note: notes.join(" "), rowNoun: ["learner", "learners"] },
     summary,
     showAfternoon,
     noRegisters,

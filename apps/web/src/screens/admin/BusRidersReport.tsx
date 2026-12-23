@@ -12,6 +12,7 @@ import { useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import { ALL_ROUTES, busRidersSpec, classNameMap, compareRoutes, ridersText, ridersWithoutStop, splitRoutes, type BusRouteRiders } from "./BusRidersReportView";
 import { usePeopleRosterQuery } from "./PeopleReportData";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 const busKey = (tenantId: string, ...parts: string[]) => [tenantId, "bus-riders-report", ...parts].join(":");
 
@@ -22,6 +23,7 @@ const busKey = (tenantId: string, ...parts: string[]) => [tenantId, "bus-riders-
  * report, without the Class column. The logic is in BusRidersReportView.ts; the API decides who may read and says so when it refuses.
  */
 export function BusRidersReport() {
+  const back = useReportsBack();
   const navigate = useNavigate();
   const { tenant } = useTenantSession();
   const [pick, setPick] = useState(ALL_ROUTES);
@@ -57,12 +59,12 @@ export function BusRidersReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="Transport"
         title="Bus riders"
         blurb="Who rides each route and where they get on, in stop order. Print one route, or every route with each on its own page."
         actions={
           <>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/reports`)}>All reports</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fleet`)}>Fleet</Button>
             <ReportActions spec={spec} schoolName={tenant.name} fileParts={[tenant.name, "bus riders", pickLabel]} csvGroupLabel="Route" breakBetweenGroups numbered />
           </>

@@ -30,3 +30,19 @@ export function groupReportEntries(entries: readonly ReportEntry[]): ReportGroup
     entries: unique.filter((e) => e.group === group).sort((a, b) => a.title.localeCompare(b.title)),
   })).filter((g) => g.entries.length > 0);
 }
+
+/** A report's group as the library's group choice names it, or every group. */
+export type ReportGroupFilter = ReportGroupName | "all";
+
+/**
+ * The reports that match what was typed in the library's search and the group chosen. Every word typed must appear in the report's title, its
+ * line or its group, in any order and case ("fee class" finds Fee balances, whose line says "by class"); an empty search keeps them all.
+ */
+export function filterReportEntries(entries: readonly ReportEntry[], query: string, group: ReportGroupFilter = "all"): ReportEntry[] {
+  const words = query.toLowerCase().split(/\s+/).filter((w) => w !== "");
+  return entries.filter((e) => {
+    if (group !== "all" && e.group !== group) return false;
+    const text = `${e.title} ${e.blurb} ${e.group}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}

@@ -10,6 +10,7 @@ import { useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import { pickTerm, pickYear, sortTerms, sortYears } from "./FeePeriodPick";
 import { BILLED_NOTE, reportSummary, reportView } from "./FeeStructureReportView";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 const reportKey = (tenantId: string, ...parts: string[]) => [tenantId, "fee-structure", ...parts].join(":");
 
@@ -20,6 +21,7 @@ const reportKey = (tenantId: string, ...parts: string[]) => [tenantId, "fee-stru
  * the API decides, and its refusal is shown as it is said.
  */
 export function FeeStructureReport() {
+  const back = useReportsBack();
   const navigate = useNavigate();
   const { tenant } = useTenantSession();
 
@@ -43,6 +45,7 @@ export function FeeStructureReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow={year ? `Fees · ${year.label}` : "Fees"}
         title="Billed per fee"
         blurb="What each fee and each heading has billed for a term: how many learners, and how much."
