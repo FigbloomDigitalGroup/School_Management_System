@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  apiAddInvoiceCharge, apiChangeInvoiceTotal, apiFetchInvoiceDetail, apiInvoiceRights, apiMaySendInvoices, apiSetInvoiceDueDate, apiVoidInvoice, formatMoney,
+  apiAddInvoiceCharge, apiChangeInvoiceLineAmount, apiChangeInvoiceTotal, apiFetchInvoiceDetail, apiInvoiceRights, apiMaySendInvoices, apiSetInvoiceDueDate, apiVoidInvoice, formatMoney,
   formatShortDate, newIdempotencyKey, parseShillings, userMessage, voidFeeCharge,
 } from "@figbloom/shared";
 import { Badge } from "../../components/ui/Badge";
@@ -17,7 +17,7 @@ import type { FeeStatementLink } from "./FeeStatementReport";
 import { SendInvoicesModal } from "./SendInvoicesModal";
 import {
   VOID_NOTE, actionFingerprint, adjustmentLine, availableActions, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, dueDateEntry,
-  dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups, lineNameMap, mayCancelCharges, reasonEntry, statusView, takenOffLineIds, totalChangeNote,
+  dueDateMessage, feeEditEntry, feeEditPreview, feeEditedMessage, invoiceVoidedMessage, keyForAction, lineGroups, lineNameMap, mayCancelCharges, mayEditFees, reasonEntry, statusView, takenOffLineIds, totalChangeNote,
   totalChangedMessage, totalEntry, totalFloorNote, totalRows, voidCheck, type ActionKey, type InvoiceActionKind,
 } from "./InvoiceActionsView";
 import { DiscountForm } from "./InvoiceDiscount";
@@ -28,8 +28,8 @@ const invoiceKey = (tenantId: string, ...parts: string[]) => [tenantId, "fees", 
 /**
  * One learner's invoice (opened from a learner's name or the Invoice button on the Fees page, and from a learner's name on the fee reports and
  * the People page): what it is made of, fee by fee, what has been paid, a way to the learner's fee statement across all terms, and the changes
- * an office may make to it: a new due date, an extra charge, cancelling a charge, a new total (a waiver, a discount or a
- * correction) and voiding it. Each change shows only to a person who holds the right for it, and says in a line when it will be refused. "Send to
+ * an office may make to it: a new amount for one of its fees (Edit, next to the fee: no reason, and the fee simply shows the new amount, owner
+ * decision 23 Dec 2026), a new due date, an extra charge, cancelling a charge, a new total (a waiver, a discount or a correction) and voiding it. Each change shows only to a person who holds the right for it, and says in a line when it will be refused. "Send to
  * parents" (a person who may write to Fees, and not for a voided invoice) opens the send window over this one: e-mail, text and the rest, with what
  * really happened said afterwards. There is no
  * delete: a voided invoice stays on record, marked void with the reason, and the next Bill learners run bills the learner again. A fee taken off
@@ -66,6 +66,8 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
   const [totalText, setTotalText] = useState("");
   const [totalReason, setTotalReason] = useState("");
   const [voidReason, setVoidReason] = useState("");
+  // the fee being edited, and its amount as typed (whole shillings)
+  const [feeEdit, setFeeEdit] = useState<{ lineId: string; text: string } | null>(null);
   const keyRef = useRef<ActionKey | null>(null);
   // set at once, before the next render, so a second click on the same frame cannot send a second request
   const inFlight = useRef(false);
@@ -153,6 +155,29 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
     );
   }
 
+  function startFeeEdit(lineId: string) {
+    const line = detail?.lines.find((l) => l.id === lineId);
+    if (!line || busy) return;
+    setFailure(null);
+    setNotice(null);
+    setFeeEdit({ lineId, text: String(line.amount_minor / 100) });
+  }
+
+  function submitFeeEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!inv || !feeEdit) return;
+    const line = detail?.lines.find((l) => l.id === feeEdit.lineId);
+    if (!line) return;
+    const entry = feeEditEntry(feeEdit.text, line.amount_minor, inv, money);
+    if (!entry.ok) { setFailure(entry.message); return; }
+    void perform(
+      "fee", actionFingerprint("fee", inv.id, [line.id, entry.expectedAmountCents, entry.newAmountCents]),
+      (key) => apiChangeInvoiceLineAmount(tenantId, inv.id, line.id, { expectedAmountCents: entry.expectedAmountCents, newAmountCents: entry.newAmountCents, idempotencyKey: key }),
+      (after) => feeEditedMessage(line.name, entry.newAmountCents, after.total_minor, money),
+      () => setFeeEdit(null),
+    );
+  }
+
   async function submitVoid(e: FormEvent) {
     e.preventDefault();
     if (!inv || busy) return;
@@ -203,6 +228,9 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
   const charges = detail ? chargeRows(detail.charges) : [];
   const status = inv ? statusView(inv) : null;
   const mayCancel = inv && rights ? mayCancelCharges(inv, rights) : false;
+  const mayEdit = inv && rights ? mayEditFees(inv, rights) : false;
+  const editedLine = feeEdit && detail ? detail.lines.find((l) => l.id === feeEdit.lineId) ?? null : null;
+  const feePreview = inv && feeEdit && editedLine ? feeEditPreview(feeEdit.text, editedLine.amount_minor, inv, money) : "";
   const typedTotal = totalText.trim() === "" ? null : parseShillings(totalText);
   const totalPreview = inv && typedTotal?.ok ? totalChangeNote(typedTotal.cents, inv.total_minor, money) : "";
 
@@ -272,7 +300,34 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
                   <table className="w-full border-collapse text-left text-[13px]">
                     <tbody>
                       {groups.map((g) => (
-                        <GroupRows key={g.heading} heading={g.heading} subtotal={money(g.subtotalMinor)} lines={g.lines.map((l) => ({ id: l.id, name: l.name, amount: money(l.amount_minor), takenOff: takenOff.has(l.id) }))} />
+                        <GroupRows
+                          key={g.heading}
+                          heading={g.heading}
+                          subtotal={money(g.subtotalMinor)}
+                          lines={g.lines.map((l) => ({ id: l.id, name: l.name, amount: money(l.amount_minor), takenOff: takenOff.has(l.id), editable: mayEdit && !takenOff.has(l.id) }))}
+                          editingId={editedLine?.id ?? null}
+                          editDisabled={busy !== null}
+                          onEdit={startFeeEdit}
+                          editor={feeEdit && editedLine && (
+                            <form onSubmit={submitFeeEdit} className="grid gap-2">
+                              <TextField
+                                id="inv-fee-amount"
+                                label={`New amount for ${editedLine.name}`}
+                                inputMode="decimal"
+                                mono
+                                placeholder="e.g. 12000"
+                                value={feeEdit.text}
+                                onChange={(e) => setFeeEdit({ lineId: feeEdit.lineId, text: e.target.value })}
+                                hint={feePreview}
+                                autoFocus
+                              />
+                              <div className="flex justify-end gap-2">
+                                <Button type="button" onClick={() => setFeeEdit(null)} disabled={busy === "fee"}>Cancel</Button>
+                                <Button type="submit" variant="accent" disabled={busy !== null}>{busy === "fee" ? "Savingâ€¦" : "Save"}</Button>
+                              </div>
+                            </form>
+                          )}
+                        />
                       ))}
                     </tbody>
                   </table>
@@ -423,8 +478,19 @@ function FormButtons({ busy, label, busyLabel, danger }: { busy: boolean; label:
 
 const TAKEN_OFF_STYLE = { textDecoration: "line-through", opacity: 0.7 } as const;
 
-/** A heading's lines. A fee taken off the invoice is struck through, with a "Taken off" badge, as a cancelled charge is. */
-function GroupRows({ heading, subtotal, lines }: { heading: string; subtotal: string; lines: { id: string; name: string; amount: string; takenOff: boolean }[] }) {
+/**
+ * A heading's lines. A fee taken off the invoice is struck through, with a "Taken off" badge, as a cancelled charge is. An editable fee has an Edit
+ * button after its amount; the fee being edited has the editor (its new amount, Save and Cancel) in a row under it.
+ */
+function GroupRows({ heading, subtotal, lines, editingId, editDisabled, onEdit, editor }: {
+  heading: string;
+  subtotal: string;
+  lines: { id: string; name: string; amount: string; takenOff: boolean; editable: boolean }[];
+  editingId: string | null;
+  editDisabled: boolean;
+  onEdit: (lineId: string) => void;
+  editor: ReactNode;
+}) {
   return (
     <>
       <tr className="border-b border-line bg-sunken">
@@ -433,13 +499,27 @@ function GroupRows({ heading, subtotal, lines }: { heading: string; subtotal: st
         </th>
       </tr>
       {lines.map((l) => (
-        <tr key={l.id} className="border-b border-line-soft last:border-0">
-          <td className="px-3 py-2 pl-5">
-            <span style={l.takenOff ? TAKEN_OFF_STYLE : undefined}>{l.name}</span>
-            {l.takenOff && <span className="ml-2"><Badge>Taken off</Badge></span>}
-          </td>
-          <td className="px-3 py-2 text-right font-mono" style={l.takenOff ? TAKEN_OFF_STYLE : undefined}>{l.amount}</td>
-        </tr>
+        <Fragment key={l.id}>
+          <tr className="border-b border-line-soft last:border-0">
+            <td className="px-3 py-2 pl-5">
+              <span style={l.takenOff ? TAKEN_OFF_STYLE : undefined}>{l.name}</span>
+              {l.takenOff && <span className="ml-2"><Badge>Taken off</Badge></span>}
+            </td>
+            <td className="px-3 py-2 text-right">
+              <span className="inline-flex items-center justify-end gap-3">
+                <span className="font-mono" style={l.takenOff ? TAKEN_OFF_STYLE : undefined}>{l.amount}</span>
+                {l.editable && editingId !== l.id && (
+                  <button type="button" onClick={() => onEdit(l.id)} disabled={editDisabled} aria-label={`Edit ${l.name}`} className="text-[12px] font-semibold text-forest hover:underline disabled:cursor-not-allowed disabled:opacity-50">Edit</button>
+                )}
+              </span>
+            </td>
+          </tr>
+          {editingId === l.id && editor && (
+            <tr className="border-b border-line-soft bg-page last:border-0">
+              <td colSpan={2} className="px-3 py-3 pl-5">{editor}</td>
+            </tr>
+          )}
+        </Fragment>
       ))}
     </>
   );

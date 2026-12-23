@@ -65,6 +65,7 @@ const LABELS: Record<string, string> = {
   "finance.invoice.sent": "Invoice sent",
   "finance.invoice.voided": "Invoice voided",
   "finance.invoice.adjusted": "Invoice adjusted",
+  "finance.invoice.line_amount_changed": "Invoice fee edited",
   "finance.proof.confirmed": "Payment proof confirmed",
   "finance.proof.rejected": "Payment proof rejected",
   "import.learners.applied": "Learner import applied",

@@ -4199,6 +4199,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/invoices/{invoiceId}/lines/{lineId}/amount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edit the amount of a fee on an invoice
+         * @description Edit a fee on an invoice (migration 209): one fee line of the invoice gets a new amount (whole shillings, above zero) and the invoice's totals follow. Owner decision: no reason is asked for, and the line is changed in place, so the invoice, its PDF, the reports and the family's Fees screens show the new amount only; it is not a change of the total (`financeAdjustInvoice`) and is not listed with those. `expected_amount_minor` must equal the line's amount now (409 otherwise), so a concurrent edit is never overwritten. Refused: a voided invoice (409), a fee taken off the invoice (migration 205, 409), the same amount again (400), and an amount that would leave the invoice's total below what is paid or below the live charges (400). School administrators only (`resource.finance.administer`), as Change total.
+         */
+        post: operations["financeChangeInvoiceLineAmount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/payments": {
         parameters: {
             query?: never;
@@ -13679,6 +13699,10 @@ export interface components {
             reason: string;
             /** Format: uuid */
             inventory_issue_id?: string;
+        };
+        FinanceChangeInvoiceLineAmountRequest: {
+            expected_amount_minor: number;
+            amount_minor: number;
         };
         FinanceAdjustInvoiceRequest: {
             expected_total_minor: number;
@@ -26485,6 +26509,47 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["FinanceGiveInvoiceDiscountRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        invoice: components["schemas"]["FinanceInvoice"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    financeChangeInvoiceLineAmount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                invoiceId: string;
+                lineId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceChangeInvoiceLineAmountRequest"];
             };
         };
         responses: {

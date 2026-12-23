@@ -139,6 +139,7 @@ export type SecurityEventType =
   | "finance.invoice.due_date_changed"
   | "finance.invoice.voided"
   | "finance.invoice.adjusted"
+  | "finance.invoice.line_amount_changed"
   | "finance.charge.added"
   | "finance.charge.voided"
   | "finance.uniform.item_created"

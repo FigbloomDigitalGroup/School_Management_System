@@ -273,6 +273,10 @@ const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker"
     finance_fee_categories: ["active", "name", "sort_order", "updated_at"],
     finance_fees: ["active", "applies_to", "archived_at", "category_id", "education_level", "form_level", "frequency", "name", "new_learners_only", "optional", "unit_count", "unit_period", "updated_at"],
     finance_invoices: ["due_on", "updated_at", "void_reason", "voided_at", "voided_by"],
+    // Migration 209 (owner decision 23 Dec 2026, "Edit" on a fee in the invoice window): a line's amount changes in place, under
+    // finance_invoice_line_amount_guard (whole shillings above zero, invoice live, not a line taken off, total never below paid or charges).
+    // Nothing else of a line is writable: its name, fee, heading, invoice and school stay as billed.
+    finance_invoice_lines: ["amount_minor"],
     finance_charges: ["void_reason", "voided_at", "voided_by"],
     // Migration 186: a price list item is edited by name, size, price, audience and active flag; a sale is only ever voided.
     finance_uniform_items: ["active", "applies_to", "education_level", "form_level", "name", "price_minor", "size_label", "updated_at"],
@@ -314,7 +318,8 @@ const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker"
 const FINANCE_NEVER_UPDATABLE: Array<[string, string[]]> = [
   ["finance_invoices", ["lines_minor", "charges_minor", "adjustments_minor", "total_minor", "paid_minor", "currency", "learner_id", "term_id", "tenant_id"]],
   ["finance_payments", ["amount_minor", "currency", "method", "reference", "msisdn", "invoice_id", "proof_id", "recorded_by", "tenant_id", "applied_minor", "unapplied_minor"]],
-  ["finance_invoice_lines", ["amount_minor", "name"]],
+  // amount_minor left this list in migration 209 (Edit a fee on an invoice; figbloom_app only, guarded; the worker has no finance UPDATE at all)
+  ["finance_invoice_lines", ["name", "fee_item_id", "invoice_id", "tenant_id", "category_name", "category_order", "missed_fees_run_id", "created_at"]],
   ["finance_invoice_adjustments", ["to_total_minor", "delta_minor", "reason", "kind", "discount_percent", "removed_line_id"]],
   ["jobs", ["tenant_id", "job_type", "payload", "idempotency_key", "enqueued_by_user_id", "attempts", "cancel_reason", "status", "leased_by", "lease_expires_at", "run_after", "last_error_code", "finished_at"]],
 ];
