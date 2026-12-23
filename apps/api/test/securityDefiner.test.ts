@@ -141,6 +141,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "device_tokens_mark_invalid(uuid,text)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only auto-revocation of expired/unregistered push tokens" },
   "notification_worker_active_devices(uuid[])": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only lookup of non-revoked device tokens for active members of app_current_tenant_id()" },
   "notification_worker_resolve_recipients(uuid[])": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only tenant-bound recipient validation and preference lookup" },
+  // Migration 201 (in-app notice to parents when a learner is marked absent, docs/SMS.md)
+  "attendance_absence_notice_emit(uuid,date,text,text)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only; writes the notification outbox row and its dispatch job for the live guardian accounts of ONE learner, only while THIS school's morning register still says absent and the day is the school's today; the worker has no INSERT on notification_outbox or jobs" },
   "storage_objects_before_insert()": { secdef: false, grantees: [], why: "trigger; generates server-owned tenant-prefixed object_key" },
   "storage_objects_before_update()": { secdef: false, grantees: [], why: "trigger; keeps storage object identity and key immutable and prevents un-deleting" },
   "worker_cleanup_abandoned_uploads(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded cleanup of abandoned pending uploads and expired artifacts" },

@@ -333,3 +333,9 @@ operator command `demo-logins` (run as the database owner) writes it. One new fu
 | `platform_sms_limit_set(uuid, integer)` | DEFINER (199), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | re-checks super admin (the route also needs a recent sign-in); sets one school's monthly limit (0 to 10,000,000) and writes `platform.sms.limit_updated` (ids and the two limits only) to the audit log in the same transaction |
 | `sms_settings_seed()` | DEFINER (199), trigger on `tenants`, `search_path = pg_catalog, pg_temp` | none (`REVOKE ALL`) | inserts the default settings row (limit 1000) for each school created |
 | `sms_messages_guard()` | trigger (199), not DEFINER | none | a log row only moves from `queued` to `sent` or `failed` |
+
+## Addendum 2026-12-23 — migration 201 (in-app notice to parents when a learner is marked absent, `docs/SMS.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `attendance_absence_notice_emit(uuid, date, text, text)` | DEFINER (201), `search_path = pg_catalog, pg_temp` | `figbloom_worker` | worker-only; for one learner of the CURRENT school it writes the notification outbox row (`absence:<learner>:<day>`, category `attendance`) and its `notification.dispatch` job for the live guardian accounts, but only while the school's morning register still says `absent` and the day is the school's own today; answers how many accounts were addressed (0 = nothing written). The worker has no `INSERT` on `notification_outbox` or `jobs`; its grants are unchanged |
