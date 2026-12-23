@@ -135,6 +135,7 @@ export function feeBalancesSpec(input: {
   const balance = groups.reduce((n, g) => n + g.balance, 0);
   return {
     title: "Fee balances",
+    rowNoun: ["learner", "learners"],
     subtitle: `${input.yearLabel} ${input.termLabel}${input.onlyClass ? ` · ${input.onlyClass}` : ""}${input.onlyOwing ? " · learners who owe" : " · all learners billed"}`.trim(),
     columns,
     groups: specGroups,

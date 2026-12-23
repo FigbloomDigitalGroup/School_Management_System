@@ -11,6 +11,7 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { pickTerm, pickYear, sortTerms, sortYears } from "./FeePeriodPick";
 import { NO_BAND, TRANSPORT_BILLED_NOTE, reportSummary, reportView, unpricedHeading } from "./TransportReportView";
 import { transportProblemHint } from "./TransportPricesView";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 const reportKey = (tenantId: string, ...parts: string[]) => [tenantId, "transport-report", ...parts].join(":");
 
@@ -21,6 +22,7 @@ const reportKey = (tenantId: string, ...parts: string[]) => [tenantId, "transpor
  * invoice counts are the status of the whole invoice. Reading needs the Finance read right; the API decides, and its refusal is shown as it is said.
  */
 export function TransportReport() {
+  const back = useReportsBack();
   const navigate = useNavigate();
   const { tenant } = useTenantSession();
 
@@ -45,6 +47,7 @@ export function TransportReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow={year ? `Fees · ${year.label}` : "Fees"}
         title="Transport report"
         blurb="What transport billed for a term, by route and fare band, and the riders who cannot be priced."

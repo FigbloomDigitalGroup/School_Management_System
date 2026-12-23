@@ -111,6 +111,7 @@ export function attendanceByClassSpec(o: ByClassOptions): ReportSpec<LearnerRow>
 
   return {
     title: "Attendance by class",
+    rowNoun: ["learner", "learners"],
     subtitle: [rangeWords(o.from, o.to), o.classLabel ?? "all classes"].join(" · "),
     columns,
     groups,

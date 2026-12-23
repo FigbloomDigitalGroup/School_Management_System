@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { ReportLibrary } from "../components/report/ReportLibrary";
-import { REPORT_GROUPS, groupReportEntries, type ReportEntry } from "../components/report/reportCatalog";
+import { REPORT_GROUPS, filterReportEntries, groupReportEntries, type ReportEntry } from "../components/report/reportCatalog";
 import { reportEntries as existingEntries } from "../api/pages/reports-existing.pages";
 
 const e = (path: string, title: string, group: ReportEntry["group"]): ReportEntry => ({ path, title, blurb: `${title} blurb`, group });
@@ -56,5 +56,46 @@ describe("ReportLibrary", () => {
 
   it("draws nothing when there are no reports", () => {
     expect(html([])).toBe("");
+  });
+
+  it("has a labelled search and a choice of area, each area with its count", () => {
+    const out = html([e("admin/a", "Arrears", "Finance"), e("admin/b", "Balances", "Finance"), e("admin/z", "Absentees", "Attendance")]);
+    expect(out).toContain("Find a report");
+    expect(out).toContain('type="search"');
+    expect(out).toMatch(/All areas<span[^>]*>3</);
+    expect(out).toMatch(/Finance<span[^>]*>2</);
+    expect(out).toMatch(/Attendance<span[^>]*>1</);
+    expect(out).toContain('aria-pressed="true"');
+    expect(out).toContain("3 reports");
+  });
+});
+
+describe("filterReportEntries", () => {
+  const list = [
+    { path: "admin/fee-balances", title: "Fee balances", blurb: "Who owes what for a term, by class.", group: "Finance" as const },
+    { path: "admin/absentees", title: "Daily absentee list", blurb: "Who was absent, late or excused on a day.", group: "Attendance" as const },
+    { path: "admin/class-list", title: "Class lists", blurb: "Who is in each class.", group: "People and operations" as const },
+  ];
+
+  it("keeps every report for an empty search and every area", () => {
+    expect(filterReportEntries(list, "")).toHaveLength(3);
+    expect(filterReportEntries(list, "   ")).toHaveLength(3);
+  });
+
+  it("finds a word in the title, the line or the area, in any case", () => {
+    expect(filterReportEntries(list, "ABSENT").map((x) => x.title)).toEqual(["Daily absentee list"]);
+    expect(filterReportEntries(list, "owes").map((x) => x.title)).toEqual(["Fee balances"]);
+    expect(filterReportEntries(list, "finance").map((x) => x.title)).toEqual(["Fee balances"]);
+  });
+
+  it("needs every word typed, in any order", () => {
+    expect(filterReportEntries(list, "class fee").map((x) => x.title)).toEqual(["Fee balances"]);
+    expect(filterReportEntries(list, "class").map((x) => x.title)).toEqual(["Fee balances", "Class lists"]);
+    expect(filterReportEntries(list, "class nothing")).toEqual([]);
+  });
+
+  it("keeps one area when one is chosen", () => {
+    expect(filterReportEntries(list, "", "Attendance").map((x) => x.title)).toEqual(["Daily absentee list"]);
+    expect(filterReportEntries(list, "class", "People and operations").map((x) => x.title)).toEqual(["Class lists"]);
   });
 });

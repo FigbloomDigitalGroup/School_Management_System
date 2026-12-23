@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
 import { ReportTable } from "../../components/report/ReportTable";
-import { Button } from "../../components/ui/Button";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useTenantSession } from "../../lib/sessionContext";
 import { ALL_CLASSES, NO_CLASS, NO_CLASS_HEADING, classListSpec, learnersWithoutClass } from "./ClassListReportView";
 import { usePeopleRosterQuery } from "./PeopleReportData";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 /**
  * Class lists (admin/class-list-report): a numbered list of the learners in a class, or every class, one class to a printed page. It reads the
@@ -16,7 +16,7 @@ import { usePeopleRosterQuery } from "./PeopleReportData";
  * CSV come from the same list. The logic is in ClassListReportView.ts; the API decides who may read the roster, and says so when it refuses.
  */
 export function ClassListReport() {
-  const navigate = useNavigate();
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const q = usePeopleRosterQuery(tenant.id);
   const [pick, setPick] = useState(ALL_CLASSES);
@@ -30,15 +30,11 @@ export function ClassListReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="People"
         title="Class lists"
         blurb="Who is in each class: admission number, name, gender and day or boarder. Print one class, or every class with each on its own page."
-        actions={
-          <>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/reports`)}>All reports</Button>
-            <ReportActions spec={spec} schoolName={tenant.name} fileParts={[tenant.name, "class list", pickLabel]} csvGroupLabel="Class" breakBetweenGroups numbered />
-          </>
-        }
+        actions={<ReportActions spec={spec} schoolName={tenant.name} fileParts={[tenant.name, "class list", pickLabel]} csvGroupLabel="Class" breakBetweenGroups numbered />}
       />
       <div className="grid gap-4 px-7 py-6">
         {q.error && <SectionError boxed what="load the learners" error={q.error} onRetry={q.retry} />}

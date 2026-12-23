@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { defaultReportCardOptions, fetchClassRoster, fetchExamSetPapers, fetchExamsForTerm, fetchReportCardSetup, gradingSchemeFor } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
@@ -12,6 +12,7 @@ import { useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import { loadClassMarks } from "./ClassResultsSheetData";
 import { classSheet, classSheetSpec, type SheetPaper } from "./ClassResultsSheetView";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 /**
  * Class results sheet (admin/class-results, School reports > All reports): for a published exam and a class, every learner with a column per
@@ -20,6 +21,7 @@ import { classSheet, classSheetSpec, type SheetPaper } from "./ClassResultsSheet
  * (ClassResultsSheetView). The API decides who may read the marks and the roster; its refusal is shown as said.
  */
 export function ClassResultsSheet() {
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const key = (...parts: string[]) => [tenant.id, "class-results", ...parts].join(":");
   const period = useReportPeriod(tenant.id, "class-results");
@@ -30,7 +32,9 @@ export function ClassResultsSheet() {
     () => (examsQ.data ?? []).filter((e) => e.published_at !== null).sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? "") || a.name.localeCompare(b.name)),
     [examsQ.data],
   );
-  const [pickedExamId, setPickedExamId] = useState<string | null>(null);
+  // an exam and a class can be named in the address (?exam=<id>&class=<id>): School reports opens a class's results from its overview this way
+  const [searchParams] = useSearchParams();
+  const [pickedExamId, setPickedExamId] = useState<string | null>(() => searchParams.get("exam"));
   const exam = published.find((e) => e.id === pickedExamId) ?? published[0] ?? null;
 
   const papersQ = useQuery(exam ? key("papers", exam.id) : null, () => fetchExamSetPapers(exam!.id), { staleTime: 30_000 });
@@ -44,7 +48,7 @@ export function ClassResultsSheet() {
     const unknown = [...withPapers].filter(([id]) => !known.some((c) => c.id === id)).map(([id, name]) => ({ id, name, level: null as string | null }));
     return [...known, ...unknown];
   }, [papersQ.data, setupQ.data]);
-  const [pickedClassId, setPickedClassId] = useState<string | null>(null);
+  const [pickedClassId, setPickedClassId] = useState<string | null>(() => searchParams.get("class"));
   const cls = classes.find((c) => c.id === pickedClassId) ?? classes[0] ?? null;
   const scheme = cls?.level ? gradingSchemeFor(tenant.country, cls.level as Parameters<typeof gradingSchemeFor>[1]) : null;
 
@@ -84,6 +88,7 @@ export function ClassResultsSheet() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow={period.year ? `Academic reports · ${period.year.label}` : "Academic reports"}
         title="Class results sheet"
         blurb="One published exam for a class: each learner's mark in every subject, with total, mean, grade and class position, in merit order."
@@ -102,7 +107,7 @@ export function ClassResultsSheet() {
 
         {!error && period.year !== null && (
           <div className="flex flex-wrap items-end gap-x-5 gap-y-3 text-[12.5px]">
-            <ReportPeriodPicker period={period} />
+            <ReportPeriodPicker period={period} stacked />
             {published.length > 0 && (
               <div className="w-[220px]">
                 <SelectField id="cr-exam" label="Exam" value={exam?.id ?? ""} onChange={(e) => { setPickedExamId(e.target.value); setPickedClassId(null); }} options={published.map((e) => ({ value: e.id, label: e.name }))} />

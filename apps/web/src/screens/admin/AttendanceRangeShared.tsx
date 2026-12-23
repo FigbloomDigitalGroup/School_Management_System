@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { today, type PercentageMode } from "@figbloom/shared";
 import { ReportPeriodPicker, useReportPeriod, type ReportPeriod } from "../../components/report/ReportPeriod";
-import { TextField } from "../../components/ui/Field";
+import { SelectField, TextField } from "../../components/ui/Field";
 import { useTenantSession } from "../../lib/sessionContext";
 import {
   classNameOf, defaultRange, learnerRows, rangeProblem, sortClasses, type AttendanceDirectory, type DirClass, type LearnerRow,
@@ -47,7 +48,8 @@ export function useRangeReport(scope: string): RangeReportState {
   // the dates follow the term until the person types others; a different term goes back to its own dates
   const termKey = period.term?.id ?? "none";
   const [custom, setCustom] = useState<{ termKey: string; from: string; to: string } | null>(null);
-  const [pickedClass, setPickedClass] = useState("");
+  const [searchParams] = useSearchParams();
+  const [pickedClass, setPickedClass] = useState(() => searchParams.get("class") ?? "");
   const defaults = useMemo(
     () => defaultRange(period.term ? { startsOn: period.term.starts_on, endsOn: period.term.ends_on } : null, todayText),
     [period.term, todayText],
@@ -101,24 +103,22 @@ export function useRangeReport(scope: string): RangeReportState {
 export function RangeFilters({ s, idPrefix, children }: { s: RangeReportState; idPrefix: string; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
-      <ReportPeriodPicker period={s.period} />
+      <ReportPeriodPicker period={s.period} stacked />
       <div className="w-40">
         <TextField id={`${idPrefix}-from`} label="From" type="date" value={s.from} max={s.todayText} onChange={(e) => s.setFrom(e.target.value)} />
       </div>
       <div className="w-40">
         <TextField id={`${idPrefix}-to`} label="To" type="date" value={s.to} max={s.todayText} onChange={(e) => s.setTo(e.target.value)} />
       </div>
-      <label className="grid gap-1 text-[12.5px]">
-        <span className="font-semibold">Class</span>
-        <select
+      <div className="w-[190px]">
+        <SelectField
+          id={`${idPrefix}-class`}
+          label="Class"
           value={s.classId ?? ""}
           onChange={(e) => s.setClassId(e.target.value)}
-          className="rounded-md border border-[#D3DAD5] bg-white px-2.5 py-2 text-[13px]"
-        >
-          <option value="">All classes</option>
-          {s.classOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-      </label>
+          options={[{ value: "", label: "All classes" }, ...s.classOptions.map((c) => ({ value: c.id, label: c.name }))]}
+        />
+      </div>
       {children}
     </div>
   );

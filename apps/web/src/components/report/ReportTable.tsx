@@ -1,11 +1,18 @@
-import type { ReportAlign, ReportSpec } from "../../lib/reportOutput";
+import { useMemo } from "react";
+import { reportNoWrapColumns, reportRowCountText, type ReportAlign, type ReportSpec } from "../../lib/reportOutput";
 
 const ALIGN: Record<ReportAlign, string> = { left: "text-left", right: "text-right", center: "text-center" };
+// A right-aligned column holds figures (money, counts, percentages): their digits are set the same width, so a column of amounts lines up on
+// the units. A figure, and any short value, stays on one line (reportNoWrapColumns): "KSh 13,250" never breaks at its space, nor "ADM-1007".
+const cellClass = (align: ReportAlign | undefined, noWrap: boolean | undefined) =>
+  `${ALIGN[align ?? "left"]}${align === "right" ? " tabular-nums" : ""}${noWrap ? " whitespace-nowrap" : ""}`;
 
 /**
- * A report on the screen, drawn from the same spec that is printed and downloaded: a card per group (heading, rows, totals line) in the
- * look of the other report tables. A column may give `render` for a richer cell; otherwise its `text` is shown. Wide tables scroll
- * sideways inside their card.
+ * A report on the screen, drawn from the same spec that is printed and downloaded: a band per group (heading and row count), the column
+ * headings, the rows and the group's totals line, in the look of the other report tables. All the groups are one table, so a column is as
+ * wide in "Form 2 West" as in "Form 1 East" and the figures line up from one class to the next; when room is short the browser wraps the long
+ * text (a title, a reason) before a figure. A column may give `render` for a richer cell; otherwise its `text` is shown. A wide table scrolls
+ * sideways inside its card.
  */
 export function ReportTable<T>({ spec, rowKey, empty, minWidth = "560px" }: {
   spec: ReportSpec<T>;
@@ -14,6 +21,7 @@ export function ReportTable<T>({ spec, rowKey, empty, minWidth = "560px" }: {
   empty: { title: string; body?: string };
   minWidth?: string;
 }) {
+  const noWrap = useMemo(() => reportNoWrapColumns(spec), [spec]);
   const none = spec.groups.every((g) => g.rows.length === 0);
   if (none) {
     return (
@@ -23,45 +31,49 @@ export function ReportTable<T>({ spec, rowKey, empty, minWidth = "560px" }: {
       </div>
     );
   }
+  const span = spec.columns.length;
   return (
-    <div className="grid gap-4">
-      {spec.groups.map((g, gi) => (
-        <div key={g.heading ?? gi} className="overflow-x-auto rounded-lg border border-line bg-white">
-          {g.heading !== undefined && g.heading !== "" && (
-            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line bg-sunken px-4 py-2.5">
-              <h3 className="text-[13px] font-semibold">{g.heading}</h3>
-              <span className="text-[12px] text-ink-muted">{g.rows.length.toLocaleString()} {g.rows.length === 1 ? "row" : "rows"}</span>
-            </div>
-          )}
-          {g.rows.length === 0 ? (
-            <p className="px-4 py-3 text-[12.5px] text-ink-muted">Nothing to list.</p>
-          ) : (
-            <table className="w-full border-collapse text-left text-[13px]" style={{ minWidth }}>
-              <thead>
-                <tr className="border-b border-line text-[11.5px] font-semibold text-ink-muted">
-                  {spec.columns.map((c) => <th key={c.key} scope="col" className={`px-4 py-2 ${ALIGN[c.align ?? "left"]}`}>{c.header}</th>)}
+    <div className="overflow-x-auto rounded-lg border border-line bg-white">
+      <table className="w-full border-collapse text-left text-[13px]" style={{ minWidth }}>
+        {spec.groups.map((g, gi) => {
+          const headed = g.heading !== undefined && g.heading !== "";
+          return (
+            <tbody key={g.heading ?? gi}>
+              {headed && (
+                <tr className={`bg-sunken ${gi > 0 ? "border-t-[3px] border-line" : ""}`}>
+                  <th scope="colgroup" colSpan={span} className="px-4 py-2.5 text-left font-normal">
+                    <span className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-[13px] font-semibold">{g.heading}</span>
+                      <span className="text-[12px] text-ink-muted">{reportRowCountText(g.rows.length, spec.rowNoun)}</span>
+                    </span>
+                  </th>
                 </tr>
-              </thead>
-              <tbody>
-                {g.rows.map((row, ri) => (
-                  <tr key={rowKey(row, gi, ri)} className="border-b border-line-soft last:border-0">
-                    {spec.columns.map((c) => (
-                      <td key={c.key} className={`px-4 py-2 text-[12.5px] ${ALIGN[c.align ?? "left"]}`}>{c.render ? c.render(row) : c.text(row)}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-              {g.totals && (
-                <tfoot>
-                  <tr className="border-t border-line bg-sunken font-semibold">
-                    {spec.columns.map((c, ci) => <td key={c.key} className={`px-4 py-2 text-[12.5px] ${ALIGN[c.align ?? "left"]}`}>{g.totals?.[ci] ?? ""}</td>)}
-                  </tr>
-                </tfoot>
               )}
-            </table>
-          )}
-        </div>
-      ))}
+              {g.rows.length === 0 ? (
+                <tr><td colSpan={span} className="px-4 py-3 text-[12.5px] text-ink-muted">Nothing to list.</td></tr>
+              ) : (
+                <>
+                  <tr className="border-y border-line text-[11.5px] font-semibold text-ink-muted">
+                    {spec.columns.map((c) => <th key={c.key} scope="col" className={`px-4 py-2 ${ALIGN[c.align ?? "left"]}`}>{c.header}</th>)}
+                  </tr>
+                  {g.rows.map((row, ri) => (
+                    <tr key={rowKey(row, gi, ri)} className="border-b border-line-soft hover:bg-page">
+                      {spec.columns.map((c, ci) => (
+                        <td key={c.key} className={`px-4 py-2 text-[12.5px] ${cellClass(c.align, noWrap[ci])}`}>{c.render ? c.render(row) : c.text(row)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                  {g.totals && (
+                    <tr className="border-t border-line bg-sunken font-semibold">
+                      {spec.columns.map((c, ci) => <td key={c.key} className={`px-4 py-2 text-[12.5px] ${cellClass(c.align, c.align === "right")}`}>{g.totals?.[ci] ?? ""}</td>)}
+                    </tr>
+                  )}
+                </>
+              )}
+            </tbody>
+          );
+        })}
+      </table>
     </div>
   );
 }

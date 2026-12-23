@@ -11,6 +11,7 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import { resolveScope, scopeOptions, subjectAnalysisSpec, type AnalysisClass } from "./SubjectAnalysisView";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 /**
  * Subject analysis (admin/subject-analysis, School reports > All reports): for a published exam, each subject's learners marked, mean, highest,
@@ -18,6 +19,7 @@ import { resolveScope, scopeOptions, subjectAnalysisSpec, type AnalysisClass } f
  * grades them the way Performance does (SubjectAnalysisView). The API decides who may read the marks; its refusal is shown as said.
  */
 export function SubjectAnalysis() {
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const key = (...parts: string[]) => [tenant.id, "subject-analysis", ...parts].join(":");
   const period = useReportPeriod(tenant.id, "subject-analysis");
@@ -66,6 +68,7 @@ export function SubjectAnalysis() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow={period.year ? `Academic reports · ${period.year.label}` : "Academic reports"}
         title="Subject analysis"
         blurb="For a published exam: how many learners were marked in each subject, the mean, the highest and lowest mark, and the marks in each grade band."
@@ -84,7 +87,7 @@ export function SubjectAnalysis() {
 
         {!error && period.year !== null && (
           <div className="flex flex-wrap items-end gap-x-5 gap-y-3 text-[12.5px]">
-            <ReportPeriodPicker period={period} />
+            <ReportPeriodPicker period={period} stacked />
             {exams.length > 0 && (
               <div className="w-[220px]">
                 <SelectField id="sa-exam" label="Exam" value={exam?.id ?? ""} onChange={(e) => { setPickedExamId(e.target.value); setPickedScope(null); }} options={exams.map((e) => ({ value: e.id, label: e.name }))} />

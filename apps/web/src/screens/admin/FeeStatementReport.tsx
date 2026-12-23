@@ -12,6 +12,7 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { feeStatementSpec, statementTotals } from "./FeeStatementReportView";
 import { balanceText, countOf } from "./financeReportText";
 import { fetchLearnerStatement } from "./financeReportData";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 const key = (tenantId: string, ...parts: string[]) => [tenantId, "fee-statement", ...parts].join(":");
 
@@ -44,6 +45,7 @@ function linkedLearner(state: unknown): FoundLearner | null {
  * starts on that learner.
  */
 export function FeeStatementReport() {
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const location = useLocation();
   const [typed, setTyped] = useState("");
@@ -61,6 +63,7 @@ export function FeeStatementReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="Fees"
         title="Learner fee statement"
         blurb="Every invoice and payment for one learner, across all terms, with a running balance. Print it to hand to a parent."

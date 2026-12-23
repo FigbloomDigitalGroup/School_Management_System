@@ -188,6 +188,7 @@ export function paymentsListSpec(v: CollectionsView, country: string): ReportSpe
   for (const l of v.lines) byDay.set(l.date, [...(byDay.get(l.date) ?? []), l]);
   return {
     title: "Payments received",
+    rowNoun: ["payment", "payments"],
     subtitle: `${rangeText(v)} · ${countOf(v.count, "payment")}`,
     columns,
     groups: [...byDay.entries()].map(([date, rows]) => ({
