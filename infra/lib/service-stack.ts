@@ -170,6 +170,8 @@ export class ServiceStack extends Stack {
         MPESA_CREDENTIALS_KEY: secret(data.mpesaCredentialsKey),
         MPESA_CALLBACK_SECRET: secret(data.mpesaCallbackSecret),
         RESEND_API_KEY: secret(data.resendApiKey),
+        // Texts to parents through Celcom Africa (apps/api/docs/SMS.md). Empty fields = SMS off.
+        CELCOM_SMS_CONFIG: secret(data.smsCelcom),
       },
       portMappings: [{ containerPort: settings.api.port }],
       stopTimeout: Duration.seconds(30),
@@ -271,6 +273,8 @@ export class ServiceStack extends Stack {
       secrets: {
         WORKER_DB_PASSWORD: secret(data.workerDbPassword),
         MPESA_CREDENTIALS_KEY: secret(data.mpesaCredentialsKey),
+        // The worker sends announcement texts (job announcement.sms).
+        CELCOM_SMS_CONFIG: secret(data.smsCelcom),
       },
       stopTimeout: Duration.seconds(30),
       linuxParameters: linuxParameters("WorkerLinux"),
