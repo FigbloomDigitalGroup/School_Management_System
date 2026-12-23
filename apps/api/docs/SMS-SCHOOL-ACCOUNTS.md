@@ -39,7 +39,7 @@ recommended answer each, and said "start". The recommended answers are therefore
 CHECKs: connected (`disconnected_at IS NULL`) rows have both secrets, disconnected rows have neither; `verified_at` only on a
 connected row.
 
-RLS ENABLE + FORCE; `SELECT` policies `tenant_id = app_current_tenant_id()` for `figbloom_app` and `figbloom_worker` (the worker
+RLS ENABLE + FORCE; tenant policies (`tenant_id = app_current_tenant_id()` on USING and WITH CHECK, as the RLS catalogue tests require) for `figbloom_app` and `figbloom_worker` (the worker
 sends announcement texts); the owner-only policy (as in 199). **Grants: `SELECT` only** for both runtime roles. Every write goes
 through the definer functions below, which check the actor is a platform `super_admin` (as `platform_sms_limit_set` does) and
 write `security_audit_events` (tenant_id NULL, `detail.tenantId`; provider and sender name only, never a key, never ciphertext).

@@ -51,11 +51,13 @@ CREATE TABLE public.sms_connections (
 ALTER TABLE public.sms_connections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.sms_connections FORCE ROW LEVEL SECURITY;
 
--- The API and the worker (it sends the announcement texts) read their own school's row. Nothing else: no policy for any write.
-CREATE POLICY sms_connections_tenant ON public.sms_connections FOR SELECT TO figbloom_app
-  USING (tenant_id = app_current_tenant_id());
-CREATE POLICY sms_connections_worker ON public.sms_connections FOR SELECT TO figbloom_worker
-  USING (tenant_id = app_current_tenant_id());
+-- The API and the worker (it sends the announcement texts) see only their own school's row. The policies are the usual tenant predicate on
+-- both USING and WITH CHECK (as for sms_settings in 199, and as the RLS catalogue tests require of every runtime policy), but the GRANTs below
+-- are SELECT only: neither role can write a row at all.
+CREATE POLICY sms_connections_tenant ON public.sms_connections FOR ALL TO figbloom_app
+  USING (tenant_id = app_current_tenant_id()) WITH CHECK (tenant_id = app_current_tenant_id());
+CREATE POLICY sms_connections_worker ON public.sms_connections FOR ALL TO figbloom_worker
+  USING (tenant_id = app_current_tenant_id()) WITH CHECK (tenant_id = app_current_tenant_id());
 -- the table owner (the definer functions below, run as the owner) is the only writer
 CREATE POLICY sms_connections_owner ON public.sms_connections FOR ALL TO PUBLIC
   USING (current_user = (SELECT pg_get_userbyid(c.relowner) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

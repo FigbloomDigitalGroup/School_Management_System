@@ -26,7 +26,9 @@ import { financeHarness } from "./support/financeHarness.js";
  * | platform/figbloomUsers.ts         | 1 | Platform POST /users answered without a user sub    | operational | no: only the figbloom-backfill operator script calls it, and its main() catches and reports |
  * | modules/identity/password.ts      | 1 | crypto.argon2 unavailable (Node < 24.7)            | startup/environment | no |
  * | modules/storage/storageProvider.ts| 2 | S3 provider built with neither static keys nor a credentials provider; signing with static keys that are not there | invariant | no: storageProviderFromEnv builds it only when one of the two exists, and signs with static keys only when they are set |
+ * | modules/sms/credentials.ts        | 3 | SMS credentials key not configured; a stored SMS secret is unreadable (twice) | invariant / operational | no: the PUT route checks the key first (503 not_configured); an unreadable secret is caught in source.ts decryptSmsConnectionKeys, logged without any value, and the school's texts stay not_configured until the keys are saved again |
  * | modules/sms/service.ts            | 1 | a text that is empty after GSM-7 cleaning (programming error in the caller) | invariant | no: callers build the text from their own data |
+ * | modules/sms/source.ts             | 1 | no credentials key, thrown inside decryptSmsConnectionKeys' own try | invariant | no: caught in the same function (returns null) |
  * | src/worker/index.ts               | 1 | worker configuration                               | startup     | n/a (not an HTTP path) |
  */
 const EXPECTED: Record<string, number> = {
@@ -51,7 +53,9 @@ const EXPECTED: Record<string, number> = {
   "modules/finance/payheroProvider.ts": 4,
   "modules/inventory/inventory.ts": 1, // database bigint outside JS safe range; the write path cannot create this condition
   "modules/identity/password.ts": 1,
+  "modules/sms/credentials.ts": 3, // migration 211: key unset (the PUT route checks smsConnectionsAvailable first: 503 not_configured); an unreadable stored SMS secret x2 (caught in source.ts decryptSmsConnectionKeys: logged without a value, the school's texts are not_configured until the keys are saved again)
   "modules/sms/service.ts": 1, // programming error: a caller passed a text that is empty once cleaned (callers build the text from their own data; no request supplies it)
+  "modules/sms/source.ts": 1, // migration 211: "no key" thrown INSIDE decryptSmsConnectionKeys' own try and caught there (logged as key_missing, returns null); never leaves the function
   "modules/storage/storageProvider.ts": 2, // programming errors: an S3 provider without any credentials source; the env builder never creates one
   "platform/figbloomUsers.ts": 1, // Platform POST /users answered without a sub; only the operator backfill script calls it
   "worker/index.ts": 1,
