@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  apiInviteGuardian, apiRevokeGuardianInvitation, apiSetGuardianEmail, guardianEmailProblem, guardianInviteMethod, userMessage,
-  type GuardianInvitation, type InvitationSent, type LearnerGuardianContact,
+  apiInviteGuardian, apiRevokeGuardianInvitation, apiSetGuardianEmail, apiSmsStatus, guardianEmailProblem, guardianInviteMethod, userMessage,
+  type GuardianInvitation, type InvitationSent, type LearnerGuardianContact, type SmsInviteReason,
 } from "@figbloom/shared";
 import { Button } from "../ui/Button";
 import { TextField } from "../ui/Field";
@@ -89,6 +89,69 @@ function AddGuardianEmail({ tenantId, guardian, onSaved, toast }: {
   );
 }
 
+/** Why a text did not go, in words for the school office. */
+export function smsReasonText(reason: SmsInviteReason | undefined): string {
+  switch (reason) {
+    case "refused_limit": return "The school has used all its texts for this month.";
+    case "invalid_number": return "The phone number on file is not a Kenyan mobile number.";
+    case "failed": return "The text could not be sent.";
+    default: return "Texts are not set up on this system.";
+  }
+}
+
+type SentInvite = InvitationSent & { method: "email" | "sms"; phoneHint?: string | null; smsReason?: SmsInviteReason };
+
+/** What the office sees right after inviting: where the invitation went, or the one-time code to hand over. Never a code for a texted link. */
+export function SentNotice({ sent, origin }: { sent: SentInvite; origin: string }) {
+  if (sent.delivery === "sms_sent") {
+    return (
+      <span role="status" data-testid="texted-notice" className="text-[12px] text-ink-muted">
+        Texted to {sent.phoneHint ?? "their phone"}. They open the link, choose a password and are texted a login ID. It works once and ends {shortDate(sent.expiresAt)}. There is no code to hand over.
+      </span>
+    );
+  }
+  if (sent.delivery === "sent") {
+    return (
+      <span role="status" className="text-[12px] text-ink-muted">
+        Sent by {sent.method === "email" ? "e-mail" : "SMS"}. It works once and ends {shortDate(sent.expiresAt)}.
+      </span>
+    );
+  }
+  return (
+    <span className="grid gap-1.5">
+      <span role="status" className="text-[12px] text-warn-ink">
+        {sent.method === "sms" ? smsReasonText(sent.smsReason) : sent.delivery === "failed" ? "The message could not be sent." : "Messages are not set up on this system, so nothing was sent."} Give them this code yourself.
+        {" "}They enter it at {`${origin}/accept-invite`}, with {sent.method === "email" ? "the e-mail address" : "the phone number"} you have for them.
+        {sent.method === "sms" && " A code handed over like this only works for someone who already has an account and is signed in."}
+      </span>
+      {sent.token && <OneTimeValue label="Invitation code" value={sent.token} note={`Works once, ends ${shortDate(sent.expiresAt)}. Shown only now.`} />}
+    </span>
+  );
+}
+
+/** The note under the invite button for a guardian known only by phone. */
+export function SmsOnlyNote({ name, smsOn }: { name: string; smsOn: boolean }) {
+  return (
+    <span data-testid="sms-only-note" className="text-[12px] text-ink-faint">
+      {smsOn
+        ? `Only a phone number is on file for ${name}. The invitation link is texted to it; they open it, choose a password and are texted a login ID to sign in with. No e-mail address is needed.`
+        : `Only a phone number is on file for ${name}, and texts are off or used up here. A code handed over by hand can only be accepted by someone who already has an account. Add an e-mail address so they can be invited to make one.`}
+    </span>
+  );
+}
+
+/** True when this school can send texts now (SMS is set up and the month's texts are not all used). */
+function useSmsOn(tenantId: string, wanted: boolean): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    void apiSmsStatus(tenantId).then((s) => { if (live) setOn(s.configured && s.remaining > 0); }, () => { if (live) setOn(false); });
+    return () => { live = false; };
+  }, [tenantId, wanted]);
+  return on;
+}
+
 /**
  * Invite one guardian of one learner to sign in (the new API: an invitation per guardian record and learner, by e-mail or SMS),
  * send it again (a new invitation replaces the open one) or cancel the open one. When the message could not be sent (no provider
@@ -105,8 +168,9 @@ export function GuardianInviteControl({ tenantId, learnerId, guardian, pending, 
   toast: ToastFn;
 }) {
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<(InvitationSent & { method: "email" | "sms" }) | null>(null);
+  const [sent, setSent] = useState<SentInvite | null>(null);
   const method = guardianInviteMethod(guardian);
+  const smsOn = useSmsOn(tenantId, method === "sms");
 
   async function send() {
     if (!method) return;
@@ -149,7 +213,9 @@ export function GuardianInviteControl({ tenantId, learnerId, guardian, pending, 
     <span className="grid gap-1.5">
       <span className="flex flex-wrap items-center gap-2">
         {pending && !sent && (
-          <span className="text-[12px] text-ink-muted">Invited ({pending.contactHint}), open until {shortDate(pending.expiresAt)}.</span>
+          <span className="text-[12px] text-ink-muted">
+            {pending.method === "sms" && pending.deliveryStatus === "sent" ? `Texted to ${pending.contactHint}` : `Invited (${pending.contactHint})`}, open until {shortDate(pending.expiresAt)}.
+          </span>
         )}
         <Button disabled={busy} onClick={() => void send()} aria-label={`${pending ? "Send again to" : "Invite"} ${guardian.full_name}`}>
           {busy ? "Sending…" : pending ? "Send again" : `Invite by ${method === "email" ? "e-mail" : "SMS"}`}
@@ -158,26 +224,11 @@ export function GuardianInviteControl({ tenantId, learnerId, guardian, pending, 
       </span>
       {method === "sms" && (
         <span className="grid gap-1.5">
-          <span data-testid="sms-only-note" className="text-[12px] text-ink-faint">
-            Only a phone number is on file for {guardian.full_name}. A phone invitation can only be accepted by someone who already has an account on this system,
-            and an account cannot be made from a phone number alone. Add an e-mail address so they can be invited to make one.
-          </span>
-          <AddGuardianEmail tenantId={tenantId} guardian={guardian} onSaved={onChanged} toast={toast} />
+          <SmsOnlyNote name={guardian.full_name} smsOn={smsOn} />
+          {!smsOn && <AddGuardianEmail tenantId={tenantId} guardian={guardian} onSaved={onChanged} toast={toast} />}
         </span>
       )}
-      {sent && (sent.delivery === "sent" ? (
-        <span role="status" className="text-[12px] text-ink-muted">
-          Sent by {sent.method === "email" ? "e-mail" : "SMS"}. It works once and ends {shortDate(sent.expiresAt)}.
-        </span>
-      ) : (
-        <span className="grid gap-1.5">
-          <span role="status" className="text-[12px] text-warn-ink">
-            {sent.delivery === "failed" ? "The message could not be sent." : "Messages are not set up on this system, so nothing was sent."} Give them this code yourself.
-            {" "}They enter it at {`${window.location.origin}/accept-invite`}, with {sent.method === "email" ? "the e-mail address" : "the phone number"} you have for them.
-          </span>
-          {sent.token && <OneTimeValue label="Invitation code" value={sent.token} note={`Works once, ends ${shortDate(sent.expiresAt)}. Shown only now.`} />}
-        </span>
-      ))}
+      {sent && <SentNotice sent={sent} origin={window.location.origin} />}
     </span>
   );
 }

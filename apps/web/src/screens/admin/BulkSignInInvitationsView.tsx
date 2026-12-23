@@ -93,7 +93,11 @@ export function ResultsTable({ kind, results, names }: { kind: BulkKind; results
   const delivery = (g: ReturnType<typeof groupResults>[number]): string[] => {
     if (g.outcome !== "created" || kind === "learners") return [];
     const found = new Set(results.filter((r) => g.personIds.includes(r.personId) && r.delivery).map((r) => r.delivery!));
-    return [...found].map(deliveryText);
+    const lines = [...found].map(deliveryText);
+    // "Texted to ***123" for each guardian whose link was texted (the number with all but its last three digits hidden).
+    const hints = results.filter((r) => g.personIds.includes(r.personId) && r.delivery === "texted" && r.phoneHint).map((r) => r.phoneHint!);
+    if (hints.length > 0) lines.push(`Texted to ${hints.slice(0, 8).join(", ")}${hints.length > 8 ? ` and ${hints.length - 8} more` : ""}`);
+    return lines;
   };
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-white">
@@ -169,13 +173,18 @@ export function LearnerSlip({ logins, names, title, scopeNote }: { logins: reado
 }
 
 /** Links the system could not e-mail (e-mail is off here): shown once, to the administrator, so they can be handed over. */
-export function LinksOnce({ links, names, origin }: { links: readonly InviteLink[]; names: ReadonlyMap<string, string>; origin: string }) {
+export function LinksOnce({ links, names, origin, textNote }: { links: readonly InviteLink[]; names: ReadonlyMap<string, string>; origin: string; textNote?: boolean }) {
   return (
     <section className="rounded-lg border border-line bg-white p-4" aria-label="Invitation links to hand over">
       <h2 className="text-body font-semibold">Invitation links to hand over</h2>
       <p className="mt-1 text-[12px] font-semibold text-warn-ink">
         E-mail is off on this system, so these invitations were not sent. Each link works once and is shown only here, only now. Copy them before you leave this page.
       </p>
+      {textNote && (
+        <p className="mt-1 text-[12px] text-ink-muted">
+          Some of these are for guardians whose text could not be sent (texts are off, the school has no texts left, or the number is not a Kenyan mobile). A link handed over by hand only works for someone who already has an account and is signed in.
+        </p>
+      )}
       <div className="mt-3 grid gap-3">
         {links.map((l) => (
           <OneTimeValue key={l.personId} label={names.get(l.personId) ?? "Unknown person"} value={acceptInviteLink(origin, l.token)} note={`Expires ${shortDate(l.expiresAt)}`} />

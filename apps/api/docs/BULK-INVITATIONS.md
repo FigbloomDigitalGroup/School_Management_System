@@ -191,8 +191,14 @@ too (finding bulk-3, an owner choice: suppressing them would need copies of the 
 - **bulk-1.** A staff invitation records no delivery status, so a failed e-mail is visible only in the answer.
 - **bulk-2.** No bulk reset of learner passwords (single reset exists; needs a recently confirmed password).
 - **bulk-3.** Per-person audit events remain besides the batch event (reuse over suppression).
-- **bulk-4.** Guardians known only by phone cannot be invited in bulk (a phone invitation attaches only to a signed-in
-  account; FIG-2374). The status read lists them (`has_email: false`) so the office can add an address first.
+- **bulk-4.** Guardians known only by phone ARE now invited in bulk by text (`POST .../bulk-invitations/guardians-phone`,
+  migration 202, `docs/SMS.md`): one `sendSms` call texts every link; a guardian whose text went gets `invitation.delivery`
+  `sms_sent` and a masked `phone_hint` and **no code** (the texted link proves the phone is theirs, and the parent makes an
+  account with the school code, a `PT-` login ID and a password). Every other created guardian keeps `manual_sms_code`, the
+  one-time `token` and an `sms_reason` (`not_configured`, `refused_limit`, `invalid_number`, `failed`); that code still needs a
+  signed-in person. `texted` (top level) counts the texts that went; the batch audit event gains `texted`. An invitation text is
+  2 text segments, so a school's 1,000 texts a month is about 500 invitations. The status read still lists phone-only guardians
+  (`has_email: false`).
 - **bulk-5.** Real Resend delivery of the new guardian e-mail was not tried (no key may be used here); the text and link are
   covered by unit tests with a fake `fetch`.
 - **bulk-6.** The platform e-mail bucket (1.5 a second) assumes Resend's default 2 a second. A higher plan allows a higher
