@@ -32566,6 +32566,97 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/admission-numbering:
+    get:
+      tags:
+        - directory
+      summary: Read the school's automatic admission numbers (migration 208)
+      description: >
+        Whether the school gives each new learner the next admission number in its own format (a prefix and a running number,
+        "KR-1043"), the next number it would give now (numbers already on the roster are skipped; not reserved), and the pattern of
+        the roster's own numbers, to suggest where to carry on from. Readable by whoever may add learners (resource.learner.write):
+        the Add learner form shows the next number. A school that never set it up reads enabled false, configured false.
+      operationId: getAdmissionNumbering
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.learner.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The school's automatic admission numbers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [numbering]
+                additionalProperties: false
+                properties:
+                  numbering:
+                    $ref: "#/components/schemas/AdmissionNumbering"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags:
+        - directory
+      summary: Turn automatic admission numbers on or off, and set where they carry on from (migration 208)
+      description: >
+        School administrator only (resource.school_profile.write). `last_admission_no` is the school's example, the last admission
+        number it gave ("KR-1042"): everything before the trailing digits is the prefix, the trailing digits are the number (the next
+        learner gets KR-1043) and their count is the zero-padding. Left out, the saved format and counter are kept and only `enabled`
+        changes; the first time it is turned on it must be given. Writes a directory.admission_numbering.updated audit event.
+      operationId: putAdmissionNumbering
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.school_profile.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdmissionNumberingRequest"
+      responses:
+        "200":
+          description: The saved setting
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [numbering]
+                additionalProperties: false
+                properties:
+                  numbering:
+                    $ref: "#/components/schemas/AdmissionNumbering"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 components:
   securitySchemes:
     bearerAuth:
@@ -34342,15 +34433,16 @@ components:
     CreateLearnerRequest:
       type: object
       required:
-        - admission_no
         - full_name
         - gender
       properties:
         admission_no:
           type: string
-          minLength: 1
           maxLength: 32
-          description: School admission number (unique per tenant; People terminology)
+          description: >-
+            School admission number (unique per tenant; People terminology). Blank or left out: the school's next automatic admission
+            number (migration 208, GET /v1/tenants/{tenantId}/admission-numbering); refused with "admission_no is required" when the school
+            has not turned automatic numbers on. The number given is in the response.
         full_name:
           type: string
           minLength: 1
@@ -47862,6 +47954,7 @@ components:
           minimum: 1
         admission_no:
           type: string
+          description: Empty when the row left it blank and the school gives admission numbers automatically (migration 208); it gets one on apply.
         full_name:
           type: string
         gender:
@@ -47890,6 +47983,7 @@ components:
         - errors_truncated
         - errors
         - sample_valid
+        - auto_numbered_count
       properties:
         import_id:
           type: string
@@ -47913,6 +48007,12 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/LearnerCsvRow"
+        auto_numbered_count:
+          type: integer
+          minimum: 0
+          description: >-
+            Valid rows with a blank admission number. Each gets the school's next automatic admission number on apply (migration 208).
+            Always 0 while the school has automatic numbers off: a blank number is then a row error, as before.
     LearnerImportApplyRequest:
       type: object
       additionalProperties: false
@@ -47937,6 +48037,110 @@ components:
           format: uuid
         replayed:
           type: boolean
+        learners:
+          type: array
+          description: >-
+            The learners this apply made, by line of the file, with the admission number each got (a blank one is filled in
+            automatically, migration 208). Not on a replay of an import already applied.
+          items:
+            type: object
+            additionalProperties: false
+            required: [line, id, admission_no]
+            properties:
+              line:
+                type: integer
+                minimum: 1
+              id:
+                type: string
+                format: uuid
+              admission_no:
+                type: string
+    AdmissionNumberingRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - enabled
+      properties:
+        enabled:
+          type: boolean
+          description: Give a learner added without an admission number the next one automatically.
+        last_admission_no:
+          type:
+            - string
+            - "null"
+          maxLength: 64
+          description: >-
+            The last admission number the school gave, as its example of the format ("KR-1042": prefix KR-, next KR-1043, padded to 4
+            digits; "1042": a plain number; "KR-0000": the first is KR-0001). At most 32 characters, ending in 1-12 digits, the part
+            before them at most 16 characters and not starting with =, +, - or @. Left out or null: the saved format is kept.
+    AdmissionNumbering:
+      type: object
+      additionalProperties: false
+      required:
+        - enabled
+        - configured
+        - prefix
+        - digits
+        - next_number
+        - next_admission_no
+        - last_admission_no
+        - roster_pattern
+        - updated_at
+      properties:
+        enabled:
+          type: boolean
+        configured:
+          type: boolean
+          description: false until the school has saved the setting once (prefix, digits and next_number are then defaults).
+        prefix:
+          type: string
+          maxLength: 16
+        digits:
+          type: integer
+          minimum: 1
+          maximum: 12
+          description: The running number is zero-padded to at least this many digits.
+        next_number:
+          type: integer
+          minimum: 1
+        next_admission_no:
+          type:
+            - string
+            - "null"
+          description: What the next learner added without a number would get now (taken numbers skipped; not reserved). null while off.
+        last_admission_no:
+          type:
+            - string
+            - "null"
+          description: The number before next_number in the school's format ("KR-1042"); null until configured.
+        roster_pattern:
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [prefix, digits, highest_number, highest_admission_no, learners]
+              properties:
+                prefix:
+                  type: string
+                digits:
+                  type: integer
+                  minimum: 1
+                highest_number:
+                  type: integer
+                  minimum: 0
+                highest_admission_no:
+                  type: string
+                learners:
+                  type: integer
+                  minimum: 1
+          description: >-
+            The prefix most of the roster's admission numbers share (archived learners included) and the highest number with it, to
+            suggest where to carry on from; null when no number ends in digits.
+        updated_at:
+          type:
+            - string
+            - "null"
+          format: date-time
     GuardianImportPreviewRequest:
       type: object
       additionalProperties: false

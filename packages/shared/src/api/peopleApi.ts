@@ -278,26 +278,40 @@ export async function apiMoveLearnerToClass(tenantId: string, learnerId: string,
 /** The learner was made but could not be placed in their class: they exist, so the screen must reload and say so. */
 export class LearnerPlacementError extends Error {
   readonly learnerId: string;
-  constructor(learnerId: string, message: string) {
+  /** The admission number the learner was given (the automatic one when the form left it blank). */
+  readonly admissionNo: string | null;
+  constructor(learnerId: string, message: string, admissionNo: string | null = null) {
     super(message);
     this.name = "LearnerPlacementError";
     this.learnerId = learnerId;
+    this.admissionNo = admissionNo;
   }
 }
 
 /** Admits a learner and places them in their class. Gives the new learner's id. Home address and pin are not kept by the API. */
 export async function apiAddLearner(input: NewLearner): Promise<string> {
+  return (await apiAdmitLearner(input)).id;
+}
+
+/**
+ * As `apiAddLearner`, and also gives the admission number the learner got. A blank `admissionNo` is left out of the request, so a
+ * school with automatic admission numbers (API migration 208) gives the next one; a school without them refuses it.
+ */
+export async function apiAdmitLearner(input: NewLearner): Promise<{ id: string; admissionNo: string }> {
   const { tenantId } = input;
-  const id = await guarded(async () => {
+  const admissionNo = input.admissionNo.trim();
+  const made = await guarded(async () => {
     const res = await apiClient().post("/v1/tenants/{tenantId}/learners", {
       path: { tenantId }, tenantId,
       body: {
-        admission_no: input.admissionNo, full_name: input.fullName, gender: input.gender, boarding: input.boarding, date_of_birth: input.dateOfBirth,
+        ...(admissionNo ? { admission_no: input.admissionNo } : {}),
+        full_name: input.fullName, gender: input.gender, boarding: input.boarding, date_of_birth: input.dateOfBirth,
         ...(input.newAdmission === undefined ? {} : { new_admission: input.newAdmission }),
       },
     });
-    return res.learner.id;
+    return { id: res.learner.id, admissionNo: res.learner.admission_no };
   });
+  const id = made.id;
   if (input.home && (input.home.address || input.home.landmark || input.home.lat != null || input.home.lng != null)) {
     await apiClient().patch("/v1/tenants/{tenantId}/learners/{learnerId}", {
       path: { tenantId, learnerId: id },
@@ -314,10 +328,10 @@ export async function apiAddLearner(input: NewLearner): Promise<string> {
     try {
       await assignToClass(tenantId, id, input.classId);
     } catch (err) {
-      throw new LearnerPlacementError(id, peopleErrorText(err));
+      throw new LearnerPlacementError(id, peopleErrorText(err), made.admissionNo);
     }
   }
-  return id;
+  return made;
 }
 
 /**
@@ -461,6 +475,7 @@ export const IMPORT_BATCH_ROWS = 1000;
 export interface ImportLearnerRow {
   /** The row's line in the person's own file, so a problem points at the right place. */
   line: number;
+  /** Blank: the school's next automatic admission number (API migration 208); refused by a school that does not give them. */
   admissionNo: string;
   fullName: string;
   gender: "male" | "female";
@@ -501,6 +516,8 @@ export interface ImportOutcome {
   placed: number;
   /** The ones that were made but could not be placed, with why. */
   unplaced: { admissionNo: string; reason: string }[];
+  /** The rows left blank that got an automatic admission number, by line of the person's file, in order. */
+  numbered: { line: number; admissionNo: string }[];
 }
 
 /**
@@ -522,7 +539,7 @@ export function learnersCsv(rows: readonly ImportLearnerRow[]): string {
  * several: all are checked first, then made in turn.
  */
 export async function apiImportLearners(tenantId: string, rows: readonly ImportLearnerRow[]): Promise<ImportOutcome> {
-  if (rows.length === 0) return { created: 0, placed: 0, unplaced: [] };
+  if (rows.length === 0) return { created: 0, placed: 0, unplaced: [], numbered: [] };
   const c = apiClient();
   const batches = chunk(rows, IMPORT_BATCH_ROWS);
 
@@ -540,31 +557,48 @@ export async function apiImportLearners(tenantId: string, rows: readonly ImportL
   if (problems.length > 0 || truncated || refused > 0) throw new ImportRejectedError(problems, truncated, refused);
 
   let created = 0;
-  for (const importId of importIds) {
+  // Each row's learner, from what the apply says it made (line n+2 of the text sent is row n of its batch). A row left blank gets
+  // its automatic number here, so its learner can only be found this way.
+  const made = new Map<ImportLearnerRow, { id: string; admissionNo: string }>();
+  let everyRowAnswered = true;
+  for (const [b, importId] of importIds.entries()) {
     try {
       const { result } = await c.post("/v1/tenants/{tenantId}/imports/learners/apply", { path: { tenantId }, body: { import_id: importId }, tenantId });
       created += result.created_count;
+      if (!result.learners) everyRowAnswered = false;
+      for (const l of result.learners ?? []) {
+        const row = batches[b]![l.line - 2];
+        if (row) made.set(row, { id: l.id, admissionNo: l.admission_no });
+      }
     } catch (err) {
       const why = peopleErrorText(err);
       throw new Error(created > 0 ? `${created} learner${created === 1 ? " was" : "s were"} imported before this stopped: ${why}` : why);
     }
   }
+  const numbered = rows.flatMap((r) => (r.admissionNo.trim() === "" && made.has(r) ? [{ line: r.line, admissionNo: made.get(r)!.admissionNo }] : []));
 
   const wanted = rows.filter((r) => r.classId);
-  if (wanted.length === 0) return { created, placed: 0, unplaced: [] };
-  let idByAdmission: Map<string, string>;
-  try {
-    idByAdmission = new Map((await listLearners(tenantId, true)).map((l) => [l.admission_no, l.id]));
-  } catch (err) {
-    throw new Error(`The ${created} learner${created === 1 ? " was" : "s were"} imported, but could not be placed in their classes: ${peopleErrorText(err)}. Place them from Manage.`);
+  if (wanted.length === 0) return { created, placed: 0, unplaced: [], numbered };
+  let idByAdmission = new Map<string, string>();
+  if (!everyRowAnswered) {
+    // an API that does not say what it made: find the learners by their admission numbers
+    try {
+      idByAdmission = new Map((await listLearners(tenantId, true)).map((l) => [l.admission_no, l.id]));
+    } catch (err) {
+      throw new Error(`The ${created} learner${created === 1 ? " was" : "s were"} imported, but could not be placed in their classes: ${peopleErrorText(err)}. Place them from Manage.`);
+    }
   }
   const results = await settlePool(wanted, 4, async (r) => {
-    const id = idByAdmission.get(r.admissionNo);
+    const id = made.get(r)?.id ?? (r.admissionNo.trim() ? idByAdmission.get(r.admissionNo) : undefined);
     if (!id) throw new Error("not found after the import");
     await assignToClass(tenantId, id, r.classId!);
   });
-  const unplaced = results.flatMap((res, i) => (res.ok ? [] : [{ admissionNo: wanted[i]!.admissionNo, reason: peopleErrorText(res.error) }]));
-  return { created, placed: wanted.length - unplaced.length, unplaced };
+  const unplaced = results.flatMap((res, i) => {
+    if (res.ok) return [];
+    const r = wanted[i]!;
+    return [{ admissionNo: made.get(r)?.admissionNo ?? r.admissionNo, reason: peopleErrorText(res.error) }];
+  });
+  return { created, placed: wanted.length - unplaced.length, unplaced, numbered };
 }
 
 // ---------------------------------------------------------------- importing guardians from a spreadsheet

@@ -117,6 +117,11 @@ export interface ParseContext {
   skipExtras?: boolean;
   /** Read and check the `new_admission` column. Left out, the column is neither read nor checked. */
   newAdmission?: boolean;
+  /**
+   * The school gives admission numbers automatically (API migration 208): a row with no admission number is fine, it gets the next
+   * one when imported. Left out, a missing number is a row error, as always.
+   */
+  autoAdmission?: boolean;
 }
 
 /** The optional columns (home, health) a file has in its header: on a backend that does not keep them, they are listed as not imported. */
@@ -173,8 +178,10 @@ export function parseStudentCsv(text: string, ctx: ParseContext): ImportRow[] {
     const dobRaw = idx.date_of_birth >= 0 ? (cells[idx.date_of_birth] ?? "") : "";
 
     const errors: string[] = [];
-    if (!admission_no) errors.push("Missing admission number.");
-    else if (ctx.existingAdmissionNos.has(admission_no)) errors.push(`Admission ${admission_no} is already on the roster.`);
+    if (!admission_no) {
+      // left blank: the school's next automatic number when it gives them, else the row needs one
+      if (!ctx.autoAdmission) errors.push("Missing admission number.");
+    } else if (ctx.existingAdmissionNos.has(admission_no)) errors.push(`Admission ${admission_no} is already on the roster.`);
     else if (seenInFile.has(admission_no)) errors.push(`Admission ${admission_no} appears twice in this file.`);
     if (!full_name) errors.push("Missing name.");
     const gender = parseGender(genderRaw);
@@ -284,6 +291,8 @@ export async function importStudents(
   classIdByName: Map<string, string>,
   rows: ImportRow[],
   notify?: (message: string) => void,
+  /** The rows left blank that got the school's automatic admission numbers, by line of the file, in order. Called only when some did. */
+  onNumbered?: (numbered: { line: number; admissionNo: string }[]) => void,
 ): Promise<number> {
   const valid = rows.filter((r) => r.errors.length === 0);
   if (valid.length === 0) return 0;
@@ -292,6 +301,7 @@ export async function importStudents(
     classId: classIdByName.get(classKey(r.className)) ?? null,
   }));
   const outcome = await apiImportLearners(tenantId, learners);
+  if (outcome.numbered.length > 0) onNumbered?.(outcome.numbered);
   if (outcome.unplaced.length > 0) {
     const some = outcome.unplaced.slice(0, 3).map((u) => `${u.admissionNo} (${u.reason})`).join(", ");
     notify?.(`${outcome.created} learner${outcome.created === 1 ? " was" : "s were"} imported, but ${outcome.unplaced.length} could not be placed in a class: ${some}${outcome.unplaced.length > 3 ? ", and more" : ""}. Place them from Manage.`);

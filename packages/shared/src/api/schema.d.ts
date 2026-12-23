@@ -10034,6 +10034,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/admission-numbering": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the school's automatic admission numbers (migration 208)
+         * @description Whether the school gives each new learner the next admission number in its own format (a prefix and a running number, "KR-1043"), the next number it would give now (numbers already on the roster are skipped; not reserved), and the pattern of the roster's own numbers, to suggest where to carry on from. Readable by whoever may add learners (resource.learner.write): the Add learner form shows the next number. A school that never set it up reads enabled false, configured false.
+         */
+        get: operations["getAdmissionNumbering"];
+        /**
+         * Turn automatic admission numbers on or off, and set where they carry on from (migration 208)
+         * @description School administrator only (resource.school_profile.write). `last_admission_no` is the school's example, the last admission number it gave ("KR-1042"): everything before the trailing digits is the prefix, the trailing digits are the number (the next learner gets KR-1043) and their count is the zero-padding. Left out, the saved format and counter are kept and only `enabled` changes; the first time it is turned on it must be given. Writes a directory.admission_numbering.updated audit event.
+         */
+        put: operations["putAdmissionNumbering"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -10611,8 +10635,8 @@ export interface components {
             note?: string;
         };
         CreateLearnerRequest: {
-            /** @description School admission number (unique per tenant; People terminology) */
-            admission_no: string;
+            /** @description School admission number (unique per tenant; People terminology). Blank or left out: the school's next automatic admission number (migration 208, GET /v1/tenants/{tenantId}/admission-numbering); refused with "admission_no is required" when the school has not turned automatic numbers on. The number given is in the response. */
+            admission_no?: string;
             full_name: string;
             /** @enum {string} */
             gender: "male" | "female";
@@ -15396,6 +15420,7 @@ export interface components {
         };
         LearnerCsvRow: {
             line: number;
+            /** @description Empty when the row left it blank and the school gives admission numbers automatically (migration 208); it gets one on apply. */
             admission_no: string;
             full_name: string;
             /** @enum {string} */
@@ -15415,6 +15440,8 @@ export interface components {
             errors_truncated: boolean;
             errors: components["schemas"]["LearnerImportRowError"][];
             sample_valid: components["schemas"]["LearnerCsvRow"][];
+            /** @description Valid rows with a blank admission number. Each gets the school's next automatic admission number on apply (migration 208). Always 0 while the school has automatic numbers off: a blank number is then a row error, as before. */
+            auto_numbered_count: number;
         };
         LearnerImportApplyRequest: {
             /** Format: uuid */
@@ -15425,6 +15452,42 @@ export interface components {
             /** Format: uuid */
             import_id: string;
             replayed?: boolean;
+            /** @description The learners this apply made, by line of the file, with the admission number each got (a blank one is filled in automatically, migration 208). Not on a replay of an import already applied. */
+            learners?: {
+                line: number;
+                /** Format: uuid */
+                id: string;
+                admission_no: string;
+            }[];
+        };
+        AdmissionNumberingRequest: {
+            /** @description Give a learner added without an admission number the next one automatically. */
+            enabled: boolean;
+            /** @description The last admission number the school gave, as its example of the format ("KR-1042": prefix KR-, next KR-1043, padded to 4 digits; "1042": a plain number; "KR-0000": the first is KR-0001). At most 32 characters, ending in 1-12 digits, the part before them at most 16 characters and not starting with =, +, - or @. Left out or null: the saved format is kept. */
+            last_admission_no?: string | null;
+        };
+        AdmissionNumbering: {
+            enabled: boolean;
+            /** @description false until the school has saved the setting once (prefix, digits and next_number are then defaults). */
+            configured: boolean;
+            prefix: string;
+            /** @description The running number is zero-padded to at least this many digits. */
+            digits: number;
+            next_number: number;
+            /** @description What the next learner added without a number would get now (taken numbers skipped; not reserved). null while off. */
+            next_admission_no: string | null;
+            /** @description The number before next_number in the school's format ("KR-1042"); null until configured. */
+            last_admission_no: string | null;
+            /** @description The prefix most of the roster's admission numbers share (archived learners included) and the highest number with it, to suggest where to carry on from; null when no number ends in digits. */
+            roster_pattern: null | {
+                prefix: string;
+                digits: number;
+                highest_number: number;
+                highest_admission_no: string;
+                learners: number;
+            };
+            /** Format: date-time */
+            updated_at: string | null;
         };
         GuardianImportPreviewRequest: {
             csv: string;
@@ -41454,6 +41517,70 @@ export interface operations {
                 content: {
                     "application/json": {
                         policy: components["schemas"]["SchoolRetentionPolicy"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdmissionNumbering: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The school's automatic admission numbers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        numbering: components["schemas"]["AdmissionNumbering"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    putAdmissionNumbering: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdmissionNumberingRequest"];
+            };
+        };
+        responses: {
+            /** @description The saved setting */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        numbering: components["schemas"]["AdmissionNumbering"];
                     };
                 };
             };
