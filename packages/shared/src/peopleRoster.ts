@@ -1,6 +1,6 @@
 import { apiClient } from "./api/client";
 import {
-  apiAddLearner, apiFetchPeopleRoster, apiUpdateLearnerDetails, apiUpdateStaffDetails,
+  apiAddLearner, apiAdmitLearner, apiFetchPeopleRoster, apiUpdateLearnerDetails, apiUpdateStaffDetails,
 } from "./api/peopleApi";
 import { NotOnApiError } from "./capabilities";
 import type { ClassGroup, Profile, Student, Subject } from "./types";
@@ -71,6 +71,7 @@ export interface LearnerDetailsChange {
 
 export interface NewLearner {
   tenantId: string;
+  /** Blank: the school's next automatic admission number, when the school gives them (else the API refuses it). */
   admissionNo: string;
   fullName: string;
   gender: "male" | "female";
@@ -86,6 +87,11 @@ export interface NewLearner {
 /** Admit a learner. Gives the new learner's id. */
 export async function addLearner(input: NewLearner): Promise<string> {
   return apiAddLearner(input);
+}
+
+/** Admit a learner. Gives the new learner's id and the admission number they got (the automatic one when it was left blank). */
+export async function admitLearner(input: NewLearner): Promise<{ id: string; admissionNo: string }> {
+  return apiAdmitLearner(input);
 }
 
 /** A learner's details. `classId` left out (undefined) leaves their class as it is; null takes them out of it. */

@@ -2,7 +2,7 @@ import { LearnerBehaviour } from "../../components/behaviour/Behaviour";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  addLearner, archiveLearners, deleteLearners, fetchArchivedLearners, fetchPeopleRoster, learnerCount, restoreLearners, reviewStaffPhoto, setTeacherQualified,
+  admitLearner, apiFetchAdmissionNumbering, archiveLearners, deleteLearners, fetchArchivedLearners, fetchPeopleRoster, learnerCount, restoreLearners, reviewStaffPhoto, setTeacherQualified,
   STAFF_TITLE_SUGGESTIONS, updateLearnerDetails, updateStaffDetails, type RosterLearner, type RosterStaff,
 } from "@figbloom/shared";
 import type { ArchivedLearner, ClassGroup, Subject } from "@figbloom/shared";
@@ -37,6 +37,7 @@ import { InviteGuardiansApiModal, StaffSignInSection } from "./SignInInvitations
 import { ImportGuardiansModal } from "./ImportGuardiansModal";
 import { resultMessage as guardianImportResultMessage } from "./GuardianImportView";
 import { ImportLearnerUpdatesModal } from "./ImportLearnerUpdatesModal";
+import { addedLine, admissionFieldHint, importBlurbNote, numberedNote } from "./AdmissionNumbersView";
 import { resultMessage as learnerUpdatesResultMessage } from "./LearnerUpdatesImportView";
 import { StudentEarlySignOuts } from "../../components/learners/EarlySignOuts";
 import { emptyHealth, isHealthEmpty, saveStudentHealth, setHealthConsent, type StudentHealthInput } from "@figbloom/shared";
@@ -657,11 +658,11 @@ export function People() {
           classes={data.classes}
           existingAdmissionNos={new Set(data.students.map((s) => s.admission_no))}
           onClose={() => setAddOpen(false)}
-          onAdded={(name, warning) => {
+          onAdded={(name, warning, givenNo) => {
             setAddOpen(false);
             setReloadKey((k) => k + 1);
             // A learner who was made but whose class or bus did not save: the warning is the message, not the success line over it.
-            if (warning) toast(warning, "error"); else toast(`${name} added.`);
+            if (warning) toast(warning, "error"); else toast(addedLine(name, givenNo ?? null));
           }}
           toast={toast}
         />
@@ -673,10 +674,11 @@ export function People() {
           classes={data.classes}
           existingAdmissionNos={new Set(data.students.map((s) => s.admission_no))}
           onClose={() => setImportOpen(false)}
-          onImported={(count, warning) => {
+          onImported={(count, warning, numbered) => {
             setImportOpen(false);
             setReloadKey((k) => k + 1);
-            if (warning) toast(warning, "error"); else toast(`Imported ${count} learner${count === 1 ? "" : "s"}.`);
+            const note = numberedNote(numbered ?? []);
+            if (warning) toast(note ? `${warning} ${note}` : warning, "error"); else toast(`Imported ${count} learner${count === 1 ? "" : "s"}.${note ? ` ${note}` : ""}`);
           }}
           toast={toast}
         />
@@ -752,10 +754,14 @@ function AddStudentModal({ tenantId, classes, existingAdmissionNos, onClose, onA
   classes: Pick<ClassGroup, "id" | "name">[];
   existingAdmissionNos: Set<string>;
   onClose: () => void;
-  onAdded: (name: string, warning?: string) => void;
+  /** `givenNo`: the admission number the school gave automatically, when the field was left blank. */
+  onAdded: (name: string, warning?: string, givenNo?: string) => void;
   toast: ToastFn;
 }) {
   const caps = peopleCapabilities();
+  // Automatic admission numbers (API migration 208): while the school gives them, the field may be left blank. A failed read means off.
+  const { data: numbering } = useAsync(() => apiFetchAdmissionNumbering(tenantId).catch(() => null), [tenantId]);
+  const admissionHint = admissionFieldHint(numbering);
   const [admissionNo, setAdmissionNo] = useState("");
   const [fullName, setFullName] = useState("");
   const [gender, setGender] = useState<"male" | "female" | "">("");
@@ -772,7 +778,7 @@ function AddStudentModal({ tenantId, classes, existingAdmissionNos, onClose, onA
 
   async function handleAdd() {
     // On the new API a learner can be admitted first and placed later (placing needs the Academics area, which People alone does not give).
-    if (!admissionNo.trim() || !fullName.trim() || (!classId && !caps.learnerWithoutClass) || !gender) {
+    if ((!admissionNo.trim() && !admissionHint.auto) || !fullName.trim() || (!classId && !caps.learnerWithoutClass) || !gender) {
       toast(caps.learnerWithoutClass ? "Admission number, name and gender are required." : "Admission number, name, gender and class are all required.", "error");
       return;
     }
@@ -780,30 +786,31 @@ function AddStudentModal({ tenantId, classes, existingAdmissionNos, onClose, onA
       toast("Enter who signed the health consent form and the date on it, or untick it.", "error");
       return;
     }
-    if (existingAdmissionNos.has(admissionNo.trim())) {
+    if (admissionNo.trim() && existingAdmissionNos.has(admissionNo.trim())) {
       toast(`Admission ${admissionNo.trim()} is already on the roster.`, "error");
       return;
     }
     setSaving(true);
+    // Left blank: the school's next automatic number, named in the success line.
+    const typedNo = admissionNo.trim();
     try {
-      const created = {
-        id: await addLearner({
-          tenantId,
-          admissionNo: admissionNo.trim(),
-          fullName: fullName.trim(),
-          gender,
-          classId,
-          boarding,
-          ...({ newAdmission }),
-          dateOfBirth: dob || null,
-          home: {
-            address: homeBus.address.trim() || null,
-            landmark: homeBus.landmark.trim() || null,
-            lat: homeBus.pin?.lat ?? null,
-            lng: homeBus.pin?.lng ?? null,
-          },
-        }),
-      };
+      const created = await admitLearner({
+        tenantId,
+        admissionNo: typedNo,
+        fullName: fullName.trim(),
+        gender,
+        classId,
+        boarding,
+        ...({ newAdmission }),
+        dateOfBirth: dob || null,
+        home: {
+          address: homeBus.address.trim() || null,
+          landmark: homeBus.landmark.trim() || null,
+          lat: homeBus.pin?.lat ?? null,
+          lng: homeBus.pin?.lng ?? null,
+        },
+      });
+      const givenNo = typedNo ? undefined : created.admissionNo;
       // The learner exists now; a bus or health hiccup shouldn't read as "not added".
       const later: string[] = [];
       if (!boarding && routes) {
@@ -817,11 +824,13 @@ function AddStudentModal({ tenantId, classes, existingAdmissionNos, onClose, onA
           : saveStudentHealth(tenantId, created.id, health);
         await saved.catch(() => later.push("health details"));
       }
-      onAdded(fullName.trim(), later.length ? `${fullName.trim()} was added, but the ${later.join(" and ")} didn't save. Open Manage to try again.` : undefined);
+      const as = givenNo ? ` as ${givenNo}` : "";
+      onAdded(fullName.trim(), later.length ? `${fullName.trim()} was added${as}, but the ${later.join(" and ")} didn't save. Open Manage to try again.` : undefined, givenNo);
     } catch (err) {
       // On the new API the learner is made first and placed in the class second: a refusal of the second leaves them on the roster.
       if (err instanceof LearnerPlacementError) {
-        onAdded(fullName.trim(), `${fullName.trim()} was added, but could not be placed in the class: ${err.message}. Open Manage to set the class.`);
+        const as = !typedNo && err.admissionNo ? ` as ${err.admissionNo}` : "";
+        onAdded(fullName.trim(), `${fullName.trim()} was added${as}, but could not be placed in the class: ${err.message}. Open Manage to set the class.`);
         return;
       }
       toast(err instanceof Error ? `Could not add the learner: ${err.message}` : "Could not add the learner.", "error");
@@ -853,10 +862,12 @@ function AddStudentModal({ tenantId, classes, existingAdmissionNos, onClose, onA
             <input
               value={admissionNo}
               onChange={(e) => setAdmissionNo(e.target.value)}
-              placeholder="e.g. 4501"
+              placeholder={admissionHint.placeholder}
               autoFocus
+              aria-describedby={admissionHint.help ? "add-learner-admission-help" : undefined}
               className="w-full rounded-md border border-[#D3DAD5] px-3 py-2 font-mono text-[13px] outline-none"
             />
+            {admissionHint.help && <span id="add-learner-admission-help" className="mt-1 block text-[11.5px] leading-snug text-ink-faint">{admissionHint.help}</span>}
           </label>
           <label className="block">
             <span className="mb-1.5 block text-[12.5px] font-semibold">Class</span>
@@ -930,12 +941,16 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
   classes: Pick<ClassGroup, "id" | "name">[];
   existingAdmissionNos: Set<string>;
   onClose: () => void;
-  onImported: (count: number, warning?: string) => void;
+  /** `numbered`: the rows left blank that got the school's automatic admission numbers. */
+  onImported: (count: number, warning?: string, numbered?: { line: number; admissionNo: string }[]) => void;
   toast: ToastFn;
 }) {
   // The new API keeps no home or health records: those columns are left alone, and a file that has them says so.
   const caps = peopleCapabilities();
-  const [rows, setRows] = useState<ImportRow[] | null>(null);
+  // Automatic admission numbers (API migration 208): while the school gives them, a row may leave admission_no blank.
+  const { data: numbering } = useAsync(() => apiFetchAdmissionNumbering(tenantId).catch(() => null), [tenantId]);
+  const autoAdmission = numbering?.enabled === true;
+  const [text, setText] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
   const [ignored, setIgnored] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
@@ -948,12 +963,17 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
     setFileName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
-      const text = String(reader.result ?? "");
-      setRows(parseStudentCsv(text, { classIdByName, existingAdmissionNos, skipExtras: !caps.learnerHome, newAdmission: true }));
-      setIgnored([...(caps.learnerHome ? [] : ignoredImportColumns(text)), ...([])]);
+      const read = String(reader.result ?? "");
+      setText(read);
+      setIgnored([...(caps.learnerHome ? [] : ignoredImportColumns(read)), ...([])]);
     };
     reader.readAsText(file);
   }
+  // Checked again if the setting arrives after the file was chosen.
+  const rows = useMemo<ImportRow[] | null>(
+    () => (text === null ? null : parseStudentCsv(text, { classIdByName, existingAdmissionNos, skipExtras: !caps.learnerHome, newAdmission: true, autoAdmission })),
+    [text, classIdByName, existingAdmissionNos, caps.learnerHome, autoAdmission],
+  );
 
   const validRows = rows?.filter((r) => r.errors.length === 0) ?? [];
   const validCount = validRows.length;
@@ -970,8 +990,9 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
     setImporting(true);
     try {
       let warning: string | undefined;
-      const count = await importStudents(tenantId, classIdByName, rows, (m) => { warning = m; });
-      onImported(count, warning);
+      let numbered: { line: number; admissionNo: string }[] = [];
+      const count = await importStudents(tenantId, classIdByName, rows, (m) => { warning = m; }, (n) => { numbered = n; });
+      onImported(count, warning, numbered);
     } catch (err) {
       toast(err instanceof Error ? `Import failed: ${err.message}` : "Import failed.", "error");
     } finally {
@@ -986,8 +1007,8 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
       eyebrow="Students"
       title="Import from CSV"
       blurb={caps.learnerHome
-        ? "Columns: admission_no, full_name, gender, class, boarding, date_of_birth, and optionally home_address, home_landmark, allergies, medical_conditions. Allergies and conditions need the family's signed consent form: add health_consent_signed_by and health_consent_date. Class must match one of this school's existing classes. Homes come in as text: pin each one on the map from Manage before the bus can be planned." + newAdmissionHelp
-        : "Columns: admission_no, full_name, gender, class, boarding, date_of_birth. Class must match one of this school's existing classes. Rows that need fixing are left out. If a problem turns up in any other row when you import, nothing is imported and you are told which line to fix." + newAdmissionHelp}
+        ? "Columns: admission_no, full_name, gender, class, boarding, date_of_birth, and optionally home_address, home_landmark, allergies, medical_conditions. Allergies and conditions need the family's signed consent form: add health_consent_signed_by and health_consent_date. Class must match one of this school's existing classes. Homes come in as text: pin each one on the map from Manage before the bus can be planned." + newAdmissionHelp + importBlurbNote(numbering)
+        : "Columns: admission_no, full_name, gender, class, boarding, date_of_birth. Class must match one of this school's existing classes. Rows that need fixing are left out. If a problem turns up in any other row when you import, nothing is imported and you are told which line to fix." + newAdmissionHelp + importBlurbNote(numbering)}
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -1029,7 +1050,7 @@ function ImportStudentsModal({ tenantId, classes, existingAdmissionNos, onClose,
                   <span className="w-8 shrink-0 font-mono text-[11px] text-ink-faint">L{r.line}</span>
                   <div className="min-w-0 flex-1">
                     <div className="text-[12.5px] font-medium">
-                      {r.full_name || "—"} <span className="text-ink-faint">· ADM {r.admission_no || "—"} · {r.gender ?? "—"} · {r.className || "—"}</span>
+                      {r.full_name || "—"} <span className="text-ink-faint">· ADM {r.admission_no || (autoAdmission ? "automatic" : "—")} · {r.gender ?? "—"} · {r.className || "—"}</span>
                       {(r.home_address || r.home_landmark) && r.home_lat == null && <span className="ml-1.5"><Badge tone="info">No map pin</Badge></span>}
                       {r.allergies.length > 0 && <span className="ml-1.5"><Badge tone="warn">Allergy</Badge></span>}
                       {r.new_admission && <span className="ml-1.5"><Badge tone="info">New admission</Badge></span>}

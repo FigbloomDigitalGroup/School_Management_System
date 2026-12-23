@@ -185,6 +185,29 @@ describe("importing on the API", () => {
     expect(sent.some((s) => s.key.endsWith("/apply"))).toBe(false);
   });
 
+  it("with automatic admission numbers, a row may leave the number blank: it is sent blank, placed by what the API made, and named", async () => {
+    const csv = "admission_no,full_name,gender,class\n,Auto One,female,Form 1 East\n4502,Typed,male,Form 1 East\n,Auto Two,male,Form 2 East";
+    // without the setting a blank number still needs fixing
+    expect(rows(csv)[0]!.errors).toEqual(["Missing admission number."]);
+    const parsed = parseStudentCsv(csv, ctx({ skipExtras: true, autoAdmission: true }));
+    expect(parsed.map((r) => r.errors)).toEqual([[], [], []]);
+    const sent = fakeApi({
+      [`POST ${P}/imports/learners/preview`]: () => ({ body: { preview: { import_id: "imp", row_count: 3, valid_count: 3, error_count: 0, errors_truncated: false, errors: [], sample_valid: [], auto_numbered_count: 2 } } }),
+      [`POST ${P}/imports/learners/apply`]: () => ({ body: { result: { created_count: 3, import_id: "imp", learners: [
+        { line: 2, id: "made-1", admission_no: "KR-1043" }, { line: 3, id: "made-2", admission_no: "4502" }, { line: 4, id: "made-3", admission_no: "KR-1044" },
+      ] } } }),
+      [`POST ${P}/class-memberships`]: () => ({ status: 201, body: { membership: {} } }),
+    });
+    const onNumbered = vi.fn();
+    expect(await importStudents(T, CLASSES, parsed, undefined, onNumbered)).toBe(3);
+    expect(sent.find((s) => s.key.endsWith("/preview"))!.body).toEqual({ csv: "admission_no,full_name,gender,date_of_birth,boarding\n,Auto One,female,,false\n4502,Typed,male,,false\n,Auto Two,male,,false" });
+    // each is placed by the id the apply gave for its line, and nobody is looked up by number
+    const placed = sent.filter((s) => s.key === `POST ${P}/class-memberships`).map((s) => s.body).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    expect(placed).toEqual([{ learner_id: "made-1", class_id: C1 }, { learner_id: "made-2", class_id: C1 }, { learner_id: "made-3", class_id: "c2" }]);
+    expect(sent.some((s) => s.key === `GET ${P}/learners`)).toBe(false);
+    expect(onNumbered).toHaveBeenCalledWith([{ line: 2, admissionNo: "KR-1043" }, { line: 4, admissionNo: "KR-1044" }]);
+  });
+
   it("leaves out the rows that have errors, and does nothing for none", async () => {
     const sent = fakeApi({});
     const bad = parseStudentCsv("admission_no,full_name,gender,class\n,No Number,female,Form 1 East", ctx({ skipExtras: true }));

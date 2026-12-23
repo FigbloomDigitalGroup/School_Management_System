@@ -3,7 +3,7 @@ import { initBackend, resetBackend } from "../backend";
 import { isNotOnApiError, peopleCapabilities } from "../capabilities";
 import { fetchLearnerGuardians } from "../learnerBio";
 import { archiveLearners, deleteLearners, fetchArchivedLearners, restoreLearners } from "../learners";
-import { addLearner, fetchPeopleRoster, reviewStaffPhoto, setTeacherQualified, updateLearnerDetails, updateStaffDetails } from "../peopleRoster";
+import { addLearner, admitLearner, fetchPeopleRoster, reviewStaffPhoto, setTeacherQualified, updateLearnerDetails, updateStaffDetails } from "../peopleRoster";
 import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { ApiError } from "./errors";
@@ -330,6 +330,23 @@ describe("adding a learner", () => {
     expect(err).toBeInstanceOf(LearnerPlacementError);
     expect(err).toMatchObject({ learnerId: "l-5", message: "Learner or class must belong to this school" });
   });
+
+  it("leaves a blank admission number out, so a school with automatic numbers gives one, and says which number the learner got", async () => {
+    boot({ [`POST ${P}/learners`]: created("learner", learner(5, { admission_no: "KR-1043" })), [`POST ${P}/class-memberships`]: created("membership", member(5, C1)) });
+    expect(await admitLearner({ ...input, admissionNo: "  " })).toEqual({ id: "l-5", admissionNo: "KR-1043" });
+    expect(api.callsTo(`POST ${P}/learners`)[0]!.body).toEqual({ full_name: "Wanjiku Kamau", gender: "female", boarding: true, date_of_birth: null });
+    // a typed number is sent as it is, and the answer's number is given back
+    boot({ [`POST ${P}/learners`]: created("learner", learner(6, { admission_no: "4501" })), [`POST ${P}/class-memberships`]: created("membership", member(6, C1)) });
+    expect(await admitLearner(input)).toEqual({ id: "l-6", admissionNo: "4501" });
+    expect((api.callsTo(`POST ${P}/learners`)[0]!.body as { admission_no?: string }).admission_no).toBe("4501");
+  });
+
+  it("a learner made but not placed carries the number they got", async () => {
+    boot({ [`POST ${P}/learners`]: created("learner", learner(5, { admission_no: "KR-1043" })), [`POST ${P}/class-memberships`]: refused("validation_error", 400, "Learner or class must belong to this school") });
+    const err = await admitLearner({ ...input, admissionNo: "" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LearnerPlacementError);
+    expect(err).toMatchObject({ learnerId: "l-5", admissionNo: "KR-1043" });
+  });
 });
 
 describe("changing a learner's details and class", () => {
@@ -646,7 +663,7 @@ describe("importing learners", () => {
       [`GET ${P}/learners`]: after(3), [`POST ${P}/class-memberships`]: created("membership", member(1, C1)),
     });
     const out = await apiImportLearners(T, [row(1, { classId: C1 }), row(2, { classId: C2 }), row(3, { classId: C1 })]);
-    expect(out).toEqual({ created: 3, placed: 3, unplaced: [] });
+    expect(out).toEqual({ created: 3, placed: 3, unplaced: [], numbered: [] });
     expect(api.callsTo(`POST ${P}/imports/learners/preview`)[0]!.body).toEqual({ csv: learnersCsv([row(1), row(2), row(3)]) });
     expect(api.callsTo(`POST ${P}/imports/learners/apply`)[0]!.body).toEqual({ import_id: "imp-1" });
     const placed = api.callsTo(`POST ${P}/class-memberships`).map((c) => c.body as { learner_id: string; class_id: string }).sort((a, b) => a.learner_id.localeCompare(b.learner_id));
@@ -693,14 +710,14 @@ describe("importing learners", () => {
     let most = 0;
     const slow: FakeRoute = async () => { live++; most = Math.max(most, live); await new Promise((r) => setTimeout(r, 5)); live--; return created("membership", member(1, C1)); };
     boot({ [`POST ${P}/imports/learners/preview`]: preview("imp-1", 12), [`POST ${P}/imports/learners/apply`]: apply("imp-1", 12), [`GET ${P}/learners`]: after(12), [`POST ${P}/class-memberships`]: slow });
-    expect(await apiImportLearners(T, rows(12))).toEqual({ created: 12, placed: 12, unplaced: [] });
+    expect(await apiImportLearners(T, rows(12))).toEqual({ created: 12, placed: 12, unplaced: [], numbered: [] });
     expect(most).toBeLessThanOrEqual(4);
     expect(most).toBeGreaterThan(1);
   });
 
   it("reports a learner the list after the import does not have as not placed", async () => {
     boot({ [`POST ${P}/imports/learners/preview`]: preview("imp-1", 3), [`POST ${P}/imports/learners/apply`]: apply("imp-1", 3), [`GET ${P}/learners`]: after(2), [`POST ${P}/class-memberships`]: created("membership", member(1, C1)) });
-    expect(await apiImportLearners(T, rows(3))).toEqual({ created: 3, placed: 2, unplaced: [{ admissionNo: "5003", reason: "not found after the import" }] });
+    expect(await apiImportLearners(T, rows(3))).toEqual({ created: 3, placed: 2, unplaced: [{ admissionNo: "5003", reason: "not found after the import" }], numbered: [] });
     expect(api.callsTo(`POST ${P}/class-memberships`)).toHaveLength(2);
   });
 
@@ -712,7 +729,7 @@ describe("importing learners", () => {
       [`POST ${P}/imports/learners/apply`]: (c: FakeCall) => { applies++; return apply((c.body as { import_id: string }).import_id, applies === 1 ? IMPORT_BATCH_ROWS : 1); },
     });
     const out = await apiImportLearners(T, rows(IMPORT_BATCH_ROWS + 1).map((r) => ({ ...r, classId: null })));
-    expect(out).toEqual({ created: IMPORT_BATCH_ROWS + 1, placed: 0, unplaced: [] });
+    expect(out).toEqual({ created: IMPORT_BATCH_ROWS + 1, placed: 0, unplaced: [], numbered: [] });
     const order = api.calls.filter((c) => c.method === "POST").map((c) => c.path.split("/").pop());
     expect(order).toEqual(["preview", "preview", "apply", "apply"]);
   });
@@ -734,12 +751,12 @@ describe("importing learners", () => {
       [`POST ${P}/class-memberships`]: (c: FakeCall) => ((c.body as { learner_id: string }).learner_id === "new-2" ? refused("validation_error", 400, "Learner or class must belong to this school") : created("membership", member(1, C1))),
     });
     const out = await apiImportLearners(T, rows(3));
-    expect(out).toEqual({ created: 3, placed: 2, unplaced: [{ admissionNo: "5002", reason: "Learner or class must belong to this school" }] });
+    expect(out).toEqual({ created: 3, placed: 2, unplaced: [{ admissionNo: "5002", reason: "Learner or class must belong to this school" }], numbered: [] });
   });
 
   it("places nobody, and lists nobody, when no row has a class", async () => {
     boot({ [`POST ${P}/imports/learners/preview`]: preview("imp-1", 2), [`POST ${P}/imports/learners/apply`]: apply("imp-1", 2) });
-    expect(await apiImportLearners(T, rows(2).map((r) => ({ ...r, classId: null })))).toEqual({ created: 2, placed: 0, unplaced: [] });
+    expect(await apiImportLearners(T, rows(2).map((r) => ({ ...r, classId: null })))).toEqual({ created: 2, placed: 0, unplaced: [], numbered: [] });
     expect(api.callsTo(`GET ${P}/learners`)).toHaveLength(0);
   });
 
@@ -748,9 +765,42 @@ describe("importing learners", () => {
     await expect(apiImportLearners(T, rows(2))).rejects.toThrow(/^The 2 learners were imported, but could not be placed in their classes: .+ Place them from Manage\.$/);
   });
 
+  it("places each learner by what the apply says it made, without listing the school's learners", async () => {
+    boot({
+      [`POST ${P}/imports/learners/preview`]: preview("imp-1", 2),
+      [`POST ${P}/imports/learners/apply`]: { body: { result: { created_count: 2, import_id: "imp-1", replayed: false, learners: [
+        { line: 2, id: "made-1", admission_no: "5001" }, { line: 3, id: "made-2", admission_no: "5002" },
+      ] } } },
+      [`POST ${P}/class-memberships`]: created("membership", member(1, C1)),
+    });
+    expect(await apiImportLearners(T, [row(1, { classId: C1 }), row(2, { classId: C2 })])).toEqual({ created: 2, placed: 2, unplaced: [], numbered: [] });
+    expect(api.callsTo(`GET ${P}/learners`)).toHaveLength(0);
+    const placed = api.callsTo(`POST ${P}/class-memberships`).map((c) => c.body as { learner_id: string; class_id: string }).sort((a, b) => a.learner_id.localeCompare(b.learner_id));
+    expect(placed).toEqual([{ learner_id: "made-1", class_id: C1 }, { learner_id: "made-2", class_id: C2 }]);
+  });
+
+  it("rows left blank get the school's automatic numbers: they are placed and listed with the number each got", async () => {
+    boot({
+      [`POST ${P}/imports/learners/preview`]: preview("imp-1", 3),
+      [`POST ${P}/imports/learners/apply`]: { body: { result: { created_count: 3, import_id: "imp-1", replayed: false, learners: [
+        { line: 2, id: "made-1", admission_no: "KR-1043" }, { line: 3, id: "made-2", admission_no: "5002" }, { line: 4, id: "made-3", admission_no: "KR-1044" },
+      ] } } },
+      [`POST ${P}/class-memberships`]: (c: FakeCall) => ((c.body as { learner_id: string }).learner_id === "made-3" ? refused("validation_error", 400, "Learner or class must belong to this school") : created("membership", member(1, C1))),
+    });
+    // the person's file had them on lines 7, 8 and 9
+    const out = await apiImportLearners(T, [row(1, { line: 7, admissionNo: "" }), row(2, { line: 8 }), row(3, { line: 9, admissionNo: "  " })]);
+    expect(out).toEqual({
+      created: 3, placed: 2,
+      unplaced: [{ admissionNo: "KR-1044", reason: "Learner or class must belong to this school" }],
+      numbered: [{ line: 7, admissionNo: "KR-1043" }, { line: 9, admissionNo: "KR-1044" }],
+    });
+    expect(api.callsTo(`POST ${P}/imports/learners/preview`)[0]!.body).toEqual({ csv: learnersCsv([row(1, { admissionNo: "" }), row(2), row(3, { admissionNo: "  " })]) });
+    expect(api.callsTo(`GET ${P}/learners`)).toHaveLength(0);
+  });
+
   it("does nothing for no rows", async () => {
     boot({});
-    expect(await apiImportLearners(T, [])).toEqual({ created: 0, placed: 0, unplaced: [] });
+    expect(await apiImportLearners(T, [])).toEqual({ created: 0, placed: 0, unplaced: [], numbered: [] });
     expect(api.calls).toHaveLength(0);
   });
 });
