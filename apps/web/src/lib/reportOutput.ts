@@ -45,6 +45,37 @@ export interface ReportSpec<T> {
   dense?: boolean;
   /** Printed on A4 turned sideways: for a table with more columns of figures than a portrait sheet holds (a column per fee). */
   landscape?: boolean;
+  /** What one row is, for the count beside a group's heading on the screen ("6 learners"): singular and plural. "row"/"rows" when left out. */
+  rowNoun?: readonly [one: string, many: string];
+}
+
+/** "6 learners", "1 payment": a group's row count in the words of its spec (`rowNoun`), else in rows. */
+export function reportRowCountText(count: number, noun: ReportSpec<unknown>["rowNoun"]): string {
+  const [one, many] = noun ?? ["row", "rows"];
+  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
+}
+
+/** A column whose every value is at most this long holds codes, dates, short names or figures: it is kept on one line on the screen. */
+const SHORT_TEXT = 16;
+/** How many rows are looked at to decide: enough for a big report without reading thousands of rows on every change. */
+const SHORT_SAMPLE = 1000;
+
+/**
+ * For each column, whether the screen table keeps its cells on one line: figures (right-aligned) always, and any column whose values are all
+ * short ("ADM-1007", "31 Mar 2026", "Form 2 East"), so a code or a date is never split over two lines. A column with longer text (a title, a
+ * reason, a long name) may wrap, and gives way first when the table is narrow.
+ */
+export function reportNoWrapColumns<T>(spec: Pick<ReportSpec<T>, "columns" | "groups">): boolean[] {
+  const longest = spec.columns.map(() => 0);
+  let seen = 0;
+  for (const g of spec.groups) {
+    for (const row of g.rows) {
+      if (seen >= SHORT_SAMPLE) break;
+      seen += 1;
+      spec.columns.forEach((c, i) => { longest[i] = Math.max(longest[i]!, c.text(row).length); });
+    }
+  }
+  return spec.columns.map((c, i) => c.align === "right" || longest[i]! <= SHORT_TEXT);
 }
 
 /** A report with nothing to print: no groups, or only empty ones. */

@@ -62,6 +62,21 @@ export interface PlannedUniformLine {
   reason: string;
 }
 
+/** A learner's year group in the academic year given: the class they are in (active membership), or nulls when they are in none. */
+export async function learnerYearGroup(
+  tx: Tx,
+  tenantId: string,
+  learnerId: string,
+  academicYearId: string,
+): Promise<{ form_level: number | null; education_level: EducationLevel | null }> {
+  const res = await tx.query<{ form_level: number | null; education_level: EducationLevel | null }>(
+    `SELECT c.form_level, c.education_level FROM class_memberships cm JOIN classes c ON c.tenant_id = cm.tenant_id AND c.id = cm.class_id
+      WHERE cm.tenant_id = $1 AND cm.learner_id = $2 AND cm.active AND cm.academic_year_id = $3 LIMIT 1`,
+    [tenantId, learnerId, academicYearId],
+  );
+  return { form_level: res.rows[0]?.form_level ?? null, education_level: res.rows[0]?.education_level ?? null };
+}
+
 // ------------------------------------------------------------------------------------------------ waiting orders
 
 /** A waiting order with the price-list item it asks for, as the planner and the bill-now action read it. */

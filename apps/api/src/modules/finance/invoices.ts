@@ -165,6 +165,11 @@ export interface InvoiceDetail {
     voided_at: string | null;
     void_reason: string | null;
   }>;
+  /**
+   * `kind` (migration 198) is "discount" for a discount on the fees (invoiceDiscounts.ts), null for any other change of the total;
+   * `discount_percent` is the percentage of the fees a discount was given as, null when given as an amount. Both are always set by
+   * getInvoiceDetail; optional in the type only so a hand-built detail (a test fixture) still type-checks.
+   */
   adjustments: Array<{
     id: string;
     from_total_minor: number;
@@ -173,6 +178,8 @@ export interface InvoiceDetail {
     reason: string;
     created_by: string;
     created_at: string;
+    kind?: "discount" | null;
+    discount_percent?: number | null;
   }>;
 }
 
@@ -192,8 +199,9 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
   );
   const adjustments = await tx.query<{
     id: string; from_total_minor: string; to_total_minor: string; delta_minor: string; reason: string; created_by: string; created_at: Date;
+    kind: "discount" | null; discount_percent: string | null;
   }>(
-    `SELECT id, from_total_minor, to_total_minor, delta_minor, reason, created_by, created_at
+    `SELECT id, from_total_minor, to_total_minor, delta_minor, reason, created_by, created_at, kind, discount_percent
        FROM finance_invoice_adjustments WHERE tenant_id = $1 AND invoice_id = $2 ORDER BY created_at, id`,
     [input.tenantId, input.invoiceId],
   );
@@ -226,6 +234,8 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
       reason: a.reason,
       created_by: a.created_by,
       created_at: a.created_at.toISOString(),
+      kind: a.kind,
+      discount_percent: a.discount_percent === null ? null : Number(a.discount_percent),
     })),
   };
 }
@@ -490,8 +500,8 @@ export async function voidCharge(
 }
 
 /**
- * Legacy adjust_invoice_total: set a new total with a reason (waivers, discounts and bursaries are not
- * product features; this is the only correction). The new total is whole shillings, at least what is
+ * Legacy adjust_invoice_total: set a new total with a reason (a waiver, a bursary or a correction; a discount on the fees has its own
+ * action since migration 198, giveInvoiceDiscount in invoiceDiscounts.ts, written to the same table). The new total is whole shillings, at least what is
  * paid and at least the live charges. `expected_total_minor` guards against a concurrent change.
  */
 export async function adjustInvoiceTotal(

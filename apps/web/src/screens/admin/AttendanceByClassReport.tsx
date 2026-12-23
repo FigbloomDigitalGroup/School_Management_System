@@ -2,11 +2,13 @@ import { useMemo } from "react";
 import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
 import { ReportTable } from "../../components/report/ReportTable";
+import { StatRow } from "../../components/ui/StatCard";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { percentText } from "./AttendanceReportCore";
 import { attendanceByClassSpec, plainCount, sumRows } from "./AttendanceByClassReportView";
 import { RangeFilters, RangeNotices, useRangeReport } from "./AttendanceRangeShared";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 /**
  * Attendance by class (admin/attendance-by-class, API build): for the dates picked (the current term up to today to begin with) and, if wanted,
@@ -16,6 +18,7 @@ import { RangeFilters, RangeNotices, useRangeReport } from "./AttendanceRangeSha
  * range), so a long range takes a moment. Reading them needs the Attendance area (or a teacher's own classes); the API decides.
  */
 export function AttendanceByClassReport() {
+  const back = useReportsBack();
   const s = useRangeReport("attendance-by-class");
   const spec = useMemo(
     () =>
@@ -30,6 +33,7 @@ export function AttendanceByClassReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="Attendance"
         title="Attendance by class"
         blurb="Each learner's days present, late, absent and excused over the dates you pick, with the attendance percentage, by class."
@@ -58,11 +62,24 @@ export function AttendanceByClassReport() {
         {ready && s.rows && total && (
           <>
             <RangeNotices s={s} />
-            <p className="text-[13px]">
-              {s.rows.length === 0
-                ? "No learners to show for these dates."
-                : `${plainCount(s.rows.length, "learner", "learners")}. ${total.counted === 0 ? "Nothing was counted in these dates." : `Overall ${percentText(total.here, total.counted)} of ${total.counted.toLocaleString()} ${s.mode === "day" ? "days" : "sessions"} counted.`}`}
-            </p>
+            {s.rows.length === 0 || total.counted === 0 ? (
+              <p className="text-[13px]">
+                {s.rows.length === 0 ? "No learners to show for these dates." : `${plainCount(s.rows.length, "learner", "learners")}. Nothing was counted in these dates.`}
+              </p>
+            ) : (
+              <StatRow
+                stats={[
+                  {
+                    label: "Attendance",
+                    value: percentText(total.here, total.counted),
+                    sub: `${total.counted.toLocaleString()} ${s.mode === "day" ? "days" : "sessions"} counted${s.classLabel ? ` · ${s.classLabel}` : ""}`,
+                  },
+                  { label: "Learners", value: s.rows.length.toLocaleString(), sub: s.classLabel ?? "every class" },
+                  { label: "Absent", value: total.absent.toLocaleString(), sub: `${s.mode === "day" ? "days" : "sessions"} · excused ${total.excused.toLocaleString()}` },
+                  { label: "Late", value: total.late.toLocaleString(), sub: `${s.mode === "day" ? "days" : "sessions"}, counted as here` },
+                ]}
+              />
+            )}
             <ReportTable
               spec={spec}
               minWidth="720px"

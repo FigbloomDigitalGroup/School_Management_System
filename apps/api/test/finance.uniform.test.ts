@@ -663,4 +663,51 @@ describe("uniform: price list, sales on the invoice, voids and the report", () =
       expect((await events("finance.uniform.sold")).length).toBe(before);
     });
   });
+
+  // ------------------------------------------------------------------------------------------------ the price list for one learner
+  describe("the price list for one learner (the Sell uniform window)", () => {
+    it("lists only the items a learner may be sold: every learner's and their own year group's this year", async () => {
+      const s = await school();
+      const inForm4 = await learner(s, "f4", 4);
+      const noClass = await learner(s, "nc");
+      const all = await item("Mine all", 1_000);
+      const form4 = await item("Mine form 4", 1_100, { applies_to: "form_level", form_level: 4 });
+      const form5 = await item("Mine form 5", 1_200, { applies_to: "form_level", form_level: 5 });
+      // the classes of this school name no level, so they count as secondary: an item for Form 4 fits, one for Grade 4 does not
+      const secondary4 = await item("Mine Form 4 only", 1_300, { applies_to: "form_level", form_level: 4, education_level: "secondary" });
+      const grade4 = await item("Mine Grade 4 only", 1_400, { applies_to: "form_level", form_level: 4, education_level: "primary" });
+      const off = await item("Mine switched off", 1_500);
+      await ok("PATCH", `/uniform/items/${off.id}`, { active: false });
+      const names = async (q: string) => {
+        const res = await ok("GET", `/uniform/items?${q}`);
+        conforms("GET", `${T}/uniform/items`, res);
+        return new Set<string>(res.uniform_items.map((x: Json) => x.name));
+      };
+      const mine = [all, form4, form5, secondary4, grade4, off].map((x) => x.name as string);
+      const only = (got: Set<string>) => mine.filter((n) => got.has(n)).sort();
+      expect(only(await names(`active=true&learner_id=${inForm4}`))).toEqual([all.name, form4.name, secondary4.name].sort());
+      expect(only(await names(`learner_id=${inForm4}`))).toEqual([all.name, form4.name, secondary4.name, off.name].sort());
+      expect(only(await names(`active=true&learner_id=${noClass}`))).toEqual([all.name]);
+      // without the filter: the whole list, as before
+      expect(only(await names("active=true"))).toEqual([all.name, form4.name, form5.name, secondary4.name, grade4.name].sort());
+      // what the list offers is exactly what a sale takes: every listed item sells, the others are refused
+      await sheet(s);
+      await bill(s.t[0]);
+      expect((await sell(inForm4, [{ uniform_item_id: form4.id, quantity: 1 }, { uniform_item_id: secondary4.id, quantity: 1 }, { uniform_item_id: all.id, quantity: 1 }])).statusCode).toBe(201);
+      expect((await sell(inForm4, [{ uniform_item_id: grade4.id, quantity: 1 }])).statusCode).toBe(422);
+      expect((await sell(inForm4, [{ uniform_item_id: form5.id, quantity: 1 }])).statusCode).toBe(422);
+      // a learner who is not there, or another school's, is a 404; a malformed id is a 400
+      expect((await api("GET", `/uniform/items?learner_id=${randomUUID()}`)).statusCode).toBe(404);
+      const bLearner = (await owner<{ id: string }>(`INSERT INTO learners (tenant_id, admission_no, full_name, gender) VALUES ($1, $2, 'B mine', 'female') RETURNING id`, [ids.tenantB, `UM${randomUUID().slice(0, 6)}`]))[0]!.id;
+      expect((await api("GET", `/uniform/items?learner_id=${bLearner}`)).statusCode).toBe(404);
+      expect((await api("GET", "/uniform/items?learner_id=not-a-uuid")).statusCode).toBe(400);
+      // with no current term nobody is in a class "this year": only the items for every learner
+      await setCurrent(null);
+      try {
+        expect(only(await names(`active=true&learner_id=${inForm4}`))).toEqual([all.name]);
+      } finally {
+        await setCurrent(s.t[0]);
+      }
+    });
+  });
 });

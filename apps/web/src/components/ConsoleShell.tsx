@@ -845,11 +845,23 @@ export function AccessibilityButton() {
 }
 
 /** Page header used by every console screen; the Accessibility button always comes last. */
-export function PageHead({ eyebrow, title, blurb, actions }: { eyebrow: string; title: string; blurb?: string; actions?: ReactNode }) {
+export function PageHead({ eyebrow, title, blurb, actions, back }: {
+  eyebrow: string;
+  title: string;
+  blurb?: string;
+  actions?: ReactNode;
+  /** A way back to the page this one is opened from (a report's "All reports"), shown above the eyebrow. */
+  back?: { to: string; label: string };
+}) {
   return (
     <header className="border-b border-line bg-white px-7 pb-5 pt-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
+          {back && (
+            <NavLink to={back.to} end className="hit mb-2 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-forest hover:underline">
+              <span aria-hidden>←</span>{back.label}
+            </NavLink>
+          )}
           <div className="font-mono text-micro tracking-[0.12em] text-ink-faint">{eyebrow.toUpperCase()}</div>
           <h1 className="mt-1.5 text-h2 font-semibold tracking-tight">{title}</h1>
           {blurb && <p className="mt-1.5 max-w-[620px] text-[13px] leading-relaxed text-ink-muted">{blurb}</p>}

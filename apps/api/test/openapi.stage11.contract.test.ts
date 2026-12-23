@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(79); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel)
+    expect(financeOps().length).toBe(81); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -210,6 +210,11 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     await call("GET", `${F}/uniform/orders`, v, undefined, `?learner_id=${learner}&status=waiting`);
     await call("POST", `${F}/uniform/orders/{orderId}/cancel`, { ...v, orderId: again.uniform_orders[0].id });
     await call("POST", `${F}/invoices/{invoiceId}/adjustments`, v, { expected_total_minor: 5_000_000, new_total_minor: 4_900_000, reason: "Bursary" });
+    // a discount on the fees (migration 198): 10% of 50,000 comes off; the detail marks it, and the term's discount report lists it
+    const discounted = await call("POST", `${F}/invoices/{invoiceId}/discounts`, v, { expected_total_minor: 4_900_000, percent: 10, reason: "Sibling discount" });
+    expect(discounted.invoice.total_minor).toBe(4_400_000);
+    expect((await call("GET", `${F}/invoices/{invoiceId}`, v)).adjustments.map((a: Json) => a.kind)).toEqual([null, "discount"]);
+    expect((await call("GET", `${F}/reports/discounts`, v, undefined, `?term_id=${v.termId}`)).discount_report.totals.discount_minor).toBe(500_000);
 
     const proof = await call("POST", `${F}/proofs`, v, { invoice_id: v.invoiceId, sms_text: "QCT1234567 Confirmed. Ksh1,000.00 paid to the school.", txn_code: "QCT1234567", txn_source: "mpesa", txn_amount_minor: 100_000 });
     v.proofId = proof.proof.id;

@@ -16,6 +16,7 @@ import { fetchTermFeeBreakdown } from "./financeReportData";
 import { breakdownGroups, breakdownSummary, classOf, feeBreakdownSpec, invoicesNotAddingUp, type BreakdownMode, type BreakdownRow } from "./FeeBreakdownReportView";
 import { InvoiceModal } from "./InvoiceActions";
 import { countOf } from "./financeReportText";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 const SELECT = "rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-[13px]";
 
@@ -27,6 +28,7 @@ const SELECT = "rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-[
  * read right; the API decides, and its refusal is shown as said.
  */
 export function FeeBreakdownReport() {
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const period = useReportPeriod(tenant.id, "fee-breakdown");
   const { year, term } = period;
@@ -68,6 +70,7 @@ export function FeeBreakdownReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow={year ? `Fees · ${year.label}` : "Fees"}
         title="Fee breakdown"
         blurb="Every learner billed for a term with what they were charged for each fee, what they paid and what they owe, class by class. Print it or open it in a spreadsheet."

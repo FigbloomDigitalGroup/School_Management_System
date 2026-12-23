@@ -131,6 +131,7 @@ export function visitorsSpec(visits: readonly Visit[], from: string, to: string,
   const wording = startDay && endDay ? (from === to ? dayHeading(startDay) : `${dayHeading(startDay)} to ${dayHeading(endDay)}`) : range;
   return {
     title: "Visitors log",
+    rowNoun: ["visit", "visits"],
     subtitle: `${wording} · ${visitorsCountText(sorted.length)}`,
     columns,
     groups,

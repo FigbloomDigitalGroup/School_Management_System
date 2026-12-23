@@ -136,7 +136,7 @@ const NOTE = "The learners on each route now, by stop in the route's order; a le
  */
 export function busRidersSpec({ routes, classOf, pick }: BusRidersInput): ReportSpec<BusRiderRow> {
   const columns = columnsFor(classOf !== null);
-  const base = { title: "Bus riders", columns, note: NOTE };
+  const base = { title: "Bus riders", columns, note: NOTE, rowNoun: ["rider", "riders"] as const };
   if (pick !== ALL_ROUTES) {
     const item = routes.find((r) => r.route.id === pick);
     if (!item) return { ...base, groups: [] };

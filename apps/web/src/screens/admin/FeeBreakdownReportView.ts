@@ -233,6 +233,7 @@ export function feeBreakdownSpec(input: {
   const currency = countryProfile(country).currencySymbol;
   return {
     title: "Fee breakdown",
+    rowNoun: ["learner", "learners"],
     subtitle: [
       `${input.yearLabel} ${input.termLabel}`.trim(),
       input.onlyClass ?? "all classes",

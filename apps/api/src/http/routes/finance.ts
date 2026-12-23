@@ -25,6 +25,7 @@ import {
 import { buildInvoicePdfForTenant } from "../../modules/finance/invoicePdf.js";
 import { addMissedFees } from "../../modules/finance/missedFees.js";
 import { smsRunnerForRoute } from "../../modules/sms/index.js";
+import { discountReport, giveInvoiceDiscount } from "../../modules/finance/invoiceDiscounts.js";
 import {
   dispatchExternalInvoiceDelivery,
   dispatchExternalInvoiceDeliveries,
@@ -81,6 +82,13 @@ const ChargeBody = z.strictObject({ amount_minor: Minor, reason: z.string().min(
 const AdjustBody = z.strictObject({
   expected_total_minor: z.number().int().min(0).max(100_000_000_000),
   new_total_minor: z.number().int().min(0).max(100_000_000_000),
+  reason: z.string().min(3).max(300),
+});
+/** A discount on the invoice's fees (migration 198): an amount or a percentage of the fees (exactly one; giveInvoiceDiscount checks), with a reason. */
+const DiscountBody = z.strictObject({
+  expected_total_minor: z.number().int().min(0).max(100_000_000_000),
+  amount_minor: Minor.optional(),
+  percent: z.number().gt(0).max(100).optional(),
   reason: z.string().min(3).max(300),
 });
 const PaymentBody = z.strictObject({
@@ -190,6 +198,7 @@ export const FINANCE_REQUEST_SCHEMAS = {
   [`POST ${T}/invoices/{invoiceId}/charges`]: ChargeBody,
   [`POST ${T}/invoices/{invoiceId}/charges/{chargeId}/void`]: ReasonBody,
   [`POST ${T}/invoices/{invoiceId}/adjustments`]: AdjustBody,
+  [`POST ${T}/invoices/{invoiceId}/discounts`]: DiscountBody,
   [`POST ${T}/payments`]: PaymentBody,
   [`POST ${T}/mpesa/prompts`]: PromptBody,
   // registered in routes/mpesaConnection.ts (migration 176), listed here because it is a finance operation of the contract
@@ -617,6 +626,34 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
         ip: c.ip,
       }),
   );
+  // a discount on the fees (migration 198): a change of the total like the one above, marked as a discount; school administrators only
+  invoiceMutation(
+    `${P}/invoices/:invoiceId/discounts`,
+    DiscountBody,
+    "expected_total_minor, amount_minor or percent, and reason are required",
+    "invoice_discount",
+    (c, b) =>
+      giveInvoiceDiscount(c.tx, {
+        tenantId: c.tenantId,
+        actorUserId: c.actorUserId,
+        invoiceId: c.params.invoiceId!,
+        expected_total_minor: b.expected_total_minor as number,
+        ...(b.amount_minor === undefined ? {} : { amount_minor: b.amount_minor as number }),
+        ...(b.percent === undefined ? {} : { percent: b.percent as number }),
+        reason: b.reason as string,
+        ip: c.ip,
+      }),
+  );
+  // the Fee discounts report: every discount on a term's live invoices; whoever reads the finance figures (the bursar too) may read it
+  app.get(`${P}/reports/discounts`, async (request) => {
+    const params = request.params as { tenantId: string };
+    const termId = optionalUuid((request.query as Record<string, unknown>).term_id, "term_id");
+    if (!termId) throw validationError("term_id is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
+      return { discount_report: await discountReport(tx, { tenantId: params.tenantId, termId }) };
+    });
+  });
 
   // ------------------------------------------------------------------ payments
   app.post(`${P}/payments`, async (request, reply) => {

@@ -97,7 +97,7 @@ export function learnersWithoutClass(classes: readonly ClassListClass[], learner
  * learners in it, one group each (the printed sheet starts each on a new page).
  */
 export function classListSpec({ classes, learners, pick }: ClassListInput): ReportSpec<ClassListRow> {
-  const base = { title: "Class list", columns: COLUMNS };
+  const base = { title: "Class list", columns: COLUMNS, rowNoun: ["learner", "learners"] as const };
   const note = "Learners on the roll with the class they are in this year. Archived learners are not listed.";
   if (pick === NO_CLASS) {
     const g = group(NO_CLASS_HEADING, learnersWithoutClass(classes, learners));

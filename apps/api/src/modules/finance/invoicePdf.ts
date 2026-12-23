@@ -70,7 +70,9 @@ export function invoicePdfLines(data: InvoicePdfData): string[] {
   }
   for (const adj of detail.adjustments) {
     const sign = adj.delta_minor >= 0 ? "+" : "-";
-    lines.push(`  * Adjustment (${adj.reason}): ${sign}${formatKesMinor(Math.abs(adj.delta_minor), inv.currency)}`);
+    // a discount on the fees (migration 198) says so, with the percentage when it was given as one
+    const what = adj.kind === "discount" ? (adj.discount_percent != null ? `Discount, ${adj.discount_percent}% of fees` : "Discount") : "Adjustment";
+    lines.push(`  * ${what} (${adj.reason}): ${sign}${formatKesMinor(Math.abs(adj.delta_minor), inv.currency)}`);
   }
 
   lines.push("----------------------------------------------------------------");

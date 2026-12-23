@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ReportSheet } from "../components/report/ReportSheet";
 import { ReportTable } from "../components/report/ReportTable";
-import { printedOnText, reportCsv, reportFileName, reportIsEmpty, reportPrintTitle, reportRowCount, type ReportSpec } from "./reportOutput";
+import { printedOnText, reportCsv, reportFileName, reportIsEmpty, reportNoWrapColumns, reportPrintTitle, reportRowCount, reportRowCountText, type ReportSpec } from "./reportOutput";
 
 interface Row { name: string; owed: number; note?: string }
 
@@ -135,5 +135,58 @@ describe("ReportTable (the screen)", () => {
     expect(html).toContain("Nobody owes anything");
     expect(html).toContain("Every balance is cleared.");
     expect(html).not.toContain("<table");
+  });
+
+  it("draws every group in one table, so a column is as wide in one class as in the next, with its headings for each group", () => {
+    const html = renderToStaticMarkup(createElement(ReportTable<Row>, { spec, rowKey: (r) => r.name, empty: { title: "None" } }));
+    expect(html.match(/<table/g)).toHaveLength(1);
+    expect(html.match(/<tbody/g)).toHaveLength(2);
+    expect(html.match(/scope="colgroup"/g)).toHaveLength(2);
+    expect(html.match(/>Owed \(KSh\)</g)).toHaveLength(2);
+  });
+
+  it("says when a group has nothing in it, under its heading", () => {
+    const html = renderToStaticMarkup(createElement(ReportTable<Row>, {
+      spec: { ...spec, groups: [...spec.groups, { heading: "Form 2 East", rows: [] }] }, rowKey: (r) => r.name, empty: { title: "None" },
+    }));
+    expect(html).toContain("Form 2 East");
+    expect(html).toContain("Nothing to list.");
+  });
+
+  it("counts a group's rows in the spec's own words, and sets figures in even-width digits", () => {
+    const html = renderToStaticMarkup(createElement(ReportTable<Row>, { spec: { ...spec, rowNoun: ["learner", "learners"] }, rowKey: (r) => r.name, empty: { title: "None" } }));
+    expect(html).toContain("2 learners");
+    expect(html).toContain("1 learner<");
+    expect(html).not.toContain(" rows");
+    expect(html).toMatch(/text-right tabular-nums whitespace-nowrap[^>]*>1,200</);
+  });
+});
+
+describe("reportRowCountText", () => {
+  it("says rows when the spec names no noun, and picks singular or plural", () => {
+    expect(reportRowCountText(1, undefined)).toBe("1 row");
+    expect(reportRowCountText(1200, undefined)).toBe("1,200 rows");
+    expect(reportRowCountText(1, ["payment", "payments"])).toBe("1 payment");
+    expect(reportRowCountText(0, ["person", "people"])).toBe("0 people");
+  });
+});
+
+describe("reportNoWrapColumns", () => {
+  const two = (texts: string[][]): Pick<ReportSpec<string[]>, "columns" | "groups"> => ({
+    columns: [{ key: "a", header: "Adm no", text: (r) => r[0]! }, { key: "b", header: "Reason", text: (r) => r[1]! }, { key: "c", header: "Days", align: "right", text: (r) => r[2]! }],
+    groups: [{ rows: texts }],
+  });
+
+  it("keeps codes, dates and figures on one line, and lets a column of longer text wrap", () => {
+    expect(reportNoWrapColumns(two([["ADM-1007", "Medical appointment, follow-up", "3"], ["ADM-1010", "Wedding", "12,000,000"]]))).toEqual([true, false, true]);
+  });
+
+  it("decides by the longest value in any group", () => {
+    const s = two([["ADM-1", "short", "1"]]);
+    expect(reportNoWrapColumns({ ...s, groups: [...s.groups, { rows: [["ADM-2", "a reason a good deal longer", "2"]] }] })).toEqual([true, false, true]);
+  });
+
+  it("keeps an empty report's columns on one line", () => {
+    expect(reportNoWrapColumns(two([]))).toEqual([true, true, true]);
   });
 });

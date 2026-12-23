@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { fetchCollectionPage, formatMoney, type CollectionRow } from "@figbloom/shared";
 import { ClassPages, ClassStep } from "../../components/ClassPages";
 import { PageHead } from "../../components/ConsoleShell";
@@ -7,6 +7,8 @@ import { LearnerName, feesHint } from "../../components/LearnerName";
 import { ReportActions } from "../../components/report/ReportActions";
 import { ReportPeriodPicker, useReportPeriod } from "../../components/report/ReportPeriod";
 import { ReportTable } from "../../components/report/ReportTable";
+import { Badge, type Tone } from "../../components/ui/Badge";
+import { StatRow } from "../../components/ui/StatCard";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useQuery } from "../../lib/queryCache";
@@ -15,6 +17,12 @@ import { useTenantSession } from "../../lib/sessionContext";
 import { balanceClassOf, balancesSummary, feeBalancesSpec, type BalanceRow } from "./FeeBalancesReportView";
 import { InvoiceModal } from "./InvoiceActions";
 import { countOf } from "./financeReportText";
+import { useReportsBack } from "../../components/report/reportsBack";
+
+/** Overdue needs chasing (warn); paid is settled (ok); anything else is still running (info). Colour only: the words say the same. */
+function statusTone(r: Pick<BalanceRow, "status">): Tone {
+  return r.status === "overdue" ? "warn" : r.status === "paid" ? "ok" : "info";
+}
 
 /** How many invoices one read of the Fees page's list asks for. The loop below reads every page, so this is a speed choice, not a limit. */
 const READ_SIZE = 500;
@@ -36,11 +44,14 @@ async function fetchAllCollectionRows(tenantId: string, termId: string): Promise
  * cannot disagree. Reading needs the Finance read right; the API decides, and its refusal is shown as said.
  */
 export function FeeBalancesReport() {
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const period = useReportPeriod(tenant.id, "fee-balances");
   const { year, term } = period;
   const [onlyOwing, setOnlyOwing] = useState(true);
-  const [onlyClass, setOnlyClass] = useState<string | null>(null);
+  // a class can be named in the address (?class=<name>, as the class pages name it): School reports opens a class's balances this way
+  const [searchParams] = useSearchParams();
+  const [onlyClass, setOnlyClass] = useState<string | null>(() => searchParams.get("class"));
   const [openRow, setOpenRow] = useState<BalanceRow | null>(null);
   // a change made in a learner's invoice window is read again when the window closes
   const [changed, setChanged] = useState(false);
@@ -65,15 +76,22 @@ export function FeeBalancesReport() {
       ...s,
       columns: s.columns.map((c) => (c.key === "name"
         ? { ...c, render: (r: BalanceRow) => <LearnerName small name={r.name} hint={feesHint(r.name)} onOpen={() => setOpenRow(r)} /> }
-        : c)),
+        : c.key === "status"
+          ? { ...c, render: (r: BalanceRow) => <Badge tone={statusTone(r)}>{c.text(r)}</Badge> }
+          : c)),
     };
   }, [rows, onlyOwing, cls, tenant.country, year, term]);
   const summary = useMemo(() => (shownRows ? balancesSummary(shownRows) : null), [shownRows]);
+  const billedPaid = useMemo(
+    () => (shownRows ?? []).reduce((n, r) => ({ billed: n.billed + r.total, paid: n.paid + Math.min(r.paid, r.total) }), { billed: 0, paid: 0 }),
+    [shownRows],
+  );
   const unknown = shownRows ? shownRows.filter((r) => r.studentName === "Unknown learner").length : 0;
 
   return (
     <>
       <PageHead
+        back={back}
         eyebrow={year ? `Fees · ${year.label}` : "Fees"}
         title="Fee balances"
         blurb="Who owes what for a term, class by class with the largest balance first. Print it or open it in a spreadsheet."
@@ -120,11 +138,25 @@ export function FeeBalancesReport() {
 
         {!error && !loading && spec && summary && term && (
           <>
-            <p className="text-[13px]">
-              {summary.invoices === 0
-                ? `Nothing has been billed for ${term.label} yet.`
-                : `${countOf(summary.owing, "learner")} of ${summary.invoices.toLocaleString("en-US")} billed for ${term.label}${cls ? ` in ${cls}` : ""} ${summary.owing === 1 ? "owes" : "owe"} ${formatMoney(summary.outstanding, tenant.country)} in all.`}
-            </p>
+            {summary.invoices === 0 ? (
+              <p className="text-[13px]">Nothing has been billed for {term.label} yet.</p>
+            ) : (
+              <StatRow
+                stats={[
+                  {
+                    label: "Outstanding",
+                    value: formatMoney(summary.outstanding, tenant.country),
+                    sub: `${countOf(summary.owing, "learner")} of ${summary.invoices.toLocaleString("en-US")} billed ${summary.owing === 1 ? "owes" : "owe"}${cls ? ` in ${cls}` : ""}`,
+                  },
+                  { label: "Billed", value: formatMoney(billedPaid.billed, tenant.country), sub: `${term.label}${cls ? ` · ${cls}` : " · every class"}` },
+                  {
+                    label: "Collected",
+                    value: billedPaid.billed > 0 ? `${Math.round((billedPaid.paid / billedPaid.billed) * 100)}%` : "—",
+                    sub: `${formatMoney(billedPaid.paid, tenant.country)} paid towards it`,
+                  },
+                ]}
+              />
+            )}
             {unknown > 0 && (
               <p role="note" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-4 py-3 text-[12.5px] leading-relaxed text-warn-ink">
                 {countOf(unknown, "invoice")} below {unknown === 1 ? "is" : "are"} for a learner this page cannot name (no longer on the active roll, or not readable with this account).
