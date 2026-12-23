@@ -3,8 +3,8 @@ import type { ApiInvoiceCharge, ApiInvoiceLine, ApiInvoiceView, InvoiceRights } 
 import {
   actionFingerprint, adjustmentLine, availableActions, customFeeNameTaken, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, discountEntry,
   discountGivenMessage, discountNote, discountPreview, discountsGivenMinor, dueDateEntry, dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups,
-  mayCancelCharges, parsePercent, percentOfFeesCents, reasonEntry, statusView, totalChangeNote, totalChangedMessage, totalEntry, totalFloorMinor, totalFloorNote,
-  totalRows, typedDiscountCents, voidCheck,
+  lineNameMap, mayCancelCharges, parsePercent, percentOfFeesCents, reasonEntry, statusView, takenOffLineIds, takenOffMinor, totalChangeNote, totalChangedMessage,
+  totalEntry, totalFloorMinor, totalFloorNote, totalRows, typedDiscountCents, voidCheck,
 } from "./InvoiceActionsView";
 
 const shillings = (n: number) => n * 100;
@@ -162,6 +162,74 @@ describe("a discount on the fees", () => {
     expect(discountNote({ ...fees, charges_minor: shillings(2_800) }, shillings(1_650), money))
       .toBe("A discount on the school fees on this invoice, which come to KSh 16,500. KSh 1,650 has been given as discounts already. The KSh 2,800 of charges added on top are not discounted. It is for this term only: the next term is billed in full.");
     expect(discountGivenMessage(shillings(1_650), shillings(14_850), money)).toBe("Discount of KSh 1,650 given. The invoice now comes to KSh 14,850.");
+  });
+});
+
+describe("a fee taken off the invoice (migration 205)", () => {
+  // 14,500 of fees with Swimming (2,000) taken off: the line stays, one change of the total takes it off again
+  const lines = [line("1", "Tuition", 12_500, "Tuition"), line("2", "Swimming", 2_000, "Activities"), line("3", "Karate", 1_000, "Activities")];
+  const takenOff = { from_total_minor: shillings(15_500), to_total_minor: shillings(13_500), delta_minor: shillings(-2_000), reason: "Billed by mistake", kind: "fee_removed" as const, removed_line_id: "2" };
+
+  it("finds the lines taken off, and what they come to, from the changes of the total", () => {
+    const changes = [takenOff, { delta_minor: shillings(-1_000), kind: null, removed_line_id: null }, { delta_minor: shillings(-500), kind: "discount" as const, removed_line_id: null }];
+    expect([...takenOffLineIds(changes)]).toEqual(["2"]);
+    expect(takenOffMinor(changes)).toBe(shillings(2_000));
+    expect(takenOffLineIds([])).toEqual(new Set());
+    expect(takenOffMinor([])).toBe(0);
+  });
+
+  it("knows a taken-off fee from the line it names or from its kind alone, and ignores a hand-built change with neither", () => {
+    expect([...takenOffLineIds([{ removed_line_id: "7" }, {}, { removed_line_id: null }])]).toEqual(["7"]);
+    expect(takenOffMinor([{ delta_minor: shillings(-300), removed_line_id: "7" }, { delta_minor: shillings(-100), kind: "fee_removed" }, { delta_minor: shillings(-900) }])).toBe(shillings(400));
+  });
+
+  it("keeps a taken-off line in its heading but leaves it out of the heading's subtotal", () => {
+    const groups = lineGroups(lines, takenOffLineIds([takenOff]));
+    expect(groups.map((g) => [g.heading, g.lines.map((l) => l.name), g.subtotalMinor])).toEqual([
+      ["Tuition", ["Tuition"], shillings(12_500)],
+      ["Activities", ["Swimming", "Karate"], shillings(1_000)],
+    ]);
+    // nothing taken off: every line counts, as before
+    expect(lineGroups(lines).map((g) => g.subtotalMinor)).toEqual([shillings(12_500), shillings(3_000)]);
+  });
+
+  it("says which fee was taken off, how much, why, and what the total went from and to", () => {
+    expect(adjustmentLine(takenOff, money, lineNameMap(lines)))
+      .toBe("Swimming taken off (KSh 2,000): Billed by mistake. Total from KSh 15,500 to KSh 13,500");
+    expect(adjustmentLine(takenOff, money)).toBe("A fee taken off (KSh 2,000): Billed by mistake. Total from KSh 15,500 to KSh 13,500");
+    expect(adjustmentLine({ ...takenOff, removed_line_id: "gone" }, money, lineNameMap(lines))).toContain("A fee taken off (KSh 2,000)");
+  });
+
+  it("shows the fees, the fees taken off, and the rest, adding up to what is billed", () => {
+    const inv = invoice({ lines_minor: shillings(15_500), charges_minor: shillings(500), adjustments_minor: shillings(-2_000), total_minor: shillings(14_000), balance_minor: shillings(14_000) });
+    expect(totalRows(inv, [takenOff]).map((r) => [r.label, r.amountMinor])).toEqual([
+      ["Fees", shillings(15_500)], ["Fees taken off", shillings(-2_000)], ["Charges added", shillings(500)], ["Billed", shillings(14_000)], ["Paid", 0], ["Balance", shillings(14_000)],
+    ]);
+  });
+
+  it("keeps a taken-off fee out of the other changes of the total, and the rows still add up to Billed", () => {
+    // 15,500 of fees, 2,000 taken off, a 1,000 discount, a 300 correction down: 12,200
+    const changes = [takenOff, { delta_minor: shillings(-1_000), kind: "discount" as const, removed_line_id: null }, { delta_minor: shillings(-300), kind: null, removed_line_id: null }];
+    const inv = invoice({ lines_minor: shillings(15_500), adjustments_minor: shillings(-3_300), total_minor: shillings(12_200), balance_minor: shillings(12_200) });
+    const rows = totalRows(inv, changes);
+    expect(rows.map((r) => [r.label, r.amountMinor])).toEqual([
+      ["Fees", shillings(15_500)], ["Fees taken off", shillings(-2_000)], ["Discounts", shillings(-1_000)], ["Total also changed by", shillings(-300)],
+      ["Billed", shillings(12_200)], ["Paid", 0], ["Balance", shillings(12_200)],
+    ]);
+    const billed = rows.findIndex((r) => r.label === "Billed");
+    expect(rows.slice(0, billed).reduce((n, r) => n + r.amountMinor, 0)).toBe(shillings(12_200));
+  });
+
+  it("gives a discount on the fees less the lines taken off, as the API does", () => {
+    // lines 15,500, Swimming 2,000 taken off: the fees are 13,500; the invoice is 13,500 now
+    const inv = { ...invoice({ lines_minor: shillings(15_500), total_minor: shillings(13_500), balance_minor: shillings(13_500) }), takenOffMinor: shillings(2_000) };
+    expect(discountPreview("percent", "10", inv, money)).toBe("KSh 1,350 off. The invoice will come to KSh 12,150");
+    expect(discountEntry("percent", "10", "Sibling discount", inv, 0, money)).toMatchObject({ ok: true, discountCents: shillings(1_350), newTotalCents: shillings(12_150) });
+    expect(discountEntry("amount", "13,501", "Sibling discount", inv, 0, money)).toEqual({ ok: false, message: "A discount can be at most the fees on this invoice, KSh 13,500." });
+    expect(discountEntry("amount", "13,500", "Sibling discount", inv, 0, money)).toMatchObject({ ok: true, newTotalCents: 0 });
+    expect(discountNote(inv, 0, money)).toBe("A discount on the school fees on this invoice, which come to KSh 13,500, after KSh 2,000 of fees taken off. It is for this term only: the next term is billed in full.");
+    // every fee taken off: nothing left to discount
+    expect(discountEntry("amount", "100", "Sibling discount", { ...inv, takenOffMinor: shillings(15_500) }, 0, money)).toEqual({ ok: false, message: "This invoice has no fees on it to discount." });
   });
 });
 

@@ -62,8 +62,11 @@ export function InvoicePrintSheet({ doc }: { doc: InvoicePrintDoc }) {
               </tr>
               {g.lines.map((l) => (
                 <tr key={l.id} className="border-b border-[#DDD] align-top">
-                  <td className="py-1.5 pl-4 pr-3">{l.name}</td>
-                  <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[12.5px]">{l.amount}</td>
+                  <td className="py-1.5 pl-4 pr-3">
+                    <span className={l.takenOff ? "line-through" : undefined}>{l.name}</span>
+                    {l.takenOff && <span className="ml-2 text-[11px] font-semibold uppercase tracking-wide">Taken off</span>}
+                  </td>
+                  <td className={`whitespace-nowrap px-2 py-1.5 text-right font-mono text-[12.5px]${l.takenOff ? " line-through" : ""}`}>{l.amount}</td>
                 </tr>
               ))}
             </tbody>

@@ -36,7 +36,7 @@ function detail(over: Partial<ApiInvoiceDetail> = {}): ApiInvoiceDetail {
       { id: "ch-2", inventory_issue_id: null, amount_minor: 50_000, reason: "Cancelled item", created_by: "u-1", created_at: "2026-01-11T08:00:00Z", voided_at: "2026-01-12T08:00:00Z", void_reason: "Added in error" },
     ],
     adjustments: [
-      { id: "ad-1", from_total_minor: 1700_000, to_total_minor: 1550_000, delta_minor: -150_000, reason: "Sibling discount", created_by: "u-1", created_at: "2026-01-14T08:00:00Z", kind: "discount", discount_percent: 10 },
+      { id: "ad-1", from_total_minor: 1700_000, to_total_minor: 1550_000, delta_minor: -150_000, reason: "Sibling discount", created_by: "u-1", created_at: "2026-01-14T08:00:00Z", kind: "discount", discount_percent: 10, removed_line_id: null },
     ],
     ...over,
   };
@@ -46,6 +46,24 @@ describe("InvoicePrintView", () => {
   it("formats invoice reference and PDF filename title to match server PDF", () => {
     expect(invoiceRef("abcdef12-3456-7890-abcd-ef1234567890")).toBe("FIG-ABCDEF12");
     expect(invoicePrintTitle("Alliance High", "Amina Hassan", "Term 1")).toBe("Invoice - Amina Hassan - Term 1 - Alliance High");
+  });
+
+  it("shows a fee taken off the invoice struck through, out of its heading's subtotal, and names it in the change", () => {
+    const doc = buildInvoicePrintDoc({
+      detail: detail({
+        adjustments: [
+          { id: "ad-2", from_total_minor: 1700_000, to_total_minor: 1400_000, delta_minor: -300_000, reason: "Billed by mistake", created_by: "u-1", created_at: "2026-01-15T08:00:00Z", kind: "fee_removed", discount_percent: null, removed_line_id: "ln-2" },
+        ],
+      }),
+      learner: { name: "Amina Hassan", cls: "Grade 5" },
+      termName: "Term 1 2026",
+      school: { name: "Lite View Academy" },
+      money,
+      printedOn: "23 December 2026",
+    });
+    expect(doc.groups[0]!.lines.map((l) => [l.name, l.takenOff])).toEqual([["Tuition", false], ["Extra tuition", true]]);
+    expect(doc.groups[0]!.subtotal).toBe("KSh 12,000");
+    expect(doc.adjustments[0]!.text).toContain("Extra tuition taken off (KSh 3,000): Billed by mistake");
   });
 
   it("groups fee lines, drops cancelled charges, formats discounts and payment details", () => {

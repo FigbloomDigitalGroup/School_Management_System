@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppPool } from "../../db/pool.js";
 import { withIdentityAccess, withIdentityUserScope } from "../../db/identityAccess.js";
@@ -10,15 +10,20 @@ import {
   adminIssueReset,
   completePasswordReset,
   createInvitation,
+  createPhoneInvitation,
   deactivateMembership,
+  markInvitationTexted,
   provisionSchool,
   requestPasswordReset,
   revokeInvitation,
 } from "../../modules/account/service.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
 import { getAccountNotifier } from "../../modules/account/notifier.js";
+import { guardianInviteSmsAvailable, phoneHint } from "../../modules/account/guardianInvitationSms.js";
+import { staffPhoneAccountMadeBy, textStaffInvitation, textStaffLoginId } from "../../modules/account/staffInvitationSms.js";
+import { normaliseKenyaPhone } from "../../modules/sms/index.js";
 import { clientIp } from "../clientIp.js";
-import { forbidden, notFound, unauthorized } from "../errors.js";
+import { conflict, forbidden, notFound, serviceUnavailable, unauthorized, validationError } from "../errors.js";
 import { requireSessionAuth } from "../middleware/authContext.js";
 import { assertUuid, inTenant } from "../routeKit.js";
 import { parseOrThrow } from "../validation.js";
@@ -39,7 +44,15 @@ const ProvisionBody = z.strictObject({
   admin_email: Email,
   admin_name: z.string().min(1).max(160).optional(),
 });
-const InviteBody = z.strictObject({ email: Email, role: Role, full_name: z.string().min(1).max(160).optional() });
+// An e-mail address, or (a driver only, migration 204) a phone number that the invitation link is texted to; `staff_id` names the staff
+// record a phone invitation is made from, so that acceptance links exactly that record.
+const InviteBody = z.strictObject({
+  email: Email.optional(),
+  phone: z.string().min(7).max(20).optional(),
+  staff_id: z.guid().optional(),
+  role: Role,
+  full_name: z.string().min(1).max(160).optional(),
+});
 const AcceptBody = z.strictObject({ token: z.string().min(20).max(200), password: z.string().min(1).max(256), full_name: z.string().min(1).max(160).optional() });
 const ResetRequestBody = z.strictObject({ email: Email });
 const ResetCompleteBody = z.strictObject({ token: z.string().min(20).max(200), password: z.string().min(1).max(256) });
@@ -85,15 +98,74 @@ export async function registerAccountRoutes(app: FastifyInstance, pool: AppPool)
     });
   });
 
+  /**
+   * A driver invited by phone (migration 204, docs/ACCOUNT-LIFECYCLE.md "Drivers invited by text"). The link is texted through Celcom;
+   * only once Celcom accepted the text is the invitation recorded as texted (and only then can it make an account, and only then does it
+   * replace an earlier one). Any other outcome revokes it and answers why, so nothing untexted is left open and no code is ever shown:
+   * the texted link is the proof that the phone is theirs.
+   */
+  async function invitePhone(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    tenantId: string,
+    input: { phone: string; staffId: string | null; fullName: string | null },
+  ) {
+    const phone = normaliseKenyaPhone(input.phone);
+    const made = await inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, "identity.accounts.manage", { ip, deferAudit: true });
+      if (!phone) throw validationError("That is not a Kenyan mobile number");
+      if (!guardianInviteSmsAvailable(config().appEnv)) {
+        throw serviceUnavailable("Text messages are not set up on this system, so nobody can be invited by phone yet. Invite them by e-mail.");
+      }
+      const created = await createPhoneInvitation(tx, { tenantId, phone, role: "driver", fullName: input.fullName, staffId: input.staffId });
+      return { created, userId: auth.user.id };
+    });
+    const { created } = made;
+    const reason = await textStaffInvitation(pool, {
+      tenantId,
+      userId: made.userId,
+      appEnv: config().appEnv,
+      invite: { invitationId: created.invitationId, phone: phone!, token: created.token, expiresAt: created.expiresAt },
+    }).catch(async (err: unknown) => {
+      await inTenant(app, pool, request, tenantId, async ({ tx }) => revokeInvitation(tx, { tenantId, invitationId: created.invitationId })).catch(() => undefined);
+      throw err;
+    });
+    // Recording it as texted is also what replaces the open invitation to this number or from this record ("send again"): a resend
+    // whose text did not go never reaches this, so the link the driver already has keeps working.
+    const texted =
+      reason === null &&
+      (await inTenant(app, pool, request, tenantId, async ({ tx }) => markInvitationTexted(tx, { tenantId, invitationId: created.invitationId })));
+    if (!texted) {
+      await inTenant(app, pool, request, tenantId, async ({ tx }) => revokeInvitation(tx, { tenantId, invitationId: created.invitationId })).catch(() => undefined);
+      if (reason === null) throw conflict("Another invitation to this driver was sent at the same moment. That one stands.");
+      if (reason === "refused_limit") throw conflict("This school has used all its text messages for this month, so the invitation was not sent.");
+      if (reason === "invalid_number") throw validationError("That is not a Kenyan mobile number");
+      if (reason === "not_configured") {
+        throw serviceUnavailable("Text messages are not set up on this system, so nobody can be invited by phone yet. Invite them by e-mail.");
+      }
+      throw serviceUnavailable("The text could not be sent, so the invitation was cancelled. Try again in a few minutes.");
+    }
+    return reply.status(201).send({
+      invitation: { id: created.invitationId, role: "driver", expires_at: created.expiresAt.toISOString(), delivery: "sms_sent", phone_hint: phoneHint(phone) },
+    });
+  }
+
   app.post("/v1/tenants/:tenantId/invitations", async (request, reply) => {
     const params = request.params as { tenantId: string };
     const body = parseOrThrow(InviteBody, request.body, "email and role are required");
+    if (body.phone !== undefined || body.staff_id !== undefined) {
+      if (body.email !== undefined || body.phone === undefined) throw validationError("Give either an e-mail address or a phone number");
+      if (body.role !== "driver") throw validationError("Only a driver can be invited by phone number");
+      return invitePhone(request, reply, params.tenantId, { phone: body.phone, staffId: body.staff_id ?? null, fullName: body.full_name ?? null });
+    }
+    const email = body.email;
+    if (email === undefined) throw validationError("email and role are required");
     const created = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "identity.accounts.manage", { ip, deferAudit: true });
       if (body.role === "school_admin") await assertRecentAuth(tx, app.appConfig, auth.session.id);
-      return createInvitation(tx, { tenantId: params.tenantId, email: body.email, role: body.role, fullName: body.full_name ?? null });
+      return createInvitation(tx, { tenantId: params.tenantId, email, role: body.role, fullName: body.full_name ?? null });
     });
-    const delivery = await getAccountNotifier().send({ kind: "invitation", email: body.email.toLowerCase(), token: created.token, tenantId: params.tenantId });
+    const delivery = await getAccountNotifier().send({ kind: "invitation", email: email.toLowerCase(), token: created.token, tenantId: params.tenantId });
     return reply.status(201).send({
       invitation: { id: created.invitationId, role: body.role, expires_at: created.expiresAt.toISOString(), delivery, ...(delivery === "not_configured" ? { token: created.token } : {}) },
     });
@@ -127,10 +199,18 @@ export async function registerAccountRoutes(app: FastifyInstance, pool: AppPool)
         }
         const r = await acceptInvitation(db, { token: body.token, password: body.password, fullName: body.full_name ?? null, sessionUserId });
         if (r.outcome === "login_required") throw unauthorized("Sign in to the existing account to accept this invitation");
-        return { status: "accepted", tenant_id: r.tenantId };
+        // A texted driver invitation just made this person's account (migration 204): the page shows the DR- login ID and school code once.
+        const phoneAccount = await staffPhoneAccountMadeBy(db, body.token);
+        return { r, phoneAccount };
       },
       opts(),
-    );
+    ).then(async ({ r, phoneAccount }) => {
+      if (!phoneAccount) return { status: "accepted" as const, tenant_id: r.tenantId };
+      // The login ID is texted to the invited number. No secret is in it, and a text that cannot go never undoes the account: the same
+      // login ID is in this answer.
+      const texted = await textStaffLoginId(pool, { made: phoneAccount, appEnv: config().appEnv });
+      return { status: "accepted" as const, tenant_id: r.tenantId, login_id: phoneAccount.loginId, school_code: phoneAccount.schoolCode, login_id_texted: texted };
+    });
   });
 
   // Public, enumeration-safe: always 202 with the same body; per-IP and per-address rate limits.

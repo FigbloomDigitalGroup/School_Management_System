@@ -49,16 +49,22 @@ export interface LineGroup {
   subtotalMinor: number;
 }
 
-/** The invoice's lines under their headings, in the order the API sends them (the school's heading order, "Other" last). */
-export function lineGroups(lines: readonly ApiInvoiceLine[]): LineGroup[] {
+const NO_LINES_TAKEN_OFF: ReadonlySet<string> = new Set();
+
+/**
+ * The invoice's lines under their headings, in the order the API sends them (the school's heading order, "Other" last). A line in `takenOff`
+ * (takenOffLineIds) stays in its group, so the window can show it struck through, but a heading's subtotal counts only the lines still billed.
+ */
+export function lineGroups(lines: readonly ApiInvoiceLine[], takenOff: ReadonlySet<string> = NO_LINES_TAKEN_OFF): LineGroup[] {
   const groups: LineGroup[] = [];
   for (const line of lines) {
     const heading = line.category_name?.trim() ? line.category_name : OTHER_HEADING;
+    const counted = takenOff.has(line.id) ? 0 : line.amount_minor;
     const last = groups[groups.length - 1];
     if (last && last.heading === heading) {
       last.lines.push(line);
-      last.subtotalMinor += line.amount_minor;
-    } else groups.push({ heading, lines: [line], subtotalMinor: line.amount_minor });
+      last.subtotalMinor += counted;
+    } else groups.push({ heading, lines: [line], subtotalMinor: counted });
   }
   return groups;
 }
@@ -86,17 +92,51 @@ export function chargeRows(charges: readonly ApiInvoiceCharge[]): ChargeRow[] {
   return [...rows.filter((r) => !r.cancelled), ...rows.filter((r) => r.cancelled)];
 }
 
-/** A recorded change of the total as the window reads it; `kind` and `discount_percent` (migration 198) may be missing from a hand-built one. */
-type AdjustmentView = Pick<ApiInvoiceAdjustment, "from_total_minor" | "to_total_minor" | "delta_minor" | "reason"> & Partial<Pick<ApiInvoiceAdjustment, "kind" | "discount_percent">>;
+/**
+ * A recorded change of the total as the window reads it; `kind` and `discount_percent` (migration 198) and `removed_line_id` (migration 205) may
+ * be missing from a hand-built one.
+ */
+type AdjustmentView = Pick<ApiInvoiceAdjustment, "from_total_minor" | "to_total_minor" | "delta_minor" | "reason"> & Partial<Pick<ApiInvoiceAdjustment, "kind" | "discount_percent" | "removed_line_id">>;
+
+/** What the window needs of a change to add up the fees: its size, and which kind it is. */
+type AdjustmentFigure = Pick<AdjustmentView, "delta_minor" | "kind" | "removed_line_id">;
+
+/** Whether a change of the total is a fee taken off the invoice (migration 205): the kind says so, and so does a line it names. */
+const isFeeTakenOff = (a: Pick<AdjustmentView, "kind" | "removed_line_id">): boolean => a.kind === "fee_removed" || (typeof a.removed_line_id === "string" && a.removed_line_id !== "");
+
+/**
+ * The ids of the invoice lines that were taken off, from the invoice's changes of the total. A taken-off line is never deleted (invoice lines
+ * never change): it stays in the invoice's lines, billed, and one change of the total takes its amount off again.
+ */
+export function takenOffLineIds(adjustments: ReadonlyArray<Pick<AdjustmentView, "removed_line_id">>): Set<string> {
+  const ids = new Set<string>();
+  for (const a of adjustments) if (typeof a.removed_line_id === "string" && a.removed_line_id !== "") ids.add(a.removed_line_id);
+  return ids;
+}
+
+/** What the fees taken off an invoice come to, in cents (a positive figure): the changes of the total that took a fee off, added up. */
+export function takenOffMinor(adjustments: ReadonlyArray<AdjustmentFigure>): number {
+  return adjustments.reduce((n, a) => n + (isFeeTakenOff(a) ? -a.delta_minor : 0), 0);
+}
+
+/** The invoice's lines by id, to name the line a change took off. */
+export function lineNameMap(lines: ReadonlyArray<Pick<ApiInvoiceLine, "id" | "name">>): Map<string, string> {
+  return new Map(lines.map((l) => [l.id, l.name]));
+}
 
 /**
  * One line for a recorded change of the total: "Total changed from KSh 25,000 to KSh 20,000 (KSh 5,000 less): Bursary"; a discount says so,
- * with the percentage of the fees when it was given as one: "Discount of KSh 1,650 (10% of the fees): Sibling discount. Total from ... to ...".
+ * with the percentage of the fees when it was given as one: "Discount of KSh 1,650 (10% of the fees): Sibling discount. Total from ... to ...";
+ * a fee taken off says which, when `lineNames` (lineNameMap) knows the line: "Swimming taken off (KSh 2,000): Billed by mistake. Total from ... to ...".
  */
-export function adjustmentLine(a: AdjustmentView, money: Money): string {
+export function adjustmentLine(a: AdjustmentView, money: Money, lineNames?: ReadonlyMap<string, string>): string {
   if (a.kind === "discount") {
     const pct = a.discount_percent != null ? ` (${a.discount_percent}% of the fees)` : "";
     return `Discount of ${money(-a.delta_minor)}${pct}: ${a.reason}. Total from ${money(a.from_total_minor)} to ${money(a.to_total_minor)}`;
+  }
+  if (isFeeTakenOff(a)) {
+    const name = (a.removed_line_id ? lineNames?.get(a.removed_line_id) : undefined) ?? "A fee";
+    return `${name} taken off (${money(-a.delta_minor)}): ${a.reason}. Total from ${money(a.from_total_minor)} to ${money(a.to_total_minor)}`;
   }
   const by = a.delta_minor < 0 ? `${money(-a.delta_minor)} less` : `${money(a.delta_minor)} more`;
   return `Total changed from ${money(a.from_total_minor)} to ${money(a.to_total_minor)} (${by}): ${a.reason}`;
@@ -110,19 +150,23 @@ export function discountsGivenMinor(adjustments: ReadonlyArray<Pick<AdjustmentVi
 export interface TotalRow { label: string; amountMinor: number; strong?: boolean; tone?: "warn" }
 
 /**
- * The figures under the lines: the fees, what was charged on top, the discounts (when the invoice's changes are given), any other change of the
- * total, the billed total, paid and still owed.
+ * The figures under the lines: the fees, the fees taken off (when the invoice's changes are given and one was), what was charged on top, the
+ * discounts, any other change of the total, the billed total, paid and still owed. "Fees" is every line, taken-off ones too (the invoice's lines
+ * never change); the rows add up to Billed, so a taken-off fee is shown once, as its own row, and not again in "Total changed by".
  */
 export function totalRows(
   inv: Pick<ApiInvoiceView, "lines_minor" | "charges_minor" | "adjustments_minor" | "total_minor" | "paid_minor" | "balance_minor" | "status">,
-  adjustments: ReadonlyArray<Pick<AdjustmentView, "delta_minor" | "kind">> = [],
+  adjustments: ReadonlyArray<AdjustmentFigure> = [],
 ): TotalRow[] {
   const rows: TotalRow[] = [{ label: "Fees", amountMinor: inv.lines_minor }];
+  const takenOff = takenOffMinor(adjustments);
+  if (takenOff > 0) rows.push({ label: "Fees taken off", amountMinor: -takenOff });
   if (inv.charges_minor > 0) rows.push({ label: "Charges added", amountMinor: inv.charges_minor });
   const discounts = discountsGivenMinor(adjustments);
   if (discounts > 0) rows.push({ label: "Discounts", amountMinor: -discounts });
-  const otherChanges = inv.adjustments_minor + discounts;
-  if (otherChanges !== 0) rows.push({ label: discounts > 0 ? "Total also changed by" : "Total changed by", amountMinor: otherChanges });
+  // adjustments_minor holds the taken-off fees' negative amounts too: they have their own row above
+  const otherChanges = inv.adjustments_minor + discounts + takenOff;
+  if (otherChanges !== 0) rows.push({ label: discounts > 0 || takenOff > 0 ? "Total also changed by" : "Total changed by", amountMinor: otherChanges });
   rows.push({ label: "Billed", amountMinor: inv.total_minor, strong: true });
   rows.push({ label: "Paid", amountMinor: inv.paid_minor });
   if (inv.status !== "voided") rows.push({ label: "Balance", amountMinor: inv.balance_minor, strong: true, ...(inv.balance_minor > 0 ? { tone: "warn" as const } : {}) });
@@ -263,7 +307,14 @@ export function percentOfFeesCents(feesMinor: number, percent: number): number {
   return Math.round((feesMinor * Math.round(percent * 100)) / 1_000_000) * 100;
 }
 
-type DiscountInvoice = Pick<ApiInvoiceView, "lines_minor" | "total_minor" | "paid_minor" | "charges_minor">;
+/**
+ * What a discount is worked out from. `takenOffMinor` is what the fees taken off the invoice come to (takenOffMinor(adjustments), a positive
+ * figure); absent means none. The API takes "the fees" as the invoice's lines less the lines taken off, and so does this window.
+ */
+export type DiscountInvoice = Pick<ApiInvoiceView, "lines_minor" | "total_minor" | "paid_minor" | "charges_minor"> & { takenOffMinor?: number };
+
+/** The fees a discount is on, in cents: the invoice's lines less the lines taken off it. */
+export const discountFeesMinor = (inv: Pick<DiscountInvoice, "lines_minor" | "takenOffMinor">): number => inv.lines_minor - (inv.takenOffMinor ?? 0);
 
 /** The discount as typed, in cents, or null while the box is empty or not a number yet (for the line under the box). */
 export function typedDiscountCents(mode: DiscountMode, text: string, feesMinor: number): number | null {
@@ -278,7 +329,7 @@ export function typedDiscountCents(mode: DiscountMode, text: string, feesMinor: 
 
 /** The line under the box: what comes off and what the invoice will come to. */
 export function discountPreview(mode: DiscountMode, text: string, inv: DiscountInvoice, money: Money): string {
-  const cents = typedDiscountCents(mode, text, inv.lines_minor);
+  const cents = typedDiscountCents(mode, text, discountFeesMinor(inv));
   if (cents === null || cents <= 0) return "";
   return `${money(cents)} off. The invoice will come to ${money(inv.total_minor - cents)}`;
 }
@@ -287,17 +338,19 @@ export function discountPreview(mode: DiscountMode, text: string, inv: DiscountI
 export function discountNote(inv: DiscountInvoice, givenMinor: number, money: Money): string {
   const already = givenMinor > 0 ? ` ${money(givenMinor)} has been given as discounts already.` : "";
   const charges = inv.charges_minor > 0 ? ` The ${money(inv.charges_minor)} of charges added on top are not discounted.` : "";
-  return `A discount on the school fees on this invoice, which come to ${money(inv.lines_minor)}.${already}${charges} It is for this term only: the next term is billed in full.`;
+  const takenOff = (inv.takenOffMinor ?? 0) > 0 ? `, after ${money(inv.takenOffMinor ?? 0)} of fees taken off` : "";
+  return `A discount on the school fees on this invoice, which come to ${money(discountFeesMinor(inv))}${takenOff}.${already}${charges} It is for this term only: the next term is billed in full.`;
 }
 
 /**
- * A discount checked the way the API will: an amount in whole shillings or a percentage of the fees, the discounts on the invoice together at
- * most its fees, the total afterwards not below what is paid or charged, and a reason of 3 to 300 characters.
+ * A discount checked the way the API will: an amount in whole shillings or a percentage of the fees (the invoice's lines less any taken off), the
+ * discounts on the invoice together at most its fees, the total afterwards not below what is paid or charged, and a reason of 3 to 300 characters.
  */
 export function discountEntry(
   mode: DiscountMode, valueText: string, reasonText: string, inv: DiscountInvoice, givenMinor: number, money: Money,
 ): Entry<{ given: DiscountGiven; discountCents: number; newTotalCents: number; expectedTotalCents: number; reason: string }> {
-  if (inv.lines_minor <= 0) return { ok: false, message: "This invoice has no fees on it to discount." };
+  const fees = discountFeesMinor(inv);
+  if (fees <= 0) return { ok: false, message: "This invoice has no fees on it to discount." };
   if (valueText.replace(/[\s,%]/g, "") === "") {
     return { ok: false, message: mode === "percent" ? "Enter the percentage of the fees to take off." : "Enter the discount, in whole shillings." };
   }
@@ -306,7 +359,7 @@ export function discountEntry(
   if (mode === "percent") {
     const p = parsePercent(valueText);
     if (!p.ok) return { ok: false, message: p.message };
-    cents = percentOfFeesCents(inv.lines_minor, p.percent);
+    cents = percentOfFeesCents(fees, p.percent);
     if (cents <= 0) return { ok: false, message: "That percentage of the fees is less than one shilling." };
     given = { percent: p.percent };
   } else {
@@ -317,13 +370,13 @@ export function discountEntry(
     cents = parsed.cents;
     given = { amountCents: cents };
   }
-  const room = inv.lines_minor - givenMinor;
+  const room = fees - givenMinor;
   if (cents > room) {
     return {
       ok: false,
       message: givenMinor > 0
-        ? `The discounts on this invoice can come to at most its fees, ${money(inv.lines_minor)}. ${money(givenMinor)} has been given already, so at most ${money(Math.max(room, 0))} more.`
-        : `A discount can be at most the fees on this invoice, ${money(inv.lines_minor)}.`,
+        ? `The discounts on this invoice can come to at most its fees, ${money(fees)}. ${money(givenMinor)} has been given already, so at most ${money(Math.max(room, 0))} more.`
+        : `A discount can be at most the fees on this invoice, ${money(fees)}.`,
     };
   }
   const newTotal = inv.total_minor - cents;

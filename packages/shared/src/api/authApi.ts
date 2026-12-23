@@ -196,6 +196,13 @@ export async function apiCompletePasswordReset(input: { token: string; password:
 export interface AcceptInvitationResult {
   status: "accepted";
   tenantId: string | null;
+  /**
+   * A driver invited by phone (apps/api migration 204) only: the DR- login ID the acceptance made, shown once, the school code to sign in
+   * with, and whether the login ID was also texted to them. They sign in with the school code, the login ID and the password.
+   */
+  loginId?: string;
+  schoolCode?: string;
+  loginIdTexted?: boolean;
 }
 
 /**
@@ -219,7 +226,11 @@ export async function apiAcceptInvitation(input: {
     tenantId: null,
     keepSessionOn401: true,
   });
-  return { status: res.status, tenantId: res.tenant_id };
+  return {
+    status: res.status,
+    tenantId: res.tenant_id,
+    ...(res.login_id ? { loginId: res.login_id, schoolCode: res.school_code ?? "", loginIdTexted: res.login_id_texted === true } : {}),
+  };
 }
 
 /**

@@ -18,9 +18,9 @@ import type { FeeStatementLink } from "./FeeStatementReport";
 import { categoryChoices } from "./FeeStructureView";
 import { SendInvoicesModal } from "./SendInvoicesModal";
 import {
-  VOID_NOTE, actionFingerprint, adjustmentLine, availableActions, customFeeNameTaken, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, dueDateEntry,
-  dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups, mayCancelCharges, reasonEntry, statusView, totalChangeNote, totalChangedMessage, totalEntry,
-  totalFloorNote, totalRows, voidCheck, type ActionKey, type InvoiceActionKind,
+  VOID_NOTE, actionFingerprint, adjustmentLine, availableActions, customFeeNameTaken, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel,
+  dueDateEntry, dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups, lineNameMap, mayCancelCharges, reasonEntry, statusView, takenOffLineIds, totalChangeNote,
+  totalChangedMessage, totalEntry, totalFloorNote, totalRows, voidCheck, type ActionKey, type InvoiceActionKind,
 } from "./InvoiceActionsView";
 import { DiscountForm } from "./InvoiceDiscount";
 import { PrintInvoiceModal } from "./InvoicePrint";
@@ -35,7 +35,9 @@ const invoiceKey = (tenantId: string, ...parts: string[]) => [tenantId, "fees", 
  * correction) and voiding it. Each change shows only to a person who holds the right for it, and says in a line when it will be refused. "Send to
  * parents" (a person who may write to Fees, and not for a voided invoice) opens the send window over this one: e-mail, text and the rest, with what
  * really happened said afterwards. There is no
- * delete: a voided invoice stays on record, marked void with the reason, and the next Bill learners run bills the learner again.
+ * delete: a voided invoice stays on record, marked void with the reason, and the next Bill learners run bills the learner again. A fee taken off
+ * the invoice (Fees page, "Take a fee off invoices") stays in the list of fees, struck through and marked "Taken off", and is not in the fees
+ * figure the headings and the discount are worked out from; the change of the total that took it off is listed with the others.
  *
  * Sending twice by accident is safe: one Idempotency-Key is kept for as long as a request is unchanged and is dropped once a change went through.
  */
@@ -256,7 +258,9 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
   }
 
   const loadError = detailQ.error;
-  const groups = detail ? lineGroups(detail.lines) : [];
+  const takenOff = detail ? takenOffLineIds(detail.adjustments) : new Set<string>();
+  const lineNames = detail ? lineNameMap(detail.lines) : undefined;
+  const groups = detail ? lineGroups(detail.lines, takenOff) : [];
   const charges = detail ? chargeRows(detail.charges) : [];
   const status = inv ? statusView(inv) : null;
   const mayCancel = inv && rights ? mayCancelCharges(inv, rights) : false;
@@ -332,7 +336,7 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
                   <table className="w-full border-collapse text-left text-[13px]">
                     <tbody>
                       {groups.map((g) => (
-                        <GroupRows key={g.heading} heading={g.heading} subtotal={money(g.subtotalMinor)} lines={g.lines.map((l) => ({ id: l.id, name: l.name, amount: money(l.amount_minor) }))} />
+                        <GroupRows key={g.heading} heading={g.heading} subtotal={money(g.subtotalMinor)} lines={g.lines.map((l) => ({ id: l.id, name: l.name, amount: money(l.amount_minor), takenOff: takenOff.has(l.id) }))} />
                       ))}
                     </tbody>
                   </table>
@@ -372,7 +376,7 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
               <section aria-label="Changes to the total" className="grid gap-1.5 border-t border-line-soft pt-3">
                 <h3 className="text-small font-semibold">Changes to the total</h3>
                 <ul className="grid gap-1 text-[12.5px] text-ink-muted">
-                  {detail.adjustments.map((a) => <li key={a.id}>{dayLabel(a.created_at)}: {adjustmentLine(a, money)}</li>)}
+                  {detail.adjustments.map((a) => <li key={a.id}>{dayLabel(a.created_at)}: {adjustmentLine(a, money, lineNames)}</li>)}
                 </ul>
               </section>
             )}
@@ -509,7 +513,10 @@ function FormButtons({ busy, label, busyLabel, danger }: { busy: boolean; label:
   );
 }
 
-function GroupRows({ heading, subtotal, lines }: { heading: string; subtotal: string; lines: { id: string; name: string; amount: string }[] }) {
+const TAKEN_OFF_STYLE = { textDecoration: "line-through", opacity: 0.7 } as const;
+
+/** A heading's lines. A fee taken off the invoice is struck through, with a "Taken off" badge, as a cancelled charge is. */
+function GroupRows({ heading, subtotal, lines }: { heading: string; subtotal: string; lines: { id: string; name: string; amount: string; takenOff: boolean }[] }) {
   return (
     <>
       <tr className="border-b border-line bg-sunken">
@@ -519,8 +526,11 @@ function GroupRows({ heading, subtotal, lines }: { heading: string; subtotal: st
       </tr>
       {lines.map((l) => (
         <tr key={l.id} className="border-b border-line-soft last:border-0">
-          <td className="px-3 py-2 pl-5">{l.name}</td>
-          <td className="px-3 py-2 text-right font-mono">{l.amount}</td>
+          <td className="px-3 py-2 pl-5">
+            <span style={l.takenOff ? TAKEN_OFF_STYLE : undefined}>{l.name}</span>
+            {l.takenOff && <span className="ml-2"><Badge>Taken off</Badge></span>}
+          </td>
+          <td className="px-3 py-2 text-right font-mono" style={l.takenOff ? TAKEN_OFF_STYLE : undefined}>{l.amount}</td>
         </tr>
       ))}
     </>

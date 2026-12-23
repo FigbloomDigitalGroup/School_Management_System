@@ -193,8 +193,31 @@ without a second planner:
 * lines carry `missed_fees_run_id`; the lines guard (migration 037, re-created in 195) still refuses ANY line on a voided invoice and a billing
   line on an invoice with payments, but accepts a missed-fees line there: the balance goes up, nothing paid moves
 * new comers charged a one-off fee have `new_admission` cleared, as billing does; audit `finance.term.missed_fees_added`
-* today's prices are used; a line added cannot be removed (lines have no UPDATE/DELETE grant): correct with Change total. Uniform orders
+* today's prices are used; a line added cannot be removed (lines have no UPDATE/DELETE grant): take it off with "Take a fee off" (below) or
+  correct with Change total. Uniform orders
   are not part of it. Invoices are not re-sent.
+
+## Take a fee off invoices (migration 205)
+
+The other way round: a fee reached invoices it should not be on (most often an optional fee billed to every learner before it was marked
+optional, or a fee aimed at the wrong year group). "Take a fee off" (Fees page, school administrators only) takes the chosen lines off in one
+run instead of one Change total per learner:
+
+* lines never change, so a line comes off as ONE row in `finance_invoice_adjustments` per line: `kind = 'fee_removed'`, `removed_line_id`
+  naming the line, the total lowered by exactly the line's amount. The line stays on the invoice, shown taken off (window, PDF)
+* the database holds it: `finance_adjustments_guard` (037, re-created in 205) also checks the line is on that invoice and the delta is minus
+  its amount; a unique index takes a line off at most once; the old rules stand (not voided, "from" = the total now, never below paid or
+  charged), so a family that has paid more than the invoice would come to keeps the fee and the office settles it (refund or credit)
+* `GET /finance/terms/{termId}/fee-removal-preview?fee_ids=` (finance read, writes nothing): every fee billed on the term's live invoices,
+  and the lines of the fees asked for, each with `chose` (the learner chose the optional fee) and `blocked` (`removed`, `paid`, `charges`,
+  `not_whole`); `POST /finance/fee-removals` `{ term_id, line_ids[1..5000], reason }` (finance administer): each line is checked again
+  under its invoice's lock and left, with why, when it cannot come off. Audit `finance.term.fees_removed` (the reason is not copied in)
+* what was BILLED per fee, heading, activity and route (`lineNotTakenOffSql`) leaves taken-off lines out; a discount's "fees" are the lines
+  left. Billing is NOT changed: a yearly fee taken off is not billed again later in the year, and Add missed fees does not put it back on the
+  same invoice (the line is still there): charge it with Add a charge
+* it does not change the fee itself: mark it optional (and tick who takes it) in Fee structure, or the next term bills it again
+* the family's own read (parent and learner Fees screens, `family/fees.ts`) leaves a taken-off line out; the invoice detail lists the
+  changes one run made in order (`created_at, from_total_minor DESC`: they share the transaction's time)
 
 ## Slice 4: uniform (migration 186)
 

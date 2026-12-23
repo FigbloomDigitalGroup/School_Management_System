@@ -52,7 +52,8 @@ export function guardianInviteWords(preview: GuardianInvitationPreview, signedIn
 
 /** What the page says when the acceptance made a phone-only account: the login ID and school code, once, and a way to sign in. */
 export function PhoneAccountDone({ schoolName, loginId, schoolCode, texted, onSignIn }: {
-  schoolName: string;
+  /** Unknown on a driver's invitation (the staff accept call does not name the school): the heading then says "You are in". */
+  schoolName?: string;
   loginId: string;
   schoolCode: string;
   texted: boolean;
@@ -60,7 +61,7 @@ export function PhoneAccountDone({ schoolName, loginId, schoolCode, texted, onSi
 }) {
   return (
     <>
-      <h2 className="text-[22px] font-semibold tracking-tight">You are in at {schoolName}</h2>
+      <h2 className="text-[22px] font-semibold tracking-tight">{schoolName ? `You are in at ${schoolName}` : "You are in"}</h2>
       <div className="mt-5 rounded-xl border border-line bg-white p-5">
         <p data-testid="phone-account-ids" className="text-body">
           Your login ID: <strong className="font-mono">{loginId}</strong> · School code: <strong className="font-mono">{schoolCode}</strong>

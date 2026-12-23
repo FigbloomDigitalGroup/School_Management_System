@@ -1,5 +1,5 @@
 import type { ApiInvoiceAdjustment, ApiInvoiceDetail } from "@figbloom/shared";
-import { adjustmentLine, chargeRows, dayLabel, lineGroups, statusView, totalRows, type StatusTone } from "./InvoiceActionsView";
+import { adjustmentLine, chargeRows, dayLabel, lineGroups, lineNameMap, statusView, takenOffLineIds, totalRows, type StatusTone } from "./InvoiceActionsView";
 
 /**
  * Pure view builder for printing one learner's invoice (InvoicePrint.tsx), free of React so it can be tested on its own.
@@ -29,7 +29,8 @@ export interface InvoicePrintLearner {
 export interface InvoicePrintGroup {
   heading: string;
   subtotal: string;
-  lines: Array<{ id: string; name: string; amount: string }>;
+  /** `takenOff`: the fee was taken off this invoice (migration 205): shown struck through, not in the heading's subtotal, as in the invoice window. */
+  lines: Array<{ id: string; name: string; amount: string; takenOff: boolean }>;
 }
 
 export interface InvoicePrintCharge {
@@ -100,11 +101,13 @@ export function buildInvoicePrintDoc(input: {
     learner.cls?.trim() && learner.cls.trim() !== "—" ? `Class: ${learner.cls.trim()}` : null,
   ].filter((x): x is string => x !== null);
 
-  const groups: InvoicePrintGroup[] = lineGroups(detail.lines).map((g) => ({
+  const takenOff = takenOffLineIds(detail.adjustments);
+  const groups: InvoicePrintGroup[] = lineGroups(detail.lines, takenOff).map((g) => ({
     heading: g.heading,
     subtotal: money(g.subtotalMinor),
-    lines: g.lines.map((l) => ({ id: l.id, name: l.name, amount: money(l.amount_minor) })),
+    lines: g.lines.map((l) => ({ id: l.id, name: l.name, amount: money(l.amount_minor), takenOff: takenOff.has(l.id) })),
   }));
+  const lineNames = lineNameMap(detail.lines);
 
   const charges: InvoicePrintCharge[] = chargeRows(detail.charges)
     .filter((c) => !c.cancelled)
@@ -113,7 +116,7 @@ export function buildInvoicePrintDoc(input: {
   const adjustments = detail.adjustments.map((a: ApiInvoiceAdjustment) => ({
     id: a.id,
     date: dayLabel(a.created_at),
-    text: adjustmentLine(a, money),
+    text: adjustmentLine(a, money, lineNames),
   }));
 
   const totals: InvoicePrintTotal[] = totalRows(inv, detail.adjustments).map((t) => ({
