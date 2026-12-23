@@ -318,6 +318,7 @@
   "platform.school.provisioned": "hidden",
   "platform.school.reactivated": "hidden",
   "platform.school.suspended": "hidden",
+  "platform.sms.limit_updated": "hidden",
   "rbac.guardian_access.denied": "hidden",
   "rbac.guardian_access.granted": "access",
   "rbac.guardian_access.revoked": "access",

@@ -17,6 +17,16 @@ describe("pushTargetFrom", () => {
     expect(pushTargetFrom({ type: "health" })).toEqual({ kind: "health", studentId: null, visitId: null });
   });
 
+  it("opens Alerts for an attendance push from the notification engine (the absence notice), and for no other engine push", () => {
+    const engine = { category: "attendance", event_type: "attendance.absence_notice", outbox_id: ID };
+    expect(pushTargetFrom(engine)).toEqual({ kind: "alerts" });
+    expect(pushTargetFrom({ ...engine, category: "transport", event_type: "transport.trip_started" })).toBeNull();
+    expect(pushTargetFrom({ ...engine, category: "finance", event_type: "finance.invoice.sent" })).toBeNull();
+    // a push that names its own destination keeps it, whatever its category says
+    expect(pushTargetFrom({ type: "chat", conversation_id: ID, category: "attendance" })).toEqual({ kind: "chat", conversationId: ID });
+    expect(pushTargetFrom({ type: "bus", category: "attendance" })).toBeNull();
+  });
+
   it("knows nothing of a push that names no destination, or one from a newer server", () => {
     expect(pushTargetFrom(undefined)).toBeNull();
     expect(pushTargetFrom(null)).toBeNull();

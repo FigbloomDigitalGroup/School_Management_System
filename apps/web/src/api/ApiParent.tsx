@@ -2,6 +2,7 @@ import { lazy } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { NAV, roleLabel } from "@figbloom/shared";
 import { ConsoleShell } from "../components/ConsoleShell";
+import { AlertsUnreadProvider, useApiAlertsUnread } from "../lib/alertsUnread";
 import { ParentDataProvider } from "../lib/parentContext";
 import { TeacherNoticesProvider } from "../lib/teacherNoticesContext";
 import { useApiNoticeUnread } from "../lib/useApiNoticeUnread";
@@ -22,21 +23,25 @@ export function ApiParentConsole({ session }: { session: SchoolSession }) {
   const home = `/s/${session.tenant.slug}/parent`;
   // The Inbox badge: the inbox says which messages this parent has opened (read_at), and the Inbox page calls noticeRead on opening one.
   const { unread, noticeRead } = useApiNoticeUnread(session.tenant.id);
+  // The Alerts badge: the notification engine's own unread count, which the Alerts page lowers as the parent opens alerts.
+  const alerts = useApiAlertsUnread(session.tenant.id);
   return (
     <ParentDataProvider>
       <TeacherNoticesProvider value={noticeRead}>
-        <ConsoleShell
-          role="parent"
-          user={{ id: session.profile.id, name: session.profile.full_name, avatarUrl: session.profile.avatar_url, roleLabel: roleLabel(session.tenant, "parent") }}
-          hiddenNav={NAV.parent.map((i) => i.to).filter((to) => !API_PARENT_PAGES.includes(to))}
-          badges={unread ? { "parent/inbox": String(unread) } : {}}
-        >
-          <Routes>
-            <Route path="parent" element={<Lazy><ParentHome /></Lazy>} />
-            {parentPageDefs.map((p) => <Route key={p.path} path={p.path} element={p.element} />)}
-            <Route path="*" element={<Navigate to={home} replace />} />
-          </Routes>
-        </ConsoleShell>
+        <AlertsUnreadProvider value={alerts}>
+          <ConsoleShell
+            role="parent"
+            user={{ id: session.profile.id, name: session.profile.full_name, avatarUrl: session.profile.avatar_url, roleLabel: roleLabel(session.tenant, "parent") }}
+            hiddenNav={NAV.parent.map((i) => i.to).filter((to) => !API_PARENT_PAGES.includes(to))}
+            badges={{ ...(unread ? { "parent/inbox": String(unread) } : {}), ...(alerts.unread ? { "parent/alerts": String(alerts.unread) } : {}) }}
+          >
+            <Routes>
+              <Route path="parent" element={<Lazy><ParentHome /></Lazy>} />
+              {parentPageDefs.map((p) => <Route key={p.path} path={p.path} element={p.element} />)}
+              <Route path="*" element={<Navigate to={home} replace />} />
+            </Routes>
+          </ConsoleShell>
+        </AlertsUnreadProvider>
       </TeacherNoticesProvider>
     </ParentDataProvider>
   );

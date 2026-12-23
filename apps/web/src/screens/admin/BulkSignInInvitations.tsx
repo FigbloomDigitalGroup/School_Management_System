@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BULK_CHUNK_SIZE, administratorsNote, apiBulkCreateStudentAccounts, apiBulkInviteGuardians, apiBulkInvitePhoneGuardians, apiBulkInviteStaff,
+  BULK_CHUNK_SIZE, administratorsNote, apiSmsStatus, apiBulkCreateStudentAccounts, apiBulkInviteGuardians, apiBulkInvitePhoneGuardians, apiBulkInviteStaff,
   apiBulkResetStudentPasswords, apiSignInAccess, apiSignInStatusAll,
   bulkChunks, guardianNoEmailNote, holdsSecrets, inviteTargets, learnerResendNote, mergeResults, progressText, rateWaitText, resendTargets,
   runChunks, runFailureText, summaryLine, tallyResults, userMessage,
@@ -100,10 +100,25 @@ async function sleepUnlessStopped(ms: number, stopped: () => boolean): Promise<v
   while (Date.now() < end && !stopped()) await new Promise<void>((r) => setTimeout(r, Math.min(500, Math.max(0, end - Date.now()))));
 }
 
-function sendChunk(kind: BulkKind, tenantId: string, mode: BulkAction, people: SignInPerson[]): Promise<BulkAnswer> {
+/** Two answers to one chunk (e-mail guardians, then phone guardians) as one: results and the once-shown links together. */
+function joinAnswers(a: BulkAnswer, b: BulkAnswer): BulkAnswer {
+  const results = [...a.results, ...b.results];
+  return { mode: a.mode, results, totals: tallyResults(results), secrets: { logins: [...a.secrets.logins, ...b.secrets.logins], links: [...a.secrets.links, ...b.secrets.links] } };
+}
+
+async function sendChunk(kind: BulkKind, tenantId: string, mode: BulkAction, people: SignInPerson[]): Promise<BulkAnswer> {
   if (kind === "staff") return apiBulkInviteStaff(tenantId, people.map((p) => p.id), mode === "resend" ? "resend" : "invite");
   if (kind === "guardians") {
-    if (mode === "phone_invite") return apiBulkInvitePhoneGuardians(tenantId, people.map((p) => ({ guardianId: p.id, learnerId: p.learnerId })));
+    const toGuardian = (p: SignInPerson) => ({ guardianId: p.id, learnerId: p.learnerId });
+    if (mode === "phone_invite") return apiBulkInvitePhoneGuardians(tenantId, people.map(toGuardian));
+    // "Invite everyone not invited" with texts on: a guardian with no e-mail address is invited by text, the rest by e-mail.
+    const byPhone = mode === "invite" ? people.filter((p) => p.hasEmail === false) : [];
+    if (byPhone.length > 0) {
+      const byEmail = people.filter((p) => p.hasEmail !== false);
+      const phone = await apiBulkInvitePhoneGuardians(tenantId, byPhone.map(toGuardian));
+      if (byEmail.length === 0) return phone;
+      return joinAnswers(await apiBulkInviteGuardians(tenantId, byEmail.map(toGuardian), "invite"), phone);
+    }
     return apiBulkInviteGuardians(tenantId, people.map((p) => ({ guardianId: p.id, learnerId: p.learnerId })), mode === "resend" ? "resend" : "invite");
   }
   if (mode === "reset_passwords") return apiBulkResetStudentPasswords(tenantId, people.map((p) => p.id));
@@ -132,6 +147,8 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
   const [links, setLinks] = useState<InviteLink[]>([]);
   const [slipScope, setSlipScope] = useState<"batch" | "all">("batch");
   const [gate, setGate] = useState<{ batch: number; of: number } | null>(null);
+  // Guardians with only a phone are invited by text in "Invite everyone" when the school can send texts now.
+  const [smsOn, setSmsOn] = useState(false);
   const names = useRef(new Map<string, string>());
   const stop = useRef(false);
   const release = useRef<(() => void) | null>(null);
@@ -153,6 +170,12 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
   }, [tenantId, kind]);
 
   useEffect(() => { if (opened) void load(); }, [opened, load]);
+  useEffect(() => {
+    if (!opened || kind !== "guardians") return;
+    let live = true;
+    void apiSmsStatus(tenantId).then((s) => { if (live) setSmsOn(s.configured && s.remaining > 0); }, () => { if (live) setSmsOn(false); });
+    return () => { live = false; };
+  }, [opened, kind, tenantId]);
 
   // Leaving the page drops everything: stop a run in progress, let a waiting run end, and forget what was shown once.
   useEffect(() => {
@@ -178,6 +201,8 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
   const again = data ? resendTargets(kind, data.people, Date.now()) : [];
   const resettable = kind === "learners" && data ? data.people.filter((p) => p.state === "accepted") : [];
   const phoneOnly = kind === "guardians" && inviting ? inviting.noEmail : [];
+  // With texts on, "Invite everyone not invited" includes the phone-only guardians (they are texted); otherwise they stay a separate button.
+  const inviteAll = smsOn && inviting ? [...inviting.send, ...phoneOnly] : (inviting?.send ?? []);
   const running = run.status === "running";
 
   async function start(mode: BulkAction, targets: SignInPerson[]) {
@@ -195,7 +220,7 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
         : mode === "phone_invite"
           ? {
               title: `Create phone handoff links for ${who}?`,
-              body: `Each guardian without an e-mail address gets a one-time invitation link shown once on this page to share by phone or SMS. They go ${BULK_CHUNK_SIZE.guardians} at a time (${batchesToSend} ${batchesToSend === 1 ? "batch" : "batches"}).`,
+              body: `Each guardian without an e-mail address gets a one-time invitation link shown once on this page to share by hand. They go ${BULK_CHUNK_SIZE.guardians} at a time (${batchesToSend} ${batchesToSend === 1 ? "batch" : "batches"}).`,
               confirmLabel: "Create phone links",
             }
           : kind === "learners"
@@ -252,11 +277,12 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
 
     setGate(null);
     const totals = tallyResults(soFar);
+    const textedCount = soFar.filter((r) => r.delivery === "texted").length;
     const unsent = end.unsent;
     let text: string;
-    if (end.status === "done") text = `Done. ${summaryLine(kind, totals)}`;
-    else if (end.status === "stopped") text = `Stopped. ${summaryLine(kind, totals)} ${unsent} ${unsent === 1 ? "person was" : "people were"} not sent: press the button again to carry on.`;
-    else text = `Stopped by a problem. ${soFar.length > 0 ? summaryLine(kind, totals) + " " : ""}${runFailureText(kind, end.error, kind === "learners")}`;
+    if (end.status === "done") text = `Done. ${summaryLine(kind, totals, textedCount)}`;
+    else if (end.status === "stopped") text = `Stopped. ${summaryLine(kind, totals, textedCount)} ${unsent} ${unsent === 1 ? "person was" : "people were"} not sent: press the button again to carry on.`;
+    else text = `Stopped by a problem. ${soFar.length > 0 ? summaryLine(kind, totals, textedCount) + " " : ""}${runFailureText(kind, end.error, kind === "learners")}`;
     setRun({ status: "finished", mode, text, ok: end.status === "done" });
     // Counts only: never a person, a password or a link.
     toast(end.status === "done" ? text : text.split(". ")[0] + ".", end.status === "done" ? "default" : "error");
@@ -298,17 +324,17 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
 
           <section aria-label="Send" className="rounded-lg border border-line bg-white p-4">
             <div className="flex flex-wrap items-center gap-2.5">
-              <Button variant="primary" disabled={running || !inviting || inviting.send.length === 0} onClick={() => inviting && void start("invite", inviting.send)}>
+              <Button variant="primary" disabled={running || !inviting || inviteAll.length === 0} onClick={() => inviting && void start("invite", inviteAll)}>
                 {kind === "learners"
                   ? `Make logins for everyone without one (${inviting?.send.length ?? 0})`
-                  : `Invite everyone not invited (${inviting?.send.length ?? 0})`}
+                  : `Invite everyone not invited (${inviteAll.length})`}
               </Button>
               {kind !== "learners" && (
                 <Button disabled={running || again.length === 0} onClick={() => void start("resend", again)}>
                   Send again ({again.length})
                 </Button>
               )}
-              {kind === "guardians" && phoneOnly.length > 0 && (
+              {kind === "guardians" && phoneOnly.length > 0 && !smsOn && (
                 <Button disabled={running} onClick={() => void start("phone_invite", phoneOnly)}>
                   Create phone links ({phoneOnly.length})
                 </Button>
@@ -323,7 +349,8 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
             <ul className="mt-3 grid gap-1 text-[12px] leading-relaxed text-ink-muted">
               {kind !== "learners" && <li>Send again is for invitations that ran out, and for those sent more than a day ago that nobody has opened. It makes a new link and the old one stops working.</li>}
               {kind === "learners" && <li>{learnerResendNote()}</li>}
-              {kind === "guardians" && inviting && inviting.noEmail.length > 0 && <li className="font-semibold text-warn-ink">{guardianNoEmailNote(inviting.noEmail.length)}</li>}
+              {kind === "guardians" && inviting && inviting.noEmail.length > 0 && !smsOn && <li className="font-semibold text-warn-ink">{guardianNoEmailNote(inviting.noEmail.length)}</li>}
+              {kind === "guardians" && inviting && inviting.noEmail.length > 0 && smsOn && <li>{inviting.noEmail.length} {inviting.noEmail.length === 1 ? "guardian has" : "guardians have"} no e-mail address, so the invitation link is texted to their phone. They choose a password and are texted a login ID.</li>}
               {kind === "staff" && inviting && inviting.administrators.length > 0 && <li>{administratorsNote(inviting.administrators.length)}</li>}
               {inviting && inviting.send.length === 0 && run.status !== "running" && <li>Nobody is waiting to be {kind === "learners" ? "given a login" : "invited"}.</li>}
             </ul>
@@ -375,7 +402,7 @@ function KindPanel({ kind, tenantId, schoolName, active }: { kind: BulkKind; ten
           {links.length > 0 && (
             <div className="grid gap-2">
               <div><Button onClick={() => void clearShownOnce()}>Clear the links</Button></div>
-              <LinksOnce links={links} names={names.current} origin={window.location.origin} />
+              <LinksOnce links={links} names={names.current} origin={window.location.origin} textNote={results.some((r) => r.delivery === "text_not_sent")} />
             </div>
           )}
 

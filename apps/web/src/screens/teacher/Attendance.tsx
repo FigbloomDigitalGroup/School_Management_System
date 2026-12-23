@@ -518,7 +518,7 @@ export function Attendance() {
             <p className="text-[12.5px] text-ink-muted">
               {classIsEmpty
                 ? "No learners are in this class yet, so there is no register to take."
-                : "Texts to the parents of absent learners are not on the new system yet."}
+                : "Parents are told in the app about 10 minutes after a learner is marked absent in the morning register."}
             </p>
             <Button variant="accent" disabled={saving || !registerReady} onClick={() => { void submit(); }} className="px-6 py-3 text-[15px]">
               {saving ? "Saving…" : "Submit register"}

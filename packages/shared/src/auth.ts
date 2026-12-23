@@ -118,6 +118,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: "/platform/incidents", label: "Incidents", icon: "flag", group: "Operations" },
     { to: "/platform/subscriptions", label: "Subscriptions", icon: "cycle", group: "Billing" },
     { to: "/platform/invoices", label: "Invoices", icon: "receipt", group: "Billing" },
+    { to: "/platform/sms", label: "SMS", icon: "messages", group: "Billing" },
     { to: "/platform/impersonation", label: "Impersonation log", icon: "mask", group: "Security" },
     { to: "/platform/audit", label: "Audit trail", icon: "clock", group: "Security" },
   ],
@@ -142,6 +143,8 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: "admin/fees", label: "Fees", icon: "receipt", group: "Finance" },
     { to: "admin/study-helper", label: "Bloom study helper", icon: "bloom", group: "Finance" },
     { to: "admin/announcements", label: "Announcements", icon: "megaphone", group: "Communication" },
+    // The school's texts to parents: how many it has used and left this month, and the log. Full administrators only (ADMIN_PAGE_AREA).
+    { to: "admin/sms", label: "Text messages", icon: "messages", group: "Communication" },
     { to: "admin/chats", label: "Chats", icon: "chat", group: "Communication" },
     { to: "admin/visitors", label: "Visitors", icon: "visitors", group: "Campus" },
     { to: "admin/medical", label: "Sick bay", icon: "medical", group: "Campus" },
@@ -195,6 +198,8 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: "parent/behaviour", label: "Behaviour", icon: "behaviour", group: "My child" },
     // The child's clubs and teams, beside their bus and behaviour (a learner's own menu keeps it under "School life").
     { to: "parent/activities", label: "Sports & activities", icon: "trophy", group: "My child" },
+    // What the school's system tells a parent (a child marked absent, a bus update, an invoice): the notification engine's in-app list.
+    { to: "parent/alerts", label: "Alerts", icon: "bell", group: "Communication" },
     { to: "parent/inbox", label: "Inbox", icon: "messages", group: "Communication" },
     { to: "parent/chats", label: "Chats", icon: "chat", group: "Communication" },
     { to: "parent/settings", label: "Account", icon: "account", group: "Me" },

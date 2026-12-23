@@ -84,22 +84,21 @@ describe("Invoice PDF & Parent Delivery", () => {
     expect(formatKesMinor(3_000_000)).toContain("30,000.00");
   });
 
-  it("builds clear email and SMS messages and dispatches across email, sms, and whatsapp", async () => {
+  it("builds clear email and SMS messages and dispatches e-mail and WhatsApp (the SMS channel is the SMS service: test/sms.test.ts)", async () => {
     const data = samplePdfData();
     const msgs = buildInvoiceMessages(data, "Please clear before mid-term.");
     expect(msgs.subject).toContain("FIG-12345678");
     expect(msgs.summaryText).toContain("Please clear before mid-term.");
     expect(msgs.smsText).toContain("Amina Otieno");
+    // the owner chose Daraja, not PayHero
+    expect(msgs.summaryText).toContain("via M-Pesa or bank transfer");
+    expect(msgs.summaryText).not.toContain("PayHero");
 
     const calls: string[] = [];
     const mockProviders: InvoiceDispatchProviders = {
       async sendEmail(req) {
         calls.push(`email:${req.to}:${req.attachment?.filename}`);
         return { status: "sent", provider: "mock_email", messageId: "em-1" };
-      },
-      async sendSms(req) {
-        calls.push(`sms:${req.to}`);
-        return { status: "sent", provider: "mock_sms", messageId: "sm-1" };
       },
       async sendWhatsApp(req) {
         calls.push(`whatsapp:${req.to}`);
@@ -125,15 +124,18 @@ describe("Invoice PDF & Parent Delivery", () => {
       ],
       inAppQueued: 0,
       outboxId: null,
-      channels: ["email", "sms", "whatsapp"],
+      channels: ["email", "whatsapp"],
     };
 
-    const outcomes = await dispatchExternalInvoiceDelivery(prepared, mockProviders);
-    expect(outcomes).toHaveLength(3);
+    // no "sms" channel: the SMS service (a database) must not be touched
+    const runSms = (async () => {
+      throw new Error("the SMS service must not be called without the sms channel");
+    }) as never;
+    const outcomes = await dispatchExternalInvoiceDelivery(prepared, { providers: mockProviders, runSms, createdBy: null });
+    expect(outcomes).toHaveLength(2);
     expect(outcomes.every((o) => o.status === "sent")).toBe(true);
     expect(calls).toEqual([
       "email:grace@example.com:invoice-ADM-0042-fig-12345678.pdf",
-      "sms:+254712345678",
       "whatsapp:+254712345678",
     ]);
   });

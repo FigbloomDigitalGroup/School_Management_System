@@ -65,8 +65,8 @@ export function ParentInbox() {
           );
         })}
         <Text style={[s.faint, { marginTop: 12, lineHeight: 18 }]}>
-          Fee reminders and same-day absences also arrive by SMS, because they are the two things a parent cannot
-          afford to miss.
+          Absence notices from the school come in the app, under Alerts on the Home screen. The school may also text
+          you fee invoices and notices.
         </Text>
       </ScrollView>
     </View>

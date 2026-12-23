@@ -13,9 +13,16 @@ import { apiClient } from "./client";
  *
  * Every one of these answers `delivery`: `sent` (the e-mail went), or `not_configured` / `failed` with the single-use `token`, returned ONCE
  * to the administrator so it can be handed over another way. Nothing here sends e-mail itself; local APIs (APP_ENV=local) never do.
+ *
+ * A guardian invitation by SMS TEXTS its link when SMS is on (apps/api/docs/SMS.md): `delivery` is then `sms_sent`, `phoneHint` is the
+ * number with all but the last three digits hidden, and there is NO token (the texted link is the proof that the phone is theirs, so the
+ * parent can make an account with a password and gets a parent login ID). When the text cannot go, the token comes back as above, with
+ * `smsReason` saying why.
  */
 
-export type InvitationDelivery = "sent" | "not_configured" | "failed";
+export type InvitationDelivery = "sent" | "not_configured" | "failed" | "sms_sent";
+/** Why a guardian's invitation text did not go (the one-time code is then returned). */
+export type SmsInviteReason = "not_configured" | "refused_limit" | "invalid_number" | "failed";
 
 export interface InvitationSent {
   id: string;
@@ -75,14 +82,24 @@ export async function apiSetGuardianEmail(tenantId: string, guardianId: string, 
 }
 
 /** Invites (or invites again: a new invitation replaces the open one) one guardian for one learner. A guardian who already has a login is a 409. */
-export async function apiInviteGuardian(input: { tenantId: string; guardianId: string; learnerId: string; method: GuardianInviteMethod }): Promise<InvitationSent & { method: GuardianInviteMethod }> {
+export async function apiInviteGuardian(
+  input: { tenantId: string; guardianId: string; learnerId: string; method: GuardianInviteMethod },
+): Promise<InvitationSent & { method: GuardianInviteMethod; phoneHint?: string | null; smsReason?: SmsInviteReason }> {
   const res = await apiClient().post("/v1/tenants/{tenantId}/guardians/{guardianId}/invitations", {
     path: { tenantId: input.tenantId, guardianId: input.guardianId },
     tenantId: input.tenantId,
     body: { learner_id: input.learnerId, method: input.method },
   });
   const i = res.invitation;
-  return { id: i.id, method: i.method, expiresAt: i.expires_at, delivery: i.delivery, token: i.token ?? null };
+  return {
+    id: i.id,
+    method: i.method,
+    expiresAt: i.expires_at,
+    delivery: i.delivery,
+    token: i.token ?? null,
+    ...(i.phone_hint !== undefined ? { phoneHint: i.phone_hint } : {}),
+    ...(i.sms_reason ? { smsReason: i.sms_reason } : {}),
+  };
 }
 
 export type GuardianInvitationStatus = "pending" | "accepted" | "revoked" | "expired" | "superseded";
@@ -123,8 +140,9 @@ export interface GuardianInvitationPreview {
   /** Which contact the code was made for: the person must type that e-mail address or phone number back to accept. */
   contactMethod: GuardianInviteMethod;
   /**
-   * True when accepting needs a sign-in that already exists: an e-mail that already has an account, and every phone invitation.
-   * False means a new account is made, so the person sets a password.
+   * True when accepting needs a sign-in that already exists: an e-mail that already has an account, and a phone invitation whose link
+   * was not texted (the office handed the code over). False means a new account is made, so the person sets a password: an e-mail
+   * invitation nobody has an account for, and a phone invitation whose link was TEXTED (they then get a parent login ID).
    */
   existingAccount: boolean;
 }
@@ -149,11 +167,17 @@ export async function apiPreviewGuardianInvitation(token: string): Promise<Guard
  * Accepts a guardian invitation (`POST /v1/guardian-invitations/accept`, public). `contact` is the invited e-mail address or phone
  * number typed back (the proof that the person who holds the code is the person the school meant); the relationship is always
  * confirmed (`confirm: true`), so callers must have asked the person. A new account sets a `password` (and may give a name); an
- * existing account, and every phone invitation, is accepted by someone who is already signed in, and the signed-in session is
- * sent with the request. Every refusal (wrong code, wrong contact, expired, used) is the same 400; "sign in first" is a 401 that
- * keeps the session.
+ * existing account, and a phone invitation that was not texted, is accepted by someone who is already signed in, and the signed-in
+ * session is sent with the request. Every refusal (wrong code, wrong contact, expired, used) is the same 400; "sign in first" is a 401
+ * that keeps the session.
+ *
+ * A TEXTED phone invitation makes an account with no e-mail: the answer then carries `loginId` (PT-xxxx) and `schoolCode` (the school's
+ * address), which the page shows once, and `loginIdTexted` (the same login ID was also texted). They sign in with the school code, the
+ * login ID and the password.
  */
-export async function apiAcceptGuardianInvitation(input: { token: string; contact: string; password?: string; fullName?: string }): Promise<{ tenantId: string }> {
+export async function apiAcceptGuardianInvitation(
+  input: { token: string; contact: string; password?: string; fullName?: string },
+): Promise<{ tenantId: string; loginId?: string; schoolCode?: string; loginIdTexted?: boolean }> {
   const c = apiClient();
   const body: { token: string; contact: string; confirm: boolean; password?: string; full_name?: string } = {
     token: input.token.trim(),
@@ -163,7 +187,10 @@ export async function apiAcceptGuardianInvitation(input: { token: string; contac
   if (input.password) body.password = input.password;
   if (input.fullName?.trim()) body.full_name = input.fullName.trim();
   const res = await c.post("/v1/guardian-invitations/accept", { body, auth: Boolean(c.session()), tenantId: null, keepSessionOn401: true });
-  return { tenantId: res.tenant_id };
+  return {
+    tenantId: res.tenant_id,
+    ...(res.login_id ? { loginId: res.login_id, schoolCode: res.school_code ?? "", loginIdTexted: res.login_id_texted === true } : {}),
+  };
 }
 
 export async function apiIssueMemberReset(tenantId: string, userId: string): Promise<{ expiresAt: string; token: string }> {

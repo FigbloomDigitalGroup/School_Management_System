@@ -42,6 +42,7 @@ tags:
   - name: family
   - name: teaching
   - name: audit
+  - name: sms
 paths:
   /livez:
     get:
@@ -518,6 +519,172 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/sms:
+    get:
+      tags:
+        - sms
+      summary: Can this school send text messages, and how many are left this month
+      description: >
+        Whether SMS is set up (`configured`), the monthly limit the platform has set for the school (0 means the school
+        cannot send yet), the segments used this month (Africa/Nairobi; only texts that were queued or sent count) and
+        what is left. Readable by anyone who can send a kind of text: `resource.announcement.write`,
+        `resource.finance.write` or `identity.accounts.manage` (any one of them). See docs/SMS.md.
+      operationId: getSmsStatus
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.announcement.write
+        - resource.finance.write
+        - identity.accounts.manage
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The school's text message status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SmsStatus"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/sms/messages:
+    get:
+      tags:
+        - sms
+      summary: The school's text message log, newest first
+      description: >
+        Every text the school asked to send, including the ones that were refused (monthly limit, SMS not set up) or
+        had a number that could not be used. School administrators only (`identity.accounts.manage`). Phone numbers are
+        masked except the last 3 digits. A sign-in invitation is logged with its link replaced by `[link]`.
+        Cursor-paginated, newest first; filter with `purpose`.
+      operationId: listSmsMessages
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - identity.accounts.manage
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+        - name: purpose
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - announcement
+              - invoice
+              - invitation
+      responses:
+        "200":
+          description: A page of the text message log
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SmsMessageList"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/platform/sms:
+    get:
+      tags:
+        - platform
+      summary: Every school's monthly text limit and this month's usage
+      description: >
+        Super administrators only (`platform.billing.read`). Whether Celcom is set up, the remaining Celcom credit when
+        it can be read (`balance` is null when it cannot; the failure is never an error), and each school's limit and
+        segments used this month. Keyset-paginated by school name and id. The caller's school is ignored.
+      operationId: getPlatformSms
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.billing.read
+      x-figbloom-tenantScope: none
+      parameters:
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+      responses:
+        "200":
+          description: Text message limits and usage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSmsOverview"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/platform/schools/{schoolId}/sms-limit:
+    put:
+      tags:
+        - platform
+      summary: Set a school's monthly text message limit
+      description: >
+        Super administrators only (`platform.billing.manage`). Requires a recently confirmed password. 0 stops the school
+        from sending. The previous and new limit are written to the audit log in the same transaction.
+      operationId: setPlatformSchoolSmsLimit
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.billing.manage
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: schoolId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlatformSmsLimitRequest"
+      responses:
+        "200":
+          description: Whether the limit changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSmsLimitResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/platform/subscriptions:
     get:
       tags:
@@ -1468,7 +1635,11 @@ paths:
       summary: Invite a guardian to link an account
       description: Invitation-based linking only. Issues a single-use, expiring (72 h), revocable invitation bound to this
         school, this guardian record and one live learner relationship; supersedes any open invitation for the guardian.
-        Refused (409) when the guardian already has a live login. Requires `identity.accounts.manage`.
+        Refused (409) when the guardian already has a live login. Requires `identity.accounts.manage`. With method `sms` the
+        link is TEXTED to the guardian's phone when SMS is on (docs/SMS.md), `delivery` is then `sms_sent`, `phone_hint` is the
+        masked number and NO `token` is returned (the texted link proves the phone is theirs and lets the parent make an account
+        with a password). When the text cannot go (SMS off, school over its monthly limit, not a Kenyan mobile number, Celcom
+        refused) the one-time `token` is returned to the issuer as before, with `sms_reason`.
       operationId: guardianCreateInvitation
       security:
         - bearerAuth: []
@@ -1547,6 +1718,19 @@ paths:
                           - sent
                           - not_configured
                           - failed
+                          - sms_sent
+                      phone_hint:
+                        type: string
+                        nullable: true
+                        description: Only with delivery `sms_sent`. The guardian's phone with all but the last three digits hidden.
+                      sms_reason:
+                        type: string
+                        enum:
+                          - not_configured
+                          - refused_limit
+                          - invalid_number
+                          - failed
+                        description: Only for method `sms` when the text did not go, and then `token` is returned.
                       token:
                         type: string
                         description: Returned ONCE to the issuing administrator, only when delivery did not succeed; never logged
@@ -1792,7 +1976,8 @@ paths:
         - accounts
       summary: Preview a guardian invitation
       description: Public, rate limited. Reveals only the school name and relationship to the holder of a live token; every
-        failure answers {valid:false}.
+        failure answers {valid:false}. `existing_account` is false for an e-mail invitation nobody has an account for and for a
+        phone invitation whose link was texted (the page asks for a password), true otherwise.
       operationId: guardianPreviewInvitation
       x-figbloom-authz: public
       x-figbloom-tenantScope: none
@@ -1844,9 +2029,11 @@ paths:
         - accounts
       summary: Accept a guardian invitation
       description: Public, rate limited. Requires the token, the invited contact (echo) and explicit confirm=true. A new
-        e-mail-invited person sets a password (Argon2id); an existing account (and every phone invitation) must send its
-        own bearer token, otherwise 401. A guardian record is linked to at most one live login. Every failure cause
-        answers identically.
+        e-mail-invited person sets a password (Argon2id); an existing account must send its own bearer token, otherwise 401. A
+        phone invitation whose link was TEXTED (docs/SMS.md) can make a new account with no session. The person sets a password,
+        no e-mail is stored, the answer carries the new parent `login_id` (PT-xxxx) and the `school_code`, and the login ID is
+        texted to the number typed (never the password). A phone invitation that was not texted still needs the bearer token
+        (401). A guardian record is linked to at most one live login. Every failure cause answers identically.
       operationId: guardianAcceptInvitation
       x-figbloom-authz: public
       x-figbloom-tenantScope: none
@@ -1899,6 +2086,15 @@ paths:
                   tenant_id:
                     type: string
                     format: uuid
+                  login_id:
+                    type: string
+                    description: Only when this acceptance made a new account for a texted phone invitation. Sign in with it, the school code and the password.
+                  school_code:
+                    type: string
+                    description: The school's address (slug), present with `login_id`.
+                  login_id_texted:
+                    type: boolean
+                    description: Present with `login_id`. True when the login ID was also texted to the parent.
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -16318,7 +16514,9 @@ paths:
         see the announcement for them. Form levels count the current academic year for parents and learners, and match the
         form level number only (Grade 1 and Form 1 are both level 1), as the server does. The `recipients` field some
         composers put in an audience is not read by the server: a class or form-level announcement reaches parents, learners and
-        staff alike. Counts and class ids only; no person is named. Requires `resource.announcement.write`.
+        staff alike. The `sms` part counts text messages instead: the distinct guardian phone numbers a text to the whole school,
+        to a class or to a form level reaches (one text per phone), for the composer's "Texts N phones". Counts and class ids only;
+        no person or number is named. Requires `resource.announcement.write`.
       operationId: communicationsAnnouncementReach
       security:
         - bearerAuth: []
@@ -16464,9 +16662,10 @@ paths:
         - communications
       summary: Publish an announcement
       description: >
-        Sets published_at once. Enqueues `announcement.push` when push is among channels. SMS/email channels record
-        `skipped_no_provider` delivery rows (owner disposition pending). Requires `resource.announcement.write`.
-        Idempotent when already published.
+        Sets published_at once. Enqueues `announcement.push` when push is among channels, and `announcement.sms` when sms is
+        (the worker texts the guardians the audience reaches, within the school's monthly text limit, and records one `sms`
+        delivery row with counts only). The e-mail channel records a `skipped_no_provider` delivery row (owner disposition
+        pending). Requires `resource.announcement.write`. Idempotent when already published.
       operationId: communicationsPublishAnnouncement
       security:
         - bearerAuth: []
@@ -24673,13 +24872,13 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/FinanceSendInvoiceRequest"
-      responses: &a13
+      responses:
         "200":
           description: OK
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/FinanceInvoiceDeliveryResponse"
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -24713,7 +24912,21 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/FinanceSendTermInvoicesRequest"
-      responses: *a13
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FinanceTermInvoiceDeliveryResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/bank-reconciliation/statements:
     post:
       x-figbloom-authz: permission
@@ -24760,7 +24973,21 @@ paths:
       operationId: financeListBankStatements
       parameters:
         - *a12
-      responses: *a13
+      responses: &a13
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/bank-reconciliation/statements/{statementId}:
     get:
       x-figbloom-authz: permission
@@ -29844,7 +30071,11 @@ paths:
   /v1/tenants/{tenantId}/bulk-invitations/guardians-phone:
     post:
       tags: [accounts]
-      summary: Bulk generate shareable invitation links/codes for phone-only guardians (up to 25 per batch)
+      summary: Bulk invite phone-only guardians (up to 25 per batch); the link is texted when SMS is on
+      description: One text call for the batch (docs/SMS.md). A created invitation whose text went has `invitation.delivery`
+        `sms_sent` and a masked `phone_hint`, with NO token (the texted link lets the parent make an account). Any other
+        created invitation keeps `delivery` `manual_sms_code`, its one-time `token` and an `sms_reason` (`not_configured`,
+        `refused_limit`, `invalid_number` or `failed`). `texted` is how many texts went.
       operationId: bulkInvitePhoneGuardians
       security: [{ bearerAuth: [] }]
       x-figbloom-authz: permission
@@ -29887,6 +30118,7 @@ paths:
                 required: [counts, results]
                 properties:
                   counts: { type: object, additionalProperties: { type: integer } }
+                  texted: { type: integer, description: How many invitation links were texted }
                   results: { type: array, items: { type: object, additionalProperties: true } }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -42918,6 +43150,7 @@ components:
         - roles
         - classes
         - form_levels
+        - sms
       properties:
         everyone:
           type: integer
@@ -42985,6 +43218,51 @@ components:
               staff:
                 type: integer
                 minimum: 0
+        sms:
+          type: object
+          additionalProperties: false
+          description: >
+            Text messages (docs/SMS.md): the distinct guardian phone numbers a text to each audience reaches. One text goes to each phone,
+            however many children the guardian has, and only numbers that can be texted are counted. A `form_levels` entry is the year
+            number only, in the current academic year. Staff and learners are never texted.
+          required:
+            - whole_school
+            - classes
+            - form_levels
+          properties:
+            whole_school:
+              type: integer
+              minimum: 0
+              description: Every guardian with a child at the school (a whole-school notice, or one to parents).
+            classes:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - class_id
+                  - phones
+                properties:
+                  class_id:
+                    type: string
+                    format: uuid
+                  phones:
+                    type: integer
+                    minimum: 0
+            form_levels:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - form_level
+                  - phones
+                properties:
+                  form_level:
+                    type: integer
+                  phones:
+                    type: integer
+                    minimum: 0
     CommunicationsAnnouncement:
       type: object
       additionalProperties: false
@@ -47684,6 +47962,282 @@ components:
         - holiday_date
         - name
       additionalProperties: false
+    SmsStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - configured
+        - monthly_limit
+        - used_this_month
+        - remaining
+      properties:
+        configured:
+          type: boolean
+        monthly_limit:
+          type: integer
+          minimum: 0
+        used_this_month:
+          type: integer
+          minimum: 0
+        remaining:
+          type: integer
+          minimum: 0
+    SmsMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - purpose
+        - source_id
+        - guardian_id
+        - phone_masked
+        - body
+        - segments
+        - status
+        - error_code
+        - created_at
+        - sent_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+            - announcement
+            - invoice
+            - invitation
+        source_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        guardian_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        phone_masked:
+          type: string
+        body:
+          type: string
+        segments:
+          type: integer
+          minimum: 1
+          maximum: 3
+        status:
+          type: string
+          enum:
+            - queued
+            - sent
+            - failed
+            - refused_limit
+            - not_configured
+            - invalid_number
+        error_code:
+          type:
+            - string
+            - "null"
+        created_at:
+          type: string
+          format: date-time
+        sent_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+    SmsMessageList:
+      type: object
+      additionalProperties: false
+      required:
+        - messages
+        - page
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/SmsMessage"
+        page:
+          $ref: "#/components/schemas/PageInfo"
+    PlatformSmsSchool:
+      type: object
+      additionalProperties: false
+      required:
+        - school_id
+        - name
+        - monthly_limit
+        - used_this_month
+      properties:
+        school_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        monthly_limit:
+          type: integer
+          minimum: 0
+        used_this_month:
+          type: integer
+          minimum: 0
+    PlatformSmsOverview:
+      type: object
+      additionalProperties: false
+      required:
+        - configured
+        - balance
+        - schools
+        - page
+      properties:
+        configured:
+          type: boolean
+        balance:
+          description: Remaining Celcom credit, or null when it cannot be read.
+          type:
+            - number
+            - "null"
+        schools:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformSmsSchool"
+        page:
+          $ref: "#/components/schemas/PageInfo"
+    PlatformSmsLimitRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - monthly_limit
+      properties:
+        monthly_limit:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+    PlatformSmsLimitResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - changed
+        - monthly_limit
+      properties:
+        changed:
+          type: boolean
+        monthly_limit:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+    FinanceInvoiceExternalOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - channel
+        - guardianId
+        - target
+        - status
+        - provider
+      properties:
+        channel:
+          type: string
+          enum:
+            - email
+            - sms
+            - whatsapp
+        guardianId:
+          type: string
+        target:
+          type: string
+        status:
+          description: >
+            `refused_limit` and `invalid_number` only occur for the sms channel (the school's monthly limit is used up, or
+            the guardian's number is not a Kenyan mobile number).
+          type: string
+          enum:
+            - sent
+            - failed
+            - not_configured
+            - refused_limit
+            - invalid_number
+        provider:
+          type: string
+        messageId:
+          type:
+            - string
+            - "null"
+        error:
+          type:
+            - string
+            - "null"
+    FinanceInvoiceDeliveryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - delivery
+      properties:
+        delivery:
+          type: object
+          additionalProperties: false
+          required:
+            - invoice_id
+            - reference
+            - filename
+            - recipients_count
+            - in_app_queued
+            - outbox_id
+            - external_outcomes
+          properties:
+            invoice_id:
+              type: string
+              format: uuid
+            reference:
+              type: string
+            filename:
+              type: string
+            recipients_count:
+              type: integer
+            in_app_queued:
+              type: integer
+            outbox_id:
+              type:
+                - string
+                - "null"
+            external_outcomes:
+              type: array
+              items:
+                $ref: "#/components/schemas/FinanceInvoiceExternalOutcome"
+    FinanceTermInvoiceDeliveryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - bulk_delivery
+      properties:
+        bulk_delivery:
+          type: object
+          additionalProperties: false
+          required:
+            - term_id
+            - invoices_processed
+            - in_app_queued
+            - external_sent
+            - external_failed
+            - external_not_configured
+            - external_refused_limit
+            - external_invalid_number
+          properties:
+            term_id:
+              type: string
+              format: uuid
+            invoices_processed:
+              type: integer
+            in_app_queued:
+              type: integer
+            external_sent:
+              type: integer
+            external_failed:
+              type: integer
+            external_not_configured:
+              type: integer
+            external_refused_limit:
+              type: integer
+            external_invalid_number:
+              type: integer
     GenericObject:
       type: object
       additionalProperties: true

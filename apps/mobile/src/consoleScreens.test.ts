@@ -38,7 +38,7 @@ describe("the platform console's list", () => {
   it("says something about each page in its own words, rather than the fallback", () => {
     for (const item of NAV.super_admin) expect(PLATFORM_DETAILS[item.to]).toBeDefined();
   });
-  it("maps every active platform page to its phone screen, keeps Curriculum and Impersonation on the web, and uses absolute addresses", () => {
+  it("maps every active platform page to its phone screen, keeps Curriculum, Impersonation and SMS on the web, and uses absolute addresses", () => {
     expect(PLATFORM_SCREENS.map((s) => [s.to, s.phone])).toEqual([
       ["/platform/tenants", "PlatformTenants"],
       ["/platform/organizations", "PlatformOrganizations"],
@@ -48,6 +48,7 @@ describe("the platform console's list", () => {
       ["/platform/incidents", "PlatformIncidents"],
       ["/platform/subscriptions", "PlatformSubscriptions"],
       ["/platform/invoices", "PlatformInvoices"],
+      ["/platform/sms", undefined],
       ["/platform/impersonation", undefined],
       ["/platform/audit", "PlatformAudit"],
     ]);

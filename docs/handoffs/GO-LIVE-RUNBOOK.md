@@ -127,7 +127,7 @@ Say these to the school before it starts.
 - **No file uploads** (documents, photos, attachments): storage is off until the files bucket is deployed (FIG-1873).
 - **No online M-Pesa**: parents see "How to pay" with the school's own paybill, till or bank details and send a proof; the office
   confirms it (FIG-1874 needs Daraja or PayHero credentials).
-- **No SMS or WhatsApp**: parents of absent learners are not texted; the register says so.
+- **No SMS or WhatsApp**: parents of absent learners are not texted, by design. A parent with an account gets an in-app notice (and a push, by their own settings) about 10 minutes after the morning register marks their child absent; the register says so.
 - **No phone app on the new system**: the phone apps still use Supabase. A school on the API build uses the web on a phone.
 - **A guardian with no e-mail** cannot get an account until the office adds one (phone sign-in is planned after the pilot, FIG-2374).
 - **A parent has no timetable page** (the web has none on either build); a learner does.

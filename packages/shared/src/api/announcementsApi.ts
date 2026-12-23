@@ -1,5 +1,5 @@
 import { yearGroupsOf, yearSortKey } from "../levels";
-import type { AnnouncementDraft, AnnouncementsData, ChannelFlags, Reach, RecentAnnouncement } from "../adminAnnouncements";
+import type { AnnouncementDraft, AnnouncementsData, ChannelFlags, Reach, RecentAnnouncement, SmsReach } from "../adminAnnouncements";
 import { STAFF_ROLES } from "../audience";
 import type { YearGroup } from "../levels";
 import type { ClassGroup } from "../types";
@@ -15,7 +15,9 @@ import { classGroupFromApi, currentAcademicYear } from "./setupApi";
  * How the API behaves, handled here rather than in the screens:
  *  - Creating an announcement always makes a draft; sending now creates it and then calls POST .../publish.
  *  - Publishing enqueues push notifications on the server when "push" is among the channels, so sendAnnouncementPush is a no-op.
- *  - The API requires "in_app" among channels; SMS and email are deferred on the server (skipped_no_provider) and hidden by capabilities.
+ *  - The API requires "in_app" among channels. SMS is texted by the worker (apps/api/docs/SMS.md); the composer offers it only when
+ *    `apiSmsStatus` says SMS is set up. E-mail is deferred on the server (skipped_no_provider) and hidden by capabilities.
+ *  - The `sms` part of the reach read counts the distinct guardian phones a text to each audience reaches (`AnnouncementsData.sms`).
  *  - Reach counts (W2.18) come from `GET .../announcements/reach`: the number of ACCOUNTS that would see an announcement to each
  *    audience, by the server's own rule. A guardian or learner with no login is not in them, and the server does not read the
  *    "parents / learners / both" choice, so for a class or year group the number is parents + learners + staff
@@ -71,7 +73,7 @@ async function listClassesForComposer(tenantId: string): Promise<Pick<ClassGroup
  * The composer's headcounts from the API's reach read. "Staff" is every role the composer's "All staff" sends to (teachers included);
  * a class or year group counts parents + learners + staff, because that is who the server shows it to.
  */
-export function reachFromApi(r: ApiReach, years: YearGroup[]): Pick<AnnouncementsData, "byRole" | "reachByClass" | "reachByYear"> {
+export function reachFromApi(r: ApiReach, years: YearGroup[]): Pick<AnnouncementsData, "byRole" | "reachByClass" | "reachByYear" | "sms"> {
   const roleCount = (role: string) => r.roles.find((x) => x.role === role)?.accounts ?? 0;
   const staffRoles: string[] = STAFF_ROLES;
   const reachOf = (x: { parents: number; students: number; staff: number }): Reach => ({ guardians: x.parents, students: x.students, both: x.parents + x.students + x.staff });
@@ -90,7 +92,19 @@ export function reachFromApi(r: ApiReach, years: YearGroup[]): Pick<Announcement
     },
     reachByClass: new Map(r.classes.map((c) => [c.class_id, reachOf(c)])),
     reachByYear: new Map(byYear),
+    sms: smsReachFromApi(r.sms as ApiReach["sms"] | undefined, years),
   };
+}
+
+/** The phones a text reaches. Null when the server sent no `sms` part (an older server): the composer then shows no phone count. */
+export function smsReachFromApi(s: ApiReach["sms"] | undefined, years: YearGroup[]): SmsReach | null {
+  if (!s) return null;
+  const byYear = new Map<string, number>();
+  for (const y of years) {
+    const f = s.form_levels.find((l) => l.form_level === y.year);
+    if (f) byYear.set(y.key, f.phones);
+  }
+  return { wholeSchool: s.whole_school, byClass: new Map(s.classes.map((c) => [c.class_id, c.phones])), byYear };
 }
 
 /** The reach read, or null when the server refuses or fails it: a count is a help for the sender, never a reason not to send. */
@@ -124,7 +138,7 @@ export async function apiFetchAnnouncementsData(tenantId: string): Promise<Annou
   const years = yearGroupsOf(classes);
   const counts = reach
     ? reachFromApi(reach, years)
-    : { byRole: { everyone: 0, parents: 0, students: 0, teachers: 0, staff: 0 }, reachByYear: new Map<string, Reach>(), reachByClass: new Map<string, Reach>() };
+    : { byRole: { everyone: 0, parents: 0, students: 0, teachers: 0, staff: 0 }, reachByYear: new Map<string, Reach>(), reachByClass: new Map<string, Reach>(), sms: null };
   return { classes, ...counts, years, recent, reachKnown: reach !== null };
 }
 

@@ -66,6 +66,15 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 112: platform usage counts (docs/PLATFORM-CONSOLE.md slice P4)
   "platform_usage_counts()": { secdef: true, grantees: ["figbloom_app"], why: "platform per-school active learner, staff, and guardian link counts only (no PII); re-checks super_admin from app.user_id" },
   // Migration 122: platform subscriptions and Figbloom plan prices (owner-only tables).
+  // Migration 199 (text messages, docs/SMS.md)
+  "sms_tenant_display_name()": { secdef: true, grantees: ["figbloom_app", "figbloom_worker"], why: "returns only the CURRENT school's name (app_current_tenant_id()) for the text prefix; the worker has no SELECT on the non-RLS tenants table" },
+  "platform_sms_overview(uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "super-admin-only read of every school's monthly text limit and this month's usage (segments queued or sent), keyset by school name and id" },
+  "platform_sms_limit_set(uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "super-admin-only (the route also needs a recent sign-in) change of one school's monthly text limit; writes the previous and new limit to the immutable audit log in the same transaction" },
+  "sms_settings_seed()": { secdef: true, grantees: [], why: "trigger on tenant creation; creates the default text settings row (limit 1000) for the school" },
+  "sms_messages_guard()": { secdef: false, grantees: [], why: "trigger; a text log row only moves from queued to sent or failed" },
+  // Migration 200 (announcement texts, docs/SMS.md)
+  "sms_normalise_kenya_phone(text)": { secdef: false, grantees: [], why: "pure helper (digits only, 2547XXXXXXXX / 2541XXXXXXXX); no table access; only the reach function below calls it, as its owner, so no runtime role is granted EXECUTE" },
+  "communications_announcement_sms_reach()": { secdef: true, grantees: ["figbloom_app"], why: "composer's 'texts N phones' (200): distinct normalised guardian phones for a whole-school, class or year-group text, by the rules of the announcement.sms job; the composer's permission (resource.announcement.write) does not include reading guardians; no argument, school and person from the transaction (42501 without them); answers counts and class ids only, never a number or a person" },
   "platform_subscription_seed()": { secdef: true, grantees: [], why: "trigger on tenant creation; creates the known standard-plan subscription default without a price; the platform table is owner-only" },
   "platform_billing_subscriptions_list(uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "owner-only subscriptions and tenant directory fields for platform super_admin; keyset by school name/id; no billing data is read directly by the runtime role" },
   "platform_billing_plan_prices()": { secdef: true, grantees: ["figbloom_app"], why: "owner-only Figbloom plan price list for platform super_admin; no school fee data" },
@@ -135,6 +144,10 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "device_tokens_mark_invalid(uuid,text)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only auto-revocation of expired/unregistered push tokens" },
   "notification_worker_active_devices(uuid[])": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only lookup of non-revoked device tokens for active members of app_current_tenant_id()" },
   "notification_worker_resolve_recipients(uuid[])": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only tenant-bound recipient validation and preference lookup" },
+  // Migration 203 (fee invoices reach parents in the app, docs/SMS.md)
+  "finance_invoice_notice_users(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "guardian_accounts is owner-only: the live parent accounts (guardian_id, user_id) to tell about ONE live fee invoice of app_current_tenant_id(); answers only an active staff member, a super administrator or an organisation administrator with the Fees delegation (the route authorises resource.finance.write first)" },
+  // Migration 201 (in-app notice to parents when a learner is marked absent, docs/SMS.md)
+  "attendance_absence_notice_emit(uuid,date,text,text)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only; writes the notification outbox row and its dispatch job for the live guardian accounts of ONE learner, only while THIS school's morning register still says absent and the day is the school's today; the worker has no INSERT on notification_outbox or jobs" },
   "storage_objects_before_insert()": { secdef: false, grantees: [], why: "trigger; generates server-owned tenant-prefixed object_key" },
   "storage_objects_before_update()": { secdef: false, grantees: [], why: "trigger; keeps storage object identity and key immutable and prevents un-deleting" },
   "worker_cleanup_abandoned_uploads(integer)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only bounded cleanup of abandoned pending uploads and expired artifacts" },
@@ -176,6 +189,7 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "guardian_create_invitation(uuid,uuid,uuid,text,text,timestamp with time zone)": { secdef: true, grantees: ["figbloom_app"], why: "issue an invitation bound to tenant, guardian and live learner relationship" },
   "guardian_list_invitations(uuid,text,integer)": { secdef: true, grantees: ["figbloom_app"], why: "staff listing, contact masked, no token material" },
   "guardian_my_links()": { secdef: true, grantees: ["figbloom_app"], why: "the signed-in person's own live links" },
+  "guardian_phone_login_for_token(text)": { secdef: true, grantees: ["figbloom_app"], why: "migration 202: token holder only, the login ID and school code of the account that very acceptance made for a texted phone invitation" },
   "guardian_preview_invitation(text)": { secdef: true, grantees: ["figbloom_app"], why: "public preview of a live token: school name and relationship only" },
   "guardian_record_delivery(uuid,uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "delivery outcome from the provider boundary; never accepts an invitation" },
   "guardian_revoke_account_link(uuid,uuid,text)": { secdef: true, grantees: ["figbloom_app"], why: "final, audited revocation of a live link" },
@@ -675,6 +689,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "guardian_create_invitation(uuid,uuid,uuid,text,text,timestamp with time zone)",
   "guardian_list_invitations(uuid,text,integer)",
   "guardian_my_links()",
+  "guardian_phone_login_for_token(text)",
   "guardian_preview_invitation(text)",
   "guardian_record_delivery(uuid,uuid,text)",
   "guardian_revoke_account_link(uuid,uuid,text)",
@@ -691,6 +706,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "auth_session_idle_seconds(uuid)",
   "finance_ops_snapshot()",
   "finance_school_today(uuid)",
+  "sms_tenant_display_name()",
   "platform_usage_counts()",
   "platform_incidents_list(uuid,text,timestamp with time zone,uuid,integer)",
   "platform_incident_declare(text,text,text,integer)",
@@ -705,6 +721,8 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "platform_billing_plan_prices()",
   "platform_billing_subscription_update(uuid,text,text,integer,timestamp with time zone,date)",
   "platform_billing_plan_price_set(text,integer)",
+  "platform_sms_overview(uuid,integer)",
+  "platform_sms_limit_set(uuid,integer)",
   "platform_billing_invoices_list(date,uuid,integer)",
   "platform_billing_invoice_create(uuid,integer,date)",
   "platform_billing_invoice_mark_paid(uuid)",
@@ -716,6 +734,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "transport_my_children()",
   "family_my_children()",
   "behaviour_notice_family_users(uuid)",
+  "finance_invoice_notice_users(uuid)",
   "class_promotion_notice_users(uuid,uuid[])",
   "student_my_learner()",
   "teacher_chat_parents()",
@@ -775,6 +794,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "finance_mpesa_quarantine_has_receipt(text,text)",
   "communications_audience_reaches(uuid,jsonb,uuid)",
   "communications_announcement_reach()",
+  "communications_announcement_sms_reach()",
   "device_tokens_register(uuid,text,text)",
   "device_tokens_revoke(uuid,text)",
   "medication_learner_guardian_users(uuid)",
@@ -854,8 +874,8 @@ describe("Stage D: SECURITY DEFINER and function inventory (live catalogue)", ()
     // four: users (status), organizations (status) and organization_memberships (UPDATE and DELETE).
     // Migration 029 adds class_memberships_integrity_guard. Later attendance triggers are invokers.
     // Migration 110 adds learner_accounts_on_membership_archive (school_memberships).
-    // Migration 122 adds platform_subscription_seed (tenants).
-    expect(r.rows.length).toBe(19);
+    // Migration 122 adds platform_subscription_seed (tenants). Migration 199 adds sms_settings_seed (tenants).
+    expect(r.rows.length).toBe(20);
     for (const row of r.rows) expect(row.fn_owner, row.fn).toBe(row.table_owner);
   });
 

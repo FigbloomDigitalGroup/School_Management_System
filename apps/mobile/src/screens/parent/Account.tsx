@@ -33,8 +33,8 @@ interface Profile {
 }
 
 const CHANNELS: { key: keyof NotificationPreferences; label: string; note: string; smsNote?: string }[] = [
-  { key: "feeReminders", label: "Fee reminders", note: "In the app", smsNote: "SMS and in the app" },
-  { key: "absenceToday", label: "Absence on the day", note: "In the app", smsNote: "SMS at 09:00" },
+  { key: "feeReminders", label: "Fee reminders", note: "In the app", smsNote: "In the app, and by text when the school sends them" },
+  { key: "absenceToday", label: "Absence on the day", note: "In the app" },
   { key: "resultsPublished", label: "Results published", note: "In the app only" },
   { key: "generalNotices", label: "General school notices", note: "In the app only" },
 ];
@@ -149,8 +149,7 @@ export function ParentAccount() {
 
         {smsEnabled && (
           <Text style={[s.faint, { marginTop: 12, lineHeight: 18 }]}>
-            Fee reminders and same-day absences always go by SMS as well, because they are the two things a parent
-            cannot afford to miss.
+            The school may also text you fee invoices and notices. Absence notices come in the app, never by text.
           </Text>
         )}
 

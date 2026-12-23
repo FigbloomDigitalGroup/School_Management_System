@@ -183,8 +183,8 @@ export function peopleCapabilities(): PeopleCapabilities {
 export interface AnnouncementsCapabilities {
   /**
    * The headcount beside each audience, "Reaches N people" before sending and "Sent to N people" after. On the API (W2.18) it is the
-   * number of accounts that would see the announcement (`GET .../announcements/reach`), not of people. The SMS cost preview is
-   * `smsAndEmail`.
+   * number of accounts that would see the announcement (`GET .../announcements/reach`), not of people. The number of phones a
+   * text reaches is the `sms` part of the same read.
    */
   reachCounts: boolean;
   /**
@@ -198,12 +198,17 @@ export interface AnnouncementsCapabilities {
   signatures: boolean;
   /** AI writing helper. */
   aiHelper: boolean;
-  /** SMS and email delivery channels (deferred on the API until B8 / FIG-1876). */
+  /**
+   * The SMS channel (apps/api/docs/SMS.md): publishing texts the guardians the audience reaches, within the school's monthly limit. The
+   * composer also needs `apiSmsStatus` to say SMS is set up before it offers the channel, and shows "Texts N phones" from the reach read.
+   */
+  sms: boolean;
+  /** E-mail delivery of announcements, and the e-mail channel (still not built on the API: it records skipped_no_provider). */
   smsAndEmail: boolean;
 }
 
 const API_ANNOUNCEMENTS: AnnouncementsCapabilities = {
-  reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, smsAndEmail: false,
+  reachCounts: true, recipientsChoice: false, attachments: true, signatures: false, aiHelper: false, sms: true, smsAndEmail: false,
 };
 
 export function announcementsCapabilities(): AnnouncementsCapabilities {
@@ -226,6 +231,21 @@ const FEES_ON_API: FeesCapabilities = { invoiceSignatures: false, proofFiles: tr
 
 export function feesCapabilities(): FeesCapabilities {
   return FEES_ON_API;
+}
+
+/**
+ * Text messages (SMS) to parents through Figbloom's Celcom Africa account (apps/api/docs/SMS.md, docs/web-on-api/sms.md).
+ */
+export interface SmsCapabilities {
+  /** The school's "Text messages" page (admin/sms, a school administrator): texts used and left this month, and the log of texts sent. */
+  textMessagesPage: boolean;
+  /** The text option of the fee invoice window (SendInvoicesModal): offered only while texts are set up and the school has some left. */
+  invoiceTextOption: boolean;
+}
+const SMS_ON_API: SmsCapabilities = { textMessagesPage: true, invoiceTextOption: true };
+
+export function smsCapabilities(): SmsCapabilities {
+  return SMS_ON_API;
 }
 
 /** The account pages (admin/account, teacher/account; later staff/account and parent/settings). */
@@ -1039,6 +1059,8 @@ export interface PlatformCapabilities {
   subscriptionsPage: boolean;
   /** `/platform/invoices` — backed by the API billing endpoints and the S6c API page. */
   invoicesPage: boolean;
+  /** `/platform/sms` — each school's monthly text limit and use, and the Celcom balance (`GET /v1/platform/sms`, `PUT /v1/platform/schools/{schoolId}/sms-limit`). */
+  smsPage: boolean;
   /** `/platform/impersonation` — blocked on owner decision Q3 (impersonation / explicit support sessions). */
   impersonationPage: boolean;
   /** `/platform/audit` — needs platform-wide audit read endpoint (slice P5) and Q5 retention policy. */
@@ -1072,6 +1094,7 @@ const PLATFORM_ON_API: PlatformCapabilities = {
   incidentsPage: true,
   subscriptionsPage: true,
   invoicesPage: true,
+  smsPage: true,
   impersonationPage: false,
   auditPage: true,
   tenantFiguresAndBilling: true,

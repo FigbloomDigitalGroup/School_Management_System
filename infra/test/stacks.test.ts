@@ -41,6 +41,7 @@ test("the API process never receives the owner's or the worker's credentials", (
   const api = containers(API).find((c) => c.Name === "api")!;
   assert.deepEqual(secretNames(api), [
     "APP_DB_PASSWORD",
+    "CELCOM_SMS_CONFIG",
     "IDEMPOTENCY_FINGERPRINT_KEY",
     "MFA_ENCRYPTION_KEY",
     "MPESA_CALLBACK_SECRET",
@@ -51,9 +52,26 @@ test("the API process never receives the owner's or the worker's credentials", (
   assert.equal(envValue(api, "MIGRATION_DATABASE_URL"), undefined);
 });
 
-test("the worker process holds only its own password and the M-Pesa credentials encryption key", () => {
+test("the worker process holds only its own password, the M-Pesa credentials encryption key and the SMS account", () => {
   const worker = containers(WORKER).find((c) => c.Name === "worker")!;
-  assert.deepEqual(secretNames(worker), ["MPESA_CREDENTIALS_KEY", "WORKER_DB_PASSWORD"]);
+  assert.deepEqual(secretNames(worker), ["CELCOM_SMS_CONFIG", "MPESA_CREDENTIALS_KEY", "WORKER_DB_PASSWORD"]);
+});
+
+test("the Celcom SMS account reaches the API and worker only, never the release step or the ops task", () => {
+  const api = containers(API).find((c) => c.Name === "api")!;
+  const worker = containers(WORKER).find((c) => c.Name === "worker")!;
+  assert.ok(secretNames(api).includes("CELCOM_SMS_CONFIG"));
+  assert.ok(secretNames(worker).includes("CELCOM_SMS_CONFIG"));
+  const others = [...containers(API), ...containers(WORKER), ...containers(`figbloom-${settings.component}-ops`)].filter(
+    (c) => c !== api && c !== worker,
+  );
+  assert.ok(others.length >= 3);
+  for (const c of others) assert.ok(!secretNames(c).includes("CELCOM_SMS_CONFIG"), c.Name);
+  // Created with the three fields empty (SMS off); the real values are stored by hand (infra/README.md).
+  const sms = Object.values(dataT.findResources("AWS::SecretsManager::Secret")).find((r) => r.Properties.Name === "figbloom/schools-api/sms-celcom");
+  assert.ok(sms, "figbloom/schools-api/sms-celcom");
+  assert.deepEqual(JSON.parse(sms.Properties.GenerateSecretString.SecretStringTemplate), { apiKey: "", partnerId: "", senderId: "" });
+  assert.equal(sms.Properties.GenerateSecretString.GenerateStringKey, "placeholder");
 });
 
 test("M-Pesa per-school secrets and callback URL are scoped to the API and worker only", () => {
@@ -206,7 +224,7 @@ test("the database admits only the API, worker and operator tasks", () => {
 
 test("every generated secret and the owner's credentials survive a stack deletion, under figbloom/schools-api/", () => {
   const secrets = dataT.findResources("AWS::SecretsManager::Secret");
-  assert.equal(Object.keys(secrets).length, 9);
+  assert.equal(Object.keys(secrets).length, 10);
   for (const [id, s] of Object.entries(secrets)) {
     assert.equal(s.DeletionPolicy, "Retain", id);
     assert.match(s.Properties.Name, /^figbloom\/schools-api\//, id);

@@ -72,6 +72,7 @@ describe("sensitive-action re-authentication (migration 077)", () => {
       ["POST", `/v1/platform/org-signups/${id}/approve`, {}, "super"],
       ["POST", `/v1/platform/org-signups/${id}/reject`, {}, "super"],
       ["POST", `/v1/platform/org-signups/${id}/reissue-setup`, undefined, "super"],
+      ["PUT", `/v1/platform/schools/${id}/sms-limit`, { monthly_limit: 10 }, "super"],
     ];
     const send = (m: string, u: string, p: unknown, who: "admin" | "super") =>
       ctx.app.inject({ method: m as "POST", url: u, headers: { authorization: `Bearer ${who === "admin" ? admin : su}`, "x-tenant-id": A() }, ...(p === undefined ? {} : { payload: p as Record<string, unknown> }) });
