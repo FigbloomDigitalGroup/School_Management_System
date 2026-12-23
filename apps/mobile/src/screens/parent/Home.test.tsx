@@ -21,6 +21,9 @@ jest.mock("../../calls/LiveClassBanner", () => ({ LiveClassBanner: () => null })
 jest.mock("../../components/PendingSignatures", () => ({ PendingSignatures: () => null }));
 jest.mock("../../lib/useChildSignOuts", () => ({ useChildSignOuts: () => new Map() }));
 jest.mock("../../lib/medicalUnread", () => ({ useMedicalUnread: () => 0 }));
+// the unread alerts count (the real one asks the API and polls): each test says what it is
+let mockAlertsUnread = 0;
+jest.mock("../../lib/alertsUnread", () => ({ useAlertsUnread: () => mockAlertsUnread }));
 jest.mock("../../lib/useCbeResults", () => ({ useCbeResults: () => ({ results: [], failed: false }) }));
 jest.mock("../../lib/useParentHomework", () => ({ useParentHomework: () => ({ byChild: null, failed: false }) }));
 
@@ -40,6 +43,7 @@ jest.mock("../../data", () => ({
 }));
 
 beforeEach(() => {
+  mockAlertsUnread = 0;
   askMock.mockReset();
   askMock.mockResolvedValue(false);
   mockChild = {
@@ -74,5 +78,17 @@ describe("ParentHome", () => {
     await waitFor(() => expect(screen.getByText("Pay with M-Pesa")).toBeTruthy());
     expect(screen.queryByText("How to pay")).toBeNull();
     expect(askMock).toHaveBeenCalledWith("t1", true);
+  });
+
+  it("offers Alerts from Home, with how many are unread when some are", async () => {
+    mockAlertsUnread = 2;
+    await renderIn("light", <ParentHome />);
+    expect(await screen.findByLabelText("Alerts, 2 new")).toBeTruthy();
+    expect(screen.getByText("Absence notices and other updates from the school.")).toBeTruthy();
+  });
+
+  it("offers Alerts with no count when nothing is unread", async () => {
+    await renderIn("light", <ParentHome />);
+    expect(await screen.findByLabelText("Alerts")).toBeTruthy();
   });
 });

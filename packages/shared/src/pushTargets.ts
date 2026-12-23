@@ -15,7 +15,9 @@ export type PushTarget =
   /** A visitor for this teacher: the visitors list. */
   | { kind: "visit"; visitId: string }
   /** A sick bay notice to a guardian: the Health screen, on the child it is about. */
-  | { kind: "health"; studentId: string | null; visitId: string | null };
+  | { kind: "health"; studentId: string | null; visitId: string | null }
+  /** A notice from the notification engine about attendance (a child marked absent, a parent): the Alerts screen. */
+  | { kind: "alerts" };
 
 /** An id as the database writes one (a UUID), and nothing a notification could smuggle in as a route parameter. */
 const ID = /^[0-9a-fA-F-]{8,64}$/;
@@ -39,6 +41,9 @@ export function pushTargetFrom(data: Record<string, unknown> | null | undefined)
     case "health":
       return { kind: "health", studentId: idOf(data.student_id), visitId: idOf(data.visit_id) };
     default:
-      return null;
+      // The API's notification engine (apps/api notifications/service.ts) sends `category`, `event_type` and `outbox_id` and no `type`.
+      // Only its attendance notices open Alerts for now (the absence notice, `attendance.absence_notice`): every other engine push,
+      // a bus update for one, opens the app as it always did.
+      return data.type === undefined && data.category === "attendance" ? { kind: "alerts" } : null;
   }
 }
