@@ -159,6 +159,7 @@ export * from "./schoolOperationsApi";
 export * from "./storageApi";
 export * from "./bankReconciliationApi";
 export * from "./invoiceDeliveryApi";
+export * from "./smsApi";
 export * from "./teacherReportsApi";
 export * from "./uniformApi";
 export {
