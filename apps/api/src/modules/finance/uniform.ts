@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { Tx } from "../../db/sql.js";
 import { AppError, conflict, notFound, validationError } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
@@ -6,7 +5,8 @@ import { pageQuery, type Page, type PageInput } from "../academics/pagination.js
 import { assertEducationLevelYear, type EducationLevel } from "../academics/structure.js";
 import { pgCode } from "../academics/pgError.js";
 import { getInvoice, voidCharge, type PublicInvoice } from "./invoices.js";
-import { assertWholeShillings, feeApplies, MAX_AMOUNT_MINOR, toMinor } from "./money.js";
+import { assertWholeShillings, MAX_AMOUNT_MINOR, toMinor } from "./money.js";
+import { audienceWords, recordUniformSales, uniformFits, uniformLabel, yearWords, type PlannedUniformLine } from "./uniformBilling.js";
 
 /**
  * Uniform (docs/handoffs/FEE-STRUCTURE-DESIGN.md, slice 4): a price list and sales that go on the learner's invoice as a charge.
@@ -94,14 +94,6 @@ function checkLevel(education_level: EducationLevel | null, applies_to: UniformS
   if (applies_to !== "form_level") throw validationError("education_level is only used when applies_to is form_level");
   assertEducationLevelYear(education_level, form_level, null);
   return education_level;
-}
-
-/** A year group in the school's own words, for a refusal: "Playgroup", "PP2", "Grade 4", "Form 3" (the web's `yearLabel`). */
-function yearWords(level: EducationLevel, year: number): string {
-  if (level === "playgroup") return "Playgroup";
-  if (level === "pre_primary") return `PP${year}`;
-  if (level === "secondary") return `Form ${year}`;
-  return `Grade ${year}`;
 }
 
 function cleanSize(size: string | null | undefined): string | null {
@@ -388,7 +380,15 @@ export interface SoldUniform {
  */
 export async function sellUniform(
   tx: Tx,
-  input: { tenantId: string; actorUserId: string; learner_id: string; lines: SaleLineInput[]; ip?: string | null },
+  input: {
+    tenantId: string;
+    actorUserId: string;
+    learner_id: string;
+    lines: SaleLineInput[];
+    /** The waiting orders this sale bills (item id -> order id), when it is the "bill now" of uniform orders (uniformOrders.ts). */
+    orders?: ReadonlyMap<string, string>;
+    ip?: string | null;
+  },
 ): Promise<SoldUniform> {
   if (input.lines.length < 1 || input.lines.length > MAX_SALE_LINES) throw validationError(`lines must hold 1-${MAX_SALE_LINES} items`);
   const wanted = new Set<string>();
@@ -426,64 +426,34 @@ export async function sellUniform(
   const formLevel = level.rows[0]?.form_level ?? null;
   // a class with no level recorded counts as secondary, as everywhere a fee is matched (feeApplies, money.ts)
   const classLevel = level.rows[0]?.education_level ?? null;
-  const planned: Array<{ item: PublicUniformItem; quantity: number; total: number; reason: string }> = [];
+  const planned: PlannedUniformLine[] = [];
   for (const line of input.lines) {
     const item = byId.get(line.uniform_item_id);
     if (!item) throw notFound("Uniform item not found");
-    const label = item.size_label ? `${item.name} (${item.size_label})` : item.name;
+    const label = uniformLabel(item);
     if (!item.active) throw unprocessable(`${label} is no longer on the price list`);
-    if (!feeApplies({ applies_to: item.applies_to, form_level: item.form_level, education_level: item.education_level }, { boarding: false, form_level: formLevel, education_level: classLevel })) {
+    if (!uniformFits(item, { form_level: formLevel, education_level: classLevel })) {
       // an item that names a level says which year group; one that does not says the year number, as it always has
-      const wanted = item.education_level ? yearWords(item.education_level, item.form_level!) : `form level ${item.form_level}`;
+      const wanted = audienceWords(item);
       const here = formLevel === null ? "not in a class this year" : item.education_level ? `in ${yearWords(classLevel ?? "secondary", formLevel)}` : `in form level ${formLevel}`;
       throw unprocessable(item.applies_to === "form_level" ? `${label} is only sold to ${wanted}, and ${learner.rows[0].full_name} is ${here}` : `${label} is not sold to ${learner.rows[0].full_name}`);
     }
     const total = item.price_minor * line.quantity;
     if (total > MAX_AMOUNT_MINOR) throw unprocessable(`${label} x ${line.quantity} is above the largest amount a charge can carry`);
-    planned.push({ item, quantity: line.quantity, total, reason: `Uniform: ${label} x ${line.quantity}` });
+    planned.push({
+      order_id: input.orders?.get(item.id) ?? null,
+      uniform_item_id: item.id,
+      item_name: item.name,
+      size_label: item.size_label,
+      quantity: line.quantity,
+      unit_minor: item.price_minor,
+      total_minor: total,
+      reason: `Uniform: ${label} x ${line.quantity}`,
+    });
   }
 
-  const batchId = randomUUID();
-  const saleIds: string[] = [];
-  for (const p of planned) {
-    const charge = await tx.query<{ id: string }>(
-      `INSERT INTO finance_charges (tenant_id, invoice_id, amount_minor, reason, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [input.tenantId, invoiceId, p.total, p.reason, input.actorUserId],
-    );
-    const sale = await tx.query<{ id: string }>(
-      `INSERT INTO finance_uniform_sales (tenant_id, batch_id, learner_id, invoice_id, uniform_item_id, item_name, size_label, quantity, unit_minor, total_minor, charge_id, sold_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
-      [input.tenantId, batchId, input.learner_id, invoiceId, p.item.id, p.item.name, p.item.size_label, p.quantity, p.item.price_minor, p.total, charge.rows[0]!.id, input.actorUserId],
-    );
-    saleIds.push(sale.rows[0]!.id);
-    // the charge is also an ordinary charge on the invoice, so it is audited as one, and as a uniform sale
-    await recordSecurityEvent(tx, {
-      eventType: "finance.charge.added",
-      actorUserId: input.actorUserId,
-      tenantId: input.tenantId,
-      detail: { invoiceId, chargeId: charge.rows[0]!.id, amountMinor: p.total, uniformSaleId: sale.rows[0]!.id },
-      ip: input.ip,
-    });
-    await recordSecurityEvent(tx, {
-      eventType: "finance.uniform.sold",
-      actorUserId: input.actorUserId,
-      tenantId: input.tenantId,
-      detail: {
-        uniformSaleId: sale.rows[0]!.id,
-        batchId,
-        learnerId: input.learner_id,
-        invoiceId,
-        chargeId: charge.rows[0]!.id,
-        uniformItemId: p.item.id,
-        itemName: p.item.name,
-        sizeLabel: p.item.size_label,
-        quantity: p.quantity,
-        unitMinor: p.item.price_minor,
-        totalMinor: p.total,
-      },
-      ip: input.ip,
-    });
-  }
+  // the charge and the sale of every line (shared with term billing, which bills waiting orders the same way)
+  const { batch_id: batchId } = await recordUniformSales(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, learnerId: input.learner_id, invoiceId, lines: planned, ip: input.ip });
   return { batch_id: batchId, sales: await listUniformSaleBatch(tx, { tenantId: input.tenantId, batchId }), invoice: await getInvoice(tx, { tenantId: input.tenantId, invoiceId }) };
 }
 

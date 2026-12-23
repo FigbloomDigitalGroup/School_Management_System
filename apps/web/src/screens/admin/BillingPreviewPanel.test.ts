@@ -20,6 +20,7 @@ const base: ApiBillingPreview = {
     { fee_id: "f2", name: "Karate", category_id: "c2", category_name: "Optional", category_order: 20, learners: 1, total_minor: shillings(1_500) },
   ],
   problems: [],
+  uniform: { learners: 0, orders: 0, total_minor: 0 },
 };
 
 const render = (preview: ApiBillingPreview) => text(renderToStaticMarkup(createElement(BillingPreviewPanel, { view: previewView(preview), country: "KE" })));
@@ -81,5 +82,18 @@ describe("BillingPreviewPanel", () => {
 
   it("shows no new comers line when none are charged", () => {
     expect(render({ ...base, new_comers_charged: 0 })).not.toContain("new comer");
+  });
+
+  it("says how much uniform on order is inside the total, and says nothing when none is waiting", () => {
+    expect(render(base)).not.toContain("uniform");
+    const out = render({ ...base, uniform: { learners: 2, orders: 3, total_minor: shillings(4_800) } });
+    expect(out).toContain(`2 learners have uniform on order (3 item lines, ${money(4_800)}). It is added to their invoice and is inside the total above.`);
+  });
+
+  it("gives the next step for a uniform order that stops the run, in place of the count", () => {
+    const out = render({ ...base, problems: [{ code: "uniform_item_inactive", message: "3 uniform orders name an item that is switched off", count: 3 }] });
+    expect(out).toContain("3 uniform orders name an item that is switched off");
+    expect(out).toContain("Cancel or change the order under Uniform orders on the Fees page");
+    expect(out).not.toContain("(3)");
   });
 });

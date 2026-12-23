@@ -510,7 +510,8 @@ describe("sick bay visit: time in, medicine given, stock picker, register mark (
   // ================================================================================================= 3. medicine given
   describe("medicine given at a visit (no stock)", () => {
     it("is recorded with who and when, is trimmed, shows in every response that carries the visit, and is never exposed beyond its fields", async () => {
-      const v = await openVisit(L.amina, iso(-30 * MIN));
+      const timeIn = iso(-30 * MIN);
+      const v = await openVisit(L.amina, timeIn);
       const created = await get("nurse", `${VISITS}/${v}`);
       expect(created.json().visit.medications).toEqual([]);
 
@@ -532,8 +533,8 @@ describe("sick bay visit: time in, medicine given, stock picker, register mark (
       const board = (await get("nurse", "/health/sick-bay/board?limit=200")).json();
       conforms("GET", `${SB}/board`, 200, board);
       expect(board.visits.find((x: Json) => x.id === v).medications).toEqual([med]);
-      const day = nairobiDay();
-      const listed = (await get("nurse", `${VISITS}?from=${day}&to=${day}&limit=200`)).json();
+      // from the day the visit came in to today: from midnight to 00:30 in Nairobi, "30 minutes ago" is yesterday
+      const listed = (await get("nurse", `${VISITS}?from=${nairobiDay(new Date(timeIn))}&to=${nairobiDay()}&limit=200`)).json();
       conforms("GET", `${SB}/visits`, 200, listed);
       expect(listed.visits.find((x: Json) => x.id === v).medications).toEqual([med]);
       // the patch response carries it too
