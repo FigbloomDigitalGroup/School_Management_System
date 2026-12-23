@@ -220,6 +220,7 @@
   "finance.term.billed": "financial",
   "finance.term.missed_fees_added": "financial",
   "finance.term.fees_removed": "financial",
+  "finance.term.fees_restored": "financial",
   "finance.uniform.item_created": "financial",
   "finance.uniform.item_updated": "financial",
   "finance.uniform.order_cancelled": "financial",

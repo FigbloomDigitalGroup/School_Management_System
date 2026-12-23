@@ -29,6 +29,7 @@ import { FeeItemsEditor } from "./FeeItemsEditor";
 import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
 import { MissedFeesModal } from "./MissedFees";
 import { FeeRemovalModal } from "./FeeRemoval";
+import { FeePutBackModal } from "./FeePutBack";
 import { SellUniformModal } from "./UniformSale";
 import { InvoiceModal } from "./InvoiceActions";
 import { PrintInvoiceModal } from "./InvoicePrint";
@@ -103,6 +104,7 @@ export function Fees() {
   const [billing, setBilling] = useState(false);
   const [addingMissed, setAddingMissed] = useState(false);
   const [removingFee, setRemovingFee] = useState(false);
+  const [puttingBackFee, setPuttingBackFee] = useState(false);
   const [sendingInvoices, setSendingInvoices] = useState(false);
   const [carryForwardOpen, setCarryForwardOpen] = useState(false);
   const [importArrearsOpen, setImportArrearsOpen] = useState(false);
@@ -122,6 +124,7 @@ export function Fees() {
     setBilling(false);
     setAddingMissed(false);
     setRemovingFee(false);
+    setPuttingBackFee(false);
     setRecording(null);
     refresh();
     toast(message);
@@ -187,6 +190,9 @@ export function Fees() {
             <Button onClick={() => setAddingMissed(true)} disabled={!term || !figures || figures.invoices === 0}>Add missed fees</Button>
             {rights.data?.administer && (
               <Button onClick={() => setRemovingFee(true)} disabled={!term || !figures || figures.invoices === 0}>Take a fee off</Button>
+            )}
+            {rights.data?.administer && (
+              <Button onClick={() => setPuttingBackFee(true)} disabled={!term || !figures || figures.invoices === 0}>Put a fee back</Button>
             )}
             {maySend.data === true && <Button onClick={() => setSendingInvoices(true)} disabled={!term || !figures || figures.owing === 0}>Send invoices to parents</Button>}
             {caps.invoiceSignatures && term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
@@ -413,6 +419,16 @@ export function Fees() {
           tenantId={tenant.id}
           country={tenant.country}
           onClose={() => setRemovingFee(false)}
+          onDone={done}
+        />
+      )}
+
+      {puttingBackFee && term && (
+        <FeePutBackModal
+          term={term}
+          tenantId={tenant.id}
+          country={tenant.country}
+          onClose={() => setPuttingBackFee(false)}
           onDone={done}
         />
       )}

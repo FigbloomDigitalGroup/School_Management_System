@@ -325,7 +325,7 @@ const FINANCE_NEVER_UPDATABLE: Array<[string, string[]]> = [
   ["finance_payments", ["amount_minor", "currency", "method", "reference", "msisdn", "invoice_id", "proof_id", "recorded_by", "tenant_id", "applied_minor", "unapplied_minor"]],
   // amount_minor left this list in migration 209 (Edit a fee on an invoice; figbloom_app only, guarded; the worker has no finance UPDATE at all)
   ["finance_invoice_lines", ["name", "fee_item_id", "invoice_id", "tenant_id", "category_name", "category_order", "missed_fees_run_id", "created_at"]],
-  ["finance_invoice_adjustments", ["to_total_minor", "delta_minor", "reason", "kind", "discount_percent", "removed_line_id"]],
+  ["finance_invoice_adjustments", ["to_total_minor", "delta_minor", "reason", "kind", "discount_percent", "removed_line_id", "restores_adjustment_id"]],
   ["jobs", ["tenant_id", "job_type", "payload", "idempotency_key", "enqueued_by_user_id", "attempts", "cancel_reason", "status", "leased_by", "lease_expires_at", "run_after", "last_error_code", "finished_at"]],
 ];
 
