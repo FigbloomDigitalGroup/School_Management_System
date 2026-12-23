@@ -14094,6 +14094,78 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/finance/invoices/{invoiceId}/lines/{lineId}/amount:
+    post:
+      tags:
+        - finance
+      summary: Edit the amount of a fee on an invoice
+      description: "Edit a fee on an invoice (migration 209): one fee line of the invoice gets a new amount (whole shillings,
+        above zero) and the invoice's totals follow. Owner decision: no reason is asked for, and the line is changed in
+        place, so the invoice, its PDF, the reports and the family's Fees screens show the new amount only; it is not a
+        change of the total (`financeAdjustInvoice`) and is not listed with those. `expected_amount_minor` must equal the
+        line's amount now (409 otherwise), so a concurrent edit is never overwritten. Refused: a voided invoice (409), a
+        fee taken off the invoice (migration 205, 409), the same amount again (400), and an amount that would leave the
+        invoice's total below what is paid or below the live charges (400). School administrators only
+        (`resource.finance.administer`), as Change total."
+      operationId: financeChangeInvoiceLineAmount
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.administer
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: invoiceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: lineId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceChangeInvoiceLineAmountRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - invoice
+                properties:
+                  invoice:
+                    $ref: "#/components/schemas/FinanceInvoice"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
   /v1/tenants/{tenantId}/finance/payments:
     post:
       tags:
@@ -43505,6 +43577,21 @@ components:
       required:
         - amount_minor
         - reason
+      additionalProperties: false
+    FinanceChangeInvoiceLineAmountRequest:
+      type: object
+      properties:
+        expected_amount_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000000000
+        amount_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000000000
+      required:
+        - expected_amount_minor
+        - amount_minor
       additionalProperties: false
     FinanceAdjustInvoiceRequest:
       type: object

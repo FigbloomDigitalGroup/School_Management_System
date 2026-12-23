@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(84); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report) + take a fee off invoices (migration 205: preview, run) + put a fee back (migration 210)
+    expect(financeOps().length).toBe(85); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report) + take a fee off invoices (migration 205: preview, run) + edit a fee on an invoice (migration 209) + put a fee back (migration 210)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -190,6 +190,11 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     const detail = await call("GET", `${F}/invoices/{invoiceId}`, v);
     v.chargeId = detail.charges[0].id;
     await call("POST", `${F}/invoices/{invoiceId}/charges/{chargeId}/void`, v, { reason: "Book found" });
+    // edit a fee on an invoice (migration 209): the tuition line up by 1,000 and back again, so the figures below are unchanged
+    v.lineId = detail.lines[0].id;
+    const edited = await call("POST", `${F}/invoices/{invoiceId}/lines/{lineId}/amount`, v, { expected_amount_minor: 5_000_000, amount_minor: 5_100_000 });
+    expect(edited.invoice.total_minor).toBe(5_100_000);
+    await call("POST", `${F}/invoices/{invoiceId}/lines/{lineId}/amount`, v, { expected_amount_minor: 5_100_000, amount_minor: 5_000_000 });
     // uniform (migration 186): price list, a sale on the invoice, its void (the invoice total is back to what it was before the adjustment below) and the report
     const trackSuit = (await call("POST", `${F}/uniform/items`, v, { name: "Track suit", size_label: "32-34", price_minor: 180_000, applies_to: "all" })).uniform_item.id as string;
     await call("PATCH", `${F}/uniform/items/{itemId}`, { ...v, itemId: trackSuit }, { price_minor: 190_000 });

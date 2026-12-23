@@ -193,8 +193,8 @@ without a second planner:
 * lines carry `missed_fees_run_id`; the lines guard (migration 037, re-created in 195) still refuses ANY line on a voided invoice and a billing
   line on an invoice with payments, but accepts a missed-fees line there: the balance goes up, nothing paid moves
 * new comers charged a one-off fee have `new_admission` cleared, as billing does; audit `finance.term.missed_fees_added`
-* today's prices are used; a line added cannot be removed (lines have no UPDATE/DELETE grant): take it off with "Take a fee off" (below) or
-  correct with Change total. Uniform orders
+* today's prices are used; a line added cannot be removed (lines have no DELETE grant): take it off with "Take a fee off" (below), give it
+  another amount with Edit (migration 209, below) or correct with Change total. Uniform orders
   are not part of it. Invoices are not re-sent.
 
 ## Take a fee off invoices (migration 205)
@@ -203,7 +203,7 @@ The other way round: a fee reached invoices it should not be on (most often an o
 optional, or a fee aimed at the wrong year group). "Take a fee off" (Fees page, school administrators only) takes the chosen lines off in one
 run instead of one Change total per learner:
 
-* lines never change, so a line comes off as ONE row in `finance_invoice_adjustments` per line: `kind = 'fee_removed'`, `removed_line_id`
+* a line is never deleted (and until migration 209 never changed), so a line comes off as ONE row in `finance_invoice_adjustments` per line: `kind = 'fee_removed'`, `removed_line_id`
   naming the line, the total lowered by exactly the line's amount. The line stays on the invoice, shown taken off (window, PDF)
 * the database holds it: `finance_adjustments_guard` (037, re-created in 205) also checks the line is on that invoice and the delta is minus
   its amount; a line comes off at most once at a time (205: a unique index; 210: the guard, so a line put back may come off again); the old rules stand (not voided, "from" = the total now, never below paid or
@@ -238,6 +238,23 @@ fees with a line taken off now, and puts the ticked lines back in one run:
 * once back, the line is billed again everywhere a taken-off line is not (reports, the family's Fees screen, a discount's fees, the PDF
   and the print view). A discount given while it was off keeps its shillings
 * it does not change the fee or the choices: an optional fee put back on a learner who did not choose it is billed this term only
+
+## Edit a fee on an invoice (migration 209)
+
+Owner decision (23 Dec 2026): a fee on one invoice can be given another amount, with no reason asked for and without the old amount kept on
+record: "Edit" next to the fee in the invoice window (school administrators only, as Change total).
+
+* the line itself changes: `GRANT UPDATE (amount_minor) ON finance_invoice_lines TO figbloom_app` (no other column of a line); the AFTER
+  UPDATE touch trigger recomputes the invoice, so the invoice, PDF, reports (billed per fee, heading, activity, route), discount base and the
+  family's Fees read all show the new amount. Nothing is written to `finance_invoice_adjustments` and nothing is listed under the invoice's
+  changes. The security log keeps `finance.invoice.line_amount_changed` with the invoice and line ids and who, never either amount
+* `finance_invoice_line_amount_guard` (BEFORE UPDATE) holds it: only the amount changes; whole shillings above 0; the invoice is locked and
+  not voided; a line taken off (205) cannot change (its adjustment must stay minus its amount); the total afterwards is never below what is
+  paid or below the live charges (Change total's floor). Works on a part-paid invoice: the balance moves, nothing paid moves
+* `POST /finance/invoices/{invoiceId}/lines/{lineId}/amount` `{ expected_amount_minor, amount_minor }` (finance administer, Idempotency-Key):
+  409 when the line's amount is not the one expected (someone edited it meanwhile), the invoice is voided or the fee was taken off
+* a discount already given keeps its shillings (a 10% discount is not worked out again from the new fees); a Change total keeps its recorded
+  from and to. The fee itself (Fee structure) is not changed: the next term is billed at the structure's price
 
 ## Slice 4: uniform (migration 186)
 

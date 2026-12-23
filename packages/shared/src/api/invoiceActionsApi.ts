@@ -6,11 +6,11 @@ import { permissionCodes } from "./sessionApi";
 
 /**
  * Working on one learner's invoice from the Fees page (apps/api/src/modules/finance/invoices.ts): reading it with its lines and charges, changing
- * its due date, adding a charge, changing its total, and voiding it. Cancelling a charge is `apiVoidFeeCharge` (feeChargesApi.ts), which is
+ * its due date, adding a charge, changing its total, editing the amount of one of its fees, and voiding it. Cancelling a charge is `apiVoidFeeCharge` (feeChargesApi.ts), which is
  * shared with the Inventory screen.
  *
- *  - The due date needs the Fees area's write permission (`resource.finance.write`); the charge, the new total and the void need its administer
- *    permission (`resource.finance.administer`). `apiInvoiceRights` says which the signed-in person holds, so a screen shows only what will work.
+ *  - The due date needs the Fees area's write permission (`resource.finance.write`); the charge, the new total, a fee's new amount and the void
+ *    need its administer permission (`resource.finance.administer`). `apiInvoiceRights` says which the signed-in person holds, so a screen shows only what will work.
  *  - Money is in minor units (cents) as the API sends it. A charge and a new total are whole shillings, checked before anything is sent.
  *  - The charge, the new total and the void take an Idempotency-Key. A screen keeps the same key while a request is unchanged (a retry after
  *    no answer came) and makes a new one for the next request, so one click is one change.
@@ -35,7 +35,7 @@ export const INVOICE_REASON_MAX = 300;
 export interface InvoiceRights {
   /** Change the due date (`resource.finance.write`). */
   changeDueDate: boolean;
-  /** Add a charge, cancel a charge, change the total and void the invoice (`resource.finance.administer`). */
+  /** Add a charge, cancel a charge, change the total, edit a fee's amount and void the invoice (`resource.finance.administer`). */
   administer: boolean;
 }
 
@@ -66,12 +66,27 @@ export function invoiceRefusal(err: unknown): never {
       if (/current-term/i.test(m)) throw new Error("Charges go on the current term's invoice, and this invoice is not for the current term.");
       if (/already paid for/i.test(m)) throw new Error("The family has already paid this charge, so it can't be cancelled.");
       if (/charge is already voided/i.test(m)) throw new Error("That charge was already cancelled. Refresh to see it.");
+      if (/fee's amount changed meanwhile/i.test(m)) {
+        throw new Error("Someone changed this fee's amount while this window was open. It has been read again. Check it and try again.");
+      }
+      if (/taken off the invoice/i.test(m)) throw new Error("This fee was taken off the invoice, so its amount can't be changed.");
       if (/total changed meanwhile/i.test(m)) {
         throw new Error("The invoice total changed while this window was open: a payment, a charge or another change came in. It has been read again. Check the figures and try again.");
       }
     }
     if (err.code === "validation_error") {
       if (/same as the current total/i.test(m)) throw new Error("That is the invoice's total already. Enter a different total.");
+      if (/same as the current amount/i.test(m)) throw new Error("That is the fee's amount already. Enter a different amount.");
+      if (/new amount would leave the invoice below what is already paid/i.test(m)) {
+        throw new Error("The invoice would then come to less than what the family has already paid. Enter a larger amount.");
+      }
+      if (/new amount would leave the invoice below the live charges/i.test(m)) {
+        throw new Error("The invoice would then come to less than the charges on it. Enter a larger amount.");
+      }
+      if (/new amount would leave the invoice below what is paid or charged/i.test(m)) {
+        throw new Error("The invoice would then come to less than what is paid or charged on it. Enter a larger amount.");
+      }
+      if (/amount_minor must be whole shillings/i.test(m)) throw new Error("Enter the fee's amount in whole shillings, above 0.");
       if (/less than what is already paid/i.test(m)) throw new Error("The new total can't be less than what the family has already paid.");
       if (/less than the live charges/i.test(m)) throw new Error("The new total can't be less than the charges on the invoice. Cancel a charge first if it should come off.");
       if (/less than what is paid or charged/i.test(m)) throw new Error("The new total can't be less than what is paid or charged on the invoice.");
@@ -162,6 +177,34 @@ export async function apiChangeInvoiceTotal(
     const r = await apiClient().post("/v1/tenants/{tenantId}/finance/invoices/{invoiceId}/adjustments", {
       path: { tenantId, invoiceId },
       body: { expected_total_minor: expectedTotalCents, new_total_minor: newTotalCents, reason: input.reason.trim() },
+      tenantId,
+      idempotencyKey: input.idempotencyKey ?? newIdempotencyKey(),
+    });
+    return r.invoice;
+  } catch (err) {
+    return invoiceRefusal(err);
+  }
+}
+
+/**
+ * Edit a fee on an invoice (migration 209): one fee line gets a new amount, in whole shillings above 0, and the invoice's totals follow. No reason is
+ * asked for and the old amount is not kept: the line simply shows the new one (owner decision, 23 Dec 2026). `expectedAmountCents` is the amount the
+ * person was looking at: the API refuses if someone changed it meanwhile. The API also refuses a voided invoice, a fee taken off the invoice, and an
+ * amount that would leave the invoice below what is paid or charged. School administrators only (`InvoiceRights.administer`). Gives the invoice as it
+ * is now.
+ */
+export async function apiChangeInvoiceLineAmount(
+  tenantId: string, invoiceId: string, lineId: string, input: { expectedAmountCents: number; newAmountCents: number; idempotencyKey?: string },
+): Promise<ApiInvoiceView> {
+  const { expectedAmountCents, newAmountCents } = input;
+  if (!Number.isSafeInteger(newAmountCents) || newAmountCents <= 0 || newAmountCents % 100 !== 0 || newAmountCents > INVOICE_MAX_MINOR) {
+    throw new Error("Enter the fee's amount in whole shillings, above 0.");
+  }
+  if (newAmountCents === expectedAmountCents) throw new Error("That is the fee's amount already. Enter a different amount.");
+  try {
+    const r = await apiClient().post("/v1/tenants/{tenantId}/finance/invoices/{invoiceId}/lines/{lineId}/amount", {
+      path: { tenantId, invoiceId, lineId },
+      body: { expected_amount_minor: expectedAmountCents, amount_minor: newAmountCents },
       tenantId,
       idempotencyKey: input.idempotencyKey ?? newIdempotencyKey(),
     });

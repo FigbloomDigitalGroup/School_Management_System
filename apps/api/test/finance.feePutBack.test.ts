@@ -255,6 +255,43 @@ describe("put a fee back on a term's invoices", () => {
     expect(await total(ia)).toBe(FEES);
   });
 
+  it("a fee put back can have its amount edited again (migration 209) and comes off again at its new amount; while it is off it cannot change", async () => {
+    const s = await school();
+    const a = await learner(s, "a");
+    await bill(s.t[0]);
+    const ia = await invoiceOf(s.t[0], a);
+    const line = await lineOf(ia, "Swimming");
+    const edit = (expected: number, amount: number) => api("POST", `/invoices/${ia}/lines/${line}/amount`, { expected_amount_minor: expected, amount_minor: amount });
+    const directEdit = (amount: number) => asApp(A(), (tx) => tx.query(`UPDATE finance_invoice_lines SET amount_minor = $2 WHERE id = $1`, [line, amount]));
+
+    // taken off now: neither the API nor the database lets its amount change
+    await remove(s.t[0], [line]);
+    const off = await edit(ksh(2_000), ksh(1_500));
+    expect(off.statusCode, off.body).toBe(409);
+    expect(off.body).toMatch(/taken off/);
+    await expect(directEdit(ksh(1_500))).rejects.toMatchObject({ code: "23514" });
+    expect(await total(ia)).toBe(ksh(12_500));
+
+    // put back, it is a fee like any other again
+    expect((await restore({ term_id: s.t[0], line_ids: [line], reason: "Billed after all" })).statusCode).toBe(201);
+    const res = await edit(ksh(2_000), ksh(1_500));
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await total(ia)).toBe(ksh(14_000));
+    await directEdit(ksh(1_800));
+    expect(await total(ia)).toBe(ksh(14_300));
+
+    // taken off again, exactly its new amount comes off; put back, exactly that goes back on
+    expect(await remove(s.t[0], [line], "Left the swimming club")).toMatchObject({ lines_removed: 1, total_minor: ksh(1_800) });
+    expect(await total(ia)).toBe(ksh(12_500));
+    await expect(directEdit(ksh(1_000))).rejects.toMatchObject({ code: "23514" });
+    expect((await edit(ksh(1_800), ksh(1_000))).statusCode).toBe(409);
+    expect((await restore({ term_id: s.t[0], line_ids: [line], reason: "Rejoined the club" })).statusCode).toBe(201);
+    expect(await total(ia)).toBe(ksh(14_300));
+    expect((await changes(ia)).map((x) => [x.kind, Number(x.delta_minor)])).toEqual([
+      ["fee_removed", -ksh(2_000)], ["fee_restored", ksh(2_000)], ["fee_removed", -ksh(1_800)], ["fee_restored", ksh(1_800)],
+    ]);
+  });
+
   it("refusals: a short reason, no lines, a line that is not a fee line of this term, an unknown term; nothing is written", async () => {
     const s = await school();
     const a = await learner(s, "a");

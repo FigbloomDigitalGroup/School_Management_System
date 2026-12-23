@@ -222,6 +222,14 @@ export function availableActions(inv: Pick<ApiInvoiceView, "status">, rights: In
   return out;
 }
 
+/**
+ * Whether the person may edit the amount of a fee on this invoice (migration 209): a school administrator, as for Change total, on an invoice that
+ * is not voided. A fee taken off the invoice is never editable (the window leaves its Edit out).
+ */
+export function mayEditFees(inv: Pick<ApiInvoiceView, "status">, rights: InvoiceRights): boolean {
+  return rights.administer && inv.status !== "voided";
+}
+
 /** Whether the person may cancel a charge on this invoice. */
 export function mayCancelCharges(inv: Pick<ApiInvoiceView, "status">, rights: InvoiceRights): boolean {
   return rights.administer && inv.status !== "voided";
@@ -301,6 +309,50 @@ export function totalEntry(
 export function totalChangeNote(newTotalCents: number, currentCents: number, money: Money): string {
   if (newTotalCents === currentCents) return "";
   return newTotalCents < currentCents ? `${money(currentCents - newTotalCents)} less than now` : `${money(newTotalCents - currentCents)} more than now`;
+}
+
+// ---------------------------------------------------------------- edit a fee on the invoice (migration 209)
+
+/** The invoice's figures the fee editor needs. */
+export type FeeEditInvoice = Pick<ApiInvoiceView, "total_minor" | "paid_minor" | "charges_minor">;
+
+/** What the invoice comes to once the fee has the typed amount instead of its own. */
+export const totalAfterFeeEdit = (inv: Pick<ApiInvoiceView, "total_minor">, currentCents: number, newCents: number): number => inv.total_minor - currentCents + newCents;
+
+/** The line under the box: what the invoice will come to, once the typed amount is a whole number of shillings above 0 and not the fee's own. */
+export function feeEditPreview(text: string, currentCents: number, inv: FeeEditInvoice, money: Money): string {
+  if (text.replace(/[\s,]/g, "") === "") return "";
+  const parsed = parseShillings(text);
+  if (!parsed.ok || parsed.cents <= 0 || parsed.cents === currentCents) return "";
+  return `The invoice will come to ${money(totalAfterFeeEdit(inv, currentCents, parsed.cents))}`;
+}
+
+/**
+ * A fee's new amount, checked the way the API will: whole shillings above 0, not the amount it has, and the invoice afterwards not below what is
+ * paid or below the charges on it. No reason is asked for (owner decision): the fee simply shows the new amount.
+ */
+export function feeEditEntry(
+  text: string, currentCents: number, inv: FeeEditInvoice, money: Money,
+): Entry<{ newAmountCents: number; expectedAmountCents: number; newTotalCents: number }> {
+  if (text.replace(/[\s,]/g, "") === "") return { ok: false, message: "Enter the fee's new amount, in whole shillings." };
+  const parsed = parseShillings(text);
+  if (!parsed.ok) return { ok: false, message: parsed.message };
+  if (parsed.cents <= 0) return { ok: false, message: "Enter an amount above 0. To take a fee off the invoice, use Take a fee off on the Fees page." };
+  if (parsed.cents > INVOICE_MAX_MINOR) return { ok: false, message: "That amount is too large." };
+  if (parsed.cents === currentCents) return { ok: false, message: `That is the fee's amount already (${money(currentCents)}). Enter a different amount.` };
+  const newTotal = totalAfterFeeEdit(inv, currentCents, parsed.cents);
+  if (newTotal < inv.paid_minor) {
+    return { ok: false, message: `The invoice would then come to ${money(newTotal)}, less than the ${money(inv.paid_minor)} already paid. Enter a larger amount.` };
+  }
+  if (newTotal < inv.charges_minor) {
+    return { ok: false, message: `The invoice would then come to less than the ${money(inv.charges_minor)} of charges on it. Enter a larger amount.` };
+  }
+  return { ok: true, newAmountCents: parsed.cents, expectedAmountCents: currentCents, newTotalCents: newTotal };
+}
+
+/** What the window says once a fee was edited. */
+export function feeEditedMessage(name: string, newAmountCents: number, totalAfter: number, money: Money): string {
+  return `${name} is now ${money(newAmountCents)}. The invoice comes to ${money(totalAfter)}.`;
 }
 
 // ---------------------------------------------------------------- a discount on the fees (migration 198)
@@ -418,7 +470,7 @@ export function reasonEntry(text: string, what: string): Entry<{ reason: string 
 export interface ActionKey { fingerprint: string; key: string }
 
 /** One string for what a request would send, so two requests with the same contents are recognised as the same. */
-export function actionFingerprint(kind: InvoiceActionKind | "cancel", invoiceId: string, parts: ReadonlyArray<string | number>): string {
+export function actionFingerprint(kind: InvoiceActionKind | "cancel" | "fee", invoiceId: string, parts: ReadonlyArray<string | number>): string {
   return [kind, invoiceId, ...parts].join("|");
 }
 

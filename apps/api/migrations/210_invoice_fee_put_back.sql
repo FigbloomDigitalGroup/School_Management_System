@@ -18,10 +18,15 @@
 --      and the "from" total check already refuses the second of two changes made from the same total.
 --   5. finance_adjustments_guard() is replaced with the same signature, the same checks and the same errors, and two more: a removal of a line
 --      that is taken off now is refused (4), and a put-back must reverse a removal of this invoice, raising the total by exactly what it took off.
+--   6. finance_invoice_line_amount_guard() (migration 209, "Edit a fee on an invoice") is replaced with the same signature and every check it
+--      had, but its "a fee taken off cannot change" now means taken off NOW: a removal that no put-back names. A fee put back is billed again,
+--      so its amount may be edited like any other; if it is taken off again, exactly its amount at that moment comes off (the guard above), and
+--      putting it back raises the total by exactly that. While a fee is off its amount still cannot change, so a removal's delta stays exactly
+--      minus its line's amount.
 --
 -- Additive for every table, function and policy the CHANGELOG lists: one new nullable column, one CHECK widened, one CHECK added, one unique
--- index added; one unique partial index (migration 205's) replaced by a plain index as (4) says; finance_adjustments_guard() replaced with
--- the same signature and every check it had.
+-- index added; one unique partial index (migration 205's) replaced by a plain index as (4) says; finance_adjustments_guard() and
+-- finance_invoice_line_amount_guard() replaced with the same signatures and every check they had.
 
 ALTER TABLE finance_invoice_adjustments ADD COLUMN restores_adjustment_id uuid;
 COMMENT ON COLUMN finance_invoice_adjustments.restores_adjustment_id IS
@@ -102,3 +107,43 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.finance_adjustments_guard() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.finance_adjustments_guard() FROM figbloom_app;
+
+-- (6) a fee put back may be edited again (migration 209); a fee taken off now still cannot change
+CREATE OR REPLACE FUNCTION public.finance_invoice_line_amount_guard() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  v_inv public.finance_invoices%ROWTYPE;
+  v_new_total bigint;
+BEGIN
+  IF (NEW.id, NEW.tenant_id, NEW.invoice_id, NEW.fee_item_id, NEW.name, NEW.created_at, NEW.category_name, NEW.category_order, NEW.missed_fees_run_id)
+     IS DISTINCT FROM (OLD.id, OLD.tenant_id, OLD.invoice_id, OLD.fee_item_id, OLD.name, OLD.created_at, OLD.category_name, OLD.category_order, OLD.missed_fees_run_id) THEN
+    RAISE EXCEPTION 'only the amount of an invoice line can change' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.amount_minor IS NOT DISTINCT FROM OLD.amount_minor THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.amount_minor <= 0 OR NEW.amount_minor % 100 <> 0 THEN
+    RAISE EXCEPTION 'a line''s amount is whole shillings above zero' USING ERRCODE = '23514';
+  END IF;
+  SELECT * INTO v_inv FROM public.finance_invoices WHERE id = OLD.invoice_id AND tenant_id = OLD.tenant_id FOR UPDATE;
+  IF v_inv.voided_at IS NOT NULL THEN
+    RAISE EXCEPTION 'the invoice is voided' USING ERRCODE = '23514';
+  END IF;
+  -- taken off now: a removal of this line that no put-back names (migration 210)
+  IF EXISTS (SELECT 1 FROM public.finance_invoice_adjustments a
+              WHERE a.tenant_id = OLD.tenant_id AND a.removed_line_id = OLD.id
+                AND NOT EXISTS (SELECT 1 FROM public.finance_invoice_adjustments b
+                                 WHERE b.tenant_id = a.tenant_id AND b.restores_adjustment_id = a.id)) THEN
+    RAISE EXCEPTION 'a fee taken off the invoice cannot change' USING ERRCODE = '23514';
+  END IF;
+  v_new_total := v_inv.total_minor - OLD.amount_minor + NEW.amount_minor;
+  IF v_new_total < v_inv.paid_minor OR v_new_total < v_inv.charges_minor THEN
+    RAISE EXCEPTION 'the new total is below what is paid or charged' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.finance_invoice_line_amount_guard() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.finance_invoice_line_amount_guard() FROM figbloom_app;
