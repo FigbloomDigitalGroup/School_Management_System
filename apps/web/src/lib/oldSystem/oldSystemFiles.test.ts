@@ -116,6 +116,16 @@ describe("readOldFile: transport report", () => {
     expect(f.problems).toEqual([{ line: 4, message: 'Way "Sometimes" is neither one way nor both ways: the rider is left out.' }]);
   });
 
+  it("is the same report with its ADM column renamed (admission_no, ADM No, Admission Number), not taken for a ledger", () => {
+    for (const name of ["admission_no", "ADM No", "Admission Number"]) {
+      const renamed = [[name, ...rows[0]!.slice(1)], ...rows.slice(1)];
+      expect(recogniseOldFile(renamed)).toBe("transport");
+      const f = readOldFile(renamed);
+      if (f?.kind !== "transport") throw new Error("not transport");
+      expect(f.riders.map((r) => r.admissionNo)).toEqual(["TST-0001-2026", "TST-0002-2026"]);
+    }
+  });
+
   it("anything else is not recognised", () => {
     expect(recogniseOldFile([["admission_no", "full_name", "gender"]])).toBeNull();
     expect(readOldFile([])).toBeNull();
