@@ -14,7 +14,7 @@ import { toMinor } from "./money.js";
  * charged. It is marked `kind = 'discount'` so the Fee discounts report can list and add up discounts apart from other changes of the total.
  *
  * "The fees" are the invoice's fee lines (lines_minor): everything the term billed from the fee structure, and any missed fee added later,
- * less any line taken off (migration 205, feeRemovals.ts). Charges added on top (uniform, a lost book) are not fees and are never discounted. The discounts on one invoice together never come to more
+ * less any line taken off and not put back (migrations 205 and 210, feeRemovals.ts). Charges added on top (uniform, a lost book) are not fees and are never discounted. The discounts on one invoice together never come to more
  * than its fees. One term only: the next term is billed in full.
  */
 
@@ -64,9 +64,10 @@ export async function giveInvoiceDiscount(
   const current = await getInvoice(tx, { tenantId: input.tenantId, invoiceId: input.invoiceId, lock: true });
   if (current.voided_at) throw conflict("A voided invoice cannot change");
   if (current.total_minor !== input.expected_total_minor) throw conflict("The invoice total changed meanwhile");
-  // a fee taken off the invoice (migration 205) is no longer one of its fees
+  // a fee taken off the invoice (migration 205) is no longer one of its fees, until it is put back (migration 210: a put-back raises the
+  // total by exactly what its removal lowered it, so the two cancel out in this sum)
   const takenOff = await tx.query<{ minor: string | null }>(
-    `SELECT sum(-delta_minor) AS minor FROM finance_invoice_adjustments WHERE tenant_id = $1 AND invoice_id = $2 AND kind = 'fee_removed'`,
+    `SELECT sum(-delta_minor) AS minor FROM finance_invoice_adjustments WHERE tenant_id = $1 AND invoice_id = $2 AND kind IN ('fee_removed', 'fee_restored')`,
     [input.tenantId, input.invoiceId],
   );
   const fees = current.lines_minor - toMinor(takenOff.rows[0]?.minor ?? "0");
@@ -168,7 +169,7 @@ export async function discountReport(tx: Tx, input: { tenantId: string; termId: 
                        ORDER BY (sm.archived_at IS NOT NULL), sm.created_at LIMIT 1),
                      (SELECT NULLIF(btrim(u.full_name), '') FROM users u WHERE u.id = a.created_by)) AS given_by_name,
             inv.lines_minor - COALESCE((SELECT sum(-r.delta_minor) FROM finance_invoice_adjustments r
-                                         WHERE r.tenant_id = inv.tenant_id AND r.invoice_id = inv.id AND r.kind = 'fee_removed'), 0) AS fees_minor,
+                                         WHERE r.tenant_id = inv.tenant_id AND r.invoice_id = inv.id AND r.kind IN ('fee_removed', 'fee_restored')), 0) AS fees_minor,
             a.delta_minor, a.discount_percent, a.from_total_minor, a.to_total_minor, a.reason,
             (inv.voided_at IS NOT NULL) AS voided
        FROM finance_invoice_adjustments a

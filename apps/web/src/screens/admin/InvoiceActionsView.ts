@@ -93,30 +93,41 @@ export function chargeRows(charges: readonly ApiInvoiceCharge[]): ChargeRow[] {
 }
 
 /**
- * A recorded change of the total as the window reads it; `kind` and `discount_percent` (migration 198) and `removed_line_id` (migration 205) may
- * be missing from a hand-built one.
+ * A recorded change of the total as the window reads it; `kind` and `discount_percent` (migration 198), `removed_line_id` (migration 205),
+ * `restores_adjustment_id` and `restored_line_id` (migration 210) may be missing from a hand-built one.
  */
-type AdjustmentView = Pick<ApiInvoiceAdjustment, "from_total_minor" | "to_total_minor" | "delta_minor" | "reason"> & Partial<Pick<ApiInvoiceAdjustment, "kind" | "discount_percent" | "removed_line_id">>;
+type AdjustmentView = Pick<ApiInvoiceAdjustment, "from_total_minor" | "to_total_minor" | "delta_minor" | "reason">
+  & Partial<Pick<ApiInvoiceAdjustment, "id" | "kind" | "discount_percent" | "removed_line_id" | "restores_adjustment_id" | "restored_line_id">>;
 
 /** What the window needs of a change to add up the fees: its size, and which kind it is. */
-type AdjustmentFigure = Pick<AdjustmentView, "delta_minor" | "kind" | "removed_line_id">;
+type AdjustmentFigure = Pick<AdjustmentView, "delta_minor" | "kind" | "removed_line_id" | "restores_adjustment_id">;
+
+const named = (id: string | null | undefined): id is string => typeof id === "string" && id !== "";
 
 /** Whether a change of the total is a fee taken off the invoice (migration 205): the kind says so, and so does a line it names. */
-const isFeeTakenOff = (a: Pick<AdjustmentView, "kind" | "removed_line_id">): boolean => a.kind === "fee_removed" || (typeof a.removed_line_id === "string" && a.removed_line_id !== "");
+const isFeeTakenOff = (a: Pick<AdjustmentView, "kind" | "removed_line_id">): boolean => a.kind === "fee_removed" || named(a.removed_line_id);
+
+/** Whether a change of the total is a fee put back on the invoice (migration 210): the kind says so, and so does the removal it names. */
+const isFeePutBack = (a: Pick<AdjustmentView, "kind" | "restores_adjustment_id">): boolean => a.kind === "fee_restored" || named(a.restores_adjustment_id);
 
 /**
- * The ids of the invoice lines that were taken off, from the invoice's changes of the total. A taken-off line is never deleted (invoice lines
- * never change): it stays in the invoice's lines, billed, and one change of the total takes its amount off again.
+ * The ids of the invoice lines that are taken off now, from the invoice's changes of the total. A taken-off line is never deleted (invoice
+ * lines never change): it stays in the invoice's lines, billed, and one change of the total takes its amount off again. A fee put back
+ * (migration 210) names the removal it reverses: that removal no longer marks its line.
  */
-export function takenOffLineIds(adjustments: ReadonlyArray<Pick<AdjustmentView, "removed_line_id">>): Set<string> {
+export function takenOffLineIds(adjustments: ReadonlyArray<Pick<AdjustmentView, "id" | "removed_line_id" | "restores_adjustment_id">>): Set<string> {
+  const putBack = new Set(adjustments.map((a) => a.restores_adjustment_id).filter(named));
   const ids = new Set<string>();
-  for (const a of adjustments) if (typeof a.removed_line_id === "string" && a.removed_line_id !== "") ids.add(a.removed_line_id);
+  for (const a of adjustments) if (named(a.removed_line_id) && !(named(a.id) && putBack.has(a.id))) ids.add(a.removed_line_id);
   return ids;
 }
 
-/** What the fees taken off an invoice come to, in cents (a positive figure): the changes of the total that took a fee off, added up. */
+/**
+ * What the fees taken off an invoice come to now, in cents (a positive figure): the changes of the total that took a fee off, less those that
+ * put one back (each puts back exactly what its removal took off).
+ */
 export function takenOffMinor(adjustments: ReadonlyArray<AdjustmentFigure>): number {
-  return adjustments.reduce((n, a) => n + (isFeeTakenOff(a) ? -a.delta_minor : 0), 0);
+  return adjustments.reduce((n, a) => n + (isFeeTakenOff(a) || isFeePutBack(a) ? -a.delta_minor : 0), 0);
 }
 
 /** The invoice's lines by id, to name the line a change took off. */
@@ -127,7 +138,8 @@ export function lineNameMap(lines: ReadonlyArray<Pick<ApiInvoiceLine, "id" | "na
 /**
  * One line for a recorded change of the total: "Total changed from KSh 25,000 to KSh 20,000 (KSh 5,000 less): Bursary"; a discount says so,
  * with the percentage of the fees when it was given as one: "Discount of KSh 1,650 (10% of the fees): Sibling discount. Total from ... to ...";
- * a fee taken off says which, when `lineNames` (lineNameMap) knows the line: "Swimming taken off (KSh 2,000): Billed by mistake. Total from ... to ...".
+ * a fee taken off says which, when `lineNames` (lineNameMap) knows the line: "Swimming taken off (KSh 2,000): Billed by mistake. Total from ... to ...";
+ * and so does a fee put back: "Swimming put back (KSh 2,000): Billed after all. Total from ... to ...".
  */
 export function adjustmentLine(a: AdjustmentView, money: Money, lineNames?: ReadonlyMap<string, string>): string {
   if (a.kind === "discount") {
@@ -137,6 +149,10 @@ export function adjustmentLine(a: AdjustmentView, money: Money, lineNames?: Read
   if (isFeeTakenOff(a)) {
     const name = (a.removed_line_id ? lineNames?.get(a.removed_line_id) : undefined) ?? "A fee";
     return `${name} taken off (${money(-a.delta_minor)}): ${a.reason}. Total from ${money(a.from_total_minor)} to ${money(a.to_total_minor)}`;
+  }
+  if (isFeePutBack(a)) {
+    const name = (a.restored_line_id ? lineNames?.get(a.restored_line_id) : undefined) ?? "A fee";
+    return `${name} put back (${money(a.delta_minor)}): ${a.reason}. Total from ${money(a.from_total_minor)} to ${money(a.to_total_minor)}`;
   }
   const by = a.delta_minor < 0 ? `${money(-a.delta_minor)} less` : `${money(a.delta_minor)} more`;
   return `Total changed from ${money(a.from_total_minor)} to ${money(a.to_total_minor)} (${by}): ${a.reason}`;
@@ -150,7 +166,7 @@ export function discountsGivenMinor(adjustments: ReadonlyArray<Pick<AdjustmentVi
 export interface TotalRow { label: string; amountMinor: number; strong?: boolean; tone?: "warn" }
 
 /**
- * The figures under the lines: the fees, the fees taken off (when the invoice's changes are given and one was), what was charged on top, the
+ * The figures under the lines: the fees, the fees taken off (when the invoice's changes are given and one is off now), what was charged on top, the
  * discounts, any other change of the total, the billed total, paid and still owed. "Fees" is every line, taken-off ones too (the invoice's lines
  * never change); the rows add up to Billed, so a taken-off fee is shown once, as its own row, and not again in "Total changed by".
  */
@@ -164,7 +180,7 @@ export function totalRows(
   if (inv.charges_minor > 0) rows.push({ label: "Charges added", amountMinor: inv.charges_minor });
   const discounts = discountsGivenMinor(adjustments);
   if (discounts > 0) rows.push({ label: "Discounts", amountMinor: -discounts });
-  // adjustments_minor holds the taken-off fees' negative amounts too: they have their own row above
+  // adjustments_minor holds the taken-off fees' negative amounts (and the put-back fees' positive ones) too: their net has its own row above
   const otherChanges = inv.adjustments_minor + discounts + takenOff;
   if (otherChanges !== 0) rows.push({ label: discounts > 0 || takenOff > 0 ? "Total also changed by" : "Total changed by", amountMinor: otherChanges });
   rows.push({ label: "Billed", amountMinor: inv.total_minor, strong: true });

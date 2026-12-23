@@ -137,6 +137,7 @@ export type SecurityEventType =
   | "finance.term.billed"
   | "finance.term.missed_fees_added"
   | "finance.term.fees_removed"
+  | "finance.term.fees_restored"
   | "finance.invoice.due_date_changed"
   | "finance.invoice.voided"
   | "finance.invoice.adjusted"

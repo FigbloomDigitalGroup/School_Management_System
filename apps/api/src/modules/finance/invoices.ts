@@ -8,6 +8,7 @@ import { pgCode } from "../academics/pgError.js";
 import { assertWholeShillings, balanceMinor, CURRENCY, toMinor, type InvoiceStatus } from "./money.js";
 import { billingProblemsError, lockBillingRuns, planTermBilling } from "./billingPlan.js";
 import { recordUniformSales } from "./uniformBilling.js";
+import { lineNotTakenOffSql } from "./feeRemovals.js";
 
 export interface PublicInvoice {
   id: string;
@@ -167,9 +168,11 @@ export interface InvoiceDetail {
   }>;
   /**
    * `kind` (migration 198) is "discount" for a discount on the fees (invoiceDiscounts.ts), "fee_removed" for a fee taken off (migration 205,
-   * feeRemovals.ts; `removed_line_id` names the line in `lines`), null for any other change of the total; `discount_percent` is the
-   * percentage of the fees a discount was given as, null when given as an amount. All are always set by getInvoiceDetail; optional in the
-   * type only so a hand-built detail (a test fixture) still type-checks.
+   * feeRemovals.ts; `removed_line_id` names the line in `lines`), "fee_restored" for a fee put back (migration 210; `restores_adjustment_id`
+   * names the removal it reverses, another of these changes, and `restored_line_id` that removal's line), null for any other change of the
+   * total; `discount_percent` is the percentage of the fees a discount was given as, null when given as an amount. A line is taken off while
+   * a removal names it that no put-back reverses. All are always set by getInvoiceDetail; optional in the type only so a hand-built detail
+   * (a test fixture) still type-checks.
    */
   adjustments: Array<{
     id: string;
@@ -179,9 +182,11 @@ export interface InvoiceDetail {
     reason: string;
     created_by: string;
     created_at: string;
-    kind?: "discount" | "fee_removed" | null;
+    kind?: "discount" | "fee_removed" | "fee_restored" | null;
     discount_percent?: number | null;
     removed_line_id?: string | null;
+    restores_adjustment_id?: string | null;
+    restored_line_id?: string | null;
   }>;
 }
 
@@ -201,12 +206,18 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
   );
   const adjustments = await tx.query<{
     id: string; from_total_minor: string; to_total_minor: string; delta_minor: string; reason: string; created_by: string; created_at: Date;
-    kind: "discount" | "fee_removed" | null; discount_percent: string | null; removed_line_id: string | null;
+    kind: "discount" | "fee_removed" | "fee_restored" | null; discount_percent: string | null; removed_line_id: string | null;
+    restores_adjustment_id: string | null; restored_line_id: string | null;
   }>(
-    // created_at is the transaction's time, so the changes one fee-removal run writes share it; each of those lowers the total from where the
-    // one before left it, so the highest "from" comes first and the list reads as the chain it is
-    `SELECT id, from_total_minor, to_total_minor, delta_minor, reason, created_by, created_at, kind, discount_percent, removed_line_id
-       FROM finance_invoice_adjustments WHERE tenant_id = $1 AND invoice_id = $2 ORDER BY created_at, from_total_minor DESC, id`,
+    // created_at is the transaction's time, so the changes one fee-removal (or put-back) run writes share it; each of those moves the total
+    // on from where the one before left it, lowering it (the highest "from" first) or raising it (the lowest first), so the list reads as the
+    // chain it is
+    `SELECT a.id, a.from_total_minor, a.to_total_minor, a.delta_minor, a.reason, a.created_by, a.created_at, a.kind, a.discount_percent,
+            a.removed_line_id, a.restores_adjustment_id, r.removed_line_id AS restored_line_id
+       FROM finance_invoice_adjustments a
+       LEFT JOIN finance_invoice_adjustments r ON r.tenant_id = a.tenant_id AND r.id = a.restores_adjustment_id
+      WHERE a.tenant_id = $1 AND a.invoice_id = $2
+      ORDER BY a.created_at, CASE WHEN a.delta_minor < 0 THEN -a.from_total_minor ELSE a.from_total_minor END, a.id`,
     [input.tenantId, input.invoiceId],
   );
   return {
@@ -241,6 +252,8 @@ export async function getInvoiceDetail(tx: Tx, input: { tenantId: string; invoic
       kind: a.kind,
       discount_percent: a.discount_percent === null ? null : Number(a.discount_percent),
       removed_line_id: a.removed_line_id,
+      restores_adjustment_id: a.restores_adjustment_id,
+      restored_line_id: a.restored_line_id,
     })),
   };
 }
@@ -560,8 +573,9 @@ export async function adjustInvoiceTotal(
  * line simply shows the new amount. It is not a change of the total (adjustInvoiceTotal) and is not listed with them. The security log records
  * that the line was edited, by whom and when, without either amount.
  *
- * Refused: a voided invoice, a line taken off the invoice (migration 205), a total afterwards below what is paid or below the live charges, the
- * same amount again, and an `expected_amount_minor` that is no longer the line's amount (someone else edited it meanwhile: 409).
+ * Refused: a voided invoice, a line taken off the invoice now (migration 205; a fee put back, migration 210, may be edited again), a total
+ * afterwards below what is paid or below the live charges, the same amount again, and an `expected_amount_minor` that is no longer the line's
+ * amount (someone else edited it meanwhile: 409).
  */
 export async function changeInvoiceLineAmount(
   tx: Tx,
@@ -581,7 +595,7 @@ export async function changeInvoiceLineAmount(
   if (current.voided_at) throw conflict("A voided invoice cannot change");
   const line = await tx.query<{ amount_minor: string; taken_off: boolean }>(
     `SELECT l.amount_minor,
-            EXISTS (SELECT 1 FROM finance_invoice_adjustments a WHERE a.tenant_id = l.tenant_id AND a.removed_line_id = l.id) AS taken_off
+            NOT ${lineNotTakenOffSql("l")} AS taken_off
        FROM finance_invoice_lines l WHERE l.tenant_id = $1 AND l.invoice_id = $2 AND l.id = $3 FOR NO KEY UPDATE OF l`,
     [input.tenantId, input.invoiceId, input.lineId],
   );

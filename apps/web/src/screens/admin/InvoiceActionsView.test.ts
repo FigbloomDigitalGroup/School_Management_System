@@ -234,6 +234,47 @@ describe("a fee taken off the invoice (migration 205)", () => {
   });
 });
 
+describe("a fee put back on the invoice (migration 210)", () => {
+  // Swimming (2,000) taken off, then put back: one more change of the total names the removal it reverses
+  const lines = [line("1", "Tuition", 12_500, "Tuition"), line("2", "Swimming", 2_000, "Activities"), line("3", "Karate", 1_000, "Activities")];
+  const takenOff = { id: "r1", from_total_minor: shillings(15_500), to_total_minor: shillings(13_500), delta_minor: shillings(-2_000), reason: "Billed by mistake", kind: "fee_removed" as const, removed_line_id: "2", restores_adjustment_id: null, restored_line_id: null };
+  const putBack = { id: "p1", from_total_minor: shillings(13_500), to_total_minor: shillings(15_500), delta_minor: shillings(2_000), reason: "Billed after all", kind: "fee_restored" as const, removed_line_id: null, restores_adjustment_id: "r1", restored_line_id: "2" };
+
+  it("a removal put back no longer marks its line, and the fees taken off net to nothing", () => {
+    expect(takenOffLineIds([takenOff, putBack])).toEqual(new Set());
+    expect(takenOffMinor([takenOff, putBack])).toBe(0);
+    // taken off again after it was put back: off once more, and counted once
+    const again = { ...takenOff, id: "r2", from_total_minor: shillings(15_500), to_total_minor: shillings(13_500), reason: "Left the club" };
+    expect([...takenOffLineIds([takenOff, putBack, again])]).toEqual(["2"]);
+    expect(takenOffMinor([takenOff, putBack, again])).toBe(shillings(2_000));
+    // Karate off and Swimming put back: only Karate is off
+    const karate = { ...takenOff, id: "r3", delta_minor: shillings(-1_000), removed_line_id: "3" };
+    expect([...takenOffLineIds([takenOff, karate, putBack])]).toEqual(["3"]);
+    expect(takenOffMinor([takenOff, karate, putBack])).toBe(shillings(1_000));
+  });
+
+  it("knows a put-back from its kind or from the removal it names", () => {
+    expect(takenOffMinor([{ delta_minor: shillings(-300), removed_line_id: "7" }, { delta_minor: shillings(300), restores_adjustment_id: "x" }])).toBe(0);
+    expect(takenOffMinor([{ delta_minor: shillings(-300), kind: "fee_removed" }, { delta_minor: shillings(300), kind: "fee_restored" }])).toBe(0);
+  });
+
+  it("the line counts in its heading's subtotal again", () => {
+    expect(lineGroups(lines, takenOffLineIds([takenOff, putBack])).map((g) => g.subtotalMinor)).toEqual([shillings(12_500), shillings(3_000)]);
+  });
+
+  it("says which fee was put back, how much, why, and what the total went from and to", () => {
+    expect(adjustmentLine(putBack, money, lineNameMap(lines))).toBe("Swimming put back (KSh 2,000): Billed after all. Total from KSh 13,500 to KSh 15,500");
+    expect(adjustmentLine(putBack, money)).toBe("A fee put back (KSh 2,000): Billed after all. Total from KSh 13,500 to KSh 15,500");
+  });
+
+  it("shows no Fees taken off row once it is back, and the rows still add up to Billed", () => {
+    const inv = invoice({ lines_minor: shillings(15_500), adjustments_minor: 0, total_minor: shillings(15_500), balance_minor: shillings(15_500) });
+    expect(totalRows(inv, [takenOff, putBack]).map((r) => [r.label, r.amountMinor])).toEqual([
+      ["Fees", shillings(15_500)], ["Billed", shillings(15_500)], ["Paid", 0], ["Balance", shillings(15_500)],
+    ]);
+  });
+});
+
 describe("what the person may do", () => {
   it("shows the custom fee and the due date to a person with the write right, and the rest only to an administrator", () => {
     expect(availableActions(invoice(), { changeDueDate: true, administer: false }).map((a) => a.kind)).toEqual(["custom_fee", "due"]);

@@ -36,7 +36,7 @@ function detail(over: Partial<ApiInvoiceDetail> = {}): ApiInvoiceDetail {
       { id: "ch-2", inventory_issue_id: null, amount_minor: 50_000, reason: "Cancelled item", created_by: "u-1", created_at: "2026-01-11T08:00:00Z", voided_at: "2026-01-12T08:00:00Z", void_reason: "Added in error" },
     ],
     adjustments: [
-      { id: "ad-1", from_total_minor: 1700_000, to_total_minor: 1550_000, delta_minor: -150_000, reason: "Sibling discount", created_by: "u-1", created_at: "2026-01-14T08:00:00Z", kind: "discount", discount_percent: 10, removed_line_id: null },
+      { id: "ad-1", from_total_minor: 1700_000, to_total_minor: 1550_000, delta_minor: -150_000, reason: "Sibling discount", created_by: "u-1", created_at: "2026-01-14T08:00:00Z", kind: "discount", discount_percent: 10, removed_line_id: null, restores_adjustment_id: null, restored_line_id: null },
     ],
     ...over,
   };
@@ -52,7 +52,7 @@ describe("InvoicePrintView", () => {
     const doc = buildInvoicePrintDoc({
       detail: detail({
         adjustments: [
-          { id: "ad-2", from_total_minor: 1700_000, to_total_minor: 1400_000, delta_minor: -300_000, reason: "Billed by mistake", created_by: "u-1", created_at: "2026-01-15T08:00:00Z", kind: "fee_removed", discount_percent: null, removed_line_id: "ln-2" },
+          { id: "ad-2", from_total_minor: 1700_000, to_total_minor: 1400_000, delta_minor: -300_000, reason: "Billed by mistake", created_by: "u-1", created_at: "2026-01-15T08:00:00Z", kind: "fee_removed", discount_percent: null, removed_line_id: "ln-2", restores_adjustment_id: null, restored_line_id: null },
         ],
       }),
       learner: { name: "Amina Hassan", cls: "Grade 5" },
@@ -64,6 +64,25 @@ describe("InvoicePrintView", () => {
     expect(doc.groups[0]!.lines.map((l) => [l.name, l.takenOff])).toEqual([["Tuition", false], ["Extra tuition", true]]);
     expect(doc.groups[0]!.subtotal).toBe("KSh 12,000");
     expect(doc.adjustments[0]!.text).toContain("Extra tuition taken off (KSh 3,000): Billed by mistake");
+  });
+
+  it("shows a fee put back (migration 210) as billed again, and names it in its change", () => {
+    const doc = buildInvoicePrintDoc({
+      detail: detail({
+        adjustments: [
+          { id: "ad-2", from_total_minor: 1700_000, to_total_minor: 1400_000, delta_minor: -300_000, reason: "Billed by mistake", created_by: "u-1", created_at: "2026-01-15T08:00:00Z", kind: "fee_removed", discount_percent: null, removed_line_id: "ln-2", restores_adjustment_id: null, restored_line_id: null },
+          { id: "ad-3", from_total_minor: 1400_000, to_total_minor: 1700_000, delta_minor: 300_000, reason: "Billed after all", created_by: "u-1", created_at: "2026-01-16T08:00:00Z", kind: "fee_restored", discount_percent: null, removed_line_id: null, restores_adjustment_id: "ad-2", restored_line_id: "ln-2" },
+        ],
+      }),
+      learner: { name: "Amina Hassan", cls: "Grade 5" },
+      termName: "Term 1 2026",
+      school: { name: "Lite View Academy" },
+      money,
+      printedOn: "23 December 2026",
+    });
+    expect(doc.groups[0]!.lines.map((l) => [l.name, l.takenOff])).toEqual([["Tuition", false], ["Extra tuition", false]]);
+    expect(doc.groups[0]!.subtotal).toBe("KSh 15,000");
+    expect(doc.adjustments[1]!.text).toContain("Extra tuition put back (KSh 3,000): Billed after all");
   });
 
   it("groups fee lines, drops cancelled charges, formats discounts and payment details", () => {

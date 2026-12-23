@@ -13265,12 +13265,13 @@ paths:
         - finance
       summary: Preview taking a fee off a term's invoices
       description: "Writes nothing. `fees` lists every fee with a line on the term's live (not voided) invoices: its name, its
-        heading now, who it is for, whether it is optional, how many lines it has, how many are already taken off, how many
-        of the rest belong to a learner who chose it (an optional fee's choice), and what the rest come to. With `fee_ids`
+        heading now, who it is for, whether it is optional, how many lines it has, how many are taken off now (a line put
+        back, migration 210, is not), how many of the rest belong to a learner who chose it (an optional fee's choice), and what the rest come to. With `fee_ids`
         (optional, comma-separated, at most 100 fees of this school; another id is a 400), `lines` lists every line of those
         fees on the term's live invoices (at most 5,000, by year group and class, then learner; `lines_cut` says when there
         are more), each with its learner, the invoice's total, paid and charges, whether the learner chose the fee, and
-        `blocked`: null when it can be taken off now, `removed` when it already was (with when and the reason), `paid` or
+        `blocked`: null when it can be taken off now, `removed` when it is taken off now (with when and the reason; these
+        are the lines \"Put a fee back\", `POST .../finance/fee-restorations`, can put back), `paid` or
         `charges` when the invoice would then come to less than is paid or charged on it, `not_whole` when the amount is not
         whole shillings. `totals` adds up `lines`. Permissions: `resource.finance.read`."
       operationId: financeFeeRemovalPreview
@@ -13332,9 +13333,9 @@ paths:
         `kind` `fee_removed`, `removed_line_id` naming the line, the total lowered by exactly the line's amount. The line
         stays on the invoice, marked taken off (the invoice detail's `adjustments[].removed_line_id`). Every id must be a fee
         line on an invoice of this term, else 400 and nothing is written. Each line is checked again under its invoice's
-        lock: a line already taken off (a line comes off at most once), on an invoice voided meanwhile, or whose invoice would
-        then come to less than is paid or charged on it, is left on and listed in `skipped` with why. A second run takes off
-        nothing more. What billing counts as billed does not change: a yearly fee taken off is not billed again later in the
+        lock: a line taken off now (a line comes off at most once at a time; once put back, migration 210, it may come off
+        again), on an invoice voided meanwhile, or whose invoice would then come to less than is paid or charged on it, is
+        left on and listed in `skipped` with why. A second run takes off nothing more. What billing counts as billed does not change: a yearly fee taken off is not billed again later in the
         year, and Add missed fees does not put a taken-off line back. One audit event, `finance.term.fees_removed` (the
         reason is not copied into it). Permissions: `resource.finance.administer` (the right Change total needs)."
       operationId: financeRemoveFees
@@ -13371,6 +13372,66 @@ paths:
                 properties:
                   fee_removal:
                     $ref: "#/components/schemas/FinanceFeeRemovalRun"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/fee-restorations:
+    post:
+      tags:
+        - finance
+      summary: Put fees taken off a term's invoices back on
+      description: "Puts the chosen fee lines (`line_ids`, at most 5,000), taken off the term's invoices earlier
+        (`POST .../finance/fee-removals`), back on, with one reason (3 to 300 characters) for all of them (migration 210).
+        Nothing is updated or deleted: each line goes back on as one more change of the invoice's total
+        (`finance_invoice_adjustments`): `kind` `fee_restored`, `restores_adjustment_id` naming the removal it reverses, the
+        total raised by exactly what that removal took off. The line is then billed again everywhere (reports, the family's
+        Fees screen, a discount's fees, the PDF) and may be taken off again later. A discount given while it was off keeps
+        its shillings. Every id must be a fee line on an invoice of this term, else 400 and nothing is written. Each line is
+        checked again under its invoice's lock: a line not taken off now (never taken off, or put back already: a removal is
+        put back at most once) or on an invoice voided meanwhile is listed in `skipped` with why. A second run puts back
+        nothing more. One audit event, `finance.term.fees_restored` (the reason is not copied into it). Permissions:
+        `resource.finance.administer` (the right taking a fee off needs)."
+      operationId: financeRestoreFees
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.administer
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceFeeRestoreRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - fee_restoration
+                properties:
+                  fee_restoration:
+                    $ref: "#/components/schemas/FinanceFeeRestoreRun"
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -40894,6 +40955,8 @@ components:
         - kind
         - discount_percent
         - removed_line_id
+        - restores_adjustment_id
+        - restored_line_id
       properties:
         id:
           type: string
@@ -40921,9 +40984,12 @@ components:
           enum:
             - discount
             - fee_removed
+            - fee_restored
             - null
           description: "`discount` for a discount on the fees (migration 198); `fee_removed` for a fee taken off the invoice
-            (migration 205, `removed_line_id` names the line); null for any other change of the total."
+            (migration 205, `removed_line_id` names the line); `fee_restored` for a fee put back (migration 210,
+            `restores_adjustment_id` names the removal it reverses, `restored_line_id` its line); null for any other change of
+            the total."
         discount_percent:
           type:
             - number
@@ -40934,7 +41000,18 @@ components:
           type: [string, "null"]
           format: uuid
           description: The invoice line a fee taken off (`kind` `fee_removed`, migration 205) took off; the line stays in
-            `lines`, billed and taken off. Null on every other change of the total.
+            `lines`, billed and taken off, until a put-back names this change. Null on every other change of the total.
+        restores_adjustment_id:
+          type: [string, "null"]
+          format: uuid
+          description: The fee taken off (another of the invoice's `adjustments`, `kind` `fee_removed`) that a fee put back
+            (`kind` `fee_restored`, migration 210) reverses; a line is taken off while a removal names it that no put-back
+            reverses. Null on every other change of the total.
+        restored_line_id:
+          type: [string, "null"]
+          format: uuid
+          description: The invoice line a fee put back (`kind` `fee_restored`) put back on, the line its removal named. Null
+            on every other change of the total.
     FinanceInvoiceDetail:
       type: object
       additionalProperties: false
@@ -42428,6 +42505,58 @@ components:
                   - charges
                   - not_whole
                   - voided
+    FinanceFeeRestoreRun:
+      type: object
+      additionalProperties: false
+      required:
+        - invoices_changed
+        - lines_restored
+        - total_minor
+        - skipped
+      properties:
+        invoices_changed:
+          type: integer
+        lines_restored:
+          type: integer
+        total_minor:
+          type: integer
+          description: What went back on the invoices in all, in minor units (cents; 100 = KES 1). Never a float.
+        skipped:
+          type: array
+          description: "Lines asked for and not put back, with why: `not_removed` when the line is not taken off now (never
+            was, or was put back already), `voided` when its invoice is voided."
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - line_id
+              - invoice_id
+              - learner_id
+              - full_name
+              - name
+              - amount_minor
+              - why
+            properties:
+              line_id:
+                type: string
+                format: uuid
+              invoice_id:
+                type: string
+                format: uuid
+              learner_id:
+                type: string
+                format: uuid
+              full_name:
+                type: string
+              name:
+                type: string
+              amount_minor:
+                type: integer
+              why:
+                type: string
+                enum:
+                  - not_removed
+                  - voided
     FinancePayment:
       type: object
       additionalProperties: false
@@ -43541,6 +43670,30 @@ components:
         - fee_ids
       additionalProperties: false
     FinanceFeeRemovalRequest:
+      type: object
+      properties:
+        term_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        line_ids:
+          minItems: 1
+          maxItems: 5000
+          type: array
+          items:
+            type: string
+            format: uuid
+            pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+      required:
+        - term_id
+        - line_ids
+        - reason
+      additionalProperties: false
+    FinanceFeeRestoreRequest:
       type: object
       properties:
         term_id:
