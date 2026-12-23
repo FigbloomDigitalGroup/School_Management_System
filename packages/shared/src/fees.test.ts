@@ -88,6 +88,13 @@ describe("itemsForStudent", () => {
     expect(itemsForStudent(mixed, { boarding: false }, 1, "secondary").map((i) => i.id)).toEqual(["form1", "any1"]);
     expect(itemsForStudent(mixed, { boarding: false }, 1, "primary").map((i) => i.id)).toEqual(["grade1", "any1"]);
   });
+  it("puts a fee for one learner on that learner's bill only, and on nobody's when the learner is not known", () => {
+    const withLearnerFee = [...items, item({ id: "amina-only", applies_to: "learner", learner_id: "amina" })];
+    expect(itemsForStudent(withLearnerFee, { id: "amina", boarding: true }, 2).map((i) => i.id)).toContain("amina-only");
+    expect(itemsForStudent(withLearnerFee, { id: "brian", boarding: true }, 2).map((i) => i.id)).not.toContain("amina-only");
+    expect(itemsForStudent(withLearnerFee, { boarding: true }, 2).map((i) => i.id)).not.toContain("amina-only");
+    expect(itemsForStudent([item({ id: "nobody", applies_to: "learner", learner_id: null })], { id: "amina", boarding: true }, 2)).toEqual([]);
+  });
 });
 
 describe("planTermBilling", () => {

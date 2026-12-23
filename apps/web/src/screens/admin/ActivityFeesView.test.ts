@@ -42,6 +42,7 @@ describe("feeAmountHint", () => {
     expect(feeAmountHint(fee(), money)).toBe("KSh 1,500 a term");
     expect(feeAmountHint(fee({ items: [{ id: "a", term_id: "t1", amount_minor: 100_000 }, { id: "b", term_id: "t2", amount_minor: 150_000 }, { id: "c", term_id: "t3", amount_minor: 150_000 }] }), money)).toBe("KSh 1,000 to KSh 1,500 a term");
     expect(feeAmountHint(fee({ frequency: "year" }), money)).toBe("KSh 1,500 once a year");
+    expect(feeAmountHint(fee({ frequency: "one_off" }), money)).toBe("KSh 1,500 one-off");
     expect(feeAmountHint(fee({ items: [] }), money)).toBe("No amount set for this year yet");
   });
 });

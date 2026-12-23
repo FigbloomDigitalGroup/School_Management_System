@@ -42,14 +42,15 @@ export const balanceCents = (i: FeeInvoice): number => Math.max(i.total_cents - 
 /** What was paid above the total: two payments that crossed, or a charge cancelled after paying (FIG-1316). */
 export const overpaidCents = (i: Pick<FeeInvoice, "total_cents" | "paid_cents">): number => Math.max(i.paid_cents - i.total_cents, 0);
 
-/** classLevel keeps a Grade 1 item off a Form 1 learner's bill in a school that runs both. */
-export function itemsForStudent(items: FeeItem[], student: Pick<Student, "boarding">, formLevel: number, classLevel?: ClassLevel | null): FeeItem[] {
+/** classLevel keeps a Grade 1 item off a Form 1 learner's bill in a school that runs both; learner_id scopes a custom fee to one learner. */
+export function itemsForStudent(items: FeeItem[], student: Pick<Student, "boarding"> & { id?: string }, formLevel: number, classLevel?: ClassLevel | null): FeeItem[] {
   return items.filter((it) => {
     switch (it.applies_to) {
       case "all": return true;
       case "boarders": return student.boarding;
       case "day": return !student.boarding;
       case "form_level": return it.form_level != null && yearMatches({ level: it.level, year: it.form_level }, { level: classLevel, year: formLevel });
+      case "learner": return it.learner_id != null && student.id === it.learner_id;
     }
   });
 }

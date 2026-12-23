@@ -1,15 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  apiCreateFee, apiCreateFeeCategory, apiUpdateFee, apiUpdateFeeCategory, userMessage,
-  type ApiFee, type ApiFeeCategory, type YearGroup,
+  MIN_SEARCH_LENGTH, apiAddMissedFees, apiCreateFee, apiCreateFeeCategory, apiUpdateFee, apiUpdateFeeCategory, fetchTenantCurrentTerm,
+  learnerLine, searchLearners, searchText, userMessage,
+  type ApiFee, type ApiFeeCategory, type FoundLearner, type YearGroup,
 } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
 import { SelectField, TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
 import { confirmDialog } from "../../components/ui/Confirm";
+import { useQuery } from "../../lib/queryCache";
+import { fetchLearnerTermInvoices } from "./financeReportData";
 import {
-  ACTIVITY_FORM_NOTE, AUDIENCE_OPTIONS, FREQUENCY_OPTIONS, KIND_OPTIONS, UNIT_OPTIONS, addedMessage, blanksEveryTerm, categoryChoices, checkCategoryName, createFees, emptyFeeForm,
-  feeChange, formFromFee, isActivityForm, isTransportForm, moveCategory, newFeeInputs, partlyAddedMessage, sameInEveryTerm, withKind, yearChoices, yearSelectOptions, yearValueOf,
+  ACTIVITY_FORM_NOTE, FREQUENCY_OPTIONS, audienceOptions, KIND_OPTIONS, UNIT_OPTIONS, addedMessage, blanksEveryTerm, categoryChoices, checkCategoryName, createFees, emptyFeeForm,
+  feeChange, formFromFee, isActivityForm, isCustomLearnerForm, isTransportForm, moveCategory, newFeeInputs, partlyAddedMessage, sameInEveryTerm, withKind, yearChoices, yearSelectOptions, yearValueOf,
   type FeeForm, type FeeFormErrors, type FeeKind, type SheetTerm, type YearChoice,
 } from "./FeeStructureView";
 
@@ -38,6 +41,8 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
   const [form, setForm] = useState<FeeForm>(() => (fee ? formFromFee(fee, terms) : { ...emptyFeeForm(terms), categoryId: presetCategoryId ?? "" }));
   /** Adding: the year groups ticked for "One year group" (each gets its own fee). Changing a fee keeps the single select. */
   const [ticked, setTicked] = useState<string[]>([]);
+  /** Adding a custom fee for one learner: whether to also put it onto their live current-term invoice straight away. */
+  const [addToInvoiceNow, setAddToInvoiceNow] = useState(true);
   const [errors, setErrors] = useState<FeeFormErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -45,7 +50,8 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
   const choices = yearChoices(groups);
   const transport = isTransportForm(form);
   const activity = isActivityForm(form);
-  const optionalAllowed = (fee === null || fee.source === "fixed") && !transport && !activity;
+  const customLearner = isCustomLearnerForm(form);
+  const optionalAllowed = (fee === null || fee.source === "fixed") && !transport && !activity && form.appliesTo !== "learner";
   const firstAmount = terms.map((t) => form.amounts[t.id]?.trim() ?? "").find((a) => a !== "") ?? "";
 
   async function save() {
@@ -56,9 +62,24 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
         const made = newFeeInputs(form, ticked, terms);
         if (!made.ok) { setErrors(made.errors); return; }
         setErrors({});
+        const created: ApiFee[] = [];
         // one fee per year group ticked: one that is refused does not undo the others, and stays ticked
-        const outcome = await createFees(made.inputs, (input) => apiCreateFee(input, tenantId), userMessage);
-        if (outcome.failed.length === 0) { onSaved(addedMessage(outcome.added, groups)); return; }
+        const outcome = await createFees(made.inputs, async (input) => {
+          const f = await apiCreateFee(input, tenantId);
+          created.push(f);
+          return f;
+        }, userMessage);
+        if (outcome.failed.length === 0) {
+          const base = addedMessage(outcome.added, groups);
+          const one = created[0];
+          if (addToInvoiceNow && one && one.applies_to === "learner" && one.learner_id) {
+            const extra = await attachCustomFeeToCurrentInvoice(tenantId, one);
+            onSaved(extra ? `${base} ${extra}` : base);
+            return;
+          }
+          onSaved(base);
+          return;
+        }
         if (outcome.added.length > 0) onAdded();
         setTicked(outcome.failed.flatMap((f) => (f.input.formLevel == null ? [] : [yearValueOf(f.input.formLevel, f.input.educationLevel)])));
         setFailure(partlyAddedMessage(outcome, groups));
@@ -106,7 +127,11 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
             label="Kind of fee"
             value={form.kind ?? "fixed"}
             options={KIND_OPTIONS}
-            hint={transport ? "Billed to every learner who rides the bus, at the price of their stop's fare band. Not optional: riding is the choice." : undefined}
+            hint={
+              transport ? "Billed to every learner who rides the bus, at the price of their stop's fare band. Not optional: riding is the choice."
+                : form.kind === "custom" ? "A fee for one student of choice with a custom amount (for example additional tuition or a bespoke arrangement)."
+                : undefined
+            }
             onChange={(e) => setForm((f) => withKind(f, e.target.value as FeeKind, terms))}
           />
         )}
@@ -118,12 +143,31 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
             label="Billed"
             value={form.frequency}
             options={FREQUENCY_OPTIONS}
-            hint={form.frequency === "year" ? "Once, in the first term a learner is billed this year." : "In every term it has an amount."}
+            hint={
+              form.frequency === "one_off" ? "Once ever per learner, in the first term they are billed and it has an amount."
+                : form.frequency === "year" ? "Once, in the first term a learner is billed this year."
+                : "In every term it has an amount."
+            }
             onChange={(e) => change({ frequency: e.target.value as FeeForm["frequency"] })}
           />
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <SelectField id="fee-audience" label="Who pays" value={form.appliesTo} options={AUDIENCE_OPTIONS} onChange={(e) => change({ appliesTo: e.target.value as FeeForm["appliesTo"] })} />
+          <SelectField
+            id="fee-audience"
+            label="Who pays"
+            value={form.appliesTo}
+            options={audienceOptions(form, fee)}
+            onChange={(e) => {
+              const next = e.target.value as FeeForm["appliesTo"];
+              // the kind follows: "One learner" is the custom fee, leaving it is a fee with an amount again
+              change({
+                appliesTo: next,
+                ...(next === "learner" ? { optional: false } : {}),
+                ...(fee === null && next === "learner" ? { kind: "custom" as FeeKind } : {}),
+                ...(fee === null && form.kind === "custom" && next !== "learner" ? { kind: "fixed" as FeeKind } : {}),
+              });
+            }}
+          />
           {form.appliesTo === "form_level" && fee !== null && (
             <SelectField
               id="fee-year"
@@ -136,6 +180,32 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
           )}
         </div>
         {form.appliesTo === "form_level" && fee === null && <YearGroupPicker choices={choices} ticked={ticked} error={errors.year} onChange={setTicked} />}
+        {customLearner && form.appliesTo === "learner" && (
+          <div className="grid gap-2">
+            <FeeLearnerPicker
+              tenantId={tenantId}
+              learnerId={form.learnerId ?? ""}
+              learnerLabel={form.learnerLabel ?? ""}
+              error={errors.learner}
+              onPick={(l) => change({
+                learnerId: l ? l.id : "",
+                learnerLabel: l ? `${l.name} · ADM ${l.admissionNo}` : "",
+              })}
+            />
+            {fee === null && (
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={addToInvoiceNow}
+                  onChange={(e) => setAddToInvoiceNow(e.target.checked)}
+                  style={CHECKBOX_STYLE}
+                  className="mt-0.5"
+                />
+                <span className="text-[12.5px]">Also add to this learner's current-term invoice now <span className="text-ink-faint">(if they are already billed)</span></span>
+              </label>
+            )}
+          </div>
+        )}
         <div className="grid gap-2">
           <label className="flex items-start gap-2">
             <input
@@ -182,7 +252,8 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
           {errors.amounts && <p role="alert" className="text-[11.5px] text-warn-ink">{errors.amounts}</p>}
           <p id="fee-amounts-note" className="text-[11.5px] leading-snug text-ink-faint">
             Whole shillings, no cents. Leave a term blank when the fee is not billed then.
-            {form.frequency === "year" ? " A once-a-year fee is billed in the first term a learner is billed: fill every term so a learner who joins later is still charged." : ""}
+            {form.frequency === "year" ? " A once-a-year fee is billed in the first term a learner is billed: fill every term so a learner who joins later is still charged."
+              : form.frequency === "one_off" ? " A one-off fee is billed once ever per learner and never repeated in later terms or years." : ""}
           </p>
           {terms.length > 1 && firstAmount !== "" && (
             <div>
@@ -195,6 +266,101 @@ export function FeeFormModal({ tenantId, fee, presetCategoryId, terms, yearName,
         )}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * Adds a freshly created single-learner fee straight onto that learner's live current-term invoice (if they have one and the fee has an
+ * amount in the current term). Returns a short sentence describing what happened, or null if nothing extra needs saying.
+ */
+async function attachCustomFeeToCurrentInvoice(tenantId: string, created: ApiFee): Promise<string | null> {
+  if (!created.learner_id) return null;
+  try {
+    const term = await fetchTenantCurrentTerm(tenantId);
+    if (!term || !created.items.some((i) => i.term_id === term.id)) return null;
+    const invoices = await fetchLearnerTermInvoices(tenantId, created.learner_id, term.id);
+    if (invoices.length === 0) return `They have no invoice for ${term.name} yet, so it will be added when you run Bill learners.`;
+    const run = await apiAddMissedFees({ termId: term.id, feeIds: [created.id] }, tenantId);
+    if (run.lines_added > 0) return `Added to their ${term.name} invoice.`;
+    if (run.same_name_skipped > 0) return `Their ${term.name} invoice already has a line named "${created.name}", so it was not added twice. Rename it or adjust the invoice total.`;
+    return null;
+  } catch (err) {
+    return `Could not add it to their invoice automatically: ${userMessage(err)} Use Add missed fees on the Fees page.`;
+  }
+}
+
+function useSettledValue(value: string, ms: number): string {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+/**
+ * Search-and-pick one learner for a custom fee (`applies_to: "learner"`). Reuses `searchLearners` from `@figbloom/shared`,
+ * the exact pattern used by Learner fee statement.
+ */
+export function FeeLearnerPicker({ tenantId, learnerId, learnerLabel, error, onPick }: {
+  tenantId: string;
+  learnerId: string;
+  learnerLabel: string;
+  error?: string;
+  onPick: (learner: FoundLearner | null) => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const query = searchText(useSettledValue(typed, 250));
+  const searching = !learnerId && query.length >= MIN_SEARCH_LENGTH;
+  const found = useQuery(searching ? `${tenantId}:fee-learner-search:${query.toLowerCase()}` : null, () => searchLearners(tenantId, query), { staleTime: 30_000 });
+
+  return (
+    <div className="grid gap-1.5">
+      <span className="text-small font-semibold">Learner</span>
+      {learnerId ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-page px-3 py-2 text-[13px]">
+          <span className="min-w-0 truncate font-medium">{learnerLabel || learnerId}</span>
+          <button type="button" onClick={() => { onPick(null); setTyped(""); }} className="shrink-0 text-[12px] font-semibold text-forest hover:underline">
+            Change
+          </button>
+        </div>
+      ) : (
+        <>
+          <input
+            id="fee-learner-search"
+            type="search"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder="Search learner name or admission number"
+            aria-invalid={error ? true : undefined}
+            className="w-full rounded-md border border-[#D3DAD5] bg-white px-2.5 py-2 text-[13px] outline-none focus:border-forest"
+          />
+          {searching && found.loading && <p className="text-[12px] text-ink-faint">Searching…</p>}
+          {searching && found.error && <p role="alert" className="text-[12px] text-warn-ink">{userMessage(found.error)}</p>}
+          {searching && !found.loading && !found.error && found.data && found.data.length === 0 && (
+            <p className="text-[12px] text-ink-muted">No active learner matches “{query}”.</p>
+          )}
+          {searching && found.data && found.data.length > 0 && (
+            <ul className="max-h-48 overflow-y-auto rounded-lg border border-line bg-white">
+              {found.data.map((l) => (
+                <li key={l.id} className="border-b border-line-soft last:border-0">
+                  <button
+                    type="button"
+                    onClick={() => { onPick(l); setTyped(""); }}
+                    className="block w-full px-3 py-2 text-left hover:bg-page"
+                  >
+                    <span className="block text-[13px] font-medium">{l.name}</span>
+                    <span className="block text-[11.5px] text-ink-faint">{learnerLine({ admissionNo: l.admissionNo, className: l.className, boarding: l.boarding })}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      {error && <p role="alert" className="text-[11.5px] text-warn-ink">{error}</p>}
+      <p className="text-[11.5px] leading-snug text-ink-faint">Only this learner is billed this fee, at the custom amount entered below.</p>
+    </div>
   );
 }
 

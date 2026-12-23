@@ -44,17 +44,18 @@ export function toMinor(value: string | number | null | undefined): number {
 }
 
 /** Fee scope twin (legacy itemsForStudent): which fee items apply to a learner. */
-export type FeeScope = "all" | "boarders" | "day" | "form_level";
+export type FeeScope = "all" | "boarders" | "day" | "form_level" | "learner";
 /**
  * `education_level` on the item is the level a "one year group" fee names (migration 187): such a fee reaches only the classes at that level
  * and year. A fee that names none (every fee made before 187, and any made without one) keeps the old rule: every class at that year number,
  * whatever its level, so Playgroup, PP1, Grade 1 and Form 1 all match year 1. `education_level` on the learner is the level of their class in
  * the year; a class with no recorded level is read as `secondary`, the way the web reads it, so a school whose classes pre-date levels is
  * billed what the fee screen showed. Callers that know no level (the uniform price list) leave both out and get the number-only rule.
+ * `learner_id` (migration 206) scopes a custom fee to a single learner of choice.
  */
 export function feeApplies(
-  item: { applies_to: FeeScope; form_level: number | null; education_level?: string | null },
-  learner: { boarding: boolean; form_level: number | null; education_level?: string | null },
+  item: { applies_to: FeeScope; form_level: number | null; education_level?: string | null; learner_id?: string | null },
+  learner: { id?: string; boarding: boolean; form_level: number | null; education_level?: string | null },
 ): boolean {
   switch (item.applies_to) {
     case "all":
@@ -66,6 +67,8 @@ export function feeApplies(
     case "form_level":
       if (learner.form_level === null || learner.form_level !== item.form_level) return false;
       return item.education_level == null || (learner.education_level ?? "secondary") === item.education_level;
+    case "learner":
+      return item.learner_id != null && learner.id === item.learner_id;
   }
 }
 

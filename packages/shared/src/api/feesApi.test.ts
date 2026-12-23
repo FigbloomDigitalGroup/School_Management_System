@@ -77,8 +77,13 @@ describe("feesCapabilities & mapping", () => {
 
   it("maps FinanceFeeItem to FeeItem", () => {
     expect(feeItemFromApi(feeItem() as never)).toEqual({
-      id: FI1, tenant_id: T, term_id: TERM, name: "Tuition", amount_cents: 2_500_000, applies_to: "all", form_level: null, level: null,
+      id: FI1, tenant_id: T, term_id: TERM, name: "Tuition", amount_cents: 2_500_000, applies_to: "all", form_level: null, level: null, learner_id: null,
     });
+  });
+
+  it("keeps the learner of a fee for one learner, and none from an older API that sends no learner", () => {
+    expect(feeItemFromApi(feeItem({ applies_to: "learner", learner_id: L1 }) as never)).toMatchObject({ applies_to: "learner", learner_id: L1 });
+    expect(feeItemFromApi(feeItem() as never).learner_id).toBeNull();
   });
 
   it("reads the level a fee names as the item's level, and none as every class at that year number", () => {
@@ -277,21 +282,27 @@ describe("fee structure on the API", () => {
     await apiCreateFee({ name: " School fees ", categoryId: CAT, frequency: "year", newLearnersOnly: false, optional: true, appliesTo: "form_level", formLevel: 4, amounts: [{ termId: TERM, amountCents: 1_250_000 }] });
     await apiCreateFee({ name: "Diary", appliesTo: "all", amounts: [] });
     await apiCreateFee({ name: "Grade 1 levy", appliesTo: "form_level", formLevel: 1, educationLevel: "primary", amounts: [{ termId: TERM, amountCents: 100_000 }] });
+    await apiCreateFee({ name: "Remedial maths", frequency: "one_off", appliesTo: "learner", learnerId: L1, amounts: [{ termId: TERM, amountCents: 300_000 }] });
     expect(api.callsTo(`POST ${F}/fees`).map((c) => c.body)).toEqual([
       { name: "School fees", category_id: CAT, frequency: "year", new_learners_only: false, optional: true, applies_to: "form_level", form_level: 4, amounts: [{ term_id: TERM, amount_minor: 1_250_000 }] },
       { name: "Diary", applies_to: "all", amounts: [] },
       { name: "Grade 1 levy", applies_to: "form_level", form_level: 1, education_level: "primary", amounts: [{ term_id: TERM, amount_minor: 100_000 }] },
+      { name: "Remedial maths", frequency: "one_off", applies_to: "learner", learner_id: L1, amounts: [{ term_id: TERM, amount_minor: 300_000 }] },
     ]);
 
     expect((await apiUpdateFee(FEE, { name: "Tuition" })).name).toBe("Tuition");
     await apiUpdateFee(FEE, { categoryId: null, amounts: [{ termId: TERM, amountCents: 1_300_000 }, { termId: "t2", amountCents: null }] });
     await apiUpdateFee(FEE, { appliesTo: "form_level", formLevel: 2, educationLevel: "pre_primary" });
     await apiUpdateFee(FEE, { educationLevel: null });
+    await apiUpdateFee(FEE, { appliesTo: "learner", learnerId: L2 });
+    await apiUpdateFee(FEE, { appliesTo: "all", learnerId: null });
     expect(api.callsTo(`PATCH ${F}/fees/${FEE}`).map((c) => c.body)).toEqual([
       { name: "Tuition" },
       { category_id: null, amounts: [{ term_id: TERM, amount_minor: 1_300_000 }, { term_id: "t2", amount_minor: null }] },
       { applies_to: "form_level", form_level: 2, education_level: "pre_primary" },
       { education_level: null },
+      { applies_to: "learner", learner_id: L2 },
+      { applies_to: "all", learner_id: null },
     ]);
     expect((await apiArchiveFee(FEE)).active).toBe(false);
   });

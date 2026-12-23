@@ -271,10 +271,10 @@ const EXPECTED_COMMUNICATIONS_UPDATE_COLUMNS: Record<string, string[]> = {
  */
 const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker", Record<string, string[]>> = {
   figbloom_app: {
-    finance_fee_items: ["active", "amount_minor", "applies_to", "archived_at", "education_level", "form_level", "name", "updated_at"],
+    finance_fee_items: ["active", "amount_minor", "applies_to", "archived_at", "education_level", "form_level", "learner_id", "name", "updated_at"],
     // Migration 183: a category and a fee are edited by name, heading, rules and archive state; a fee's source and a fee item's fee are never writable.
     finance_fee_categories: ["active", "name", "sort_order", "updated_at"],
-    finance_fees: ["active", "applies_to", "archived_at", "category_id", "education_level", "form_level", "frequency", "name", "new_learners_only", "optional", "unit_count", "unit_period", "updated_at"],
+    finance_fees: ["active", "applies_to", "archived_at", "category_id", "education_level", "form_level", "frequency", "learner_id", "name", "new_learners_only", "optional", "unit_count", "unit_period", "updated_at"],
     finance_invoices: ["due_on", "updated_at", "void_reason", "voided_at", "voided_by"],
     finance_charges: ["void_reason", "voided_at", "voided_by"],
     // Migration 186: a price list item is edited by name, size, price, audience and active flag; a sale is only ever voided.

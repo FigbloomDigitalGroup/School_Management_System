@@ -12632,10 +12632,12 @@ export interface components {
              */
             currency: "KES";
             /** @enum {string} */
-            applies_to: "all" | "boarders" | "day" | "form_level";
+            applies_to: "all" | "boarders" | "day" | "form_level" | "learner";
             form_level: number | null;
             /** @description The level of the year group a `form_level` fee names (migration 187): the fee reaches that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every fee made before the level existed). */
             education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            /** @description The learner a `learner`-scoped custom fee targets (migration 206); `null` for non-learner fees. */
+            learner_id?: string | null;
             active: boolean;
             /** Format: date-time */
             archived_at: string | null;
@@ -12777,10 +12779,10 @@ export interface components {
             category_name: string | null;
             category_order: number | null;
             /**
-             * @description `term`: billed every term; `year`: billed once in the academic year (skipped when the learner already has a live invoice line for it in any term of the year).
+             * @description `term`: billed every term; `year`: billed once in the academic year (skipped when the learner already has a live invoice line for it in any term of the year); `one_off`: billed once ever per learner (skipped when the learner already has a live invoice line for it in any term of any academic year).
              * @enum {string}
              */
-            frequency: "term" | "year";
+            frequency: "term" | "year" | "one_off";
             /** @description Billed only to learners ticked as a new admission; the tick is cleared once such a line is billed. */
             new_learners_only: boolean;
             /** @description Billed only to learners with a choice (PUT /fees/{feeId}/choices). */
@@ -12798,10 +12800,16 @@ export interface components {
             /** @description How many `unit_period`s a transport fee bills at once (months only; a per-term fee is 1). Every other fee is 1. */
             unit_count: number;
             /** @enum {string} */
-            applies_to: "all" | "boarders" | "day" | "form_level";
+            applies_to: "all" | "boarders" | "day" | "form_level" | "learner";
             form_level: number | null;
             /** @description The level of the year group a `form_level` fee names (migration 187): the fee reaches that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every fee made before the level existed). */
             education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            /** @description The learner a `learner`-scoped custom fee targets (migration 206); `null` for non-learner fees. */
+            learner_id?: string | null;
+            /** @description The targeted learner's full name (migration 206); `null` for non-learner fees. */
+            learner_name?: string | null;
+            /** @description The targeted learner's admission number (migration 206); `null` for non-learner fees. */
+            learner_admission_no?: string | null;
             active: boolean;
             /** Format: date-time */
             archived_at: string | null;
@@ -13598,7 +13606,7 @@ export interface components {
             name: string;
             category_id?: string | null;
             /** @enum {string} */
-            frequency?: "term" | "year";
+            frequency?: "term" | "year" | "one_off";
             new_learners_only?: boolean;
             optional?: boolean;
             /** @enum {string} */
@@ -13607,10 +13615,12 @@ export interface components {
             unit_period?: "term" | "month";
             unit_count?: number;
             /** @enum {string} */
-            applies_to: "all" | "boarders" | "day" | "form_level";
+            applies_to: "all" | "boarders" | "day" | "form_level" | "learner";
             form_level?: number | null;
             /** @description With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it. */
             education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            /** @description With `applies_to: 'learner'`: the learner this custom fee is billed to. Omitted or `null` for any other audience. */
+            learner_id?: string | null;
             amounts: {
                 /** Format: uuid */
                 term_id: string;
@@ -13621,17 +13631,19 @@ export interface components {
             name?: string;
             category_id?: string | null;
             /** @enum {string} */
-            frequency?: "term" | "year";
+            frequency?: "term" | "year" | "one_off";
             new_learners_only?: boolean;
             optional?: boolean;
             /** @enum {string} */
             unit_period?: "term" | "month";
             unit_count?: number;
             /** @enum {string} */
-            applies_to?: "all" | "boarders" | "day" | "form_level";
+            applies_to?: "all" | "boarders" | "day" | "form_level" | "learner";
             form_level?: number | null;
             /** @description With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it. */
             education_level?: ("playgroup" | "pre_primary" | "primary" | "junior_secondary" | "senior_school" | "secondary") | null;
+            /** @description With `applies_to: 'learner'`: the learner this custom fee is billed to. Omitted or `null` for any other audience. */
+            learner_id?: string | null;
             /** @enum {string} */
             source?: "fixed" | "transport" | "activity";
             amounts?: {

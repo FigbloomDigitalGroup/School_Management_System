@@ -60,10 +60,13 @@ describe("migration 184 on a database that already has fee items, stops and ride
 
     // education_level: added to both fee tables by migration 187 (NULL on every row that existed), which this run also applies;
     // missed_fees_run_id: added to invoice lines by migration 195 (NULL on every line that existed), also applied by this run;
-    // anonymized_at: added to learners by migration 194 (NULL on every learner that existed), also applied by this run
+    // anonymized_at: added to learners by migration 194 (NULL on every learner that existed), also applied by this run;
+    // learner_id: added to both fee tables by migration 206 (NULL on every fee and item that existed), also applied by this run (left out of
+    // the fee tables only: invoices and learner_transport have always had a learner_id of their own)
     const NEW = ["fare_band_id", "trip", "unit_period", "unit_count", "education_level", "missed_fees_run_id", "anonymized_at"];
+    const newIn = (table: string) => (table === "finance_fees" || table === "finance_fee_items" ? [...NEW, "learner_id"] : NEW);
     const snapshot = async (table: string) =>
-      (await q(`SELECT md5(string_agg((to_jsonb(r) - ${NEW.map((c) => `'${c}'`).join(" - ")})::text, '|' ORDER BY r.id)) AS h, count(*)::int AS n FROM ${table} r`)).rows[0] as { h: string; n: number };
+      (await q(`SELECT md5(string_agg((to_jsonb(r) - ${newIn(table).map((c) => `'${c}'`).join(" - ")})::text, '|' ORDER BY r.id)) AS h, count(*)::int AS n FROM ${table} r`)).rows[0] as { h: string; n: number };
     const tables = ["finance_fees", "finance_fee_items", "route_stops", "learner_transport", "finance_invoices", "finance_invoice_lines", "learners"];
     const was: Record<string, { h: string; n: number }> = Object.fromEntries(await Promise.all(tables.map(async (t) => [t, await snapshot(t)] as const)));
     expect(was.route_stops!.n).toBe(2);
@@ -81,6 +84,7 @@ describe("migration 184 on a database that already has fee items, stops and ride
     expect((await q(`SELECT count(*)::int AS n FROM route_stops WHERE fare_band_id IS NOT NULL`)).rows[0].n).toBe(0);
     expect((await q(`SELECT count(*)::int AS n FROM finance_invoice_lines WHERE missed_fees_run_id IS NOT NULL`)).rows[0].n).toBe(0);
     expect((await q(`SELECT count(*)::int AS n FROM learners WHERE anonymized_at IS NOT NULL`)).rows[0].n).toBe(0);
+    expect((await q(`SELECT count(*)::int AS n FROM finance_fees WHERE learner_id IS NOT NULL`)).rows[0].n).toBe(0);
     expect((await q(`SELECT trip, count(*)::int AS n FROM learner_transport GROUP BY trip`)).rows).toEqual([{ trip: "two_way", n: 3 }]);
     expect((await q(`SELECT unit_period, unit_count, source, count(*)::int AS n FROM finance_fees GROUP BY 1, 2, 3`)).rows).toEqual([{ unit_period: "term", unit_count: 1, source: "fixed", n: 4 }]);
     expect((await q(`SELECT count(*)::int AS n FROM transport_fare_bands`)).rows[0].n).toBe(0);

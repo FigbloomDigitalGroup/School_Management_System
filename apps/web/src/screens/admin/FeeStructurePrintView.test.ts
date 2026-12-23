@@ -75,6 +75,12 @@ describe("which fees a year group pays", () => {
     for (const applies_to of ["all", "boarders", "day"] as const) expect(feeReaches({ applies_to, form_level: null }, grade1)).toBe(true);
   });
 
+  it("never prints a fee for one learner: not on a year group's page, nor on the whole-school page", () => {
+    expect(feeReaches({ applies_to: "learner", form_level: null }, grade1)).toBe(false);
+    expect(feeReaches({ applies_to: "learner", form_level: null }, null)).toBe(false);
+    expect(feeReaches({ applies_to: "all", form_level: null }, null)).toBe(true);
+  });
+
   it("reaches only the year group a fee names, by level as well as number (Grade 1 is not PP1 or Form 1)", () => {
     const g1 = forYear("primary", 1) as Pick<ApiFee, "applies_to" | "form_level" | "education_level">;
     expect(feeReaches(g1, grade1)).toBe(true);

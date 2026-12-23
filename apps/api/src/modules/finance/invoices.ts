@@ -6,7 +6,7 @@ import { getTermById } from "../academics/structure.js";
 import { pageQuery, type Page, type PageInput } from "../academics/pagination.js";
 import { pgCode } from "../academics/pgError.js";
 import { assertWholeShillings, balanceMinor, CURRENCY, toMinor, type InvoiceStatus } from "./money.js";
-import { billingProblemsError, planTermBilling } from "./billingPlan.js";
+import { billingProblemsError, lockBillingRuns, planTermBilling } from "./billingPlan.js";
 import { recordUniformSales } from "./uniformBilling.js";
 
 export interface PublicInvoice {
@@ -276,8 +276,9 @@ export async function billTerm(
   input: { tenantId: string; actorUserId: string; term_id: string; due_on: string; ip?: string | null; /** Invoices per INSERT; tests only (default BILLING_BATCH). */ batchSize?: number },
 ): Promise<BillingRunResult> {
   const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.term_id });
-  // Held to commit: a second run of the same school and academic year plans only after this one has written (or rolled back).
-  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`finance-billing:${input.tenantId}:${term.academic_year_id}`]);
+  // Held to commit: a second run of the same school and academic year plans only after this one has written (or rolled back), and so
+  // does a run of another academic year of the school (a one-off fee is billed once ever).
+  await lockBillingRuns(tx, input.tenantId, term.academic_year_id);
   const plan = await planTermBilling(tx, { tenantId: input.tenantId, termId: input.term_id });
   // Never skip silently: an invoice already written cannot gain a line later by billing again, so a rider who cannot be priced
   // (transport: no stop, no band, no one-way price) stops the whole run with a 422 that lists them, and nothing is written.

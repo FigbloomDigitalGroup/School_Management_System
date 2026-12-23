@@ -31,6 +31,7 @@ import { MissedFeesModal } from "./MissedFees";
 import { FeeRemovalModal } from "./FeeRemoval";
 import { SellUniformModal } from "./UniformSale";
 import { InvoiceModal } from "./InvoiceActions";
+import { PrintInvoiceModal } from "./InvoicePrint";
 import { SendInvoicesModal } from "./SendInvoicesModal";
 import { ArrearsCarryForwardModal, ArrearsImportModal } from "./SchoolOperations";
 import { MpesaConnectionStrip } from "./MpesaConnectionStrip";
@@ -109,6 +110,7 @@ export function Fees() {
   const [rejecting, setRejecting] = useState<PendingProof | null>(null);
   const [sellingUniform, setSellingUniform] = useState<{ id: string; studentName: string; cls: string } | null>(null);
   const [openInvoice, setOpenInvoice] = useState<{ id: string; studentName: string; cls: string; admissionNo?: string | null; termName?: string } | null>(null);
+  const [printingInvoice, setPrintingInvoice] = useState<{ id: string; studentName: string; cls: string; admissionNo?: string | null } | null>(null);
 
   /** After billing, a payment, a proof or an item edit: everything fee-related refetches. */
   function refresh() {
@@ -273,6 +275,7 @@ export function Fees() {
             onRecord={(r) => setRecording({ invoice: { id: r.id, studentName: r.studentName, cls: r.cls, balanceCents: Math.max(r.total - r.paid, 0) } })}
             onSellUniform={(r) => setSellingUniform({ id: r.id, studentName: r.studentName, cls: r.cls })}
             onOpenInvoice={(r) => setOpenInvoice({ id: r.id, studentName: r.studentName, cls: r.cls, admissionNo: r.admissionNo })}
+            onPrintInvoice={(r) => setPrintingInvoice({ id: r.id, studentName: r.studentName, cls: r.cls, admissionNo: r.admissionNo })}
           />
         )}
         {extras.data && extras.data.overpaid.length > 0 && (
@@ -442,6 +445,14 @@ export function Fees() {
           onClose={() => setOpenInvoice(null)}
           // the figures behind the window are read again, and the change is said in a toast as well as in the window
           onChanged={(message) => { refresh(); toast(message); }}
+        />
+      )}
+
+      {term && printingInvoice && (
+        <PrintInvoiceModal
+          invoice={printingInvoice}
+          termName={term.name}
+          onClose={() => setPrintingInvoice(null)}
         />
       )}
 
@@ -682,7 +693,7 @@ const STATUS_BADGE = (r: CollectionRow) =>
   : r.paid > 0 ? <Badge tone="info">Part paid</Badge>
   : <Badge>Nothing paid</Badge>;
 
-function CollectionTable({ tenantId, termId, filter, onFilter, cls, classPages, onClass, allCount, query, onQuery, figures, money, onRecord, onSellUniform, onOpenInvoice }: {
+function CollectionTable({ tenantId, termId, filter, onFilter, cls, classPages, onClass, allCount, query, onQuery, figures, money, onRecord, onSellUniform, onOpenInvoice, onPrintInvoice }: {
   tenantId: string; termId: string; filter: CollectionFilter; onFilter: (f: CollectionFilter) => void;
   /** The class shown (its name as the invoices hold it, "—" for none), or null for every class. */
   cls: string | null;
@@ -699,6 +710,8 @@ function CollectionTable({ tenantId, termId, filter, onFilter, cls, classPages, 
   onSellUniform?: (r: CollectionRow) => void;
   /** Open this learner's invoice to change its due date, add or cancel a charge, change its total or void it. Absent where the button is not shown. */
   onOpenInvoice?: (r: CollectionRow) => void;
+  /** Print this learner's invoice. Absent where the button is not shown. */
+  onPrintInvoice?: (r: CollectionRow) => void;
 }) {
   const [typed, setTyped] = useState(query);
   const q = query.trim();
@@ -758,9 +771,10 @@ function CollectionTable({ tenantId, termId, filter, onFilter, cls, classPages, 
               { key: "bal", header: "Balance", align: "right", render: (r: CollectionRow) => r.total > r.paid ? <span className="font-mono text-[12.5px] font-medium text-warn-ink">{money(r.total - r.paid)}</span> : <span className="text-ink-faint">—</span> },
               { key: "due", header: "Due", render: (r: CollectionRow) => <span className="text-[13px]">{r.dueOn ? formatShortDate(r.dueOn) : "—"}</span> },
               { key: "st", header: "Status", render: STATUS_BADGE },
-              { key: "pay", header: "", align: "right", width: onSellUniform ? (onOpenInvoice ? "2.4fr" : "1.8fr") : undefined, render: (r: CollectionRow) => (
+              { key: "pay", header: "", align: "right", width: onSellUniform ? (onOpenInvoice ? "2.8fr" : "2.1fr") : undefined, render: (r: CollectionRow) => (
                 <span className="flex flex-wrap justify-end gap-2">
                   {onOpenInvoice && <Button onClick={() => onOpenInvoice(r)} aria-label={`Open ${r.studentName}'s invoice`}>Invoice</Button>}
+                  {onPrintInvoice && <Button onClick={() => onPrintInvoice(r)} aria-label={`Print ${r.studentName}'s invoice`}>Print</Button>}
                   {onSellUniform && <Button onClick={() => onSellUniform(r)}>Sell uniform</Button>}
                   {r.status !== "paid" ? <Button onClick={() => onRecord(r)}>Record payment</Button> : null}
                 </span>
@@ -768,7 +782,7 @@ function CollectionTable({ tenantId, termId, filter, onFilter, cls, classPages, 
             ]}
             rows={page.data?.rows ?? []}
             rowKey={(r) => r.id}
-            minWidth="880px"
+            minWidth="960px"
             pageSize={0}
             empty={q ? (className
               ? { title: `Nobody in ${className} matches`, body: "Try a learner's name or admission number, or look in every class.", action: <Button onClick={() => onClass(null)}>Search every class</Button> }
