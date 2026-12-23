@@ -100,10 +100,28 @@ export async function listVehicles(
   return { vehicles, page: res.page };
 }
 
+/**
+ * Refuses a route name another route of the school already has (names are unique per school, ignoring case and outer spaces, archived
+ * routes included: the unique index of migration 057 covers them). An archived route's name is said so, because that route is no longer
+ * listed anywhere and "already exists" alone would puzzle the person. `exceptId`: the route being renamed, which may keep its own name.
+ */
+async function assertRouteNameFree(tx: Tx, tenantId: string, name: string, exceptId: string | null): Promise<void> {
+  const res = await tx.query<{ active: boolean }>(
+    `SELECT active FROM transport_routes
+      WHERE tenant_id = $1 AND lower(btrim(name)) = lower(btrim($2)) AND ($3::uuid IS NULL OR id <> $3::uuid)
+      LIMIT 1`,
+    [tenantId, name, exceptId],
+  );
+  const taken = res.rows[0];
+  if (!taken) return;
+  throw conflict(taken.active ? "A route with this name already exists" : "An archived route already has this name: choose another name");
+}
+
 export async function createRoute(
   tx: Tx,
   input: { tenantId: string; actorUserId: string; name: string; description?: string },
 ): Promise<TransportRoute> {
+  await assertRouteNameFree(tx, input.tenantId, input.name.trim(), null);
   try {
     const res = await tx.query<TransportRoute>(
       `INSERT INTO transport_routes (tenant_id, name, description, created_by)
@@ -143,6 +161,131 @@ export async function listRoutes(
   return { routes, page: res.page };
 }
 
+/**
+ * Renames a route or changes its description (`PATCH .../transport-routes/{routeId}`). Only a route in use (not archived) can be
+ * changed: an archived one, another school's or a missing one is "not found". A name is trimmed and may not be blank; a name another
+ * route has, archived ones included, is a 409. A call that changes nothing answers the route as it is and audits nothing. The audit
+ * event names the fields that changed, never their text.
+ */
+export async function updateRoute(
+  tx: Tx,
+  input: { tenantId: string; routeId: string; actorUserId: string; name?: string; description?: string },
+): Promise<TransportRoute> {
+  const found = await tx.query<TransportRoute>(
+    `SELECT ${ROUTE_COLS} FROM transport_routes WHERE tenant_id = $1 AND id = $2 AND active = true FOR UPDATE`,
+    [input.tenantId, input.routeId],
+  );
+  const before = found.rows[0];
+  if (!before) throw notFound("Route not found");
+  const name = input.name === undefined ? before.name : input.name.trim();
+  if (!name) throw validationError("name must not be blank");
+  const description = input.description ?? before.description;
+  const fields = [...(name !== before.name ? ["name"] : []), ...(description !== before.description ? ["description"] : [])];
+  if (fields.length === 0) return before;
+  if (name !== before.name) await assertRouteNameFree(tx, input.tenantId, name, input.routeId);
+  try {
+    const res = await tx.query<TransportRoute>(
+      `UPDATE transport_routes SET name = $3, description = $4 WHERE tenant_id = $1 AND id = $2 RETURNING ${ROUTE_COLS}`,
+      [input.tenantId, input.routeId, name, description],
+    );
+    await recordSecurityEvent(tx, {
+      eventType: "transport.route.updated",
+      actorUserId: input.actorUserId,
+      tenantId: input.tenantId,
+      detail: { routeId: input.routeId, fields },
+    });
+    return res.rows[0]!;
+  } catch (err) {
+    const e = err as { code?: string };
+    if (e.code === "23505") throw conflict("A route with this name already exists");
+    throw err;
+  }
+}
+
+/**
+ * Archives a route (`POST .../transport-routes/{routeId}/archive`): nothing is deleted (`DELETE` stays revoked on routes), the route
+ * leaves every list of routes in use, and the trips, invoices and audit events that name it are kept. There is no restore.
+ *
+ * Refused (409) while a learner of the school rides it (they are moved or taken off the bus first, so nobody is billed for a route nobody
+ * can see) and while a trip on it is under way. In the same transaction:
+ *  - a learner who has LEFT the school and was still on the route is taken off it (the row `DELETE /learner-transport/{learnerId}` would
+ *    remove, audited the same way, `transport.learner.unassigned`), so no rider row points at an archived route;
+ *  - a bus whose current assignment names the route keeps its driver and has no route;
+ *  - the route's stops are switched off, so a fare band they were in is no longer counted as in use.
+ * Archiving an archived route answers it as it is and audits nothing.
+ */
+export async function archiveRoute(
+  tx: Tx,
+  input: { tenantId: string; routeId: string; actorUserId: string },
+): Promise<TransportRoute> {
+  // Locked first: putting a learner on the route, adding a stop, assigning a bus or starting a trip on it waits for this transaction.
+  const found = await tx.query<TransportRoute>(
+    `SELECT ${ROUTE_COLS} FROM transport_routes WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+    [input.tenantId, input.routeId],
+  );
+  const route = found.rows[0];
+  if (!route) throw notFound("Route not found");
+  if (!route.active) return route;
+
+  const riding = await tx.query<{ n: number }>(
+    `SELECT count(*)::int AS n
+       FROM learner_transport lt
+       JOIN learners l ON l.id = lt.learner_id AND l.tenant_id = lt.tenant_id AND l.archived_at IS NULL
+      WHERE lt.tenant_id = $1 AND lt.route_id = $2`,
+    [input.tenantId, input.routeId],
+  );
+  const n = riding.rows[0]?.n ?? 0;
+  if (n > 0) {
+    throw conflict(`${n === 1 ? "1 learner still rides" : `${n} learners still ride`} this route: move them to another route or take them off the bus first`);
+  }
+  const onTrip = await tx.query(`SELECT 1 FROM trips WHERE tenant_id = $1 AND route_id = $2 AND status = 'active' LIMIT 1`, [
+    input.tenantId,
+    input.routeId,
+  ]);
+  if (onTrip.rows[0]) throw conflict("A bus is on a trip on this route right now: archive the route after the trip ends");
+
+  const departed = await tx.query<{ learner_id: string; stop_id: string | null; trip: LearnerTransport["trip"] }>(
+    `DELETE FROM learner_transport lt
+      USING learners l
+      WHERE lt.tenant_id = $1 AND lt.route_id = $2
+        AND l.id = lt.learner_id AND l.tenant_id = lt.tenant_id AND l.archived_at IS NOT NULL
+      RETURNING lt.learner_id, lt.stop_id, lt.trip`,
+    [input.tenantId, input.routeId],
+  );
+  for (const r of departed.rows) {
+    await recordSecurityEvent(tx, {
+      eventType: "transport.learner.unassigned",
+      actorUserId: input.actorUserId,
+      tenantId: input.tenantId,
+      detail: { learnerId: r.learner_id, routeId: input.routeId, stopId: r.stop_id, trip: r.trip },
+    });
+  }
+  const buses = await tx.query<{ vehicle_id: string }>(
+    `UPDATE vehicle_assignments SET route_id = NULL WHERE tenant_id = $1 AND route_id = $2 AND active = true RETURNING vehicle_id`,
+    [input.tenantId, input.routeId],
+  );
+  const stops = await tx.query(`UPDATE route_stops SET active = false WHERE tenant_id = $1 AND route_id = $2 AND active = true RETURNING id`, [
+    input.tenantId,
+    input.routeId,
+  ]);
+  const res = await tx.query<TransportRoute>(
+    `UPDATE transport_routes SET active = false WHERE tenant_id = $1 AND id = $2 RETURNING ${ROUTE_COLS}`,
+    [input.tenantId, input.routeId],
+  );
+  await recordSecurityEvent(tx, {
+    eventType: "transport.route.archived",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: {
+      routeId: input.routeId,
+      vehicleIds: buses.rows.map((b) => b.vehicle_id).sort(),
+      stopCount: stops.rowCount ?? 0,
+      departedRiderCount: departed.rowCount ?? 0,
+    },
+  });
+  return res.rows[0]!;
+}
+
 export async function addRouteStop(
   tx: Tx,
   input: {
@@ -159,7 +302,7 @@ export async function addRouteStop(
   if ((input.lat === null || input.lat === undefined) !== (input.lng === null || input.lng === undefined)) {
     throw validationError("lat and lng must both be provided or both be null");
   }
-  const route = await tx.query(`SELECT 1 FROM transport_routes WHERE tenant_id = $1 AND id = $2 AND active = true`, [
+  const route = await tx.query(`SELECT 1 FROM transport_routes WHERE tenant_id = $1 AND id = $2 AND active = true FOR SHARE`, [
     input.tenantId,
     input.routeId,
   ]);
@@ -207,7 +350,7 @@ export async function assignDriver(
   ]);
   if (!vehicle.rows[0]) throw notFound("Vehicle not found");
   if (input.routeId) {
-    const route = await tx.query(`SELECT 1 FROM transport_routes WHERE tenant_id = $1 AND id = $2 AND active = true`, [
+    const route = await tx.query(`SELECT 1 FROM transport_routes WHERE tenant_id = $1 AND id = $2 AND active = true FOR SHARE`, [
       input.tenantId,
       input.routeId,
     ]);
@@ -388,7 +531,7 @@ export async function startTrip(
 
   if (input.routeId) {
     const route = await tx.query(
-      `SELECT 1 FROM transport_routes WHERE tenant_id = $1 AND id = $2 AND active = true`,
+      `SELECT 1 FROM transport_routes WHERE tenant_id = $1 AND id = $2 AND active = true FOR SHARE`,
       [input.tenantId, input.routeId],
     );
     if (!route.rows[0]) throw notFound("Route not found");

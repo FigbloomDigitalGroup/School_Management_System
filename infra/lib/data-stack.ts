@@ -35,6 +35,11 @@ export class DataStack extends Stack {
   readonly mpesaCredentialsKey: secretsmanager.Secret;
   /** Shared secret in MPESA_CALLBACK_URL?token=... authenticating Daraja STK callbacks (API only). */
   readonly mpesaCallbackSecret: secretsmanager.Secret;
+  /**
+   * Celcom Africa SMS account (apps/api/docs/SMS.md): JSON {"apiKey","partnerId","senderId"} for the API and worker. Created with all
+   * three empty (SMS off) until someone stores the real values; never in code.
+   */
+  readonly smsCelcom: secretsmanager.Secret;
   /** Uploaded files and generated exports. Private; only the API and worker task roles are given access (service stack). */
   readonly filesBucket: s3.Bucket;
   /** One security group per kind of task, so the database lets in exactly these. */
@@ -160,6 +165,22 @@ export class DataStack extends Stack {
       "MPESA_CALLBACK_SECRET. Authenticates Safaricom Daraja callbacks on /v1/mpesa/callback",
       64,
     );
+    // Not generated either: Figbloom's one Celcom Africa account, sent from one shared sender ID. The placeholder has the three
+    // fields empty, which the API treats as "SMS off". Store the real JSON with `aws secretsmanager put-secret-value`
+    // (infra/README.md, "Turning on SMS"); the random "placeholder" field is ignored.
+    this.smsCelcom = new secretsmanager.Secret(this, "SmsCelcom", {
+      secretName: name("sms-celcom"),
+      description:
+        "CELCOM_SMS_CONFIG for texts to parents: JSON {apiKey, partnerId, senderId}. Empty until the real values are stored; then redeploy the api and worker services",
+      generateSecretString: {
+        secretStringTemplate: JSON.stringify({ apiKey: "", partnerId: "", senderId: "" }),
+        generateStringKey: "placeholder",
+        passwordLength: 16,
+        excludePunctuation: true,
+        includeSpace: false,
+      },
+    });
+    this.smsCelcom.applyRemovalPolicy(RemovalPolicy.RETAIN);
 
     // Files the API stores for schools (apps/api/docs/STORAGE-OWNER-TYPES.md). Nothing here is ever public: every
     // read and write goes through a signed link or the task role, and keys always start with tenants/<school id>/.

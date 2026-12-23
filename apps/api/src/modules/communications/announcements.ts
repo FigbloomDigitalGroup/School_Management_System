@@ -289,19 +289,26 @@ export async function publishAnnouncement(
       ],
     );
   }
-  for (const deferred of ["sms", "email"] as const) {
-    if (row.channels.includes(deferred)) {
-      await tx.query(
-        `INSERT INTO communications_announcement_deliveries (tenant_id, announcement_id, channel, status, detail)
-         VALUES ($1, $2, $3, 'skipped_no_provider', $4::jsonb)`,
-        [
-          input.tenantId,
-          row.id,
-          deferred,
-          JSON.stringify({ reason: "owner_disposition_pending", note: "SMS/email announcement delivery awaits Stage 12 owner decision" }),
-        ],
-      );
-    }
+  if (row.channels.includes("sms")) {
+    // The texts go out from the worker (docs/SMS.md): it finds the guardians the audience reaches, sends through the SMS service (the school's
+    // monthly limit, the log) and writes the one `sms` delivery row, with counts only.
+    await tx.query(
+      `INSERT INTO jobs (tenant_id, job_type, payload, idempotency_key, run_after, enqueued_by_user_id)
+       VALUES ($1, 'announcement.sms', $2::jsonb, $3, now(), $4)
+       ON CONFLICT (tenant_id, job_type, idempotency_key) DO NOTHING`,
+      [input.tenantId, JSON.stringify({ announcementId: row.id }), `announcement.sms:${row.id}`, input.actorUserId],
+    );
+  }
+  if (row.channels.includes("email")) {
+    await tx.query(
+      `INSERT INTO communications_announcement_deliveries (tenant_id, announcement_id, channel, status, detail)
+       VALUES ($1, $2, 'email', 'skipped_no_provider', $3::jsonb)`,
+      [
+        input.tenantId,
+        row.id,
+        JSON.stringify({ reason: "owner_disposition_pending", note: "E-mail announcement delivery awaits Stage 12 owner decision" }),
+      ],
+    );
   }
   return row;
 }

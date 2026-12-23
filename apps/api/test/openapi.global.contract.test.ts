@@ -18,6 +18,7 @@ import { REPORTING_EXPORT_REQUEST_SCHEMAS } from "../src/http/routes/reporting.j
 import { ORG_SIGNUP_REQUEST_SCHEMAS } from "../src/http/routes/signupOrganizations.js";
 import { STORAGE_REQUEST_SCHEMAS } from "../src/http/routes/storage.js";
 import { TRANSPORT_OPERATIONS_REQUEST_SCHEMAS } from "../src/http/routes/transportOperations.js";
+import { TRANSPORT_ROUTE_REQUEST_SCHEMAS } from "../src/http/routes/transport.js";
 import { UNMATCHED_REQUEST_SCHEMAS } from "../src/http/routes/unmatchedCallbacks.js";
 import { createTestApp, type FixtureIds } from "./support.js";
 import { loadSpec, responseSchema, validate } from "./support/openapiConformance.js";
@@ -107,6 +108,7 @@ describe("Global OpenAPI parity, static schema completeness & Stage 12–16 runt
       ...MFA_REQUEST_SCHEMAS,
       ...AI_REQUEST_SCHEMAS,
       ...TRANSPORT_OPERATIONS_REQUEST_SCHEMAS,
+      ...TRANSPORT_ROUTE_REQUEST_SCHEMAS,
       ...NOTIFICATION_REQUEST_SCHEMAS,
       ...STORAGE_REQUEST_SCHEMAS,
       ...REPORTING_EXPORT_REQUEST_SCHEMAS,

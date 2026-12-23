@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import {
-  announcementAudience, announcementReach, announcementsCapabilities, AUDIENCE_CHOICES, CHANNEL_OPTIONS, DEFAULT_CHANNELS, deleteAnnouncement, fetchAnnouncementsData, formatMoney,
-  insertAnnouncement, publishAnnouncement, RECIPIENT_OPTIONS, removeAttachmentFilesFor, requireAttachmentSignatures, sendAnnouncementPush, smsCostCents,
+  announcementAudience, announcementReach, announcementSmsPhones, announcementsCapabilities, apiSmsStatus, AUDIENCE_CHOICES, CHANNEL_OPTIONS, DEFAULT_CHANNELS, deleteAnnouncement,
+  fetchAnnouncementsData, insertAnnouncement, publishAnnouncement, RECIPIENT_OPTIONS, removeAttachmentFilesFor, requireAttachmentSignatures, sendAnnouncementPush, smsComposerSummary,
   yearLabel,
   type AudienceChoice, type AudienceRecipients, type ChannelFlags,
 } from "@figbloom/shared";
@@ -19,8 +19,9 @@ import { useAsync } from "../../lib/useAsync";
 import { PagedList } from "../../components/ui/PagedList";
 
 /**
- * SMS costs real money per recipient, so the composer shows the reach and the
- * cost before the send button — an admin should never discover the bill after.
+ * A text counts against the school's monthly limit, so the composer shows how many phones it reaches and how many texts the school has left
+ * before the send button — an admin should never discover after sending that only part of the school was texted. Figbloom bills each school
+ * for its texts; the app shows counts, never a price.
  */
 /** "1 person" / "2 people", or "1 account" / "2 accounts" when `people` is false. */
 const reachNoun = (n: number, people: boolean) => (people ? (n === 1 ? "person" : "people") : n === 1 ? "account" : "accounts");
@@ -46,14 +47,20 @@ export function Announcements() {
   const [progress, setProgress] = useState<BatchProgress | null>(null);
   const batch = useRef<AttachmentBatch | null>(null);
 
-  const channelOptions = caps.smsAndEmail ? CHANNEL_OPTIONS : CHANNEL_OPTIONS.filter((c) => c.key === "in_app" || c.key === "push");
+  // Live numbers (never a remembered copy): is SMS set up, and how many texts has the school left this month. A person who may not read it sees no SMS option.
+  const smsState = useAsync(() => (caps.sms ? apiSmsStatus(tenant.id).catch(() => null) : Promise.resolve(null)), [tenant.id, reloadKey], { cache: false });
+  const smsStatus = smsState.data;
+  const smsAvailable = caps.sms && smsStatus?.configured === true;
+  const channelOptions = CHANNEL_OPTIONS.filter((c) => c.key === "in_app" || c.key === "push" || (c.key === "sms" && smsAvailable) || (c.key === "email" && caps.smsAndEmail));
   const effectiveClassId = classId || data?.classes[0]?.id || "";
   const reachFor = (id: AudienceChoice): number => (data ? announcementReach(data, id, recipients, formLevel, effectiveClassId) : 0);
   const reach = reachFor(audienceId);
   // The number is accounts that would see it; if it could not be read, say nothing rather than 0.
   const showReach = caps.reachCounts && data?.reachKnown !== false;
 
-  const smsCost = caps.smsAndEmail && channels.sms ? smsCostCents(reach) : 0;
+  const smsOn = smsAvailable && channels.sms;
+  const phones = data ? announcementSmsPhones(data, audienceId, formLevel, effectiveClassId) : null;
+  const smsSummary = smsOn && smsStatus ? smsComposerSummary(phones, smsStatus) : null;
 
   async function submit(publish: boolean) {
     if (!subject.trim() || !body.trim()) return;
@@ -64,7 +71,7 @@ export function Announcements() {
     const withFiles = caps.attachments && drafts.length > 0;
     let createdId: string | null = null;
     try {
-      const effectiveChannels: ChannelFlags = caps.smsAndEmail ? channels : { in_app: true, push: channels.push, sms: false, email: false };
+      const effectiveChannels: ChannelFlags = { in_app: true, push: channels.push, sms: smsOn, email: caps.smsAndEmail && channels.email };
       const announcementId = await insertAnnouncement(
         tenant.id,
         profile.id,
@@ -80,7 +87,8 @@ export function Announcements() {
         if (publish) await publishAnnouncement(announcementId, tenant.id);
       }
       createdId = null;
-      toast(publish ? (showReach ? `Sent to ${reach.toLocaleString()} ${reachNoun(reach, caps.recipientsChoice)}` : "Announcement sent") : "Saved as a draft");
+      const sent = showReach ? `Sent to ${reach.toLocaleString()} ${reachNoun(reach, caps.recipientsChoice)}` : "Announcement sent";
+      toast(publish ? (smsSummary && phones !== null ? `${sent}. Texting ${smsSummary.texts.toLocaleString()} ${smsSummary.texts === 1 ? "phone" : "phones"}.` : sent) : "Saved as a draft");
 
       if (publish && effectiveChannels.push) {
         await sendAnnouncementPush(announcementId).catch((pushErr: Error) => toast(`Sent, but push notifications failed: ${pushErr.message}`, "error"));
@@ -112,7 +120,7 @@ export function Announcements() {
       <PageHead
         eyebrow="Announcements"
         title="Compose an announcement"
-        blurb={caps.smsAndEmail
+        blurb={smsAvailable
           ? "In-app always. Add SMS only when it genuinely cannot wait — parents who get texted about a bake sale stop reading the texts about fees."
           : "Send an in-app or push announcement to the whole school, a role, a year group, or a class."}
       />
@@ -220,11 +228,17 @@ export function Announcements() {
               {showReach && (
                 <div className="flex justify-between"><dt className="text-ink-muted">Reaches</dt><dd className="font-mono">{loading && !data ? <Skeleton className="h-3 w-16" /> : `${reach.toLocaleString()} ${reachNoun(reach, caps.recipientsChoice)}`}</dd></div>
               )}
-              {caps.smsAndEmail && (
-                <div className="flex justify-between"><dt className="text-ink-muted">SMS cost</dt><dd className="font-mono">{channels.sms && loading && !data ? <Skeleton className="h-3 w-16" /> : formatMoney(smsCost, tenant.country)}</dd></div>
-              )}
               <div className="flex justify-between"><dt className="text-ink-muted">Cannot be unsent</dt><dd className="font-mono">correct</dd></div>
             </dl>
+            {smsSummary && (
+              <div data-testid="sms-before-send" className="mt-2.5 grid gap-1.5 text-[12.5px]">
+                <p>{smsSummary.headline}</p>
+                {smsSummary.note && <p role="status">{smsSummary.note}</p>}
+                {smsSummary.warning && (
+                  <p role="alert" className="rounded-md bg-[#FFF4E5] px-2.5 py-1.5 font-medium text-[#8A4B00]">{smsSummary.warning}</p>
+                )}
+              </div>
+            )}
             {showReach && !caps.recipientsChoice && (
               <p className="mt-2 text-[11.5px] text-ink-faint">Counts are accounts that can sign in: families, learners and the teachers of a class. A parent or learner with no login is not counted.</p>
             )}

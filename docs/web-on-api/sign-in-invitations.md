@@ -50,8 +50,15 @@ On the API a sign-in is made by an **invitation**, not by the school choosing a 
     unless the school also records an e-mail address for them. **The web now lets the school record it** (FIG-2374, option 2): on a learner's
     guardian row a guardian with only a phone, or with neither, shows **Add e-mail**; it saves with `PATCH /guardians/{id}` (`resource.guardian.write`,
     body `{ email }`), the row reloads and the invite button then offers e-mail. It helps only when the school can get an e-mail address from the
-    parent. Still open, to plan after the pilot: letting a phone invitation create an account (a phone number as the sign-in, with an SMS code or
-    a password on accept), which is a product decision and API work.
+    parent. **Phone-only parents can now get in by text (owner decision 23 Dec 2026, migration 202, `apps/api/docs/SMS.md`).** A guardian invitation
+    with `method: "sms"` (single, or `bulk-invitations/guardians-phone`) TEXTS the link `${ACCOUNT_LINK_BASE_URL}/accept-invite?token=...` to the guardian's
+    phone when SMS is on and the school has texts left. The answer then says `delivery: "sms_sent"` with a masked `phone_hint` and carries **no token**
+    (the texted link is the proof that the phone is theirs). The parent opens the link, types the phone number back, confirms their name, sets a password,
+    and sees (and is texted) their parent **login ID** (`PT-xxxx`) and the **school code** (the school's address); they then sign in on the "School login ID"
+    tab with the school code, the login ID and the password. Such an account has **no e-mail address**. When the text cannot go (SMS off, no web address, the
+    school over its monthly limit, a number that is not a Kenyan mobile, Celcom refused) the one-time code is returned to the issuer exactly as before, with
+    `sms_reason`; a code handed over by hand still needs the person to be signed in (`login_required`). A phone-only parent who forgets the password has no
+    e-mail to reset it with: the office revokes the link (`account-link/revoke`) and invites again (still open: a reset by text).
 
 ## Sign-in invitations page (the cutover) - `admin/sign-in-invitations`
 

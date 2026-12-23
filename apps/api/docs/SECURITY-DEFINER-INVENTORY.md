@@ -323,3 +323,40 @@ operator command `demo-logins` (run as the database owner) writes it. One new fu
 |---|---|---|---|
 | `worker_enforce_retention_policies(integer)` | DEFINER (178, updated 194), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_worker` | same signature; bounded per-category cleanup (advisory-locked, at most 1,000 rows per category per run) only for tenants with `school_retention_policies.auto_archive_enabled = true`: prunes departed `gate_visits` past `visitor_log_retention_days`, anonymises departed `learners` in place (setting `anonymized_at`, clearing PII, deleting `learner_bio_requests`, redacting `learner_exeats`, revoking live `learner_accounts`) past `learner_records_retention_days`, and prunes old `attendance`/`attendance_afternoon` rows past `attendance_retention_days`; never deletes finance or audit ledgers |
 | `finance_school_today(uuid)` | DEFINER (037, hardened 194), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app`, `figbloom_worker` | same signature; resolves `(now() AT TIME ZONE tenants.timezone)::date` without granting `SELECT` on the non-RLS `tenants` table to `figbloom_worker`; enforces `p_tenant = app_current_tenant_id()` (`42501`) when `session_user = 'figbloom_worker'` |
+
+## Addendum 2026-12-23 — migration 199 (text messages through Celcom Africa, `docs/SMS.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `sms_tenant_display_name()` | DEFINER (199), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app`, `figbloom_worker` | returns only the CURRENT school's name (`app_current_tenant_id()`), for the "<School>: ..." text prefix; the worker has no `SELECT` on the non-RLS `tenants` table |
+| `platform_sms_overview(uuid, integer)` | DEFINER (199), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | re-checks super admin; every school's name, monthly text limit and this month's segments (`queued` / `sent`, Africa/Nairobi), keyset by school name and id; reads the two owner-policy tables |
+| `platform_sms_limit_set(uuid, integer)` | DEFINER (199), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | re-checks super admin (the route also needs a recent sign-in); sets one school's monthly limit (0 to 10,000,000) and writes `platform.sms.limit_updated` (ids and the two limits only) to the audit log in the same transaction |
+| `sms_settings_seed()` | DEFINER (199), trigger on `tenants`, `search_path = pg_catalog, pg_temp` | none (`REVOKE ALL`) | inserts the default settings row (limit 1000) for each school created |
+| `sms_messages_guard()` | trigger (199), not DEFINER | none | a log row only moves from `queued` to `sent` or `failed` |
+
+## Addendum 2026-12-23 — migration 201 (in-app notice to parents when a learner is marked absent, `docs/SMS.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `attendance_absence_notice_emit(uuid, date, text, text)` | DEFINER (201), `search_path = pg_catalog, pg_temp` | `figbloom_worker` | worker-only; for one learner of the CURRENT school it writes the notification outbox row (`absence:<learner>:<day>`, category `attendance`) and its `notification.dispatch` job for the live guardian accounts, but only while the school's morning register still says `absent` and the day is the school's own today; answers how many accounts were addressed (0 = nothing written). The worker has no `INSERT` on `notification_outbox` or `jobs`; its grants are unchanged |
+
+## Addendum 2026-12-23 — migration 202 (parents with only a phone, `docs/SMS.md`, `docs/web-on-api/sign-in-invitations.md` item 37)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `guardian_accept_invitation(text, text, boolean, text, text, uuid)` | DEFINER (073, replaced in 202 with the SAME arguments and returned columns), `search_path = pg_catalog, pg_temp` | `figbloom_app` | a phone (`sms`) invitation whose token was delivered by text (`delivery_status = 'sent'`, written by the API only after Celcom accepted the text) may MAKE an account with no session: `users.email` NULL, the Argon2id hash the API passes, then the unchanged parent membership, `PT-` login ID and `guardian_accounts` path. A phone invitation that was not texted still answers `login_required` without a session; a signed-in person still attaches to their own account. The phone echo compares the same number by its last 9 digits (both sides at least 9) so `07..`, `254..` and `+254..` match |
+| `guardian_preview_invitation(text)` | DEFINER (073, replaced in 202, same arguments and columns) | `figbloom_app` | `existing_account` is false for a texted phone invitation (the page asks for a password), true for a phone invitation that was not texted, unchanged for e-mail |
+| `guardian_phone_login_for_token(text)` | DEFINER (202), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | token holder only (the SHA-256 of a 256-bit token), only for an invitation accepted in the last 30 minutes whose account (`email IS NULL`, `users.created_at = accepted_at`) that very acceptance made; returns the invitation and guardian ids, the `PT-` login ID and the school slug (the school code). No name, phone, e-mail, token or password |
+
+## Addendum 2026-12-23 — migration 203 (fee invoices reach parents in the app, `docs/SMS.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `finance_invoice_notice_users(uuid)` | DEFINER (203), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | `guardian_accounts` is owner-only: the live parent accounts, as `(guardian_id, user_id)` pairs only, of the guardians of ONE live (not voided) fee invoice of `app_current_tenant_id()` (live link, active guardian record, unrevoked account, active user, live parent membership, school not suspended). 42501 without a school and a person; answers nothing unless the person is an active account and a super administrator, a live `school_admin`/`teacher`/`staff` member of this school, or an organisation administrator with a live `area.fees` or `resource.finance.write` delegation (the route authorises `resource.finance.write` first; this is defence in depth, as `hr_record_request` in 117). Used by `prepareInvoiceDelivery` only when the send asks for the app or phone notification channel. |
+
+## Addendum 2026-12-23 — migration 200 (announcement texts, `docs/SMS.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `communications_announcement_sms_reach()` | DEFINER (200), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app`, from `GET .../communications/announcements/reach` (`resource.announcement.write`) | next to `communications_announcement_reach()` (140, unchanged). Counts the DISTINCT normalised guardian phones a text to the whole school, to each active class and to each form level reaches (an active guardian with a live link to an active learner; a class: on its roll now; a form level: on the roll of an active class of that level in the current academic year). Reads `guardians`, `guardian_links`, `learners`, `class_memberships`, `classes`, `academic_years` as their owner, because the composer's permission does not include reading guardians. No argument: school and person come from `app_current_tenant_id()` / `app_current_user_id()` (`42501` without them). Returns counts and class ids only, never a number or a person. Writes nothing. Turns `enable_nestloop` off for its own statement and restores it (a school with no table statistics yet otherwise took 8-12 s for 1,000 guardians; the catalogue test allows no function-level `SET` besides `search_path`) |
+| `sms_normalise_kenya_phone(text)` | invoker (200), `IMMUTABLE`, `search_path = pg_catalog, pg_temp` | none (`REVOKE ALL`) | pure text helper, the same rule as `normaliseKenyaPhone` in `src/modules/sms/phone.ts` (a test pins the two to the same answers); only the function above calls it, as its owner |

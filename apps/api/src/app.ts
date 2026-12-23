@@ -54,6 +54,7 @@ import { registerOpsStatusRoutes } from "./http/routes/opsStatus.js";
 import { registerPlatformAuditRoutes } from "./http/routes/platformAudit.js";
 import { registerPlatformIncidentRoutes } from "./http/routes/platformIncidents.js";
 import { registerPlatformBillingRoutes } from "./http/routes/platformBilling.js";
+import { registerSmsRoutes } from "./http/routes/sms.js";
 import { registerPlatformInvoiceRoutes } from "./http/routes/platformInvoices.js";
 import { registerPlatformOrganizationRoutes } from "./http/routes/platformOrganizations.js";
 import { registerPlatformOrgSignupRoutes } from "./http/routes/platformOrgSignups.js";
@@ -284,6 +285,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerPlatformAuditRoutes(app, pool);
   await registerPlatformIncidentRoutes(app, pool);
   await registerPlatformBillingRoutes(app, pool);
+  await registerSmsRoutes(app, pool);
   await registerPlatformInvoiceRoutes(app, pool);
   await registerPlatformOrganizationRoutes(app, pool);
   await registerPlatformOrgSignupRoutes(app, pool);

@@ -161,7 +161,7 @@ describe("Stage 12 announcements", () => {
     ).rejects.toThrow(/published announcement is final|23514/);
   });
 
-  it("SMS/email channels record skipped_no_provider and do not invent a provider send", async () => {
+  it("the e-mail channel records skipped_no_provider; the sms channel enqueues the text job and records its row only when the worker has run", async () => {
     const created = await ctx.app.inject({
       method: "POST",
       url: `/v1/tenants/${ids.tenantA}/communications/announcements`,
@@ -185,10 +185,10 @@ describe("Stage 12 announcements", () => {
         WHERE tenant_id = $1 AND announcement_id = $2 ORDER BY channel`,
       [ids.tenantA, id],
     );
-    expect(deliveries.rows).toEqual([
-      { channel: "email", status: "skipped_no_provider" },
-      { channel: "sms", status: "skipped_no_provider" },
-    ]);
+    // e-mail is still not built; sms is delivered by the announcement.sms job (test/announcements.sms.test.ts), not at publish time
+    expect(deliveries.rows).toEqual([{ channel: "email", status: "skipped_no_provider" }]);
+    const job = await ctx.pool.query(`SELECT job_type FROM jobs WHERE tenant_id = $1 AND idempotency_key = $2`, [ids.tenantA, `announcement.sms:${id}`]);
+    expect(job.rows).toEqual([{ job_type: "announcement.sms" }]);
   });
 
   it("cross-tenant path access is refused", async () => {

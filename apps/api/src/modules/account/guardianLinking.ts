@@ -87,7 +87,7 @@ export async function previewGuardianInvitation(db: Db, token: string): Promise<
 export async function acceptGuardianInvitation(
   db: Db,
   input: { token: string; contact: string; confirm: boolean; password?: string | null; fullName?: string | null; sessionUserId?: string | null },
-): Promise<{ tenantId: string }> {
+): Promise<{ tenantId: string; userId: string }> {
   let passwordHash: string | null = null;
   if (input.password) {
     try {
@@ -97,15 +97,15 @@ export async function acceptGuardianInvitation(
     }
     passwordHash = await hashPassword(input.password);
   }
-  const r = await db.query<{ outcome: string; tenant_id: string | null }>(
-    `SELECT outcome, tenant_id FROM public.guardian_accept_invitation($1::text, $2::text, $3::boolean, $4::text, $5::text, $6::uuid)`,
+  const r = await db.query<{ outcome: string; user_id: string | null; tenant_id: string | null }>(
+    `SELECT outcome, user_id, tenant_id FROM public.guardian_accept_invitation($1::text, $2::text, $3::boolean, $4::text, $5::text, $6::uuid)`,
     [hashAccountToken(input.token), input.contact, input.confirm, passwordHash, input.fullName ?? null, input.sessionUserId ?? null],
   );
   const row = r.rows[0];
   if (!row || row.outcome === "invalid") throw validationError("The invitation is invalid or has expired");
   if (row.outcome === "login_required") throw unauthorized("Sign in to the existing account to accept this invitation");
   if (row.outcome === "confirmation_required") throw validationError("Explicit confirmation of the relationship is required");
-  return { tenantId: row.tenant_id! };
+  return { tenantId: row.tenant_id!, userId: row.user_id! };
 }
 
 export async function myGuardianLinks(db: Db): Promise<{ tenant_id: string; guardian_id: string; learner_id: string }[]> {

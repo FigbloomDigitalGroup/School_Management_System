@@ -263,6 +263,8 @@ export type SecurityEventType =
   | "activities.member.removed"
   | "transport.vehicle.created"
   | "transport.route.created"
+  | "transport.route.updated"
+  | "transport.route.archived"
   | "transport.stop.added"
   | "transport.stop.fare_band_changed"
   | "transport.assignment.created"

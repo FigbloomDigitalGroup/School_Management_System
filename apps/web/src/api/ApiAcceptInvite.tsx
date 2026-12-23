@@ -7,6 +7,7 @@ import {
 import { AuthLayout, type Scene } from "../components/AuthLayout";
 import { Button } from "../components/ui/Button";
 import { TextField } from "../components/ui/Field";
+import { guardianInviteWords, PhoneAccountDone } from "../screens/accept/GuardianInviteViews";
 
 const WELCOME: Scene = {
   art: "/portals/welcome.webp", tint: "#E3F0E8", accent: "#17402A", accentDeep: "#123420",
@@ -205,12 +206,14 @@ function StaffInvite({ token, onOtherCode }: { token: string; onOtherCode: () =>
  * A parent or guardian. The school hands over a code and the page shows what it is for (the school and the relationship), then asks
  * for three things: the e-mail address or phone number the school has for them (proof that the person holding the code is the person
  * the school meant), a tick confirming the relationship, and, for a new account, a password. An e-mail that already has an account,
- * and every phone invitation, joins an account the person is already signed in to.
+ * and a phone code the office handed over, joins an account the person is already signed in to. A phone invitation whose link was
+ * TEXTED makes a new account: the page then shows the parent login ID and school code (docs/SMS.md).
  */
 function GuardianInvite({ token, preview, onOtherCode }: { token: string; preview: GuardianInvitationPreview; onOtherCode: () => void }) {
   const nav = useNavigate();
   const byEmail = preview.contactMethod === "email";
   const relationship = preview.relationship.trim().toLowerCase();
+  const [done, setDone] = useState<{ loginId: string; schoolCode: string; texted: boolean } | null>(null);
   const [contact, setContact] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
@@ -228,6 +231,7 @@ function GuardianInvite({ token, preview, onOtherCode }: { token: string; previe
   }, [preview.existingAccount]);
 
   const needsSignIn = preview.existingAccount && signedIn === false;
+  const words = guardianInviteWords(preview, signedIn);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -249,12 +253,19 @@ function GuardianInvite({ token, preview, onOtherCode }: { token: string; previe
     setError("");
     setBusy(true);
     try {
-      await apiAcceptGuardianInvitation({
+      const r = await apiAcceptGuardianInvitation({
         token,
         contact,
         ...(preview.existingAccount ? {} : { password, fullName }),
       });
-      nav("/signin?invited=1", { replace: true });
+      if (r.loginId) {
+        // A phone-only account was made: show the login ID once (the password is what the person just chose).
+        setPassword("");
+        setAgain("");
+        setDone({ loginId: r.loginId, schoolCode: r.schoolCode ?? "", texted: r.loginIdTexted === true });
+      } else {
+        nav("/signin?invited=1", { replace: true });
+      }
     } catch (err) {
       if (isApiError(err) && err.code === "unauthorized") {
         setError("Sign in to your existing account first, then come back to this page and enter your code again.");
@@ -271,31 +282,26 @@ function GuardianInvite({ token, preview, onOtherCode }: { token: string; previe
     }
   }
 
+  if (done) {
+    return <PhoneAccountDone schoolName={preview.schoolName} {...done} onSignIn={() => nav("/signin?invited=1", { replace: true })} />;
+  }
+
   return (
     <>
       <h2 className="text-[22px] font-semibold tracking-tight">Join {preview.schoolName}</h2>
-      <p className="mt-1 text-body text-ink-muted">
-        {preview.schoolName} has invited you to follow a learner's school life{relationship ? ` as their ${relationship}` : ""}.
-        {preview.existingAccount ? " Confirm below to add the school to your account." : " Confirm below and choose a password."}
-      </p>
+      <p className="mt-1 text-body text-ink-muted">{words.intro}</p>
       <div className="mt-5 rounded-xl border border-line bg-white p-5">
-        {needsSignIn && (
+        {needsSignIn && words.signInNote && (
           <div role="status" className="mb-3.5 rounded-lg border border-line bg-page p-3 text-[12.5px] text-ink-muted">
-            {byEmail
-              ? "This e-mail address already has an account."
-              : "This invitation was made for a phone number, so it joins an account you already have."}{" "}
-            <Link to="/signin" className="font-medium text-forest hover:underline">Sign in</Link>{" "}
-            to it first, then come back to this page and enter your code again.
-            {!byEmail && " If you do not have an account yet, ask the school office to invite you by e-mail instead."}
+            {words.signInNote}{" "}
+            <Link to="/signin" className="font-medium text-forest hover:underline">Sign in</Link>
           </div>
         )}
         <form onSubmit={(e) => void submit(e)} className="grid gap-3.5">
           <TextField
             id="guardian-contact"
-            label={byEmail ? "Your e-mail address" : "Your phone number"}
-            hint={byEmail
-              ? "The e-mail address the school has for you. It is what you will sign in with."
-              : "The phone number the school has for you, written the way the school wrote it."}
+            label={words.contactLabel}
+            hint={words.contactHint}
             type={byEmail ? "email" : "tel"}
             autoComplete={byEmail ? "email" : "tel"}
             value={contact}
@@ -305,7 +311,8 @@ function GuardianInvite({ token, preview, onOtherCode }: { token: string; previe
             <>
               <TextField
                 id="guardian-name"
-                label="Your full name (optional)"
+                label={words.makesPhoneAccount ? "Your full name" : "Your full name (optional)"}
+                hint={words.makesPhoneAccount ? "Check that this is your name: it is how you appear to the school." : undefined}
                 autoComplete="name"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}

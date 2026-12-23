@@ -38,7 +38,7 @@ export {
   apiPreviewGuardianInvitation, apiAcceptGuardianInvitation,
   guardianInviteMethod, guardianEmailProblem, apiSetGuardianEmail, acceptInviteLink, resetPasswordLink,
   type InvitationDelivery, type InvitationSent, type StaffInviteRole, type GuardianInviteMethod, type GuardianInvitation, type GuardianInvitationStatus,
-  type GuardianInvitationPreview,
+  type GuardianInvitationPreview, type SmsInviteReason,
 } from "./invitationsApi";
 export {
   apiBulkInviteStaff, apiBulkInviteGuardians, apiBulkInvitePhoneGuardians, apiBulkCreateStudentAccounts, apiBulkResetStudentPasswords,
@@ -159,6 +159,7 @@ export * from "./schoolOperationsApi";
 export * from "./storageApi";
 export * from "./bankReconciliationApi";
 export * from "./invoiceDeliveryApi";
+export * from "./smsApi";
 export * from "./teacherReportsApi";
 export * from "./uniformApi";
 export {
@@ -166,5 +167,6 @@ export {
   type OldImportContext, type OldImportLearner, type OldImportStop, type OldImportTerm, type OldBalanceCheck, type OldBalancesResult,
 } from "./oldSystemImportApi";
 export * from "./invoiceActionsApi";
+export * from "./notificationsApi";
 export * from "./feeDiscountsApi";
 export * from "./feeRemovalApi";

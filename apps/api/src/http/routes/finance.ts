@@ -25,9 +25,11 @@ import {
 import { buildInvoicePdfForTenant } from "../../modules/finance/invoicePdf.js";
 import { addMissedFees } from "../../modules/finance/missedFees.js";
 import { FEE_REMOVAL_MAX_LINES, previewFeeRemoval, removeFeeLines } from "../../modules/finance/feeRemovals.js";
+import { smsRunnerForRoute } from "../../modules/sms/index.js";
 import { discountReport, giveInvoiceDiscount } from "../../modules/finance/invoiceDiscounts.js";
 import {
   dispatchExternalInvoiceDelivery,
+  dispatchExternalInvoiceDeliveries,
   prepareInvoiceDelivery,
   recordInvoiceDeliveryAudit,
   type InvoiceDeliveryChannel,
@@ -476,7 +478,10 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
       return { prepared: prep, userId: auth.user.id, ip: reqIp };
     });
 
-    const external_outcomes = await dispatchExternalInvoiceDelivery(prepared);
+    const external_outcomes = await dispatchExternalInvoiceDelivery(prepared, {
+      runSms: smsRunnerForRoute(pool, params.tenantId, userId),
+      createdBy: userId,
+    });
 
     await withSystemTenantTransaction(pool, { tenantId: params.tenantId, userId }, (tx) =>
       recordInvoiceDeliveryAudit(tx, {
@@ -536,14 +541,23 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
     let totalExternalSent = 0;
     let totalExternalFailed = 0;
     let totalExternalNotConfigured = 0;
+    let totalExternalRefusedLimit = 0;
+    let totalExternalInvalidNumber = 0;
     let totalInAppQueued = 0;
 
-    for (const prepared of preparedList) {
+    // every text of the run is reserved and sent in one batch (monthly limit, log, Celcom), then e-mail and WhatsApp follow
+    const allOutcomes = await dispatchExternalInvoiceDeliveries(preparedList, {
+      runSms: smsRunnerForRoute(pool, params.tenantId, userId),
+      createdBy: userId,
+    });
+    for (const [n, prepared] of preparedList.entries()) {
       totalInAppQueued += prepared.inAppQueued;
-      const outcomes = await dispatchExternalInvoiceDelivery(prepared);
+      const outcomes = allOutcomes[n]!;
       totalExternalSent += outcomes.filter((o) => o.status === "sent").length;
       totalExternalFailed += outcomes.filter((o) => o.status === "failed").length;
       totalExternalNotConfigured += outcomes.filter((o) => o.status === "not_configured").length;
+      totalExternalRefusedLimit += outcomes.filter((o) => o.status === "refused_limit").length;
+      totalExternalInvalidNumber += outcomes.filter((o) => o.status === "invalid_number").length;
       await withSystemTenantTransaction(pool, { tenantId: params.tenantId, userId }, (tx) =>
         recordInvoiceDeliveryAudit(tx, { tenantId: params.tenantId, actorUserId: userId, prepared, outcomes, ip }),
       );
@@ -557,6 +571,8 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
         external_sent: totalExternalSent,
         external_failed: totalExternalFailed,
         external_not_configured: totalExternalNotConfigured,
+        external_refused_limit: totalExternalRefusedLimit,
+        external_invalid_number: totalExternalInvalidNumber,
       },
     });
   });
