@@ -16393,7 +16393,9 @@ paths:
         see the announcement for them. Form levels count the current academic year for parents and learners, and match the
         form level number only (Grade 1 and Form 1 are both level 1), as the server does. The `recipients` field some
         composers put in an audience is not read by the server: a class or form-level announcement reaches parents, learners and
-        staff alike. Counts and class ids only; no person is named. Requires `resource.announcement.write`.
+        staff alike. The `sms` part counts text messages instead: the distinct guardian phone numbers a text to the whole school,
+        to a class or to a form level reaches (one text per phone), for the composer's "Texts N phones". Counts and class ids only;
+        no person or number is named. Requires `resource.announcement.write`.
       operationId: communicationsAnnouncementReach
       security:
         - bearerAuth: []
@@ -16539,9 +16541,10 @@ paths:
         - communications
       summary: Publish an announcement
       description: >
-        Sets published_at once. Enqueues `announcement.push` when push is among channels. SMS/email channels record
-        `skipped_no_provider` delivery rows (owner disposition pending). Requires `resource.announcement.write`.
-        Idempotent when already published.
+        Sets published_at once. Enqueues `announcement.push` when push is among channels, and `announcement.sms` when sms is
+        (the worker texts the guardians the audience reaches, within the school's monthly text limit, and records one `sms`
+        delivery row with counts only). The e-mail channel records a `skipped_no_provider` delivery row (owner disposition
+        pending). Requires `resource.announcement.write`. Idempotent when already published.
       operationId: communicationsPublishAnnouncement
       security:
         - bearerAuth: []
@@ -42742,6 +42745,7 @@ components:
         - roles
         - classes
         - form_levels
+        - sms
       properties:
         everyone:
           type: integer
@@ -42809,6 +42813,51 @@ components:
               staff:
                 type: integer
                 minimum: 0
+        sms:
+          type: object
+          additionalProperties: false
+          description: >
+            Text messages (docs/SMS.md): the distinct guardian phone numbers a text to each audience reaches. One text goes to each phone,
+            however many children the guardian has, and only numbers that can be texted are counted. A `form_levels` entry is the year
+            number only, in the current academic year. Staff and learners are never texted.
+          required:
+            - whole_school
+            - classes
+            - form_levels
+          properties:
+            whole_school:
+              type: integer
+              minimum: 0
+              description: Every guardian with a child at the school (a whole-school notice, or one to parents).
+            classes:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - class_id
+                  - phones
+                properties:
+                  class_id:
+                    type: string
+                    format: uuid
+                  phones:
+                    type: integer
+                    minimum: 0
+            form_levels:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - form_level
+                  - phones
+                properties:
+                  form_level:
+                    type: integer
+                  phones:
+                    type: integer
+                    minimum: 0
     CommunicationsAnnouncement:
       type: object
       additionalProperties: false

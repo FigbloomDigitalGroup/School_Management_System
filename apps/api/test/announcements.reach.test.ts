@@ -268,7 +268,10 @@ describe("announcement reach (W2.18)", () => {
       const reach = await readReach(admin);
       const text = JSON.stringify(reach);
       for (const word of ["Person", "Learner", "Teacher", "Guardian", "0712345678"]) expect(text).not.toContain(word);
-      expect(Object.keys(reach).sort()).toEqual(["classes", "everyone", "form_levels", "roles"]);
+      // `sms` (200, docs/SMS.md) is the same kind of answer for texts: how many distinct phones, never a number
+      expect(Object.keys(reach).sort()).toEqual(["classes", "everyone", "form_levels", "roles", "sms"]);
+      expect(Object.keys(reach.sms).sort()).toEqual(["classes", "form_levels", "whole_school"]);
+      expect(Object.keys(reach.sms.classes[0]).sort()).toEqual(["class_id", "phones"]);
     });
     it("tenant isolation: school B sees none of A's classes, and A's counts do not include B's accounts", async () => {
       const adminB = randomUUID();

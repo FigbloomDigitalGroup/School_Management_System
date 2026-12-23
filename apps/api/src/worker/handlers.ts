@@ -1,9 +1,11 @@
 import { runAbsenceNotice } from "../modules/academics/absenceNotice.js";
+import { processAnnouncementSmsJob } from "../modules/communications/announcementSms.js";
 import { settlePrompt } from "../modules/finance/mpesa.js";
 import { FixedProviderSource, type MpesaProviderSource } from "../modules/finance/mpesaCredentials.js";
 import type { MpesaProvider, StkQueryResult } from "../modules/finance/mpesaProvider.js";
 import type { PushProvider } from "../modules/notifications/pushProvider.js";
 import { processNotificationOutboxJob } from "../modules/notifications/service.js";
+import type { SmsProvider } from "../modules/sms/index.js";
 import type { StorageProvider } from "../modules/storage/storageProvider.js";
 import { processExportJob } from "../modules/reporting/exportService.js";
 import { PermanentJobError, RetryableJobError, type JobHandler } from "./runtime.js";
@@ -25,10 +27,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * attendance.absence_notice (enqueued by the morning register write, 10 minutes later): tells the learner's guardian accounts, in the app,
  * that the learner was marked absent today, but only if the morning mark is still `absent` and the day is still the school's today.
  * Never a text message (docs/SMS.md). See modules/academics/absenceNotice.ts.
+ *
+ * announcement.sms: texts the guardians a published announcement's audience reaches, through the SMS service (the school's monthly limit,
+ * the log, Celcom) and records one `sms` delivery row with counts (modules/communications/announcementSms.ts, docs/SMS.md).
  */
 export function workerHandlers(
   providers: MpesaProvider | MpesaProviderSource,
-  deps?: { pushProvider?: PushProvider; storageProvider?: StorageProvider },
+  deps?: { pushProvider?: PushProvider; storageProvider?: StorageProvider; smsProvider?: SmsProvider },
 ): Record<string, JobHandler> {
   // a single provider (PayHero, a test fake) serves every school; a source finds each school's own Daraja connection (migration 176)
   const source: MpesaProviderSource = "forQuery" in providers ? providers : new FixedProviderSource(providers);
@@ -84,6 +89,9 @@ export function workerHandlers(
     "attendance.absence_notice": async (ctx) => {
       // fenced: a worker that lost the lease must not write the notice (the key also makes a second run tell nobody twice)
       await ctx.fenced((tx) => runAbsenceNotice(tx, { tenantId: ctx.tenantId, payload: ctx.payload }));
+    },
+    "announcement.sms": async (ctx) => {
+      await processAnnouncementSmsJob(ctx, deps?.smsProvider);
     },
     "mpesa.stk_settle": async (ctx) => {
       const paymentId = ctx.payload.paymentId;
