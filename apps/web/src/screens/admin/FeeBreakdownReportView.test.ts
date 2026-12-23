@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { classPagesOf } from "../../lib/classPages";
 import { reportCsv, reportRowCount } from "../../lib/reportOutput";
 import {
-  NO_CLASS, amountText, breakdownClasses, classOf, breakdownColumns, breakdownGroups, breakdownSummary, feeBreakdownSpec, invoicesNotAddingUp,
-  type BreakdownInvoice, type BreakdownLine,
+  NO_CLASS, amountText, breakdownClasses, classOf, breakdownColumns, breakdownGroups, breakdownInvoiceOf, breakdownSummary, feeBreakdownSpec, invoicesNotAddingUp,
+  type BreakdownDetail, type BreakdownInvoice, type BreakdownLine,
 } from "./FeeBreakdownReportView";
 
 const KSH = 100;
@@ -146,6 +146,55 @@ describe("feeBreakdownSpec", () => {
     expect(csv[0]).toBe("Class,Adm no,Learner,Tuition,Meals,Total billed,Paid,Balance");
     expect(csv[1]).toBe('Grade 4,101,Akinyi,"10,000","4,000","14,000",0,"14,000"');
     expect(csv).toHaveLength(2);
+  });
+});
+
+describe("breakdownInvoiceOf: a fee taken off the invoice (migration 205)", () => {
+  const who = { id: "inv-1", admissionNo: "A1", name: "Amani Otieno", cls: "Grade 4" };
+  const apiLine = (id: string, feeItemId: string, name: string, shillings: number): BreakdownDetail["lines"][number] =>
+    ({ id, fee_item_id: feeItemId, name, amount_minor: shillings * KSH, category_name: "Tuition", category_order: 1 });
+  // Tuition 10,000 and Lunch 4,000 billed; Lunch taken off (-4,000); a 500 charge on top: 10,500 billed
+  const detail = (over: Partial<BreakdownDetail> = {}): BreakdownDetail => ({
+    invoice: { charges_minor: 500 * KSH, adjustments_minor: -4_000 * KSH, total_minor: 10_500 * KSH, paid_minor: 2_000 * KSH },
+    lines: [apiLine("l1", "tuition-g4", "Tuition", 10_000), apiLine("l2", "lunch", "Lunch", 4_000)],
+    adjustments: [{ removed_line_id: "l2" }],
+    ...over,
+  });
+
+  it("leaves the taken-off line out of the fee columns and puts its amount back into the adjustments figure", () => {
+    const row = breakdownInvoiceOf(who, detail());
+    expect(row.lines.map((l) => [l.feeItemId, l.amount])).toEqual([["tuition-g4", 10_000 * KSH]]);
+    expect(row).toMatchObject({ id: "inv-1", admissionNo: "A1", name: "Amani Otieno", cls: "Grade 4", charges: 500 * KSH, adjustments: 0, total: 10_500 * KSH, paid: 2_000 * KSH });
+    expect(invoicesNotAddingUp([row])).toBe(0);
+  });
+
+  it("keeps the other changes of the total in the adjustments figure", () => {
+    // a 700 correction down as well: 9,800
+    const row = breakdownInvoiceOf(who, detail({
+      invoice: { charges_minor: 500 * KSH, adjustments_minor: -4_700 * KSH, total_minor: 9_800 * KSH, paid_minor: 0 },
+      adjustments: [{ removed_line_id: "l2" }, { removed_line_id: null }],
+    }));
+    expect(row.adjustments).toBe(-700 * KSH);
+    expect(invoicesNotAddingUp([row])).toBe(0);
+  });
+
+  it("reads an invoice with nothing taken off as it always did", () => {
+    const row = breakdownInvoiceOf(who, detail({
+      invoice: { charges_minor: 0, adjustments_minor: -1_000 * KSH, total_minor: 13_000 * KSH, paid_minor: 0 },
+      adjustments: [{ removed_line_id: null }, {}],
+    }));
+    expect(row.lines.map((l) => l.name)).toEqual(["Tuition", "Lunch"]);
+    expect(row.adjustments).toBe(-1_000 * KSH);
+    expect(invoicesNotAddingUp([row])).toBe(0);
+  });
+
+  it("gives a line with no heading the no-heading values, and a fee taken off no column of its own", () => {
+    const row = breakdownInvoiceOf(who, detail({
+      lines: [{ id: "l1", fee_item_id: "tuition-g4", name: "Tuition", amount_minor: 10_000 * KSH }, apiLine("l2", "lunch", "Lunch", 4_000)],
+    }));
+    expect(row.lines).toEqual([{ feeItemId: "tuition-g4", name: "Tuition", amount: 10_000 * KSH, categoryName: null, categoryOrder: 0 }]);
+    expect(breakdownColumns([row], "fee", feeNameOf).map((c) => c.header)).toEqual(["Tuition"]);
+    expect(breakdownGroups([row], "fee", feeNameOf)[0]!.rows[0]!.total).toBe(10_500 * KSH);
   });
 });
 

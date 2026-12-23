@@ -1,6 +1,6 @@
 import { API_PAGE_LIMIT, apiClient, fetchCollectionPage, isApiError, listAcademicTerms, listAcademicYears, listAllPages } from "@figbloom/shared";
 import { pageIsBeforeRange, type Payer, type ReceivedPayment } from "./CollectionsReportView";
-import type { BreakdownInvoice } from "./FeeBreakdownReportView";
+import { breakdownInvoiceOf, type BreakdownInvoice } from "./FeeBreakdownReportView";
 import type { StatementInvoice, StatementLearner, StatementPayment } from "./FeeStatementReportView";
 import { schoolDateOf } from "./financeReportText";
 
@@ -250,23 +250,8 @@ export async function fetchTermFeeBreakdown(tenantId: string, termId: string, on
   onProgress?.(0, collection.rows.length);
   const invoices = await poolWithProgress(collection.rows, INVOICE_READS_AT_ONCE, async (row): Promise<BreakdownInvoice> => {
     const d = await apiClient().get("/v1/tenants/{tenantId}/finance/invoices/{invoiceId}", { path: { tenantId, invoiceId: row.id }, tenantId });
-    return {
-      id: row.id,
-      admissionNo: row.admissionNo ?? "",
-      name: row.studentName,
-      cls: row.cls,
-      lines: d.lines.map((l) => ({
-        feeItemId: l.fee_item_id,
-        name: l.name,
-        amount: l.amount_minor,
-        categoryName: l.category_name ?? null,
-        categoryOrder: l.category_order ?? 0,
-      })),
-      charges: d.invoice.charges_minor,
-      adjustments: d.invoice.adjustments_minor,
-      total: d.invoice.total_minor,
-      paid: d.invoice.paid_minor,
-    };
+    // a fee taken off the invoice (migration 205) is left out of the fee columns by breakdownInvoiceOf
+    return breakdownInvoiceOf({ id: row.id, admissionNo: row.admissionNo ?? "", name: row.studentName, cls: row.cls }, d);
   }, onProgress);
   return { invoices, feeNameOf: new Map(feeItems.map((i) => [i.id, i.name])) };
 }

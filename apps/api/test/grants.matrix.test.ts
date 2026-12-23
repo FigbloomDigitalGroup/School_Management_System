@@ -311,7 +311,7 @@ const FINANCE_NEVER_UPDATABLE: Array<[string, string[]]> = [
   ["finance_invoices", ["lines_minor", "charges_minor", "adjustments_minor", "total_minor", "paid_minor", "currency", "learner_id", "term_id", "tenant_id"]],
   ["finance_payments", ["amount_minor", "currency", "method", "reference", "msisdn", "invoice_id", "proof_id", "recorded_by", "tenant_id", "applied_minor", "unapplied_minor"]],
   ["finance_invoice_lines", ["amount_minor", "name"]],
-  ["finance_invoice_adjustments", ["to_total_minor", "delta_minor", "reason", "kind", "discount_percent"]],
+  ["finance_invoice_adjustments", ["to_total_minor", "delta_minor", "reason", "kind", "discount_percent", "removed_line_id"]],
   ["jobs", ["tenant_id", "job_type", "payload", "idempotency_key", "enqueued_by_user_id", "attempts", "cancel_reason", "status", "leased_by", "lease_expires_at", "run_after", "last_error_code", "finished_at"]],
 ];
 

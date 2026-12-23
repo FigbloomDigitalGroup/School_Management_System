@@ -1,11 +1,12 @@
 import type { Tx } from "../../db/sql.js";
 import { getTermById } from "../academics/structure.js";
 import { loadRiders, priceRider, type Rider } from "./billingPlan.js";
+import { lineNotTakenOffSql } from "./feeRemovals.js";
 import { toMinor, type InvoiceStatus } from "./money.js";
 
 /**
  * The transport report (docs/handoffs/FEE-STRUCTURE-DESIGN.md, slice 2): per route and per fare band, how many learners ride, what the term
- * BILLED for transport (the live, not voided, invoice lines of transport fees), and the status of those learners' invoices; plus the riders
+ * BILLED for transport (the live, not voided, invoice lines of transport fees that were not taken off, migration 205), and the status of those learners' invoices; plus the riders
  * who cannot be priced. Payments settle an invoice, not a line, so there is no paid figure per route or band: the only paid information is
  * the status of the whole invoice of each learner billed for transport (which also covers the rest of that invoice).
  *
@@ -93,7 +94,7 @@ export async function transportReport(tx: Tx, input: { tenantId: string; termId:
     `SELECT inv.learner_id, sum(ln.amount_minor) AS billed_minor,
             finance_invoice_status(inv.total_minor, inv.paid_minor, inv.due_on, finance_school_today(inv.tenant_id)) AS status
        FROM finance_invoice_lines ln
-       JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.voided_at IS NULL
+       JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.voided_at IS NULL AND ${lineNotTakenOffSql("ln")}
        JOIN finance_fee_items fi ON fi.tenant_id = ln.tenant_id AND fi.id = ln.fee_item_id
        JOIN finance_fees f ON f.tenant_id = fi.tenant_id AND f.id = fi.fee_id AND f.source = 'transport'
       WHERE ln.tenant_id = $1 AND inv.term_id = $2

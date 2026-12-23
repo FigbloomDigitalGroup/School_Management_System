@@ -1,4 +1,5 @@
 import type { Tx } from "../../db/sql.js";
+import { lineNotTakenOffSql } from "../finance/feeRemovals.js";
 import { invoiceLineOrderSql, listInvoices } from "../finance/invoices.js";
 import { CURRENCY, toMinor, type InvoiceStatus } from "../finance/money.js";
 
@@ -21,7 +22,11 @@ export interface ChildInvoice {
   balance_minor: number;
   created_at: string;
   voided_at: string | null;
-  /** In heading order: category headings in the school's order, lines without a category last (category_name null). */
+  /**
+   * In heading order: category headings in the school's order, lines without a category last (category_name null). A fee the school took off
+   * the invoice (migration 205) is left out: the family is not billed it. `lines_minor` (the database's) still counts it and `adjustments_minor`
+   * takes it off again.
+   */
   lines: Array<{ name: string; amount_minor: number; category_name: string | null; category_order: number }>;
   charges: Array<{ amount_minor: number; reason: string; created_at: string }>;
   payments: Array<{
@@ -63,7 +68,7 @@ export async function childFees(tx: Tx, input: { tenantId: string; learnerId: st
     `SELECT l.invoice_id, l.name, l.amount_minor, l.category_name, l.category_order
        FROM finance_invoice_lines l
        JOIN finance_invoices i ON i.tenant_id = l.tenant_id AND i.id = l.invoice_id AND i.learner_id = $3
-      WHERE l.tenant_id = $1 AND l.invoice_id = ANY($2::uuid[])
+      WHERE l.tenant_id = $1 AND l.invoice_id = ANY($2::uuid[]) AND ${lineNotTakenOffSql("l")}
       ORDER BY ${invoiceLineOrderSql("l")}`,
     [input.tenantId, ids, input.learnerId],
   );

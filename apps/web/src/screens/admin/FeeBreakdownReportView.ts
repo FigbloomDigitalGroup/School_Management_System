@@ -2,6 +2,7 @@ import { countryProfile } from "@figbloom/shared";
 import type { ReportColumn, ReportGroup, ReportSpec } from "../../lib/reportOutput";
 import { OTHER_HEADING } from "../../lib/feeLineGroups";
 import { compareClassNames, countOf } from "./financeReportText";
+import { takenOffLineIds } from "./InvoiceActionsView";
 
 /**
  * Fee breakdown for one term: every learner billed, a row each, with what their invoice charged for each fee (or each fee heading), the charges
@@ -65,6 +66,51 @@ export interface BreakdownRow {
 export interface BreakdownGroup {
   cls: string;
   rows: BreakdownRow[];
+}
+
+/** The learner and class a breakdown row names: the Fees page's own row for the invoice (financeReportData reads it). */
+export interface BreakdownWho {
+  id: string;
+  admissionNo: string;
+  name: string;
+  cls: string;
+}
+
+/** The parts of the API's invoice read (invoice, lines and the changes of the total) a breakdown row is made from. */
+export interface BreakdownDetail {
+  invoice: { charges_minor: number; adjustments_minor: number; total_minor: number; paid_minor: number };
+  lines: ReadonlyArray<{ id: string; fee_item_id: string; name: string; amount_minor: number; category_name?: string | null; category_order?: number }>;
+  /** `removed_line_id` (migration 205) names the line a fee taken off took off; it may be missing from a hand-built change. */
+  adjustments: ReadonlyArray<{ removed_line_id?: string | null }>;
+}
+
+/**
+ * One invoice as a breakdown row is made from it. A fee taken off an invoice (migration 205) stays among the invoice's lines, billed, and one
+ * change of the total takes its amount off again (the invoice's adjustments figure holds that negative amount). It is not billed, so it is not in
+ * a fee column: the line is left out and its amount goes back into the adjustments figure, which keeps the fee columns, charges and adjustments
+ * adding up to the total billed.
+ */
+export function breakdownInvoiceOf(who: BreakdownWho, d: BreakdownDetail): BreakdownInvoice {
+  const takenOff = takenOffLineIds(d.adjustments);
+  const billed = d.lines.filter((l) => !takenOff.has(l.id));
+  const takenOffMinor = d.lines.reduce((n, l) => n + (takenOff.has(l.id) ? l.amount_minor : 0), 0);
+  return {
+    id: who.id,
+    admissionNo: who.admissionNo,
+    name: who.name,
+    cls: who.cls,
+    lines: billed.map((l) => ({
+      feeItemId: l.fee_item_id,
+      name: l.name,
+      amount: l.amount_minor,
+      categoryName: l.category_name ?? null,
+      categoryOrder: l.category_order ?? 0,
+    })),
+    charges: d.invoice.charges_minor,
+    adjustments: d.invoice.adjustments_minor + takenOffMinor,
+    total: d.invoice.total_minor,
+    paid: d.invoice.paid_minor,
+  };
 }
 
 const headingOf = (l: Pick<BreakdownLine, "categoryName">): string | null => {
@@ -181,7 +227,7 @@ export function amountText(minor: number, country: string): string {
 }
 
 export const FEE_BREAKDOWN_NOTE =
-  "Each fee column is what the learner's invoice for the term charged for that fee. Other charges are those added to an invoice after billing; adjustments are changes made to an invoice's total. The fee columns, other charges and adjustments add up to Total billed. Paid is for the whole invoice: a payment settles an invoice, not a fee, so no paid figure exists per fee. Balance is billed less paid, never below nothing. Class is the learner's class now. Cancelled invoices are left out.";
+  "Each fee column is what the learner's invoice for the term charged for that fee. Other charges are those added to an invoice after billing; adjustments are changes made to an invoice's total (a fee taken off an invoice is not in its fee column). The fee columns, other charges and adjustments add up to Total billed. Paid is for the whole invoice: a payment settles an invoice, not a fee, so no paid figure exists per fee. Balance is billed less paid, never below nothing. Class is the learner's class now. Cancelled invoices are left out.";
 
 export function feeBreakdownSpec(input: {
   invoices: readonly BreakdownInvoice[];
