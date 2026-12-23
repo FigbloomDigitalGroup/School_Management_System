@@ -84,13 +84,26 @@ export type OldFile =
 /** A header cell as it is compared: lower case, one space between words. */
 const headerKey = (h: string) => h.replace(/^\uFEFF/, "").toLowerCase().replace(/\s+/g, " ").trim();
 
+/**
+ * What the transport report's admission number column may be called: the old system writes "ADM"; a school that saved the report as CSV
+ * and renamed that column to match Figbloom's templates (admission_no) has the same report.
+ */
+const TRANSPORT_ADMISSION_HEADERS = ["adm", "adm no", "admission_no", "admission no", "admission_number", "admission number"];
+
+/** Where the transport report's admission number is, or -1. */
+function transportAdmissionAt(keys: readonly string[]): number {
+  return keys.findIndex((k) => TRANSPORT_ADMISSION_HEADERS.includes(k));
+}
+
 /** Which of the three exports these rows are (by the header row), or null. */
 export function recogniseOldFile(rows: readonly string[][]): OldFileKind | null {
-  const header = new Set((rows[0] ?? []).map(headerKey));
+  const keys = (rows[0] ?? []).map(headerKey);
+  const header = new Set(keys);
   // The CSV export names the column admission_no; the same list saved as .xlsx names it admission_number.
   if ((header.has("admission_no") || header.has("admission_number")) && header.has("guardian_1_name")) return "students";
+  // Before the ledger: the transport report also has "Student Name" and a "(Billed)" column, and may have its ADM column renamed "ADM No".
+  if (transportAdmissionAt(keys) >= 0 && header.has("route / stage") && header.has("way")) return "transport";
   if (header.has("adm no") && header.has("student name") && [...header].some((h) => h.endsWith("(billed)"))) return "ledger";
-  if (header.has("adm") && header.has("route / stage") && header.has("way")) return "transport";
   return null;
 }
 
@@ -286,7 +299,7 @@ export function tripOf(raw: string): Trip | null {
 
 function readTransport(rows: readonly string[][]): OldFile {
   const keys = rows[0]!.map(headerKey);
-  const admAt = keys.indexOf("adm");
+  const admAt = transportAdmissionAt(keys);
   const nameAt = keys.indexOf("student name");
   const stageAt = keys.indexOf("route / stage");
   const wayAt = keys.indexOf("way");

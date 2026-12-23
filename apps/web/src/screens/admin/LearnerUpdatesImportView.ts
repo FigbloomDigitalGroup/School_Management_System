@@ -1,9 +1,12 @@
-import { LEARNER_UPDATES_MAX_CHANGES, type LearnerUpdatesGroup, type LearnerUpdatesImportPreview, type LearnerUpdatesImportResult } from "@figbloom/shared";
+import { LEARNER_UPDATES_COLUMNS, LEARNER_UPDATES_MAX_CHANGES, type LearnerUpdatesGroup, type LearnerUpdatesImportPreview, type LearnerUpdatesImportResult } from "@figbloom/shared";
+import type { OldFileKind } from "../../lib/oldSystem/oldSystemFiles";
 
 /**
  * The words of the "Update learners from CSV" and "Import bus riders" dialog, apart from the dialog so they can be tested. Everything
  * here describes what the API's check (`POST .../imports/learner-updates/preview`) found; nothing is decided on this side. Which rows
- * are right, what is a change and what is only a notice is the API's (apps/api/docs/LEARNER-UPDATES-CSV-IMPORT.md).
+ * are right, what is a change and what is only a notice is the API's (apps/api/docs/LEARNER-UPDATES-CSV-IMPORT.md). The one thing the
+ * dialog looks at itself is the file's header: one of the old system's own exports is pointed to Import from the old system instead of
+ * being checked, and a refused column is said in plain words.
  */
 
 /** "all" is the People page's import of any learner information; "bus" is the Fleet page's, which offers only the bus columns. */
@@ -181,6 +184,56 @@ export function applyFailureText(mode: LearnerUpdatesMode, status: number | null
     return "The school's records changed since the file was checked (or the check ran out), so nothing was updated. Choose the file again to check it again.";
   }
   return `${mode === "bus" ? "Import" : "Update"} failed: ${message}`;
+}
+
+// ---------------------------------------------------------------- a file this import cannot read as it is
+
+/** Every column the import reads: admission_no and each group's (the shared client's list, which is the API's). */
+const KNOWN_COLUMNS: ReadonlySet<string> = new Set(["admission_no", ...Object.values(LEARNER_UPDATES_COLUMNS).flat()]);
+
+/** The most column names said in one sentence; the rest are counted. */
+const MAX_NAMED_COLUMNS = 8;
+
+/**
+ * The API refuses a file with a column it does not read, naming only the first, in lower case ("Unsupported CSV header column: student
+ * name"). This says it in plain words, with every such column of the file as the file spells it, so they can all be deleted at once.
+ * `header` is the file's first row; any other message comes back as it is.
+ */
+export function unknownColumnsText(mode: LearnerUpdatesMode, header: readonly string[], message: string): string {
+  const m = /^Unsupported CSV header column: (.+?)(?: \((.+)\))?$/.exec(message.trim());
+  if (!m) return message;
+  const fromFile = header.map((h) => h.replace(/^\uFEFF/, "").trim()).filter((h) => h !== "" && !KNOWN_COLUMNS.has(h.toLowerCase()));
+  const unknown = fromFile.length > 0 ? fromFile : [m[1]!];
+  const named = unknown.slice(0, MAX_NAMED_COLUMNS).map((c) => `"${c}"`);
+  if (unknown.length > MAX_NAMED_COLUMNS) named.push(`${(unknown.length - MAX_NAMED_COLUMNS).toLocaleString()} more`);
+  const one = unknown.length === 1;
+  const which = `This file has ${one ? "a column" : "columns"} this import doesn't read: ${list(named)}.`;
+  const health = m[2] && /health/i.test(m[2]) ? " Health information is not imported." : "";
+  const reads = mode === "bus"
+    ? " It reads admission_no, route, stop and trip (the template has them)."
+    : " Download the template to see the columns it reads.";
+  return `${which}${health}${reads} Delete the other ${one ? "column" : "columns"} and choose the file again. Nothing was changed.`;
+}
+
+/** What each of the old system's exports holds that Import from the old system brings in, when it is chosen here instead. */
+const OLD_FILE_TEXT: Record<OldFileKind, string> = {
+  transport:
+    "This is the old system's transport report. Its \"Route / Stage\" is a fare stage (a list of areas), not one of the school's routes and stops, so it can't be imported here as it is. Import from the old system reads it as it is: you match each stage to a route and stop once, and its riders are put on the bus.",
+  students:
+    "This is the old system's students and parents list, which can't be imported here as it is. Import from the old system reads it as it is: it adds the learners who are not in yet, their parents and guardians, and details such as religion and date of birth.",
+  ledger:
+    "This is the old system's invoice ledger, which can't be imported here. Import from the old system reads it as it is: the activities and bus charges on it, and (with the students and parents list) the balances owed from before this term.",
+};
+
+/**
+ * A file that is one of the old system's own exports (recognised by its header, lib/oldSystem/oldSystemFiles.ts) is not sent to the check:
+ * the dialog says what it is and where it is read. `canOpen`: the person may open Import from the old system (it is a People page).
+ */
+export function oldSystemFileText(kind: OldFileKind, canOpen: boolean): string {
+  const where = canOpen
+    ? " Nothing was changed."
+    : " Nothing was changed. Import from the old system is on the People page: ask an administrator who can open People.";
+  return `${OLD_FILE_TEXT[kind]}${where}`;
 }
 
 /** The toast after an import. */

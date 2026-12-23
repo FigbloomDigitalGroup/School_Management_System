@@ -5,9 +5,11 @@ import {
 } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
+import { recogniseOldFile, type OldFileKind } from "../../lib/oldSystem/oldSystemFiles";
+import { parseCsvText } from "../../lib/oldSystem/tableFiles";
 import {
   APPLYING_NOTE, applyFailureText, applyLabel, canImport, changesLine, errorLines, errorsNote, groupsLine, modeText, noticeLines, noticesNote, nothingToChange,
-  otherGroupsNote, readyLine, sampleNote, summaryLines, type LearnerUpdatesMode,
+  oldSystemFileText, otherGroupsNote, readyLine, sampleNote, summaryLines, unknownColumnsText, type LearnerUpdatesMode,
 } from "./LearnerUpdatesImportView";
 
 function downloadTemplate(mode: LearnerUpdatesMode): void {
@@ -27,19 +29,23 @@ function downloadTemplate(mode: LearnerUpdatesMode): void {
  * activities and boarding house ("all", on the People page), or only the bus ("bus", on the Fleet page). One row is one learner, found by
  * admission number. The API checks the whole file when it is chosen (nothing is changed by that) and refuses to import a file with any
  * problem, so there is never a half-finished import to clean up. What the API checks and decides is in
- * apps/api/docs/LEARNER-UPDATES-CSV-IMPORT.md; this dialog only shows it.
+ * apps/api/docs/LEARNER-UPDATES-CSV-IMPORT.md; this dialog only shows it. One of the old system's own exports (its transport report, say,
+ * saved as CSV) is not sent to the check: the dialog says what it is and offers Import from the old system, which reads it as it is.
+ * `onOpenOldSystemImport` is given only to someone who may open that page.
  */
-export function ImportLearnerUpdatesModal({ tenantId, mode, onClose, onImported }: {
+export function ImportLearnerUpdatesModal({ tenantId, mode, onClose, onImported, onOpenOldSystemImport }: {
   tenantId: string;
   mode: LearnerUpdatesMode;
   onClose: () => void;
   onImported: (result: LearnerUpdatesImportResult) => void;
+  onOpenOldSystemImport?: () => void;
 }) {
   const text = modeText(mode);
   const [fileName, setFileName] = useState("");
   const [checking, setChecking] = useState(false);
   const [preview, setPreview] = useState<LearnerUpdatesImportPreview | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [oldFile, setOldFile] = useState<OldFileKind | null>(null);
   const [importing, setImporting] = useState(false);
   // Open until a file is chosen, then folded so the check's result shows without scrolling (on a phone the rules fill the screen).
   const [helpOpen, setHelpOpen] = useState(true);
@@ -55,13 +61,23 @@ export function ImportLearnerUpdatesModal({ tenantId, mode, onClose, onImported 
     setHelpOpen(false);
     setPreview(null);
     setProblem(null);
+    setOldFile(null);
     setChecking(true);
     const reader = new FileReader();
     reader.onerror = () => { if (choice.current === mine) { setChecking(false); setProblem("That file could not be read."); } };
     reader.onload = () => {
-      apiPreviewLearnerUpdatesImport(tenantId, String(reader.result ?? ""))
+      if (choice.current !== mine) return;
+      const csv = String(reader.result ?? "");
+      const header = parseCsvText(csv)[0] ?? [];
+      const old = recogniseOldFile([header]);
+      if (old) {
+        setOldFile(old);
+        setChecking(false);
+        return;
+      }
+      apiPreviewLearnerUpdatesImport(tenantId, csv)
         .then((p) => { if (choice.current === mine) setPreview(p); })
-        .catch((err: unknown) => { if (choice.current === mine) setProblem(peopleErrorText(err)); })
+        .catch((err: unknown) => { if (choice.current === mine) setProblem(unknownColumnsText(mode, header, peopleErrorText(err))); })
         .finally(() => { if (choice.current === mine) setChecking(false); });
     };
     reader.readAsText(file);
@@ -137,6 +153,13 @@ export function ImportLearnerUpdatesModal({ tenantId, mode, onClose, onImported 
         {checking && <p className="text-[12.5px] text-ink-muted" role="status">Checking the file…</p>}
         {importing && <p className="text-[12.5px] text-ink-muted" role="status">{APPLYING_NOTE}</p>}
         {problem && <p role="alert" className="rounded-md bg-warn-bg px-3 py-2 text-[12.5px] text-warn-ink">{problem}</p>}
+
+        {oldFile && (
+          <div role="alert" aria-label="A file from the old system" className="grid justify-items-start gap-2.5 rounded-md bg-warn-bg px-3 py-2.5">
+            <p className="text-[12.5px] text-warn-ink">{oldSystemFileText(oldFile, !!onOpenOldSystemImport)}</p>
+            {onOpenOldSystemImport && <Button onClick={onOpenOldSystemImport}>Open Import from the old system</Button>}
+          </div>
+        )}
 
         {preview && (
           <>

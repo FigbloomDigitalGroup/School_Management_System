@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { LEARNER_UPDATES_MAX_CHANGES, type LearnerUpdatesImportPreview, type LearnerUpdatesImportResult } from "@figbloom/shared";
 import {
   APPLYING_NOTE, applyFailureText, applyLabel, canImport, changesLine, errorLines, errorsNote, groupsLine, messageLine, modeText, noticeLines, noticesNote, nothingToChange,
-  otherGroupsNote, readyLine, resultMessage, sampleNote, summaryLines,
+  oldSystemFileText, otherGroupsNote, readyLine, resultMessage, sampleNote, summaryLines, unknownColumnsText,
 } from "./LearnerUpdatesImportView";
+import { parseCsvText } from "../../lib/oldSystem/tableFiles";
+import { recogniseOldFile } from "../../lib/oldSystem/oldSystemFiles";
 
 const SUMMARY = { learners_changed: 0, unchanged_rows: 0, details_changed: 0, class_placed: 0, bus_set: 0, activities_added: 0, houses_allocated: 0 };
 const preview = (over: Partial<LearnerUpdatesImportPreview> = {}, summary: Partial<LearnerUpdatesImportPreview["summary"]> = {}): LearnerUpdatesImportPreview => ({
@@ -216,5 +218,62 @@ describe("resultMessage", () => {
   it("says that a replay did nothing new, and that nothing changed when nothing did", () => {
     expect(resultMessage(result({ learners_changed: 25, bus_set: 25, replayed: true }))).toBe("This file was already imported.");
     expect(resultMessage(result())).toBe("Nothing needed changing.");
+  });
+});
+
+describe("unknownColumnsText", () => {
+  // The old system's transport report with ADM renamed admission_no, as a school saved it (BOM and all): the API names only "student name".
+  const header = ["\uFEFFadmission_no", "Student Name", "Class (Billed)", "Route / Stage", "Way", "Invoiced", "Paid", "Balance", "%"];
+
+  it("names every column the import does not read, as the file spells them, and says what to do", () => {
+    const text = unknownColumnsText("bus", header, "Unsupported CSV header column: student name");
+    expect(text).toBe(
+      'This file has columns this import doesn\'t read: "Student Name", "Class (Billed)", "Route / Stage", "Way", "Invoiced", "Paid", "Balance" and "%". It reads admission_no, route, stop and trip (the template has them). Delete the other columns and choose the file again. Nothing was changed.',
+    );
+    expect(text).not.toContain("admission_no\"");
+  });
+
+  it("in the People dialog points to the template; one column is said in the singular; columns it reads are never named", () => {
+    expect(unknownColumnsText("all", ["admission_no", "Route", "Mobile", "full_name"], "Unsupported CSV header column: mobile")).toBe(
+      'This file has a column this import doesn\'t read: "Mobile". Download the template to see the columns it reads. Delete the other column and choose the file again. Nothing was changed.',
+    );
+  });
+
+  it("keeps the API's health note, counts the columns past eight, and falls back to the API's column when the header says nothing", () => {
+    expect(unknownColumnsText("all", ["admission_no", "allergies"], "Unsupported CSV header column: allergies (health information is not imported)")).toContain(
+      '"allergies". Health information is not imported. Download the template',
+    );
+    const many = ["admission_no", ...Array.from({ length: 10 }, (_, i) => `x${i + 1}`)];
+    expect(unknownColumnsText("bus", many, "Unsupported CSV header column: x1")).toContain('"x7", "x8" and 2 more.');
+    expect(unknownColumnsText("bus", [], "Unsupported CSV header column: student name")).toContain('doesn\'t read: "student name".');
+  });
+
+  it("leaves any other message as it is", () => {
+    expect(unknownColumnsText("bus", header, "CSV header missing required column: admission_no")).toBe("CSV header missing required column: admission_no");
+    expect(unknownColumnsText("bus", header, "The server took too long to answer. Try again.")).toBe("The server took too long to answer. Try again.");
+  });
+});
+
+describe("oldSystemFileText", () => {
+  it("says the old system's transport report is read by Import from the old system, which matches stages to routes and stops", () => {
+    const text = oldSystemFileText("transport", true);
+    expect(text).toContain("old system's transport report");
+    expect(text).toContain("match each stage to a route and stop");
+    expect(text).toMatch(/Nothing was changed\.$/);
+    expect(text).not.toContain("ask an administrator");
+  });
+
+  it("names each of the old system's files, and tells someone who cannot open People who can", () => {
+    expect(oldSystemFileText("students", true)).toContain("students and parents list");
+    expect(oldSystemFileText("ledger", true)).toContain("invoice ledger");
+    expect(oldSystemFileText("transport", false)).toMatch(/on the People page: ask an administrator who can open People\.$/);
+  });
+
+  it("the file from the screenshot is recognised by its header alone (what the dialog reads before sending anything)", () => {
+    const csv = '\uFEFFadmission_no,Student Name,Class (Billed),Route / Stage,Way,Invoiced,Paid,Balance,%\r\nTST-1,Test Learner,Grade 5,"STAGE A,STAGE B",Both Ways,4000,0,4000,0\r\nGRAND TOTALS,,,,,4000,0,4000,0\r\n';
+    expect(recogniseOldFile([parseCsvText(csv)[0]!])).toBe("transport");
+    // the template and any Figbloom update file are not the old system's
+    expect(recogniseOldFile([parseCsvText("admission_no,route,stop,trip\r\n4501,Route 2,Kahawa,two way")[0]!])).toBeNull();
+    expect(recogniseOldFile([parseCsvText("admission_no,full_name,class,route,stop,trip,activities,house,bed")[0]!])).toBeNull();
   });
 });
