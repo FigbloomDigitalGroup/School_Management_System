@@ -60,4 +60,11 @@ describe("the end of a phone-only sign-up", () => {
     expect(out).toContain("could not text the login ID");
     expect(out).toContain("write it down");
   });
+
+  it("a driver invited by text: no school name is known, so the heading says only that they are in (migration 204)", () => {
+    const out = text(done({ schoolName: undefined, loginId: "DR-0007" }));
+    expect(out).toContain("You are in");
+    expect(out).not.toContain("You are in at");
+    expect(out).toContain("Your login ID: DR-0007 · School code: gate-test");
+  });
 });
