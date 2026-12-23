@@ -16,6 +16,8 @@ import type { components } from "./schema";
  *  - Selling takes an Idempotency-Key. A screen that keeps the same key for one open sale dialog can retry a double click or a dropped
  *    connection without selling twice: the API answers the same lines.
  *  - Stock is not tracked.
+ *  - Uniform ORDERS (migration 191): uniform chosen for a learner before it is billed. Staff say what a learner is to have; it is billed once, by the
+ *    next Bill term run for the current term, or at once by `apiBillUniformOrders` for a learner who already has an invoice this term.
  */
 
 export type ApiUniformItem = components["schemas"]["FinanceUniformItem"];
@@ -24,6 +26,8 @@ export type ApiUniformSold = components["schemas"]["FinanceUniformSold"];
 export type ApiUniformVoided = components["schemas"]["FinanceUniformVoided"];
 export type ApiUniformReport = components["schemas"]["FinanceUniformReport"];
 export type ApiSaleInvoice = components["schemas"]["FinanceInvoice"];
+export type ApiUniformOrder = components["schemas"]["FinanceUniformOrder"];
+export type ApiUniformOrderStatus = ApiUniformOrder["status"];
 
 /** The most lines one sale can have, and the most of one item (the API's limits). */
 export const UNIFORM_SALE_MAX_LINES = 30;
@@ -50,6 +54,10 @@ export function uniformRefusalText(err: unknown): string | null {
   }
   if (err.code === "conflict") {
     if (/already voided/i.test(m)) return "That uniform sale was already cancelled. Refresh to see it.";
+    if (/order is already billed/i.test(m)) return "That uniform was already billed to the family. Cancel its sale instead.";
+    if (/order is already cancelled/i.test(m)) return "That uniform order was already cancelled. Refresh to see it.";
+    if (/archived learner/i.test(m)) return "This learner is archived, so uniform cannot be ordered for them.";
+    if (/changed by someone else/i.test(m) || /changed while it was being billed/i.test(m)) return "Someone else changed this learner's uniform at the same moment. Refresh and try again.";
     if (/already paid for/i.test(m)) return "The family has already paid past what would remain on the invoice, so this sale can't be cancelled.";
     if (/already on the price list/i.test(m)) return "That item and size is already on the price list for the same learners.";
     if (/at most \d+ items/i.test(m)) return "The price list is full. Take items off it before adding more.";
@@ -59,6 +67,8 @@ export function uniformRefusalText(err: unknown): string | null {
       return "Bill the term for this learner first. Uniform is added to the learner's invoice for the current term, and this learner has none yet.";
     }
     if (/no longer on the price list/i.test(m)) return `${m}. Refresh the price list and choose again.`;
+    if (/no uniform waiting/i.test(m)) return "This learner has no uniform waiting to be billed. Refresh to see what is left.";
+    if (/no current term/i.test(m)) return "The school has no current term yet. Set one before ordering uniform.";
   }
   return null;
 }
@@ -256,6 +266,93 @@ export async function apiVoidUniformSale(saleId: string, reason: string, tenantI
       body: { reason: text },
       tenantId: tid,
     });
+  } catch (err) {
+    return uniformRefusal(err);
+  }
+}
+
+// ---------------------------------------------------------------- orders (chosen before billing)
+
+export interface UniformOrderFilter {
+  learnerId?: string;
+  /** `waiting`: not billed and not cancelled. Left out: every order. */
+  status?: ApiUniformOrderStatus;
+}
+
+/** Uniform orders, newest first (every page). A waiting order shows the price list's price today; a billed one the price it was sold at. */
+export async function apiListUniformOrders(filter: UniformOrderFilter = {}, tenantId?: string): Promise<ApiUniformOrder[]> {
+  const tid = tenantIdOrThrow(tenantId);
+  return listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/finance/uniform/orders", {
+      path: { tenantId: tid },
+      query: {
+        ...(filter.learnerId ? { learner_id: filter.learnerId } : {}),
+        ...(filter.status ? { status: filter.status } : {}),
+        limit: API_PAGE_LIMIT,
+        cursor,
+      },
+      tenantId: tid,
+    });
+    return { items: r.uniform_orders, page: r.page };
+  });
+}
+
+export interface UniformOrderInput {
+  learnerId: string;
+  /**
+   * The WHOLE set of waiting orders the learner is to have afterwards: an item left out is cancelled, an item already waiting takes the new
+   * quantity, a new item is added. An empty list cancels everything waiting. One line per item, 30 lines at most, a quantity of 1 to 20 each.
+   */
+  lines: ReadonlyArray<{ uniformItemId: string; quantity: number }>;
+}
+
+/** What is wrong with a set of orders before it is sent, in words, or null (an empty set is fine: it clears the learner's waiting uniform). */
+export function uniformOrderProblem(input: Pick<UniformOrderInput, "lines">): string | null {
+  if (input.lines.length > UNIFORM_SALE_MAX_LINES) return `A learner can have at most ${UNIFORM_SALE_MAX_LINES} items on order.`;
+  return input.lines.length === 0 ? null : uniformSaleProblem(input);
+}
+
+/** Says what uniform a learner is to be billed. Nothing goes on an invoice yet. Gives the learner's waiting orders as they are now. */
+export async function apiPutUniformOrders(input: UniformOrderInput, tenantId?: string): Promise<ApiUniformOrder[]> {
+  const tid = tenantIdOrThrow(tenantId);
+  const bad = uniformOrderProblem(input);
+  if (bad) throw new Error(bad);
+  try {
+    const r = await apiClient().put("/v1/tenants/{tenantId}/finance/uniform/orders/learners/{learnerId}", {
+      path: { tenantId: tid, learnerId: input.learnerId },
+      body: { lines: input.lines.map((l) => ({ uniform_item_id: l.uniformItemId, quantity: l.quantity })) },
+      tenantId: tid,
+    });
+    return r.uniform_orders;
+  } catch (err) {
+    return uniformRefusal(err);
+  }
+}
+
+/**
+ * Bills what is waiting for a learner onto their live invoice for the current term, now: for a learner a term run skipped because they were
+ * already invoiced. Gives the sales and the invoice as it is now. Refused in words when nothing is waiting or the learner has no invoice yet.
+ * Keep the same key for one click so a retry cannot bill twice.
+ */
+export async function apiBillUniformOrders(learnerId: string, opts: { idempotencyKey?: string } = {}, tenantId?: string): Promise<ApiUniformSold> {
+  const tid = tenantIdOrThrow(tenantId);
+  try {
+    return await apiClient().post("/v1/tenants/{tenantId}/finance/uniform/orders/learners/{learnerId}/bill", {
+      path: { tenantId: tid, learnerId },
+      tenantId: tid,
+      idempotencyKey: opts.idempotencyKey ?? newIdempotencyKey(),
+    });
+  } catch (err) {
+    return uniformRefusal(err);
+  }
+}
+
+/** Cancels one waiting order. A billed order is not cancelled this way: its sale is cancelled instead. */
+export async function apiCancelUniformOrder(orderId: string, tenantId?: string): Promise<ApiUniformOrder> {
+  const tid = tenantIdOrThrow(tenantId);
+  try {
+    const r = await apiClient().post("/v1/tenants/{tenantId}/finance/uniform/orders/{orderId}/cancel", { path: { tenantId: tid, orderId }, tenantId: tid });
+    return r.uniform_order;
   } catch (err) {
     return uniformRefusal(err);
   }

@@ -5,8 +5,9 @@ import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { isApiError } from "./errors";
 import { createMemoryTokenStore } from "./tokenStore";
 import {
-  apiCreateUniformItem, apiFetchInvoiceForSale, apiFetchUniformReport, apiListUniformItems, apiListUniformSales, apiSellUniform, apiUpdateUniformItem, apiVoidUniformSale,
-  uniformRefusalText, uniformSaleProblem,
+  apiBillUniformOrders, apiCancelUniformOrder, apiCreateUniformItem, apiFetchInvoiceForSale, apiFetchUniformReport, apiListUniformItems, apiListUniformOrders, apiListUniformSales,
+  apiPutUniformOrders, apiSellUniform, apiUpdateUniformItem, apiVoidUniformSale,
+  uniformOrderProblem, uniformRefusalText, uniformSaleProblem,
 } from "./uniformApi";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -247,6 +248,76 @@ describe("cancelling a uniform sale on the API", () => {
 
     boot({ [route]: refused("not_found", 404, "Uniform sale not found") });
     await expect(apiVoidUniformSale(SALE1, "Wrong size")).rejects.toThrow("sale could not be found");
+  });
+});
+
+describe("uniform orders on the API (chosen before billing)", () => {
+  const ORDER1 = "a0000001-1111-4111-8111-111111111111";
+  const order = (o: Record<string, unknown> = {}) => ({
+    id: ORDER1, learner_id: L1, admission_no: "ADM-101", learner_name: "Amina Otieno", class_name: "Grade 4", uniform_item_id: IT1, item_name: "Track suit", size_label: "32-34",
+    quantity: 1, unit_minor: 280_000, total_minor: 280_000, item_active: true, status: "waiting", created_at: "2026-05-02T08:00:00Z", billed_at: null, sale_id: null,
+    cancelled_at: null, invoiced_this_term: false, ...o,
+  });
+
+  it("lists orders, narrowed by learner and status, and follows the pages", async () => {
+    boot({
+      [`GET ${F}/uniform/orders`]: (call) =>
+        call.query.get("cursor") ? { body: { uniform_orders: [order({ id: "a0000002-1111-4111-8111-111111111111" })], page: page() } } : { body: { uniform_orders: [order()], page: page("next") } },
+    });
+    const all = await apiListUniformOrders({ learnerId: L1, status: "waiting" });
+    expect(all).toHaveLength(2);
+    const calls = api.callsTo(`GET ${F}/uniform/orders`);
+    expect(calls.map((c) => [c.query.get("learner_id"), c.query.get("status")])).toEqual([[L1, "waiting"], [L1, "waiting"]]);
+    await apiListUniformOrders();
+    expect(api.callsTo(`GET ${F}/uniform/orders`).at(-1)!.query.get("status")).toBeNull();
+  });
+
+  it("sends the whole set of lines for a learner (item and quantity, never an amount), and an empty set to clear it", async () => {
+    boot({ [`PUT ${F}/uniform/orders/learners/${L1}`]: { body: { uniform_orders: [order()] } } });
+    const out = await apiPutUniformOrders({ learnerId: L1, lines: [{ uniformItemId: IT1, quantity: 2 }, { uniformItemId: IT2, quantity: 1 }] });
+    expect(out).toHaveLength(1);
+    expect(api.callsTo(`PUT ${F}/uniform/orders/learners/${L1}`)[0]!.body).toEqual({ lines: [{ uniform_item_id: IT1, quantity: 2 }, { uniform_item_id: IT2, quantity: 1 }] });
+    await apiPutUniformOrders({ learnerId: L1, lines: [] });
+    expect(api.callsTo(`PUT ${F}/uniform/orders/learners/${L1}`)[1]!.body).toEqual({ lines: [] });
+  });
+
+  it("refuses a repeated item or a quantity outside 1 to 20 before asking the API, but not an empty set", async () => {
+    boot({ [`PUT ${F}/uniform/orders/learners/${L1}`]: { body: { uniform_orders: [] } } });
+    await expect(apiPutUniformOrders({ learnerId: L1, lines: [{ uniformItemId: IT1, quantity: 1 }, { uniformItemId: IT1, quantity: 2 }] })).rejects.toThrow("once");
+    await expect(apiPutUniformOrders({ learnerId: L1, lines: [{ uniformItemId: IT1, quantity: 0 }] })).rejects.toThrow("1 to 20");
+    await expect(apiPutUniformOrders({ learnerId: L1, lines: [{ uniformItemId: IT1, quantity: 21 }] })).rejects.toThrow("1 to 20");
+    expect(api.calls).toHaveLength(0);
+    expect(uniformOrderProblem({ lines: [] })).toBeNull();
+    expect(uniformOrderProblem({ lines: Array.from({ length: 31 }, (_, i) => ({ uniformItemId: `${i}`, quantity: 1 })) })).toContain("at most 30");
+  });
+
+  it("bills a learner's waiting orders now with an Idempotency-Key, and keeps the key it was given", async () => {
+    const sold = { uniform_sales: [sale()], invoice: invoice() };
+    boot({ [`POST ${F}/uniform/orders/learners/${L1}/bill`]: { status: 201, body: sold } });
+    const out = await apiBillUniformOrders(L1);
+    expect(out.invoice.id).toBe(INV1);
+    await apiBillUniformOrders(L1, { idempotencyKey: "key-9" });
+    await apiBillUniformOrders(L1, { idempotencyKey: "key-9" });
+    const keys = api.callsTo(`POST ${F}/uniform/orders/learners/${L1}/bill`).map((c) => c.headers["idempotency-key"]);
+    expect(keys[0]).toBeTruthy();
+    expect(keys.slice(1)).toEqual(["key-9", "key-9"]);
+  });
+
+  it("cancels one waiting order", async () => {
+    boot({ [`POST ${F}/uniform/orders/${ORDER1}/cancel`]: { body: { uniform_order: order({ status: "cancelled", cancelled_at: "2026-05-03T08:00:00Z" }) } } });
+    expect((await apiCancelUniformOrder(ORDER1)).status).toBe("cancelled");
+  });
+
+  it("says in words why a request was refused", async () => {
+    boot({
+      [`POST ${F}/uniform/orders/learners/${L1}/bill`]: refused("validation_error", 422, "This learner has no uniform waiting to be billed"),
+      [`POST ${F}/uniform/orders/${ORDER1}/cancel`]: refused("conflict", 409, "This uniform order is already billed; void its sale instead"),
+      [`PUT ${F}/uniform/orders/learners/${L1}`]: refused("forbidden", 403),
+    });
+    await expect(apiBillUniformOrders(L1)).rejects.toThrow("no uniform waiting to be billed");
+    await expect(apiCancelUniformOrder(ORDER1)).rejects.toThrow("already billed to the family");
+    await expect(apiPutUniformOrders({ learnerId: L1, lines: [{ uniformItemId: IT1, quantity: 1 }] })).rejects.toThrow("can't sell uniform");
+    expect(uniformRefusalText(Object.assign(new Error("x"), {}))).toBeNull();
   });
 });
 
