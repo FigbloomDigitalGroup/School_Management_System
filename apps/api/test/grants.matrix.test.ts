@@ -117,6 +117,8 @@ const EXPECTED: Record<string, string[]> = {
   // (the limit is written only by the platform_sms_limit_set definer, so a school can never raise its own).
   sms_messages: ["INSERT", "SELECT"],
   sms_settings: ["SELECT"],
+  // Migration 211 (a school's own SMS account): read-only for the runtime roles (the sender needs the keys); every write is a super-admin definer function.
+  sms_connections: ["SELECT"],
   // Migration 207: the school's own text choices (payment receipts on/off): added, then changed through column-level
   // UPDATE (payment_receipts, updated_by, updated_at); never deleted. The worker holds nothing on it.
   sms_school_preferences: ["INSERT", "SELECT"],
