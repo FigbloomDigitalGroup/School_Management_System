@@ -1,7 +1,7 @@
 import type { AppPool, Db } from "../../db/pool.js";
 import { hashAccountToken } from "./service.js";
-import { accountLinkBaseUrl, type PhoneInviteReason } from "./guardianInvitationSms.js";
-import { getSmsProvider, sendSms, smsRunnerForRoute, type SmsItem, type SmsOutcomeStatus } from "../sms/index.js";
+import { accountLinkBaseUrl, smsReadyForTenant, type PhoneInviteReason } from "./guardianInvitationSms.js";
+import { sendSms, smsRunnerForRoute, type SmsItem, type SmsOutcomeStatus } from "../sms/index.js";
 
 /**
  * Drivers invited by text (migration 204, docs/ACCOUNT-LIFECYCLE.md "Drivers invited by text", docs/SMS.md). The parents' pattern
@@ -63,7 +63,7 @@ export async function textStaffInvitation(
   input: { tenantId: string; userId: string | null; appEnv: string; invite: StaffPhoneInviteToText },
 ): Promise<PhoneInviteReason | null> {
   const base = accountLinkBaseUrl(input.appEnv);
-  if (!base || !getSmsProvider().configured) return "not_configured";
+  if (!base || !(await smsReadyForTenant(pool, input.tenantId, input.userId))) return "not_configured";
   const result = await sendSms(smsRunnerForRoute(pool, input.tenantId, input.userId), [staffInviteSmsItem(base, input.invite)], {
     createdBy: input.userId,
   });
@@ -98,7 +98,7 @@ export async function staffPhoneAccountMadeBy(db: Db, token: string): Promise<St
  */
 export async function textStaffLoginId(pool: AppPool, input: { made: StaffPhoneAccountMade; appEnv: string }): Promise<boolean> {
   const base = accountLinkBaseUrl(input.appEnv);
-  if (!base || !getSmsProvider().configured) return false;
+  if (!base) return false;
   const { made } = input;
   const item: SmsItem = {
     purpose: "invitation",
@@ -109,6 +109,7 @@ export async function textStaffLoginId(pool: AppPool, input: { made: StaffPhoneA
     dedupeKey: `staff-invitation-login:${made.invitationId}`,
   };
   try {
+    if (!(await smsReadyForTenant(pool, made.tenantId, null))) return false;
     const r = await sendSms(smsRunnerForRoute(pool, made.tenantId, null), [item], { createdBy: null });
     return r.outcomes[0]?.status === "sent";
   } catch {

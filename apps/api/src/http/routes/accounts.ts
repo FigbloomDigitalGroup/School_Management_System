@@ -114,7 +114,7 @@ export async function registerAccountRoutes(app: FastifyInstance, pool: AppPool)
     const made = await inTenant(app, pool, request, tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "identity.accounts.manage", { ip, deferAudit: true });
       if (!phone) throw validationError("That is not a Kenyan mobile number");
-      if (!guardianInviteSmsAvailable(config().appEnv)) {
+      if (!(await guardianInviteSmsAvailable(tx, tenantId, config().appEnv))) {
         throw serviceUnavailable("Text messages are not set up on this system, so nobody can be invited by phone yet. Invite them by e-mail.");
       }
       const created = await createPhoneInvitation(tx, { tenantId, phone, role: "driver", fullName: input.fullName, staffId: input.staffId });

@@ -17,6 +17,11 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Celcom's base URL: `CELCOM_BASE_URL` when it is usable (https; http only in local and test), else Celcom's own. */
+export function celcomBaseUrlFromEnv(env: NodeJS.ProcessEnv, appEnv: AppEnvironment): string {
+  return baseUrlFrom(env.CELCOM_BASE_URL, appEnv);
+}
+
 function baseUrlFrom(raw: string | undefined, appEnv: AppEnvironment): string {
   const value = raw?.trim();
   if (!value) return CELCOM_DEFAULT_BASE_URL;

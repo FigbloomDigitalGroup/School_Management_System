@@ -116,7 +116,7 @@ describe("text messages (SMS)", () => {
       // a school with no row at all is treated as having 1000
       await owner(`DELETE FROM sms_settings WHERE tenant_id = $1`, [t.id]);
       const status = await runnerFor(ctx.runtimePool, t.id)((tx) => smsStatus(tx, t.id, fake));
-      expect(status).toEqual({ configured: true, monthly_limit: 1000, used_this_month: 0, remaining: 1000 });
+      expect(status).toEqual({ configured: true, monthly_limit: 1000, used_this_month: 0, remaining: 1000, account: "figbloom", provider: "celcom", sender_id: null, limit_applies: true });
       await owner(`DELETE FROM tenants WHERE id = $1`, [t.id]);
     });
 
@@ -138,7 +138,7 @@ describe("text messages (SMS)", () => {
       expect(res.outcomes.map((o) => o.status)).toEqual(["sent", "sent", "sent", "refused_limit", "refused_limit"]);
       expect(fake.sent).toHaveLength(3);
       expect(new Set(fake.sent.map((m) => m.to))).toEqual(new Set([phone(1), phone(2), phone(3)]));
-      expect(await appRunner()((tx) => smsStatus(tx, A(), fake))).toEqual({ configured: true, monthly_limit: 3, used_this_month: 3, remaining: 0 });
+      expect(await appRunner()((tx) => smsStatus(tx, A(), fake))).toEqual({ configured: true, monthly_limit: 3, used_this_month: 3, remaining: 0, account: "figbloom", provider: "celcom", sender_id: null, limit_applies: true });
       // a later call in the same month is refused outright
       expect((await sendSms(appRunner(), [item(6)])).counts.refused_limit).toBe(1);
     });
@@ -277,7 +277,7 @@ describe("text messages (SMS)", () => {
     it("the status needs a permission to send texts; the log needs the school administrator", async () => {
       const ok = await call("GET", `/v1/tenants/${A()}/sms`, admin);
       expect(ok.statusCode, ok.body).toBe(200);
-      expect(ok.json()).toEqual({ configured: true, monthly_limit: 1000, used_this_month: 0, remaining: 1000 });
+      expect(ok.json()).toEqual({ configured: true, monthly_limit: 1000, used_this_month: 0, remaining: 1000, account: "figbloom", provider: "celcom", sender_id: null, limit_applies: true });
       setSmsProviderForTesting(new NotConfiguredSmsProvider());
       expect((await call("GET", `/v1/tenants/${A()}/sms`, admin)).json().configured).toBe(false);
       setSmsProviderForTesting(fake);

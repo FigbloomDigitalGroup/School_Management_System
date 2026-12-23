@@ -32,6 +32,17 @@ export interface SmsProvider {
   balance(): Promise<number | null>;
 }
 
+/**
+ * What "Test connection" asks of a provider (not part of the `SmsProvider` interface, so test fakes are untouched): are the saved keys
+ * accepted? `ok` the provider answered with the account's balance (or a plain success), `rejected` it refused the keys, `unreachable` no
+ * answer, a timeout, a 5xx or an answer that cannot be read (nothing is proved either way). No text is sent.
+ */
+export type ConnectionOutcome = "ok" | "rejected" | "unreachable";
+export interface ConnectionCheck {
+  outcome: ConnectionOutcome;
+  balance: number | null;
+}
+
 export const CELCOM_BULK_CHUNK = 100;
 export const CELCOM_TIMEOUT_MS = 15_000;
 
@@ -189,6 +200,23 @@ export class CelcomSmsProvider implements SmsProvider {
   async balance(): Promise<number | null> {
     const out = await this.post("getbalance/", { apikey: this.config.apiKey, partnerID: this.config.partnerId });
     return out.ok ? parseCelcomBalance(out.json) : null;
+  }
+
+  /**
+   * Asks for the balance with these keys (no text is sent; the sender name is not checked). A balance, or a plain success code, is `ok`;
+   * an HTTP 401/403 or one of Celcom's configuration codes (1001, 1006, 4091, 4092) is `rejected`; no answer, a 5xx, or an answer with no
+   * balance and no code we know proves nothing: `unreachable`. Celcom's answer is never copied into the result.
+   */
+  async checkConnection(): Promise<ConnectionCheck> {
+    const out = await this.post("getbalance/", { apikey: this.config.apiKey, partnerID: this.config.partnerId });
+    if (!out.ok) return { outcome: out.errorCode === "http_401" || out.errorCode === "http_403" ? "rejected" : "unreachable", balance: null };
+    const top = (out.json && typeof out.json === "object" ? out.json : {}) as Record<string, unknown>;
+    const codeRaw = top["respose-code"] ?? top["response-code"];
+    const code = typeof codeRaw === "number" ? codeRaw : typeof codeRaw === "string" && /^\d+$/.test(codeRaw.trim()) ? Number(codeRaw.trim()) : null;
+    if (code !== null && !mapCelcomCode(code).ok && mapCelcomCode(code).errorCode === "configuration") return { outcome: "rejected", balance: null };
+    const balance = parseCelcomBalance(out.json);
+    if (balance !== null || code === 200) return { outcome: "ok", balance };
+    return { outcome: "unreachable", balance: null };
   }
 }
 
