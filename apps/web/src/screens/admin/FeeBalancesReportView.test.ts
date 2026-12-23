@@ -1,7 +1,8 @@
 import type { CollectionRow } from "@figbloom/shared";
 import { describe, expect, it } from "vitest";
 import { reportCsv, reportIsEmpty, reportRowCount } from "../../lib/reportOutput";
-import { NO_CLASS, balanceGroups, balanceOf, balancesSummary, feeBalancesSpec, statusLabel } from "./FeeBalancesReportView";
+import { classPagesOf } from "../../lib/classPages";
+import { NO_CLASS, balanceClassOf, balanceGroups, balanceOf, balancesSummary, feeBalancesSpec, statusLabel } from "./FeeBalancesReportView";
 
 let n = 0;
 function inv(over: Partial<CollectionRow> = {}): CollectionRow {
@@ -63,6 +64,14 @@ describe("balanceGroups", () => {
     expect(balanceGroups(rows, false)[0]!.rows.map((r) => r.name)).toEqual(["Owes", "Cleared", "Over"]);
   });
 
+  it("keeps one class when asked, and each row carries its invoice and class", () => {
+    const rows = [inv({ cls: "Grade 2" }), inv({ cls: "—", studentName: "Nobody" }), inv({ cls: "Grade 3" })];
+    expect(balanceGroups(rows, true, "Grade 3").map((g) => [g.cls, g.rows.length])).toEqual([["Grade 3", 1]]);
+    const [noClass] = balanceGroups(rows, true, NO_CLASS);
+    expect(noClass!.rows.map((r) => [r.invoiceId, r.cls, r.name])).toEqual([[rows[1]!.id, NO_CLASS, "Nobody"]]);
+    expect(classPagesOf(rows, balanceClassOf).map((p) => p.key)).toEqual(["Grade 2", "Grade 3", NO_CLASS]);
+  });
+
   it("does not let an overpayment cancel the balance of the learners beside it", () => {
     const g = balanceGroups([inv({ total: 100_000, paid: 400_000, status: "paid" }), inv({ total: 300_000, paid: 0 })], false);
     expect(g[0]!.balance).toBe(300_000);
@@ -92,6 +101,14 @@ describe("balancesSummary", () => {
 });
 
 describe("feeBalancesSpec", () => {
+  it("prints one class when one is shown, and says which in the subtitle", () => {
+    const rows = [inv({ cls: "Grade 2" }), inv({ cls: "Grade 3" }), inv({ cls: "Grade 3" })];
+    const s = feeBalancesSpec({ rows, onlyOwing: true, onlyClass: "Grade 3", country: "KE", yearLabel: "2026", termLabel: "Term 2" });
+    expect(s.groups.map((g) => [g.heading, g.rows.length])).toEqual([["Grade 3", 2]]);
+    expect(s.subtitle).toBe("2026 Term 2 · Grade 3 · learners who owe");
+    expect(spec(rows).subtitle).toBe("2026 Term 2 · learners who owe");
+  });
+
   it("has a column list the totals lines line up under", () => {
     const s = spec([inv({ total: 1_050_050, paid: 50 })]);
     expect(s.groups[0]!.totals).toHaveLength(s.columns.length);

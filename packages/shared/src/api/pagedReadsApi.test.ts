@@ -133,6 +133,13 @@ describe("Fees page reads on the API build", () => {
     const second = await fetchCollectionPage(T, TERM, { filter: "all", offset: 2, limit: 2 });
     expect(second.total).toBe(3);
     expect(second.rows.map((r) => r.studentName)).toEqual(["Cynthia Wanjiru"]);
+
+    // one class at a time: the class name exactly as the rows hold it, with the status filter and the search on top
+    expect((await fetchCollectionPage(T, TERM, { filter: "all", cls: "Form 2 East", offset: 0, limit: 10 })).total).toBe(3);
+    expect((await fetchCollectionPage(T, TERM, { filter: "owing", cls: "Form 2 East", offset: 0, limit: 10 })).rows.map((r) => r.id)).toEqual([INV1, INV3]);
+    expect((await fetchCollectionPage(T, TERM, { filter: "all", cls: "Form 2 East", query: "brian", offset: 0, limit: 10 })).rows.map((r) => r.id)).toEqual([INV2]);
+    expect((await fetchCollectionPage(T, TERM, { filter: "all", cls: "Form 3", offset: 0, limit: 10 })).total).toBe(0);
+    expect((await fetchCollectionPage(T, TERM, { filter: "all", cls: null, offset: 0, limit: 10 })).total).toBe(3);
   });
 
   it("gives the proofs to review and the overpayments", async () => {

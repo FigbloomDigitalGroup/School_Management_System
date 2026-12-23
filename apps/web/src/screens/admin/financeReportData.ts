@@ -106,6 +106,30 @@ export async function fetchLearnerStatement(tenantId: string, learner: FoundLear
   };
 }
 
+/** One of a learner's live invoices for a term, as their fees window lists it. */
+export interface LearnerTermInvoice {
+  id: string;
+  total: number;
+  paid: number;
+  createdAt: string;
+}
+
+/** A learner's live (not voided) invoices for one term, the newest first: a learner normally has one a term. */
+export async function fetchLearnerTermInvoices(tenantId: string, learnerId: string, termId: string): Promise<LearnerTermInvoice[]> {
+  const invoices = await listAllPages(async (cursor) => {
+    const r = await apiClient().get("/v1/tenants/{tenantId}/finance/invoices", {
+      path: { tenantId },
+      query: { learnerId, termId, limit: API_PAGE_LIMIT, cursor },
+      tenantId,
+    });
+    return { items: r.invoices, page: r.page };
+  });
+  return invoices
+    .filter((i) => i.status !== "voided" && !i.voided_at)
+    .map((i) => ({ id: i.id, total: i.total_minor, paid: i.paid_minor, createdAt: i.created_at }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
 export interface PaymentsReceivedData {
   payments: ReceivedPayment[];
   /** Who each of those payments' invoices is for. */
