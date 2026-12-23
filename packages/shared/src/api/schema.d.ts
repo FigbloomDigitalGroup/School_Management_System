@@ -3882,6 +3882,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/terms/{termId}/fee-removal-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview taking a fee off a term's invoices
+         * @description Writes nothing. `fees` lists every fee with a line on the term's live (not voided) invoices: its name, its heading now, who it is for, whether it is optional, how many lines it has, how many are already taken off, how many of the rest belong to a learner who chose it (an optional fee's choice), and what the rest come to. With `fee_ids` (optional, comma-separated, at most 100 fees of this school; another id is a 400), `lines` lists every line of those fees on the term's live invoices (at most 5,000, by year group and class, then learner; `lines_cut` says when there are more), each with its learner, the invoice's total, paid and charges, whether the learner chose the fee, and `blocked`: null when it can be taken off now, `removed` when it already was (with when and the reason), `paid` or `charges` when the invoice would then come to less than is paid or charged on it, `not_whole` when the amount is not whole shillings. `totals` adds up `lines`. Permissions: `resource.finance.read`.
+         */
+        get: operations["financeFeeRemovalPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/fee-removals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take fees off a term's invoices
+         * @description Takes the chosen fee lines (`line_ids`, from the preview, at most 5,000) off the term's invoices, with one reason (3 to 300 characters) for all of them (migration 205). Invoice lines never change, so each line comes off as one change of the invoice's total, written where every change of the total is (`finance_invoice_adjustments`): `kind` `fee_removed`, `removed_line_id` naming the line, the total lowered by exactly the line's amount. The line stays on the invoice, marked taken off (the invoice detail's `adjustments[].removed_line_id`). Every id must be a fee line on an invoice of this term, else 400 and nothing is written. Each line is checked again under its invoice's lock: a line already taken off (a line comes off at most once), on an invoice voided meanwhile, or whose invoice would then come to less than is paid or charged on it, is left on and listed in `skipped` with why. A second run takes off nothing more. What billing counts as billed does not change: a yearly fee taken off is not billed again later in the year, and Add missed fees does not put a taken-off line back. One audit event, `finance.term.fees_removed` (the reason is not copied into it). Permissions: `resource.finance.administer` (the right Change total needs).
+         */
+        post: operations["financeRemoveFees"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/reports/fee-structure": {
         parameters: {
             query?: never;
@@ -12670,12 +12710,17 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /**
-             * @description `discount` for a discount on the fees (migration 198); null for any other change of the total.
+             * @description `discount` for a discount on the fees (migration 198); `fee_removed` for a fee taken off the invoice (migration 205, `removed_line_id` names the line); null for any other change of the total.
              * @enum {string|null}
              */
-            kind: "discount" | null;
+            kind: "discount" | "fee_removed" | null;
             /** @description The percentage of the fees a discount was given as; null when it was given as an amount, and on every change that is not a discount. */
             discount_percent: number | null;
+            /**
+             * Format: uuid
+             * @description The invoice line a fee taken off (`kind` `fee_removed`, migration 205) took off; the line stays in `lines`, billed and taken off. Null on every other change of the total.
+             */
+            removed_line_id: string | null;
         };
         FinanceInvoiceDetail: {
             invoice: components["schemas"]["FinanceInvoice"];
@@ -13164,6 +13209,114 @@ export interface components {
             /** @description Learners whose new-admission tick this run cleared because they were charged a new-comers-only fee. Present only when more than 0. */
             new_admissions_cleared?: number;
         };
+        FinanceFeeRemovalFee: {
+            /** Format: uuid */
+            fee_id: string;
+            /** @description The fee's name now. */
+            name: string;
+            /** @description The fee's heading now; null when it has none. */
+            category_name: string | null;
+            category_order: number;
+            /** @description Who the fee is for (all, boarders, day, form_level). */
+            applies_to: string;
+            form_level: number | null;
+            education_level: string | null;
+            /** @description Whether the fee is optional NOW (billed only to learners who chose it). */
+            optional: boolean;
+            frequency: string;
+            source: string;
+            /** @description Lines of this fee on the term's live invoices, taken off or not. */
+            lines: number;
+            /** @description Of those, how many are already taken off. */
+            removed: number;
+            /** @description Of those not taken off, how many belong to a learner who chose this fee. */
+            chose: number;
+            /** @description What the lines not yet taken off come to, in minor units (cents; 100 = KES 1). Never a float. */
+            total_minor: number;
+        };
+        FinanceFeeRemovalLine: {
+            /** Format: uuid */
+            line_id: string;
+            /** Format: uuid */
+            invoice_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            admission_no: string;
+            full_name: string;
+            /** @description The learner's class in the term's academic year; null when they had none. */
+            class_name: string | null;
+            form_level: number | null;
+            /** Format: uuid */
+            fee_id: string;
+            /** @description The line's name as billed. */
+            name: string;
+            /** @description The line's heading as billed. */
+            category_name: string | null;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            amount_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            invoice_total_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            paid_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            charges_minor: number;
+            /** @description The learner chose this fee (an optional fee's choice). */
+            chose: boolean;
+            /**
+             * @description Null when the line can be taken off now. `removed` already taken off; `paid` or `charges` the invoice would then come to less than is paid or charged on it; `not_whole` the amount is not whole shillings.
+             * @enum {string|null}
+             */
+            blocked: "removed" | "paid" | "charges" | "not_whole" | null;
+            /** Format: date-time */
+            removed_at: string | null;
+            removed_reason: string | null;
+        };
+        FinanceFeeRemovalPreview: {
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            fees: components["schemas"]["FinanceFeeRemovalFee"][];
+            /** @description The lines of the fees asked for; empty when none was asked for. */
+            lines: components["schemas"]["FinanceFeeRemovalLine"][];
+            /** @description More lines than `lines` lists (at most 5,000); the totals still count every one. */
+            lines_cut: boolean;
+            totals: {
+                lines: number;
+                /** @description Lines that can be taken off now. */
+                can_remove: number;
+                /** @description What those lines come to, in minor units. */
+                can_remove_minor: number;
+                /** @description Of those, how many belong to a learner who chose the fee. */
+                can_remove_chose: number;
+                /** @description Lines that cannot be taken off (paid, charges or not whole shillings). */
+                blocked: number;
+                /** @description Lines already taken off. */
+                removed: number;
+            };
+        };
+        FinanceFeeRemovalRun: {
+            invoices_changed: number;
+            lines_removed: number;
+            /** @description What came off the invoices in all, in minor units (cents; 100 = KES 1). Never a float. */
+            total_minor: number;
+            /** @description Of the invoices changed, how many already had money paid on them (their balance went down). */
+            paid_invoices_changed: number;
+            /** @description Lines asked for and left on their invoice, with why. */
+            skipped: {
+                /** Format: uuid */
+                line_id: string;
+                /** Format: uuid */
+                invoice_id: string;
+                /** Format: uuid */
+                learner_id: string;
+                full_name: string;
+                name: string;
+                amount_minor: number;
+                /** @enum {string} */
+                why: "removed" | "paid" | "charges" | "not_whole" | "voided";
+            }[];
+        };
         FinancePayment: {
             /** Format: uuid */
             id: string;
@@ -13508,6 +13661,12 @@ export interface components {
             /** Format: uuid */
             term_id: string;
             fee_ids: string[];
+        };
+        FinanceFeeRemovalRequest: {
+            /** Format: uuid */
+            term_id: string;
+            line_ids: string[];
+            reason: string;
         };
         FinanceDueDateRequest: {
             due_on: string;
@@ -16074,6 +16233,7 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             voided_at: string | null;
+            /** @description The fees the invoice bills. A fee the school took off the invoice (migration 205) is left out; `lines_minor` still counts it and `adjustments_minor` takes it off again, so `total_minor` is what the family is billed. */
             lines: {
                 name: string;
                 amount_minor: number;
@@ -25761,6 +25921,77 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    financeFeeRemovalPreview: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated fee ids (at most 100) whose lines to list. */
+                fee_ids?: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                termId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee_removal_preview: components["schemas"]["FinanceFeeRemovalPreview"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    financeRemoveFees: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceFeeRemovalRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fee_removal: components["schemas"]["FinanceFeeRemovalRun"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     financeFeeStructureReport: {

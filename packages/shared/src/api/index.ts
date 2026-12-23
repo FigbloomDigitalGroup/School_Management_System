@@ -169,3 +169,4 @@ export {
 export * from "./invoiceActionsApi";
 export * from "./notificationsApi";
 export * from "./feeDiscountsApi";
+export * from "./feeRemovalApi";

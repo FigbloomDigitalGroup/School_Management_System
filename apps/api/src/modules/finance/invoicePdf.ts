@@ -58,10 +58,13 @@ export function invoicePdfLines(data: InvoicePdfData): string[] {
   lines.push("FEE BREAKDOWN");
 
   const headings = detail.lines.some((l) => l.category_name != null);
+  // a fee taken off (migration 205) stays listed as billed, says so, and comes off below with the other changes of the total
+  const takenOff = new Set(detail.adjustments.map((a) => a.removed_line_id).filter((id): id is string => typeof id === "string"));
+  const lineName = new Map(detail.lines.map((l) => [l.id, l.name]));
   for (const group of groupInvoiceLines(detail.lines)) {
     if (headings) lines.push(`  ${group.heading ?? OTHER_HEADING}`);
     for (const line of group.lines) {
-      lines.push(`${headings ? "    " : "  "}- ${line.name}: ${formatKesMinor(line.amount_minor, inv.currency)}`);
+      lines.push(`${headings ? "    " : "  "}- ${line.name}: ${formatKesMinor(line.amount_minor, inv.currency)}${takenOff.has(line.id) ? " (taken off)" : ""}`);
     }
   }
   for (const charge of detail.charges) {
@@ -71,7 +74,10 @@ export function invoicePdfLines(data: InvoicePdfData): string[] {
   for (const adj of detail.adjustments) {
     const sign = adj.delta_minor >= 0 ? "+" : "-";
     // a discount on the fees (migration 198) says so, with the percentage when it was given as one
-    const what = adj.kind === "discount" ? (adj.discount_percent != null ? `Discount, ${adj.discount_percent}% of fees` : "Discount") : "Adjustment";
+    const what =
+      adj.kind === "discount" ? (adj.discount_percent != null ? `Discount, ${adj.discount_percent}% of fees` : "Discount")
+      : adj.kind === "fee_removed" ? `Taken off: ${(adj.removed_line_id && lineName.get(adj.removed_line_id)) || "a fee"}`
+      : "Adjustment";
     lines.push(`  * ${what} (${adj.reason}): ${sign}${formatKesMinor(Math.abs(adj.delta_minor), inv.currency)}`);
   }
 

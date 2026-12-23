@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(81); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report)
+    expect(financeOps().length).toBe(83); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report) + take a fee off invoices (migration 205: preview, run)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -266,6 +266,11 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     expect(missed.missed_fees_preview.lines).toBe(1);
     const added = await call("POST", `${F}/missed-fees-runs`, v, { term_id: term2, fee_ids: [lateFee] });
     expect(added.missed_fees_run.lines_added).toBe(1);
+    // take a fee off invoices (migration 205): the late fee comes off that invoice again (the void below still stands)
+    const removal = await call("GET", `${F}/terms/{termId}/fee-removal-preview`, { ...v, termId: term2 }, undefined, `?fee_ids=${lateFee}`);
+    expect(removal.fee_removal_preview.totals.can_remove).toBe(1);
+    const removed = await call("POST", `${F}/fee-removals`, v, { term_id: term2, line_ids: [removal.fee_removal_preview.lines[0].line_id], reason: "Billed by mistake" });
+    expect(removed.fee_removal.lines_removed).toBe(1);
     const unused = (await call("GET", `${F}/invoices`, v, undefined, `?termId=${term2}`)).invoices[0].id;
     await call("POST", `${F}/invoices/{invoiceId}/void`, { ...v, invoiceId: unused }, { reason: "Billed in error" });
 

@@ -1,10 +1,12 @@
 import type { Tx } from "../../db/sql.js";
 import { getTermById } from "../academics/structure.js";
+import { lineNotTakenOffSql } from "./feeRemovals.js";
 import { toMinor } from "./money.js";
 
 /**
  * The activities report (docs/handoffs/FEE-STRUCTURE-DESIGN.md, slice 3): per activity, who is in it, what it costs, what the term BILLED
- * for it and who is a member but was NOT billed. Everything about money is read from the term's live (not voided) invoices.
+ * for it and who is a member but was NOT billed. Everything about money is read from the term's live (not voided) invoices; a line taken off its
+ * invoice (migration 205) is not billed.
  *
  * Tying an invoice line to its activity. A line stores no activity id (the line is a snapshot: name and amount), but the planner
  * (activityFees.ts) names it `<fee item name>, <activity name>` and only ever for a fee with `source = 'activity'`. So a line belongs to
@@ -164,7 +166,7 @@ export async function activityReport(tx: Tx, input: { tenantId: string; termId: 
     `SELECT fi.fee_id, fi.name AS item_name, ln.name AS line_name, ln.amount_minor, inv.learner_id,
             public.finance_invoice_status(inv.total_minor, inv.paid_minor, inv.due_on, public.finance_school_today($1)) AS status
        FROM finance_invoice_lines ln
-       JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.voided_at IS NULL
+       JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.voided_at IS NULL AND ${lineNotTakenOffSql("ln")}
        JOIN finance_fee_items fi ON fi.tenant_id = ln.tenant_id AND fi.id = ln.fee_item_id
        JOIN finance_fees f ON f.tenant_id = fi.tenant_id AND f.id = fi.fee_id AND f.source = 'activity'
       WHERE ln.tenant_id = $1 AND inv.term_id = $2`,
