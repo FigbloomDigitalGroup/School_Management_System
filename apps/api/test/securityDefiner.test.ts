@@ -141,6 +141,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "device_tokens_mark_invalid(uuid,text)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only auto-revocation of expired/unregistered push tokens" },
   "notification_worker_active_devices(uuid[])": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only lookup of non-revoked device tokens for active members of app_current_tenant_id()" },
   "notification_worker_resolve_recipients(uuid[])": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only tenant-bound recipient validation and preference lookup" },
+  // Migration 203 (fee invoices reach parents in the app, docs/SMS.md)
+  "finance_invoice_notice_users(uuid)": { secdef: true, grantees: ["figbloom_app"], why: "guardian_accounts is owner-only: the live parent accounts (guardian_id, user_id) to tell about ONE live fee invoice of app_current_tenant_id(); answers only an active staff member, a super administrator or an organisation administrator with the Fees delegation (the route authorises resource.finance.write first)" },
   // Migration 201 (in-app notice to parents when a learner is marked absent, docs/SMS.md)
   "attendance_absence_notice_emit(uuid,date,text,text)": { secdef: true, grantees: ["figbloom_worker"], why: "worker-only; writes the notification outbox row and its dispatch job for the live guardian accounts of ONE learner, only while THIS school's morning register still says absent and the day is the school's today; the worker has no INSERT on notification_outbox or jobs" },
   "storage_objects_before_insert()": { secdef: false, grantees: [], why: "trigger; generates server-owned tenant-prefixed object_key" },
@@ -727,6 +729,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "transport_my_children()",
   "family_my_children()",
   "behaviour_notice_family_users(uuid)",
+  "finance_invoice_notice_users(uuid)",
   "class_promotion_notice_users(uuid,uuid[])",
   "student_my_learner()",
   "teacher_chat_parents()",

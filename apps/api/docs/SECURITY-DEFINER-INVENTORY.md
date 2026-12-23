@@ -339,3 +339,9 @@ operator command `demo-logins` (run as the database owner) writes it. One new fu
 | Function | Owner / mode | Execute | Notes |
 |---|---|---|---|
 | `attendance_absence_notice_emit(uuid, date, text, text)` | DEFINER (201), `search_path = pg_catalog, pg_temp` | `figbloom_worker` | worker-only; for one learner of the CURRENT school it writes the notification outbox row (`absence:<learner>:<day>`, category `attendance`) and its `notification.dispatch` job for the live guardian accounts, but only while the school's morning register still says `absent` and the day is the school's own today; answers how many accounts were addressed (0 = nothing written). The worker has no `INSERT` on `notification_outbox` or `jobs`; its grants are unchanged |
+
+## Addendum 2026-12-23 — migration 203 (fee invoices reach parents in the app, `docs/SMS.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `finance_invoice_notice_users(uuid)` | DEFINER (203), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | `guardian_accounts` is owner-only: the live parent accounts, as `(guardian_id, user_id)` pairs only, of the guardians of ONE live (not voided) fee invoice of `app_current_tenant_id()` (live link, active guardian record, unrevoked account, active user, live parent membership, school not suspended). 42501 without a school and a person; answers nothing unless the person is an active account and a super administrator, a live `school_admin`/`teacher`/`staff` member of this school, or an organisation administrator with a live `area.fees` or `resource.finance.write` delegation (the route authorises `resource.finance.write` first; this is defence in depth, as `hr_record_request` in 117). Used by `prepareInvoiceDelivery` only when the send asks for the app or phone notification channel. |

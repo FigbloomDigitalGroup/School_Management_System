@@ -192,24 +192,35 @@ export async function prepareInvoiceDelivery(
     [input.tenantId, data.detail.invoice.learner_id],
   );
 
+  // In-app / push go to the guardians' live parent accounts. guardian_accounts is owner-only, so they come from the narrow definer
+  // `finance_invoice_notice_users` (migration 203): (guardian_id, user_id) pairs for THIS invoice, nothing else.
+  const notifChannels: NotificationChannel[] = [];
+  if (input.channels.includes("in_app")) notifChannels.push("in_app");
+  if (input.channels.includes("push")) notifChannels.push("push");
+
+  const userByGuardian = new Map<string, string>();
+  if (notifChannels.length > 0 && gRows.rows.length > 0) {
+    const accounts = await tx.query<{ guardian_id: string; user_id: string }>(
+      `SELECT guardian_id, user_id FROM public.finance_invoice_notice_users($1::uuid) ORDER BY guardian_id, user_id`,
+      [input.invoiceId],
+    );
+    for (const a of accounts.rows) if (!userByGuardian.has(a.guardian_id)) userByGuardian.set(a.guardian_id, a.user_id);
+  }
+
   const recipients: GuardianRecipient[] = gRows.rows.map((r) => ({
     guardianId: r.id,
     fullName: r.full_name,
     email: r.email,
     phone: r.phone,
-    userId: null,
+    userId: userByGuardian.get(r.id) ?? null,
     isPrimaryPayer: r.is_primary_payer,
   }));
 
   const ref = invoiceReference(input.invoiceId);
   const { subject, summaryText, smsText } = buildInvoiceMessages(data, input.customMessage);
 
-  // Enqueue in-app / push notifications inside the transaction for guardians who have linked accounts.
-  const notifChannels: NotificationChannel[] = [];
-  if (input.channels.includes("in_app")) notifChannels.push("in_app");
-  if (input.channels.includes("push")) notifChannels.push("push");
-
-  const accountUserIds = recipients.map((r) => r.userId).filter((u): u is string => Boolean(u));
+  // Enqueue in-app / push notifications inside the transaction for guardians who have linked accounts (one per account).
+  const accountUserIds = [...new Set(recipients.map((r) => r.userId).filter((u): u is string => Boolean(u)))];
   let outboxId: string | null = null;
   let inAppQueued = 0;
 
