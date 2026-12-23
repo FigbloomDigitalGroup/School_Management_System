@@ -1,3 +1,4 @@
+import { runAbsenceNotice } from "../modules/academics/absenceNotice.js";
 import { settlePrompt } from "../modules/finance/mpesa.js";
 import { FixedProviderSource, type MpesaProviderSource } from "../modules/finance/mpesaCredentials.js";
 import type { MpesaProvider, StkQueryResult } from "../modules/finance/mpesaProvider.js";
@@ -20,6 +21,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * announcement.push: records a delivery ledger row for a published announcement. FCM/provider send is
  * not wired in this slice; the job proves tenant-isolated enqueue + worker handling without inventing a
  * push vendor integration.
+ *
+ * attendance.absence_notice (enqueued by the morning register write, 10 minutes later): tells the learner's guardian accounts, in the app,
+ * that the learner was marked absent today, but only if the morning mark is still `absent` and the day is still the school's today.
+ * Never a text message (docs/SMS.md). See modules/academics/absenceNotice.ts.
  */
 export function workerHandlers(
   providers: MpesaProvider | MpesaProviderSource,
@@ -75,6 +80,10 @@ export function workerHandlers(
           ],
         );
       });
+    },
+    "attendance.absence_notice": async (ctx) => {
+      // fenced: a worker that lost the lease must not write the notice (the key also makes a second run tell nobody twice)
+      await ctx.fenced((tx) => runAbsenceNotice(tx, { tenantId: ctx.tenantId, payload: ctx.payload }));
     },
     "mpesa.stk_settle": async (ctx) => {
       const paymentId = ctx.payload.paymentId;
