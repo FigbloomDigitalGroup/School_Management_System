@@ -28,6 +28,7 @@ Linear: FIG-1876 (SMS half).
 - Send response: `{"responses":[{"respose-code":200,"response-description":"Success","mobile":254712345678,"messageid":8290842,"networkid":"1"}]}`.
   The key is **misspelled `respose-code`** in Celcom's own sample; accept `respose-code` and `response-code`. `mobile` may be a number.
   Bulk responses: one entry per message; match on `clientsmsid` when present, otherwise by position.
+- **Seen in the live test (23 Dec 2026, Figbloom's own account, 3 texts to the owner's phone):** real answers spell the key correctly, `response-code`; `messageid` is an alphanumeric string; `mobile` is a number in `sendsms` and a string in `sendbulk`; a UUID `clientsmsid` is accepted and echoed back; one short text costs 1 credit. The balance answer is `{"response-code":200,"credit":"1750.00000","partner-id":"..."}` (`credit` is a string). The sender name showed as FIGBLOOM, but the owner's phone filed the test texts as spam. Open question: if Safaricom adds an opt-out line (`STOP*456*9*5#`) the sender name is registered for marketing; school texts should go as transactional on every network (ask Celcom).
 - Codes: 200 success; 1001 invalid sender ID; 1002 network not allowed; 1003 invalid mobile number; 1004 low bulk credits;
   1005 / 1007 system error; 1006 invalid credentials; 1008 no delivery report; 1009 unsupported data type; 1010 unsupported request type;
   4090 internal error, retry after 5 minutes; 4091 no partner ID; 4092 no API key; 4093 details not found.
