@@ -215,6 +215,8 @@ const EXPECTED: Record<string, string[]> = {
   boarding_allocations: ["INSERT", "SELECT"],
   school_retention_policies: ["INSERT", "SELECT"],
   finance_arrears_imports: ["INSERT", "SELECT"],
+  // Migration 208: automatic admission numbers, one row per school; changed only through column-level UPDATE, never deleted.
+  learner_admission_numbering: ["INSERT", "SELECT"],
 };
 
 /** Stage 12: columns figbloom_app may UPDATE on announcements (identity/provenance never listed). */
@@ -401,6 +403,8 @@ const EXPECTED_DIRECTORY_UPDATE_COLUMNS: Record<string, string[]> = {
     "updated_at",
   ],
   directory_documents: ["archived_at", "updated_at"],
+  // Migration 208: the setting's own columns; the counter moves under SELECT ... FOR UPDATE.
+  learner_admission_numbering: ["digits", "enabled", "next_number", "prefix", "updated_at", "updated_by"],
 };
 
 /**

@@ -12,6 +12,7 @@ import { useAsync } from "../../lib/useAsync";
 import { useTenantSession } from "../../lib/sessionContext";
 import { uploadTenantLogo } from "../../lib/uploads";
 import { DataRetentionCard } from "./SchoolOperations";
+import { AdmissionNumbersCard } from "./AdmissionNumbersCard";
 import { ROLL_FORWARD_NOTE_API } from "./SetUpNextYearView";
 import { TermsOfYearSection } from "./ArchiveRestoreSections";
 
@@ -675,6 +676,7 @@ export function TermSetup() {
         )}
 
         <>
+            <AdmissionNumbersCard tenantId={tenant.id} />
             <DataRetentionCard tenantId={tenant.id} />
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white p-5">
               <div>

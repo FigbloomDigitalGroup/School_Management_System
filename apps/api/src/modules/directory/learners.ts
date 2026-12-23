@@ -3,6 +3,7 @@ import { schoolToday } from "../tenancy/schoolClock.js";
 import { isRealCalendarDate } from "../../http/schemas.js";
 import { conflict, notFound, validationError } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
+import { admissionNumberingOn, allocateAdmissionNo } from "./admissionNumbering.js";
 import { LIKE_ESCAPE_CLAUSE, likeContains } from "./search.js";
 
 export type LearnerGender = "male" | "female";
@@ -44,7 +45,8 @@ export type LearnerDepartureReason = "graduated" | "left";
 export interface CreateLearnerInput {
   tenantId: string;
   actorUserId: string;
-  admission_no: string;
+  /** Blank or left out: the next automatic admission number, when the school has turned them on (migration 208); else refused. */
+  admission_no?: string | null;
   full_name: string;
   gender: LearnerGender;
   boarding?: boolean;
@@ -239,6 +241,11 @@ export function validateLearnerFields(input: {
   new_admission?: boolean | string | null;
   /** The school's local calendar date (see schoolToday). When omitted the UTC date is used (callers without a tenant clock). */
   today?: string;
+  /**
+   * The school gives admission numbers automatically (migration 208): a blank admission_no is accepted and comes back as "" for the
+   * caller to fill in. Without it a blank number is refused, as always.
+   */
+  allowBlankAdmissionNo?: boolean;
 }): {
   valid: boolean;
   messages: string[];
@@ -255,7 +262,7 @@ export function validateLearnerFields(input: {
     messages.push("NUL characters are not allowed");
   }
   if (!admission_no) {
-    messages.push("admission_no is required");
+    if (!input.allowBlankAdmissionNo) messages.push("admission_no is required");
   } else if ([...admission_no].length > 32) {
     messages.push("admission_no is too long");
   } else if (hasFormulaTrigger(rawAdm)) {
@@ -338,19 +345,24 @@ export function validateLearnerFields(input: {
  * The route sets app.tenant_id / app.user_id. This module does not open a second transaction.
  */
 export async function createLearner(db: Tx, input: CreateLearnerInput): Promise<PublicLearner> {
+  // A blank number is filled in only when the school gives numbers automatically; the setting is read only for a blank number.
+  const blank = (input.admission_no ?? "").trim() === "";
   const checked = validateLearnerFields({
-    admission_no: input.admission_no,
+    admission_no: input.admission_no ?? "",
     full_name: input.full_name,
     gender: input.gender,
     date_of_birth: input.date_of_birth,
     boarding: input.boarding ?? false,
     new_admission: input.new_admission ?? false,
     today: await schoolToday(db, input.tenantId),
+    allowBlankAdmissionNo: blank && (await admissionNumberingOn(db, input.tenantId)),
   });
   if (!checked.valid || !checked.value) {
     throw validationError(checked.messages[0] ?? "Invalid learner data");
   }
-  const { admission_no, full_name, gender, date_of_birth: dateOfBirth, boarding, new_admission: newAdmission } = checked.value;
+  const { full_name, gender, date_of_birth: dateOfBirth, boarding, new_admission: newAdmission } = checked.value;
+  // Every other field is checked first, so a refused learner never takes a number.
+  const admission_no = checked.value.admission_no || (await allocateAdmissionNo(db, input.tenantId));
 
   try {
     const created = await (async () => {

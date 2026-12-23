@@ -33,6 +33,7 @@ export type SecurityEventType =
   | "directory.learner.updated"
   | "directory.learner.archived"
   | "directory.learner.restored"
+  | "directory.admission_numbering.updated"
   | "directory.guardian.created"
   | "directory.guardian.linked"
   | "directory.guardian.updated"

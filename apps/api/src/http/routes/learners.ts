@@ -11,6 +11,7 @@ import {
   restoreLearner,
   updateLearner,
 } from "../../modules/directory/learners.js";
+import { getAdmissionNumbering, saveAdmissionNumbering } from "../../modules/directory/admissionNumbering.js";
 import { parseSearchTerm } from "../../modules/directory/search.js";
 import { assertSameTenant } from "../../modules/tenancy/context.js";
 import { clientIp } from "../clientIp.js";
@@ -21,7 +22,8 @@ import { parseOrThrow } from "../validation.js";
 import { pageFromKeysetRows, parseListQuery } from "../pagination.js";
 
 const CreateLearnerSchema = z.object({
-  admission_no: z.string().min(1).max(32),
+  // Blank or left out: the school's next automatic admission number (migration 208), refused when the school has not turned them on.
+  admission_no: z.string().max(32).optional(),
   full_name: z.string().min(1).max(120),
   gender: z.enum(["male", "female"]),
   boarding: z.boolean().optional(),
@@ -50,6 +52,12 @@ const PatchLearnerSchema = z
   })
   .refine((v) => Object.keys(v).length > 0, { message: "At least one field is required" });
 
+const AdmissionNumberingSchema = z.strictObject({
+  enabled: z.boolean(),
+  // The school's example: the last admission number it gave ("KR-1042"). Left out: the saved format is kept.
+  last_admission_no: z.string().max(64).nullable().optional(),
+});
+
 const UuidParam = uuidString;
 
 function rejectClientSuppliedPermissions(body: unknown): void {
@@ -71,7 +79,7 @@ export async function registerLearnerRoutes(app: FastifyInstance, pool: AppPool)
     const parsed = parseOrThrow(
       CreateLearnerSchema,
       request.body,
-      "admission_no, full_name and gender (male|female) are required; optional boarding, new_admission and date_of_birth (YYYY-MM-DD)",
+      "admission_no (unless the school gives them automatically), full_name and gender (male|female) are required; optional boarding, new_admission and date_of_birth (YYYY-MM-DD)",
     );
     const key = parseIdempotencyKey(request.headers["idempotency-key"]);
     const out = await withTenantRequest(pool, app.appConfig, request, async ({ tx, auth }) => {
@@ -112,6 +120,41 @@ export async function registerLearnerRoutes(app: FastifyInstance, pool: AppPool)
     });
     if (out.replayed) reply.header("Idempotent-Replayed", "true");
     return reply.status(out.status).send(out.value);
+  });
+
+  // ---------------------------------------------------------------- automatic admission numbers (migration 208)
+  // Read by whoever adds learners (the Add learner form shows the next number); changed only by the school administrator.
+  app.get("/v1/tenants/:tenantId/admission-numbering", async (request) => {
+    const params = request.params as { tenantId: string };
+    if (!UuidParam.safeParse(params.tenantId).success) throw validationError("tenantId must be a UUID");
+    return withTenantRequest(pool, app.appConfig, request, async ({ tx, auth }) => {
+      assertSameTenant(auth.authz.tenantId, params.tenantId);
+      await requirePermission(tx, auth.authz, "resource.learner.write", { ip: clientIp(request), deferAudit: true });
+      return { numbering: await getAdmissionNumbering(tx, params.tenantId) };
+    });
+  });
+
+  app.put("/v1/tenants/:tenantId/admission-numbering", async (request) => {
+    const params = request.params as { tenantId: string };
+    if (!UuidParam.safeParse(params.tenantId).success) throw validationError("tenantId must be a UUID");
+    rejectClientSuppliedPermissions(request.body);
+    const parsed = parseOrThrow(
+      AdmissionNumberingSchema,
+      request.body,
+      "enabled (true|false) is required; optional last_admission_no, the last admission number the school gave (for example KR-1042)",
+    );
+    return withTenantRequest(pool, app.appConfig, request, async ({ tx, auth }) => {
+      assertSameTenant(auth.authz.tenantId, params.tenantId);
+      await requirePermission(tx, auth.authz, "resource.school_profile.write", { ip: clientIp(request), deferAudit: true });
+      const numbering = await saveAdmissionNumbering(tx, {
+        tenantId: params.tenantId,
+        actorUserId: auth.user.id,
+        enabled: parsed.enabled,
+        lastAdmissionNo: parsed.last_admission_no ?? null,
+        ip: clientIp(request),
+      });
+      return { numbering };
+    });
   });
 
   app.get("/v1/tenants/:tenantId/learners", async (request) => {

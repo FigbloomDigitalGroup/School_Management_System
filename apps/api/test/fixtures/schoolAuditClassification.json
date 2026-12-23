@@ -151,6 +151,7 @@
   "curriculum.catalogue.entry_superseded": "academic",
   "curriculum.catalogue.entry_under_review": "academic",
   "curriculum.catalogue.entry_verified": "academic",
+  "directory.admission_numbering.updated": "provisioning",
   "directory.document.archived": "provisioning",
   "directory.document.registered": "provisioning",
   "directory.guardian.archived": "provisioning",

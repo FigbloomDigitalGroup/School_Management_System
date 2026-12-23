@@ -58,6 +58,7 @@ const LABELS: Record<string, string> = {
   "communications.visit.advanced": "Visit moved on",
   "communications.visit.escalated": "Visit escalated",
   "directory.school_profile.updated": "School profile updated",
+  "directory.admission_numbering.updated": "Automatic admission numbers changed",
   "finance.payment.recorded": "Payment recorded",
   "finance.term.billed": "Term billed",
   "finance.term.missed_fees_added": "Missed fees added to invoices",

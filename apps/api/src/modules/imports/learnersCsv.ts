@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Tx } from "../../db/sql.js";
 import { AppError, conflict, forbidden, notFound, validationError } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
+import { admissionNumberingOn, allocateAdmissionNos } from "../directory/admissionNumbering.js";
 import { createLearner, validateLearnerFields } from "../directory/learners.js";
 import { schoolToday } from "../tenancy/schoolClock.js";
 
@@ -13,6 +14,7 @@ export const MAX_SAMPLE_VALID = 20;
 
 export interface LearnerCsvRow {
   line: number;
+  /** "" when the row left it blank and the school gives admission numbers automatically (migration 208): it gets one on apply. */
   admission_no: string;
   full_name: string;
   gender: "male" | "female";
@@ -35,12 +37,22 @@ export interface LearnerImportPreview {
   errors_truncated: boolean;
   errors: LearnerCsvError[];
   sample_valid: LearnerCsvRow[];
+  /** Valid rows with a blank admission number: each gets the school's next automatic number on apply (migration 208). */
+  auto_numbered_count: number;
+}
+
+export interface LearnerImportCreated {
+  line: number;
+  id: string;
+  admission_no: string;
 }
 
 export interface LearnerImportApplyResult {
   created_count: number;
   import_id: string;
   replayed?: boolean;
+  /** The learners this apply made, by line of the file, with the admission number each got. Not on a replay. */
+  learners?: LearnerImportCreated[];
 }
 
 const REQUIRED_HEADERS = ["admission_no", "full_name", "gender"] as const;
@@ -210,7 +222,16 @@ export function parseRfc4180Csv(rawCsv: string): ParsedCsvRecord[] {
   return records;
 }
 
-export function parseLearnerCsv(csv: string, today?: string): { rows: LearnerCsvRow[]; errors: LearnerCsvError[]; totalDataRows: number } {
+/**
+ * `autoAdmission`: the school gives admission numbers automatically (migration 208), so a blank admission_no is valid (it comes back as "")
+ * and the admission_no column itself may be left out of the file.
+ */
+export function parseLearnerCsv(
+  csv: string,
+  today?: string,
+  opts: { autoAdmission?: boolean } = {},
+): { rows: LearnerCsvRow[]; errors: LearnerCsvError[]; totalDataRows: number } {
+  const autoAdmission = opts.autoAdmission === true;
   const records = parseRfc4180Csv(csv);
   if (records.length < 2) {
     throw validationError("CSV must include a header row and at least one data row");
@@ -243,6 +264,7 @@ export function parseLearnerCsv(csv: string, today?: string): { rows: LearnerCsv
   }
 
   for (const required of REQUIRED_HEADERS) {
+    if (required === "admission_no" && autoAdmission) continue;
     if (!seenHeaders.has(required)) {
       throw validationError(`CSV header missing required column: ${required}`);
     }
@@ -271,7 +293,7 @@ export function parseLearnerCsv(csv: string, today?: string): { rows: LearnerCsv
       messages.push(`expected ${header.length} columns but found ${cols.length}`);
     }
 
-    const rawAdmissionNo = cols[idx.admission_no] ?? "";
+    const rawAdmissionNo = idx.admission_no >= 0 ? (cols[idx.admission_no] ?? "") : "";
     const rawFullName = cols[idx.full_name] ?? "";
     const rawGender = cols[idx.gender] ?? "";
     const rawDob = idx.date_of_birth >= 0 ? (cols[idx.date_of_birth] ?? "") : "";
@@ -286,6 +308,7 @@ export function parseLearnerCsv(csv: string, today?: string): { rows: LearnerCsv
       boarding: rawBoarding,
       new_admission: rawNewAdmission,
       ...(today ? { today } : {}),
+      allowBlankAdmissionNo: autoAdmission,
     });
     if (!checked.valid) {
       messages.push(...checked.messages);
@@ -322,7 +345,8 @@ export async function previewLearnerCsvImport(
   tx: Tx,
   input: { tenantId: string; actorUserId: string; csv: string; ip?: string | null },
 ): Promise<LearnerImportPreview> {
-  const { rows, errors } = parseLearnerCsv(input.csv, await schoolToday(tx, input.tenantId));
+  const autoAdmission = await admissionNumberingOn(tx, input.tenantId);
+  const { rows, errors } = parseLearnerCsv(input.csv, await schoolToday(tx, input.tenantId), { autoAdmission });
 
   // S16-1: Check ALL learners in the tenant (both active and archived) matching learners_tenant_admission_uidx.
   const existing = await tx.query<{ admission_no: string; active: boolean }>(
@@ -337,7 +361,7 @@ export async function previewLearnerCsvImport(
   const filtered: LearnerCsvRow[] = [];
   for (const row of rows) {
     const key = row.admission_no.trim().toLowerCase();
-    if (existingMap.has(key)) {
+    if (key && existingMap.has(key)) {
       const isActive = existingMap.get(key);
       errors.push({
         line: row.line,
@@ -403,6 +427,7 @@ export async function previewLearnerCsvImport(
     errors_truncated,
     errors: errors.slice(0, MAX_PREVIEW_ERRORS),
     sample_valid: filtered.slice(0, MAX_SAMPLE_VALID),
+    auto_numbered_count: filtered.filter((r) => r.admission_no === "").length,
   };
 }
 
@@ -477,6 +502,12 @@ export async function applyLearnerCsvImport(
   const validatedRows: Array<{ line: number } & ReturnType<typeof validateLearnerFields>["value"]> = [];
 
   const today = await schoolToday(tx, input.tenantId);
+  // Rows left blank in a file checked while automatic numbers were on: they get numbers now, if the school still gives them.
+  const blankRows = previewRows.filter((r) => typeof r.admission_no !== "string" || r.admission_no.trim() === "").length;
+  const autoAdmission = blankRows > 0 && (await admissionNumberingOn(tx, input.tenantId));
+  if (blankRows > 0 && !autoAdmission) {
+    throw validationError("Automatic admission numbers were turned off after this file was checked: give every row an admission number and check the file again");
+  }
   for (const r of previewRows) {
     const lineNo = typeof r.line === "number" ? r.line : 0;
     const checked = validateLearnerFields({
@@ -488,11 +519,16 @@ export async function applyLearnerCsvImport(
       // a preview stored before the column existed has no value: no
       new_admission: r.new_admission ?? false,
       today,
+      allowBlankAdmissionNo: autoAdmission,
     });
     if (!checked.valid || !checked.value) {
       throw validationError(`Row on line ${lineNo} failed validation on apply: ${checked.messages.join("; ")}`);
     }
     const key = checked.value.admission_no.toLowerCase();
+    if (key === "") {
+      validatedRows.push({ line: lineNo, ...checked.value });
+      continue;
+    }
     if (seenInBatch.has(key)) {
       throw validationError(`Row on line ${lineNo} has duplicate admission_no ${checked.value.admission_no} in batch`);
     }
@@ -503,10 +539,23 @@ export async function applyLearnerCsvImport(
     validatedRows.push({ line: lineNo, ...checked.value });
   }
 
+  // The blank rows' numbers, in file order, never one the file itself gives to another row.
+  const given = await allocateAdmissionNos(
+    tx,
+    input.tenantId,
+    validatedRows.filter((v) => v!.admission_no === "").length,
+    seenInBatch,
+  );
+  let nextGiven = 0;
+  for (const item of validatedRows) {
+    if (item!.admission_no === "") item!.admission_no = given[nextGiven++]!;
+  }
+
   let created = 0;
+  const made: LearnerImportCreated[] = [];
   for (const item of validatedRows) {
     try {
-      await createLearner(tx, {
+      const learner = await createLearner(tx, {
         tenantId: input.tenantId,
         actorUserId: input.actorUserId,
         admission_no: item!.admission_no,
@@ -518,6 +567,7 @@ export async function applyLearnerCsvImport(
         ip: input.ip ?? null,
       });
       created++;
+      made.push({ line: item.line, id: learner.id, admission_no: learner.admission_no });
     } catch (err) {
       if (err instanceof AppError && err.statusCode === 409) {
         throw conflict(`Row on line ${item.line} conflicts with existing admission_no ${item!.admission_no}`);
@@ -559,7 +609,8 @@ export async function applyLearnerCsvImport(
       rowCount: row.row_count,
       createdCount: created,
       created,
+      autoNumbered: given.length,
     },
   });
-  return { created_count: created, import_id: input.importId, replayed: false };
+  return { created_count: created, import_id: input.importId, replayed: false, learners: made };
 }
