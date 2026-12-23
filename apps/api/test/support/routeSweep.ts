@@ -298,6 +298,8 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   "POST /v1/tenants/{tenantId}/imports/learner-updates/apply": { import_id: randomUUID() },
   "POST /v1/tenants/{tenantId}/vehicles": { plate_number: "KDA123A" },
   "POST /v1/tenants/{tenantId}/transport-routes": { name: "West loop" },
+  // name and description are both optional (at least one), so the generic sample {} would answer 400 before the route is found
+  "PATCH /v1/tenants/{tenantId}/transport-routes/{routeId}": { name: "East loop" },
   "POST /v1/auth/mfa/recovery-codes/regenerate": { code: "123456" },
   "POST /v1/auth/mfa/admin-reset": { user_id: randomUUID(), reason: "lost device fixture" },
   "POST /v1/tenants/{tenantId}/driver/trips": { vehicle_id: randomUUID(), direction: "to_school" },

@@ -1,7 +1,7 @@
 import {
-  apiAcknowledgeAlert, apiActiveDirections, apiAssignDriver, apiCreateRoute, apiCreateVehicle, apiEndTrip, apiFetchTripPath, apiListActiveTrips,
+  apiAcknowledgeAlert, apiActiveDirections, apiArchiveRoute, apiAssignDriver, apiCreateRoute, apiCreateVehicle, apiEndTrip, apiFetchTripPath, apiListActiveTrips,
   apiListAlerts, apiListAssignments, apiListBusesOnRoutes, apiListDrivers, apiListRouteStops, apiListRoutes, apiListTripRiders, apiListTrips, apiListVehicles,
-  apiMarkRider, apiMyActiveTrip, apiMyAssignment, apiPingLocation, apiPollAlerts, apiPollVehiclePositions, apiReportBreakdown, apiStartTrip, apiUndoRiderMark,
+  apiMarkRider, apiMyActiveTrip, apiMyAssignment, apiPingLocation, apiPollAlerts, apiPollVehiclePositions, apiReportBreakdown, apiStartTrip, apiUndoRiderMark, apiUpdateRoute,
   locationBody, riderMarkEventBody,
 } from "./api/fleetApi";
 import { apiListBusUpdates, apiMyChildBus, apiPollBusUpdates } from "./api/parentBusApi";
@@ -46,6 +46,16 @@ export async function listRoutes(tenantId: string): Promise<Route[]> {
 
 export async function createRoute(input: { tenantId: string; name: string; description?: string }): Promise<Route> {
   return apiCreateRoute(input);
+}
+
+/** Renames a route or changes its description; `description: ""` clears it. */
+export async function updateRoute(input: { tenantId: string; routeId: string; name?: string; description?: string }): Promise<Route> {
+  return apiUpdateRoute(input);
+}
+
+/** Archives a route: it leaves the lists, nothing is deleted, there is no restore. Refused while a learner rides it or a trip is on it. */
+export async function archiveRoute(input: { tenantId: string; routeId: string }): Promise<Route> {
+  return apiArchiveRoute(input);
 }
 
 export async function listRouteStops(routeId: string): Promise<RouteStop[]> {
