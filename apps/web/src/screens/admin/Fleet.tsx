@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { adminAccessFor, peopleCapabilities, type Route, type Vehicle } from "@figbloom/shared";
+import { adminAccessFor, mayOpenAdminPage, peopleCapabilities, type Route, type Vehicle } from "@figbloom/shared";
 import { acknowledgeAlert, apiListStopsWithBands, archiveRoute, assignDriver, FLEET_ALERT_LABEL, createRoute, createVehicle, fleetCapabilities, formatMoney, listAlerts, listAssignments, listDrivers, listRouteStops, listRoutes, listVehicles, listBusesOnRoutes, type BusOnRoute, replaceRouteStops, subscribeVehicleAlerts, updateRoute, type AlertRow, type AssignmentRow, type DriverOption } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { FleetLiveMap } from "../../components/fleet/FleetLiveMap";
@@ -69,7 +69,10 @@ export function Fleet() {
   const caps = fleetCapabilities();
   const { profile, tenant, adminAreas, actingForTenant, delegatedOrgConsole } = useTenantSession();
   // Importing riders is the learner import's right, so it is offered to exactly the people the People page offers its imports to.
-  const mayImport = peopleCapabilities().importByAreaHolders || adminAccessFor(profile.role, adminAreas, actingForTenant, delegatedOrgConsole) === "all";
+  const access = adminAccessFor(profile.role, adminAreas, actingForTenant, delegatedOrgConsole);
+  const mayImport = peopleCapabilities().importByAreaHolders || access === "all";
+  // Import from the old system is a People page: the riders dialog offers it (for the old system's transport report) only to those who may open it.
+  const mayOpenOldSystemImport = mayImport && mayOpenAdminPage(access, "admin/people");
   const [refreshKey, setRefreshKey] = useState(0);
   // Bumped when riders were imported, so a route card that is open reads its riders again.
   const [ridersKey, setRidersKey] = useState(0);
@@ -331,6 +334,7 @@ export function Fleet() {
           tenantId={tenant.id}
           mode="bus"
           onClose={() => setImportRidersOpen(false)}
+          onOpenOldSystemImport={mayOpenOldSystemImport ? () => navigate(`/s/${tenant.slug}/admin/old-system-import`) : undefined}
           onImported={(result) => {
             setImportRidersOpen(false);
             toast(learnerUpdatesResultMessage(result));
