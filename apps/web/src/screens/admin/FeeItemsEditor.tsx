@@ -82,6 +82,7 @@ function FeeItemRow({ item, country, onSaved, onDeleted, toast }: {
         {item.applies_to === "all" ? "Every learner"
           : item.applies_to === "boarders" ? "Boarders only"
           : item.applies_to === "day" ? "Day scholars only"
+          : item.applies_to === "learner" ? "One learner only (who is set in Fee structure)"
           : `${targetYearLabel(item.level, item.form_level ?? 0)} only`} · currently {formatMoney(item.amount_cents, country)}
       </div>
     </li>
@@ -112,7 +113,7 @@ export function FeeItemsEditor({ termId, termName, tenantId, country, onClose }:
 
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
-  const [appliesTo, setAppliesTo] = useState<FeeItem["applies_to"]>("all");
+  const [appliesTo, setAppliesTo] = useState<Exclude<FeeItem["applies_to"], "learner">>("all");
   const [pickedYear, setPickedYear] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const yearGroup = yearGroups?.find((y) => y.key === pickedYear) ?? yearGroups?.[0] ?? null;
@@ -192,7 +193,7 @@ export function FeeItemsEditor({ termId, termName, tenantId, country, onClose }:
                 <span className="mb-1.5 block text-[11.5px] font-semibold">Applies to</span>
                 <select
                   value={appliesTo}
-                  onChange={(e) => setAppliesTo(e.target.value as FeeItem["applies_to"])}
+                  onChange={(e) => setAppliesTo(e.target.value as Exclude<FeeItem["applies_to"], "learner">)}
                   className="w-full rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-[13px]"
                 >
                   {APPLIES_TO_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}

@@ -1,25 +1,28 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  apiAddInvoiceCharge, apiChangeInvoiceTotal, apiFetchInvoiceDetail, apiInvoiceRights, apiSetInvoiceDueDate, apiVoidInvoice, formatMoney,
-  formatShortDate, newIdempotencyKey, parseShillings, userMessage, voidFeeCharge,
+  apiAddInvoiceCharge, apiAddMissedFees, apiChangeInvoiceTotal, apiCreateFee, apiFetchInvoiceDetail, apiInvoiceRights, apiListFeeCategories,
+  apiSetInvoiceDueDate, apiVoidInvoice, formatMoney, formatShortDate, newIdempotencyKey, parseShillings, userMessage, voidFeeCharge,
+  type ApiFeeCategory,
 } from "@figbloom/shared";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { confirmDialog, promptDialog } from "../../components/ui/Confirm";
 import { Mono } from "../../components/ui/DataTable";
-import { TextField } from "../../components/ui/Field";
+import { SelectField, TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { invalidate, useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import type { FeeStatementLink } from "./FeeStatementReport";
+import { categoryChoices } from "./FeeStructureView";
 import {
-  VOID_NOTE, actionFingerprint, adjustmentLine, availableActions, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, dueDateEntry,
+  VOID_NOTE, actionFingerprint, adjustmentLine, availableActions, customFeeNameTaken, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, dueDateEntry,
   dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups, mayCancelCharges, reasonEntry, statusView, totalChangeNote, totalChangedMessage, totalEntry,
   totalFloorNote, totalRows, voidCheck, type ActionKey, type InvoiceActionKind,
 } from "./InvoiceActionsView";
 import { DiscountForm } from "./InvoiceDiscount";
+import { PrintInvoiceModal } from "./InvoicePrint";
 
 /** Starts with `${tenantId}:fees:` so the Fees page's own refresh() reads the invoice again too. */
 const invoiceKey = (tenantId: string, ...parts: string[]) => [tenantId, "fees", "invoice", ...parts].join(":");
@@ -47,12 +50,17 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
   const navigate = useNavigate();
   const detailQ = useQuery(invoiceKey(tenantId, invoice.id), () => apiFetchInvoiceDetail(tenantId, invoice.id), { staleTime: 0 });
   const rightsQ = useQuery(invoiceKey(tenantId, "rights"), () => apiInvoiceRights(tenantId), { staleTime: 60_000 });
-
+  const [printing, setPrinting] = useState(false);
   const [active, setActive] = useState<InvoiceActionKind | null>(null);
+  // the school's headings, read only once "Add custom fee" is open (under the key Fee structure reads them with)
+  const categoriesQ = useQuery(active === "custom_fee" ? `${tenantId}:fee-structure:headings` : null, () => apiListFeeCategories(tenantId), { staleTime: 60_000 });
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [dueText, setDueText] = useState("");
+  const [customFeeName, setCustomFeeName] = useState("");
+  const [customFeeAmount, setCustomFeeAmount] = useState("");
+  const [customFeeCategory, setCustomFeeCategory] = useState("");
   const [chargeAmount, setChargeAmount] = useState("");
   const [chargeReason, setChargeReason] = useState("");
   const [totalText, setTotalText] = useState("");
@@ -117,6 +125,58 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
     const entry = dueDateEntry(dueText, inv.due_on);
     if (!entry.ok) { setFailure(entry.message); return; }
     void perform("due", actionFingerprint("due", inv.id, [entry.dueOn]), () => apiSetInvoiceDueDate(tenantId, inv.id, entry.dueOn), () => dueDateMessage(entry.dueOn), () => setActive(null));
+  }
+
+  async function submitCustomFee(e: FormEvent) {
+    e.preventDefault();
+    if (!inv || busy || inFlight.current) return;
+    const name = customFeeName.trim();
+    if (!name) { setFailure("Give the fee a name, for example Tuition fee."); return; }
+    if (name.length > 120) { setFailure("Keep the fee name to 120 characters."); return; }
+    const taken = detail ? customFeeNameTaken(detail.lines, name) : null;
+    if (taken) { setFailure(taken); return; }
+    const parsed = parseShillings(customFeeAmount);
+    if (!parsed.ok) { setFailure(parsed.message); return; }
+    if (parsed.cents <= 0) { setFailure("Enter an amount above zero, in whole shillings."); return; }
+    inFlight.current = true;
+    setFailure(null);
+    setNotice(null);
+    setBusy("custom_fee");
+    try {
+      const created = await apiCreateFee({
+        name,
+        categoryId: customFeeCategory || null,
+        // one amount, this term's: billed on this invoice, once (Fee structure can give it other terms and bill it every term)
+        frequency: "one_off",
+        appliesTo: "learner",
+        learnerId: inv.learner_id,
+        amounts: [{ termId: inv.term_id, amountCents: parsed.cents }],
+      }, tenantId);
+      let message = `${name} (${money(parsed.cents)}) saved for ${invoice.studentName}.`;
+      try {
+        const run = await apiAddMissedFees({ termId: inv.term_id, feeIds: [created.id] }, tenantId);
+        if (run.lines_added > 0) {
+          message = `${name} (${money(parsed.cents)}) added to this invoice.`;
+        } else if (run.same_name_skipped > 0) {
+          message = `${name} saved for ${invoice.studentName}, but this invoice already has a line named "${name}", so it was not added twice. Use a different name (like "Additional tuition") or change the invoice total.`;
+        }
+      } catch (err) {
+        message = `${name} was saved for ${invoice.studentName}, but could not be added to this invoice automatically: ${userMessage(err)} Use Add missed fees on the Fees page.`;
+      }
+      setNotice(message);
+      setCustomFeeName("");
+      setCustomFeeAmount("");
+      setCustomFeeCategory("");
+      setActive(null);
+      invalidate(invoiceKey(tenantId, invoice.id));
+      invalidate(`${tenantId}:fee-structure:`);
+      onChanged(message);
+    } catch (err) {
+      setFailure(userMessage(err));
+    } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
   }
 
   function submitCharge(e: FormEvent) {
@@ -197,6 +257,7 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
   const totalPreview = inv && typedTotal?.ok ? totalChangeNote(typedTotal.cents, inv.total_minor, money) : "";
 
   return (
+    <>
     <Modal
       open
       onClose={onClose}
@@ -206,6 +267,9 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
       width={740}
       actions={
         <>
+          {inv && (
+            <Button onClick={() => setPrinting(true)}>Print invoice</Button>
+          )}
           {inv && (
             <Button
               onClick={() => {
@@ -333,6 +397,26 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
                       <p className="text-[12px] leading-relaxed text-ink-muted">Void invoice isn't available: {voidState.why}</p>
                     )}
 
+                    {active === "custom_fee" && (
+                      <form onSubmit={(e) => void submitCustomFee(e)} className="grid gap-3 rounded-lg border border-line bg-page px-4 py-3.5">
+                        <p className="text-[12.5px] leading-relaxed text-ink-muted">
+                          Add a fee with a custom amount for {invoice.studentName} only (for example tuition or extra coaching). It is added straight to this invoice under its heading, once, and saved in Fee structure as a one-off fee for {invoice.studentName}. To bill it every term, give it other terms' amounts there and set Billed to Every term.
+                        </p>
+                        <TextField id="inv-custom-fee-name" label="Fee name" maxLength={120} placeholder="e.g. Tuition fee" value={customFeeName} onChange={(e) => setCustomFeeName(e.target.value)} autoFocus />
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <SelectField
+                            id="inv-custom-fee-category"
+                            label="Heading"
+                            value={customFeeCategory}
+                            options={categoryChoices((categoriesQ.data ?? []) as ApiFeeCategory[], "")}
+                            onChange={(e) => setCustomFeeCategory(e.target.value)}
+                          />
+                          <TextField id="inv-custom-fee-amount" label="Custom amount" inputMode="decimal" mono placeholder="e.g. 12500" hint="Whole shillings." value={customFeeAmount} onChange={(e) => setCustomFeeAmount(e.target.value)} />
+                        </div>
+                        <FormButtons busy={busy === "custom_fee"} label="Add custom fee" busyLabel="Adding…" />
+                      </form>
+                    )}
+
                     {active === "due" && (
                       <form onSubmit={submitDue} className="grid gap-3 rounded-lg border border-line bg-page px-4 py-3.5">
                         <TextField id="inv-due" label="New due date" type="date" value={dueText} onChange={(e) => setDueText(e.target.value)} autoFocus />
@@ -387,6 +471,15 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
         )}
       </div>
     </Modal>
+    {printing && detail && (
+      <PrintInvoiceModal
+        invoice={invoice}
+        termName={termName}
+        detail={detail}
+        onClose={() => setPrinting(false)}
+      />
+    )}
+    </>
   );
 }
 

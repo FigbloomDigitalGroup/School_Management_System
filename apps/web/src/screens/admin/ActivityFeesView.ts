@@ -29,7 +29,7 @@ export function feeAmountHint(fee: Pick<ApiFee, "items" | "frequency">, money: M
   if (amounts.length === 0) return "No amount set for this year yet";
   const low = Math.min(...amounts);
   const high = Math.max(...amounts);
-  const unit = fee.frequency === "year" ? "once a year" : "a term";
+  const unit = fee.frequency === "one_off" ? "one-off" : fee.frequency === "year" ? "once a year" : "a term";
   return low === high ? `${money(low)} ${unit}` : `${money(low)} to ${money(high)} ${unit}`;
 }
 

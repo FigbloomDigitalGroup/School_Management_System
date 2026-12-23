@@ -17,6 +17,7 @@ export interface SheetTerm { id: string; label: string }
 export const FREQUENCY_OPTIONS: { value: FeeFrequencyValue; label: string }[] = [
   { value: "term", label: "Every term" },
   { value: "year", label: "Once a year" },
+  { value: "one_off", label: "One-off" },
 ];
 
 export const AUDIENCE_OPTIONS: { value: FeeAudienceValue; label: string }[] = [
@@ -24,7 +25,17 @@ export const AUDIENCE_OPTIONS: { value: FeeAudienceValue; label: string }[] = [
   { value: "boarders", label: "Boarders only" },
   { value: "day", label: "Day scholars only" },
   { value: "form_level", label: "One year group" },
+  { value: "learner", label: "One learner (custom)" },
 ];
+
+/**
+ * Who may pay, as the form offers it: "One learner" only for a fee with an amount (migration 206: the API refuses a transport or activity
+ * fee for one learner), so neither a new transport or activity fee nor an existing one is ever offered it.
+ */
+export function audienceOptions(form: Pick<FeeForm, "kind">, fee: Pick<ApiFee, "source"> | null): { value: FeeAudienceValue; label: string }[] {
+  const priced = fee ? fee.source === "fixed" : form.kind !== "transport" && form.kind !== "activity";
+  return priced ? AUDIENCE_OPTIONS : AUDIENCE_OPTIONS.filter((o) => o.value !== "learner");
+}
 
 /** Said under the sheet: the figures are what invoices are written with, so no total here is a paid figure. */
 export const PAID_NOTE = "These are amounts billed on invoices. A payment settles an invoice, not a single fee line, so there is no paid figure for a fee.";
@@ -97,7 +108,7 @@ export function yearNumberLabel(year: number, groups: readonly YearGroup[]): str
   return hit ? hit.label : groups.length === 0 ? targetYearLabel(null, year) : `Year ${year}`;
 }
 
-export function audienceLabel(fee: Pick<ApiFee, "applies_to" | "form_level" | "education_level">, groups: readonly YearGroup[]): string {
+export function audienceLabel(fee: Pick<ApiFee, "applies_to" | "form_level" | "education_level" | "learner_name" | "learner_admission_no">, groups: readonly YearGroup[]): string {
   switch (fee.applies_to) {
     case "all": return "Every learner";
     case "boarders": return "Boarders only";
@@ -106,13 +117,18 @@ export function audienceLabel(fee: Pick<ApiFee, "applies_to" | "form_level" | "e
       if (fee.form_level == null) return "One year group";
       // a fee that names a level reaches that year group alone; one that does not reaches every class at the number
       return fee.education_level ? `${yearLabel(fee.education_level, fee.form_level)} only` : `${yearNumberLabel(fee.form_level, groups)} only`;
+    case "learner":
+      if (fee.learner_name?.trim()) {
+        return fee.learner_admission_no?.trim() ? `${fee.learner_name} (ADM ${fee.learner_admission_no}) only` : `${fee.learner_name} only`;
+      }
+      return "One learner";
   }
 }
 
 /** The short tags beside a fee's name: only what is not the plain case (a fee billed every term, to every learner, is untagged). */
 export function feeTags(fee: Pick<ApiFee, "frequency" | "optional" | "new_learners_only">): string[] {
   return [
-    ...(fee.frequency === "year" ? ["Once a year"] : []),
+    ...(fee.frequency === "one_off" ? ["One-off"] : fee.frequency === "year" ? ["Once a year"] : []),
     ...(fee.new_learners_only ? ["New comers only"] : []),
     ...(fee.optional ? ["Optional"] : []),
   ];
@@ -183,9 +199,9 @@ export interface Sheet {
 const byName = (a: { name: string; id: string }, b: { name: string; id: string }) =>
   a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id);
 
-/** Where a fee's audience sorts among fees of one name: school-wide first, then the year groups youngest first, then a year number with no level. */
+/** Where a fee's audience sorts among fees of one name: school-wide first, then the year groups youngest first, then a year number with no level, then one-learner custom fees. */
 const audienceOrder = (f: Pick<ApiFee, "applies_to" | "form_level" | "education_level">): number =>
-  f.applies_to !== "form_level" || f.form_level == null ? -1000 : f.education_level ? yearSortKey(f.education_level, f.form_level) : 1000 + f.form_level;
+  f.applies_to === "learner" ? 2000 : f.applies_to !== "form_level" || f.form_level == null ? -1000 : f.education_level ? yearSortKey(f.education_level, f.form_level) : 1000 + f.form_level;
 
 /** Fees in reading order: by name, then (several fees of one name, one per year group) by year group, then by id. */
 const byNameThenYear = (a: ApiFee, b: ApiFee) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || audienceOrder(a) - audienceOrder(b) || a.id.localeCompare(b.id);
@@ -250,6 +266,10 @@ export interface FeeForm {
    * fee made before levels means). Adding a fee ticks several year groups instead (`newFeeInputs`).
    */
   year: string;
+  /** The learner picked when appliesTo is `learner` (migration 206): a custom fee for one student of choice. */
+  learnerId?: string;
+  /** Display label for the picked learner (used by the form picker only). */
+  learnerLabel?: string;
   optional: boolean;
   newLearnersOnly: boolean;
   /** What was typed per term id, whole shillings; blank means the fee is not billed that term. */
@@ -257,7 +277,8 @@ export interface FeeForm {
   /**
    * What kind of fee this is; absent means a fixed fee (the amounts above). `transport`: no amount is typed, the fee is billed to every rider at
    * the price of their stop's fare band. `activity`: the amounts above are the default price each member of a linked activity pays (the
-   * activity's own price wins). Set when adding (the API takes the kind at creation and never changes it), and read back when editing.
+   * activity's own price wins). `custom`: a fixed fee scoped to one learner of choice (`appliesTo: "learner"`). Set when adding (the API takes
+   * the source at creation and never changes it), and read back when editing.
    */
   kind?: FeeKind;
   /** Transport only: what the band's price covers, one term or one month. */
@@ -268,11 +289,12 @@ export interface FeeForm {
   billedTerms?: Record<string, boolean>;
 }
 
-/** The kinds of fee the form can add: the API's `source` (a fee's source never changes after it is created). */
-export type FeeKind = "fixed" | "transport" | "activity";
+/** The kinds of fee the Add a fee form offers: `custom` is a shortcut for a `fixed` fee aimed at `appliesTo: "learner"`. */
+export type FeeKind = "fixed" | "custom" | "transport" | "activity";
 
 export const KIND_OPTIONS: { value: FeeKind; label: string }[] = [
   { value: "fixed", label: "A fee with an amount" },
+  { value: "custom", label: "Custom fee (one learner)" },
   { value: "transport", label: "Transport (priced by route band)" },
   { value: "activity", label: "Activity (billed to its members)" },
 ];
@@ -286,16 +308,20 @@ export const isTransportForm = (form: Pick<FeeForm, "kind">): boolean => form.ki
 
 export const isActivityForm = (form: Pick<FeeForm, "kind">): boolean => form.kind === "activity";
 
+export const isCustomLearnerForm = (form: Pick<FeeForm, "kind" | "appliesTo">): boolean => form.kind === "custom" || form.appliesTo === "learner";
+
 /**
- * The form with the kind of fee changed (adding a fee). Transport is never optional and starts billed in every term of the year at the
- * band's price for one term; an activity fee is never optional either and keeps the amounts typed (its default price per term); going back
- * to a fixed fee leaves what was typed in the amount boxes as it was.
+ * The form with the kind of fee changed (adding a fee). `custom` aims a fixed fee at one learner (and is never optional); transport is never
+ * optional and starts billed in every term of the year at the band's price for one term; an activity fee is never optional either and keeps
+ * the amounts typed (its default price per term); going back to a fixed fee resets `learner` scope to `all` and keeps the amounts typed.
  */
 export function withKind(form: FeeForm, kind: FeeKind, terms: readonly SheetTerm[]): FeeForm {
-  if (kind === "fixed") return { ...form, kind: "fixed" };
-  if (kind === "activity") return { ...form, kind: "activity", optional: false };
+  if (kind === "fixed") return { ...form, kind: "fixed", appliesTo: form.appliesTo === "learner" ? "all" : form.appliesTo };
+  if (kind === "custom") return { ...form, kind: "custom", appliesTo: "learner", optional: false };
+  if (kind === "activity") return { ...form, kind: "activity", optional: false, appliesTo: form.appliesTo === "learner" ? "all" : form.appliesTo };
   return {
-    ...form, kind: "transport", optional: false, unitPeriod: form.unitPeriod ?? "term", unitCount: form.unitCount ?? "1",
+    ...form, kind: "transport", optional: false, appliesTo: form.appliesTo === "learner" ? "all" : form.appliesTo,
+    unitPeriod: form.unitPeriod ?? "term", unitCount: form.unitCount ?? "1",
     billedTerms: form.billedTerms ?? Object.fromEntries(terms.map((t) => [t.id, true])),
   };
 }
@@ -309,12 +335,21 @@ export function emptyFeeForm(terms: readonly SheetTerm[]): FeeForm {
 
 export function formFromFee(fee: ApiFee, terms: readonly SheetTerm[]): FeeForm {
   const amountByTerm = new Map(fee.items.map((i) => [i.term_id, i.amount_minor]));
+  const learnerExtra = fee.applies_to === "learner"
+    ? {
+        learnerId: fee.learner_id ?? "",
+        learnerLabel: fee.learner_name
+          ? (fee.learner_admission_no ? `${fee.learner_name} · ADM ${fee.learner_admission_no}` : fee.learner_name)
+          : "",
+      }
+    : {};
   const base = {
     name: fee.name,
     categoryId: fee.category_id ?? "",
     frequency: fee.frequency,
     appliesTo: fee.applies_to,
     year: fee.form_level == null ? "" : yearValueOf(fee.form_level, fee.education_level),
+    ...learnerExtra,
     optional: fee.optional,
     newLearnersOnly: fee.new_learners_only,
     amounts: Object.fromEntries(terms.map((t) => {
@@ -334,7 +369,7 @@ export function formFromFee(fee: ApiFee, terms: readonly SheetTerm[]): FeeForm {
   };
 }
 
-export type FeeFormField = "name" | "year" | "amounts" | "unitCount";
+export type FeeFormField = "name" | "year" | "learner" | "amounts" | "unitCount";
 export type FeeFormErrors = Partial<Record<FeeFormField, string>>;
 
 /** What the form's amounts say: a term's amount in cents, or null (blank: not billed that term). Per-term problems are reported together. */
@@ -354,22 +389,28 @@ export function readAmounts(form: Pick<FeeForm, "amounts">, terms: readonly Shee
 }
 
 /** The fee's identity as the API takes it, or what is wrong. Shared by creating and changing. */
-function readIdentity(form: FeeForm): { ok: true; name: string; formLevel: number | null; educationLevel: ClassLevel | null } | { ok: false; errors: FeeFormErrors } {
+function readIdentity(form: FeeForm): { ok: true; name: string; formLevel: number | null; educationLevel: ClassLevel | null; learnerId: string | null } | { ok: false; errors: FeeFormErrors } {
   const errors: FeeFormErrors = {};
   const name = form.name.trim();
   if (name.length === 0) errors.name = "Give the fee a name.";
   else if (name.length > 120) errors.name = "Keep the name to 120 characters.";
   let formLevel: number | null = null;
   let educationLevel: ClassLevel | null = null;
+  let learnerId: string | null = null;
   if (form.appliesTo === "form_level") {
     const year = readYearChoice(form.year);
     if (year === null) errors.year = PICK_YEAR_GROUP;
     else { formLevel = year.formLevel; educationLevel = year.educationLevel; }
+  } else if (form.appliesTo === "learner") {
+    const picked = (form.learnerId ?? "").trim();
+    if (!picked) errors.learner = PICK_LEARNER;
+    else learnerId = picked;
   }
-  return Object.keys(errors).length > 0 ? { ok: false, errors } : { ok: true, name, formLevel, educationLevel };
+  return Object.keys(errors).length > 0 ? { ok: false, errors } : { ok: true, name, formLevel, educationLevel, learnerId };
 }
 
 const PICK_YEAR_GROUP = "Pick which year group pays this fee.";
+const PICK_LEARNER = "Pick which learner pays this fee.";
 
 /** What one transport bill covers, as the API takes it: a term (one), or 1 to 12 months. */
 export function readUnit(form: Pick<FeeForm, "unitPeriod" | "unitCount">): { ok: true; unitPeriod: FeeUnitPeriodValue; unitCount: number } | { ok: false; message: string } {
@@ -407,6 +448,7 @@ function newTransportInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeRe
       appliesTo: form.appliesTo,
       formLevel: identity.formLevel,
       ...(identity.educationLevel ? { educationLevel: identity.educationLevel } : {}),
+      ...(identity.learnerId ? { learnerId: identity.learnerId } : {}),
       source: "transport",
       unitPeriod: unit.unitPeriod,
       unitCount: unit.unitCount,
@@ -418,6 +460,7 @@ function newTransportInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeRe
 /**
  * A new fee, ready to send (`apiCreateFee`): at least one term has an amount. An activity fee is typed like a fixed fee (its amounts are the
  * default price per member, above zero) but is sent with source `activity` and never optional; its unit stays one term (not sent).
+ * A `learner`-scoped fee is never optional either and carries `learnerId`.
  */
 export function newFeeInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeResult {
   if (isTransportForm(form)) return newTransportInput(form, terms);
@@ -439,10 +482,11 @@ export function newFeeInput(form: FeeForm, terms: readonly SheetTerm[]): NewFeeR
       categoryId: form.categoryId || null,
       frequency: form.frequency,
       newLearnersOnly: form.newLearnersOnly,
-      optional: activity ? false : form.optional,
+      optional: activity || form.appliesTo === "learner" ? false : form.optional,
       appliesTo: form.appliesTo,
       formLevel: identity.formLevel,
       ...(identity.educationLevel ? { educationLevel: identity.educationLevel } : {}),
+      ...(identity.learnerId ? { learnerId: identity.learnerId } : {}),
       ...(activity ? { source: "activity" as const } : {}),
       amounts,
     },
@@ -542,9 +586,12 @@ export function partlyAddedMessage(outcome: CreateFeesOutcome, groups: readonly 
 
 type FeeChange = Parameters<typeof apiUpdateFee>[1];
 
-/** Whether the form names another audience than the fee has: another kind of learner, another year number or another level. */
-function audienceChanged(original: ApiFee, appliesTo: FeeAudienceValue, identity: { formLevel: number | null; educationLevel: ClassLevel | null }): boolean {
-  return appliesTo !== original.applies_to || identity.formLevel !== original.form_level || identity.educationLevel !== (original.education_level ?? null);
+/** Whether the form names another audience than the fee has: another kind of learner, another year number, another level or another learner. */
+function audienceChanged(original: ApiFee, appliesTo: FeeAudienceValue, identity: { formLevel: number | null; educationLevel: ClassLevel | null; learnerId: string | null }): boolean {
+  return appliesTo !== original.applies_to
+    || identity.formLevel !== original.form_level
+    || identity.educationLevel !== (original.education_level ?? null)
+    || identity.learnerId !== (original.learner_id ?? null);
 }
 
 export type FeeChangeResult = { ok: true; change: FeeChange | null } | { ok: false; errors: FeeFormErrors };
@@ -553,7 +600,7 @@ export type FeeChangeResult = { ok: true; change: FeeChange | null } | { ok: fal
  * What to send to change a fee: only what differs from the fee as it is (`change: null` when nothing does, so no call is made).
  * A term's amount that was set and is now blank is sent as null: the API archives that term's amount (the fee is no longer billed that
  * term). Terms of other academic years are not on the form and are never touched. Who pays always travels with its year group number and
- * level (or null), because the API checks them together: a change of the year number that names no level would clear it.
+ * level (or null), and with `learnerId` when targeting or leaving a learner, because the API checks them together.
  */
 export function feeChange(original: ApiFee, form: FeeForm, terms: readonly SheetTerm[]): FeeChangeResult {
   if (original.source === "transport") return transportChange(original, form, terms);
@@ -569,12 +616,14 @@ export function feeChange(original: ApiFee, form: FeeForm, terms: readonly Sheet
   if (categoryId !== original.category_id) change.categoryId = categoryId;
   if (form.frequency !== original.frequency) change.frequency = form.frequency;
   if (form.newLearnersOnly !== original.new_learners_only) change.newLearnersOnly = form.newLearnersOnly;
+  const nextOptional = form.appliesTo === "learner" ? false : form.optional;
   // an activity fee cannot be optional, so the flag is never sent for one (nor is `source`: it never changes after creation)
-  if (original.source === "fixed" && form.optional !== original.optional) change.optional = form.optional;
+  if (original.source === "fixed" && nextOptional !== original.optional) change.optional = nextOptional;
   if (audienceChanged(original, form.appliesTo, identity)) {
     change.appliesTo = form.appliesTo;
     change.formLevel = identity.formLevel;
     change.educationLevel = identity.educationLevel;
+    if (form.appliesTo === "learner" || original.applies_to === "learner") change.learnerId = identity.learnerId;
   }
   const before = new Map(original.items.map((i) => [i.term_id, i.amount_minor]));
   const amounts = read.amounts.filter((a) => (before.get(a.termId) ?? null) !== a.amountCents);
@@ -604,6 +653,7 @@ function transportChange(original: ApiFee, form: FeeForm, terms: readonly SheetT
     change.appliesTo = form.appliesTo;
     change.formLevel = identity.formLevel;
     change.educationLevel = identity.educationLevel;
+    if (form.appliesTo === "learner" || original.applies_to === "learner") change.learnerId = identity.learnerId;
   }
   if (unit.unitPeriod !== original.unit_period) change.unitPeriod = unit.unitPeriod;
   if (unit.unitCount !== original.unit_count) change.unitCount = unit.unitCount;

@@ -39734,6 +39734,7 @@ components:
             - boarders
             - day
             - form_level
+            - learner
         form_level:
           type:
             - integer
@@ -39750,6 +39751,12 @@ components:
                 - secondary
             - type: "null"
           description: "The level of the year group a `form_level` fee names (migration 187): the fee reaches that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every fee made before the level existed)."
+        learner_id:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+          description: "The learner a `learner`-scoped custom fee targets (migration 206); `null` for non-learner fees."
         active:
           type: boolean
         archived_at:
@@ -40077,8 +40084,8 @@ components:
           enum:
             - term
             - year
-          description: "`term`: billed every term; `year`: billed once in the academic year (skipped when the learner already has
-            a live invoice line for it in any term of the year)."
+            - one_off
+          description: "`term`: billed every term; `year`: billed once in the academic year (skipped when the learner already has a live invoice line for it in any term of the year); `one_off`: billed once ever per learner (skipped when the learner already has a live invoice line for it in any term of any academic year)."
         new_learners_only:
           type: boolean
           description: Billed only to learners ticked as a new admission; the tick is cleared once such a line is billed.
@@ -40112,6 +40119,7 @@ components:
             - boarders
             - day
             - form_level
+            - learner
         form_level:
           type:
             - integer
@@ -40128,6 +40136,22 @@ components:
                 - secondary
             - type: "null"
           description: "The level of the year group a `form_level` fee names (migration 187): the fee reaches that level's classes at that year and no other. `null`: every class at that year number, whatever its level (every fee made before the level existed)."
+        learner_id:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+          description: "The learner a `learner`-scoped custom fee targets (migration 206); `null` for non-learner fees."
+        learner_name:
+          anyOf:
+            - type: string
+            - type: "null"
+          description: "The targeted learner's full name (migration 206); `null` for non-learner fees."
+        learner_admission_no:
+          anyOf:
+            - type: string
+            - type: "null"
+          description: "The targeted learner's admission number (migration 206); `null` for non-learner fees."
         active:
           type: boolean
         archived_at:
@@ -41852,6 +41876,7 @@ components:
           enum:
             - term
             - year
+            - one_off
         new_learners_only:
           type: boolean
         optional:
@@ -41878,6 +41903,7 @@ components:
             - boarders
             - day
             - form_level
+            - learner
         form_level:
           anyOf:
             - type: integer
@@ -41896,6 +41922,13 @@ components:
                 - secondary
             - type: "null"
           description: "With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it."
+        learner_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            - type: "null"
+          description: "With `applies_to: 'learner'`: the learner this custom fee is billed to. Omitted or `null` for any other audience."
         amounts:
           maxItems: 24
           type: array
@@ -41937,6 +41970,7 @@ components:
           enum:
             - term
             - year
+            - one_off
         new_learners_only:
           type: boolean
         optional:
@@ -41957,6 +41991,7 @@ components:
             - boarders
             - day
             - form_level
+            - learner
         form_level:
           anyOf:
             - type: integer
@@ -41975,6 +42010,13 @@ components:
                 - secondary
             - type: "null"
           description: "With `form_level`: the level of the year group, so the fee reaches that level only. Omitted or `null`: every class at that year number. A request that changes who pays and names no level clears it."
+        learner_id:
+          anyOf:
+            - type: string
+              format: uuid
+              pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+            - type: "null"
+          description: "With `applies_to: 'learner'`: the learner this custom fee is billed to. Omitted or `null` for any other audience."
         source:
           type: string
           enum:

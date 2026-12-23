@@ -40,12 +40,16 @@ describe("leftOutReason", () => {
     expect(leftOutReason(fee("Remedial", 1, { optional: true }))).toBe("optional");
     expect(leftOutReason(fee("Activity fee", 1, { source: "activity" }))).toBe("activity");
     expect(leftOutReason(fee("Bus", 0, { source: "transport" }))).toBe("transport");
+    expect(leftOutReason(fee("Lab kit", 1, { frequency: "one_off" }))).toBe("one_off");
+    expect(leftOutReason(fee("Remedial maths", 1, { applies_to: "learner", learner_id: "amina" }))).toBe("learner");
   });
 
   it("names the most specific reason when a fee has more than one", () => {
     expect(leftOutReason(fee("Admission", 1, { frequency: "year", new_learners_only: true }))).toBe("new_comers");
     expect(leftOutReason(fee("Trip", 1, { frequency: "year", optional: true }))).toBe("optional");
     expect(leftOutReason(fee("Bus", 0, { source: "transport", frequency: "year" }))).toBe("transport");
+    expect(leftOutReason(fee("Remedial maths", 1, { applies_to: "learner", learner_id: "amina", frequency: "one_off" }))).toBe("learner");
+    expect(leftOutReason(fee("Admission", 1, { frequency: "one_off", new_learners_only: true }))).toBe("new_comers");
   });
 });
 
@@ -60,10 +64,21 @@ describe("splitTermItems", () => {
   it("names what it leaves out, grouped by reason, in a fixed order, each name once and in order", () => {
     const { leftOut } = splitTermItems(ITEMS, FEES);
     expect(leftOut.map((g) => g.reason)).toEqual(["new_comers", "yearly", "optional", "activity", "transport"]);
-    expect(leftOut.map((g) => g.reason)).toEqual([...LEFT_OUT_ORDER]);
+    expect(leftOut.map((g) => g.reason)).toEqual(LEFT_OUT_ORDER.filter((r) => r !== "one_off" && r !== "learner"));
     expect(leftOut[0]!.names).toEqual(["Admission", "Interview"]);
     expect(leftOut[1]!.names).toEqual(["Assessment book", "Diary", "Maintenance"]);
     expect(leftOut[2]!.names).toEqual(["Remedial"]);
+  });
+
+  it("leaves a one-off fee and a fee for one learner out too, each in its place in the order", () => {
+    const fees = [...FEES, fee("Lab kit", 2_000, { frequency: "one_off" }), fee("Remedial maths", 3_000, { applies_to: "learner", learner_id: "amina" })];
+    const { regular, leftOut } = splitTermItems(fees.map(itemOf), fees);
+    expect(totalCents(regular)).toBe(shillings(15_000));
+    expect(leftOut.map((g) => g.reason)).toEqual([...LEFT_OUT_ORDER]);
+    expect(leftOut.find((g) => g.reason === "one_off")!.names).toEqual(["Lab kit"]);
+    expect(leftOut.find((g) => g.reason === "learner")!.names).toEqual(["Remedial maths"]);
+    expect(leftOutNote(leftOut)).toContain("Lab kit (one-off)");
+    expect(leftOutNote(leftOut)).toContain("Remedial maths (for one learner)");
   });
 
   it("leaves nothing out, and says nothing, when every item is a regular fee", () => {

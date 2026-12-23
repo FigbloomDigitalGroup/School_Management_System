@@ -87,6 +87,9 @@ describe("which fees a class can be opted in to", () => {
     expect([trip, swimming, fee({ applies_to: "day" }), bookPp1, bookG5].map((f) => feeFor(f, groups))).toEqual(["Every learner", "Boarders", "Day scholars", "PP1", "Grade 5"]);
     expect(feeAmountWords(fee({ items: [{ id: "a", term_id: "t1", amount_minor: 30_000 }, { id: "b", term_id: "t2", amount_minor: 30_000 }] }), money)).toBe("KSh 300 a term");
     expect(feeAmountWords(fee({ frequency: "year", items: [{ id: "a", term_id: "t1", amount_minor: 100_000 }] }), money)).toBe("KSh 1,000 once a year");
+    expect(feeAmountWords(fee({ frequency: "one_off", items: [{ id: "a", term_id: "t1", amount_minor: 100_000 }] }), money)).toBe("KSh 1,000 one-off");
+    expect(feeFor(fee({ applies_to: "learner", learner_name: "Amina Otieno" }), groups)).toBe("Amina Otieno");
+    expect(feeFor(fee({ applies_to: "learner", learner_name: null }), groups)).toBe("One learner");
     expect(feeAmountWords(fee({ items: [{ id: "a", term_id: "t1", amount_minor: 50_000 }, { id: "b", term_id: "t2", amount_minor: 30_000 }] }), money)).toBe("KSh 300 to KSh 500 a term");
     expect(feeAmountWords(fee({ items: [] }), money)).toBeNull();
     expect(feeLimits(swimming)).toEqual(["boarders only"]);

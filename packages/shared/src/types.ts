@@ -303,10 +303,12 @@ export interface FeeItem {
   term_id: string;
   name: string;              // "Tuition", "Boarding", "Activity"
   amount_cents: number;
-  applies_to: "all" | "boarders" | "day" | "form_level";
+  applies_to: "all" | "boarders" | "day" | "form_level" | "learner";
   form_level: number | null;
   /** The level form_level is read within; null = every class with that form_level (items created before levels were recorded). */
   level?: ClassLevel | null;
+  /** The learner a "learner"-scoped custom fee targets (migration 206); null for non-learner fees. */
+  learner_id?: string | null;
 }
 
 export type InvoiceStatus = "unpaid" | "part_paid" | "paid" | "overdue";
