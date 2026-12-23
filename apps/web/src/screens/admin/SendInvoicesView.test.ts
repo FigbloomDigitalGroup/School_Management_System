@@ -5,7 +5,11 @@ import { describe, expect, it } from "vitest";
 import { ApiError, type SmsStatus } from "@figbloom/shared";
 import { TERM_SEND_MAX, TermSendConfirmation, channelsPhrase, sendNotConfirmed, termSendPlan } from "./SendInvoicesView";
 
-const status = (o: Partial<SmsStatus> = {}): SmsStatus => ({ configured: true, monthly_limit: 1000, used_this_month: 412, remaining: 588, ...o });
+const status = (o: Partial<SmsStatus> = {}): SmsStatus =>
+  ({ configured: true, monthly_limit: 1000, used_this_month: 412, remaining: 588, account: "figbloom", provider: "celcom", sender_id: null, limit_applies: true, ...o });
+/** The school's own SMS account: no limit from Figbloom, `remaining` is the API's "no limit" number. */
+const ownStatus = (o: Partial<SmsStatus> = {}): SmsStatus =>
+  status({ account: "school", provider: "onfon", sender_id: "KIJANI", limit_applies: false, remaining: 10_000_000, used_this_month: 37, ...o });
 const plan = (o: Partial<Parameters<typeof termSendPlan>[0]> = {}) =>
   termSendPlan({ invoices: 120, termName: "Term 1", channels: ["email", "in_app"], sms: status(), ...o });
 const said = (p: ReturnType<typeof plan>) => [p.title, ...p.lines, ...p.warnings].join("\n");
@@ -51,6 +55,28 @@ describe("what a whole term's send says before it goes", () => {
 
   it("does not warn when the texts are exactly what is left", () => {
     expect(plan({ channels: ["sms"], sms: status({ remaining: 120 }) }).warnings).toEqual([]);
+  });
+
+  describe("on the school's own SMS account", () => {
+    it("says the texts go through the school's own account, with no 'texts left'", () => {
+      const p = plan({ channels: ["email", "sms"], sms: ownStatus() });
+      expect(p.lines).toContain("Texts: about 120, one to each parent phone number on file. They go through your school's own Onfon account, which has no limit from Figbloom.");
+      expect(p.lines.join(" ")).not.toMatch(/left this month/);
+      expect(p.lines.join(" ")).not.toContain("10,000,000");
+      expect(p.warnings).toEqual([]);
+      expect(p.canSend).toBe(true);
+    });
+
+    it("never warns about going over the limit, whatever the invoices and the stored limit", () => {
+      const p = plan({ invoices: 800, channels: ["sms"], sms: ownStatus({ monthly_limit: 5, remaining: 0 }) });
+      expect(p.warnings.join(" ")).not.toContain("more than your school has left");
+      expect(p.warnings.join(" ")).not.toContain("Texts over the limit");
+    });
+
+    it("names Celcom for a school on its own Celcom account, and still warns on Figbloom's account", () => {
+      expect(plan({ channels: ["sms"], sms: ownStatus({ provider: "celcom" }) }).lines.join(" ")).toContain("your school's own Celcom account");
+      expect(plan({ channels: ["sms"], sms: status({ remaining: 50 }) }).warnings.join(" ")).toContain("more than your school has left");
+    });
   });
 
   it("says one invoice and one text in the singular", () => {

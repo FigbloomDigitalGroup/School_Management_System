@@ -1,5 +1,7 @@
 import {
-  PAYMENT_RECEIPTS_SWITCH, SMS_LIMIT_NOTE, SMS_PURPOSE_FILTERS, formatSmsTime, smsErrorText, smsLeftLine, smsMessageStatus, smsPurposeLabel, smsStatusCard, smsUsageLine,
+  PAYMENT_RECEIPTS_SWITCH, SMS_LIMIT_NOTE, SMS_PURPOSE_FILTERS, formatSmsTime, smsErrorText, smsLeftLine, smsMessageAccountLabel, smsMessageStatus, smsOwnUsageLine, smsPurposeLabel,
+  smsStatusCard, smsUsageLine,
+  SMS_OWN_ACCOUNT_NOTE,
   type SmsMessage, type SmsPurpose, type SmsStatus,
 } from "@figbloom/shared";
 import { Badge } from "../../components/ui/Badge";
@@ -33,7 +35,20 @@ export interface SmsMessagesViewProps {
 
 const COLUMNS: Column<SmsMessage>[] = [
   { key: "when", header: "When", width: "0.9fr", render: (m) => <span className="whitespace-nowrap text-[12.5px]">{formatSmsTime(m.created_at)}</span> },
-  { key: "for", header: "What it was for", width: "1.2fr", render: (m) => smsPurposeLabel(m.purpose) },
+  {
+    key: "for",
+    header: "What it was for",
+    width: "1.2fr",
+    render: (m) => {
+      const account = smsMessageAccountLabel(m);
+      return (
+        <div className="min-w-0">
+          <div>{smsPurposeLabel(m.purpose)}</div>
+          {account && <div className="mt-0.5 text-[11.5px] text-ink-muted">{account}</div>}
+        </div>
+      );
+    },
+  },
   { key: "to", header: "To", width: "1fr", render: (m) => <span className="font-mono text-[12.5px]">{m.phone_masked}</span> },
   { key: "texts", header: "Texts", width: "0.5fr", align: "right", render: (m) => <span className="font-mono text-[12.5px]">{m.segments}</span> },
   {
@@ -42,7 +57,7 @@ const COLUMNS: Column<SmsMessage>[] = [
     width: "1.8fr",
     render: (m) => {
       const s = smsMessageStatus(m.status);
-      const why = smsErrorText(m.status, m.error_code);
+      const why = smsErrorText(m.status, m.error_code, m.account);
       return (
         <div className="min-w-0">
           <Badge tone={s.tone}>{s.label}</Badge>
@@ -62,6 +77,10 @@ export function SmsMessagesView({
 }: SmsMessagesViewProps) {
   const card = smsStatusCard(status);
   const pct = status.monthly_limit > 0 ? Math.min(100, Math.round((status.used_this_month / status.monthly_limit) * 100)) : 0;
+  // On the school's own SMS account there is no limit from Figbloom: no bar, no "texts left", and not a word about Figbloom's credit.
+  const ownAccount = status.account === "school";
+  // ...and while that account is not working, nothing at all is sent (Figbloom's account never stands in for it)
+  const notSending = ownAccount && !status.configured;
 
   return (
     <div className="grid max-w-[1000px] gap-5 px-7 py-6">
@@ -70,8 +89,16 @@ export function SmsMessagesView({
           <h2 className="text-[15px] font-semibold">This month</h2>
           <Badge tone={card.tone}>{card.label}</Badge>
         </div>
-        <p className="mt-2.5 text-[13px] leading-relaxed text-ink-muted">{card.detail}</p>
-        {status.configured && (
+        {notSending ? (
+          <p role="alert" data-testid="own-account-not-sending" className="mt-2.5 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2 text-[13px] font-medium leading-relaxed text-warn-ink">{card.detail}</p>
+        ) : (
+          <p className="mt-2.5 text-[13px] leading-relaxed text-ink-muted">{card.detail}</p>
+        )}
+        {ownAccount ? (
+          <div className="mt-4">
+            <p className="text-[18px] font-semibold tracking-tight">{smsOwnUsageLine(status)}</p>
+          </div>
+        ) : status.configured && (
           <div className="mt-4">
             <p className="text-[18px] font-semibold tracking-tight">{smsUsageLine(status)}</p>
             <div
@@ -87,7 +114,7 @@ export function SmsMessagesView({
             <p className="mt-2 text-[13px] text-ink">{smsLeftLine(status)}</p>
           </div>
         )}
-        <p className="mt-4 text-[12.5px] leading-relaxed text-ink-faint">{SMS_LIMIT_NOTE}</p>
+        <p className="mt-4 text-[12.5px] leading-relaxed text-ink-faint">{ownAccount ? SMS_OWN_ACCOUNT_NOTE : SMS_LIMIT_NOTE}</p>
       </section>
 
       {receipts && (

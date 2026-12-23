@@ -4,14 +4,20 @@ import type { InvoiceSendResult } from "./api/invoiceDeliveryApi";
 import { NAV } from "./auth";
 import { platformCapabilities, smsCapabilities } from "./capabilities";
 import { PAGE_ABOUT } from "./guide";
-import type { PaymentReceipt } from "./api/smsApi";
+import type { PaymentReceipt, PlatformSmsOwnAccountSummary, SmsStatus } from "./api/smsApi";
+import { ApiError } from "./api/errors";
 import {
-  PAYMENT_RECEIPTS_SWITCH, SMS_PURPOSE_FILTERS, filterSmsSchools, formatSmsTime, invoiceSendSummary, parseSmsLimit, paymentReceiptSummary, smsBalanceText,
-  smsCount, smsErrorText, smsInvoiceOffer, smsLeftLine, smsMessageStatus, smsPurposeLabel, smsStatusCard, smsUsageLine, textsPhrase,
+  PAYMENT_RECEIPTS_SWITCH, SMS_ACCOUNT_CHOICES, SMS_OWN_ACCOUNT_NOTE, SMS_PURPOSE_FILTERS, SMS_SAVED_NOT_TESTED, checkSmsConnection, filterSmsSchools, formatSmsTime, invoiceSendSummary,
+  parseSmsLimit, paymentReceiptSummary, smsAccountBadge, smsAccountErrorText, smsAccountIdLabel, smsAccountLabel, smsBalanceText, smsCanSendNow, smsCount, smsErrorText,
+  smsInvoiceOffer, smsIsOwnAccount, smsLeftLine, smsMessageAccountLabel, smsMessageStatus, smsOwnAccountSentence, smsOwnUsageLine, smsOwnUsageNote, smsPurposeLabel,
+  smsStatusCard, smsTestResultText, smsUsageLine, textsPhrase,
 } from "./smsPages";
 
-const status = (o: Partial<{ configured: boolean; monthly_limit: number; used_this_month: number; remaining: number }> = {}) =>
-  ({ configured: true, monthly_limit: 1000, used_this_month: 412, remaining: 588, ...o });
+const status = (o: Partial<SmsStatus> = {}): SmsStatus =>
+  ({ configured: true, monthly_limit: 1000, used_this_month: 412, remaining: 588, account: "figbloom", provider: "celcom", sender_id: null, limit_applies: true, ...o });
+/** The school's own account: the limit does not apply, `remaining` is the API's "no limit" number. */
+const ownStatus = (o: Partial<SmsStatus> = {}): SmsStatus =>
+  status({ account: "school", provider: "onfon", sender_id: "KIJANI", limit_applies: false, remaining: 10_000_000, used_this_month: 37, ...o });
 const none = { sent: 0, failed: 0, notConfigured: 0, refusedLimit: 0, invalidNumber: 0 };
 const one = (o: Partial<InvoiceSendResult> = {}): InvoiceSendResult => ({ scope: "invoice", invoices: 1, recipients: 3, inAppQueued: 0, byChannel: {}, total: none, ...o });
 const term = (total: Partial<typeof none>, o: Partial<InvoiceSendResult> = {}): InvoiceSendResult =>
@@ -209,5 +215,144 @@ describe("payment receipts (migration 207)", () => {
     expect(PAYMENT_RECEIPTS_SWITCH.detail).toContain("uses 1 of your school's texts");
     expect(PAYMENT_RECEIPTS_SWITCH.detail).toContain("whether this is on or off");
     expect(`${PAYMENT_RECEIPTS_SWITCH.label} ${PAYMENT_RECEIPTS_SWITCH.detail}`).not.toMatch(/KSh|KES|price|cost/i);
+  });
+});
+
+describe("a school's own SMS account: the school's pages", () => {
+  it("says the school's texts go through its own account, names the sender, and that Figbloom's limit does not apply", () => {
+    expect(smsIsOwnAccount(ownStatus())).toBe(true);
+    expect(smsIsOwnAccount(status())).toBe(false);
+    expect(smsOwnAccountSentence(ownStatus())).toBe("Your school's texts go through its own Onfon account (sender name KIJANI). Figbloom's monthly limit doesn't apply.");
+    expect(smsOwnAccountSentence(ownStatus({ provider: "celcom", sender_id: null }))).toBe("Your school's texts go through its own Celcom account. Figbloom's monthly limit doesn't apply.");
+    expect(smsOwnUsageLine(ownStatus())).toBe("37 texts this month");
+    expect(smsOwnUsageLine(ownStatus({ used_this_month: 1 }))).toBe("1 text this month");
+  });
+
+  it("is On while the own account works, and Not sending (a warning, contact Figbloom) while it does not", () => {
+    expect(smsStatusCard(ownStatus())).toEqual({
+      label: "On", tone: "ok", detail: "Your school's texts go through its own Onfon account (sender name KIJANI). Figbloom's monthly limit doesn't apply.",
+    });
+    const off = smsStatusCard(ownStatus({ configured: false }));
+    expect(off).toMatchObject({ label: "Not sending", tone: "warn" });
+    expect(off.detail).toContain("NOT being sent");
+    expect(off.detail).toContain("contact Figbloom");
+    // never the Figbloom-account wording ("limit reached" and "off for your school" are about Figbloom's limit)
+    expect(smsStatusCard(ownStatus({ monthly_limit: 0 })).label).toBe("On");
+  });
+
+  it("can send now only when SMS is set up, and the limit counts only on Figbloom's account", () => {
+    expect(smsCanSendNow(status())).toBe(true);
+    expect(smsCanSendNow(status({ remaining: 0 }))).toBe(false);
+    expect(smsCanSendNow(status({ configured: false }))).toBe(false);
+    expect(smsCanSendNow(ownStatus())).toBe(true);
+    // remaining says nothing on the own account, but the account still has to be working
+    expect(smsCanSendNow(ownStatus({ remaining: 0 }))).toBe(true);
+    expect(smsCanSendNow(ownStatus({ configured: false }))).toBe(false);
+  });
+
+  it("offers the invoice text on a working own account with no 'texts left', and not on one that is not working", () => {
+    expect(smsInvoiceOffer(ownStatus(), false)).toEqual({ available: true, note: "Sent through your school's own Onfon account" });
+    const off = smsInvoiceOffer(ownStatus({ configured: false }), false);
+    expect(off.available).toBe(false);
+    expect(off.note).toContain("not being sent");
+    expect(off.note).toContain("Contact Figbloom");
+    expect(smsInvoiceOffer(ownStatus(), false).note).not.toMatch(/left/);
+  });
+
+  it("explains a text that was not sent on the school's own account without blaming Figbloom's credit", () => {
+    expect(smsErrorText("not_configured", null, "school")).toContain("not working yet");
+    expect(smsErrorText("failed", "low_credit", "school")).toBe("The school's own text credit has run out. Top it up with your SMS provider.");
+    expect(smsErrorText("failed", "low_credit", "school")).not.toContain("Figbloom's");
+    expect(smsErrorText("failed", "configuration", "school")).toContain("Contact Figbloom");
+    // Figbloom's account keeps its words, and so does a text with no account given
+    expect(smsErrorText("failed", "low_credit", "figbloom")).toContain("Figbloom's text credit");
+    expect(smsErrorText("failed", "low_credit")).toContain("Figbloom's text credit");
+    expect(smsErrorText("failed", "onfon_99", "school")).toBe("The text service refused it.");
+  });
+
+  it("labels a text sent on the school's own account in the log, and nothing for Figbloom's", () => {
+    expect(smsMessageAccountLabel({ account: "school", provider: "onfon" })).toBe("Own Onfon account");
+    expect(smsMessageAccountLabel({ account: "school", provider: "celcom" })).toBe("Own Celcom account");
+    expect(smsMessageAccountLabel({ account: "school", provider: null })).toBe("Own SMS account");
+    expect(smsMessageAccountLabel({ account: "figbloom", provider: "celcom" })).toBe("");
+    expect(SMS_OWN_ACCOUNT_NOTE).toContain("own SMS provider charges");
+    expect(SMS_OWN_ACCOUNT_NOTE).not.toContain("Figbloom sets");
+  });
+});
+
+describe("a school's own SMS account: the platform page", () => {
+  const own = (o: Partial<PlatformSmsOwnAccountSummary> = {}): PlatformSmsOwnAccountSummary =>
+    ({ provider: "onfon", sender_id: "KIJANI", verified: false, last_test_outcome: null, used_this_month: 0, ...o });
+
+  it("names the account: Figbloom's, or the school's own with its provider and sender name", () => {
+    expect(smsAccountLabel(null)).toBe("Figbloom's account");
+    expect(smsAccountLabel(own())).toBe("Own Onfon account · KIJANI");
+    expect(smsAccountLabel(own({ provider: "celcom", sender_id: "ALPHA" }))).toBe("Own Celcom account · ALPHA");
+  });
+
+  it("has a badge for each state: Working, Not tested, Keys refused, Couldn't reach provider", () => {
+    expect(smsAccountBadge(own({ verified: true, last_test_outcome: "ok" }))).toEqual({ label: "Working", tone: "ok" });
+    expect(smsAccountBadge(own())).toEqual({ label: "Not tested", tone: "info" });
+    expect(smsAccountBadge(own({ last_test_outcome: "rejected" }))).toEqual({ label: "Keys refused", tone: "warn" });
+    expect(smsAccountBadge(own({ last_test_outcome: "unreachable" }))).toEqual({ label: "Couldn't reach provider", tone: "warn" });
+    // an unreachable test leaves an earlier pass in place: texts still go, so it is Working
+    expect(smsAccountBadge(own({ verified: true, last_test_outcome: "unreachable" })).label).toBe("Working");
+  });
+
+  it("counts own-account texts apart, 'not billed', and says nothing when there are none", () => {
+    expect(smsOwnUsageNote(own({ used_this_month: 1234 }))).toBe("1,234 on own account (not billed)");
+    expect(smsOwnUsageNote(own())).toBe("");
+    expect(smsOwnUsageNote(null)).toBe("");
+  });
+
+  it("offers Figbloom's account first, and an own Celcom and an own Onfon account", () => {
+    expect(SMS_ACCOUNT_CHOICES.map((c) => c.value)).toEqual(["figbloom", "celcom", "onfon"]);
+    expect(SMS_ACCOUNT_CHOICES.map((c) => c.label)).toEqual(["Figbloom's account", "The school's own Celcom account", "The school's own Onfon account"]);
+    expect(smsAccountIdLabel("onfon")).toBe("Client ID");
+    expect(smsAccountIdLabel("celcom")).toBe("Partner ID");
+  });
+
+  it("needs all four things on every save, with the API's limits, and trims what was typed", () => {
+    const good = { provider: "onfon" as const, senderId: " KIJANI ", apiKey: "  abcdefgh12345678 ", accountId: " 4455 " };
+    expect(checkSmsConnection(good)).toEqual({ ok: true, value: { provider: "onfon", senderId: "KIJANI", apiKey: "abcdefgh12345678", accountId: "4455" } });
+    const empty = checkSmsConnection({ provider: "onfon", senderId: "", apiKey: "", accountId: "" });
+    expect(empty).toEqual({ ok: false, problems: { senderId: "Enter the sender name.", apiKey: "Enter the API key.", accountId: "Enter the Client ID." } });
+    expect(checkSmsConnection({ ...good, provider: "celcom", accountId: "" })).toEqual({ ok: false, problems: { accountId: "Enter the Partner ID." } });
+    expect(checkSmsConnection({ ...good, senderId: "TWELVE_CHARS" })).toEqual({ ok: false, problems: { senderId: "The sender name can have at most 11 characters." } });
+    expect(checkSmsConnection({ ...good, senderId: "KIJ@NI" })).toMatchObject({ ok: false, problems: { senderId: expect.stringContaining("Use only letters") } });
+    expect(checkSmsConnection({ ...good, senderId: "A b.c_d-1" }).ok).toBe(true);
+    expect(checkSmsConnection({ ...good, apiKey: "short" })).toEqual({ ok: false, problems: { apiKey: "That API key is too short." } });
+    expect(checkSmsConnection({ ...good, apiKey: "k".repeat(513) })).toEqual({ ok: false, problems: { apiKey: "That API key is too long." } });
+    expect(checkSmsConnection({ ...good, accountId: "i".repeat(129) })).toEqual({ ok: false, problems: { accountId: "That Client ID is too long." } });
+  });
+
+  it("never puts what was typed into a problem message", () => {
+    const r = checkSmsConnection({ provider: "celcom", senderId: "BAD!!", apiKey: "sh0rt", accountId: "" });
+    expect(JSON.stringify(r)).not.toContain("sh0rt");
+    expect(JSON.stringify(r)).not.toContain("BAD!!");
+  });
+
+  it("says what a test found, in the owner's words", () => {
+    const test = (o: Partial<Parameters<typeof smsTestResultText>[0]> = {}) => smsTestResultText({ outcome: "ok", balance: 1234.5, recorded: true, ...o }, "onfon");
+    expect(test()).toEqual({ tone: "ok", text: "Working. Credit: 1,234.5" });
+    expect(test({ balance: null }).tone).toBe("ok");
+    expect(test({ balance: null }).text).toContain("Working.");
+    expect(test({ outcome: "rejected", balance: null })).toEqual({ tone: "warn", text: "Onfon refused these keys. Check them and save again." });
+    expect(smsTestResultText({ outcome: "rejected", balance: null, recorded: true }, "celcom").text).toBe("Celcom refused these keys. Check them and save again.");
+    expect(test({ outcome: "unreachable", balance: null })).toEqual({ tone: "warn", text: "Couldn't reach Onfon. Try again." });
+    // nothing was recorded: what the provider said does not describe the saved account
+    expect(test({ recorded: false })).toEqual({ tone: "warn", text: "The account changed while testing. Test again." });
+    expect(test({ outcome: "rejected", recorded: false }).text).toBe("The account changed while testing. Test again.");
+    expect(SMS_SAVED_NOT_TESTED).toBe("Saved. Not tested yet: the school's texts are not being sent until a test passes.");
+  });
+
+  it("explains a refusal in plain words: keys cannot be stored (503), school not found (404), keys unreadable (409)", () => {
+    const err = (status: number, code: ConstructorParameters<typeof ApiError>[0]["code"], message: string) => new ApiError({ status, code, message });
+    expect(smsAccountErrorText(err(503, "service_unavailable", "x"))).toContain("can't keep schools' SMS keys");
+    expect(smsAccountErrorText(err(404, "not_found", "x"))).toContain("school was not found");
+    expect(smsAccountErrorText(err(409, "conflict", "x"))).toContain("Enter the keys again");
+    expect(smsAccountErrorText(err(400, "validation_error", "Sender name is too long."))).toBe("Sender name is too long.");
+    expect(smsAccountErrorText(err(403, "forbidden", "Platform billing access needed."))).toBe("Platform billing access needed.");
+    expect(smsAccountErrorText(err(0, "network_error", "Can't reach the server."))).toContain("Can't reach the server");
   });
 });
