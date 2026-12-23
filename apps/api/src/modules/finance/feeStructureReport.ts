@@ -1,12 +1,14 @@
 import type { Tx } from "../../db/sql.js";
 import { getTermById } from "../academics/structure.js";
+import { lineNotTakenOffSql } from "./feeRemovals.js";
 import { toMinor } from "./money.js";
 
 /**
  * The fee structure report (docs/handoffs/FEE-STRUCTURE-DESIGN.md, slice 1): what a term BILLED, per category heading and per fee, read
  * from the live (not voided) invoice lines. Payments settle an invoice, not a line, so there is no "paid" per category or fee here: a
  * report can only say what was billed. Headings are the snapshot on each line (a category renamed or re-ordered after billing does not
- * change what was billed under it); lines whose fee had no category are reported under a null heading ("Other"), last.
+ * change what was billed under it); lines whose fee had no category are reported under a null heading ("Other"), last. A line taken off its
+ * invoice (migration 205, feeRemovals.ts) is not counted: it is no longer billed.
  */
 
 export interface FeeStructureReportCategory {
@@ -35,7 +37,7 @@ export interface FeeStructureReport {
 }
 
 const LIVE_LINES = `FROM finance_invoice_lines ln
-  JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.voided_at IS NULL`;
+  JOIN finance_invoices inv ON inv.tenant_id = ln.tenant_id AND inv.id = ln.invoice_id AND inv.voided_at IS NULL AND ${lineNotTakenOffSql("ln")}`;
 
 export async function feeStructureReport(tx: Tx, input: { tenantId: string; termId: string }): Promise<FeeStructureReport> {
   const term = await getTermById(tx, { tenantId: input.tenantId, termId: input.termId });

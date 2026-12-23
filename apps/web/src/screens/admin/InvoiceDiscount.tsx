@@ -2,7 +2,9 @@ import { useState, type FormEvent } from "react";
 import { apiGiveInvoiceDiscount, type ApiInvoiceAdjustment, type ApiInvoiceView } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
 import { TextField } from "../../components/ui/Field";
-import { actionFingerprint, discountEntry, discountGivenMessage, discountNote, discountPreview, discountsGivenMinor, type DiscountMode } from "./InvoiceActionsView";
+import {
+  actionFingerprint, discountEntry, discountGivenMessage, discountNote, discountPreview, discountsGivenMinor, takenOffMinor, type DiscountInvoice, type DiscountMode,
+} from "./InvoiceActionsView";
 
 /** The invoice window's one way of sending a change (InvoiceActions.tsx `perform`): the same Idempotency-Key while unchanged, a message after. */
 type Perform = <T>(busyId: string, fingerprint: string, call: (idempotencyKey: string) => Promise<T>, said: (after: T) => string, reset: () => void) => Promise<void>;
@@ -16,7 +18,8 @@ const MODES: ReadonlyArray<{ value: DiscountMode; label: string }> = [
  * "Give a discount" in the invoice window (InvoiceActions.tsx): a discount on this term's school fees, as a percentage of the fees or as an
  * amount, with a reason. Only shown to a person who may administer Fees (a school administrator). It checks what it can before sending
  * (discountEntry) and sends it through the window's own `perform`, so a retry reuses the window's Idempotency-Key and the window says the
- * answer and reads the invoice again. The figures it works from are the invoice as the window last read it; the API checks them again.
+ * answer and reads the invoice again. The figures it works from are the invoice as the window last read it; the API checks them again. "The fees"
+ * are the invoice's lines less any taken off (migration 205), as the API takes them.
  */
 export function DiscountForm({ tenantId, inv, adjustments, money, busy, perform, onProblem, onDone }: {
   tenantId: string;
@@ -33,11 +36,12 @@ export function DiscountForm({ tenantId, inv, adjustments, money, busy, perform,
   const [value, setValue] = useState("");
   const [reason, setReason] = useState("");
   const given = discountsGivenMinor(adjustments);
-  const preview = discountPreview(mode, value, inv, money);
+  const base: DiscountInvoice = { ...inv, takenOffMinor: takenOffMinor(adjustments) };
+  const preview = discountPreview(mode, value, base, money);
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const entry = discountEntry(mode, value, reason, inv, given, money);
+    const entry = discountEntry(mode, value, reason, base, given, money);
     if (!entry.ok) { onProblem(entry.message); return; }
     const how = "percent" in entry.given ? `percent:${entry.given.percent}` : `amount:${entry.given.amountCents}`;
     void perform(
@@ -50,7 +54,7 @@ export function DiscountForm({ tenantId, inv, adjustments, money, busy, perform,
 
   return (
     <form onSubmit={submit} className="grid gap-3 rounded-lg border border-line bg-page px-4 py-3.5">
-      <p className="text-[12.5px] leading-relaxed text-ink-muted">{discountNote(inv, given, money)}</p>
+      <p className="text-[12.5px] leading-relaxed text-ink-muted">{discountNote(base, given, money)}</p>
       <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="How is the discount given?">
         {MODES.map((m) => (
           <button
