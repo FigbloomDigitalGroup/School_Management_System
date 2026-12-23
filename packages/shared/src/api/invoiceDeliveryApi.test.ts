@@ -3,7 +3,8 @@ import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { ApiError } from "./errors";
-import { apiDownloadInvoicePdf, apiSendInvoice, apiSendTermInvoices, invoiceResultFrom, termResultFrom } from "./invoiceDeliveryApi";
+import { TERM_SEND_TIMEOUT_MS, apiDownloadInvoicePdf, apiMaySendInvoices, apiSendInvoice, apiSendTermInvoices, invoiceResultFrom, termResultFrom } from "./invoiceDeliveryApi";
+import { forgetPermissionCodes } from "./sessionApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -19,6 +20,7 @@ function boot(routes: Record<string, FakeRoute>, signedIn = true) {
   vi.stubGlobal("fetch", api.fetch);
   initBackend({ kind: "api", apiUrl: BASE });
   resetApiClient();
+  forgetPermissionCodes();
   setApiTokenStore(createMemoryTokenStore(signedIn ? { token: "tok", expiresAt: "2099-01-01T00:00:00Z", userId: U } : undefined));
   setApiActiveTenant(T);
   return api;
@@ -128,5 +130,35 @@ describe("sending invoices and downloading a PDF on the API", () => {
   it("throws the server's refusal when a send is refused", async () => {
     boot({ [`POST ${F}/invoices/${INV}/send`]: { status: 403, body: { error: { code: "forbidden", message: "Fees area needed." } } } });
     await expect(apiSendInvoice(T, INV, { channels: ["email"] })).rejects.toMatchObject({ status: 403, message: "Fees area needed." });
+  });
+});
+
+describe("who may send invoices to parents", () => {
+  const permissions = (items: string[]) => ({
+    body: { role: "school_admin", tenantId: T, mayAdminister: true, isOrgAdminForTenant: false, isSuperAdmin: false, delegatedPermissions: [], actingVia: "membership", items, page: { limit: 200, next_cursor: null } },
+  });
+
+  it("is the Fees write permission, the one both send endpoints need", async () => {
+    boot({ "GET /v1/rbac/permissions": permissions(["resource.finance.read", "resource.finance.write"]) });
+    expect(await apiMaySendInvoices(T)).toBe(true);
+
+    boot({ "GET /v1/rbac/permissions": permissions(["resource.finance.read", "resource.finance.administer"]) });
+    expect(await apiMaySendInvoices(T)).toBe(false);
+
+    boot({ "GET /v1/rbac/permissions": permissions([]) });
+    expect(await apiMaySendInvoices(T)).toBe(false);
+  });
+
+  it("is false for a person the API refuses the permission list, and passes any other failure on", async () => {
+    boot({ "GET /v1/rbac/permissions": { status: 403, body: { error: { code: "forbidden", message: "no" } } } });
+    expect(await apiMaySendInvoices(T)).toBe(false);
+
+    boot({ "GET /v1/rbac/permissions": { status: 500, body: { error: { code: "internal_error", message: "boom" } } } });
+    await expect(apiMaySendInvoices(T)).rejects.toThrow();
+  });
+
+  it("waits longer than the usual 30 s for a term's send, but less than the load balancer's 120 s", () => {
+    expect(TERM_SEND_TIMEOUT_MS).toBeGreaterThan(30_000);
+    expect(TERM_SEND_TIMEOUT_MS).toBeLessThan(120_000);
   });
 });
