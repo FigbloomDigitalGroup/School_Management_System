@@ -192,6 +192,7 @@
   "finance.transport_fare_band.updated": "financial",
   "finance.invoice.adjusted": "financial",
   "finance.invoice.due_date_changed": "financial",
+  "finance.invoice.line_amount_changed": "financial",
   "finance.invoice.sent": "financial",
   "finance.invoice.voided": "financial",
   "finance.mpesa.connection_removed": "financial",

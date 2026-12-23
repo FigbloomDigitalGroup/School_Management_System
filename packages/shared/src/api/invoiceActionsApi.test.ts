@@ -4,7 +4,7 @@ import { voidFeeCharge } from "../feeCharges";
 import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import {
-  apiAddInvoiceCharge, apiChangeInvoiceTotal, apiFetchInvoiceDetail, apiInvoiceRights, apiSetInvoiceDueDate, apiVoidInvoice, invoiceReasonProblem,
+  apiAddInvoiceCharge, apiChangeInvoiceLineAmount, apiChangeInvoiceTotal, apiFetchInvoiceDetail, apiInvoiceRights, apiSetInvoiceDueDate, apiVoidInvoice, invoiceReasonProblem,
   isCalendarDay,
 } from "./invoiceActionsApi";
 import { forgetPermissionCodes } from "./sessionApi";
@@ -15,6 +15,7 @@ const TERM = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const L1 = "10000001-1111-4111-8111-111111111111";
 const INV = "20000001-1111-4111-8111-111111111111";
 const CH = "90000001-1111-4111-8111-111111111111";
+const LN = "30000001-1111-4111-8111-111111111111";
 
 const page = () => ({ limit: 200, next_cursor: null });
 const refused = (code: string, status: number, message = "no") => ({ status, body: { error: { code, message } } });
@@ -221,6 +222,50 @@ describe("apiChangeInvoiceTotal", () => {
 
     boot({ [route]: refused("validation_error", 400, "The new total is the same as the current total") });
     await expect(apiChangeInvoiceTotal(T, INV, input)).rejects.toThrow("total already");
+  });
+});
+
+describe("apiChangeInvoiceLineAmount", () => {
+  const route = `POST ${P}/lines/${LN}/amount`;
+
+  it("sends the amount that was seen and the new amount, no reason, with the key", async () => {
+    boot({ [route]: { body: { invoice: invoice({ lines_minor: 2_300_000, total_minor: 2_300_000 }) } } });
+    const out = await apiChangeInvoiceLineAmount(T, INV, LN, { expectedAmountCents: 2_500_000, newAmountCents: 2_300_000, idempotencyKey: "line-key-1" });
+    expect(out.total_minor).toBe(2_300_000);
+    const call = api.callsTo(route)[0]!;
+    expect(call.body).toEqual({ expected_amount_minor: 2_500_000, amount_minor: 2_300_000 });
+    expect(call.headers["idempotency-key"]).toBe("line-key-1");
+  });
+
+  it("makes a key when none is given", async () => {
+    boot({ [route]: { body: { invoice: invoice() } } });
+    await apiChangeInvoiceLineAmount(T, INV, LN, { expectedAmountCents: 2_500_000, newAmountCents: 2_600_000 });
+    expect(api.callsTo(route)[0]!.headers["idempotency-key"]).toBeTruthy();
+  });
+
+  it("refuses an amount that is not whole shillings above 0, or the same amount, before asking the API", async () => {
+    boot({ [route]: { body: { invoice: invoice() } } });
+    for (const newAmountCents of [2_300_050, 0, -100, 1.5, 100_000_000_100]) {
+      await expect(apiChangeInvoiceLineAmount(T, INV, LN, { expectedAmountCents: 2_500_000, newAmountCents })).rejects.toThrow("whole shillings, above 0");
+    }
+    await expect(apiChangeInvoiceLineAmount(T, INV, LN, { expectedAmountCents: 2_500_000, newAmountCents: 2_500_000 })).rejects.toThrow("amount already");
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("says in words why the API refused", async () => {
+    const input = { expectedAmountCents: 2_500_000, newAmountCents: 2_000_000 };
+    const said = async (code: string, status: number, message: string, words: string) => {
+      boot({ [route]: refused(code, status, message) });
+      await expect(apiChangeInvoiceLineAmount(T, INV, LN, input)).rejects.toThrow(words);
+    };
+    await said("conflict", 409, "The fee's amount changed meanwhile", "Someone changed this fee's amount");
+    await said("conflict", 409, "This fee was taken off the invoice, so its amount cannot change", "taken off the invoice");
+    await said("conflict", 409, "A voided invoice cannot change", "has been voided");
+    await said("validation_error", 400, "The new amount would leave the invoice below what is already paid", "less than what the family has already paid");
+    await said("validation_error", 400, "The new amount would leave the invoice below the live charges", "less than the charges on it");
+    await said("validation_error", 400, "The new amount would leave the invoice below what is paid or charged", "less than what is paid or charged");
+    await said("validation_error", 400, "The new amount is the same as the current amount", "amount already");
+    await said("forbidden", 403, "no", "don't have permission");
   });
 });
 
