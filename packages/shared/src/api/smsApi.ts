@@ -12,6 +12,14 @@ export type SmsMessage = components["schemas"]["SmsMessage"];
 export type SmsPurpose = SmsMessage["purpose"];
 export type PlatformSmsOverview = components["schemas"]["PlatformSmsOverview"];
 export type PlatformSmsSchool = components["schemas"]["PlatformSmsSchool"];
+/** A school's own SMS account on the platform page (apps/api/docs/SMS-SCHOOL-ACCOUNTS.md, migration 211); null on `PlatformSmsSchool.own_account` for Figbloom's account. */
+export type PlatformSmsOwnAccountSummary = components["schemas"]["PlatformSmsOwnAccountSummary"];
+/** The provider of a school's own SMS account. */
+export type SmsProviderName = components["schemas"]["PlatformSmsConnectionRequest"]["provider"];
+/** A school's own SMS account as the platform sees it. It never holds a key. */
+export type PlatformSmsConnection = components["schemas"]["PlatformSmsConnection"];
+export type PlatformSmsConnectionState = components["schemas"]["PlatformSmsConnectionState"];
+export type PlatformSmsConnectionTestResult = components["schemas"]["PlatformSmsConnectionTestResult"];
 /** The school's own text choices (migration 207): `payment_receipts`, on unless a school administrator turned it off. */
 export type SmsPreferences = components["schemas"]["SmsPreferences"];
 /** What the parents were told when a payment was recorded (the `receipt` of the record-payment and bank-match answers). */
@@ -71,4 +79,44 @@ export async function apiSetSchoolSmsLimit(schoolId: string, monthlyLimit: numbe
     tenantId: null,
   });
   return { changed: r.changed, monthlyLimit: r.monthly_limit };
+}
+
+/** `GET /v1/platform/schools/{schoolId}/sms-connection`: whether this server can keep schools' SMS keys, and the school's own account (null = Figbloom's). */
+export async function apiPlatformSmsConnection(schoolId: string): Promise<PlatformSmsConnectionState> {
+  return apiClient().get("/v1/platform/schools/{schoolId}/sms-connection", { path: { schoolId }, tenantId: null });
+}
+
+/** What Figbloom staff type to connect a school's own SMS account. Every field is needed on every save: the API never gives a saved key back. */
+export interface SmsConnectionInput {
+  provider: SmsProviderName;
+  senderId: string;
+  apiKey: string;
+  /** Celcom's partner ID or Onfon's client ID. */
+  accountId: string;
+}
+
+/**
+ * `PUT /v1/platform/schools/{schoolId}/sms-connection`: connects (or replaces) the school's own SMS account. It is saved NOT tested: the school's
+ * texts are not sent until `apiTestSchoolSmsConnection` passes. Needs a recent sign-in; the client asks for the password and retries.
+ * The keys go only in the body; no error built here ever contains them.
+ */
+export async function apiSetSchoolSmsConnection(schoolId: string, input: SmsConnectionInput): Promise<PlatformSmsConnection> {
+  const r = await apiClient().put("/v1/platform/schools/{schoolId}/sms-connection", {
+    path: { schoolId },
+    body: { provider: input.provider, sender_id: input.senderId, api_key: input.apiKey, account_id: input.accountId },
+    tenantId: null,
+  });
+  if (!r.connection) throw new Error("The server did not say what it saved.");
+  return r.connection;
+}
+
+/** `POST .../sms-connection/test`: asks the provider for the account's balance with the saved keys (no text is sent). `ok` turns the account on. */
+export async function apiTestSchoolSmsConnection(schoolId: string): Promise<PlatformSmsConnectionTestResult> {
+  return apiClient().post("/v1/platform/schools/{schoolId}/sms-connection/test", { path: { schoolId }, tenantId: null });
+}
+
+/** `DELETE .../sms-connection`: the school's texts go through Figbloom's account again, under its monthly limit. Needs a recent sign-in. */
+export async function apiDisconnectSchoolSmsConnection(schoolId: string): Promise<{ disconnected: boolean }> {
+  const r = await apiClient().delete("/v1/platform/schools/{schoolId}/sms-connection", { path: { schoolId }, tenantId: null });
+  return { disconnected: r.disconnected };
 }

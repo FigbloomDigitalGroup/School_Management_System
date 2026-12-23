@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   activeChannels, announcementAudience, announcementReach, announcementSmsPhones, AUDIENCE_CHOICES, CHANNEL_OPTIONS, DEFAULT_CHANNELS,
-  RECIPIENT_OPTIONS, smsComposerSummary, smsCostCents, smsSendPlan, type AnnouncementsData,
+  RECIPIENT_OPTIONS, channelNote, smsComposerSummary, smsCostCents, smsSendPlan, type AnnouncementsData,
 } from "./adminAnnouncements";
 
 describe("who a choice reaches", () => {
@@ -135,6 +135,39 @@ describe("what the composer says before a text goes out", () => {
     const s = smsComposerSummary(null, status(50));
     expect(s.headline).toBe("Texts go to parents' phone numbers · the school has 50 texts left this month");
     expect(s.warning).toBeNull();
+  });
+  describe("on the school's own SMS account (limit_applies false)", () => {
+    // `remaining` is the API's "no limit" number; it is never shown and never compared with the phones
+    const own = (remaining = 10_000_000, monthly_limit = 1000) => ({ remaining, monthly_limit, limit_applies: false });
+
+    it("says the texts go through the school's own account, with no 'texts left' and no warning", () => {
+      expect(smsComposerSummary(412, own())).toEqual({
+        headline: "Texts 412 phones · sent through the school's own SMS account", warning: null, note: null, texts: 412,
+      });
+      expect(smsComposerSummary(1, own()).headline).toBe("Texts 1 phone · sent through the school's own SMS account");
+      expect(smsComposerSummary(null, own())).toMatchObject({ headline: "Texts go to parents' phone numbers · sent through the school's own SMS account", texts: 0, warning: null });
+    });
+    it("never cuts the audience, even when remaining or the stored limit would be smaller than the phones", () => {
+      const s = smsComposerSummary(412, own(5, 100));
+      expect(s.warning).toBeNull();
+      expect(s.texts).toBe(412);
+      expect(s.headline).not.toMatch(/left|limit/);
+    });
+    it("still says when nobody would be texted", () => {
+      expect(smsComposerSummary(0, own()).note).toMatch(/Nobody would be texted/);
+    });
+    it("is unchanged on Figbloom's account, with limit_applies true or not given", () => {
+      expect(smsComposerSummary(412, { remaining: 100, monthly_limit: 1000, limit_applies: true })).toEqual(smsComposerSummary(412, status(100)));
+    });
+    it("says the texts are charged by the school's own provider, not counted against Figbloom's limit", () => {
+      const sms = CHANNEL_OPTIONS.find((c) => c.key === "sms")!;
+      expect(channelNote(sms, { limit_applies: false })).toContain("Charged by the school's own SMS provider");
+      expect(channelNote(sms, { limit_applies: false })).toContain("not counted against Figbloom's limit");
+      expect(channelNote(sms, { limit_applies: true })).toBe(sms.note);
+      expect(channelNote(sms, null)).toBe(sms.note);
+      const push = CHANNEL_OPTIONS.find((c) => c.key === "push")!;
+      expect(channelNote(push, { limit_applies: false })).toBe(push.note);
+    });
   });
   it("never shows a price", () => {
     const s = smsComposerSummary(412, status(100));
