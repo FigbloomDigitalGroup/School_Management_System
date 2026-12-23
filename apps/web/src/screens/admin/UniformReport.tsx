@@ -10,6 +10,7 @@ import { useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import { uniformKey } from "./UniformPricesView";
 import { ALL_TIME, REPORT_NOTE, cancelledText, monthOf, rangeProblem, reportSummary, reportView, type DateRange } from "./UniformReportView";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 const DATE_INPUT = "rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-[13px]";
 
@@ -20,6 +21,7 @@ const DATE_INPUT = "rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 te
  * refusal is shown as it is said.
  */
 export function UniformReport() {
+  const back = useReportsBack();
   const navigate = useNavigate();
   const { tenant } = useTenantSession();
 
@@ -39,6 +41,7 @@ export function UniformReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="Fees"
         title="Uniform report"
         blurb="What uniform was sold in a period: how many of each item and size, what it came to, and to whom."

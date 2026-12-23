@@ -79,6 +79,7 @@ export function feeDiscountsSpec(input: { report: ApiDiscountReport; country: st
     groups: specGroups,
     totals: ["", countOf(t.learners, "learner"), countOf(t.discounts, "discount"), "", money(t.discount_minor), "", "", "", "", ""],
     note: FEE_DISCOUNTS_NOTE,
+    rowNoun: ["discount", "discounts"],
     dense: true,
     landscape: true,
   };

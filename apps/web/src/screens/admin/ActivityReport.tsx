@@ -15,6 +15,7 @@ import {
 } from "./ActivityReportView";
 import { ActivityRosters } from "./ActivityRosters";
 import { pickTerm, pickYear, sortTerms, sortYears } from "./FeePeriodPick";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 const reportKey = (tenantId: string, ...parts: string[]) => [tenantId, "activities-report", ...parts].join(":");
 
@@ -38,6 +39,7 @@ function downloadCsv(text: string, fileName: string): void {
  * file and print, ActivityRosters.tsx). Reading needs the Finance read right; the API decides, and its refusal is shown as said.
  */
 export function ActivityReport() {
+  const back = useReportsBack();
   const navigate = useNavigate();
   const { tenant } = useTenantSession();
 
@@ -67,6 +69,7 @@ export function ActivityReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow={year ? `Fees · ${year.label}` : "Fees"}
         title="Activities report"
         blurb="What each activity billed for a term, who is in each activity, and the members who were not billed."

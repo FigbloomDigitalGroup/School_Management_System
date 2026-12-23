@@ -1,14 +1,13 @@
 import { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
 import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
 import { ReportTable } from "../../components/report/ReportTable";
-import { Button } from "../../components/ui/Button";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useTenantSession } from "../../lib/sessionContext";
 import { enrolmentSpec } from "./EnrolmentReportView";
 import { useClassesOverviewQuery, usePeopleRosterQuery } from "./PeopleReportData";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 /**
  * Enrolment summary (admin/enrolment-report): learners on the roll by year group and by class, split by gender and by day or boarder, with
@@ -16,7 +15,7 @@ import { useClassesOverviewQuery, usePeopleRosterQuery } from "./PeopleReportDat
  * The API decides who may read, and its refusal is shown as said.
  */
 export function EnrolmentReport() {
-  const navigate = useNavigate();
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const rosterQ = usePeopleRosterQuery(tenant.id);
   const classesQ = useClassesOverviewQuery(tenant.id);
@@ -30,15 +29,11 @@ export function EnrolmentReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="People"
         title="Enrolment summary"
         blurb="How many learners are on the roll, by year group and by class, split by gender and by day or boarder."
-        actions={
-          <>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/reports`)}>All reports</Button>
-            <ReportActions spec={spec} schoolName={tenant.name} fileParts={[tenant.name, "enrolment summary"]} csvGroupLabel="Table" />
-          </>
-        }
+        actions={<ReportActions spec={spec} schoolName={tenant.name} fileParts={[tenant.name, "enrolment summary"]} csvGroupLabel="Table" />}
       />
       <div className="grid gap-4 px-7 py-6">
         {error && <SectionError boxed what="load the enrolment" error={error} onRetry={() => { rosterQ.retry(); classesQ.retry(); }} />}

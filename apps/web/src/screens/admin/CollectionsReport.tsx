@@ -3,13 +3,15 @@ import { formatMoney, listAcademicTerms, today } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
 import { ReportTable } from "../../components/report/ReportTable";
+import { StatRow } from "../../components/ui/StatCard";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
-import { collectionsNote, collectionsSummarySpec, collectionsView, methodBreakdown, paymentsListSpec } from "./CollectionsReportView";
+import { collectionsNote, collectionsSummarySpec, collectionsView, methodName, paymentsListSpec } from "./CollectionsReportView";
 import { fetchPaymentsReceived } from "./financeReportData";
 import { countOf, formatReportDate, readDay } from "./financeReportText";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 const key = (tenantId: string, ...parts: string[]) => [tenantId, "collections-report", ...parts].join(":");
 
@@ -22,6 +24,7 @@ const DATE_INPUT = "rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 te
  * needs the Finance read right; the API decides, and its refusal is shown as said.
  */
 export function CollectionsReport() {
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const todayText = today();
   const termsQ = useQuery(key(tenant.id, "terms"), () => listAcademicTerms(tenant.id), { staleTime: 60_000 });
@@ -53,6 +56,7 @@ export function CollectionsReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="Fees"
         title="Collections"
         blurb="The money received between two days, by day and by payment method, and every payment. Print it or open it in a spreadsheet."
@@ -87,8 +91,20 @@ export function CollectionsReport() {
             <p className="text-[13px]">
               {view.count === 0
                 ? `No payments were received from ${formatReportDate(view.from)} to ${formatReportDate(view.to)}${whichTerm}.`
-                : `${countOf(view.count, "payment")} received from ${formatReportDate(view.from)} to ${formatReportDate(view.to)}${whichTerm}: ${formatMoney(view.total, tenant.country)}. ${methodBreakdown(view, tenant.country)}.`}
+                : `Received from ${formatReportDate(view.from)} to ${formatReportDate(view.to)}${whichTerm}.`}
             </p>
+            {view.count > 0 && (
+              <StatRow
+                stats={[
+                  { label: "Received", value: formatMoney(view.total, tenant.country), sub: countOf(view.count, "payment") },
+                  ...view.methods.map((m) => ({
+                    label: methodName(m),
+                    value: formatMoney(view.methodTotals[m]!.amount, tenant.country),
+                    sub: `${countOf(view.methodTotals[m]!.count, "payment")} · ${view.total > 0 ? Math.round((view.methodTotals[m]!.amount / view.total) * 100) : 0}% of the money`,
+                  })),
+                ]}
+              />
+            )}
 
             {dataQ.data && !dataQ.data.namesAvailable && view.count > 0 && (
               <p role="note" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-4 py-3 text-[12.5px] leading-relaxed text-warn-ink">

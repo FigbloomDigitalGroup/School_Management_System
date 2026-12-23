@@ -8,6 +8,7 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { plainCount } from "./AttendanceByClassReportView";
 import { RangeFilters, RangeNotices, useRangeReport } from "./AttendanceRangeShared";
 import { DEFAULT_THRESHOLD_TEXT, lowAttendanceReport, parseThreshold, thresholdWords } from "./LowAttendanceReportView";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 /**
  * Low attendance (admin/attendance-low, API build): the learners whose attendance over the dates picked (the current term up to today to begin
@@ -16,6 +17,7 @@ import { DEFAULT_THRESHOLD_TEXT, lowAttendanceReport, parseThreshold, thresholdW
  * attendance setting says. Print and download are the same list. Reading the registers needs the Attendance area (or a teacher's own classes).
  */
 export function LowAttendanceReport() {
+  const back = useReportsBack();
   const s = useRangeReport("attendance-low");
   const [thresholdText, setThresholdText] = useState(DEFAULT_THRESHOLD_TEXT);
   const threshold = parseThreshold(thresholdText);
@@ -35,6 +37,7 @@ export function LowAttendanceReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="Attendance"
         title="Low attendance"
         blurb="The learners whose attendance over the dates you pick is below a percentage you choose, lowest first."

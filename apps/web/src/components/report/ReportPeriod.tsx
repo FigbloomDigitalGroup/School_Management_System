@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { listAcademicTerms, listAcademicYears } from "@figbloom/shared";
 import { useQuery } from "../../lib/queryCache";
+import { SelectField } from "../ui/Field";
 import { pickTerm, pickYear, sortTerms, sortYears } from "../../screens/admin/FeePeriodPick";
 
 type Year = Awaited<ReturnType<typeof listAcademicYears>>[number];
@@ -45,17 +46,39 @@ export function useReportPeriod(tenantId: string, scope: string): ReportPeriod {
 
 const SELECT = "rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-[13px]";
 
-/** The year and term choices of a report (the year choice only when the school has more than one year). */
-export function ReportPeriodPicker({ period }: { period: ReportPeriod }) {
+/**
+ * The year and term choices of a report (the year choice only when the school has more than one year). `stacked` sets each label above its
+ * choice, in the look of the other fields (SelectField), for a filter row whose other choices are fields too, so they all line up at the foot;
+ * left out, each label sits beside its choice, as on a row of small inline choices.
+ */
+export function ReportPeriodPicker({ period, stacked = false }: { period: ReportPeriod; stacked?: boolean }) {
   const { years, year, terms, term } = period;
   if (year === null) return null;
+  const yearOptions = years.map((y) => ({ value: y.id, label: `${y.label}${y.is_current ? " (current)" : ""}` }));
+  const termOptions = terms.map((t) => ({ value: t.id, label: `${t.label}${t.is_current ? " (current)" : ""}` }));
+  if (stacked) {
+    return (
+      <>
+        {years.length > 1 && (
+          <div className="w-[190px]">
+            <SelectField id="report-period-year" label="Academic year" value={year.id} onChange={(e) => period.setYearId(e.target.value)} options={yearOptions} />
+          </div>
+        )}
+        {terms.length > 0 && (
+          <div className="w-[190px]">
+            <SelectField id="report-period-term" label="Term" value={term?.id ?? ""} onChange={(e) => period.setTermId(e.target.value)} options={termOptions} />
+          </div>
+        )}
+      </>
+    );
+  }
   return (
     <>
       {years.length > 1 && (
         <label className="flex items-center gap-2 text-[12.5px]">
           <span className="font-semibold">Academic year</span>
           <select value={year.id} onChange={(e) => period.setYearId(e.target.value)} className={SELECT}>
-            {years.map((y) => <option key={y.id} value={y.id}>{y.label}{y.is_current ? " (current)" : ""}</option>)}
+            {yearOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </label>
       )}
@@ -63,7 +86,7 @@ export function ReportPeriodPicker({ period }: { period: ReportPeriod }) {
         <label className="flex items-center gap-2 text-[12.5px]">
           <span className="font-semibold">Term</span>
           <select value={term?.id ?? ""} onChange={(e) => period.setTermId(e.target.value)} className={SELECT}>
-            {terms.map((t) => <option key={t.id} value={t.id}>{t.label}{t.is_current ? " (current)" : ""}</option>)}
+            {termOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </label>
       )}

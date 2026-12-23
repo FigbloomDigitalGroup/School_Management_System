@@ -1,15 +1,14 @@
 import { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
 import { roleLabel } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
 import { ReportTable } from "../../components/report/ReportTable";
-import { Button } from "../../components/ui/Button";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useTenantSession } from "../../lib/sessionContext";
 import { usePeopleRosterQuery } from "./PeopleReportData";
 import { staffListSpec } from "./StaffListReportView";
+import { useReportsBack } from "../../components/report/reportsBack";
 
 /**
  * Staff list (admin/staff-list-report): the school's current staff by role, each with title, subjects (teachers), email and phone: the columns of
@@ -17,7 +16,7 @@ import { staffListSpec } from "./StaffListReportView";
  * decides who may read staff, and its refusal is shown as said.
  */
 export function StaffListReport() {
-  const navigate = useNavigate();
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const q = usePeopleRosterQuery(tenant.id);
   const teacherLabel = roleLabel(tenant, "teacher");
@@ -30,15 +29,11 @@ export function StaffListReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow="People"
         title="Staff list"
         blurb="Everyone on the staff now, by role: title, subjects, email and phone."
-        actions={
-          <>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/reports`)}>All reports</Button>
-            <ReportActions spec={spec} schoolName={tenant.name} fileParts={[tenant.name, "staff list"]} csvGroupLabel="Role" />
-          </>
-        }
+        actions={<ReportActions spec={spec} schoolName={tenant.name} fileParts={[tenant.name, "staff list"]} csvGroupLabel="Role" />}
       />
       <div className="grid gap-4 px-7 py-6">
         {q.error && <SectionError boxed what="load the staff" error={q.error} onRetry={q.retry} />}
