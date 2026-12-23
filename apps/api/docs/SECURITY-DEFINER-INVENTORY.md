@@ -323,3 +323,13 @@ operator command `demo-logins` (run as the database owner) writes it. One new fu
 |---|---|---|---|
 | `worker_enforce_retention_policies(integer)` | DEFINER (178, updated 194), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_worker` | same signature; bounded per-category cleanup (advisory-locked, at most 1,000 rows per category per run) only for tenants with `school_retention_policies.auto_archive_enabled = true`: prunes departed `gate_visits` past `visitor_log_retention_days`, anonymises departed `learners` in place (setting `anonymized_at`, clearing PII, deleting `learner_bio_requests`, redacting `learner_exeats`, revoking live `learner_accounts`) past `learner_records_retention_days`, and prunes old `attendance`/`attendance_afternoon` rows past `attendance_retention_days`; never deletes finance or audit ledgers |
 | `finance_school_today(uuid)` | DEFINER (037, hardened 194), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app`, `figbloom_worker` | same signature; resolves `(now() AT TIME ZONE tenants.timezone)::date` without granting `SELECT` on the non-RLS `tenants` table to `figbloom_worker`; enforces `p_tenant = app_current_tenant_id()` (`42501`) when `session_user = 'figbloom_worker'` |
+
+## Addendum 2026-12-23 — migration 199 (text messages through Celcom Africa, `docs/SMS.md`)
+
+| Function | Owner / mode | Execute | Notes |
+|---|---|---|---|
+| `sms_tenant_display_name()` | DEFINER (199), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app`, `figbloom_worker` | returns only the CURRENT school's name (`app_current_tenant_id()`), for the "<School>: ..." text prefix; the worker has no `SELECT` on the non-RLS `tenants` table |
+| `platform_sms_overview(uuid, integer)` | DEFINER (199), `STABLE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | re-checks super admin; every school's name, monthly text limit and this month's segments (`queued` / `sent`, Africa/Nairobi), keyset by school name and id; reads the two owner-policy tables |
+| `platform_sms_limit_set(uuid, integer)` | DEFINER (199), `VOLATILE`, `search_path = pg_catalog, pg_temp` | `figbloom_app` | re-checks super admin (the route also needs a recent sign-in); sets one school's monthly limit (0 to 10,000,000) and writes `platform.sms.limit_updated` (ids and the two limits only) to the audit log in the same transaction |
+| `sms_settings_seed()` | DEFINER (199), trigger on `tenants`, `search_path = pg_catalog, pg_temp` | none (`REVOKE ALL`) | inserts the default settings row (limit 1000) for each school created |
+| `sms_messages_guard()` | trigger (199), not DEFINER | none | a log row only moves from `queued` to `sent` or `failed` |

@@ -228,6 +228,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/sms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Can this school send text messages, and how many are left this month
+         * @description Whether SMS is set up (`configured`), the monthly limit the platform has set for the school (0 means the school cannot send yet), the segments used this month (Africa/Nairobi; only texts that were queued or sent count) and what is left. Readable by anyone who can send a kind of text: `resource.announcement.write`, `resource.finance.write` or `identity.accounts.manage` (any one of them). See docs/SMS.md.
+         */
+        get: operations["getSmsStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/sms/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The school's text message log, newest first
+         * @description Every text the school asked to send, including the ones that were refused (monthly limit, SMS not set up) or had a number that could not be used. School administrators only (`identity.accounts.manage`). Phone numbers are masked except the last 3 digits. A sign-in invitation is logged with its link replaced by `[link]`. Cursor-paginated, newest first; filter with `purpose`.
+         */
+        get: operations["listSmsMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/sms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every school's monthly text limit and this month's usage
+         * @description Super administrators only (`platform.billing.read`). Whether Celcom is set up, the remaining Celcom credit when it can be read (`balance` is null when it cannot; the failure is never an error), and each school's limit and segments used this month. Keyset-paginated by school name and id. The caller's school is ignored.
+         */
+        get: operations["getPlatformSms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/schools/{schoolId}/sms-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a school's monthly text message limit
+         * @description Super administrators only (`platform.billing.manage`). Requires a recently confirmed password. 0 stops the school from sending. The previous and new limit are written to the audit log in the same transaction.
+         */
+        put: operations["setPlatformSchoolSmsLimit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/platform/subscriptions": {
         parameters: {
             query?: never;
@@ -15145,6 +15225,96 @@ export interface components {
             holiday_date: string;
             name: string;
         };
+        SmsStatus: {
+            configured: boolean;
+            monthly_limit: number;
+            used_this_month: number;
+            remaining: number;
+        };
+        SmsMessage: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            purpose: "announcement" | "invoice" | "invitation";
+            /** Format: uuid */
+            source_id: string | null;
+            /** Format: uuid */
+            guardian_id: string | null;
+            phone_masked: string;
+            body: string;
+            segments: number;
+            /** @enum {string} */
+            status: "queued" | "sent" | "failed" | "refused_limit" | "not_configured" | "invalid_number";
+            error_code: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            sent_at: string | null;
+        };
+        SmsMessageList: {
+            messages: components["schemas"]["SmsMessage"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        PlatformSmsSchool: {
+            /** Format: uuid */
+            school_id: string;
+            name: string;
+            monthly_limit: number;
+            used_this_month: number;
+        };
+        PlatformSmsOverview: {
+            configured: boolean;
+            /** @description Remaining Celcom credit, or null when it cannot be read. */
+            balance: number | null;
+            schools: components["schemas"]["PlatformSmsSchool"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        PlatformSmsLimitRequest: {
+            monthly_limit: number;
+        };
+        PlatformSmsLimitResponse: {
+            changed: boolean;
+            monthly_limit: number;
+        };
+        FinanceInvoiceExternalOutcome: {
+            /** @enum {string} */
+            channel: "email" | "sms" | "whatsapp";
+            guardianId: string;
+            target: string;
+            /**
+             * @description `refused_limit` and `invalid_number` only occur for the sms channel (the school's monthly limit is used up, or the guardian's number is not a Kenyan mobile number).
+             * @enum {string}
+             */
+            status: "sent" | "failed" | "not_configured" | "refused_limit" | "invalid_number";
+            provider: string;
+            messageId?: string | null;
+            error?: string | null;
+        };
+        FinanceInvoiceDeliveryResponse: {
+            delivery: {
+                /** Format: uuid */
+                invoice_id: string;
+                reference: string;
+                filename: string;
+                recipients_count: number;
+                in_app_queued: number;
+                outbox_id: string | null;
+                external_outcomes: components["schemas"]["FinanceInvoiceExternalOutcome"][];
+            };
+        };
+        FinanceTermInvoiceDeliveryResponse: {
+            bulk_delivery: {
+                /** Format: uuid */
+                term_id: string;
+                invoices_processed: number;
+                in_app_queued: number;
+                external_sent: number;
+                external_failed: number;
+                external_not_configured: number;
+                external_refused_limit: number;
+                external_invalid_number: number;
+            };
+        };
         GenericObject: {
             [key: string]: unknown;
         };
@@ -16847,6 +17017,130 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getSmsStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The school's text message status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmsStatus"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listSmsMessages: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+                purpose?: "announcement" | "invoice" | "invitation";
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the text message log */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmsMessageList"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getPlatformSms: {
+        parameters: {
+            query?: {
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Text message limits and usage */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSmsOverview"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setPlatformSchoolSmsLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schoolId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformSmsLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description Whether the limit changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSmsLimitResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listPlatformSubscriptions: {
@@ -34706,7 +35000,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GenericObject"];
+                    "application/json": components["schemas"]["FinanceInvoiceDeliveryResponse"];
                 };
             };
             400: components["responses"]["ValidationError"];
@@ -34737,7 +35031,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GenericObject"];
+                    "application/json": components["schemas"]["FinanceTermInvoiceDeliveryResponse"];
                 };
             };
             400: components["responses"]["ValidationError"];

@@ -66,6 +66,12 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   // Migration 112: platform usage counts (docs/PLATFORM-CONSOLE.md slice P4)
   "platform_usage_counts()": { secdef: true, grantees: ["figbloom_app"], why: "platform per-school active learner, staff, and guardian link counts only (no PII); re-checks super_admin from app.user_id" },
   // Migration 122: platform subscriptions and Figbloom plan prices (owner-only tables).
+  // Migration 199 (text messages, docs/SMS.md)
+  "sms_tenant_display_name()": { secdef: true, grantees: ["figbloom_app", "figbloom_worker"], why: "returns only the CURRENT school's name (app_current_tenant_id()) for the text prefix; the worker has no SELECT on the non-RLS tenants table" },
+  "platform_sms_overview(uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "super-admin-only read of every school's monthly text limit and this month's usage (segments queued or sent), keyset by school name and id" },
+  "platform_sms_limit_set(uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "super-admin-only (the route also needs a recent sign-in) change of one school's monthly text limit; writes the previous and new limit to the immutable audit log in the same transaction" },
+  "sms_settings_seed()": { secdef: true, grantees: [], why: "trigger on tenant creation; creates the default text settings row (limit 1000) for the school" },
+  "sms_messages_guard()": { secdef: false, grantees: [], why: "trigger; a text log row only moves from queued to sent or failed" },
   "platform_subscription_seed()": { secdef: true, grantees: [], why: "trigger on tenant creation; creates the known standard-plan subscription default without a price; the platform table is owner-only" },
   "platform_billing_subscriptions_list(uuid,integer)": { secdef: true, grantees: ["figbloom_app"], why: "owner-only subscriptions and tenant directory fields for platform super_admin; keyset by school name/id; no billing data is read directly by the runtime role" },
   "platform_billing_plan_prices()": { secdef: true, grantees: ["figbloom_app"], why: "owner-only Figbloom plan price list for platform super_admin; no school fee data" },
@@ -691,6 +697,7 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "auth_session_idle_seconds(uuid)",
   "finance_ops_snapshot()",
   "finance_school_today(uuid)",
+  "sms_tenant_display_name()",
   "platform_usage_counts()",
   "platform_incidents_list(uuid,text,timestamp with time zone,uuid,integer)",
   "platform_incident_declare(text,text,text,integer)",
@@ -705,6 +712,8 @@ const RUNTIME_EXECUTABLE_DEFINERS = [
   "platform_billing_plan_prices()",
   "platform_billing_subscription_update(uuid,text,text,integer,timestamp with time zone,date)",
   "platform_billing_plan_price_set(text,integer)",
+  "platform_sms_overview(uuid,integer)",
+  "platform_sms_limit_set(uuid,integer)",
   "platform_billing_invoices_list(date,uuid,integer)",
   "platform_billing_invoice_create(uuid,integer,date)",
   "platform_billing_invoice_mark_paid(uuid)",
@@ -854,8 +863,8 @@ describe("Stage D: SECURITY DEFINER and function inventory (live catalogue)", ()
     // four: users (status), organizations (status) and organization_memberships (UPDATE and DELETE).
     // Migration 029 adds class_memberships_integrity_guard. Later attendance triggers are invokers.
     // Migration 110 adds learner_accounts_on_membership_archive (school_memberships).
-    // Migration 122 adds platform_subscription_seed (tenants).
-    expect(r.rows.length).toBe(19);
+    // Migration 122 adds platform_subscription_seed (tenants). Migration 199 adds sms_settings_seed (tenants).
+    expect(r.rows.length).toBe(20);
     for (const row of r.rows) expect(row.fn_owner, row.fn).toBe(row.table_owner);
   });
 

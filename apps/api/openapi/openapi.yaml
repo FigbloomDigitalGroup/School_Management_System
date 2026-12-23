@@ -42,6 +42,7 @@ tags:
   - name: family
   - name: teaching
   - name: audit
+  - name: sms
 paths:
   /livez:
     get:
@@ -518,6 +519,172 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/sms:
+    get:
+      tags:
+        - sms
+      summary: Can this school send text messages, and how many are left this month
+      description: >
+        Whether SMS is set up (`configured`), the monthly limit the platform has set for the school (0 means the school
+        cannot send yet), the segments used this month (Africa/Nairobi; only texts that were queued or sent count) and
+        what is left. Readable by anyone who can send a kind of text: `resource.announcement.write`,
+        `resource.finance.write` or `identity.accounts.manage` (any one of them). See docs/SMS.md.
+      operationId: getSmsStatus
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.announcement.write
+        - resource.finance.write
+        - identity.accounts.manage
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The school's text message status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SmsStatus"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/sms/messages:
+    get:
+      tags:
+        - sms
+      summary: The school's text message log, newest first
+      description: >
+        Every text the school asked to send, including the ones that were refused (monthly limit, SMS not set up) or
+        had a number that could not be used. School administrators only (`identity.accounts.manage`). Phone numbers are
+        masked except the last 3 digits. A sign-in invitation is logged with its link replaced by `[link]`.
+        Cursor-paginated, newest first; filter with `purpose`.
+      operationId: listSmsMessages
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - identity.accounts.manage
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+        - name: purpose
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - announcement
+              - invoice
+              - invitation
+      responses:
+        "200":
+          description: A page of the text message log
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SmsMessageList"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/platform/sms:
+    get:
+      tags:
+        - platform
+      summary: Every school's monthly text limit and this month's usage
+      description: >
+        Super administrators only (`platform.billing.read`). Whether Celcom is set up, the remaining Celcom credit when
+        it can be read (`balance` is null when it cannot; the failure is never an error), and each school's limit and
+        segments used this month. Keyset-paginated by school name and id. The caller's school is ignored.
+      operationId: getPlatformSms
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.billing.read
+      x-figbloom-tenantScope: none
+      parameters:
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+      responses:
+        "200":
+          description: Text message limits and usage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSmsOverview"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/platform/schools/{schoolId}/sms-limit:
+    put:
+      tags:
+        - platform
+      summary: Set a school's monthly text message limit
+      description: >
+        Super administrators only (`platform.billing.manage`). Requires a recently confirmed password. 0 stops the school
+        from sending. The previous and new limit are written to the audit log in the same transaction.
+      operationId: setPlatformSchoolSmsLimit
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - platform.billing.manage
+      x-figbloom-tenantScope: none
+      parameters:
+        - name: schoolId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlatformSmsLimitRequest"
+      responses:
+        "200":
+          description: Whether the limit changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSmsLimitResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/platform/subscriptions:
     get:
       tags:
@@ -24432,13 +24599,13 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/FinanceSendInvoiceRequest"
-      responses: &a13
+      responses:
         "200":
           description: OK
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/FinanceInvoiceDeliveryResponse"
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -24472,7 +24639,21 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/FinanceSendTermInvoicesRequest"
-      responses: *a13
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FinanceTermInvoiceDeliveryResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/bank-reconciliation/statements:
     post:
       x-figbloom-authz: permission
@@ -24519,7 +24700,21 @@ paths:
       operationId: financeListBankStatements
       parameters:
         - *a12
-      responses: *a13
+      responses: &a13
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/bank-reconciliation/statements/{statementId}:
     get:
       x-figbloom-authz: permission
@@ -47268,6 +47463,282 @@ components:
         - holiday_date
         - name
       additionalProperties: false
+    SmsStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - configured
+        - monthly_limit
+        - used_this_month
+        - remaining
+      properties:
+        configured:
+          type: boolean
+        monthly_limit:
+          type: integer
+          minimum: 0
+        used_this_month:
+          type: integer
+          minimum: 0
+        remaining:
+          type: integer
+          minimum: 0
+    SmsMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - purpose
+        - source_id
+        - guardian_id
+        - phone_masked
+        - body
+        - segments
+        - status
+        - error_code
+        - created_at
+        - sent_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+            - announcement
+            - invoice
+            - invitation
+        source_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        guardian_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        phone_masked:
+          type: string
+        body:
+          type: string
+        segments:
+          type: integer
+          minimum: 1
+          maximum: 3
+        status:
+          type: string
+          enum:
+            - queued
+            - sent
+            - failed
+            - refused_limit
+            - not_configured
+            - invalid_number
+        error_code:
+          type:
+            - string
+            - "null"
+        created_at:
+          type: string
+          format: date-time
+        sent_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+    SmsMessageList:
+      type: object
+      additionalProperties: false
+      required:
+        - messages
+        - page
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/SmsMessage"
+        page:
+          $ref: "#/components/schemas/PageInfo"
+    PlatformSmsSchool:
+      type: object
+      additionalProperties: false
+      required:
+        - school_id
+        - name
+        - monthly_limit
+        - used_this_month
+      properties:
+        school_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        monthly_limit:
+          type: integer
+          minimum: 0
+        used_this_month:
+          type: integer
+          minimum: 0
+    PlatformSmsOverview:
+      type: object
+      additionalProperties: false
+      required:
+        - configured
+        - balance
+        - schools
+        - page
+      properties:
+        configured:
+          type: boolean
+        balance:
+          description: Remaining Celcom credit, or null when it cannot be read.
+          type:
+            - number
+            - "null"
+        schools:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformSmsSchool"
+        page:
+          $ref: "#/components/schemas/PageInfo"
+    PlatformSmsLimitRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - monthly_limit
+      properties:
+        monthly_limit:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+    PlatformSmsLimitResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - changed
+        - monthly_limit
+      properties:
+        changed:
+          type: boolean
+        monthly_limit:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+    FinanceInvoiceExternalOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - channel
+        - guardianId
+        - target
+        - status
+        - provider
+      properties:
+        channel:
+          type: string
+          enum:
+            - email
+            - sms
+            - whatsapp
+        guardianId:
+          type: string
+        target:
+          type: string
+        status:
+          description: >
+            `refused_limit` and `invalid_number` only occur for the sms channel (the school's monthly limit is used up, or
+            the guardian's number is not a Kenyan mobile number).
+          type: string
+          enum:
+            - sent
+            - failed
+            - not_configured
+            - refused_limit
+            - invalid_number
+        provider:
+          type: string
+        messageId:
+          type:
+            - string
+            - "null"
+        error:
+          type:
+            - string
+            - "null"
+    FinanceInvoiceDeliveryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - delivery
+      properties:
+        delivery:
+          type: object
+          additionalProperties: false
+          required:
+            - invoice_id
+            - reference
+            - filename
+            - recipients_count
+            - in_app_queued
+            - outbox_id
+            - external_outcomes
+          properties:
+            invoice_id:
+              type: string
+              format: uuid
+            reference:
+              type: string
+            filename:
+              type: string
+            recipients_count:
+              type: integer
+            in_app_queued:
+              type: integer
+            outbox_id:
+              type:
+                - string
+                - "null"
+            external_outcomes:
+              type: array
+              items:
+                $ref: "#/components/schemas/FinanceInvoiceExternalOutcome"
+    FinanceTermInvoiceDeliveryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - bulk_delivery
+      properties:
+        bulk_delivery:
+          type: object
+          additionalProperties: false
+          required:
+            - term_id
+            - invoices_processed
+            - in_app_queued
+            - external_sent
+            - external_failed
+            - external_not_configured
+            - external_refused_limit
+            - external_invalid_number
+          properties:
+            term_id:
+              type: string
+              format: uuid
+            invoices_processed:
+              type: integer
+            in_app_queued:
+              type: integer
+            external_sent:
+              type: integer
+            external_failed:
+              type: integer
+            external_not_configured:
+              type: integer
+            external_refused_limit:
+              type: integer
+            external_invalid_number:
+              type: integer
     GenericObject:
       type: object
       additionalProperties: true

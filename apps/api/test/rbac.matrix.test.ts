@@ -40,6 +40,8 @@ const PASSWORD = "correct-horse-battery";
  * validation mask and that anonymous callers get 401.
  */
 const ANY_OF: Record<string, { reason: string; sets: string[][] }> = {
+  // Text messages (docs/SMS.md): the status is readable by anyone who can send a kind of text
+  "GET /v1/tenants/{tenantId}/sms": { reason: "any one of: announcements, finance or account administration", sets: [["resource.announcement.write"], ["resource.finance.write"], ["identity.accounts.manage"]] },
   "POST /v1/rbac/org-delegations": { reason: "authority paths: platform/school administrator (manage) OR org administrator of the same organization (grant)", sets: [["rbac.org_delegations.manage"], ["org.delegations.grant"]] },
   "DELETE /v1/rbac/org-delegations": { reason: "authority paths: platform/school administrator (manage) OR org administrator of the same organization (revoke)", sets: [["rbac.org_delegations.manage"], ["org.delegations.revoke"]] },
   // Student accounts (docs/STUDENT-ACCOUNTS.md): the per-learner reads are shared by a parent (their children) and a learner

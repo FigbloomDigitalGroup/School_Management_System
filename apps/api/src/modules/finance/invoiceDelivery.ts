@@ -2,6 +2,7 @@ import type { Tx } from "../../db/sql.js";
 import { conflict } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { enqueueNotificationEvent, type NotificationChannel } from "../notifications/service.js";
+import { sendSms, type SmsItem, type SmsOutcomeStatus, type SmsProvider, type SmsSendResult, type TenantRunner } from "../sms/index.js";
 import { buildInvoicePdfForTenant, formatKesMinor, invoiceReference, type InvoicePdfData } from "./invoicePdf.js";
 
 export type InvoiceDeliveryChannel = "in_app" | "push" | "email" | "sms" | "whatsapp";
@@ -19,7 +20,8 @@ export interface ChannelDispatchOutcome {
   channel: "email" | "sms" | "whatsapp";
   guardianId: string;
   target: string;
-  status: "sent" | "failed" | "not_configured";
+  /** `refused_limit` and `invalid_number` only happen to an SMS (the school's monthly limit is used up / not a Kenyan mobile number). */
+  status: "sent" | "failed" | "not_configured" | "refused_limit" | "invalid_number";
   provider: string;
   messageId?: string | null;
   error?: string | null;
@@ -32,11 +34,6 @@ export interface EmailSendRequest {
   attachment?: { filename: string; contentBase64: string; contentType: string };
 }
 
-export interface SmsSendRequest {
-  to: string;
-  message: string;
-}
-
 export interface WhatsAppSendRequest {
   to: string;
   message: string;
@@ -44,21 +41,16 @@ export interface WhatsAppSendRequest {
 
 export interface InvoiceDispatchProviders {
   sendEmail(req: EmailSendRequest): Promise<{ status: "sent" | "failed" | "not_configured"; provider: string; messageId?: string | null; error?: string | null }>;
-  sendSms(req: SmsSendRequest): Promise<{ status: "sent" | "failed" | "not_configured"; provider: string; messageId?: string | null; error?: string | null }>;
   sendWhatsApp(req: WhatsAppSendRequest): Promise<{ status: "sent" | "failed" | "not_configured"; provider: string; messageId?: string | null; error?: string | null }>;
 }
 
 /**
- * Env-backed multi-channel dispatcher (Resend for email, Africa's Talking for SMS,
- * Webhook/Meta Cloud API for WhatsApp). Honest `not_configured` when credentials are absent.
+ * Env-backed dispatcher for the e-mail (Resend) and WhatsApp (webhook / Meta Cloud API) channels. Honest `not_configured` when
+ * credentials are absent. The SMS channel is not here: it goes through the SMS service (limit, log, Celcom), see `dispatchExternalInvoiceDeliveries`.
  */
 export function invoiceDispatchProvidersFromEnv(env: NodeJS.ProcessEnv = process.env): InvoiceDispatchProviders {
   const resendKey = env.RESEND_API_KEY?.trim();
   const emailFrom = env.EMAIL_FROM?.trim() || "billing@figbloom.co.ke";
-  const smsKey = env.SMS_API_KEY?.trim();
-  const smsUsername = env.SMS_USERNAME?.trim();
-  const smsSenderId = env.SMS_SENDER_ID?.trim();
-  const smsEndpoint = env.SMS_ENDPOINT_URL?.trim() || "https://api.africastalking.com/version1/messaging";
   const waWebhookUrl = env.WHATSAPP_WEBHOOK_URL?.trim();
   const waApiToken = env.WHATSAPP_API_TOKEN?.trim();
 
@@ -88,38 +80,6 @@ export function invoiceDispatchProvidersFromEnv(env: NodeJS.ProcessEnv = process
         return { status: "failed", provider: "resend", error: body.message ?? `HTTP_${res.status}` };
       } catch {
         return { status: "failed", provider: "resend", error: "network_error" };
-      }
-    },
-
-    async sendSms(req) {
-      if (!smsKey || !smsUsername) return { status: "not_configured", provider: "not_configured" };
-      try {
-        const form = new URLSearchParams({
-          username: smsUsername,
-          to: req.to,
-          message: req.message,
-          ...(smsSenderId ? { from: smsSenderId } : {}),
-        });
-        const res = await fetch(smsEndpoint, {
-          method: "POST",
-          headers: {
-            apiKey: smsKey,
-            Accept: "application/json",
-            "Content-Type": "application/x-www-form-urlencoded",
-          },
-          body: form.toString(),
-          signal: AbortSignal.timeout(10_000),
-        });
-        const body = (await res.json().catch(() => ({}))) as {
-          SMSMessageData?: { Recipients?: Array<{ messageId?: string; status?: string }> };
-        };
-        const first = body.SMSMessageData?.Recipients?.[0];
-        if (res.ok && (!first || first.status === "Success")) {
-          return { status: "sent", provider: "africastalking", messageId: first?.messageId ?? null };
-        }
-        return { status: "failed", provider: "africastalking", error: first?.status ?? `HTTP_${res.status}` };
-      } catch {
-        return { status: "failed", provider: "africastalking", error: "network_error" };
       }
     },
 
@@ -183,7 +143,7 @@ export function buildInvoiceMessages(data: InvoicePdfData, customMessage?: strin
     `Balance Due: ${balance}`,
     `Due Date: ${inv.due_on}`,
     noteLine,
-    `Use reference ${ref} when making payment via M-Pesa / PayHero or bank transfer.`,
+    `Use reference ${ref} when making payment via M-Pesa or bank transfer.`,
     ``,
     `Regards,`,
     data.schoolName,
@@ -291,43 +251,108 @@ export async function prepareInvoiceDelivery(
   };
 }
 
+export interface InvoiceDispatchContext {
+  /** E-mail and WhatsApp senders. Defaults to the environment-backed ones. */
+  providers?: InvoiceDispatchProviders;
+  /** Opens a tenant transaction for the SMS service (a route passes `smsRunnerForRoute(pool, tenantId, userId)`). */
+  runSms: TenantRunner;
+  /** The user who sent the invoices (written on the sms_messages rows). */
+  createdBy: string | null;
+  /** Tests pass a fake Celcom; otherwise the configured one. */
+  smsProvider?: SmsProvider;
+}
+
+const SMS_STATUS: Record<SmsOutcomeStatus, ChannelDispatchOutcome["status"]> = {
+  sent: "sent",
+  failed: "failed",
+  refused_limit: "refused_limit",
+  not_configured: "not_configured",
+  invalid_number: "invalid_number",
+  duplicate: "failed",
+};
+
+function smsOutcome(r: GuardianRecipient, result: SmsSendResult, index: number): ChannelDispatchOutcome {
+  const o = result.outcomes[index]!;
+  const status = SMS_STATUS[o.status];
+  return {
+    channel: "sms",
+    guardianId: r.guardianId,
+    target: r.phone ?? "",
+    status,
+    provider: status === "sent" || status === "failed" ? "celcom" : status === "not_configured" ? "not_configured" : "not_sent",
+    messageId: o.providerMessageId,
+    error: status === "sent" ? null : o.errorCode,
+  };
+}
+
 /**
- * Step 2 (OUTSIDE any DB transaction): dispatches external email (with PDF attachment),
- * SMS, and WhatsApp messages to each guardian with matching contact info.
+ * Step 2 (OUTSIDE any DB transaction, except the SMS service's own short ones): dispatches external email (with PDF attachment),
+ * SMS and WhatsApp messages to each guardian with matching contact info. Every SMS of all the invoices passed is reserved and sent in
+ * ONE batch through the SMS service (monthly limit, log, Celcom), so a whole term goes out in a few calls, not one per guardian.
+ * Returns one outcome list per prepared invoice, in order.
  */
-export async function dispatchExternalInvoiceDelivery(
-  prepared: PreparedInvoiceDelivery,
-  providers: InvoiceDispatchProviders = getInvoiceDispatchProviders(),
-): Promise<ChannelDispatchOutcome[]> {
-  const outcomes: ChannelDispatchOutcome[] = [];
+export async function dispatchExternalInvoiceDeliveries(
+  list: PreparedInvoiceDelivery[],
+  ctx: InvoiceDispatchContext,
+): Promise<ChannelDispatchOutcome[][]> {
+  const providers = ctx.providers ?? getInvoiceDispatchProviders();
 
-  for (const r of prepared.recipients) {
-    if (prepared.channels.includes("email") && r.email) {
-      const res = await providers.sendEmail({
-        to: r.email,
-        subject: prepared.subject,
-        text: prepared.summaryText,
-        attachment: {
-          filename: prepared.filename,
-          contentBase64: prepared.pdfBase64,
-          contentType: "application/pdf",
-        },
+  // 1. every SMS of the run, one batch
+  const items: SmsItem[] = [];
+  const itemAt = new Map<string, number>();
+  list.forEach((prepared, p) => {
+    if (!prepared.channels.includes("sms")) return;
+    prepared.recipients.forEach((r, i) => {
+      if (!r.phone) return;
+      itemAt.set(`${p}:${i}`, items.length);
+      items.push({
+        purpose: "invoice",
+        phone: r.phone,
+        text: prepared.smsText,
+        // the invoice text already starts with the school's name
+        prefixSchool: false,
+        guardianId: r.guardianId,
+        sourceId: prepared.invoiceId,
       });
-      outcomes.push({ channel: "email", guardianId: r.guardianId, target: r.email, ...res });
-    }
+    });
+  });
+  const smsResult: SmsSendResult | null =
+    items.length > 0 ? await sendSms(ctx.runSms, items, { createdBy: ctx.createdBy, provider: ctx.smsProvider }) : null;
 
-    if (prepared.channels.includes("sms") && r.phone) {
-      const res = await providers.sendSms({ to: r.phone, message: prepared.smsText });
-      outcomes.push({ channel: "sms", guardianId: r.guardianId, target: r.phone, ...res });
-    }
+  // 2. e-mail and WhatsApp, in recipient order, with the SMS outcome in between
+  const all: ChannelDispatchOutcome[][] = [];
+  for (const [p, prepared] of list.entries()) {
+    const outcomes: ChannelDispatchOutcome[] = [];
+    for (const [i, r] of prepared.recipients.entries()) {
+      if (prepared.channels.includes("email") && r.email) {
+        const res = await providers.sendEmail({
+          to: r.email,
+          subject: prepared.subject,
+          text: prepared.summaryText,
+          attachment: {
+            filename: prepared.filename,
+            contentBase64: prepared.pdfBase64,
+            contentType: "application/pdf",
+          },
+        });
+        outcomes.push({ channel: "email", guardianId: r.guardianId, target: r.email, ...res });
+      }
 
-    if (prepared.channels.includes("whatsapp") && r.phone) {
-      const res = await providers.sendWhatsApp({ to: r.phone, message: prepared.summaryText });
-      outcomes.push({ channel: "whatsapp", guardianId: r.guardianId, target: r.phone, ...res });
+      const at = itemAt.get(`${p}:${i}`);
+      if (smsResult && at !== undefined) outcomes.push(smsOutcome(r, smsResult, at));
+
+      if (prepared.channels.includes("whatsapp") && r.phone) {
+        const res = await providers.sendWhatsApp({ to: r.phone, message: prepared.summaryText });
+        outcomes.push({ channel: "whatsapp", guardianId: r.guardianId, target: r.phone, ...res });
+      }
     }
+    all.push(outcomes);
   }
+  return all;
+}
 
-  return outcomes;
+export async function dispatchExternalInvoiceDelivery(prepared: PreparedInvoiceDelivery, ctx: InvoiceDispatchContext): Promise<ChannelDispatchOutcome[]> {
+  return (await dispatchExternalInvoiceDeliveries([prepared], ctx))[0]!;
 }
 
 export async function recordInvoiceDeliveryAudit(
@@ -353,6 +378,9 @@ export async function recordInvoiceDeliveryAudit(
       externalSent: input.outcomes.filter((o) => o.status === "sent").length,
       externalFailed: input.outcomes.filter((o) => o.status === "failed").length,
       externalNotConfigured: input.outcomes.filter((o) => o.status === "not_configured").length,
+      // counts only: no phone number or text is ever written to the audit log
+      externalRefusedLimit: input.outcomes.filter((o) => o.status === "refused_limit").length,
+      externalInvalidNumber: input.outcomes.filter((o) => o.status === "invalid_number").length,
     },
     ip: input.ip,
   });
