@@ -17,6 +17,7 @@ import {
 } from "../../modules/account/guardianLinking.js";
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
 import { getAccountNotifier } from "../../modules/account/notifier.js";
+import { guardianPhoneOf, phoneAccountMadeBy, phoneHint, textGuardianInvitations, textGuardianLoginId } from "../../modules/account/guardianInvitationSms.js";
 import { clientIp } from "../clientIp.js";
 import { requireSessionAuth } from "../middleware/authContext.js";
 import { assertUuid, inTenant } from "../routeKit.js";
@@ -58,10 +59,36 @@ export async function registerGuardianInvitationRoutes(app: FastifyInstance, poo
     const params = request.params as { tenantId: string; guardianId: string };
     assertUuid(params.guardianId, "guardianId");
     const body = parseOrThrow(CreateBody, request.body, "learner_id and method are required");
-    const created = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+    const made = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, "identity.accounts.manage", { ip, deferAudit: true });
-      return createGuardianInvitation(tx, { tenantId: params.tenantId, guardianId: params.guardianId, learnerId: body.learner_id, method: body.method });
+      const c = await createGuardianInvitation(tx, { tenantId: params.tenantId, guardianId: params.guardianId, learnerId: body.learner_id, method: body.method });
+      const phone = body.method === "sms" ? await guardianPhoneOf(tx, params.tenantId, params.guardianId) : null;
+      return { created: c, phone, userId: auth.user.id };
     });
+    const created = made.created;
+    if (body.method === "sms") {
+      // The link goes to the guardian's phone (docs/SMS.md). Only a text Celcom accepted counts as delivered, and then the one-time
+      // code is NOT returned: the texted link is the proof that the phone is theirs. Any other outcome hands the code to the issuer.
+      const texted = await textGuardianInvitations(pool, {
+        tenantId: params.tenantId,
+        userId: made.userId,
+        appEnv: config().appEnv,
+        invites: [{ invitationId: created.invitationId, guardianId: params.guardianId, phone: made.phone, token: created.token, expiresAt: created.expiresAt }],
+      });
+      const reason = texted.get(created.invitationId) ?? null;
+      if (reason === null || reason === "failed") {
+        await inTenant(app, pool, request, params.tenantId, async ({ tx }) =>
+          recordGuardianDelivery(tx, { tenantId: params.tenantId, invitationId: created.invitationId, status: reason === null ? "sent" : "failed" }),
+        );
+      }
+      const base = { id: created.invitationId, method: body.method, expires_at: created.expiresAt.toISOString() };
+      if (reason === null) {
+        return reply.status(201).send({ invitation: { ...base, delivery: "sms_sent", phone_hint: phoneHint(made.phone) } });
+      }
+      return reply.status(201).send({
+        invitation: { ...base, delivery: reason === "failed" ? "failed" : "not_configured", sms_reason: reason, token: created.token },
+      });
+    }
     let delivery: "sent" | "not_configured" | "failed" = "not_configured";
     try {
       delivery = await getAccountNotifier().send({ kind: "guardian_invitation", email: "", token: created.token, tenantId: params.tenantId });
@@ -156,10 +183,18 @@ export async function registerGuardianInvitationRoutes(app: FastifyInstance, poo
           fullName: body.full_name ?? null,
           sessionUserId,
         });
-        return { status: "accepted", tenant_id: r.tenantId };
+        // A texted phone invitation just made this person's account: the page shows the PT- login ID and school code once.
+        const phoneAccount = await phoneAccountMadeBy(db, body.token);
+        return { r, phoneAccount };
       },
       opts(),
-    );
+    ).then(async ({ r, phoneAccount }) => {
+      if (!phoneAccount) return { status: "accepted" as const, tenant_id: r.tenantId };
+      // The login ID is texted to the number the person typed (the database matched it to the invited number). No secret is in it, and a
+      // text that cannot go never undoes the account: the same login ID is in this answer.
+      const texted = await textGuardianLoginId(pool, { made: phoneAccount, phone: body.contact, appEnv: config().appEnv });
+      return { status: "accepted" as const, tenant_id: r.tenantId, login_id: phoneAccount.loginId, school_code: phoneAccount.schoolCode, login_id_texted: texted };
+    });
   });
 
   app.get("/v1/me/guardian-links", async (request) => {

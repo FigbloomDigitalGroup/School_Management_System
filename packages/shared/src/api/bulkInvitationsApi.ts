@@ -231,14 +231,17 @@ export async function apiBulkInvitePhoneGuardians(
     person_id: string;
     outcome: "created" | "refused" | "not_found";
     reason?: string;
-    invitation?: { expires_at: string; token: string };
+    invitation?: { expires_at: string; delivery?: "sms_sent" | "manual_sms_code"; phone_hint?: string | null; token?: string };
   }>;
   for (const r of rows) {
+    // A guardian whose link was texted gets no token back; everyone else keeps the one-time link, exactly as before.
+    const texted = r.outcome === "created" && r.invitation?.delivery === "sms_sent";
     results.push({
       personId: r.person_id,
       outcome: r.outcome,
       reason: (r.reason as BulkReason | undefined) ?? null,
-      delivery: r.outcome === "created" ? "not_configured" : null,
+      delivery: r.outcome === "created" ? (texted ? "texted" : "text_not_sent") : null,
+      ...(texted && r.invitation?.phone_hint ? { phoneHint: r.invitation.phone_hint } : {}),
     });
     if (r.outcome === "created" && r.invitation?.token) {
       links.push({ personId: r.person_id, kind: "guardians", token: r.invitation.token, expiresAt: r.invitation.expires_at });

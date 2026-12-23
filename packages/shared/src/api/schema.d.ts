@@ -647,7 +647,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a guardian to link an account
-         * @description Invitation-based linking only. Issues a single-use, expiring (72 h), revocable invitation bound to this school, this guardian record and one live learner relationship; supersedes any open invitation for the guardian. Refused (409) when the guardian already has a live login. Requires `identity.accounts.manage`.
+         * @description Invitation-based linking only. Issues a single-use, expiring (72 h), revocable invitation bound to this school, this guardian record and one live learner relationship; supersedes any open invitation for the guardian. Refused (409) when the guardian already has a live login. Requires `identity.accounts.manage`. With method `sms` the link is TEXTED to the guardian's phone when SMS is on (docs/SMS.md), `delivery` is then `sms_sent`, `phone_hint` is the masked number and NO `token` is returned (the texted link proves the phone is theirs and lets the parent make an account with a password). When the text cannot go (SMS off, school over its monthly limit, not a Kenyan mobile number, Celcom refused) the one-time `token` is returned to the issuer as before, with `sms_reason`.
          */
         post: operations["guardianCreateInvitation"];
         delete?: never;
@@ -727,7 +727,7 @@ export interface paths {
         put?: never;
         /**
          * Preview a guardian invitation
-         * @description Public, rate limited. Reveals only the school name and relationship to the holder of a live token; every failure answers {valid:false}.
+         * @description Public, rate limited. Reveals only the school name and relationship to the holder of a live token; every failure answers {valid:false}. `existing_account` is false for an e-mail invitation nobody has an account for and for a phone invitation whose link was texted (the page asks for a password), true otherwise.
          */
         post: operations["guardianPreviewInvitation"];
         delete?: never;
@@ -747,7 +747,7 @@ export interface paths {
         put?: never;
         /**
          * Accept a guardian invitation
-         * @description Public, rate limited. Requires the token, the invited contact (echo) and explicit confirm=true. A new e-mail-invited person sets a password (Argon2id); an existing account (and every phone invitation) must send its own bearer token, otherwise 401. A guardian record is linked to at most one live login. Every failure cause answers identically.
+         * @description Public, rate limited. Requires the token, the invited contact (echo) and explicit confirm=true. A new e-mail-invited person sets a password (Argon2id); an existing account must send its own bearer token, otherwise 401. A phone invitation whose link was TEXTED (docs/SMS.md) can make a new account with no session. The person sets a password, no e-mail is stored, the answer carries the new parent `login_id` (PT-xxxx) and the `school_code`, and the login ID is texted to the number typed (never the password). A phone invitation that was not texted still needs the bearer token (401). A guardian record is linked to at most one live login. Every failure cause answers identically.
          */
         post: operations["guardianAcceptInvitation"];
         delete?: never;
@@ -9167,7 +9167,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Bulk generate shareable invitation links/codes for phone-only guardians (up to 25 per batch) */
+        /**
+         * Bulk invite phone-only guardians (up to 25 per batch); the link is texted when SMS is on
+         * @description One text call for the batch (docs/SMS.md). A created invitation whose text went has `invitation.delivery` `sms_sent` and a masked `phone_hint`, with NO token (the texted link lets the parent make an account). Any other created invitation keeps `delivery` `manual_sms_code`, its one-time `token` and an `sms_reason` (`not_configured`, `refused_limit`, `invalid_number` or `failed`). `texted` is how many texts went.
+         */
         post: operations["bulkInvitePhoneGuardians"];
         delete?: never;
         options?: never;
@@ -17782,7 +17785,14 @@ export interface operations {
                             /** Format: date-time */
                             expires_at: string;
                             /** @enum {string} */
-                            delivery: "sent" | "not_configured" | "failed";
+                            delivery: "sent" | "not_configured" | "failed" | "sms_sent";
+                            /** @description Only with delivery `sms_sent`. The guardian's phone with all but the last three digits hidden. */
+                            phone_hint?: string | null;
+                            /**
+                             * @description Only for method `sms` when the text did not go, and then `token` is returned.
+                             * @enum {string}
+                             */
+                            sms_reason?: "not_configured" | "refused_limit" | "invalid_number" | "failed";
                             /** @description Returned ONCE to the issuing administrator, only when delivery did not succeed; never logged */
                             token?: string;
                         };
@@ -17984,6 +17994,12 @@ export interface operations {
                         status: "accepted";
                         /** Format: uuid */
                         tenant_id: string;
+                        /** @description Only when this acceptance made a new account for a texted phone invitation. Sign in with it, the school code and the password. */
+                        login_id?: string;
+                        /** @description The school's address (slug), present with `login_id`. */
+                        school_code?: string;
+                        /** @description Present with `login_id`. True when the login ID was also texted to the parent. */
+                        login_id_texted?: boolean;
                     };
                 };
             };
@@ -39073,6 +39089,8 @@ export interface operations {
                         counts: {
                             [key: string]: number;
                         };
+                        /** @description How many invitation links were texted */
+                        texted?: number;
                         results: {
                             [key: string]: unknown;
                         }[];

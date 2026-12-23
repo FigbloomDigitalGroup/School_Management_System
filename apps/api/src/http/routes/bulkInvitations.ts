@@ -8,6 +8,7 @@ import { recordGuardianDelivery, createGuardianInvitation } from "../../modules/
 import { assertRecentAuth } from "../../modules/auth/reauth.js";
 import { resetStudentPassword } from "../../modules/student/accounts.js";
 import { getAccountNotifier, type AccountMessage } from "../../modules/account/notifier.js";
+import { phoneHint, textGuardianInvitations, type PhoneInviteReason, type PhoneInviteToText } from "../../modules/account/guardianInvitationSms.js";
 import {
   BULK_INVITE_MAX,
   BULK_LOGIN_MAX,
@@ -268,24 +269,31 @@ export async function registerBulkInvitationRoutes(app: FastifyInstance, pool: A
     return { counts, results: out };
   });
 
-  // Bulk invitations for phone-only guardians (generates one-time shareable invite links/codes when SMS provider is not configured).
+  // Bulk invitations for phone-only guardians. The link is TEXTED to each guardian's phone (one `sendSms` call for the batch, docs/SMS.md);
+  // a guardian whose text went gets no code back (the texted link is the proof that the phone is theirs), every other one gets the one-time
+  // code exactly as before, with the reason the text did not go.
   // Each guardian is its own transaction, for the reason given at the password reset above: the database function raises for
   // a guardian who already has a login, and one raised error would otherwise undo or block the rest of the batch.
   app.post("/v1/tenants/:tenantId/bulk-invitations/guardians-phone", async (request, reply) => {
     const params = request.params as { tenantId: string };
     const body = parseOrThrow(GuardianBody, request.body, `1 to ${BULK_INVITE_MAX} guardians are required`);
-    await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+    const actorId = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, INVITE, { ip, deferAudit: true });
       await spendBulkTokens(tx, "email", params.tenantId, body.guardians.length);
+      return auth.user.id;
     });
     type PhoneResult = {
       person_id: string;
       outcome: "created" | "refused" | "not_found";
       reason?: string;
       phone?: string | null;
-      invitation?: { id: string; expires_at: string; delivery: "manual_sms_code"; token: string };
+      invitation?:
+        | { id: string; expires_at: string; delivery: "manual_sms_code"; token: string; sms_reason: PhoneInviteReason }
+        | { id: string; expires_at: string; delivery: "sms_sent"; phone_hint: string | null };
     };
     const results: PhoneResult[] = [];
+    const toText: PhoneInviteToText[] = [];
+    const resultOf = new Map<string, PhoneResult>();
     for (const item of body.guardians) {
       try {
         results.push(
@@ -310,14 +318,17 @@ export async function registerBulkInvitationRoutes(app: FastifyInstance, pool: A
             if (!g.phone || g.phone.replace(/\D/g, "") === "") return { person_id: item.guardian_id, outcome: "refused", reason: "Guardian has no phone number on file" };
             if (!g.learner_id) return { person_id: item.guardian_id, outcome: "refused", reason: "Guardian is not linked to an active learner" };
             const created = await createGuardianInvitation(tx, { tenantId: params.tenantId, guardianId: g.id, learnerId: g.learner_id, method: "sms" });
+            toText.push({ invitationId: created.invitationId, guardianId: g.id, phone: g.phone, token: created.token, expiresAt: created.expiresAt });
             return {
               person_id: g.id,
               outcome: "created",
               phone: g.phone,
-              invitation: { id: created.invitationId, expires_at: created.expiresAt.toISOString(), delivery: "manual_sms_code", token: created.token },
+              invitation: { id: created.invitationId, expires_at: created.expiresAt.toISOString(), delivery: "manual_sms_code", token: created.token, sms_reason: "not_configured" },
             };
           }),
         );
+        const last = results[results.length - 1]!;
+        if (last.invitation) resultOf.set(last.invitation.id, last);
       } catch (err) {
         // Only an error the API itself raised carries a message safe to show; anything else is not echoed.
         results.push({
@@ -327,17 +338,40 @@ export async function registerBulkInvitationRoutes(app: FastifyInstance, pool: A
         });
       }
     }
+    // One text call for the whole batch, after every invitation is committed (a text is never sent for an invitation that rolled back).
+    const texted = await textGuardianInvitations(pool, { tenantId: params.tenantId, userId: actorId, appEnv: app.appConfig.appEnv, invites: toText });
+    const delivered: Array<{ id: string; status: "sent" | "failed" }> = [];
+    for (const i of toText) {
+      const reason = texted.get(i.invitationId) ?? null;
+      const r = resultOf.get(i.invitationId);
+      if (!r?.invitation || r.invitation.delivery !== "manual_sms_code") continue;
+      if (reason === null) {
+        // Celcom accepted the text: the code stays out of the answer.
+        r.invitation = { id: i.invitationId, expires_at: i.expiresAt.toISOString(), delivery: "sms_sent", phone_hint: phoneHint(i.phone) };
+        delivered.push({ id: i.invitationId, status: "sent" });
+      } else {
+        r.invitation.sms_reason = reason;
+        if (reason === "failed") delivered.push({ id: i.invitationId, status: "failed" });
+      }
+    }
+    if (delivered.length > 0) {
+      // What the "who has not signed in yet" read shows, and what lets a phone invitation make an account (migration 202).
+      await inTenant(app, pool, request, params.tenantId, async ({ tx }) => {
+        for (const d of delivered) await recordGuardianDelivery(tx, { tenantId: params.tenantId, invitationId: d.id, status: d.status });
+      });
+    }
     const counts = {
       requested: results.length,
       created: results.filter((x) => x.outcome === "created").length,
       refused: results.filter((x) => x.outcome === "refused").length,
       not_found: results.filter((x) => x.outcome === "not_found").length,
     };
+    const textedCount = delivered.filter((d) => d.status === "sent").length;
     await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
-      await auditBatch(tx, auth, ip, "guardians", "phone_invite", counts);
+      await auditBatch(tx, auth, ip, "guardians", "phone_invite", { ...counts, texted: textedCount });
     });
     reply.header("cache-control", "no-store");
-    return { counts, results };
+    return { counts, texted: textedCount, results };
   });
 
   // ------------------------------------------------------------------ who has not signed in yet

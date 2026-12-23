@@ -18,7 +18,12 @@ export type BulkKind = "staff" | "guardians" | "learners";
 export type BulkMode = "invite" | "resend";
 export type BulkOutcome = "created" | "already_invited" | "already_has_account" | "not_invited" | "refused" | "not_found";
 export type BulkReason = "administrator_role" | "no_email" | "no_relationship" | "archived" | "invalid" | "logins_exhausted";
-export type BulkDelivery = "sent" | "failed" | "not_configured";
+/**
+ * How an invitation reached the person. `sent`, `failed` and `not_configured` are e-mail. For a phone-only guardian: `texted` (the link was
+ * sent by SMS, no code is shown) or `text_not_sent` (SMS is off, the school is out of texts, or the number is not a Kenyan mobile: the
+ * one-time link is shown once instead).
+ */
+export type BulkDelivery = "sent" | "failed" | "not_configured" | "texted" | "text_not_sent";
 export type SignInState = "not_invited" | "invited" | "expired" | "accepted";
 /** What the status read can be asked for: one state, or `not_signed_in` (everyone who has not signed in yet: the list to chase). */
 export type SignInFilter = SignInState | "not_signed_in";
@@ -149,6 +154,8 @@ export interface BulkResult {
   reason: BulkReason | null;
   /** Staff and guardians, for `created` only. */
   delivery: BulkDelivery | null;
+  /** A guardian whose link was texted: the number with all but the last three digits hidden ("***123"). Absent otherwise. */
+  phoneHint?: string;
 }
 
 export interface BulkTotals {
@@ -421,16 +428,19 @@ export function deliveryText(delivery: BulkDelivery): string {
     case "sent": return "E-mail sent";
     case "failed": return "E-mail not delivered. The invitation exists: use Send again.";
     case "not_configured": return "E-mail is off on this system, so nothing was sent. The link is shown once, below.";
+    case "texted": return "The link was texted to their phone. They set a password there and are texted a login ID. Nothing is shown here to hand over.";
+    case "text_not_sent": return "The text could not be sent (texts are off, the school has no texts left, or the number is not a Kenyan mobile). The link is shown once, below. It only works for someone who already has an account and is signed in.";
   }
 }
 
 /** One line for the end of a run: what was made, and what was not. Zero counts are left out. */
-export function summaryLine(kind: BulkKind, t: BulkTotals): string {
+export function summaryLine(kind: BulkKind, t: BulkTotals, texted = 0): string {
   const parts: string[] = [];
   if (t.created > 0) {
     if (kind === "learners") parts.push(`${plural(t.created, "login", "logins")} made`);
     else {
-      const how = [t.sent > 0 ? `${t.sent} e-mailed` : "", t.failed > 0 ? `${t.failed} not delivered` : "", t.created - t.sent - t.failed > 0 ? `${t.created - t.sent - t.failed} not e-mailed` : ""].filter(Boolean);
+      const left = t.created - t.sent - t.failed - texted;
+      const how = [t.sent > 0 ? `${t.sent} e-mailed` : "", texted > 0 ? `${texted} texted` : "", t.failed > 0 ? `${t.failed} not delivered` : "", left > 0 ? `${left} not ${texted > 0 ? "sent" : "e-mailed"}` : ""].filter(Boolean);
       parts.push(`${plural(t.created, "invitation", "invitations")} made${how.length ? ` (${how.join(", ")})` : ""}`);
     }
   }

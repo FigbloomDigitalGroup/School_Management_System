@@ -38,7 +38,7 @@ export {
   apiPreviewGuardianInvitation, apiAcceptGuardianInvitation,
   guardianInviteMethod, guardianEmailProblem, apiSetGuardianEmail, acceptInviteLink, resetPasswordLink,
   type InvitationDelivery, type InvitationSent, type StaffInviteRole, type GuardianInviteMethod, type GuardianInvitation, type GuardianInvitationStatus,
-  type GuardianInvitationPreview,
+  type GuardianInvitationPreview, type SmsInviteReason,
 } from "./invitationsApi";
 export {
   apiBulkInviteStaff, apiBulkInviteGuardians, apiBulkInvitePhoneGuardians, apiBulkCreateStudentAccounts, apiBulkResetStudentPasswords,

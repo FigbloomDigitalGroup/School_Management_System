@@ -85,9 +85,13 @@ SMS is **configured** only when the API key, partner ID and sender ID are all no
    audience (whole school, parents, class, year group; staff and learners are never texted), one text per distinct phone, and writes a
    `communications_announcement_deliveries` row with the counts. The composer shows how many phones it reaches and how many texts the
    school has left this month.
-3. **Sign-in invitations by text**: a guardian invitation by `sms` (single or bulk) is texted to the guardian's phone with the link
-   `${ACCOUNT_LINK_BASE_URL}/accept-invite?token=...` when SMS is available and the school has texts left; otherwise the one-time code is
-   shown to the issuer as today.
+3. **Sign-in invitations by text** (migration 202, built): a guardian invitation by `sms` (single or bulk) is texted to the guardian's phone
+   with the link `${ACCOUNT_LINK_BASE_URL}/accept-invite?token=...` when SMS is configured, that web address is set and the school has texts
+   left (purpose `invitation`, `dedupeKey` `invitation:<id>`, stored with `[link]`, one `sendSms` call per bulk batch, 2 segments each).
+   A text Celcom accepted marks the invitation delivered and NO code is returned (`delivery: "sms_sent"`, `phone_hint`); otherwise the
+   one-time code is shown to the issuer as before, with `sms_reason`. A texted link may make an account with no session (e-mail NULL,
+   parent `PT-` login ID, password chosen by the parent); the accept answer carries `login_id` and `school_code`, and the login ID is texted
+   (`dedupeKey` `invitation-login:<id>`, never the password). A code handed over by hand still needs a signed-in person.
 
 ## Not in the first version
 
