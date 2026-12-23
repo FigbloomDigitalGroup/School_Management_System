@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import {
-  announcementAudience, announcementReach, announcementSmsPhones, announcementsCapabilities, apiSmsStatus, AUDIENCE_CHOICES, CHANNEL_OPTIONS, DEFAULT_CHANNELS, deleteAnnouncement,
+  announcementAudience, announcementReach, announcementSmsPhones, announcementsCapabilities, apiSmsStatus, AUDIENCE_CHOICES, channelNote, CHANNEL_OPTIONS, DEFAULT_CHANNELS, deleteAnnouncement,
   fetchAnnouncementsData, insertAnnouncement, publishAnnouncement, RECIPIENT_OPTIONS, removeAttachmentFilesFor, requireAttachmentSignatures, sendAnnouncementPush, smsComposerSummary,
   yearLabel,
   type AudienceChoice, type AudienceRecipients, type ChannelFlags,
@@ -19,9 +19,10 @@ import { useAsync } from "../../lib/useAsync";
 import { PagedList } from "../../components/ui/PagedList";
 
 /**
- * A text counts against the school's monthly limit, so the composer shows how many phones it reaches and how many texts the school has left
- * before the send button — an admin should never discover after sending that only part of the school was texted. Figbloom bills each school
- * for its texts; the app shows counts, never a price.
+ * A text on Figbloom's account counts against the school's monthly limit, so the composer shows how many phones it reaches and how many texts the
+ * school has left before the send button — an admin should never discover after sending that only part of the school was texted. Figbloom bills
+ * each school for its texts; the app shows counts, never a price. A school on its own SMS account has no limit from Figbloom: the composer then
+ * says its own provider charges for the texts.
  */
 /** "1 person" / "2 people", or "1 account" / "2 accounts" when `people` is false. */
 const reachNoun = (n: number, people: boolean) => (people ? (n === 1 ? "person" : "people") : n === 1 ? "account" : "accounts");
@@ -215,10 +216,17 @@ export function Announcements() {
                   disabled={key === "in_app"} style={{ accentColor: "#17402A", marginTop: 3 }} />
                 <span className="min-w-0">
                   <span className="block text-[13px] font-medium">{label}</span>
-                  <span className="block text-[11.5px] leading-snug text-ink-faint">{note}</span>
+                  {/* on the school's own SMS account its own provider charges for texts, and Figbloom's limit does not apply */}
+                  <span className="block text-[11.5px] leading-snug text-ink-faint">{channelNote({ key, note }, smsStatus)}</span>
                 </span>
               </label>
             ))}
+            {/* the school's own SMS account is not working: the SMS choice is not offered, and Figbloom's account never stands in for it */}
+            {caps.sms && smsStatus?.account === "school" && !smsStatus.configured && (
+              <p role="status" data-testid="sms-own-account-off" className="border-t border-line-soft pt-2.5 text-[11.5px] leading-snug text-warn-ink">
+                Texts are not available: your school&apos;s own SMS account is not working yet. Contact Figbloom.
+              </p>
+            )}
           </fieldset>
 
           <div className="rounded-xl bg-sunken p-4">
