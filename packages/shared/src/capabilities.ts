@@ -228,6 +228,21 @@ export function feesCapabilities(): FeesCapabilities {
   return FEES_ON_API;
 }
 
+/**
+ * Text messages (SMS) to parents through Figbloom's Celcom Africa account (apps/api/docs/SMS.md, docs/web-on-api/sms.md).
+ */
+export interface SmsCapabilities {
+  /** The school's "Text messages" page (admin/sms, a school administrator): texts used and left this month, and the log of texts sent. */
+  textMessagesPage: boolean;
+  /** The text option of the fee invoice window (SendInvoicesModal): offered only while texts are set up and the school has some left. */
+  invoiceTextOption: boolean;
+}
+const SMS_ON_API: SmsCapabilities = { textMessagesPage: true, invoiceTextOption: true };
+
+export function smsCapabilities(): SmsCapabilities {
+  return SMS_ON_API;
+}
+
 /** The account pages (admin/account, teacher/account; later staff/account and parent/settings). */
 export interface AccountCapabilities {
   /** Change your own name, phone and second phone (the API has no endpoint for it). */
@@ -1039,6 +1054,8 @@ export interface PlatformCapabilities {
   subscriptionsPage: boolean;
   /** `/platform/invoices` — backed by the API billing endpoints and the S6c API page. */
   invoicesPage: boolean;
+  /** `/platform/sms` — each school's monthly text limit and use, and the Celcom balance (`GET /v1/platform/sms`, `PUT /v1/platform/schools/{schoolId}/sms-limit`). */
+  smsPage: boolean;
   /** `/platform/impersonation` — blocked on owner decision Q3 (impersonation / explicit support sessions). */
   impersonationPage: boolean;
   /** `/platform/audit` — needs platform-wide audit read endpoint (slice P5) and Q5 retention policy. */
@@ -1072,6 +1089,7 @@ const PLATFORM_ON_API: PlatformCapabilities = {
   incidentsPage: true,
   subscriptionsPage: true,
   invoicesPage: true,
+  smsPage: true,
   impersonationPage: false,
   auditPage: true,
   tenantFiguresAndBilling: true,

@@ -1,4 +1,5 @@
 import { apiClient } from "./client";
+import type { components } from "./schema";
 
 /**
  * Sending fee invoices to parents and downloading an invoice as a PDF, on apps/api. Every call goes through the app's one client
@@ -29,12 +30,77 @@ export async function apiDownloadInvoicePdf(tenantId: string, invoiceId: string)
   return apiClient().getBlob(PDF, { path: { tenantId, invoiceId } });
 }
 
-/** Sends one invoice to the learner's parents on the chosen channels. */
-export async function apiSendInvoice(tenantId: string, invoiceId: string, input: InvoiceSend): Promise<void> {
-  await apiClient().post(SEND_ONE, { path: { tenantId, invoiceId }, body: sendBody(input) });
+/** How many messages on one channel ended each way. Only `sms` can be `refusedLimit` or `invalidNumber`. */
+export interface ChannelCounts {
+  sent: number;
+  failed: number;
+  notConfigured: number;
+  refusedLimit: number;
+  invalidNumber: number;
 }
 
-/** Sends every unpaid invoice of a term to the parents on the chosen channels. */
-export async function apiSendTermInvoices(tenantId: string, termId: string, input: InvoiceSend): Promise<void> {
-  await apiClient().post(SEND_TERM, { path: { tenantId, termId }, body: sendBody(input) });
+export type ExternalChannel = "email" | "sms" | "whatsapp";
+
+/**
+ * What really happened to a send, from the API's answer. One invoice: the count of each outcome for every channel that was tried.
+ * A whole term: the API gives totals across e-mail, text and WhatsApp only, so `byChannel` is null and `total` is all there is.
+ */
+export interface InvoiceSendResult {
+  scope: "invoice" | "term";
+  /** Invoices the send covered: 1, or how many unpaid invoices the term had. */
+  invoices: number;
+  /** Parents the one invoice went to (null for a term: the API does not say). */
+  recipients: number | null;
+  /** In-app notifications queued. */
+  inAppQueued: number;
+  byChannel: Partial<Record<ExternalChannel, ChannelCounts>> | null;
+  total: ChannelCounts;
+}
+
+const NONE = (): ChannelCounts => ({ sent: 0, failed: 0, notConfigured: 0, refusedLimit: 0, invalidNumber: 0 });
+
+type InvoiceDelivery = components["schemas"]["FinanceInvoiceDeliveryResponse"]["delivery"];
+type TermDelivery = components["schemas"]["FinanceTermInvoiceDeliveryResponse"]["bulk_delivery"];
+
+/** Counts the per-recipient outcomes of one invoice, by channel. */
+export function invoiceResultFrom(delivery: InvoiceDelivery): InvoiceSendResult {
+  const byChannel: Partial<Record<ExternalChannel, ChannelCounts>> = {};
+  const total = NONE();
+  for (const o of delivery.external_outcomes ?? []) {
+    const c = (byChannel[o.channel] ??= NONE());
+    const key = o.status === "sent" ? "sent" : o.status === "failed" ? "failed" : o.status === "not_configured" ? "notConfigured" : o.status === "refused_limit" ? "refusedLimit" : "invalidNumber";
+    c[key] += 1;
+    total[key] += 1;
+  }
+  return { scope: "invoice", invoices: 1, recipients: delivery.recipients_count, inAppQueued: delivery.in_app_queued, byChannel, total };
+}
+
+/** The totals of a whole term's send. */
+export function termResultFrom(bulk: TermDelivery): InvoiceSendResult {
+  return {
+    scope: "term",
+    invoices: bulk.invoices_processed,
+    recipients: null,
+    inAppQueued: bulk.in_app_queued,
+    byChannel: null,
+    total: {
+      sent: bulk.external_sent,
+      failed: bulk.external_failed,
+      notConfigured: bulk.external_not_configured,
+      refusedLimit: bulk.external_refused_limit,
+      invalidNumber: bulk.external_invalid_number,
+    },
+  };
+}
+
+/** Sends one invoice to the learner's parents on the chosen channels, and says what happened on each. */
+export async function apiSendInvoice(tenantId: string, invoiceId: string, input: InvoiceSend): Promise<InvoiceSendResult> {
+  const r = await apiClient().post(SEND_ONE, { path: { tenantId, invoiceId }, body: sendBody(input) });
+  return invoiceResultFrom(r.delivery);
+}
+
+/** Sends every unpaid invoice of a term to the parents on the chosen channels, and says what happened in total. */
+export async function apiSendTermInvoices(tenantId: string, termId: string, input: InvoiceSend): Promise<InvoiceSendResult> {
+  const r = await apiClient().post(SEND_TERM, { path: { tenantId, termId }, body: sendBody(input) });
+  return termResultFrom(r.bulk_delivery);
 }

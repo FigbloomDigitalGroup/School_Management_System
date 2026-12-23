@@ -3,7 +3,7 @@ import { initBackend, resetBackend } from "../backend";
 import { BASE, createFakeApi, type FakeApi, type FakeRoute } from "../testing/fakeApi";
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { ApiError } from "./errors";
-import { apiDownloadInvoicePdf, apiSendInvoice, apiSendTermInvoices } from "./invoiceDeliveryApi";
+import { apiDownloadInvoicePdf, apiSendInvoice, apiSendTermInvoices, invoiceResultFrom, termResultFrom } from "./invoiceDeliveryApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -53,8 +53,15 @@ describe("sending invoices and downloading a PDF on the API", () => {
     expect(api.calls).toHaveLength(0);
   });
 
+  const outcome = (channel: "email" | "sms" | "whatsapp", status: "sent" | "failed" | "not_configured" | "refused_limit" | "invalid_number", n = 0) => ({
+    channel, guardianId: `99999999-9999-4999-8999-99999999999${n}`, target: channel === "email" ? "a@b.test" : "0712000000", status, provider: "test",
+  });
+  const delivery = (o: Record<string, unknown> = {}) => ({
+    delivery: { invoice_id: INV, reference: "INV-1", filename: "invoice-1.pdf", recipients_count: 3, in_app_queued: 3, outbox_id: null, external_outcomes: [], ...o },
+  });
+
   it("sends one invoice on the chosen channels, with the note trimmed and left out when empty", async () => {
-    boot({ [`POST ${F}/invoices/${INV}/send`]: { body: {} } });
+    boot({ [`POST ${F}/invoices/${INV}/send`]: { body: delivery() } });
     await apiSendInvoice(T, INV, { channels: ["email", "in_app"], customMessage: "  Please pay by Friday. " });
     await apiSendInvoice(T, INV, { channels: ["sms"], customMessage: "   " });
     const calls = api.callsTo(`POST ${F}/invoices/${INV}/send`);
@@ -63,10 +70,52 @@ describe("sending invoices and downloading a PDF on the API", () => {
     expect(calls[0]!.headers.authorization).toBe("Bearer tok");
   });
 
-  it("sends a whole term's invoices", async () => {
-    boot({ [`POST ${F}/terms/${TERM}/invoices/send`]: { body: {} } });
-    await apiSendTermInvoices(T, TERM, { channels: ["push"] });
+  it("says what happened to one invoice on each channel, counting every outcome", async () => {
+    boot({
+      [`POST ${F}/invoices/${INV}/send`]: {
+        body: delivery({
+          external_outcomes: [
+            outcome("email", "sent", 1), outcome("email", "sent", 2), outcome("email", "failed", 3),
+            outcome("sms", "sent", 1), outcome("sms", "refused_limit", 2), outcome("sms", "invalid_number", 3), outcome("sms", "not_configured", 4),
+          ],
+        }),
+      },
+    });
+    const r = await apiSendInvoice(T, INV, { channels: ["email", "sms", "in_app"] });
+    expect(r).toEqual({
+      scope: "invoice", invoices: 1, recipients: 3, inAppQueued: 3,
+      byChannel: {
+        email: { sent: 2, failed: 1, notConfigured: 0, refusedLimit: 0, invalidNumber: 0 },
+        sms: { sent: 1, failed: 0, notConfigured: 1, refusedLimit: 1, invalidNumber: 1 },
+      },
+      total: { sent: 3, failed: 1, notConfigured: 1, refusedLimit: 1, invalidNumber: 1 },
+    });
+  });
+
+  it("has no channel entries for an invoice that went by no outside channel", () => {
+    const r = invoiceResultFrom(delivery().delivery as Parameters<typeof invoiceResultFrom>[0]);
+    expect(r.byChannel).toEqual({});
+    expect(r.total).toEqual({ sent: 0, failed: 0, notConfigured: 0, refusedLimit: 0, invalidNumber: 0 });
+  });
+
+  it("sends a whole term's invoices, and returns the totals the API gives (no split by channel)", async () => {
+    boot({
+      [`POST ${F}/terms/${TERM}/invoices/send`]: {
+        body: {
+          bulk_delivery: {
+            term_id: TERM, invoices_processed: 40, in_app_queued: 80, external_sent: 70, external_failed: 2, external_not_configured: 1,
+            external_refused_limit: 5, external_invalid_number: 3,
+          },
+        },
+      },
+    });
+    const r = await apiSendTermInvoices(T, TERM, { channels: ["push"] });
     expect(api.callsTo(`POST ${F}/terms/${TERM}/invoices/send`)[0]!.body).toEqual({ channels: ["push"] });
+    expect(r).toEqual({
+      scope: "term", invoices: 40, recipients: null, inAppQueued: 80, byChannel: null,
+      total: { sent: 70, failed: 2, notConfigured: 1, refusedLimit: 5, invalidNumber: 3 },
+    });
+    expect(termResultFrom({ term_id: TERM, invoices_processed: 0, in_app_queued: 0, external_sent: 0, external_failed: 0, external_not_configured: 0, external_refused_limit: 0, external_invalid_number: 0 }).total.sent).toBe(0);
   });
 
   it("refuses to send with no channel, before any request", async () => {

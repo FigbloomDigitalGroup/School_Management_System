@@ -16,6 +16,7 @@ import { ApiPlatformAudit } from "../screens/platform/ApiPlatformAudit";
 import { ApiPlatformHealth } from "../screens/platform/ApiPlatformHealth";
 import { ApiPlatformInvoices } from "../screens/platform/ApiPlatformInvoices";
 import { ApiPlatformOrganizations } from "../screens/platform/ApiPlatformOrganizations";
+import { ApiPlatformSms } from "../screens/platform/ApiPlatformSms";
 import { ApiPlatformSubscriptions } from "../screens/platform/ApiPlatformSubscriptions";
 import { ApiPlatformTenants } from "../screens/platform/ApiPlatformTenants";
 import { ApiPlatformUsage } from "../screens/platform/ApiPlatformUsage";
@@ -70,6 +71,7 @@ export function ApiPlatformShell() {
   if (!caps.incidentsPage) hiddenNav.push("/platform/incidents");
   if (!caps.subscriptionsPage) hiddenNav.push("/platform/subscriptions");
   if (!caps.invoicesPage) hiddenNav.push("/platform/invoices");
+  if (!caps.smsPage) hiddenNav.push("/platform/sms");
   if (!caps.impersonationPage) hiddenNav.push("/platform/impersonation");
   if (!caps.auditPage) hiddenNav.push("/platform/audit");
 
@@ -78,7 +80,7 @@ export function ApiPlatformShell() {
   if (counts?.openIncidents) badges["/platform/incidents"] = String(counts.openIncidents);
 
   if (page !== "tenants" && page !== "organizations" && page !== "health" && page !== "usage" && page !== "audit" && page !== "incidents" && page !== "invoices"
-    && !(page === "subscriptions" && caps.subscriptionsPage)) {
+    && !(page === "subscriptions" && caps.subscriptionsPage) && !(page === "sms" && caps.smsPage)) {
     return <Navigate to="/platform/tenants" replace />;
   }
   if (page === "incidents" && !caps.incidentsPage) return <Navigate to="/platform/tenants" replace />;
@@ -110,6 +112,8 @@ export function ApiPlatformShell() {
           <ApiPlatformSubscriptions />
         ) : page === "invoices" ? (
           <div className="h-screen"><ApiPlatformInvoices /></div>
+        ) : page === "sms" ? (
+          <ApiPlatformSms />
         ) : (
           <ApiPlatformHealth />
         )}
