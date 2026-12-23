@@ -1,5 +1,5 @@
 import {
-  SMS_LIMIT_NOTE, SMS_PURPOSE_FILTERS, formatSmsTime, smsErrorText, smsLeftLine, smsMessageStatus, smsPurposeLabel, smsStatusCard, smsUsageLine,
+  PAYMENT_RECEIPTS_SWITCH, SMS_LIMIT_NOTE, SMS_PURPOSE_FILTERS, formatSmsTime, smsErrorText, smsLeftLine, smsMessageStatus, smsPurposeLabel, smsStatusCard, smsUsageLine,
   type SmsMessage, type SmsPurpose, type SmsStatus,
 } from "@figbloom/shared";
 import { Badge } from "../../components/ui/Badge";
@@ -23,6 +23,12 @@ export interface SmsMessagesViewProps {
   onFilter: (value: SmsPurpose | "") => void;
   onLoadMore: () => void;
   onRetry: () => void;
+  /**
+   * The school's payment receipt switch (migration 207): on, being saved, and why the last change failed. Absent while it is read or
+   * when it could not be read (the switch is then not shown).
+   */
+  receipts?: { on: boolean; saving: boolean; error: string | null } | null;
+  onReceiptsChange?: (on: boolean) => void;
 }
 
 const COLUMNS: Column<SmsMessage>[] = [
@@ -51,7 +57,9 @@ const COLUMNS: Column<SmsMessage>[] = [
  * "Text messages" (admin/sms, school administrators): how many of the month's texts the school has used and has left, and the log of the texts
  * sent to parents. It shows counts, never prices. The parent loads and pages the log; this only shows.
  */
-export function SmsMessagesView({ status, messages, filter, logLoading, logError, loadingMore, hasMore, onFilter, onLoadMore, onRetry }: SmsMessagesViewProps) {
+export function SmsMessagesView({
+  status, messages, filter, logLoading, logError, loadingMore, hasMore, onFilter, onLoadMore, onRetry, receipts, onReceiptsChange,
+}: SmsMessagesViewProps) {
   const card = smsStatusCard(status);
   const pct = status.monthly_limit > 0 ? Math.min(100, Math.round((status.used_this_month / status.monthly_limit) * 100)) : 0;
 
@@ -82,6 +90,27 @@ export function SmsMessagesView({ status, messages, filter, logLoading, logError
         <p className="mt-4 text-[12.5px] leading-relaxed text-ink-faint">{SMS_LIMIT_NOTE}</p>
       </section>
 
+      {receipts && (
+        <section aria-label={PAYMENT_RECEIPTS_SWITCH.title} className="rounded-xl border border-line bg-white p-5">
+          <h2 className="text-[15px] font-semibold">{PAYMENT_RECEIPTS_SWITCH.title}</h2>
+          <label className="mt-3 flex items-start gap-2.5">
+            <input
+              type="checkbox"
+              className="mt-[3px]"
+              checked={receipts.on}
+              disabled={receipts.saving}
+              onChange={(e) => onReceiptsChange?.(e.target.checked)}
+              style={{ accentColor: "#17402A" }}
+            />
+            <span>
+              <span className="text-[13.5px] font-medium text-ink">{PAYMENT_RECEIPTS_SWITCH.label}</span>
+              <span className="mt-1 block text-[12.5px] leading-relaxed text-ink-muted">{PAYMENT_RECEIPTS_SWITCH.detail}</span>
+            </span>
+          </label>
+          {receipts.error && <p role="alert" className="mt-2.5 text-[12.5px] text-warn-ink">{receipts.error}</p>}
+        </section>
+      )}
+
       <section aria-label="Texts sent" className="grid gap-3">
         {logError && messages.length === 0 ? (
           <SectionError what="load the texts" error={new Error(logError)} onRetry={onRetry} boxed />
@@ -109,7 +138,7 @@ export function SmsMessagesView({ status, messages, filter, logLoading, logError
               ? { title: "Loading the texts…", body: "One moment." }
               : filter
                 ? { title: "No texts of this kind", body: "Nothing of this kind has been texted yet. Choose All texts to see every text." }
-                : { title: "No texts sent yet", body: "When the school texts parents (an announcement, a fee invoice or a sign-in invitation), each text appears here with what happened to it." }}
+                : { title: "No texts sent yet", body: "When the school texts parents (an announcement, a fee invoice, a sign-in invitation or a payment receipt), each text appears here with what happened to it." }}
           />
         )}
         {logError && messages.length > 0 && <SectionError what="load more texts" error={new Error(logError)} onRetry={onLoadMore} boxed />}

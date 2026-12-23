@@ -9,6 +9,9 @@ Owner decisions (23 Dec 2026):
 - **One shared sender ID** (for example `FIGBLOOM`). Every text starts with the school's name.
 - Three kinds of text, all to **guardian phone numbers on file** (not to accounts, so parents without the app are reached):
   announcements, fee invoices and balances, and sign-in invitations for parents who only have a phone.
+- A fourth, added the same day (migration 207): a **payment receipt** when the office records a fee payment or matches a bank statement
+  line to an invoice (not for online M-Pesa prompts, which are switched off on the API). Parents with the app also get it **in the app**.
+  Each school has its own **switch, on by default**, to stop receipt texts (they use the school's monthly texts); the in-app notice stays.
 - **Default limit: 1,000 texts a month per school** (a school with no settings row is treated as having 1,000). The platform can set any
   value from 0 (the school cannot send) up.
 - **Absence notices are not texts.** A parent is told their child was marked absent by an **in-app notification** through the existing
@@ -53,10 +56,13 @@ SMS is **configured** only when the API key, partner ID and sender ID are all no
   only `SELECT` on it: the limit is written solely by the audited platform function `platform_sms_limit_set`, so a school can never
   raise its own limit (this is why there is no `INSERT`/`UPDATE` grant, unlike a plain settings table).
 - `sms_messages` (the log, insert + status update only, never deleted by the app): `purpose` (`announcement` | `invoice` |
-  `invitation`), `source_id` (announcement / invoice / invitation id), `guardian_id`, `phone` (normalised), `body`
+  `invitation` | `payment`, the last added by migration 207), `source_id` (announcement / invoice / invitation / payment id), `guardian_id`, `phone` (normalised), `body`
   (**invitation texts are stored with the link replaced by `[link]`**: tokens never reach storage), `segments`, `status`
   (`queued` | `sent` | `failed` | `refused_limit` | `not_configured` | `invalid_number`), provider message id, error code, `dedupe_key`
   (unique per school when present), `created_by`, `created_at`, `sent_at`.
+- `sms_school_preferences` (migration 207, one row per school once it has chosen; no row = the defaults): `payment_receipts boolean
+  DEFAULT true`, who/when it was last changed. The school's own choice (it spends only the school's texts), so the API login may insert
+  it and update those three columns; no `DELETE`, and the worker holds nothing on it.
 - **Usage** = the sum of `segments` of rows `queued` or `sent` created in the current calendar month in Africa/Nairobi. Failed,
   refused and unconfigured rows do not count.
 - **Limit check**: in one transaction, take a per-school advisory lock (`pg_advisory_xact_lock(hashtext('sms:' || tenant_id))`: the
@@ -73,11 +79,14 @@ SMS is **configured** only when the API key, partner ID and sender ID are all no
   `resource.announcement.write`, `resource.finance.write`, `identity.accounts.manage`.
   `GET /v1/tenants/{tenantId}/sms/messages` (the log, newest first, cursor paging, filter by purpose) for full school administrators
   (`identity.accounts.manage`). Phone numbers in the log are masked except the last 3 digits.
+  `GET /v1/tenants/{tenantId}/sms/preferences` (`{ payment_receipts }`, same readers as the status) and `PUT` with the same body (full
+  school administrators, `identity.accounts.manage`; audited as `sms.preferences.updated` with the old and new value; the same value
+  answers `changed: false` and writes nothing).
 - Platform (Figbloom): `GET /v1/platform/sms` (configured, Celcom balance when it can be read, every school's limit and this month's
   usage; `platform.billing.read`) and `PUT /v1/platform/schools/{schoolId}/sms-limit` `{ monthly_limit }` (`platform.billing.manage`,
   recent sign-in, audited).
 
-## The three texts
+## The four texts
 
 1. **Fee invoices** (`POST .../invoices/{id}/send`, `POST .../terms/{termId}/invoices/send`): the SMS channel goes through the SMS
    service (limit, log, Celcom). The response's `external_outcomes` keeps its shape; SMS outcomes say `sent`, `failed`,
@@ -95,6 +104,19 @@ SMS is **configured** only when the API key, partner ID and sender ID are all no
    one-time code is shown to the issuer as before, with `sms_reason`. A texted link may make an account with no session (e-mail NULL,
    parent `PT-` login ID, password chosen by the parent); the accept answer carries `login_id` and `school_code`, and the login ID is texted
    (`dedupeKey` `invitation-login:<id>`, never the password). A code handed over by hand still needs a signed-in person.
+
+4. **Payment receipts** (migration 207, `src/modules/finance/paymentReceipt.ts`): `POST .../finance/payments` (a payment recorded by hand,
+   including one that confirms a parent's proof) and `POST .../finance/bank-reconciliation/lines/{lineId}/match` with an `invoice_id`
+   (records a bank payment). Inside the payment's own transaction the receipt is prepared: the text, one item per distinct guardian phone
+   (`guardians.phone` of the learner's live guardians; two guardians sharing a number get one text), and an in-app notice
+   (`finance.payment.received`, category `finance`, channels in-app and push) to each live parent account found by
+   `finance_invoice_notice_users` (203), which commits with the payment. After the commit the texts go through `sendSms`
+   (purpose `payment`, `source_id` = the payment, `dedupeKey` `payment:<payment id>:<phone>`). Nothing is texted when the school's
+   switch is off. The answer carries `receipt` (`texts_on`, `in_app_queued`, `guardians_without_phone`, and the text counts); a text that
+   cannot go never fails the payment. A replayed request (same `Idempotency-Key`) and a bank line tied to an existing payment tell nobody.
+   The text, after "<School>: ": `Payment of KES 5,000 received for Jane Wanjiru (Adm 1234), M-Pesa QWE12ABC34. Term 1 2027 balance:
+   KES 12,000. Thank you.` (`... Term 1 2027 fees are fully paid. Thank you.` when the invoice is cleared; a reference is cut to 24
+   characters). Online M-Pesa prompts (`finance_worker_settle_payment`) do not send a receipt yet.
 
 ## Not in the first version
 
@@ -143,6 +165,6 @@ async function handler(ctx: JobContext) {
 ```
 `ctx.fenced` proves the job still holds its lease before each of the two transactions. A job that is retried after a crash is safe if every item has a `dedupeKey`: texts already reserved come back as `duplicate`. A text that crashed between reservation and delivery stays `queued` and keeps counting against the month (the safe side); no sweeper exists yet.
 
-**Database objects** (migration 199): `sms_settings` (read-only for the app and worker), `sms_messages` (insert and `queued` -> `sent`/`failed` only), `sms_tenant_display_name()`, `platform_sms_overview(uuid, integer)`, `platform_sms_limit_set(uuid, integer)`, job types `announcement.sms` and `attendance.absence_notice`. The worker already reads `guardians`, `guardian_links`, `class_memberships`, `classes`, `learners` and `attendance` (091, 194): nothing more is needed for the announcement job.
+**Database objects** (migration 199; 207 adds the `payment` purpose and `sms_school_preferences`): `sms_settings` (read-only for the app and worker), `sms_messages` (insert and `queued` -> `sent`/`failed` only), `sms_tenant_display_name()`, `platform_sms_overview(uuid, integer)`, `platform_sms_limit_set(uuid, integer)`, job types `announcement.sms` and `attendance.absence_notice`. The worker already reads `guardians`, `guardian_links`, `class_memberships`, `classes`, `learners` and `attendance` (091, 194): nothing more is needed for the announcement job.
 
 **Deviations from the first draft of this document** (all deliberate): the settings row is seeded for every school and the runtime roles have only `SELECT` on it (so a school can never raise its own limit by inserting or updating a row); there is no `FOR UPDATE` (a per-school advisory lock does the serialising); a trigger stops a sent text being turned into a failed one; the default limit is 1,000, not 0; absence notices are in-app, not texts.

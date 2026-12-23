@@ -1,4 +1,5 @@
 import { apiFetchFeesCollection, apiFetchTenantCurrentTerm, apiRecordPayment, apiRejectPaymentProof, apiSearchPayableInvoices } from "./api/feesApi";
+import type { PaymentReceipt } from "./api/smsApi";
 import { formatMoney, parseShillings } from "./fees";
 import { paymentSmsFlags, type PaymentSmsFlag, type PaymentSmsSource } from "./paymentSms";
 import type { Term } from "./types";
@@ -237,7 +238,7 @@ export function readPaymentEntry(input: { amount: string; method: PaymentMethodV
  * moves the way an M-Pesa prompt moves it), confirms the family's uploaded proof when it came from one, and logs it.
  * The database's own refusals ("M-Pesa receipt X has already been recorded") come back as the error's message.
  */
-export async function recordPayment(input: { invoiceId: string; cents: number; method: PaymentMethodValue; reference: string; proofId?: string | null }): Promise<void> {
+export async function recordPayment(input: { invoiceId: string; cents: number; method: PaymentMethodValue; reference: string; proofId?: string | null }): Promise<PaymentReceipt | null> {
   return apiRecordPayment(input);
 }
 

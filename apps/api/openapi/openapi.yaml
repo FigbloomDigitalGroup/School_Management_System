@@ -559,6 +559,89 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/sms/preferences:
+    get:
+      tags:
+        - sms
+      summary: The school's own text message choices
+      description: >
+        Migration 207. `payment_receipts`: whether the guardians get a receipt text when the office records a fee payment
+        or matches a bank statement line to an invoice (on unless a school administrator turned it off; a school that
+        never chose is on). Readable by the same people as `GET /sms`: `resource.announcement.write`,
+        `resource.finance.write` or `identity.accounts.manage` (any one of them). See docs/SMS.md.
+      operationId: getSmsPreferences
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.announcement.write
+        - resource.finance.write
+        - identity.accounts.manage
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The school's text message choices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SmsPreferences"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags:
+        - sms
+      summary: Turn the school's payment receipt texts on or off
+      description: >
+        Migration 207. Full school administrators only (`identity.accounts.manage`): each receipt uses one of the
+        school's monthly texts. The in-app notice to parents with the app is not affected. A change writes the audit
+        event `sms.preferences.updated` (the old and new value only); setting the value it already has changes nothing
+        (`changed: false`).
+      operationId: setSmsPreferences
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - identity.accounts.manage
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SmsPreferencesRequest"
+      responses:
+        "200":
+          description: Whether the choice changed, and its value now
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SmsPreferencesResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /v1/tenants/{tenantId}/sms/messages:
     get:
       tags:
@@ -596,6 +679,7 @@ paths:
               - announcement
               - invoice
               - invitation
+              - payment
       responses:
         "200":
           description: A page of the text message log
@@ -13805,7 +13889,11 @@ paths:
         refund in the product (owner decision). Amounts are integer minor units (cents). Never send or expect a float.
         Permissions: `resource.finance.read` and `resource.finance.write` come from school administrators and holders of
         the Fees admin area (or its delegation). `resource.finance.administer` (charges, total adjustments, voids, proof
-        rejection, AI helper settings) is for school administrators only and is NOT implied by the Fees area."
+        rejection, AI helper settings) is for school administrators only and is NOT implied by the Fees area.
+        Receipt (migration 207, docs/SMS.md): the learner's guardians are texted a receipt (one text per distinct phone,
+        purpose `payment`, unless the school turned receipt texts off) after the payment has committed, and each live
+        parent account gets an in-app notice (`finance.payment.received`) that commits with the payment. A text that
+        cannot go never fails the payment; `receipt` says what happened. A replayed request tells nobody again."
       operationId: financeRecordPayment
       security:
         - bearerAuth: []
@@ -25018,6 +25106,11 @@ paths:
       tags:
         - finance
       summary: Match a bank credit line to an existing payment or record a new bank payment against an invoice
+      description: >
+        Matching to an `invoice_id` records a bank payment; its guardians then get the same receipt as a payment recorded
+        by hand (migration 207: a text unless the school turned receipt texts off, and an in-app notice), and the answer
+        carries `receipt` (see FinancePaymentReceipt). Matching to an existing `payment_id` records nothing new and tells
+        nobody.
       operationId: financeMatchBankLine
       parameters:
         - *a12
@@ -41669,6 +41762,67 @@ components:
           $ref: "#/components/schemas/FinancePayment"
         invoice:
           $ref: "#/components/schemas/FinanceInvoice"
+        receipt:
+          description: What the guardians were told about this payment (migration 207). Null for a replayed request, which recorded nothing new.
+          anyOf:
+            - $ref: "#/components/schemas/FinancePaymentReceipt"
+            - type: "null"
+    FinancePaymentReceipt:
+      type: object
+      additionalProperties: false
+      description: >
+        The receipt for a recorded payment (docs/SMS.md, migration 207): a text to each distinct guardian phone on file
+        (unless the school turned receipt texts off) and an in-app notice to each live parent account. Counts only.
+      required:
+        - texts_on
+        - in_app_queued
+        - guardians_without_phone
+        - sms
+      properties:
+        texts_on:
+          type: boolean
+          description: The school's switch for receipt texts (`GET /sms/preferences`). When false no text is asked for.
+        in_app_queued:
+          type: integer
+          minimum: 0
+          description: Parent accounts told in the app.
+        guardians_without_phone:
+          type: integer
+          minimum: 0
+          description: Live guardians of the learner with no phone on file.
+        sms:
+          type: object
+          additionalProperties: false
+          required:
+            - phones
+            - sent
+            - failed
+            - refused_limit
+            - not_configured
+            - invalid_number
+          properties:
+            phones:
+              type: integer
+              minimum: 0
+              description: Distinct guardian phones a text was asked for.
+            sent:
+              type: integer
+              minimum: 0
+            failed:
+              type: integer
+              minimum: 0
+            refused_limit:
+              type: integer
+              minimum: 0
+              description: Not sent because the school's monthly limit was used up.
+            not_configured:
+              type: integer
+              minimum: 0
+              description: Not sent because text messages are not set up.
+            invalid_number:
+              type: integer
+              minimum: 0
+              description: Not sent because the number is not a Kenyan mobile number.
     FinanceMpesaPrompt:
       type: object
       additionalProperties: false
@@ -47982,6 +48136,34 @@ components:
         remaining:
           type: integer
           minimum: 0
+    SmsPreferences:
+      type: object
+      additionalProperties: false
+      required:
+        - payment_receipts
+      properties:
+        payment_receipts:
+          type: boolean
+          description: Text the guardians a receipt when the office records a payment (default true).
+    SmsPreferencesRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - payment_receipts
+      properties:
+        payment_receipts:
+          type: boolean
+    SmsPreferencesResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - changed
+        - payment_receipts
+      properties:
+        changed:
+          type: boolean
+        payment_receipts:
+          type: boolean
     SmsMessage:
       type: object
       additionalProperties: false
@@ -48003,10 +48185,12 @@ components:
           format: uuid
         purpose:
           type: string
+          description: What the text was for. `payment` is a payment receipt (migration 207); its `source_id` is the payment.
           enum:
             - announcement
             - invoice
             - invitation
+            - payment
         source_id:
           type:
             - string

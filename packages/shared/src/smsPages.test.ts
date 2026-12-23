@@ -4,9 +4,10 @@ import type { InvoiceSendResult } from "./api/invoiceDeliveryApi";
 import { NAV } from "./auth";
 import { platformCapabilities, smsCapabilities } from "./capabilities";
 import { PAGE_ABOUT } from "./guide";
+import type { PaymentReceipt } from "./api/smsApi";
 import {
-  filterSmsSchools, formatSmsTime, invoiceSendSummary, parseSmsLimit, smsBalanceText, smsCount, smsErrorText, smsInvoiceOffer, smsLeftLine, smsMessageStatus,
-  smsPurposeLabel, smsStatusCard, smsUsageLine, textsPhrase,
+  PAYMENT_RECEIPTS_SWITCH, SMS_PURPOSE_FILTERS, filterSmsSchools, formatSmsTime, invoiceSendSummary, parseSmsLimit, paymentReceiptSummary, smsBalanceText,
+  smsCount, smsErrorText, smsInvoiceOffer, smsLeftLine, smsMessageStatus, smsPurposeLabel, smsStatusCard, smsUsageLine, textsPhrase,
 } from "./smsPages";
 
 const status = (o: Partial<{ configured: boolean; monthly_limit: number; used_this_month: number; remaining: number }> = {}) =>
@@ -62,6 +63,8 @@ describe("the text log's words", () => {
     expect(smsPurposeLabel("announcement")).toBe("Announcement");
     expect(smsPurposeLabel("invoice")).toBe("Fee invoice");
     expect(smsPurposeLabel("invitation")).toBe("Sign-in invitation");
+    expect(smsPurposeLabel("payment")).toBe("Payment receipt");
+    expect(SMS_PURPOSE_FILTERS.map((f) => f.value)).toEqual(["", "announcement", "invoice", "invitation", "payment"]);
     expect(smsMessageStatus("sent")).toEqual({ label: "Sent", tone: "ok" });
     expect(smsMessageStatus("refused_limit").label).toBe("Over the limit");
     expect(smsMessageStatus("queued").label).toBe("Sending");
@@ -168,5 +171,43 @@ describe("the platform page's rules", () => {
   it("shows the Celcom balance, or that it is not available", () => {
     expect(smsBalanceText(1234)).toBe("1,234");
     expect(smsBalanceText(null)).toBe("Not available");
+  });
+});
+
+describe("payment receipts (migration 207)", () => {
+  const receipt = (o: Partial<Omit<PaymentReceipt, "sms">> = {}, sms: Partial<PaymentReceipt["sms"]> = {}): PaymentReceipt => ({
+    texts_on: true,
+    in_app_queued: 0,
+    guardians_without_phone: 0,
+    ...o,
+    sms: { phones: 0, sent: 0, failed: 0, refused_limit: 0, not_configured: 0, invalid_number: 0, ...sms },
+  });
+
+  it("says only what really went, and why the rest did not", () => {
+    expect(paymentReceiptSummary(receipt({}, { phones: 2, sent: 2 }))).toBe("Receipt texted to 2 phones.");
+    expect(paymentReceiptSummary(receipt({ in_app_queued: 1 }, { phones: 1, sent: 1 }))).toBe("Receipt texted to 1 phone and sent in the app to 1 parent.");
+    expect(paymentReceiptSummary(receipt({}, { phones: 2, sent: 1, invalid_number: 1 }))).toBe("Receipt texted to 1 phone. Not texted to 1 phone (not a valid phone number).");
+    expect(paymentReceiptSummary(receipt({}, { phones: 2, refused_limit: 2 }))).toBe("Receipt not texted to 2 phones (over this month's text limit).");
+    expect(paymentReceiptSummary(receipt({}, { phones: 1, not_configured: 1 }))).toBe("Receipt not texted to 1 phone (text messages are not set up).");
+    expect(paymentReceiptSummary(receipt({}, { phones: 1, failed: 1 }))).toBe("Receipt not texted to 1 phone (the text service did not take it).");
+  });
+
+  it("explains a receipt that was not texted at all", () => {
+    expect(paymentReceiptSummary(receipt({ texts_on: false }))).toBe("No receipt sent: receipt texts are turned off.");
+    expect(paymentReceiptSummary(receipt({ texts_on: false, in_app_queued: 2 }))).toBe("Receipt sent in the app to 2 parents. Receipt texts are turned off.");
+    expect(paymentReceiptSummary(receipt({ guardians_without_phone: 1 }))).toBe("No receipt sent: no parent phone number on file.");
+    expect(paymentReceiptSummary(receipt({ in_app_queued: 1 }))).toBe("Receipt sent in the app to 1 parent. No parent phone number on file.");
+  });
+
+  it("says nothing when there is no receipt (a replayed request, a line tied to an existing payment)", () => {
+    expect(paymentReceiptSummary(null)).toBe("");
+    expect(paymentReceiptSummary(undefined)).toBe("");
+  });
+
+  it("the switch says what a receipt holds, that it uses the school's texts, and that the app notice stays; never a price", () => {
+    expect(PAYMENT_RECEIPTS_SWITCH.detail).toContain("amount paid and the balance left");
+    expect(PAYMENT_RECEIPTS_SWITCH.detail).toContain("uses 1 of your school's texts");
+    expect(PAYMENT_RECEIPTS_SWITCH.detail).toContain("whether this is on or off");
+    expect(`${PAYMENT_RECEIPTS_SWITCH.label} ${PAYMENT_RECEIPTS_SWITCH.detail}`).not.toMatch(/KSh|KES|price|cost/i);
   });
 });

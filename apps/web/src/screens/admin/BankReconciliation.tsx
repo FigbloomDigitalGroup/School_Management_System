@@ -8,7 +8,7 @@ import { TextField } from "../../components/ui/Field";
 import { useToast } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
 import {
-  apiGetBankStatement, apiIgnoreBankLine, apiImportBankStatement, apiListBankStatements, apiMatchBankLine, userMessage,
+  apiGetBankStatement, apiIgnoreBankLine, apiImportBankStatement, apiListBankStatements, apiMatchBankLine, paymentReceiptSummary, userMessage,
   type BankMatchStatus as MatchStatus, type BankStatement, type BankStatementDetail as StatementDetail, type BankStatementLine,
 } from "@figbloom/shared";
 
@@ -118,8 +118,10 @@ export function BankReconciliation() {
     }
     setBusy(true);
     try {
-      await apiMatchBankLine(tenant.id, matchingLine.id, { paymentId: matchPaymentId, invoiceId: matchInvoiceId, note: matchNote });
-      toast("Bank transaction matched.");
+      const receipt = await apiMatchBankLine(tenant.id, matchingLine.id, { paymentId: matchPaymentId, invoiceId: matchInvoiceId, note: matchNote });
+      // recording a bank payment sends the parents a receipt (migration 207); tying the line to an existing payment tells nobody
+      const told = paymentReceiptSummary(receipt);
+      toast(told ? `Bank transaction matched. ${told}` : "Bank transaction matched.");
       setMatchingLine(null);
       setMatchInvoiceId("");
       setMatchPaymentId("");
