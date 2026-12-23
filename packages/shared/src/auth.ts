@@ -198,6 +198,8 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: "parent/behaviour", label: "Behaviour", icon: "behaviour", group: "My child" },
     // The child's clubs and teams, beside their bus and behaviour (a learner's own menu keeps it under "School life").
     { to: "parent/activities", label: "Sports & activities", icon: "trophy", group: "My child" },
+    // What the school's system tells a parent (a child marked absent, a bus update, an invoice): the notification engine's in-app list.
+    { to: "parent/alerts", label: "Alerts", icon: "bell", group: "Communication" },
     { to: "parent/inbox", label: "Inbox", icon: "messages", group: "Communication" },
     { to: "parent/chats", label: "Chats", icon: "chat", group: "Communication" },
     { to: "parent/settings", label: "Account", icon: "account", group: "Me" },
