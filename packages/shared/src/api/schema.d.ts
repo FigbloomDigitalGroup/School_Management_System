@@ -5632,6 +5632,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/transport-routes/{routeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename a route or change its description
+         * @description Changes a route's name, its description or both (at least one). The name is trimmed and may not be blank. A name another route
+         *     of the school has is `409`, an archived route's name included (names stay taken: the message says when the route that has it is
+         *     archived). Only a route in use can be changed: an archived route, another school's or a missing one is `404`. A call that
+         *     changes nothing answers the route as it is. Audited as `transport.route.updated`, naming the fields that changed, never their
+         *     text. The office only (`resource.transport.write`); the permission is checked before the path id and the body are read, so a
+         *     refused caller never learns a `400`.
+         */
+        patch: operations["transportUpdateRoute"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/transport-routes/{routeId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a route
+         * @description Nothing is deleted and there is no restore: the route leaves the list of routes (`GET /transport-routes` lists routes in use),
+         *     cannot be changed, given stops, riders, buses or trips, and its name stays taken. Its trips, its stops and the invoices and audit
+         *     events that name it are kept, and the office can still read its stops and riders. Refused (`409`) while a learner of the school
+         *     rides it (move them to another route or take them off the bus first) and while a trip on it is under way. In the same
+         *     transaction a learner who has left the school and was still on the route is taken off it (audited `transport.learner.unassigned`,
+         *     as `DELETE /learner-transport/{learnerId}` does), a bus whose current assignment names the route keeps its driver and has no
+         *     route, and the route's stops are switched off, so a fare band is no longer counted as used by them. Audited as
+         *     `transport.route.archived` (the route, the buses that lost it, how many stops and departed learners). Archiving an archived
+         *     route answers it unchanged and audits nothing. The office only (`resource.transport.write`); the permission is checked before
+         *     the path id is read, so a refused caller never learns a `400`.
+         */
+        post: operations["transportArchiveRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/transport-routes/{routeId}/stops": {
         parameters: {
             query?: never;
@@ -14820,6 +14874,10 @@ export interface components {
         };
         TransportRouteCreateRequest: {
             name: string;
+            description?: string;
+        };
+        TransportRoutePatchRequest: {
+            name?: string;
             description?: string;
         };
         RouteStop: {
@@ -29672,6 +29730,76 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    transportUpdateRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                routeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransportRoutePatchRequest"];
+            };
+        };
+        responses: {
+            /** @description The route as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        route: components["schemas"]["TransportRoute"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    transportArchiveRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                routeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The archived route (`active` is false) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        route: components["schemas"]["TransportRoute"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
         };
     };

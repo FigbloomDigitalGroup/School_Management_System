@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initBackend, resetBackend } from "../backend";
 import { fleetCapabilities, NotOnApiError } from "../capabilities";
 import {
-  acknowledgeAlert, activeDirections, assignDriver, busFromAssignment, createRoute, createVehicle, endTrip, enqueueLocationPing, enqueueRiderMark,
+  acknowledgeAlert, activeDirections, archiveRoute, assignDriver, busFromAssignment, createRoute, createVehicle, endTrip, enqueueLocationPing, enqueueRiderMark,
   fetchTripPath, listActiveTrips, listAlerts, listAssignments, listBusesOnRoutes, listDrivers, listRouteStops, listRoutes, listTrips, listTripRiders,
   listVehicles, markRider, myActiveTrip, myAssignment, pingLocation, replaceRouteStops, reportBreakdown, startTrip, stopsOfRiders,
-  subscribeVehiclePositions, undoRiderMark,
+  subscribeVehiclePositions, undoRiderMark, updateRoute,
 } from "../fleet";
 import { fetchLearnerHomeAndTransport } from "../learners";
 import { isRetryable, WriteQueue, type QueuedWrite } from "../queue";
@@ -300,6 +300,23 @@ describe("vehicles, routes, drivers and assignments", () => {
     expect(api.callsTo(`POST ${P}/vehicles`)[0]!.body).toEqual({ plate_number: "KDA 214B", make_model: null, capacity: null });
     await createRoute({ tenantId: T, name: "Route A - Thika Road" });
     expect(api.callsTo(`POST ${P}/transport-routes`)[0]!.body).toEqual({ name: "Route A - Thika Road" });
+  });
+
+  it("renames a route or changes its description, sending only what is given", async () => {
+    boot({ [`PATCH ${P}/transport-routes/${R1}`]: { body: { route: apiRoute({ name: "Route A - Kiambu Road", description: "" }) } } });
+    const r = await updateRoute({ tenantId: T, routeId: R1, name: "Route A - Kiambu Road" });
+    expect(r).toEqual({ id: R1, tenant_id: T, name: "Route A - Kiambu Road", description: null, active: true });
+    await updateRoute({ tenantId: T, routeId: R1, description: "" });
+    expect(api.callsTo(`PATCH ${P}/transport-routes/${R1}`).map((c) => c.body)).toEqual([{ name: "Route A - Kiambu Road" }, { description: "" }]);
+  });
+
+  it("archives a route with no body, and passes on the API's reason when it is refused", async () => {
+    boot({ [`POST ${P}/transport-routes/${R1}/archive`]: { body: { route: apiRoute({ active: false }) } } });
+    expect((await archiveRoute({ tenantId: T, routeId: R1 })).active).toBe(false);
+    expect(api.callsTo(`POST ${P}/transport-routes/${R1}/archive`)).toHaveLength(1);
+
+    boot({ [`POST ${P}/transport-routes/${R1}/archive`]: refused("conflict", 409, "2 learners still ride this route: move them to another route or take them off the bus first") });
+    await expect(archiveRoute({ tenantId: T, routeId: R1 })).rejects.toThrow(/2 learners still ride this route/);
   });
 
   it("lists the active drivers who have an account, from the staff directory", async () => {

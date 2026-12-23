@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { adminAccessFor, mayOpenAdminPage, peopleCapabilities, type Route, type Vehicle } from "@figbloom/shared";
-import { acknowledgeAlert, apiListStopsWithBands, assignDriver, FLEET_ALERT_LABEL, createRoute, createVehicle, fleetCapabilities, formatMoney, listAlerts, listAssignments, listDrivers, listRouteStops, listRoutes, listVehicles, listBusesOnRoutes, type BusOnRoute, replaceRouteStops, subscribeVehicleAlerts, type AlertRow, type AssignmentRow, type DriverOption } from "@figbloom/shared";
+import { acknowledgeAlert, apiListStopsWithBands, archiveRoute, assignDriver, FLEET_ALERT_LABEL, createRoute, createVehicle, fleetCapabilities, formatMoney, listAlerts, listAssignments, listDrivers, listRouteStops, listRoutes, listVehicles, listBusesOnRoutes, type BusOnRoute, replaceRouteStops, subscribeVehicleAlerts, updateRoute, type AlertRow, type AssignmentRow, type DriverOption } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { FleetLiveMap } from "../../components/fleet/FleetLiveMap";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Cell, DataTable, Mono } from "../../components/ui/DataTable";
 import { TextArea, TextField } from "../../components/ui/Field";
+import { confirmDialog } from "../../components/ui/Confirm";
 import { Modal } from "../../components/ui/Modal";
 import { Skeleton, TableSkeleton } from "../../components/ui/Skeleton";
 import { StatRow } from "../../components/ui/StatCard";
@@ -21,6 +22,7 @@ import { LiveBusRiders } from "../../components/fleet/LiveBusRiders";
 import { bandPickerOptions, bandToSend } from "./TransportPricesView";
 import { ImportLearnerUpdatesModal } from "./ImportLearnerUpdatesModal";
 import { resultMessage as learnerUpdatesResultMessage } from "./LearnerUpdatesImportView";
+import { archiveRouteConfirm, routeEdits } from "./RouteEditArchiveView";
 
 interface FleetData {
   vehicles: Vehicle[];
@@ -82,6 +84,8 @@ export function Fleet() {
   const [addRouteOpen, setAddRouteOpen] = useState(false);
   const [importRidersOpen, setImportRidersOpen] = useState(false);
   const [openRouteId, setOpenRouteId] = useState<string | null>(null);
+  const [editingRoute, setEditingRoute] = useState<Route | null>(null);
+  const [archivingRouteId, setArchivingRouteId] = useState<string | null>(null);
   const [acking, setAcking] = useState<string | null>(null);
 
   useEffect(() => {
@@ -101,6 +105,22 @@ export function Fleet() {
       toast("Could not acknowledge the alert: " + (err instanceof Error ? err.message : String(err)), "error");
     } finally {
       setAcking(null);
+    }
+  }
+
+  // Archive a route (there is no delete and no restore): the API refuses while learners ride it or a bus is on a trip on it, and says why.
+  async function archive(route: Route) {
+    if (!(await confirmDialog(archiveRouteConfirm(route.name)))) return;
+    setArchivingRouteId(route.id);
+    try {
+      await archiveRoute({ tenantId: tenant.id, routeId: route.id });
+      if (openRouteId === route.id) setOpenRouteId(null);
+      toast(`${route.name} archived`);
+      refresh();
+    } catch (err) {
+      toast("Could not archive the route: " + (err instanceof Error ? err.message : String(err)), "error");
+    } finally {
+      setArchivingRouteId(null);
     }
   }
 
@@ -242,6 +262,10 @@ export function Fleet() {
                       canEditStops={caps.routeStopEditor}
                       canSeeStops={caps.routeStops}
                       onToggle={() => setOpenRouteId(openRouteId === r.id ? null : r.id)}
+                      onEdit={() => setEditingRoute(r)}
+                      onArchive={() => void archive(r)}
+                      archiving={archivingRouteId === r.id}
+                      busy={archivingRouteId !== null}
                       toast={toast}
                       onSaved={() => { toast(`Stops saved for ${r.name}`); refresh(); }}
                     />
@@ -298,6 +322,13 @@ export function Fleet() {
         toast={toast}
         onCreated={() => { toast("Route added"); refresh(); }}
       />
+      <EditRouteModal
+        route={editingRoute}
+        onClose={() => setEditingRoute(null)}
+        tenantId={tenant.id}
+        toast={toast}
+        onSaved={() => { toast("Route saved"); refresh(); }}
+      />
       {importRidersOpen && (
         <ImportLearnerUpdatesModal
           tenantId={tenant.id}
@@ -316,21 +347,30 @@ export function Fleet() {
   );
 }
 
-function RouteCard({ route, tenantId, open, canEditStops, canSeeStops, onToggle, onSaved, toast }: {
-  route: Route; tenantId: string; open: boolean; canEditStops: boolean; canSeeStops: boolean; onToggle: () => void; onSaved: () => void; toast: ToastFn;
+function RouteCard({ route, tenantId, open, canEditStops, canSeeStops, onToggle, onEdit, onArchive, archiving, busy, onSaved, toast }: {
+  route: Route; tenantId: string; open: boolean; canEditStops: boolean; canSeeStops: boolean; onToggle: () => void;
+  onEdit: () => void; onArchive: () => void; archiving: boolean; busy: boolean; onSaved: () => void; toast: ToastFn;
 }) {
   // Bumped on every save, so both panels reload what the other one changed.
   const [version, setVersion] = useState(0);
   const saved = () => { setVersion((v) => v + 1); onSaved(); };
   return (
     <li className="overflow-hidden rounded-xl border" style={{ borderColor: open ? "var(--accent)" : "#E2E6E2" }}>
-      <button onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3.5 px-4 py-3.5 text-left">
-        <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-semibold">{route.name}</span>
-          {route.description && <span className="mt-0.5 block text-[12.5px] text-ink-muted">{route.description}</span>}
-        </span>
-        <span aria-hidden className="text-ink-faint">{open ? "−" : "+"}</span>
-      </button>
+      <div className="flex items-center gap-3 pr-4">
+        <button onClick={onToggle} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-3.5 py-3.5 pl-4 text-left">
+          <span className="min-w-0 flex-1">
+            <span className="block text-[14px] font-semibold">{route.name}</span>
+            {route.description && <span className="mt-0.5 block text-[12.5px] text-ink-muted">{route.description}</span>}
+          </span>
+          <span aria-hidden className="text-ink-faint">{open ? "−" : "+"}</span>
+        </button>
+        <button type="button" onClick={onEdit} disabled={busy} aria-label={`Edit ${route.name}`} className="text-[12px] font-semibold text-ink-muted hover:underline disabled:opacity-50">
+          Edit
+        </button>
+        <button type="button" onClick={onArchive} disabled={busy} aria-label={`Archive ${route.name}`} className="text-[12px] font-semibold text-warn-ink hover:underline disabled:opacity-50">
+          {archiving ? "Archiving…" : "Archive"}
+        </button>
+      </div>
 
       {open && (
         <div className="border-t border-line-soft bg-page px-4 py-3.5">
@@ -631,6 +671,55 @@ function AddRouteModal({ open, onClose, tenantId, toast, onCreated }: {
       <div className="grid gap-3.5">
         <TextField id="routeName" label="Route name" placeholder="e.g. Route B - Thika Road" value={name} onChange={(e) => setName(e.target.value)} />
         <TextArea id="routeDescription" label="Description" hint="Optional." value={description} onChange={(e) => setDescription(e.target.value)} />
+      </div>
+    </Modal>
+  );
+}
+
+/** Rename a route or change its description. Only what changed is sent; a name another route has (an archived one's too) is refused. */
+function EditRouteModal({ route, onClose, tenantId, toast, onSaved }: {
+  route: Route | null; onClose: () => void; tenantId: string; toast: ToastFn; onSaved: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (route) { setName(route.name); setDescription(route.description ?? ""); }
+  }, [route]);
+
+  const edits = route ? routeEdits(route, name, description) : null;
+
+  async function submit() {
+    if (!route || !edits) return;
+    setSaving(true);
+    try {
+      await updateRoute({ tenantId, routeId: route.id, ...edits });
+      onSaved();
+      onClose();
+    } catch (err) {
+      toast("Could not save the route: " + (err instanceof Error ? err.message : String(err)), "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={route !== null}
+      onClose={onClose}
+      eyebrow="Fleet"
+      title="Edit route"
+      blurb="Riders, stops and buses stay on the route. A new name shows everywhere the route is named."
+      actions={
+        <Button variant="primary" onClick={() => void submit()} disabled={saving || !edits}>
+          {saving ? "Saving…" : "Save route"}
+        </Button>
+      }
+    >
+      <div className="grid gap-3.5">
+        <TextField id="editRouteName" label="Route name" value={name} onChange={(e) => setName(e.target.value)} />
+        <TextArea id="editRouteDescription" label="Description" hint="Optional. Leave it empty to remove it." value={description} onChange={(e) => setDescription(e.target.value)} />
       </div>
     </Modal>
   );
