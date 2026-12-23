@@ -14,6 +14,7 @@ import {
   addCharge,
   adjustInvoiceTotal,
   billTerm,
+  changeInvoiceLineAmount,
   createOpeningBalanceInvoice,
   getInvoice,
   getInvoiceDetail,
@@ -88,6 +89,8 @@ const AdjustBody = z.strictObject({
   new_total_minor: z.number().int().min(0).max(100_000_000_000),
   reason: z.string().min(3).max(300),
 });
+/** Edit a fee on an invoice (migration 209): the line's amount as the person saw it, and its new amount. No reason (owner decision). */
+const LineAmountBody = z.strictObject({ expected_amount_minor: Minor, amount_minor: Minor });
 /** A discount on the invoice's fees (migration 198): an amount or a percentage of the fees (exactly one; giveInvoiceDiscount checks), with a reason. */
 const DiscountBody = z.strictObject({
   expected_total_minor: z.number().int().min(0).max(100_000_000_000),
@@ -204,6 +207,7 @@ export const FINANCE_REQUEST_SCHEMAS = {
   [`POST ${T}/invoices/{invoiceId}/charges/{chargeId}/void`]: ReasonBody,
   [`POST ${T}/invoices/{invoiceId}/adjustments`]: AdjustBody,
   [`POST ${T}/invoices/{invoiceId}/discounts`]: DiscountBody,
+  [`POST ${T}/invoices/{invoiceId}/lines/{lineId}/amount`]: LineAmountBody,
   [`POST ${T}/payments`]: PaymentBody,
   [`POST ${T}/mpesa/prompts`]: PromptBody,
   // registered in routes/mpesaConnection.ts (migration 176), listed here because it is a finance operation of the contract
@@ -602,6 +606,7 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
       const params = request.params as Record<string, string>;
       assertUuid(params.invoiceId!, "invoiceId");
       if (params.chargeId !== undefined) assertUuid(params.chargeId, "chargeId");
+      if (params.lineId !== undefined) assertUuid(params.lineId, "lineId");
       const body = parseOrThrow(schema, request.body, message);
       const out = await inTenant(app, pool, request, params.tenantId!, async ({ tx, auth, ip }) => {
         await requirePermission(tx, auth.authz, ADMIN, { ip, deferAudit: true });
@@ -678,6 +683,24 @@ export async function registerFinanceRoutes(app: FastifyInstance, pool: AppPool)
         ...(b.amount_minor === undefined ? {} : { amount_minor: b.amount_minor as number }),
         ...(b.percent === undefined ? {} : { percent: b.percent as number }),
         reason: b.reason as string,
+        ip: c.ip,
+      }),
+  );
+  // edit a fee on an invoice (migration 209): one line's amount changes in place, with no reason and no record of the old amount (owner
+  // decision); school administrators only, as Change total
+  invoiceMutation(
+    `${P}/invoices/:invoiceId/lines/:lineId/amount`,
+    LineAmountBody,
+    "expected_amount_minor and amount_minor are required",
+    "invoice_line_amount",
+    (c, b) =>
+      changeInvoiceLineAmount(c.tx, {
+        tenantId: c.tenantId,
+        actorUserId: c.actorUserId,
+        invoiceId: c.params.invoiceId!,
+        lineId: c.params.lineId!,
+        expected_amount_minor: b.expected_amount_minor as number,
+        amount_minor: b.amount_minor as number,
         ip: c.ip,
       }),
   );

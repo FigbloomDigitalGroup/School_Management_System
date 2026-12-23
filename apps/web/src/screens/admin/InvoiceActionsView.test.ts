@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { ApiInvoiceCharge, ApiInvoiceLine, ApiInvoiceView, InvoiceRights } from "@figbloom/shared";
 import {
   actionFingerprint, adjustmentLine, availableActions, customFeeNameTaken, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, discountEntry,
-  discountGivenMessage, discountNote, discountPreview, discountsGivenMinor, dueDateEntry, dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups,
-  lineNameMap, mayCancelCharges, parsePercent, percentOfFeesCents, reasonEntry, statusView, takenOffLineIds, takenOffMinor, totalChangeNote, totalChangedMessage,
+  discountGivenMessage, discountNote, discountPreview, discountsGivenMinor, dueDateEntry, dueDateMessage, feeEditEntry, feeEditPreview, feeEditedMessage,
+  invoiceVoidedMessage, keyForAction, lineGroups, lineNameMap, mayCancelCharges, mayEditFees, parsePercent, percentOfFeesCents, reasonEntry, statusView,
+  takenOffLineIds, takenOffMinor, totalChangeNote, totalChangedMessage,
   totalEntry, totalFloorMinor, totalFloorNote, totalRows, typedDiscountCents, voidCheck,
 } from "./InvoiceActionsView";
 
@@ -262,6 +263,50 @@ describe("what the person may do", () => {
   it("lets only an administrator cancel a charge", () => {
     expect(mayCancelCharges(invoice(), admin)).toBe(true);
     expect(mayCancelCharges(invoice(), { changeDueDate: true, administer: false })).toBe(false);
+  });
+});
+
+describe("edit a fee on the invoice (migration 209)", () => {
+  const fee = shillings(20_000);
+
+  it("is for a school administrator on an invoice that is not voided", () => {
+    expect(mayEditFees(invoice(), admin)).toBe(true);
+    expect(mayEditFees(invoice({ status: "part_paid" }), admin)).toBe(true);
+    expect(mayEditFees(invoice({ status: "voided" }), admin)).toBe(false);
+    expect(mayEditFees(invoice(), { changeDueDate: true, administer: false })).toBe(false);
+  });
+
+  it("takes a new amount in whole shillings and says what the invoice will come to; no reason is asked for", () => {
+    const inv = invoice();
+    expect(feeEditEntry("18,000", fee, inv, money)).toEqual({ ok: true, newAmountCents: shillings(18_000), expectedAmountCents: fee, newTotalCents: shillings(23_000) });
+    expect(feeEditEntry(" 22000 ", fee, inv, money)).toEqual({ ok: true, newAmountCents: shillings(22_000), expectedAmountCents: fee, newTotalCents: shillings(27_000) });
+    expect(feeEditPreview("18000", fee, inv, money)).toBe("The invoice will come to KSh 23,000");
+    expect(feeEditPreview("", fee, inv, money)).toBe("");
+    expect(feeEditPreview("20000", fee, inv, money)).toBe("");
+    expect(feeEditPreview("18000.50", fee, inv, money)).toBe("");
+  });
+
+  it("refuses an empty box, cents, 0, the same amount, too much, and an invoice left below what is paid or charged", () => {
+    const inv = invoice();
+    const no = (text: string, i: ApiInvoiceView = inv) => {
+      const e = feeEditEntry(text, fee, i, money);
+      expect(e.ok).toBe(false);
+      return e.ok ? "" : e.message;
+    };
+    expect(no("")).toMatch(/new amount/);
+    expect(no("18000.50")).toMatch(/whole shillings/);
+    expect(no("0")).toMatch(/Take a fee off/);
+    expect(no("20,000")).toMatch(/amount already \(KSh 20,000\)/);
+    expect(no("2000000000")).toMatch(/too large/);
+    // 25,000 - 20,000 + 4,000 = 9,000 < 10,000 paid
+    expect(no("4000", invoice({ paid_minor: shillings(10_000), status: "part_paid" }))).toBe("The invoice would then come to KSh 9,000, less than the KSh 10,000 already paid. Enter a larger amount.");
+    // fees 25,000 - 20,000 + 1,000 = 6,000, less an 8,000 discount, plus 2,000 of charges: the invoice would come to 0, below its charges
+    expect(no("1000", invoice({ charges_minor: shillings(2_000), adjustments_minor: -shillings(8_000), total_minor: shillings(19_000) }))).toMatch(/less than the KSh 2,000 of charges/);
+    expect(feeEditEntry("5000", fee, invoice({ paid_minor: shillings(10_000), status: "part_paid" }), money).ok).toBe(true);
+  });
+
+  it("says the fee's new amount and what the invoice now comes to", () => {
+    expect(feeEditedMessage("Tuition", shillings(18_000), shillings(23_000), money)).toBe("Tuition is now KSh 18,000. The invoice comes to KSh 23,000.");
   });
 });
 

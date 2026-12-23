@@ -511,6 +511,8 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "finance_invoice_lines_guard()": { secdef: false, grantees: [], why: "trigger; lines are fixed once an invoice has payments or is voided" },
   "finance_charges_guard()": { secdef: false, grantees: [], why: "trigger; void-only, never below what is paid; locks the invoice" },
   "finance_adjustments_guard()": { secdef: false, grantees: [], why: "trigger; recorded 'from' must be the current total; new total covers paid and charges" },
+  // Migration 209 (edit a fee on an invoice). Invoker trigger: RLS applies.
+  "finance_invoice_line_amount_guard()": { secdef: false, grantees: [], why: "trigger; only a line's amount changes, whole shillings above zero, on a live invoice, not on a fee taken off, never leaving the total below paid or charged; locks the invoice" },
   "finance_payments_guard()": { secdef: false, grantees: [], why: "trigger; balance ceiling under the invoice lock, immutable once settled, single pending-to-final step" },
   "finance_fee_items_guard()": { secdef: false, grantees: [], why: "trigger; a fee item cannot move; archive is one-way" },
   // Migration 183 (fee structure core). Invoker triggers: RLS applies.

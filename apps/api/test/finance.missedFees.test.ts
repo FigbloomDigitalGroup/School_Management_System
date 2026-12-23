@@ -338,8 +338,10 @@ describe("add missed fees", () => {
     await expect(asApp(insert, [A(), voidedInv, item, randomUUID()])).rejects.toMatchObject({ code: "23514" });
     await asApp(insert, [A(), paidInv, item, randomUUID()]);
     expect(await invoiceOf(s.t[0], paid)).toMatchObject({ total: ksh(5_300), paid: ksh(1_000) });
-    // lines still never change and are never deleted
-    await expect(asApp(`UPDATE finance_invoice_lines SET amount_minor = 100 WHERE invoice_id = $1`, [paidInv])).rejects.toMatchObject({ code: "42501" });
+    // lines are never deleted and keep their name; since migration 209 (Edit a fee, owner decision) only the amount may change, under a guard that
+    // never lets the invoice drop below what is paid (Tuition 5,000 -> 1 would leave 301 against 1,000 paid)
+    await expect(asApp(`UPDATE finance_invoice_lines SET amount_minor = 100 WHERE invoice_id = $1`, [paidInv])).rejects.toMatchObject({ code: "23514" });
+    await expect(asApp(`UPDATE finance_invoice_lines SET name = 'Renamed' WHERE invoice_id = $1`, [paidInv])).rejects.toMatchObject({ code: "42501" });
     await expect(asApp(`DELETE FROM finance_invoice_lines WHERE invoice_id = $1`, [paidInv])).rejects.toMatchObject({ code: "42501" });
   });
 });

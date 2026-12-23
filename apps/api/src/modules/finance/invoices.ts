@@ -555,6 +555,67 @@ export async function adjustInvoiceTotal(
 }
 
 /**
+ * Edit a fee on an invoice (migration 209): one fee line gets a new amount, in whole shillings above zero, and the invoice's totals follow (the
+ * database recomputes them). Owner decision 23 Dec 2026: no reason is asked for and the old amount is not kept anywhere the school sees; the
+ * line simply shows the new amount. It is not a change of the total (adjustInvoiceTotal) and is not listed with them. The security log records
+ * that the line was edited, by whom and when, without either amount.
+ *
+ * Refused: a voided invoice, a line taken off the invoice (migration 205), a total afterwards below what is paid or below the live charges, the
+ * same amount again, and an `expected_amount_minor` that is no longer the line's amount (someone else edited it meanwhile: 409).
+ */
+export async function changeInvoiceLineAmount(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    actorUserId: string;
+    invoiceId: string;
+    lineId: string;
+    expected_amount_minor: number;
+    amount_minor: number;
+    ip?: string | null;
+  },
+): Promise<PublicInvoice> {
+  assertWholeShillings(input.amount_minor, "amount_minor");
+  if (input.amount_minor <= 0) throw validationError("amount_minor must be whole shillings above zero");
+  const current = await getInvoice(tx, { ...input, lock: true });
+  if (current.voided_at) throw conflict("A voided invoice cannot change");
+  const line = await tx.query<{ amount_minor: string; taken_off: boolean }>(
+    `SELECT l.amount_minor,
+            EXISTS (SELECT 1 FROM finance_invoice_adjustments a WHERE a.tenant_id = l.tenant_id AND a.removed_line_id = l.id) AS taken_off
+       FROM finance_invoice_lines l WHERE l.tenant_id = $1 AND l.invoice_id = $2 AND l.id = $3 FOR NO KEY UPDATE OF l`,
+    [input.tenantId, input.invoiceId, input.lineId],
+  );
+  const row = line.rows[0];
+  if (!row) throw notFound("Invoice line not found");
+  if (row.taken_off) throw conflict("This fee was taken off the invoice, so its amount cannot change");
+  const before = toMinor(row.amount_minor);
+  if (before !== input.expected_amount_minor) throw conflict("The fee's amount changed meanwhile");
+  if (input.amount_minor === before) throw validationError("The new amount is the same as the current amount");
+  const newTotal = current.total_minor - before + input.amount_minor;
+  if (newTotal < current.paid_minor) throw validationError("The new amount would leave the invoice below what is already paid");
+  if (newTotal < current.charges_minor) throw validationError("The new amount would leave the invoice below the live charges");
+  try {
+    await tx.query(`UPDATE finance_invoice_lines SET amount_minor = $4 WHERE tenant_id = $1 AND invoice_id = $2 AND id = $3`, [
+      input.tenantId,
+      input.invoiceId,
+      input.lineId,
+      input.amount_minor,
+    ]);
+  } catch (err) {
+    if (pgCode(err) === "23514") throw validationError("The new amount would leave the invoice below what is paid or charged");
+    throw err;
+  }
+  await recordSecurityEvent(tx, {
+    eventType: "finance.invoice.line_amount_changed",
+    actorUserId: input.actorUserId,
+    tenantId: input.tenantId,
+    detail: { invoiceId: input.invoiceId, lineId: input.lineId },
+    ip: input.ip,
+  });
+  return getInvoice(tx, input);
+}
+
+/**
  * Cutover Point 1: Create a single-learner opening-balance invoice on a target term (typically a dedicated
  * non-current prior-year "Opening Balances" term so Term 1 billing runs cleanly without skipping the learner).
  * Inserts the invoice + an initial charge inside one transaction so triggers compute `charges_minor` and `total_minor`.
