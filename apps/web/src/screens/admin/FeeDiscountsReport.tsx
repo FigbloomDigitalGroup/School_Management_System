@@ -5,6 +5,7 @@ import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
 import { ReportPeriodPicker, useReportPeriod } from "../../components/report/ReportPeriod";
 import { ReportTable } from "../../components/report/ReportTable";
+import { useReportsBack } from "../../components/report/reportsBack";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useQuery } from "../../lib/queryCache";
@@ -18,6 +19,7 @@ import { discountsSummary, feeDiscountsSpec, voidedNote } from "./FeeDiscountsRe
  * bursar sees it too; giving a discount needs a school administrator. The API decides, and its refusal is shown as said.
  */
 export function FeeDiscountsReport() {
+  const back = useReportsBack();
   const { tenant } = useTenantSession();
   const period = useReportPeriod(tenant.id, "fee-discounts");
   const { year, term } = period;
@@ -36,6 +38,7 @@ export function FeeDiscountsReport() {
   return (
     <>
       <PageHead
+        back={back}
         eyebrow={year ? `Fees · ${year.label}` : "Fees"}
         title="Fee discounts"
         blurb="Every discount given on a term's fees, class by class: how much, why and who gave it. Print it or open it in a spreadsheet."
