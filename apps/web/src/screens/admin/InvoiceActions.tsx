@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   apiAddInvoiceCharge, apiChangeInvoiceTotal, apiFetchInvoiceDetail, apiInvoiceRights, apiSetInvoiceDueDate, apiVoidInvoice, formatMoney,
   formatShortDate, newIdempotencyKey, parseShillings, userMessage, voidFeeCharge,
@@ -11,6 +12,8 @@ import { TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { invalidate, useQuery } from "../../lib/queryCache";
+import { useTenantSession } from "../../lib/sessionContext";
+import type { FeeStatementLink } from "./FeeStatementReport";
 import {
   VOID_NOTE, actionFingerprint, adjustmentLine, availableActions, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, dueDateEntry,
   dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups, mayCancelCharges, reasonEntry, statusView, totalChangeNote, totalChangedMessage, totalEntry,
@@ -21,15 +24,17 @@ import {
 const invoiceKey = (tenantId: string, ...parts: string[]) => [tenantId, "fees", "invoice", ...parts].join(":");
 
 /**
- * One learner's invoice (opened from the Invoice button on a row of Learners and invoices on the Fees page): what it is made of, what has been paid,
- * and the changes an office may make to it: a new due date, an extra charge, cancelling a charge, a new total (a waiver, a discount or a
+ * One learner's invoice (opened from a learner's name or the Invoice button on the Fees page, and from a learner's name on the fee reports and
+ * the People page): what it is made of, fee by fee, what has been paid, a way to the learner's fee statement across all terms, and the changes
+ * an office may make to it: a new due date, an extra charge, cancelling a charge, a new total (a waiver, a discount or a
  * correction) and voiding it. Each change shows only to a person who holds the right for it, and says in a line when it will be refused. There is no
  * delete: a voided invoice stays on record, marked void with the reason, and the next Bill learners run bills the learner again.
  *
  * Sending twice by accident is safe: one Idempotency-Key is kept for as long as a request is unchanged and is dropped once a change went through.
  */
 export function InvoiceModal({ invoice, termName, tenantId, country, onClose, onChanged }: {
-  invoice: { id: string; studentName: string; cls: string };
+  /** `admissionNo`, when the list knows it, goes with the learner to their fee statement. */
+  invoice: { id: string; studentName: string; cls: string; admissionNo?: string | null };
   termName: string;
   tenantId: string;
   country: string;
@@ -37,6 +42,8 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
   /** After any change: the Fees page behind reads its figures again and says the message. The window stays open. */
   onChanged: (message: string) => void;
 }) {
+  const { tenant } = useTenantSession();
+  const navigate = useNavigate();
   const detailQ = useQuery(invoiceKey(tenantId, invoice.id), () => apiFetchInvoiceDetail(tenantId, invoice.id), { staleTime: 0 });
   const rightsQ = useQuery(invoiceKey(tenantId, "rights"), () => apiInvoiceRights(tenantId), { staleTime: 60_000 });
 
@@ -196,7 +203,21 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
       title={invoice.studentName}
       blurb={`${invoice.cls && invoice.cls !== "—" ? `${invoice.cls} · ` : ""}${termName}`}
       width={740}
-      actions={<Button onClick={onClose}>Close</Button>}
+      actions={
+        <>
+          {inv && (
+            <Button
+              onClick={() => {
+                const state: FeeStatementLink = { learner: { id: inv.learner_id, name: invoice.studentName, admissionNo: invoice.admissionNo ?? null } };
+                navigate(`/s/${tenant.slug}/admin/fee-statement`, { state });
+              }}
+            >
+              Fee statement, every term
+            </Button>
+          )}
+          <Button onClick={onClose}>Close</Button>
+        </>
+      }
     >
       <div className="grid gap-4">
         {(failure || notice) && (

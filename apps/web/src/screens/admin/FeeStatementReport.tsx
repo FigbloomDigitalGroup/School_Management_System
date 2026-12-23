@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { MIN_SEARCH_LENGTH, learnerLine, searchLearners, searchText, type FoundLearner } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
@@ -24,16 +25,29 @@ function useSettled(value: string, ms: number): string {
   return settled;
 }
 
+/** The learner a fee list sent here with (a learner's fees window: "Fee statement"), if any: the statement opens on them. */
+export interface FeeStatementLink {
+  learner: { id: string; name: string; admissionNo: string | null };
+}
+
+function linkedLearner(state: unknown): FoundLearner | null {
+  const l = (state as Partial<FeeStatementLink> | null)?.learner;
+  if (!l || typeof l.id !== "string" || typeof l.name !== "string") return null;
+  return { id: l.id, name: l.name, admissionNo: l.admissionNo ?? "", className: null, boarding: false };
+}
+
 /**
  * Learner fee statement (admin/fee-statement): pick a learner and see every invoice and payment across all their terms in date order, with a
  * running balance and the closing balance. The printed page is the one to hand a parent: school name, learner, admission number, class, the
  * date printed. Download gives the same lines as CSV. The figures are the learner's own invoices and successful payments as the API holds them
- * (FeeStatementReportView); Finance read is needed and the API decides, its refusal shown as said.
+ * (FeeStatementReportView); Finance read is needed and the API decides, its refusal shown as said. Opened from a learner's fees window, it
+ * starts on that learner.
  */
 export function FeeStatementReport() {
   const { tenant } = useTenantSession();
+  const location = useLocation();
   const [typed, setTyped] = useState("");
-  const [picked, setPicked] = useState<FoundLearner | null>(null);
+  const [picked, setPicked] = useState<FoundLearner | null>(() => linkedLearner(location.state));
   const text = searchText(useSettled(typed, 300));
   const searching = picked === null && text.length >= MIN_SEARCH_LENGTH;
 
@@ -95,7 +109,7 @@ export function FeeStatementReport() {
           </section>
         ) : (
           <div className="flex flex-wrap items-center gap-3 text-[13px]">
-            <span><span className="font-semibold">{picked.name}</span> · Adm no {picked.admissionNo}</span>
+            <span><span className="font-semibold">{picked.name}</span>{picked.admissionNo ? ` · Adm no ${picked.admissionNo}` : ""}</span>
             <Button onClick={() => { setPicked(null); setTyped(""); }}>Choose another learner</Button>
           </div>
         )}

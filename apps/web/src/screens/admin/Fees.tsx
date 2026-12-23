@@ -21,6 +21,9 @@ import { invalidate, useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
 import { privateDocUrl } from "../../lib/uploads";
 import { SignTermInvoices } from "../../components/signatures/InvoiceSignatures";
+import { ClassPages, ClassStep } from "../../components/ClassPages";
+import { LearnerName, feesHint } from "../../components/LearnerName";
+import { NO_CLASS_KEY, classLabelOf, classPagesOf, pickedClass, type ClassPage } from "../../lib/classPages";
 import { TermReceipts } from "../../components/signatures/ReceiptSignatures";
 import { FeeItemsEditor } from "./FeeItemsEditor";
 import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
@@ -35,9 +38,11 @@ const feesKey = (tenantId: string, ...parts: (string | number | null)[]) => [ten
 
 /**
  * The term's fees: figures that open the matching list, fee items grouped by
- * band, the collection a page at a time (search and status filters on the
- * server), the largest balances, overpayments and proofs to review. Each part
- * loads on its own through the query cache, so coming back is instant.
+ * band, the collection a class at a time or all together (search and status
+ * filters too), the largest balances, overpayments and proofs to review. A
+ * learner's name opens their invoice: each fee they were billed, what they
+ * paid and what they owe. Each part loads on its own through the query cache,
+ * so coming back is instant.
  */
 export function Fees() {
   const caps = feesCapabilities();
@@ -47,11 +52,18 @@ export function Fees() {
   const [reloadKey, setReloadKey] = useState(0);
   const [params, setParams] = useSearchParams();
   const filter = (COLLECTION_FILTERS.find((f) => f.key === params.get("status"))?.key ?? "all") as CollectionFilter;
-  const setFilter = (f: CollectionFilter) => {
+  /** A figure or "All owing" shows that whole list (every class); the status buttons over the list keep the class shown. */
+  const setFilter = (f: CollectionFilter, keepClass = false) => {
     const next = new URLSearchParams(params);
     if (f === "all") next.delete("status"); else next.set("status", f);
+    if (!keepClass) next.delete("class");
     setParams(next, { replace: true });
     document.getElementById("fee-collection")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const setClass = (key: string | null) => {
+    const next = new URLSearchParams(params);
+    if (key === null) next.delete("class"); else next.set("class", key);
+    setParams(next, { replace: true });
   };
   const [query, setQuery] = useState("");
 
@@ -71,6 +83,13 @@ export function Fees() {
 
   const termPending = termQ.loading;
   const figures = amounts.data ? termFigures(amounts.data) : null;
+  // The list a class at a time: a page per class the term's invoices are in. Until the invoices are read the class in the address is
+  // trusted, so the list's first read is already the right one; a class the term does not have shows every class.
+  const classOfAmount = (r: { api?: { cls: string } }) => r.api?.cls || NO_CLASS_KEY;
+  const classPages = amounts.data ? classPagesOf(amounts.data, classOfAmount) : [];
+  const classParam = params.get("class");
+  const cls = amounts.data ? pickedClass(classPages, classParam) : classParam;
+  const classFigures = cls !== null && amounts.data ? termFigures(amounts.data.filter((r) => classOfAmount(r) === cls)) : figures;
 
   const [reviewedIds, setReviewedIds] = useState<Set<string>>(new Set());
   const [editingItems, setEditingItems] = useState(false);
@@ -81,7 +100,7 @@ export function Fees() {
   const [recording, setRecording] = useState<{ invoice?: PayableInvoice; proof?: PendingProof } | null>(null);
   const [rejecting, setRejecting] = useState<PendingProof | null>(null);
   const [sellingUniform, setSellingUniform] = useState<{ id: string; studentName: string; cls: string } | null>(null);
-  const [openInvoice, setOpenInvoice] = useState<{ id: string; studentName: string; cls: string } | null>(null);
+  const [openInvoice, setOpenInvoice] = useState<{ id: string; studentName: string; cls: string; admissionNo?: string | null; termName?: string } | null>(null);
 
   /** After billing, a payment, a proof or an item edit: everything fee-related refetches. */
   function refresh() {
@@ -202,7 +221,9 @@ export function Fees() {
               title="Largest outstanding balances"
               filters={figures && figures.owing > 0 ? <Button onClick={() => setFilter("owing")}>All {figures.owing.toLocaleString()} owing →</Button> : undefined}
               columns={[
-                { key: "name", header: "Learner", width: "1.6fr", render: (r: OutstandingRow) => <Cell sub={r.cls}>{r.name}</Cell> },
+                { key: "name", header: "Learner", width: "1.6fr", render: (r: OutstandingRow) => (
+                  <LearnerName name={r.name} sub={r.cls} hint={feesHint(r.name)} onOpen={() => setOpenInvoice({ id: r.id, studentName: r.name, cls: r.cls })} />
+                ) },
                 { key: "billed", header: "Billed", align: "right", render: (r: OutstandingRow) => (
                   <Cell sub={r.charges > 0 ? `incl. ${money(r.charges)} charges` : undefined}><Mono>{money(r.billed)}</Mono></Cell>
                 ) },
@@ -227,14 +248,18 @@ export function Fees() {
             tenantId={tenant.id}
             termId={termId}
             filter={filter}
-            onFilter={setFilter}
+            onFilter={(f) => setFilter(f, true)}
+            cls={cls}
+            classPages={classPages}
+            onClass={setClass}
+            allCount={figures?.invoices ?? null}
             query={query}
             onQuery={setQuery}
-            figures={figures}
+            figures={classFigures}
             money={money}
             onRecord={(r) => setRecording({ invoice: { id: r.id, studentName: r.studentName, cls: r.cls, balanceCents: Math.max(r.total - r.paid, 0) } })}
             onSellUniform={(r) => setSellingUniform({ id: r.id, studentName: r.studentName, cls: r.cls })}
-            onOpenInvoice={(r) => setOpenInvoice({ id: r.id, studentName: r.studentName, cls: r.cls })}
+            onOpenInvoice={(r) => setOpenInvoice({ id: r.id, studentName: r.studentName, cls: r.cls, admissionNo: r.admissionNo })}
           />
         )}
         {extras.data && extras.data.overpaid.length > 0 && (
@@ -242,9 +267,11 @@ export function Fees() {
             <DataTable
               title="Paid more than was owed"
               columns={[
-                { key: "name", header: "Learner", width: "1.6fr", render: (r: OverpaidRow) => (
-                  <Cell sub={r.students?.classes?.name ?? "—"}>{r.students?.full_name ?? "Unknown learner"}</Cell>
-                ) },
+                { key: "name", header: "Learner", width: "1.6fr", render: (r: OverpaidRow) => {
+                  const name = r.students?.full_name ?? "Unknown learner";
+                  const cls = r.students?.classes?.name ?? "—";
+                  return <LearnerName name={name} sub={cls} hint={feesHint(name)} onOpen={() => setOpenInvoice({ id: r.id, studentName: name, cls, termName: r.terms?.name })} />;
+                } },
                 { key: "term", header: "Term", render: (r: OverpaidRow) => r.terms?.name ?? "—" },
                 { key: "billed", header: "Billed", align: "right", render: (r: OverpaidRow) => <Mono>{formatMoney(r.total_cents, tenant.country)}</Mono> },
                 { key: "paid", header: "Paid", align: "right", render: (r: OverpaidRow) => <Mono>{formatMoney(r.paid_cents, tenant.country)}</Mono> },
@@ -271,7 +298,12 @@ export function Fees() {
             <DataTable
               title="Payment proof awaiting review"
               columns={[
-                { key: "student", header: "Learner", width: "1.4fr", render: (r: PendingProof) => <Cell sub={r.cls}>{r.studentName}</Cell> },
+                { key: "student", header: "Learner", width: "1.4fr", render: (r: PendingProof) => {
+                  const inv = r.invoice;
+                  return inv
+                    ? <LearnerName name={r.studentName} sub={r.cls} hint={feesHint(r.studentName)} onOpen={() => setOpenInvoice({ id: inv.id, studentName: inv.studentName, cls: inv.cls })} />
+                    : <Cell sub={r.cls}>{r.studentName}</Cell>;
+                } },
                 { key: "file", header: "Evidence", width: "1.6fr", render: (r: PendingProof) => {
                   const flags = proofFlags(r, { paybill: tenant.payment_paybill, till: tenant.payment_till });
                   const path = r.file_path;
@@ -377,7 +409,7 @@ export function Fees() {
       {term && openInvoice && (
         <InvoiceModal
           invoice={openInvoice}
-          termName={term.name}
+          termName={openInvoice.termName ?? term.name}
           tenantId={tenant.id}
           country={tenant.country}
           onClose={() => setOpenInvoice(null)}
@@ -623,9 +655,18 @@ const STATUS_BADGE = (r: CollectionRow) =>
   : r.paid > 0 ? <Badge tone="info">Part paid</Badge>
   : <Badge>Nothing paid</Badge>;
 
-function CollectionTable({ tenantId, termId, filter, onFilter, query, onQuery, figures, money, onRecord, onSellUniform, onOpenInvoice }: {
+function CollectionTable({ tenantId, termId, filter, onFilter, cls, classPages, onClass, allCount, query, onQuery, figures, money, onRecord, onSellUniform, onOpenInvoice }: {
   tenantId: string; termId: string; filter: CollectionFilter; onFilter: (f: CollectionFilter) => void;
-  query: string; onQuery: (q: string) => void; figures: ReturnType<typeof termFigures> | null;
+  /** The class shown (its name as the invoices hold it, "—" for none), or null for every class. */
+  cls: string | null;
+  /** A page per class the term's invoices are in (empty until they are read). */
+  classPages: readonly ClassPage[];
+  onClass: (key: string | null) => void;
+  /** Every invoice of the term, beside "All classes". */
+  allCount: number | null;
+  query: string; onQuery: (q: string) => void;
+  /** The status counts and the line over the list: the class shown's figures, or the whole term's. */
+  figures: ReturnType<typeof termFigures> | null;
   money: (c: number) => string; onRecord: (r: CollectionRow) => void;
   /** Sell uniform onto this learner's invoice. Absent where the button is not shown. */
   onSellUniform?: (r: CollectionRow) => void;
@@ -637,19 +678,20 @@ function CollectionTable({ tenantId, termId, filter, onFilter, query, onQuery, f
   const [total, setTotal] = useState(0);
   // the last page's error (a 416 when a filter left fewer pages) sends the list back to page 1
   const [pageError, setPageError] = useState<Error | null>(null);
-  const paging = usePaging(total, `${filter}|${q}`, 25, pageError);
-  const page = useQuery(feesKey(tenantId, "collection", termId, filter, q, paging.offset, paging.size),
-    () => fetchCollectionPage(tenantId, termId, { filter, query: q, offset: paging.offset, limit: paging.size }), { staleTime: 30_000 });
+  const paging = usePaging(total, `${filter}|${q}|${cls ?? ""}`, 25, pageError);
+  const page = useQuery(feesKey(tenantId, "collection", termId, filter, q, cls ?? "", paging.offset, paging.size),
+    () => fetchCollectionPage(tenantId, termId, { filter, query: q, cls, offset: paging.offset, limit: paging.size }), { staleTime: 30_000 });
   if (page.data && page.data.total !== total) setTotal(page.data.total);
   if (page.error !== pageError) setPageError(page.error);
   const count = (f: CollectionFilter) => !figures ? null
     : f === "all" ? figures.invoices : f === "paid" ? figures.paid : f === "owing" ? figures.owing : f === "overdue" ? figures.overdue
     : f === "part_paid" ? figures.partPaid : figures.nothingPaid;
+  const className = cls !== null ? classLabelOf(classPages, cls) : null;
 
   return (
     <section id="fee-collection" className="grid scroll-mt-4 gap-2">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="mr-auto text-body font-semibold">Learners and invoices</h2>
+        <h2 className="mr-auto text-body font-semibold">Learners and invoices{className ? ` · ${className}` : ""}</h2>
         <div role="group" aria-label="Status" className="flex flex-wrap rounded-md border border-[#D3DAD5] bg-white p-0.5">
           {COLLECTION_FILTERS.map((f) => (
             <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => onFilter(f.key)} className="rounded px-3 py-1.5 text-small"
@@ -659,17 +701,31 @@ function CollectionTable({ tenantId, termId, filter, onFilter, query, onQuery, f
           ))}
         </div>
         <form onSubmit={(e) => { e.preventDefault(); onQuery(typed); }} className="flex gap-2">
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Learner, admission no. or class" aria-label="Search learners"
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={className ? `Learner in ${className}` : "Learner, admission no. or class"} aria-label="Search learners"
             className="w-56 rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small outline-none" />
           <Button type="submit">Search</Button>
           {q && <Button onClick={() => { setTyped(""); onQuery(""); }}>Clear</Button>}
         </form>
       </div>
+      {classPages.length > 1 && (
+        <ClassPages pages={classPages} value={cls} onChange={onClass} total={allCount ?? undefined} label="Classes on this list" />
+      )}
+      {className && figures && figures.invoices > 0 && (
+        <p className="text-[12.5px] text-ink-muted">
+          {className}: {figures.invoices.toLocaleString()} learner{figures.invoices === 1 ? "" : "s"} billed {money(figures.billed)}, {money(figures.collected)} paid, {money(figures.outstanding)} still owed.
+        </p>
+      )}
       {page.error ? <SectionError what="load the invoices" error={page.error} onRetry={page.retry} />
         : page.loading ? <TableSkeleton rows={8} /> : (
           <DataTable
             columns={[
-              { key: "name", header: "Learner", width: "1.6fr", render: (r: CollectionRow) => <Cell sub={[r.admissionNo ? `ADM ${r.admissionNo}` : null, r.cls].filter(Boolean).join(" · ")}>{r.studentName}</Cell> },
+              { key: "name", header: "Learner", width: "1.6fr", render: (r: CollectionRow) => {
+                // on a class's page the class goes without saying
+                const sub = [r.admissionNo ? `ADM ${r.admissionNo}` : null, cls === null ? r.cls : null].filter(Boolean).join(" · ");
+                return onOpenInvoice
+                  ? <LearnerName name={r.studentName} sub={sub} hint={feesHint(r.studentName)} onOpen={() => onOpenInvoice(r)} />
+                  : <Cell sub={sub}>{r.studentName}</Cell>;
+              } },
               { key: "billed", header: "Billed", align: "right", render: (r: CollectionRow) => <Cell sub={r.charges > 0 ? `incl. ${money(r.charges)} charges` : undefined}><Mono>{money(r.total)}</Mono></Cell> },
               { key: "paid", header: "Paid", align: "right", render: (r: CollectionRow) => <Mono>{money(r.paid)}</Mono> },
               { key: "bal", header: "Balance", align: "right", render: (r: CollectionRow) => r.total > r.paid ? <span className="font-mono text-[12.5px] font-medium text-warn-ink">{money(r.total - r.paid)}</span> : <span className="text-ink-faint">—</span> },
@@ -687,11 +743,14 @@ function CollectionTable({ tenantId, termId, filter, onFilter, query, onQuery, f
             rowKey={(r) => r.id}
             minWidth="880px"
             pageSize={0}
-            empty={q ? { title: "Nobody matches", body: "Try a learner's name, admission number or class." }
-              : { title: filter === "all" ? "No invoices yet" : "No one in this list", body: filter === "all" ? "Bill learners to create this term's invoices." : "Try another status." }}
+            empty={q ? (className
+              ? { title: `Nobody in ${className} matches`, body: "Try a learner's name or admission number, or look in every class.", action: <Button onClick={() => onClass(null)}>Search every class</Button> }
+              : { title: "Nobody matches", body: "Try a learner's name, admission number or class." })
+              : { title: filter === "all" ? "No invoices yet" : "No one in this list", body: filter === "all" ? "Bill learners to create this term's invoices." : className ? `Nobody in ${className} is in this list. Try another status or another class.` : "Try another status." }}
           />
         )}
       {total > 0 && <Pagination {...paging.props} total={total} />}
+      <ClassStep pages={classPages} value={cls} onChange={onClass} />
     </section>
   );
 }
