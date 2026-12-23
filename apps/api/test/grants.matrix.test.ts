@@ -106,6 +106,8 @@ const EXPECTED: Record<string, string[]> = {
   // Migration 186 (uniform): a price list that is edited (column-level UPDATE below) and sales that are only ever voided. Nothing is deleted.
   finance_uniform_items: ["INSERT", "SELECT"],
   finance_uniform_sales: ["INSERT", "SELECT"],
+  // Migration 191 (uniform orders): uniform chosen before it is billed; an order's quantity changes while it waits, then it is billed or cancelled. Nothing is deleted.
+  finance_uniform_orders: ["INSERT", "SELECT"],
   finance_invoice_adjustments: ["INSERT", "SELECT"],
   finance_payments: ["INSERT", "SELECT"],
   finance_mpesa_events: ["INSERT", "SELECT"],
@@ -271,6 +273,8 @@ const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker"
     // Migration 186: a price list item is edited by name, size, price, audience and active flag; a sale is only ever voided.
     finance_uniform_items: ["active", "applies_to", "education_level", "form_level", "name", "price_minor", "size_label", "updated_at"],
     finance_uniform_sales: ["void_reason", "voided_at", "voided_by"],
+    // Migration 191: a waiting order changes its quantity, then is billed (with its sale) or cancelled.
+    finance_uniform_orders: ["billed_at", "cancelled_at", "cancelled_by", "quantity", "sale_id", "updated_at"],
     finance_payments: ["checkout_request_id", "completed_at", "failure_reason", "merchant_request_id", "mpesa_receipt", "status", "updated_at"],
     // Migration 161 also grants UPDATE (storage_object_id) here. NOT BLESSED: no code writes it, INSERT already covers a link at creation,
     // and finance_payment_proofs_guard refuses any change outside these five columns, so the grant can only ever be refused. This test is

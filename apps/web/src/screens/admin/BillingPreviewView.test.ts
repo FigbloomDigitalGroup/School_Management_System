@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ApiBillingPreview } from "@figbloom/shared";
 import {
-  alreadyBilledLine, billButtonLabel, newComersLine, nothingMessage, nothingToBillLine, previewView, problemsReason, willBillLine,
+  alreadyBilledLine, billButtonLabel, newComersLine, nothingMessage, nothingToBillLine, previewView, problemsReason, uniformLine, uniformProblemHint, willBillLine,
 } from "./BillingPreviewView";
 
 const C_COMP = "cat-compulsory", C_OPT = "cat-optional", C_NEW = "cat-new";
@@ -26,6 +26,7 @@ function preview(over: Partial<ApiBillingPreview> = {}): ApiBillingPreview {
       { fee_id: "f-diary", name: "Diary", category_id: null, category_name: null, category_order: 0, learners: 3, total_minor: shillings(1_500) },
     ],
     problems: [],
+    uniform: { learners: 0, orders: 0, total_minor: 0 },
     ...over,
   };
 }
@@ -60,6 +61,13 @@ describe("previewView", () => {
     expect(v.canBill).toBe(false);
     expect(v.blockedReason).toMatch(/1 problem has to be fixed first/);
     expect(v.problems).toEqual([{ code: "transport_no_stop", message: "3 riders have no stop", count: 3 }]);
+  });
+
+  it("carries the uniform on order from the server, in cents, and leaves it inside the total", () => {
+    const v = previewView(preview({ uniform: { learners: 2, orders: 3, total_minor: shillings(4_800) } }));
+    expect(v.uniform).toEqual({ learners: 2, orders: 3, totalMinor: shillings(4_800) });
+    expect(v.totalMinor).toBe(shillings(16_500 * 2 + 24_000));
+    expect(previewView(preview()).uniform).toEqual({ learners: 0, orders: 0, totalMinor: 0 });
   });
 
   it("blocks billing on any one problem among several", () => {
@@ -115,6 +123,23 @@ describe("the words", () => {
   it("explains an empty run differently when learners have no applicable fee", () => {
     expect(nothingMessage({ alreadyBilled: 0, nothingToBill: 9 })).toMatch(/no fee applies/);
     expect(nothingMessage({ alreadyBilled: 4, nothingToBill: 2 })).toMatch(/no fee applies/);
+  });
+
+  it("says how much uniform on order is billed with the run, only when some is waiting", () => {
+    const money = (cents: number) => `KSh ${cents / 100}`;
+    expect(uniformLine({ learners: 0, orders: 0, totalMinor: 0 }, money)).toBeNull();
+    expect(uniformLine({ learners: 1, orders: 1, totalMinor: shillings(2_800) }, money))
+      .toBe("1 learner has uniform on order (1 item line, KSh 2800). It is added to their invoice and is inside the total above.");
+    expect(uniformLine({ learners: 4, orders: 6, totalMinor: shillings(9_100) }, money))
+      .toBe("4 learners have uniform on order (6 item lines, KSh 9100). It is added to their invoice and is inside the total above.");
+  });
+
+  it("gives a next step for each uniform order problem, and none for any other problem", () => {
+    for (const code of ["uniform_item_inactive", "uniform_item_not_for_learner", "uniform_order_too_large"]) {
+      expect(uniformProblemHint(code), code).toMatch(/Uniform orders on the Fees page/);
+    }
+    expect(uniformProblemHint("transport_no_stop")).toBeNull();
+    expect(uniformProblemHint("")).toBeNull();
   });
 
   it("words the blocked reason by the number of problems, and the button by the number of invoices", () => {
