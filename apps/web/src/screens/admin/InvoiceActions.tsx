@@ -16,6 +16,7 @@ import {
   dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups, mayCancelCharges, reasonEntry, statusView, totalChangeNote, totalChangedMessage, totalEntry,
   totalFloorNote, totalRows, voidCheck, type ActionKey, type InvoiceActionKind,
 } from "./InvoiceActionsView";
+import { DiscountForm } from "./InvoiceDiscount";
 
 /** Starts with `${tenantId}:fees:` so the Fees page's own refresh() reads the invoice again too. */
 const invoiceKey = (tenantId: string, ...parts: string[]) => [tenantId, "fees", "invoice", ...parts].join(":");
@@ -245,7 +246,7 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
                 </div>
               )}
               <dl className="grid justify-items-end gap-1 pt-1 text-[13px]">
-                {totalRows(inv).map((r) => (
+                {totalRows(inv, detail?.adjustments ?? []).map((r) => (
                   <div key={r.label} className="flex w-full max-w-xs justify-between gap-6" style={r.strong ? { fontWeight: 600 } : undefined}>
                     <dt className="text-ink-muted">{r.label}</dt>
                     <dd className={`font-mono ${r.tone === "warn" ? "text-warn-ink" : ""}`}>{money(r.amountMinor)}</dd>
@@ -327,9 +328,22 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
                       </form>
                     )}
 
+                    {active === "discount" && detail && (
+                      <DiscountForm
+                        tenantId={tenantId}
+                        inv={inv}
+                        adjustments={detail.adjustments}
+                        money={money}
+                        busy={busy === "discount"}
+                        perform={perform}
+                        onProblem={(message) => { setNotice(null); setFailure(message); }}
+                        onDone={() => setActive(null)}
+                      />
+                    )}
+
                     {active === "total" && (
                       <form onSubmit={submitTotal} className="grid gap-3 rounded-lg border border-line bg-page px-4 py-3.5">
-                        <p className="text-[12.5px] leading-relaxed text-ink-muted">Use this for a waiver, a discount or a correction. The invoice now comes to {money(inv.total_minor)}.</p>
+                        <p className="text-[12.5px] leading-relaxed text-ink-muted">Use this for a waiver, a bursary or a correction; for a discount on the fees, use Give a discount. The invoice now comes to {money(inv.total_minor)}.</p>
                         <TextField id="inv-total" label="New total" inputMode="decimal" mono placeholder="e.g. 20000" value={totalText} onChange={(e) => setTotalText(e.target.value)}
                           hint={[totalPreview, totalFloorNote(inv, money)].filter(Boolean).join(". ")} autoFocus />
                         <TextField id="inv-total-reason" label="Why is it being changed?" maxLength={300} placeholder="e.g. Bursary granted" value={totalReason} onChange={(e) => setTotalReason(e.target.value)} />

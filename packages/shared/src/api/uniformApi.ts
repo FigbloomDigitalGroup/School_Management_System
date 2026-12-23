@@ -118,12 +118,19 @@ function itemBody(input: Partial<NewUniformItem>) {
   };
 }
 
-/** The price list, by name and size. `active: true` lists only what can be sold now, `false` only what was taken off the list. */
-export async function apiListUniformItems(opts: { active?: boolean } = {}, tenantId?: string): Promise<ApiUniformItem[]> {
+/**
+ * The price list, by name and size. `active: true` lists only what can be sold now, `false` only what was taken off the list. `learnerId` keeps only
+ * what that learner may be sold: the items for every learner and those for the learner's own year group this year (what a sale to them accepts).
+ */
+export async function apiListUniformItems(opts: { active?: boolean; learnerId?: string } = {}, tenantId?: string): Promise<ApiUniformItem[]> {
   const tid = tenantIdOrThrow(tenantId);
+  const query = {
+    ...(opts.active === undefined ? {} : { active: opts.active }),
+    ...(opts.learnerId ? { learner_id: opts.learnerId } : {}),
+  };
   const r = await apiClient().get("/v1/tenants/{tenantId}/finance/uniform/items", {
     path: { tenantId: tid },
-    ...(opts.active === undefined ? {} : { query: { active: opts.active } }),
+    ...(Object.keys(query).length === 0 ? {} : { query }),
     tenantId: tid,
   });
   return r.uniform_items;

@@ -3842,6 +3842,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/reports/discounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every discount given on a term's invoices
+         * @description The Fee discounts report (migration 198): every discount (`financeGiveInvoiceDiscount`) on the term's live invoices, with the learner, their class in the term's academic year, when it was given (and the school's own day of it), who gave it, the invoice's fees, the amount, the percentage when it was given as one, the invoice's total before and after, and the reason; by year group and class, then learner. Other changes of the total (`financeAdjustInvoice`) are not discounts and are not listed. Discounts on invoices voided later are left out and counted in `voided_left_out`. Permission: `resource.finance.read` (the bursar too).
+         */
+        get: operations["financeDiscountReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/reports/activities": {
         parameters: {
             query?: never;
@@ -4030,9 +4050,29 @@ export interface paths {
         put?: never;
         /**
          * Adjust an invoice total
-         * @description Sets a new total (whole shillings) with a reason, recorded as an append-only adjustment. `expected_total_minor` must equal the current total (409 otherwise), so a concurrent change is never overwritten. The new total cannot be below what is paid or charged. Waivers, discounts and bursaries are not product features: this is the only correction.
+         * @description Sets a new total (whole shillings) with a reason, recorded as an append-only adjustment. `expected_total_minor` must equal the current total (409 otherwise), so a concurrent change is never overwritten. The new total cannot be below what is paid or charged. For a waiver, a bursary or a correction; a discount on the fees has its own operation (`financeGiveInvoiceDiscount`, migration 198), written to the same record and marked as a discount.
          */
         post: operations["financeAdjustInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/invoices/{invoiceId}/discounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a discount on an invoice's fees
+         * @description A discount on one term's invoice (migration 198): `amount_minor` (whole shillings) or `percent` of the invoice's fees (more than 0, at most 100, two decimals at most; the amount is that share of the fees rounded to the nearest whole shilling), exactly one of the two, and a reason. The fees are the invoice's fee lines (`lines_minor`): charges added on top (uniform, a lost book) are never discounted, and the discounts on one invoice together never come to more than its fees (400). It lowers the total and is recorded as an append-only adjustment marked `kind: discount`, with the rules of `financeAdjustInvoice`: `expected_total_minor` must equal the current total (409 otherwise), a voided invoice cannot change (409), and the new total cannot be below what is paid or charged (400). One invoice only: the next term is billed in full. School administrators only (`resource.finance.administer`): the bursar reads discounts (`financeDiscountReport`) but cannot give one.
+         */
+        post: operations["financeGiveInvoiceDiscount"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9418,7 +9458,7 @@ export interface paths {
         };
         /**
          * List the uniform price list
-         * @description Every item and size the school sells, by name and size. `active=true` lists only what can be sold now, `active=false` only deactivated items. Not paged (a price list holds at most 500 items). Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
+         * @description Every item and size the school sells, by name and size. `active=true` lists only what can be sold now, `active=false` only deactivated items. `learner_id` keeps only what that learner may be sold: the items for every learner and those for the learner's own year group in the current term's academic year (the rule a sale applies); a learner in no class this year, or a school with no current term, gets the items for every learner only; 404 when the learner does not exist. Not paged (a price list holds at most 500 items). Permissions: `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school administrators and holders of the Fees admin area). Manual charges of any amount stay `resource.finance.administer`.
          */
         get: operations["financeListUniformItems"];
         put?: never;
@@ -12492,6 +12532,13 @@ export interface components {
             created_by: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * @description `discount` for a discount on the fees (migration 198); null for any other change of the total.
+             * @enum {string|null}
+             */
+            kind: "discount" | null;
+            /** @description The percentage of the fees a discount was given as; null when it was given as an amount, and on every change that is not a discount. */
+            discount_percent: number | null;
         };
         FinanceInvoiceDetail: {
             invoice: components["schemas"]["FinanceInvoice"];
@@ -13340,6 +13387,63 @@ export interface components {
         FinanceAdjustInvoiceRequest: {
             expected_total_minor: number;
             new_total_minor: number;
+            reason: string;
+        };
+        FinanceGiveInvoiceDiscountRequest: {
+            expected_total_minor: number;
+            amount_minor?: number;
+            percent?: number;
+            reason: string;
+        };
+        FinanceDiscountReport: {
+            /** Format: uuid */
+            term_id: string;
+            /** Format: uuid */
+            academic_year_id: string;
+            discounts: components["schemas"]["FinanceDiscountReportRow"][];
+            totals: {
+                discounts: number;
+                learners: number;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                discount_minor: number;
+            };
+            /** @description Discounts on invoices of the term that were voided later; not listed and not in the totals. */
+            voided_left_out: number;
+        };
+        FinanceDiscountReportRow: {
+            /**
+             * Format: uuid
+             * @description The discount (its adjustment record).
+             */
+            id: string;
+            /** Format: uuid */
+            invoice_id: string;
+            /** Format: uuid */
+            learner_id: string;
+            admission_no: string;
+            full_name: string;
+            /** @description The learner's class in the term's academic year; null when they had none. */
+            class_name: string | null;
+            form_level: number | null;
+            /** Format: date-time */
+            given_at: string;
+            /**
+             * Format: date
+             * @description The school's own day the discount was given.
+             */
+            given_on: string;
+            /** Format: uuid */
+            given_by: string;
+            /** @description The staff name of who gave it, else their account name; null when neither has one. */
+            given_by_name: string | null;
+            /** @description The invoice's fees (its fee lines) now, in minor units. */
+            fees_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            discount_minor: number;
+            /** @description The percentage of the fees it was given as; null when it was given as an amount. */
+            percent: number | null;
+            from_total_minor: number;
+            to_total_minor: number;
             reason: string;
         };
         FinanceRecordPaymentRequest: {
@@ -25320,6 +25424,39 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    financeDiscountReport: {
+        parameters: {
+            query: {
+                term_id: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        discount_report: components["schemas"]["FinanceDiscountReport"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     financeActivitiesReport: {
         parameters: {
             query: {
@@ -25672,6 +25809,46 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["FinanceAdjustInvoiceRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        invoice: components["schemas"]["FinanceInvoice"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    financeGiveInvoiceDiscount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+                invoiceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceGiveInvoiceDiscountRequest"];
             };
         };
         responses: {
@@ -39457,6 +39634,8 @@ export interface operations {
         parameters: {
             query?: {
                 active?: boolean;
+                /** @description Only the items this learner may be sold (every learner's, and their own year group's this year). */
+                learner_id?: string;
             };
             header?: {
                 /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */

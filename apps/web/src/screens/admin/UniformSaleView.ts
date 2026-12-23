@@ -147,3 +147,28 @@ export function soldMessage(lines: readonly SaleLine[], invoiceTotalMinor: numbe
 export function voidedMessage(label: string, invoiceTotalMinor: number, money: (cents: number) => string): string {
   return `${label} cancelled. The invoice now comes to ${money(invoiceTotalMinor)}.`;
 }
+
+// ---------------------------------------------------------------- only the learner's own year group's uniform
+
+/** The class as the Fees page shows it, or null when the learner has none ("—" or empty). */
+const classOf = (cls: string): string | null => (cls.trim() === "" || cls.trim() === "—" ? null : cls.trim());
+
+/**
+ * The line above the items: the window lists only what this learner can be sold (the API's `learner_id` filter: items for every learner and
+ * items for the learner's year group, from their class this year; the same rule the sale itself keeps).
+ */
+export function learnerItemsNote(cls: string): string {
+  const c = classOf(cls);
+  return c
+    ? `Only the uniform sold to ${c}'s year group and to every learner is shown.`
+    : "This learner is not in a class this year, so only the uniform sold to every learner is shown.";
+}
+
+/** What the window says when it has no item to show: nothing for this learner, or nothing on the price list at all. */
+export function noItemsText(cls: string, priceListHasItems: boolean): string {
+  if (!priceListHasItems) return "Nothing is on the uniform price list yet. Add the items the school sells under Uniform prices on the Fees page.";
+  const c = classOf(cls);
+  return c
+    ? `None of the uniform on sale is for ${c}'s year group or for every learner. Under Uniform prices on the Fees page, set who each item is for.`
+    : "None of the uniform on sale is for every learner, and this learner is not in a class this year. Put them in a class, or set who an item is for under Uniform prices.";
+}
