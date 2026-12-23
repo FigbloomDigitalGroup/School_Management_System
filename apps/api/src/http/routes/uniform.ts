@@ -92,7 +92,9 @@ export async function registerUniformRoutes(app: FastifyInstance, pool: AppPool)
     const q = request.query as Record<string, unknown>;
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
-      return { uniform_items: await listUniformItems(tx, { tenantId: params.tenantId, active: optionalBool(q.active, "active") }) };
+      return {
+        uniform_items: await listUniformItems(tx, { tenantId: params.tenantId, active: optionalBool(q.active, "active"), learnerId: optionalUuid(q.learner_id, "learner_id") }),
+      };
     });
   });
 

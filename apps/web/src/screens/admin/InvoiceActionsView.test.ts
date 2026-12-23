@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { ApiInvoiceCharge, ApiInvoiceLine, ApiInvoiceView, InvoiceRights } from "@figbloom/shared";
 import {
-  actionFingerprint, adjustmentLine, availableActions, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, dueDateEntry,
-  dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups, mayCancelCharges, reasonEntry, statusView, totalChangeNote, totalChangedMessage, totalEntry,
-  totalFloorMinor, totalFloorNote, totalRows, voidCheck,
+  actionFingerprint, adjustmentLine, availableActions, chargeAddedMessage, chargeCancelledMessage, chargeEntry, chargeRows, dayLabel, discountEntry,
+  discountGivenMessage, discountNote, discountPreview, discountsGivenMinor, dueDateEntry, dueDateMessage, invoiceVoidedMessage, keyForAction, lineGroups,
+  mayCancelCharges, parsePercent, percentOfFeesCents, reasonEntry, statusView, totalChangeNote, totalChangedMessage, totalEntry, totalFloorMinor, totalFloorNote,
+  totalRows, typedDiscountCents, voidCheck,
 } from "./InvoiceActionsView";
 
 const shillings = (n: number) => n * 100;
@@ -91,19 +92,89 @@ describe("totalRows and adjustmentLine", () => {
       .toBe("Total changed from KSh 25,000 to KSh 20,000 (KSh 5,000 less): Bursary");
     expect(adjustmentLine({ from_total_minor: shillings(20_000), to_total_minor: shillings(21_000), delta_minor: shillings(1_000), reason: "Correction" }, money))
       .toContain("KSh 1,000 more");
+    expect(adjustmentLine({ from_total_minor: shillings(20_000), to_total_minor: shillings(19_000), delta_minor: shillings(-1_000), reason: "Bursary", kind: null, discount_percent: null }, money))
+      .toBe("Total changed from KSh 20,000 to KSh 19,000 (KSh 1,000 less): Bursary");
+  });
+
+  it("names a discount, with its percentage of the fees when it was given as one", () => {
+    expect(adjustmentLine({ from_total_minor: shillings(25_000), to_total_minor: shillings(22_500), delta_minor: shillings(-2_500), reason: "Sibling discount", kind: "discount", discount_percent: 10 }, money))
+      .toBe("Discount of KSh 2,500 (10% of the fees): Sibling discount. Total from KSh 25,000 to KSh 22,500");
+    expect(adjustmentLine({ from_total_minor: shillings(25_000), to_total_minor: shillings(24_000), delta_minor: shillings(-1_000), reason: "Staff child", kind: "discount", discount_percent: null }, money))
+      .toBe("Discount of KSh 1,000: Staff child. Total from KSh 25,000 to KSh 24,000");
+  });
+
+  it("shows the discounts apart from any other change of the total", () => {
+    const inv = invoice({ adjustments_minor: shillings(-3_500), total_minor: shillings(21_500), balance_minor: shillings(21_500) });
+    const changes = [{ delta_minor: shillings(-2_500), kind: "discount" as const }, { delta_minor: shillings(-1_000), kind: null }];
+    expect(totalRows(inv, changes).map((r) => [r.label, r.amountMinor])).toEqual([
+      ["Fees", shillings(25_000)], ["Discounts", shillings(-2_500)], ["Total also changed by", shillings(-1_000)], ["Billed", shillings(21_500)], ["Paid", 0], ["Balance", shillings(21_500)],
+    ]);
+    const onlyDiscount = invoice({ adjustments_minor: shillings(-2_500), total_minor: shillings(22_500), balance_minor: shillings(22_500) });
+    expect(totalRows(onlyDiscount, [changes[0]!]).map((r) => r.label)).toEqual(["Fees", "Discounts", "Billed", "Paid", "Balance"]);
+    expect(discountsGivenMinor(changes)).toBe(shillings(2_500));
+  });
+});
+
+describe("a discount on the fees", () => {
+  const fees = invoice({ lines_minor: shillings(16_500), total_minor: shillings(16_500), balance_minor: shillings(16_500) });
+
+  it("reads a percentage as typed: up to two decimals, above 0, at most 100", () => {
+    expect(parsePercent("10")).toEqual({ ok: true, percent: 10 });
+    expect(parsePercent(" 12.5 % ")).toEqual({ ok: true, percent: 12.5 });
+    expect(parsePercent("33.33")).toEqual({ ok: true, percent: 33.33 });
+    expect(parsePercent("100")).toEqual({ ok: true, percent: 100 });
+    for (const bad of ["0", "100.01", "12.345", "-5", "ten", "", "1e2"]) expect(parsePercent(bad).ok, bad).toBe(false);
+  });
+
+  it("works a percentage out the way the API does: to the nearest whole shilling", () => {
+    expect(percentOfFeesCents(shillings(16_500), 10)).toBe(shillings(1_650));
+    expect(percentOfFeesCents(shillings(16_500), 12.5)).toBe(shillings(2_063));
+    expect(percentOfFeesCents(shillings(16_500), 33.33)).toBe(shillings(5_499));
+    expect(typedDiscountCents("percent", "10", shillings(16_500))).toBe(shillings(1_650));
+    expect(typedDiscountCents("amount", "1,500", shillings(16_500))).toBe(shillings(1_500));
+    expect(typedDiscountCents("amount", "", shillings(16_500))).toBeNull();
+    expect(discountPreview("percent", "10", fees, money)).toBe("KSh 1,650 off. The invoice will come to KSh 14,850");
+    expect(discountPreview("percent", "abc", fees, money)).toBe("");
+  });
+
+  it("gives a percentage or an amount, with the total it was worked out from", () => {
+    expect(discountEntry("percent", "10", " Sibling discount ", fees, 0, money)).toEqual({
+      ok: true, given: { percent: 10 }, discountCents: shillings(1_650), newTotalCents: shillings(14_850), expectedTotalCents: shillings(16_500), reason: "Sibling discount",
+    });
+    expect(discountEntry("amount", "1,000", "Staff child", fees, 0, money)).toMatchObject({ ok: true, given: { amountCents: shillings(1_000) }, newTotalCents: shillings(15_500) });
+  });
+
+  it("says what is wrong before anything is sent", () => {
+    const say = (...a: Parameters<typeof discountEntry>) => { const e = discountEntry(...a); return e.ok ? "ok" : e.message; };
+    expect(say("percent", "", "Sibling", fees, 0, money)).toBe("Enter the percentage of the fees to take off.");
+    expect(say("amount", "", "Sibling", fees, 0, money)).toBe("Enter the discount, in whole shillings.");
+    expect(say("percent", "120", "Sibling", fees, 0, money)).toBe("Enter a percentage above 0 and at most 100.");
+    expect(say("amount", "20,000", "Sibling", fees, 0, money)).toBe("A discount can be at most the fees on this invoice, KSh 16,500.");
+    expect(say("percent", "60", "Sibling", fees, shillings(9_900), money)).toBe("The discounts on this invoice can come to at most its fees, KSh 16,500. KSh 9,900 has been given already, so at most KSh 6,600 more.");
+    expect(say("amount", "1,000", "Sibling", { ...fees, paid_minor: shillings(16_000) }, 0, money)).toContain("less than the KSh 16,000 already paid");
+    expect(say("percent", "100", "Sibling", { ...fees, total_minor: shillings(19_300), charges_minor: shillings(2_800), paid_minor: shillings(3_000) }, 0, money)).toContain("less than the KSh 3,000 already paid");
+    expect(say("amount", "1,000", "ok", fees, 0, money)).toBe("Say why the discount is being given, in at least 3 characters.");
+    expect(say("amount", "1,000", "Sibling", { ...fees, lines_minor: 0 }, 0, money)).toBe("This invoice has no fees on it to discount.");
+  });
+
+  it("says what the fees are, what was given already, that charges are not discounted, and what happened", () => {
+    expect(discountNote(fees, 0, money)).toBe("A discount on the school fees on this invoice, which come to KSh 16,500. It is for this term only: the next term is billed in full.");
+    expect(discountNote({ ...fees, charges_minor: shillings(2_800) }, shillings(1_650), money))
+      .toBe("A discount on the school fees on this invoice, which come to KSh 16,500. KSh 1,650 has been given as discounts already. The KSh 2,800 of charges added on top are not discounted. It is for this term only: the next term is billed in full.");
+    expect(discountGivenMessage(shillings(1_650), shillings(14_850), money)).toBe("Discount of KSh 1,650 given. The invoice now comes to KSh 14,850.");
   });
 });
 
 describe("what the person may do", () => {
   it("shows the due date to a person with the write right, and the rest only to an administrator", () => {
     expect(availableActions(invoice(), { changeDueDate: true, administer: false }).map((a) => a.kind)).toEqual(["due"]);
-    expect(availableActions(invoice(), { changeDueDate: false, administer: true }).map((a) => a.kind)).toEqual(["charge", "total", "void"]);
-    expect(availableActions(invoice(), admin).map((a) => a.kind)).toEqual(["due", "charge", "total", "void"]);
+    expect(availableActions(invoice(), { changeDueDate: false, administer: true }).map((a) => a.kind)).toEqual(["charge", "discount", "total", "void"]);
+    expect(availableActions(invoice(), admin).map((a) => a.kind)).toEqual(["due", "charge", "discount", "total", "void"]);
     expect(availableActions(invoice(), { changeDueDate: false, administer: false })).toEqual([]);
   });
 
   it("uses plain words on the buttons", () => {
-    expect(availableActions(invoice(), admin).map((a) => a.label)).toEqual(["Change due date", "Add a charge", "Change total", "Void invoice"]);
+    expect(availableActions(invoice(), admin).map((a) => a.label)).toEqual(["Change due date", "Add a charge", "Give a discount", "Change total", "Void invoice"]);
   });
 
   it("offers nothing on a voided invoice", () => {

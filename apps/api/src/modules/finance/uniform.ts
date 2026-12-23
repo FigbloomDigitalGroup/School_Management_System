@@ -6,7 +6,7 @@ import { assertEducationLevelYear, type EducationLevel } from "../academics/stru
 import { pgCode } from "../academics/pgError.js";
 import { getInvoice, voidCharge, type PublicInvoice } from "./invoices.js";
 import { assertWholeShillings, MAX_AMOUNT_MINOR, toMinor } from "./money.js";
-import { audienceWords, recordUniformSales, uniformFits, uniformLabel, yearWords, type PlannedUniformLine } from "./uniformBilling.js";
+import { audienceWords, learnerYearGroup, recordUniformSales, uniformFits, uniformLabel, yearWords, type PlannedUniformLine } from "./uniformBilling.js";
 
 /**
  * Uniform (docs/handoffs/FEE-STRUCTURE-DESIGN.md, slice 4): a price list and sales that go on the learner's invoice as a charge.
@@ -116,18 +116,34 @@ async function getItemRow(tx: Tx, tenantId: string, itemId: string, lock = false
   return mapItem(res.rows[0]);
 }
 
-export async function listUniformItems(tx: Tx, input: { tenantId: string; active: boolean | null }): Promise<PublicUniformItem[]> {
+/**
+ * The price list. `learnerId` keeps only the items that learner may be sold: those for every learner and those for the learner's own year group
+ * in the current term's academic year (the rule `sellUniform` applies, so the list never offers what a sale would refuse). A learner in no class
+ * this year, or a school with no current term, is offered the items for every learner only.
+ */
+export async function listUniformItems(tx: Tx, input: { tenantId: string; active: boolean | null; learnerId?: string }): Promise<PublicUniformItem[]> {
   const params: unknown[] = [input.tenantId];
   let where = "tenant_id = $1";
   if (input.active !== null) {
     params.push(input.active);
     where += ` AND active = $${params.length}`;
   }
+  let fits: ((item: PublicUniformItem) => boolean) | null = null;
+  if (input.learnerId) {
+    const learner = await tx.query(`SELECT 1 FROM learners WHERE tenant_id = $1 AND id = $2`, [input.tenantId, input.learnerId]);
+    if (learner.rowCount === 0) throw notFound("Learner not found");
+    const term = await tx.query<{ academic_year_id: string }>(`SELECT academic_year_id FROM academic_terms WHERE tenant_id = $1 AND is_current ORDER BY starts_on DESC, id LIMIT 1`, [
+      input.tenantId,
+    ]);
+    const group = term.rows[0] ? await learnerYearGroup(tx, input.tenantId, input.learnerId, term.rows[0].academic_year_id) : { form_level: null, education_level: null };
+    fits = (item) => uniformFits(item, group);
+  }
   const res = await tx.query<ItemRow>(
     `SELECT ${ITEM_COLS} FROM finance_uniform_items WHERE ${where} ORDER BY lower(name), (size_label IS NULL) DESC, lower(size_label), applies_to, form_level NULLS FIRST, education_level NULLS FIRST, id LIMIT ${MAX_UNIFORM_ITEMS}`,
     params,
   );
-  return res.rows.map(mapItem);
+  const items = res.rows.map(mapItem);
+  return fits ? items.filter(fits) : items;
 }
 
 export async function createUniformItem(
@@ -418,14 +434,11 @@ export async function sellUniform(
   // the price list: every item must exist, be active and fit the learner (all, or the learner's form level in the term's academic year)
   const items = await tx.query<ItemRow>(`SELECT ${ITEM_COLS} FROM finance_uniform_items WHERE tenant_id = $1 AND id = ANY($2::uuid[]) FOR SHARE`, [input.tenantId, [...wanted]]);
   const byId = new Map(items.rows.map((r) => [r.id, mapItem(r)]));
-  const level = await tx.query<{ form_level: number | null; education_level: EducationLevel | null }>(
-    `SELECT c.form_level, c.education_level FROM class_memberships cm JOIN classes c ON c.tenant_id = cm.tenant_id AND c.id = cm.class_id
-      WHERE cm.tenant_id = $1 AND cm.learner_id = $2 AND cm.active AND cm.academic_year_id = $3 LIMIT 1`,
-    [input.tenantId, input.learner_id, term.rows[0].academic_year_id],
-  );
-  const formLevel = level.rows[0]?.form_level ?? null;
+  // the same lookup the price list uses for a learner (listUniformItems), so what the Sell window offers is what a sale accepts
+  const group = await learnerYearGroup(tx, input.tenantId, input.learner_id, term.rows[0].academic_year_id);
+  const formLevel = group.form_level;
   // a class with no level recorded counts as secondary, as everywhere a fee is matched (feeApplies, money.ts)
-  const classLevel = level.rows[0]?.education_level ?? null;
+  const classLevel = group.education_level;
   const planned: PlannedUniformLine[] = [];
   for (const line of input.lines) {
     const item = byId.get(line.uniform_item_id);

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ApiUniformItem, ApiUniformSale } from "@figbloom/shared";
 import {
-  EMPTY_DRAFT, bumped, draftLines, draftSummary, keyForSale, lineCount, lineTotal, liveSalesTotal, quantityFrom, refusalHint, saleFingerprint, saleRequestLines, saleRows,
-  salesSummary, sellLabel, soldMessage, voidedMessage, withQuantity,
+  EMPTY_DRAFT, bumped, draftLines, draftSummary, keyForSale, learnerItemsNote, lineCount, lineTotal, liveSalesTotal, noItemsText, quantityFrom, refusalHint,
+  saleFingerprint, saleRequestLines, saleRows, salesSummary, sellLabel, soldMessage, voidedMessage, withQuantity,
 } from "./UniformSaleView";
 
 const money = (cents: number) => `KSh ${(cents / 100).toLocaleString("en-KE")}`;
@@ -132,5 +132,19 @@ describe("the learner's sales", () => {
     const lines = draftLines(new Map([["suit", 2]]), items);
     expect(soldMessage(lines, 2_210_000, money)).toBe("KSh 5,600 added to the invoice, which now comes to KSh 22,100.");
     expect(voidedMessage("Track suit (32-34)", 1_930_000, money)).toBe("Track suit (32-34) cancelled. The invoice now comes to KSh 19,300.");
+  });
+});
+
+describe("only the learner's own year group's uniform", () => {
+  it("says which items are shown, for a learner in a class and for one without", () => {
+    expect(learnerItemsNote("Grade 4 East")).toBe("Only the uniform sold to Grade 4 East's year group and to every learner is shown.");
+    expect(learnerItemsNote("—")).toBe("This learner is not in a class this year, so only the uniform sold to every learner is shown.");
+    expect(learnerItemsNote("  ")).toMatch(/not in a class this year/);
+  });
+
+  it("tells an empty price list from a price list with nothing for this learner", () => {
+    expect(noItemsText("Grade 4 East", false)).toMatch(/^Nothing is on the uniform price list yet/);
+    expect(noItemsText("Grade 4 East", true)).toBe("None of the uniform on sale is for Grade 4 East's year group or for every learner. Under Uniform prices on the Fees page, set who each item is for.");
+    expect(noItemsText("—", true)).toMatch(/not in a class this year/);
   });
 });

@@ -1,6 +1,6 @@
 import {
   INVOICE_CHARGE_REASON_MAX, INVOICE_MAX_MINOR, invoiceReasonProblem, isCalendarDay, parseShillings,
-  type ApiInvoiceAdjustment, type ApiInvoiceCharge, type ApiInvoiceLine, type ApiInvoiceView, type InvoiceRights,
+  type ApiInvoiceAdjustment, type ApiInvoiceCharge, type ApiInvoiceLine, type ApiInvoiceView, type DiscountGiven, type InvoiceRights,
 } from "@figbloom/shared";
 
 /**
@@ -86,19 +86,43 @@ export function chargeRows(charges: readonly ApiInvoiceCharge[]): ChargeRow[] {
   return [...rows.filter((r) => !r.cancelled), ...rows.filter((r) => r.cancelled)];
 }
 
-/** One line for a recorded change of the total: "Total changed from KSh 25,000 to KSh 20,000 (KSh 5,000 less): Bursary". */
-export function adjustmentLine(a: Pick<ApiInvoiceAdjustment, "from_total_minor" | "to_total_minor" | "delta_minor" | "reason">, money: Money): string {
+/** A recorded change of the total as the window reads it; `kind` and `discount_percent` (migration 198) may be missing from a hand-built one. */
+type AdjustmentView = Pick<ApiInvoiceAdjustment, "from_total_minor" | "to_total_minor" | "delta_minor" | "reason"> & Partial<Pick<ApiInvoiceAdjustment, "kind" | "discount_percent">>;
+
+/**
+ * One line for a recorded change of the total: "Total changed from KSh 25,000 to KSh 20,000 (KSh 5,000 less): Bursary"; a discount says so,
+ * with the percentage of the fees when it was given as one: "Discount of KSh 1,650 (10% of the fees): Sibling discount. Total from ... to ...".
+ */
+export function adjustmentLine(a: AdjustmentView, money: Money): string {
+  if (a.kind === "discount") {
+    const pct = a.discount_percent != null ? ` (${a.discount_percent}% of the fees)` : "";
+    return `Discount of ${money(-a.delta_minor)}${pct}: ${a.reason}. Total from ${money(a.from_total_minor)} to ${money(a.to_total_minor)}`;
+  }
   const by = a.delta_minor < 0 ? `${money(-a.delta_minor)} less` : `${money(a.delta_minor)} more`;
   return `Total changed from ${money(a.from_total_minor)} to ${money(a.to_total_minor)} (${by}): ${a.reason}`;
 }
 
+/** What the discounts on an invoice come to, in cents (a positive figure): the fees already given as discounts. */
+export function discountsGivenMinor(adjustments: ReadonlyArray<Pick<AdjustmentView, "delta_minor" | "kind">>): number {
+  return adjustments.reduce((n, a) => n + (a.kind === "discount" ? -a.delta_minor : 0), 0);
+}
+
 export interface TotalRow { label: string; amountMinor: number; strong?: boolean; tone?: "warn" }
 
-/** The figures under the lines: the fees, what was charged on top, what the total was changed by, the billed total, paid and still owed. */
-export function totalRows(inv: Pick<ApiInvoiceView, "lines_minor" | "charges_minor" | "adjustments_minor" | "total_minor" | "paid_minor" | "balance_minor" | "status">): TotalRow[] {
+/**
+ * The figures under the lines: the fees, what was charged on top, the discounts (when the invoice's changes are given), any other change of the
+ * total, the billed total, paid and still owed.
+ */
+export function totalRows(
+  inv: Pick<ApiInvoiceView, "lines_minor" | "charges_minor" | "adjustments_minor" | "total_minor" | "paid_minor" | "balance_minor" | "status">,
+  adjustments: ReadonlyArray<Pick<AdjustmentView, "delta_minor" | "kind">> = [],
+): TotalRow[] {
   const rows: TotalRow[] = [{ label: "Fees", amountMinor: inv.lines_minor }];
   if (inv.charges_minor > 0) rows.push({ label: "Charges added", amountMinor: inv.charges_minor });
-  if (inv.adjustments_minor !== 0) rows.push({ label: "Total changed by", amountMinor: inv.adjustments_minor });
+  const discounts = discountsGivenMinor(adjustments);
+  if (discounts > 0) rows.push({ label: "Discounts", amountMinor: -discounts });
+  const otherChanges = inv.adjustments_minor + discounts;
+  if (otherChanges !== 0) rows.push({ label: discounts > 0 ? "Total also changed by" : "Total changed by", amountMinor: otherChanges });
   rows.push({ label: "Billed", amountMinor: inv.total_minor, strong: true });
   rows.push({ label: "Paid", amountMinor: inv.paid_minor });
   if (inv.status !== "voided") rows.push({ label: "Balance", amountMinor: inv.balance_minor, strong: true, ...(inv.balance_minor > 0 ? { tone: "warn" as const } : {}) });
@@ -107,7 +131,7 @@ export function totalRows(inv: Pick<ApiInvoiceView, "lines_minor" | "charges_min
 
 // ---------------------------------------------------------------- what the person may do
 
-export type InvoiceActionKind = "due" | "charge" | "total" | "void";
+export type InvoiceActionKind = "due" | "charge" | "discount" | "total" | "void";
 
 export interface ActionChoice { kind: InvoiceActionKind; label: string }
 
@@ -118,6 +142,7 @@ export function availableActions(inv: Pick<ApiInvoiceView, "status">, rights: In
   if (rights.changeDueDate) out.push({ kind: "due", label: "Change due date" });
   if (rights.administer) {
     out.push({ kind: "charge", label: "Add a charge" });
+    out.push({ kind: "discount", label: "Give a discount" });
     out.push({ kind: "total", label: "Change total" });
     out.push({ kind: "void", label: "Void invoice" });
   }
@@ -205,6 +230,101 @@ export function totalChangeNote(newTotalCents: number, currentCents: number, mon
   return newTotalCents < currentCents ? `${money(currentCents - newTotalCents)} less than now` : `${money(newTotalCents - currentCents)} more than now`;
 }
 
+// ---------------------------------------------------------------- a discount on the fees (migration 198)
+
+export type DiscountMode = "percent" | "amount";
+
+const PERCENT = /^(\d{1,3})(?:\.(\d{1,2}))?$/;
+
+/** A percentage as typed ("10", "12.5", "33.33", "10%"): above 0, at most 100, two decimals at most. */
+export function parsePercent(text: string): { ok: true; percent: number } | { ok: false; message: string } {
+  const m = PERCENT.exec(text.replace(/[\s%]/g, ""));
+  if (!m) return { ok: false, message: "Enter the percentage as a number, for example 10 or 12.5." };
+  const hundredths = Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+  if (hundredths <= 0 || hundredths > 10_000) return { ok: false, message: "Enter a percentage above 0 and at most 100." };
+  return { ok: true, percent: hundredths / 100 };
+}
+
+/** What a percentage of the fees comes to, in cents: the API's own rounding, to the nearest whole shilling (half a shilling up). */
+export function percentOfFeesCents(feesMinor: number, percent: number): number {
+  return Math.round((feesMinor * Math.round(percent * 100)) / 1_000_000) * 100;
+}
+
+type DiscountInvoice = Pick<ApiInvoiceView, "lines_minor" | "total_minor" | "paid_minor" | "charges_minor">;
+
+/** The discount as typed, in cents, or null while the box is empty or not a number yet (for the line under the box). */
+export function typedDiscountCents(mode: DiscountMode, text: string, feesMinor: number): number | null {
+  if (text.replace(/[\s,%]/g, "") === "") return null;
+  if (mode === "percent") {
+    const p = parsePercent(text);
+    return p.ok ? percentOfFeesCents(feesMinor, p.percent) : null;
+  }
+  const parsed = parseShillings(text);
+  return parsed.ok && parsed.cents > 0 ? parsed.cents : null;
+}
+
+/** The line under the box: what comes off and what the invoice will come to. */
+export function discountPreview(mode: DiscountMode, text: string, inv: DiscountInvoice, money: Money): string {
+  const cents = typedDiscountCents(mode, text, inv.lines_minor);
+  if (cents === null || cents <= 0) return "";
+  return `${money(cents)} off. The invoice will come to ${money(inv.total_minor - cents)}`;
+}
+
+/** What the discount form says first: the fees it is worked out from, what has been given already, and that it is for this term only. */
+export function discountNote(inv: DiscountInvoice, givenMinor: number, money: Money): string {
+  const already = givenMinor > 0 ? ` ${money(givenMinor)} has been given as discounts already.` : "";
+  const charges = inv.charges_minor > 0 ? ` The ${money(inv.charges_minor)} of charges added on top are not discounted.` : "";
+  return `A discount on the school fees on this invoice, which come to ${money(inv.lines_minor)}.${already}${charges} It is for this term only: the next term is billed in full.`;
+}
+
+/**
+ * A discount checked the way the API will: an amount in whole shillings or a percentage of the fees, the discounts on the invoice together at
+ * most its fees, the total afterwards not below what is paid or charged, and a reason of 3 to 300 characters.
+ */
+export function discountEntry(
+  mode: DiscountMode, valueText: string, reasonText: string, inv: DiscountInvoice, givenMinor: number, money: Money,
+): Entry<{ given: DiscountGiven; discountCents: number; newTotalCents: number; expectedTotalCents: number; reason: string }> {
+  if (inv.lines_minor <= 0) return { ok: false, message: "This invoice has no fees on it to discount." };
+  if (valueText.replace(/[\s,%]/g, "") === "") {
+    return { ok: false, message: mode === "percent" ? "Enter the percentage of the fees to take off." : "Enter the discount, in whole shillings." };
+  }
+  let given: DiscountGiven;
+  let cents: number;
+  if (mode === "percent") {
+    const p = parsePercent(valueText);
+    if (!p.ok) return { ok: false, message: p.message };
+    cents = percentOfFeesCents(inv.lines_minor, p.percent);
+    if (cents <= 0) return { ok: false, message: "That percentage of the fees is less than one shilling." };
+    given = { percent: p.percent };
+  } else {
+    const parsed = parseShillings(valueText);
+    if (!parsed.ok) return { ok: false, message: parsed.message };
+    if (parsed.cents <= 0) return { ok: false, message: "Enter the discount, in whole shillings." };
+    if (parsed.cents > INVOICE_MAX_MINOR) return { ok: false, message: "That amount is too large." };
+    cents = parsed.cents;
+    given = { amountCents: cents };
+  }
+  const room = inv.lines_minor - givenMinor;
+  if (cents > room) {
+    return {
+      ok: false,
+      message: givenMinor > 0
+        ? `The discounts on this invoice can come to at most its fees, ${money(inv.lines_minor)}. ${money(givenMinor)} has been given already, so at most ${money(Math.max(room, 0))} more.`
+        : `A discount can be at most the fees on this invoice, ${money(inv.lines_minor)}.`,
+    };
+  }
+  const newTotal = inv.total_minor - cents;
+  if (newTotal < inv.paid_minor) {
+    return { ok: false, message: `After the discount the invoice would come to ${money(newTotal)}, less than the ${money(inv.paid_minor)} already paid. Give a smaller discount.` };
+  }
+  if (newTotal < inv.charges_minor) {
+    return { ok: false, message: `After the discount the invoice would come to less than the ${money(inv.charges_minor)} of charges on it. Give a smaller discount.` };
+  }
+  const bad = invoiceReasonProblem(reasonText, "the discount is being given");
+  if (bad) return { ok: false, message: bad };
+  return { ok: true, given, discountCents: cents, newTotalCents: newTotal, expectedTotalCents: inv.total_minor, reason: reasonText.trim() };
+}
+
 /** A reason for cancelling a charge or voiding an invoice, trimmed; a sentence when it is too short or too long. */
 export function reasonEntry(text: string, what: string): Entry<{ reason: string }> {
   const bad = invoiceReasonProblem(text, what);
@@ -237,4 +357,6 @@ export const chargeAddedMessage = (amountCents: number, totalMinor: number, mone
 export const chargeCancelledMessage = (reason: string, amountMinor: number, money: Money): string =>
   `Charge "${reason}" cancelled. ${money(amountMinor)} comes off the invoice.`;
 export const totalChangedMessage = (totalMinor: number, money: Money): string => `Total changed. The invoice now comes to ${money(totalMinor)}.`;
+export const discountGivenMessage = (discountCents: number, totalMinor: number, money: Money): string =>
+  `Discount of ${money(discountCents)} given. The invoice now comes to ${money(totalMinor)}.`;
 export const invoiceVoidedMessage = (learner: string): string => `${learner}'s invoice voided.`;
