@@ -8,6 +8,8 @@ import {
 import type { ArchivedLearner, ClassGroup, Subject } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { Avatar, AvatarEditor } from "../../components/Avatar";
+import { ClassPages, ClassStep } from "../../components/ClassPages";
+import { feesHint } from "../../components/LearnerName";
 import { Badge, RoleBadge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Cell, DataTable, Mono } from "../../components/ui/DataTable";
@@ -17,6 +19,8 @@ import { Pagination } from "../../components/ui/Pagination";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useToast, type ToastFn } from "../../components/ui/Toast";
 import { useTenantSession } from "../../lib/sessionContext";
+import { NO_CLASS_KEY, classPagesOf, pickedClass } from "../../lib/classPages";
+import { LearnerFeesModal } from "./LearnerFees";
 import { PasswordResetRequests, ResetPasswordSection } from "../../components/PasswordReset";
 import { handOverNote } from "../../components/TempPasswordCard";
 import { useAsync } from "../../lib/useAsync";
@@ -68,13 +72,17 @@ export function People() {
   const mayImport = caps.importByAreaHolders || fullAdmin;
   const [tab, setTab] = useState<"students" | "staff">("students");
   const [query, setQuery] = useState("");
-  const [classId, setClassId] = useState("all");
+  // the class shown: a page per class (null: every class)
+  const [classPick, setClassPick] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   // Just the id, not a snapshot of the row — a saved edit bumps reloadKey
   // and refetches `data`, but a captured row object would never pick that
   // up, leaving the still-open modal (its title especially) stuck showing
   // whatever was there before the edit.
   const [manage, setManage] = useState<{ kind: "students" | "staff"; id: string } | null>(null);
+  // a learner's fees this term (their invoice window), opened from the Fees column or from Manage
+  const [feesFor, setFeesFor] = useState<StudentRow | null>(null);
+  const [feesChanged, setFeesChanged] = useState(false);
   const [avatarOverrides, setAvatarOverrides] = useState<Record<string, string>>({});
   const [importOpen, setImportOpen] = useState(false);
   const [importGuardiansOpen, setImportGuardiansOpen] = useState(false);
@@ -119,12 +127,28 @@ export function People() {
   if (!loading && loadedFor !== tenant.id) setLoadedFor(tenant.id);
   const pending = loading && (!data || loadedFor !== tenant.id);
 
+  const classesById = useMemo(() => new Map((data?.classes ?? []).map((c) => [c.id, c.name])), [data]);
+  // A learner's class page: their class this year, "No class" for none (or a class from an earlier year, as an archived learner may have).
+  const classKeyOfLearner = useMemo(
+    () => (s: StudentRow) => (s.class_id && classesById.has(s.class_id) ? s.class_id : NO_CLASS_KEY),
+    [classesById],
+  );
+  // On the current roll every class has a page, in the school's order, even one with nobody in it yet; archived learners' pages are only the
+  // classes they are in (still named and ordered by the school's classes).
+  const classPages = useMemo(() => {
+    const list = view === "archived" ? archivedRows : data?.students ?? [];
+    const inUse = new Set(list.map(classKeyOfLearner));
+    const classes = (data?.classes ?? []).map((c) => ({ key: c.id, label: c.name })).filter((c) => view === "current" || inUse.has(c.key));
+    return classPagesOf(list, classKeyOfLearner, classes);
+  }, [data, archivedRows, view, classKeyOfLearner]);
+  const classId = pickedClass(classPages, classPick);
+
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (view === "archived" ? archivedRows : data?.students ?? [])
-      .filter((s) => classId === "all" || s.class_id === classId)
+      .filter((s) => classId === null || classKeyOfLearner(s) === classId)
       .filter((s) => !q || s.full_name.toLowerCase().includes(q) || s.admission_no.includes(q));
-  }, [data, archivedRows, view, query, classId]);
+  }, [data, archivedRows, view, query, classId, classKeyOfLearner]);
 
   const staffRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -156,7 +180,6 @@ export function People() {
   const studentsWithoutLogin = useMemo(() => (data?.students ?? []).filter((s) => picked.has(s.id) &&
     (apiLoginIds.get(s.id) === null)), [data, picked, true, apiLoginIds]);
 
-  const classesById = useMemo(() => new Map((data?.classes ?? []).map((c) => [c.id, c.name])), [data]);
   const subjectsById = useMemo(() => new Map((data?.subjects ?? []).map((s) => [s.id, s])), [data]);
 
   const toggle = (id: string) =>
@@ -299,13 +322,6 @@ export function People() {
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name or admission number"
           aria-label="Search people"
           className="rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small outline-none" />
-        {tab === "students" && (
-          <select value={classId} onChange={(e) => setClassId(e.target.value)} aria-label="Class"
-            className="rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small">
-            <option value="all">Every class</option>
-            {(data?.classes ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        )}
         {tab === "students" && pagedRows.length > 0 && (
           <label className="flex items-center gap-1.5 text-small font-medium text-leaf">
             <input
@@ -325,6 +341,13 @@ export function People() {
           {pending ? "…" : `${activeTotal.toLocaleString()} total`}
         </span>
       </div>
+
+      {tab === "students" && !pending && classPages.length > 1 && (
+        <div className="border-b border-line bg-page px-7 py-2.5">
+          <ClassPages pages={classPages} value={classId} onChange={setClassPick}
+            total={(view === "archived" ? archivedRows : data?.students ?? []).length} label="Classes" />
+        </div>
+      )}
 
       {tab === "students" && picked.size > 0 && (
         <div className="flex flex-wrap items-center gap-3 border-b border-line bg-sunken px-7 py-2.5">
@@ -397,7 +420,14 @@ export function People() {
                 const inv = data.feeByStudent.get(s.id);
                 if (!inv) return <Badge tone="muted">No invoice</Badge>;
                 const owes = inv.paid < inv.total;
-                return <Badge tone={owes ? "warn" : "ok"}>{owes ? "Balance due" : "Cleared"}</Badge>;
+                // opens the learner's invoice for the term (each fee, paid, owing), not the learner's record the row opens
+                return (
+                  <button type="button" title={feesHint(s.full_name)} aria-label={`${owes ? "Balance due" : "Cleared"}. ${feesHint(s.full_name)}`}
+                    onClick={(e) => { e.stopPropagation(); setFeesFor(s); }} onKeyDown={(e) => e.stopPropagation()}
+                    className="rounded-full underline-offset-2 hover:underline focus-visible:underline">
+                    <Badge tone={owes ? "warn" : "ok"}>{owes ? "Balance due" : "Cleared"}</Badge>
+                  </button>
+                );
               } }] : []),
             ]}
             rows={pagedRows}
@@ -460,6 +490,11 @@ export function People() {
         {!error && !pending && data && activeTotal > 0 && (
           <Pagination page={page} pageSize={pageSize} total={activeTotal} onPageChange={setPage} onPageSizeChange={setPageSize} />
         )}
+        {tab === "students" && !error && !pending && (
+          <div className="mt-3">
+            <ClassStep pages={classPages} value={classId} onChange={setClassPick} />
+          </div>
+        )}
       </div>
 
       {manage && manageRow && (
@@ -474,6 +509,9 @@ export function People() {
             <>
               {manage.kind === "students" && (
                 <>
+                  {!manageArchived && caps.learnerFees && data?.feesReadable && (
+                    <Button onClick={() => { setFeesFor(manageRow as StudentRow); setManage(null); }}>Fees this term</Button>
+                  )}
                   {caps.deleteLearner && <Button variant="danger" disabled={working} onClick={() => void deleteStudents([manageRow.id], manageRow.full_name)}>Delete…</Button>}
                   {manageArchived ? (
                     <Button disabled={working} onClick={() => void restoreStudents([manageRow.id], manageRow.full_name)}>Restore learner</Button>
@@ -595,6 +633,18 @@ export function People() {
             />
           )}
         </Modal>
+      )}
+
+      {feesFor && (
+        <LearnerFeesModal
+          learner={{ id: feesFor.id, name: feesFor.full_name, cls: feesFor.class_id ? classesById.get(feesFor.class_id) ?? null : null, admissionNo: feesFor.admission_no }}
+          onClose={() => {
+            setFeesFor(null);
+            // the Fees column reads the roster's figures: read them again after a change
+            if (feesChanged) { setFeesChanged(false); setReloadKey((k) => k + 1); }
+          }}
+          onChanged={() => setFeesChanged(true)}
+        />
       )}
 
       {addOpen && data && (

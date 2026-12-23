@@ -1,15 +1,19 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchCollectionPage, formatMoney, type CollectionRow } from "@figbloom/shared";
+import { ClassPages, ClassStep } from "../../components/ClassPages";
 import { PageHead } from "../../components/ConsoleShell";
+import { LearnerName, feesHint } from "../../components/LearnerName";
 import { ReportActions } from "../../components/report/ReportActions";
 import { ReportPeriodPicker, useReportPeriod } from "../../components/report/ReportPeriod";
 import { ReportTable } from "../../components/report/ReportTable";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
 import { useQuery } from "../../lib/queryCache";
+import { classPagesOf, pickedClass } from "../../lib/classPages";
 import { useTenantSession } from "../../lib/sessionContext";
-import { balancesSummary, feeBalancesSpec } from "./FeeBalancesReportView";
+import { balanceClassOf, balancesSummary, feeBalancesSpec, type BalanceRow } from "./FeeBalancesReportView";
+import { InvoiceModal } from "./InvoiceActions";
 import { countOf } from "./financeReportText";
 
 /** How many invoices one read of the Fees page's list asks for. The loop below reads every page, so this is a speed choice, not a limit. */
@@ -27,26 +31,45 @@ async function fetchAllCollectionRows(tenantId: string, termId: string): Promise
 
 /**
  * Fee balances report (admin/fee-balances): for the term chosen, who owes what, by class, largest balance first, with the class and school
- * totals. Print and CSV come from the same spec as the table (FeeBalancesReportView). The figures are the Fees page's own (same read, same
- * balance), so the two cannot disagree. Reading needs the Finance read right; the API decides, and its refusal is shown as said.
+ * totals, and a page per class to show one class at a time. A learner's name opens their invoice. Print and CSV come from the same spec as the
+ * table (FeeBalancesReportView), for the class shown or every class. The figures are the Fees page's own (same read, same balance), so the two
+ * cannot disagree. Reading needs the Finance read right; the API decides, and its refusal is shown as said.
  */
 export function FeeBalancesReport() {
   const { tenant } = useTenantSession();
   const period = useReportPeriod(tenant.id, "fee-balances");
   const { year, term } = period;
   const [onlyOwing, setOnlyOwing] = useState(true);
+  const [onlyClass, setOnlyClass] = useState<string | null>(null);
+  const [openRow, setOpenRow] = useState<BalanceRow | null>(null);
+  // a change made in a learner's invoice window is read again when the window closes
+  const [changed, setChanged] = useState(false);
 
   const rowsQ = useQuery(term ? [tenant.id, "fee-balances", "rows", term.id].join(":") : null, () => fetchAllCollectionRows(tenant.id, term!.id), { staleTime: 0 });
 
   const error = period.error ?? rowsQ.error;
   const loading = period.loading || (term !== null && rowsQ.loading);
   const rows = rowsQ.data;
-  const spec = useMemo(
-    () => (rows && year && term ? feeBalancesSpec({ rows, onlyOwing, country: tenant.country, yearLabel: year.label, termLabel: term.label }) : null),
-    [rows, onlyOwing, tenant.country, year, term],
+  // a page per class with a row on the list as it stands (only those who owe, or everyone billed)
+  const classPages = useMemo(
+    () => (rows ? classPagesOf(rows.filter((r) => !onlyOwing || r.paid < r.total), balanceClassOf) : []),
+    [rows, onlyOwing],
   );
-  const summary = useMemo(() => (rows ? balancesSummary(rows) : null), [rows]);
-  const unknown = rows ? rows.filter((r) => r.studentName === "Unknown learner").length : 0;
+  const cls = pickedClass(classPages, onlyClass);
+  const shownRows = useMemo(() => (rows && cls !== null ? rows.filter((r) => balanceClassOf(r) === cls) : rows), [rows, cls]);
+  const spec = useMemo(() => {
+    if (!rows || !year || !term) return null;
+    const s = feeBalancesSpec({ rows, onlyOwing, onlyClass: cls, country: tenant.country, yearLabel: year.label, termLabel: term.label });
+    // on the screen a learner's name opens their invoice; the sheet and the CSV keep the plain name
+    return {
+      ...s,
+      columns: s.columns.map((c) => (c.key === "name"
+        ? { ...c, render: (r: BalanceRow) => <LearnerName small name={r.name} hint={feesHint(r.name)} onOpen={() => setOpenRow(r)} /> }
+        : c)),
+    };
+  }, [rows, onlyOwing, cls, tenant.country, year, term]);
+  const summary = useMemo(() => (shownRows ? balancesSummary(shownRows) : null), [shownRows]);
+  const unknown = shownRows ? shownRows.filter((r) => r.studentName === "Unknown learner").length : 0;
 
   return (
     <>
@@ -58,7 +81,7 @@ export function FeeBalancesReport() {
           <ReportActions
             spec={error || loading ? null : spec}
             schoolName={tenant.name}
-            fileParts={[tenant.name, year?.label, term?.label, onlyOwing ? "fee balances" : "fees billed"]}
+            fileParts={[tenant.name, year?.label, term?.label, cls, onlyOwing ? "fee balances" : "fees billed"]}
             csvGroupLabel="Class"
             breakBetweenGroups
           />
@@ -76,6 +99,10 @@ export function FeeBalancesReport() {
               <span className="font-semibold">Only learners who owe</span>
             </label>
           </div>
+        )}
+
+        {!error && !loading && classPages.length > 1 && (
+          <ClassPages pages={classPages} value={cls} onChange={setOnlyClass} total={classPages.reduce((n, p) => n + p.count, 0)} label="Classes in the fee balances" />
         )}
 
         {!error && loading && <TableSkeleton rows={6} />}
@@ -96,7 +123,7 @@ export function FeeBalancesReport() {
             <p className="text-[13px]">
               {summary.invoices === 0
                 ? `Nothing has been billed for ${term.label} yet.`
-                : `${countOf(summary.owing, "learner")} of ${summary.invoices.toLocaleString("en-US")} billed for ${term.label} ${summary.owing === 1 ? "owes" : "owe"} ${formatMoney(summary.outstanding, tenant.country)} in all.`}
+                : `${countOf(summary.owing, "learner")} of ${summary.invoices.toLocaleString("en-US")} billed for ${term.label}${cls ? ` in ${cls}` : ""} ${summary.owing === 1 ? "owes" : "owe"} ${formatMoney(summary.outstanding, tenant.country)} in all.`}
             </p>
             {unknown > 0 && (
               <p role="note" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-4 py-3 text-[12.5px] leading-relaxed text-warn-ink">
@@ -105,17 +132,32 @@ export function FeeBalancesReport() {
             )}
             <ReportTable
               spec={spec}
-              rowKey={(r, gi, ri) => `${gi}:${ri}:${r.admissionNo}:${r.name}`}
+              rowKey={(r) => r.invoiceId}
               empty={{
                 title: summary.invoices === 0 ? "Nothing billed for this term yet" : "Nobody owes anything for this term",
                 body: summary.invoices === 0 ? "Run the term's billing from the Fees page, then come back." : "Untick “Only learners who owe” to list everyone billed.",
               }}
               minWidth="760px"
             />
+            <ClassStep pages={classPages} value={cls} onChange={setOnlyClass} />
             <p className="text-[12px] leading-relaxed text-ink-muted">{spec.note}</p>
           </>
         )}
       </div>
+
+      {openRow && term && (
+        <InvoiceModal
+          invoice={{ id: openRow.invoiceId, studentName: openRow.name, cls: openRow.cls, admissionNo: openRow.admissionNo || null }}
+          termName={year ? `${year.label} ${term.label}` : term.label}
+          tenantId={tenant.id}
+          country={tenant.country}
+          onClose={() => {
+            setOpenRow(null);
+            if (changed) { setChanged(false); rowsQ.retry(); }
+          }}
+          onChanged={() => setChanged(true)}
+        />
+      )}
     </>
   );
 }

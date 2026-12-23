@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { classPagesOf } from "../../lib/classPages";
 import { reportCsv, reportRowCount } from "../../lib/reportOutput";
 import {
-  NO_CLASS, amountText, breakdownClasses, breakdownColumns, breakdownGroups, breakdownSummary, feeBreakdownSpec, invoicesNotAddingUp,
+  NO_CLASS, amountText, breakdownClasses, classOf, breakdownColumns, breakdownGroups, breakdownSummary, feeBreakdownSpec, invoicesNotAddingUp,
   type BreakdownInvoice, type BreakdownLine,
 } from "./FeeBreakdownReportView";
 
@@ -78,6 +79,22 @@ describe("breakdownGroups", () => {
     const invoices = [inv({ cls: "Grade 2" }), inv({ cls: "Grade 3" }), inv({ cls: "Grade 3" })];
     expect(breakdownGroups(invoices, "fee", feeNameOf, "Grade 3").map((g) => [g.cls, g.rows.length])).toEqual([["Grade 3", 2]]);
     expect(breakdownClasses(invoices)).toEqual(["Grade 2", "Grade 3"]);
+  });
+
+  it("gives each row its invoice and class, so a learner's name on the screen opens their invoice", () => {
+    const a = inv({ cls: "Grade 2", name: "Akinyi" });
+    const b = inv({ cls: "—", name: "Nobody" });
+    const g = breakdownGroups([a, b], "fee", feeNameOf);
+    expect(g.flatMap((x) => x.rows.map((r) => [r.invoiceId, r.cls]))).toEqual([[a.id, "Grade 2"], [b.id, NO_CLASS]]);
+  });
+
+  it("has a class page for each class it lists, in the same order as its tables", () => {
+    const invoices = [inv({ cls: "Grade 10" }), inv({ cls: "—" }), inv({ cls: "Grade 2" }), inv({ cls: "Grade 2" })];
+    const pages = classPagesOf(invoices, classOf);
+    expect(pages.map((p) => [p.key, p.count])).toEqual([["Grade 2", 2], ["Grade 10", 1], [NO_CLASS, 1]]);
+    expect(pages.map((p) => p.key)).toEqual(breakdownGroups(invoices, "fee", feeNameOf).map((x) => x.cls));
+    // the key a page gives is the one the report keeps a class by
+    expect(breakdownGroups(invoices, "fee", feeNameOf, pages[2]!.key).map((x) => x.cls)).toEqual([NO_CLASS]);
   });
 
   it("adds up two lines of one fee and works out the balance, never below nothing", () => {

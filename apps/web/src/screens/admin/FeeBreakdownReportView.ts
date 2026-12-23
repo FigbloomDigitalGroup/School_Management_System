@@ -46,8 +46,12 @@ export interface BreakdownColumn {
 }
 
 export interface BreakdownRow {
+  /** The invoice the row is: a learner's name on the screen opens it. */
+  invoiceId: string;
   admissionNo: string;
   name: string;
+  /** The class the row is listed under ("No class" for none). */
+  cls: string;
   /** Amount per column key; a fee the learner was not billed is absent. */
   amounts: Map<string, number>;
   charges: number;
@@ -132,8 +136,10 @@ function toRow(inv: BreakdownInvoice, mode: BreakdownMode, feeNameOf: ReadonlyMa
     amounts.set(key, (amounts.get(key) ?? 0) + l.amount);
   }
   return {
+    invoiceId: inv.id,
     admissionNo: inv.admissionNo,
     name: inv.name,
+    cls: classOf(inv),
     amounts,
     charges: inv.charges,
     adjustments: inv.adjustments,
@@ -235,7 +241,7 @@ export function feeBreakdownSpec(input: {
     ].join(" Â· "),
     columns,
     groups: specGroups,
-    // the sheet writes these as one line ("Total — School fees: 112,500 · ..."): the learner count is in the class lines and above the table
+    // the sheet writes these as one line ("Total Â· School fees: 112,500 Â· ..."): the learner count is in the class lines and above the table
     totals: ["", "", ...sumOf(shown)],
     note: FEE_BREAKDOWN_NOTE,
     dense: true,

@@ -141,11 +141,15 @@ export interface CollectionRow {
 /**
  * One page of the term's invoices, by learner name, with the total that
  * matches. Search covers the learner's name, admission number and class.
+ * `cls` keeps one class: the class name exactly as the rows hold it ("—" for
+ * learners with no class).
  */
-export async function fetchCollectionPage(tenantId: string, termId: string, opts: { filter: CollectionFilter; query?: string; offset: number; limit: number }): Promise<{ rows: CollectionRow[]; total: number }> {
+export async function fetchCollectionPage(tenantId: string, termId: string, opts: { filter: CollectionFilter; query?: string; cls?: string | null; offset: number; limit: number }): Promise<{ rows: CollectionRow[]; total: number }> {
   // The API lists a term's invoices, not one page matched on the server: filter, search and page them here.
   const needle = (opts.query ?? "").trim().toLowerCase();
+  const cls = opts.cls ?? null;
   const matches = (await apiTermInvoiceRows(tenantId, termId))
+    .filter((r) => cls === null || r.cls === cls)
     .filter((r) => {
       if (opts.filter === "paid") return r.status === "paid";
       if (opts.filter === "owing") return r.status !== "paid";

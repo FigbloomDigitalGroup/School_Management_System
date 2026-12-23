@@ -12,8 +12,12 @@ import { compareClassNames, countOf, formatReportDate } from "./financeReportTex
 export const NO_CLASS = "No class";
 
 export interface BalanceRow {
+  /** The invoice the row is: a learner's name on the screen opens it. */
+  invoiceId: string;
   admissionNo: string;
   name: string;
+  /** The class the row is listed under ("No class" for none). */
+  cls: string;
   billed: number;
   paid: number;
   /** Billed less paid, never negative (as the Fees page's Balance column). */
@@ -33,10 +37,15 @@ export function statusLabel(r: Pick<BalanceRow, "status" | "paid" | "billed" | "
   return r.paid > 0 ? "Part paid" : "Nothing paid";
 }
 
+/** The class an invoice is listed under: its learner's class now, "No class" for none. */
+export const balanceClassOf = (r: Pick<CollectionRow, "cls">): string => (r.cls.trim() === "" || r.cls === "—" ? NO_CLASS : r.cls);
+
 function toRow(r: CollectionRow): BalanceRow {
   return {
+    invoiceId: r.id,
     admissionNo: r.admissionNo ?? "",
     name: r.studentName,
+    cls: balanceClassOf(r),
     billed: r.total,
     paid: r.paid,
     balance: balanceOf(r),
@@ -57,14 +66,17 @@ export interface BalanceGroup {
   balance: number;
 }
 
-/** The invoices as one group per class (classes in the order a school reads them), each largest balance first. `onlyOwing` leaves out those with nothing to pay. */
-export function balanceGroups(rows: readonly CollectionRow[], onlyOwing: boolean): BalanceGroup[] {
+/**
+ * The invoices as one group per class (classes in the order a school reads them), each largest balance first. `onlyOwing` leaves out those with
+ * nothing to pay; `onlyClass` keeps one class (as balanceClassOf names it).
+ */
+export function balanceGroups(rows: readonly CollectionRow[], onlyOwing: boolean, onlyClass: string | null = null): BalanceGroup[] {
   const byClass = new Map<string, BalanceRow[]>();
   for (const r of rows) {
     const row = toRow(r);
     if (onlyOwing && row.balance <= 0) continue;
-    const cls = r.cls.trim() === "" || r.cls === "—" ? NO_CLASS : r.cls;
-    byClass.set(cls, [...(byClass.get(cls) ?? []), row]);
+    if (onlyClass !== null && row.cls !== onlyClass) continue;
+    byClass.set(row.cls, [...(byClass.get(row.cls) ?? []), row]);
   }
   return [...byClass.entries()]
     .sort(([a], [b]) => compareClassNames(a, b, NO_CLASS))
@@ -95,6 +107,8 @@ export const FEE_BALANCES_NOTE =
 export function feeBalancesSpec(input: {
   rows: readonly CollectionRow[];
   onlyOwing: boolean;
+  /** One class (as balanceClassOf names it), or null for every class. */
+  onlyClass?: string | null;
   country: string;
   yearLabel: string;
   termLabel: string;
@@ -110,7 +124,7 @@ export function feeBalancesSpec(input: {
     { key: "due", header: "Due", text: (r) => formatReportDate(r.dueOn) },
     { key: "status", header: "Status", text: (r) => statusLabel(r, country) },
   ];
-  const groups = balanceGroups(input.rows, input.onlyOwing);
+  const groups = balanceGroups(input.rows, input.onlyOwing, input.onlyClass ?? null);
   const specGroups: ReportGroup<BalanceRow>[] = groups.map((g) => ({
     heading: g.cls,
     rows: g.rows,
@@ -121,7 +135,7 @@ export function feeBalancesSpec(input: {
   const balance = groups.reduce((n, g) => n + g.balance, 0);
   return {
     title: "Fee balances",
-    subtitle: `${input.yearLabel} ${input.termLabel}${input.onlyOwing ? " · learners who owe" : " · all learners billed"}`.trim(),
+    subtitle: `${input.yearLabel} ${input.termLabel}${input.onlyClass ? ` · ${input.onlyClass}` : ""}${input.onlyOwing ? " · learners who owe" : " · all learners billed"}`.trim(),
     columns,
     groups: specGroups,
     totals: ["", "", money(billed), money(paid), money(balance), "", ""],
