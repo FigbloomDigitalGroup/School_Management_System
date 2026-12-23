@@ -8,8 +8,9 @@ import { BASE, createFakeApi, type FakeApi, type FakeCall, type FakeReply, type 
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { ApiError } from "./errors";
 import {
-  GUARDIAN_IMPORT_COLUMNS, IMPORT_BATCH_ROWS, ImportRejectedError, LearnerPlacementError, apiAddGuardian, apiAddStaff, apiApplyGuardianImport, apiArchiveStaff,
-  apiFetchArchivedStaff, apiImportLearners, apiPreviewGuardianImport, apiRestoreStaff, classOfLearners, guardianImportTemplate, learnersCsv, peopleErrorText,
+  GUARDIAN_IMPORT_COLUMNS, IMPORT_BATCH_ROWS, ImportRejectedError, LEARNER_UPDATES_APPLY_TIMEOUT_MS, LEARNER_UPDATES_COLUMNS, LearnerPlacementError, apiAddGuardian, apiAddStaff,
+  apiApplyGuardianImport, apiApplyLearnerUpdatesImport, apiArchiveStaff, apiFetchArchivedStaff, apiImportLearners, apiPreviewGuardianImport, apiPreviewLearnerUpdatesImport,
+  apiRestoreStaff, classOfLearners, guardianImportTemplate, learnerUpdatesImportTemplate, learnersCsv, peopleErrorText,
   readableApiError, rosterLearnerFromApi, rosterStaffFromApi, type ImportLearnerRow,
 } from "./peopleApi";
 import { forgetApiSchools } from "./sessionApi";
@@ -814,5 +815,89 @@ describe("importing guardians", () => {
     expect(lines).toHaveLength(4);
     expect(lines[1]!.split(",").slice(1, 3)).toEqual(lines[2]!.split(",").slice(1, 3));
     expect(lines.every((l) => l.split(",").length === GUARDIAN_IMPORT_COLUMNS.length)).toBe(true);
+  });
+});
+
+describe("updating learners from a CSV file", () => {
+  const summary = { learners_changed: 3, unchanged_rows: 1, details_changed: 1, class_placed: 0, bus_set: 3, activities_added: 2, houses_allocated: 0 };
+  const checked = (over: Record<string, unknown> = {}): FakeReply => ({
+    body: {
+      preview: {
+        import_id: "lu-1", row_count: 4, valid_count: 4, error_count: 0, errors_truncated: false, errors: [], notices_truncated: false, notices: [],
+        groups: ["bus"], summary, sample: [], ...over,
+      },
+    },
+  });
+
+  it("sends the file as it is to the preview and hands back the API's reading of it, notices and all", async () => {
+    const csv = "admission_no,route,stop\n4501,Route 2,Kahawa";
+    boot({
+      [`POST ${P}/imports/learner-updates/preview`]: checked({
+        errors: [{ line: 3, message: "route Kahawa Road is not a route in this school" }], error_count: 1, valid_count: 3,
+        notices: [{ line: 0, message: "joining a paid activity does not add a charge to an invoice already billed" }],
+        sample: [{ line: 2, admission_no: "4501", full_name: "Brian Otieno", changes: ["Bus: Route 2, Kahawa stop, two way"] }],
+      }),
+    });
+    const out = await apiPreviewLearnerUpdatesImport(T, csv);
+    expect(api.callsTo(`POST ${P}/imports/learner-updates/preview`)[0]!.body).toEqual({ csv });
+    expect(out).toMatchObject({
+      import_id: "lu-1", error_count: 1, errors: [{ line: 3, message: "route Kahawa Road is not a route in this school" }],
+      notices: [{ line: 0, message: "joining a paid activity does not add a charge to an invoice already billed" }], groups: ["bus"], summary,
+      sample: [{ line: 2, admission_no: "4501", full_name: "Brian Otieno", changes: ["Bus: Route 2, Kahawa stop, two way"] }],
+    });
+    expect(writes()).toEqual(["POST /imports/learner-updates/preview"]);
+  });
+
+  it("applies a checked file by its id, and waits up to two minutes for it (the preview keeps the usual limit)", async () => {
+    const spy = vi.spyOn(globalThis, "setTimeout");
+    const delays = () => spy.mock.calls.map((c) => c[1]);
+    try {
+      boot({
+        [`POST ${P}/imports/learner-updates/preview`]: checked(),
+        [`POST ${P}/imports/learner-updates/apply`]: { body: { result: { import_id: "lu-1", ...summary, replayed: false } } },
+      });
+      await apiPreviewLearnerUpdatesImport(T, "admission_no,route,stop\n4501,Route 2,Kahawa");
+      expect(delays()).not.toContain(LEARNER_UPDATES_APPLY_TIMEOUT_MS);
+      const out = await apiApplyLearnerUpdatesImport(T, "lu-1");
+      expect(api.callsTo(`POST ${P}/imports/learner-updates/apply`)[0]!.body).toEqual({ import_id: "lu-1" });
+      expect(out).toEqual({ import_id: "lu-1", ...summary, replayed: false });
+      expect(LEARNER_UPDATES_APPLY_TIMEOUT_MS).toBe(120_000);
+      expect(delays()).toContain(120_000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("reads a refused file in words, and a school that changed since the check as the API says it", async () => {
+    boot({ [`POST ${P}/imports/learner-updates/preview`]: refused("validation_error", 400, "This file would make 650 changes; the most in one file is 500. Split it into smaller files.") });
+    const err = await apiPreviewLearnerUpdatesImport(T, "admission_no,class\n1,Grade 3").catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 400 });
+    expect(peopleErrorText(err)).toContain("Split it into smaller files.");
+
+    boot({ [`POST ${P}/imports/learner-updates/apply`]: refused("conflict", 409, "The school's records changed since the preview (line 2: learner 4501 is archived); preview the file again") });
+    const changed = await apiApplyLearnerUpdatesImport(T, "lu-1").catch((e: unknown) => e);
+    expect(changed).toMatchObject({ status: 409 });
+    expect(peopleErrorText(changed)).toContain("preview the file again");
+  });
+
+  it("gives a template with every column in the order the API reads them, and two example rows", () => {
+    const lines = learnerUpdatesImportTemplate().split("\n");
+    const all = ["admission_no", ...LEARNER_UPDATES_COLUMNS.details, ...LEARNER_UPDATES_COLUMNS.class, ...LEARNER_UPDATES_COLUMNS.bus, ...LEARNER_UPDATES_COLUMNS.activities, ...LEARNER_UPDATES_COLUMNS.house];
+    expect(lines[0]).toBe(all.join(","));
+    expect(lines[0]).toBe(
+      "admission_no,full_name,gender,date_of_birth,boarding,new_admission,home_address,home_landmark,home_lat,home_lng,birth_cert_no,upi_no,nationality,religion,previous_school,class,route,stop,trip,activities,house,bed",
+    );
+    expect(lines).toHaveLength(3);
+    expect(lines.slice(1).map((l) => l.split(",")[0])).toEqual(["4501", "4502"]);
+  });
+
+  it("gives the bus-only template for the Fleet page: admission_no, route, stop and trip, and nothing else", () => {
+    const lines = learnerUpdatesImportTemplate(["bus"]).split("\n");
+    expect(lines[0]).toBe("admission_no,route,stop,trip");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toBe("4501,Route 2,Kahawa,two way");
+    expect(lines.every((l) => l.split(",").length === 4)).toBe(true);
+    // an empty choice is the full template, not an empty one
+    expect(learnerUpdatesImportTemplate([])).toBe(learnerUpdatesImportTemplate());
   });
 });

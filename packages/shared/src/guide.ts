@@ -23,7 +23,7 @@ import type { ClassLevel, Tenant } from "./types";
 export const PAGE_ABOUT: Record<string, string> = {
   // the school's admin console
   "admin": "The overview for full admins: what needs you, attendance by class today and fee collection this term. Someone holding only some admin areas sees a list of their areas instead.",
-  "admin/people": "Learners, staff and parents: add a learner, import learners and their guardians from CSV files, add staff and guardians, open anyone's card to edit their details, documents and sign-in, give a staff member admin areas, archive a learner who has left.",
+  "admin/people": "Learners, staff and parents: add a learner, import learners and their guardians from CSV files, update learners already on the roll from a CSV file (details, class, bus, activities, boarding house), add staff and guardians, open anyone's card to edit their details, documents and sign-in, give a staff member admin areas, archive a learner who has left.",
   "admin/classes": "Create classes (every year crossed with every stream you list), set each class's teacher, and promote a class to the next year at the end of the year.",
   "admin/subjects": "Tick the learning areas the school teaches (each becomes a subject for the right grades), add a subject of your own, and pick who teaches each subject in each class.",
   "admin/courses": "Higher education only: semesters, the course catalogue and section rosters.",
