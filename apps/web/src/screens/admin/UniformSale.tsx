@@ -11,13 +11,14 @@ import { Skeleton } from "../../components/ui/Skeleton";
 import { invalidate, useQuery } from "../../lib/queryCache";
 import { UNIFORM_INVOICE_NOTE, filterItems, itemAudience, itemLabel, splitByActive, uniformKey } from "./UniformPricesView";
 import {
-  EMPTY_DRAFT, bumped, draftLines, draftSummary, keyForSale, refusalHint, saleFingerprint, saleRequestLines, saleRows, salesSummary, sellLabel, soldMessage,
-  voidedMessage, withQuantity, type QuantityDraft, type SaleKey,
+  EMPTY_DRAFT, bumped, draftLines, draftSummary, keyForSale, learnerItemsNote, noItemsText, refusalHint, saleFingerprint, saleRequestLines, saleRows, salesSummary,
+  sellLabel, soldMessage, voidedMessage, withQuantity, type QuantityDraft, type SaleKey,
 } from "./UniformSaleView";
 
 /**
  * Sell uniform (API build; opened from a learner's row on the Fees page): pick items and sizes from the school's price list and a quantity for
- * each, see what they come to, and add them to the learner's invoice for the current term. The amount is the price list's price times the quantity:
+ * each, see what they come to, and add them to the learner's invoice for the current term. Only the items this learner can be sold are listed:
+ * those for every learner and those for the learner's year group (their class this year), as the API's `learner_id` filter gives them. The amount is the price list's price times the quantity:
  * nobody types one. Below it, the uniform already sold on this invoice, each with Cancel sale. The API's refusals are shown as they are said,
  * above all "Bill the term for this learner first" (the learner has no invoice for the term yet).
  *
@@ -32,8 +33,14 @@ export function SellUniformModal({ invoice, tenantId, country, onClose, onChange
   /** After a sale or a cancelled sale: the Fees page behind reads its figures again. The window stays open. */
   onChanged: () => void;
 }) {
-  const itemsQ = useQuery(uniformKey(tenantId, "items"), () => apiListUniformItems({}, tenantId), { staleTime: 0 });
   const invoiceQ = useQuery(uniformKey(tenantId, "invoice", invoice.id), () => apiFetchInvoiceForSale(invoice.id, tenantId), { staleTime: 0 });
+  const learnerId = invoiceQ.data?.learner_id ?? null;
+  // only what this learner can be sold: the items for every learner and for their year group (the API decides from their class this year)
+  const itemsQ = useQuery(
+    learnerId ? uniformKey(tenantId, "items", "for", learnerId) : null,
+    () => apiListUniformItems({ active: true, learnerId: learnerId! }, tenantId),
+    { staleTime: 0 },
+  );
   const salesQ = useQuery(uniformKey(tenantId, "sales", invoice.id), () => apiListUniformSales({ invoiceId: invoice.id }, tenantId), { staleTime: 0 });
   const groupsQ = useQuery(uniformKey(tenantId, "year-groups"), () => fetchSchoolYearGroups(tenantId), { staleTime: 10 * 60_000 });
 
@@ -50,7 +57,9 @@ export function SellUniformModal({ invoice, tenantId, country, onClose, onChange
   const shown = useMemo(() => filterItems(onSale, search), [onSale, search]);
   const lines = useMemo(() => draftLines(draft, onSale), [draft, onSale]);
   const rows = useMemo(() => saleRows(salesQ.data ?? []), [salesQ.data]);
-  const learnerId = invoiceQ.data?.learner_id ?? null;
+  // read only when nothing fits the learner, to tell "nothing for this year group" from "nothing on the price list"
+  const allQ = useQuery(itemsQ.data && onSale.length === 0 ? uniformKey(tenantId, "items") : null, () => apiListUniformItems({}, tenantId), { staleTime: 0 });
+  const priceListHasItems = allQ.data ? splitByActive(allQ.data).onSale.length > 0 : true;
   const groups = groupsQ.data ?? [];
   const hint = failure ? refusalHint(failure) : null;
   const loadError = itemsQ.error ?? invoiceQ.error ?? salesQ.error;
@@ -138,9 +147,9 @@ export function SellUniformModal({ invoice, tenantId, country, onClose, onChange
           </p>
         )}
 
-        {!loadError && (itemsQ.loading || invoiceQ.loading) && <Skeleton className="h-40 w-full" />}
+        {!loadError && (itemsQ.loading || invoiceQ.loading || !itemsQ.data) && <Skeleton className="h-40 w-full" />}
 
-        {!loadError && !itemsQ.loading && (
+        {!loadError && !itemsQ.loading && itemsQ.data && (
           <section aria-label="Price list" className="grid gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-small font-semibold">Choose items</h3>
@@ -152,10 +161,11 @@ export function SellUniformModal({ invoice, tenantId, country, onClose, onChange
                 className="w-44 rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small outline-none"
               />
             </div>
+            <p className="text-[12px] text-ink-muted">{learnerItemsNote(invoice.cls)}</p>
             {onSale.length === 0 ? (
-              <p role="note" className="rounded-lg border border-line bg-sunken px-4 py-3 text-[13px] leading-relaxed">
-                Nothing is on the uniform price list yet. Add the items the school sells under Uniform prices on the Fees page.
-              </p>
+              allQ.loading ? <Skeleton className="h-12 w-full" /> : (
+                <p role="note" className="rounded-lg border border-line bg-sunken px-4 py-3 text-[13px] leading-relaxed">{noItemsText(invoice.cls, priceListHasItems)}</p>
+              )
             ) : (
               <div className="max-h-[38vh] overflow-auto rounded-lg border border-line">
                 <table className="w-full min-w-[520px] border-collapse text-left text-[13px]">

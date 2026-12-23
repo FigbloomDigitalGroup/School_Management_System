@@ -12879,6 +12879,59 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/finance/reports/discounts:
+    get:
+      tags:
+        - finance
+      summary: Every discount given on a term's invoices
+      description: "The Fee discounts report (migration 198): every discount (`financeGiveInvoiceDiscount`) on the term's
+        live invoices, with the learner, their class in the term's academic year, when it was given (and the school's
+        own day of it), who gave it, the invoice's fees, the amount, the percentage when it was given as one, the
+        invoice's total before and after, and the reason; by year group and class, then learner. Other changes of the
+        total (`financeAdjustInvoice`) are not discounts and are not listed. Discounts on invoices voided later are left
+        out and counted in `voided_left_out`. Permission: `resource.finance.read` (the bursar too)."
+      operationId: financeDiscountReport
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: term_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - discount_report
+                properties:
+                  discount_report:
+                    $ref: "#/components/schemas/FinanceDiscountReport"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/reports/activities:
     get:
       tags:
@@ -13420,8 +13473,9 @@ paths:
       summary: Adjust an invoice total
       description: "Sets a new total (whole shillings) with a reason, recorded as an append-only adjustment.
         `expected_total_minor` must equal the current total (409 otherwise), so a concurrent change is never
-        overwritten. The new total cannot be below what is paid or charged. Waivers, discounts and bursaries are not
-        product features: this is the only correction."
+        overwritten. The new total cannot be below what is paid or charged. For a waiver, a bursary or a correction; a
+        discount on the fees has its own operation (`financeGiveInvoiceDiscount`, migration 198), written to the same
+        record and marked as a discount."
       operationId: financeAdjustInvoice
       security:
         - bearerAuth: []
@@ -13450,6 +13504,73 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/FinanceAdjustInvoiceRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - invoice
+                properties:
+                  invoice:
+                    $ref: "#/components/schemas/FinanceInvoice"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/finance/invoices/{invoiceId}/discounts:
+    post:
+      tags:
+        - finance
+      summary: Give a discount on an invoice's fees
+      description: "A discount on one term's invoice (migration 198): `amount_minor` (whole shillings) or `percent` of the
+        invoice's fees (more than 0, at most 100, two decimals at most; the amount is that share of the fees rounded to
+        the nearest whole shilling), exactly one of the two, and a reason. The fees are the invoice's fee lines
+        (`lines_minor`): charges added on top (uniform, a lost book) are never discounted, and the discounts on one
+        invoice together never come to more than its fees (400). It lowers the total and is recorded as an append-only
+        adjustment marked `kind: discount`, with the rules of `financeAdjustInvoice`: `expected_total_minor` must equal
+        the current total (409 otherwise), a voided invoice cannot change (409), and the new total cannot be below what
+        is paid or charged (400). One invoice only: the next term is billed in full. School administrators only
+        (`resource.finance.administer`): the bursar reads discounts (`financeDiscountReport`) but cannot give one."
+      operationId: financeGiveInvoiceDiscount
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.finance.administer
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: invoiceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceGiveInvoiceDiscountRequest"
       responses:
         "200":
           description: OK
@@ -30420,7 +30541,10 @@ paths:
         - finance
       summary: List the uniform price list
       description: "Every item and size the school sells, by name and size. `active=true` lists only what can be sold now,
-        `active=false` only deactivated items. Not paged (a price list holds at most 500 items). Permissions:
+        `active=false` only deactivated items. `learner_id` keeps only what that learner may be sold: the items for every
+        learner and those for the learner's own year group in the current term's academic year (the rule a sale applies);
+        a learner in no class this year, or a school with no current term, gets the items for every learner only; 404
+        when the learner does not exist. Not paged (a price list holds at most 500 items). Permissions:
         `resource.finance.read` to read, `resource.finance.write` to sell, void a sale and manage the price list (school
         administrators and holders of the Fees admin area). Manual charges of any amount stay
         `resource.finance.administer`."
@@ -30444,6 +30568,13 @@ paths:
           required: false
           schema:
             type: boolean
+        - name: learner_id
+          in: query
+          required: false
+          description: Only the items this learner may be sold (every learner's, and their own year group's this year).
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: OK
@@ -39810,6 +39941,8 @@ components:
         - reason
         - created_by
         - created_at
+        - kind
+        - discount_percent
       properties:
         id:
           type: string
@@ -39830,6 +39963,20 @@ components:
         created_at:
           type: string
           format: date-time
+        kind:
+          type:
+            - string
+            - "null"
+          enum:
+            - discount
+            - null
+          description: "`discount` for a discount on the fees (migration 198); null for any other change of the total."
+        discount_percent:
+          type:
+            - number
+            - "null"
+          description: The percentage of the fees a discount was given as; null when it was given as an amount, and on
+            every change that is not a discount.
     FinanceInvoiceDetail:
       type: object
       additionalProperties: false
@@ -42146,6 +42293,144 @@ components:
         - new_total_minor
         - reason
       additionalProperties: false
+    FinanceGiveInvoiceDiscountRequest:
+      type: object
+      properties:
+        expected_total_minor:
+          type: integer
+          minimum: 0
+          maximum: 100000000000
+        amount_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000000000
+        percent:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 100
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+      required:
+        - expected_total_minor
+        - reason
+      additionalProperties: false
+    FinanceDiscountReport:
+      type: object
+      additionalProperties: false
+      required:
+        - term_id
+        - academic_year_id
+        - discounts
+        - totals
+        - voided_left_out
+      properties:
+        term_id:
+          type: string
+          format: uuid
+        academic_year_id:
+          type: string
+          format: uuid
+        discounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceDiscountReportRow"
+        totals:
+          type: object
+          additionalProperties: false
+          required:
+            - discounts
+            - learners
+            - discount_minor
+          properties:
+            discounts:
+              type: integer
+            learners:
+              type: integer
+            discount_minor:
+              type: integer
+              description: Money in minor units (cents; 100 = KES 1). Never a float.
+        voided_left_out:
+          type: integer
+          description: Discounts on invoices of the term that were voided later; not listed and not in the totals.
+    FinanceDiscountReportRow:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - invoice_id
+        - learner_id
+        - admission_no
+        - full_name
+        - class_name
+        - form_level
+        - given_at
+        - given_on
+        - given_by
+        - given_by_name
+        - fees_minor
+        - discount_minor
+        - percent
+        - from_total_minor
+        - to_total_minor
+        - reason
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The discount (its adjustment record).
+        invoice_id:
+          type: string
+          format: uuid
+        learner_id:
+          type: string
+          format: uuid
+        admission_no:
+          type: string
+        full_name:
+          type: string
+        class_name:
+          type:
+            - string
+            - "null"
+          description: The learner's class in the term's academic year; null when they had none.
+        form_level:
+          type:
+            - integer
+            - "null"
+        given_at:
+          type: string
+          format: date-time
+        given_on:
+          type: string
+          format: date
+          description: The school's own day the discount was given.
+        given_by:
+          type: string
+          format: uuid
+        given_by_name:
+          type:
+            - string
+            - "null"
+          description: The staff name of who gave it, else their account name; null when neither has one.
+        fees_minor:
+          type: integer
+          description: The invoice's fees (its fee lines) now, in minor units.
+        discount_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float.
+        percent:
+          type:
+            - number
+            - "null"
+          description: The percentage of the fees it was given as; null when it was given as an amount.
+        from_total_minor:
+          type: integer
+        to_total_minor:
+          type: integer
+        reason:
+          type: string
     FinanceRecordPaymentRequest:
       type: object
       properties:

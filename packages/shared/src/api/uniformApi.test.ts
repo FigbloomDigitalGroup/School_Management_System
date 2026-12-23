@@ -65,6 +65,13 @@ describe("the uniform price list on the API", () => {
     expect(api.callsTo(`GET ${F}/uniform/items`).map((c) => c.query.get("active"))).toEqual([null, "true", "false"]);
   });
 
+  it("asks for only what one learner may be sold when a learner is named (the Sell uniform window)", async () => {
+    boot({ [`GET ${F}/uniform/items`]: { body: { uniform_items: [item()] } } });
+    await apiListUniformItems({ active: true, learnerId: L1 });
+    await apiListUniformItems({ learnerId: L1 });
+    expect(api.callsTo(`GET ${F}/uniform/items`).map((c) => [c.query.get("active"), c.query.get("learner_id")])).toEqual([["true", L1], [null, L1]]);
+  });
+
   it("creates an item with the name and size trimmed, a blank size as none, and the price in cents", async () => {
     boot({ [`POST ${F}/uniform/items`]: { status: 201, body: { uniform_item: item() } } });
     expect((await apiCreateUniformItem({ name: "  Track suit ", sizeLabel: " 32-34 ", priceCents: 280_000, appliesTo: "all" })).price_minor).toBe(280_000);
