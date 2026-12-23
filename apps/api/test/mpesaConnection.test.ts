@@ -175,7 +175,9 @@ describe("a school's own M-Pesa connection", () => {
         () => decryptConnectionSecret({ mpesaCredentialsKey: KEY }, { ...where, tenantId: "22222222-2222-4222-8222-222222222222" }, sealed),
         () => decryptConnectionSecret({ mpesaCredentialsKey: KEY }, { ...where, field: "consumer_key" }, sealed),
         () => decryptConnectionSecret({ mpesaCredentialsKey: KEY + "x" }, where, sealed),
-        () => decryptConnectionSecret({ mpesaCredentialsKey: KEY }, where, sealed.slice(0, -2) + "AA"),
+        // Damage one character that is all data (the second-last one): overwriting the last two with a fixed "AA" left the value
+        // unchanged whenever it already ended in "AA" (about 1 run in 256), and the decrypt then succeeded.
+        () => decryptConnectionSecret({ mpesaCredentialsKey: KEY }, where, sealed.slice(0, -2) + (sealed.at(-2) === "A" ? "B" : "A") + sealed.slice(-1)),
         () => decryptConnectionSecret({ mpesaCredentialsKey: KEY }, where, "not-a-sealed-value"),
         () => decryptConnectionSecret({ mpesaCredentialsKey: KEY }, where, ""),
       ];
