@@ -14,7 +14,7 @@ unzipped with the browser's own `DecompressionStream`, no library). An old binar
 |---|---|---|
 | Students and parents | `admission_no` and `guardian_1_name` | name, gender, class, day/boarder, date of birth, religion, status, balance, guardians 1-5 |
 | Detailed invoice ledger | `ADM No`, `Student Name` and `<item> (Billed)` columns | each learner's billed items (activities, bus charges) and the invoice balance |
-| Transport report | `ADM`, `Route / Stage`, `Way` | each rider's stage (a list of areas) and one way / both ways |
+| Transport report | `ADM` (or the same column renamed `ADM No`, `admission_no`, `Admission No`, `admission_number` or `Admission Number`), `Route / Stage`, `Way` | each rider's stage (a list of areas) and one way / both ways |
 
 ## The four steps
 
