@@ -1489,7 +1489,12 @@ paths:
       summary: Invite a staff member
       description: Issues a single-use, expiring (72 h), revocable invitation. A school administrator invites
         teacher/staff/driver for their own school; inviting a school_admin is a super-administrator act. Requires
-        `identity.accounts.manage`.
+        `identity.accounts.manage`. Send `email`, or, for a driver only (migration 204), `phone` (a Kenyan mobile)
+        and optionally `staff_id` (the driver's staff record, linked on acceptance). A phone invitation's link is
+        TEXTED through Celcom and its code is never returned; once texted it replaces any open invitation to that
+        number or from that staff record. When the text cannot go the invitation is revoked, nothing is replaced,
+        and the call fails, 400 (not a Kenyan mobile), 409 (the school's texts for this month are used up) or 503
+        (texts not set up, or Celcom refused).
       operationId: accountsCreateInvitation
       security:
         - bearerAuth: []
@@ -1513,13 +1518,20 @@ paths:
               type: object
               additionalProperties: false
               required:
-                - email
                 - role
               properties:
                 email:
                   type: string
                   minLength: 3
                   maxLength: 254
+                phone:
+                  type: string
+                  minLength: 7
+                  maxLength: 20
+                staff_id:
+                  type: string
+                  format: uuid
+                  pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
                 role:
                   type: string
                   enum:
@@ -1566,12 +1578,20 @@ paths:
                         format: date-time
                       delivery:
                         type: string
+                        description: sms_sent for a phone invitation (its link was texted)
                         enum:
                           - sent
                           - not_configured
+                          - failed
+                          - sms_sent
                       token:
                         type: string
-                        description: Returned ONCE, only when delivery is not_configured; never logged
+                        description: Returned ONCE, only when delivery is not_configured; never logged; never for a phone invitation
+                      phone_hint:
+                        type:
+                          - string
+                          - "null"
+                        description: A phone invitation only, the number with all but its last three digits hidden (***678)
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -1580,6 +1600,12 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          description: A phone invitation could not be texted (texts are not set up, or Celcom refused); the invitation was revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/tenants/{tenantId}/invitations/{invitationId}/revoke:
     post:
       tags:
@@ -2263,6 +2289,15 @@ paths:
                       - string
                       - "null"
                     format: uuid
+                  login_id:
+                    type: string
+                    description: A driver invited by phone (migration 204) only, the DR- login ID the acceptance made, shown once
+                  school_code:
+                    type: string
+                    description: With login_id, the school code (the school's slug) to sign in with
+                  login_id_texted:
+                    type: boolean
+                    description: With login_id, whether the login ID was also texted to the driver
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  acceptInviteLink, apiInviteStaff, apiIssueMemberReset, apiListGuardianInvitations, apiRevokeStaffInvitation, fetchLearnerGuardians,
+  acceptInviteLink, apiInviteDriverByPhone, apiInviteStaff, apiIssueMemberReset, apiListGuardianInvitations, apiRevokeStaffInvitation, fetchLearnerGuardians,
   resetPasswordLink, userMessage, type GuardianInvitation, type InvitationSent, type LearnerGuardianContact, type RosterStaff, type StaffInviteRole,
 } from "@figbloom/shared";
 import { GuardianInviteControl, OneTimeValue } from "../../components/learners/GuardianInvite";
@@ -10,6 +10,7 @@ import { Modal } from "../../components/ui/Modal";
 import { Skeleton } from "../../components/ui/Skeleton";
 import type { ToastFn } from "../../components/ui/Toast";
 import { useAsync } from "../../lib/useAsync";
+import { defaultStaffInviteMethod, staffInviteMethods, textedInviteNote, type StaffInviteMethod } from "./StaffInviteMethod";
 
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const shortTime = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -98,14 +99,21 @@ export function InviteGuardiansApiModal({ tenantId, students, onClose, toast }: 
  * address, not by the school choosing a password. A record that already has a sign-in can have a one-time password-reset link made. Either
  * link is shown once, for the school to hand over, because a local API sends no e-mail.
  *
- * What the API cannot do: list open staff invitations, and join the sign-in someone makes to this record (nothing says which sign-in
- * accepted, so the record's `userId` has to be set by hand). The text below says so.
+ * A DRIVER can also be invited by text message (apps/api migration 204): the link is texted to their phone, no code is shown, and the
+ * sign-in they make is joined to this record. They sign in with the school code, the DR- login ID they are given and their password.
+ *
+ * What the API cannot do: list open staff invitations, and join the sign-in an e-mail invitation makes to this record (nothing says which
+ * sign-in accepted, so the record's `userId` has to be set by hand). The text below says so.
  */
 export function StaffSignInSection({ tenantId, staff, toast }: { tenantId: string; staff: RosterStaff; toast: ToastFn }) {
   const origin = window.location.origin;
+  const methods = staffInviteMethods(staff.role);
+  const [method, setMethod] = useState<StaffInviteMethod>(() => defaultStaffInviteMethod({ role: staff.role, email: staff.email ?? null, phone: staff.phone ?? null }));
   const [email, setEmail] = useState(staff.email ?? "");
+  const [phone, setPhone] = useState(staff.phone ?? "");
   const [busy, setBusy] = useState(false);
   const [invite, setInvite] = useState<(InvitationSent & { email: string }) | null>(null);
+  const [texted, setTexted] = useState<{ id: string; expiresAt: string; phoneHint: string | null } | null>(null);
   const [reset, setReset] = useState<{ token: string; expiresAt: string } | null>(null);
 
   if (staff.role === "school_admin") {
@@ -130,12 +138,26 @@ export function StaffSignInSection({ tenantId, staff, toast }: { tenantId: strin
     }
   }
 
-  async function cancelInvite() {
-    if (!invite) return;
+  async function sendText() {
+    if (!phone.trim()) { toast("A phone number is required.", "error"); return; }
     setBusy(true);
     try {
-      await apiRevokeStaffInvitation(tenantId, invite.id);
+      setTexted(await apiInviteDriverByPhone({ tenantId, phone: phone.trim(), staffId: staff.id, fullName: staff.full_name }));
+    } catch (err) {
+      toast(`Could not invite ${staff.full_name}: ${userMessage(err)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelInvite() {
+    const id = invite?.id ?? texted?.id;
+    if (!id) return;
+    setBusy(true);
+    try {
+      await apiRevokeStaffInvitation(tenantId, id);
       setInvite(null);
+      setTexted(null);
       toast("Invitation cancelled.");
     } catch (err) {
       toast(`Could not cancel: ${userMessage(err)}`, "error");
@@ -170,8 +192,26 @@ export function StaffSignInSection({ tenantId, staff, toast }: { tenantId: strin
             />
           )}
         </div>
+      ) : method === "sms" ? (
+        <div className="mt-1 grid gap-2.5">
+          {methods.length > 1 && <InviteMethodChoice methods={methods} method={method} disabled={busy || Boolean(texted)} onChange={setMethod} />}
+          <p className="text-[12.5px] leading-relaxed text-ink-muted">
+            No sign-in yet. We text them a link: they open it, choose a password and get a driver login ID. They sign in with the school code, that login ID and their
+            password. The invitation works once and ends in 3 days.
+          </p>
+          <TextField id="staff-invite-phone" type="tel" label="Phone number" placeholder="e.g. 0712 345 678" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <div className="flex flex-wrap gap-2">
+            <Button variant={texted ? "secondary" : "primary"} disabled={busy || !phone.trim()} onClick={() => void sendText()}>
+              {busy ? "Sending…" : texted ? "Send again" : "Text the invitation"}
+            </Button>
+            {texted && <Button disabled={busy} onClick={() => void cancelInvite()}>Cancel invitation</Button>}
+          </div>
+          {texted && <p role="status" className="text-[12.5px] text-ink-muted">{textedInviteNote(texted.phoneHint, shortDate(texted.expiresAt))}</p>}
+          <p className="text-[12px] leading-relaxed text-ink-faint">When they accept, their sign-in is joined to this record. Each text counts towards the school&apos;s texts for the month.</p>
+        </div>
       ) : (
         <div className="mt-1 grid gap-2.5">
+          {methods.length > 1 && <InviteMethodChoice methods={methods} method={method} disabled={busy || Boolean(invite)} onChange={setMethod} />}
           <p className="text-[12.5px] leading-relaxed text-ink-muted">
             No sign-in yet. Invite them by e-mail: they follow the link, choose a password and sign in with that address. The invitation works once and ends in 3 days.
           </p>
@@ -197,5 +237,29 @@ export function StaffSignInSection({ tenantId, staff, toast }: { tenantId: strin
         </div>
       )}
     </section>
+  );
+}
+
+/** "By text message" / "By e-mail", for a member of staff who can be invited either way (a driver). */
+function InviteMethodChoice({ methods, method, disabled, onChange }: {
+  methods: StaffInviteMethod[]; method: StaffInviteMethod; disabled: boolean; onChange: (m: StaffInviteMethod) => void;
+}) {
+  const label: Record<StaffInviteMethod, string> = { sms: "By text message", email: "By e-mail" };
+  return (
+    <div role="radiogroup" aria-label="Invite by" className="flex flex-wrap gap-1.5">
+      {methods.map((m) => (
+        <button
+          key={m}
+          type="button"
+          role="radio"
+          aria-checked={method === m}
+          disabled={disabled}
+          onClick={() => onChange(m)}
+          className={`rounded-md border px-3 py-1.5 text-[12.5px] disabled:opacity-60 ${method === m ? "border-forest bg-forest font-semibold text-white" : "border-line bg-white text-ink-muted hover:border-forest"}`}
+        >
+          {label[m]}
+        </button>
+      ))}
+    </div>
   );
 }

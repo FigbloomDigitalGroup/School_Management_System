@@ -120,9 +120,13 @@ function FooterLinks() {
   );
 }
 
-/** A member of staff: sets their name and password. */
+/**
+ * A member of staff: sets their name and password. A driver invited by text message (apps/api migration 204) gets an account with no
+ * e-mail address: the page then shows their driver login ID and the school code once, as for a parent invited by text.
+ */
 function StaffInvite({ token, onOtherCode }: { token: string; onOtherCode: () => void }) {
   const nav = useNavigate();
+  const [done, setDone] = useState<{ loginId: string; schoolCode: string; texted: boolean } | null>(null);
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
@@ -143,8 +147,14 @@ function StaffInvite({ token, onOtherCode }: { token: string; onOtherCode: () =>
     setError("");
     setBusy(true);
     try {
-      await apiAcceptInvitation({ token, password, fullName });
-      nav("/signin?invited=1", { replace: true });
+      const r = await apiAcceptInvitation({ token, password, fullName });
+      if (r.loginId) {
+        setPassword("");
+        setAgain("");
+        setDone({ loginId: r.loginId, schoolCode: r.schoolCode ?? "", texted: r.loginIdTexted === true });
+      } else {
+        nav("/signin?invited=1", { replace: true });
+      }
     } catch (err) {
       setError(
         isApiError(err) && err.code === "unauthorized"
@@ -154,6 +164,10 @@ function StaffInvite({ token, onOtherCode }: { token: string; onOtherCode: () =>
     } finally {
       setBusy(false);
     }
+  }
+
+  if (done) {
+    return <PhoneAccountDone {...done} onSignIn={() => nav("/signin?invited=1", { replace: true })} />;
   }
 
   return (

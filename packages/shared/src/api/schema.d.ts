@@ -607,7 +607,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a staff member
-         * @description Issues a single-use, expiring (72 h), revocable invitation. A school administrator invites teacher/staff/driver for their own school; inviting a school_admin is a super-administrator act. Requires `identity.accounts.manage`.
+         * @description Issues a single-use, expiring (72 h), revocable invitation. A school administrator invites teacher/staff/driver for their own school; inviting a school_admin is a super-administrator act. Requires `identity.accounts.manage`. Send `email`, or, for a driver only (migration 204), `phone` (a Kenyan mobile) and optionally `staff_id` (the driver's staff record, linked on acceptance). A phone invitation's link is TEXTED through Celcom and its code is never returned; once texted it replaces any open invitation to that number or from that staff record. When the text cannot go the invitation is revoked, nothing is replaced, and the call fails, 400 (not a Kenyan mobile), 409 (the school's texts for this month are used up) or 503 (texts not set up, or Celcom refused).
          */
         post: operations["accountsCreateInvitation"];
         delete?: never;
@@ -17796,7 +17796,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    email: string;
+                    email?: string;
+                    phone?: string;
+                    /** Format: uuid */
+                    staff_id?: string;
                     /** @enum {string} */
                     role: "school_admin" | "teacher" | "staff" | "driver";
                     full_name?: string;
@@ -17818,10 +17821,15 @@ export interface operations {
                             role: "school_admin" | "teacher" | "staff" | "driver";
                             /** Format: date-time */
                             expires_at: string;
-                            /** @enum {string} */
-                            delivery: "sent" | "not_configured";
-                            /** @description Returned ONCE, only when delivery is not_configured; never logged */
+                            /**
+                             * @description sms_sent for a phone invitation (its link was texted)
+                             * @enum {string}
+                             */
+                            delivery: "sent" | "not_configured" | "failed" | "sms_sent";
+                            /** @description Returned ONCE, only when delivery is not_configured; never logged; never for a phone invitation */
                             token?: string;
+                            /** @description A phone invitation only, the number with all but its last three digits hidden (***678) */
+                            phone_hint?: string | null;
                         };
                     };
                 };
@@ -17830,6 +17838,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            /** @description A phone invitation could not be texted (texts are not set up, or Celcom refused); the invitation was revoked */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     accountsRevokeInvitation: {
@@ -18234,6 +18251,12 @@ export interface operations {
                         status: "accepted";
                         /** Format: uuid */
                         tenant_id: string | null;
+                        /** @description A driver invited by phone (migration 204) only, the DR- login ID the acceptance made, shown once */
+                        login_id?: string;
+                        /** @description With login_id, the school code (the school's slug) to sign in with */
+                        school_code?: string;
+                        /** @description With login_id, whether the login ID was also texted to the driver */
+                        login_id_texted?: boolean;
                     };
                 };
             };
