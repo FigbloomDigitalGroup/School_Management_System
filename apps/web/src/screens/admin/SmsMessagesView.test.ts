@@ -100,3 +100,30 @@ describe("the log", () => {
     expect(buttonLabels(later)).not.toContain("Load more");
   });
 });
+
+describe("the payment receipts switch (migration 207)", () => {
+  it("is not shown while the school's choice is read or could not be read", () => {
+    expect(html()).not.toContain('aria-label="Payment receipts"');
+    // the log's filter still offers the receipts
+    expect(html()).toContain(">Payment receipts</option>");
+    expect(html({ receipts: null })).not.toContain("Text parents a receipt");
+  });
+
+  it("shows the school's choice, what a receipt is and that it uses the school's texts, and never a price", () => {
+    const on = html({ receipts: { on: true, saving: false, error: null } });
+    expect(on).toContain('aria-label="Payment receipts"');
+    expect(on).toContain("Text parents a receipt for each payment");
+    expect(on).toMatch(/<input type="checkbox"[^>]*checked=""/);
+    expect(on).toContain("uses 1 of your school&#x27;s texts");
+    expect(on).not.toMatch(/KSh|KES|price|cost/i);
+    const off = html({ receipts: { on: false, saving: false, error: null } });
+    expect(off).not.toMatch(/<input type="checkbox"[^>]*checked=""/);
+  });
+
+  it("is disabled while a change is saved, and says why a change failed", () => {
+    expect(html({ receipts: { on: true, saving: true, error: null } })).toMatch(/<input type="checkbox"[^>]*disabled=""/);
+    const failed = html({ receipts: { on: true, saving: false, error: "Could not change it: You do not have access." } });
+    expect(failed).toContain("Could not change it: You do not have access.");
+    expect(failed).toContain('role="alert"');
+  });
+});

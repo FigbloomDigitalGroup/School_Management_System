@@ -12,10 +12,29 @@ export type SmsMessage = components["schemas"]["SmsMessage"];
 export type SmsPurpose = SmsMessage["purpose"];
 export type PlatformSmsOverview = components["schemas"]["PlatformSmsOverview"];
 export type PlatformSmsSchool = components["schemas"]["PlatformSmsSchool"];
+/** The school's own text choices (migration 207): `payment_receipts`, on unless a school administrator turned it off. */
+export type SmsPreferences = components["schemas"]["SmsPreferences"];
+/** What the parents were told when a payment was recorded (the `receipt` of the record-payment and bank-match answers). */
+export type PaymentReceipt = components["schemas"]["FinancePaymentReceipt"];
 
 /** `GET /sms`: is SMS on, the school's monthly limit, texts used this month and texts left. */
 export async function apiSmsStatus(tenantId: string): Promise<SmsStatus> {
   return apiClient().get("/v1/tenants/{tenantId}/sms", { path: { tenantId }, tenantId });
+}
+
+/** `GET /sms/preferences`: whether a receipt is texted to the parents when a payment is recorded. */
+export async function apiSmsPreferences(tenantId: string): Promise<SmsPreferences> {
+  return apiClient().get("/v1/tenants/{tenantId}/sms/preferences", { path: { tenantId }, tenantId });
+}
+
+/** Turns payment receipt texts on or off (full school administrators only). */
+export async function apiSetSmsPreferences(tenantId: string, input: { paymentReceipts: boolean }): Promise<{ changed: boolean; paymentReceipts: boolean }> {
+  const r = await apiClient().put("/v1/tenants/{tenantId}/sms/preferences", {
+    path: { tenantId },
+    body: { payment_receipts: input.paymentReceipts },
+    tenantId,
+  });
+  return { changed: r.changed, paymentReceipts: r.payment_receipts };
 }
 
 /** One page of the school's text log, newest first (full school administrators; phone numbers masked). */

@@ -13,6 +13,14 @@ The web half of texts to parents through Figbloom's one Celcom Africa account. T
   texts and that Figbloom sets the limit, and the log newest first (when in Nairobi time, what it was for, the phone number masked as the
   API gives it, how many texts it counted as, its status in plain words and the reason when it did not go), a filter by what it was for and
   "Load more". An empty log, a failed read (with Try again) and a failed later page (the rows already read stay) each say so.
+  **Payment receipts switch** (migration 207): a "Payment receipts" card under the status card with one checkbox, "Text parents a receipt
+  for each payment" (`GET`/`PUT /sms/preferences`, on unless the school turned it off), what a receipt holds, that each uses one of the
+  school's texts and that app parents get it in the app either way. Disabled while a change is saved; a failed change says why. Not shown
+  while the choice is read or if it cannot be. The log's filter has "Payment receipts".
+- **After a payment is recorded** (Fees "Record a payment" / "Confirm payment proof", `FeeCollection.tsx`; the phone's Record payment
+  screen) and **after a bank line is matched to an invoice** (`BankReconciliation.tsx`), the toast adds what the parents were told
+  (`paymentReceiptSummary` in `packages/shared/src/smsPages.ts`): "Receipt texted to 2 phones and sent in the app to 1 parent.", or why a
+  text did not go (limit, not set up, wrong number, the service refused it, texts turned off, no phone on file).
 - **Fee invoice window (`SendInvoicesModal.tsx`)**, opened from two places, both only for a person who holds `resource.finance.write` (the
   permission both send endpoints need; `apiMaySendInvoices`): the **"Send to parents"** button in a learner's invoice window
   (`InvoiceActions.tsx`, not shown on a voided invoice) and the **"Send invoices to parents"** button in the Fees page's actions (off while the
