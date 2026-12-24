@@ -115,7 +115,7 @@ export function AdminReports() {
             <ReportLibrary entries={allReportEntries} slug={tenant.slug} />
           </div>
         ) : (
-          <div role="tabpanel" id="reports-panel-term" aria-labelledby="reports-tab-term" className="grid gap-4">
+          <div role="tabpanel" id="reports-panel-term" aria-labelledby="reports-tab-term" className="grid grid-cols-[minmax(0,1fr)] gap-4">
             {error ? (
               <p className="flex items-center gap-1.5 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">
                 <span aria-hidden>✕</span>Could not load reports: {error.message}
@@ -152,7 +152,7 @@ export function AdminReports() {
             {/* Until the report lands, the tables would read "No classes yet." — hold their place instead. */}
             {!error && (loading || !data) ? (
               <>
-                <div className="grid gap-4 xl:grid-cols-2">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
                   <TableSkeleton rows={5} />
                   <TableSkeleton rows={5} />
                 </div>
@@ -160,7 +160,7 @@ export function AdminReports() {
               </>
             ) : (
               <>
-                <div className="grid gap-4 xl:grid-cols-2">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
                   <DataTable
                     title="Attendance by class · this term"
                     filters={<FullReport to={`${base}/attendance-by-class`} label="Attendance by class" />}

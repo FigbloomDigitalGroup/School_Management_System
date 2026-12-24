@@ -114,9 +114,9 @@ export function TransportPrices() {
         eyebrow="Fees · Transport"
         title="Transport prices"
         blurb="Fare bands are the price list for school transport. Every stop is put in a band, and a rider is billed their stop's band price."
+        back={{ to: `/s/${tenant.slug}/admin/fee-structure`, label: "Fee structure" }}
         actions={
           <>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure`)}>Back to Fee structure</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/transport-report`)}>Transport report</Button>
             <Button variant="accent" onClick={() => setEditing({ band: null })} disabled={!onQ.data || !offQ.data}>Add a fare band</Button>
           </>

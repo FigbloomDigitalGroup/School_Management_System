@@ -162,7 +162,7 @@ export function Fleet() {
             <TableSkeleton rows={3} />
           </div>
         ) : (
-          <div className="grid gap-8">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-8">
             <StatRow
               stats={[
                 { label: "Vehicles", value: String(data.vehicles.length), sub: `${data.vehicles.filter((v) => v.active).length} active` },
@@ -287,7 +287,7 @@ export function Fleet() {
                     : "No drivers to choose from. A driver needs a sign-in with the driver role, and you need the People area to see the school's staff."}
                 </p>
               ) : (
-                <div className="grid gap-2">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
                   {data.vehicles.map((v) => (
                     <AssignRow
                       key={v.id}
@@ -558,14 +558,14 @@ function AssignRow({ vehicle, drivers, routes, current, known, tenantId, toast, 
       </div>
       <select
         value={driverId} onChange={(e) => setDriverId(e.target.value)} aria-label={`Driver for ${vehicle.plate_number}`}
-        className="rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
+        className="max-w-full rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
       >
         <option value="">Choose a driver</option>
         {drivers.map((d) => <option key={d.id} value={d.id}>{d.full_name}</option>)}
       </select>
       <select
         value={routeId} onChange={(e) => setRouteId(e.target.value)} aria-label={`Route for ${vehicle.plate_number}`}
-        className="rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
+        className="max-w-full rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small"
       >
         <option value="">No route yet</option>
         {routes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}

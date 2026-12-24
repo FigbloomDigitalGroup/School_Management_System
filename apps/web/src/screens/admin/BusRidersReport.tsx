@@ -70,7 +70,7 @@ export function BusRidersReport() {
           </>
         }
       />
-      <div className="grid gap-4 px-7 py-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 px-7 py-6">
         {error && <SectionError boxed what="load the bus riders" error={error} onRetry={() => { routesQ.retry(); ridersQ.retry(); }} />}
         {!error && loading && <TableSkeleton rows={8} />}
 
@@ -83,9 +83,9 @@ export function BusRidersReport() {
         {!error && !loading && spec && activeRoutes.length > 0 && (
           <>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px]">
-              <label className="flex items-center gap-2">
+              <label className="flex min-w-0 max-w-full items-center gap-2">
                 <span className="font-semibold">Route</span>
-                <select value={pick} onChange={(e) => setPick(e.target.value)} className="rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-[13px]">
+                <select value={pick} onChange={(e) => setPick(e.target.value)} className="min-w-0 rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-[13px]">
                   <option value={ALL_ROUTES}>All routes (one per page)</option>
                   {sortedRoutes.map((r) => <option key={r.route.id} value={r.route.id}>{r.route.name} ({ridersText(r.riders.length)})</option>)}
                 </select>

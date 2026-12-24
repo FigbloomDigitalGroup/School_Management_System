@@ -85,9 +85,9 @@ export function UniformPrices() {
         eyebrow="Fees"
         title="Uniform prices"
         blurb="What the school sells, by item and size, and the price of each."
+        back={{ to: `/s/${tenant.slug}/admin/fees`, label: "Fees" }}
         actions={
           <>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fees`)}>Back to Fees</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-report`)}>Uniform report</Button>
             <Button variant="accent" onClick={() => setEditing({ item: null })} disabled={!!error || loading}>Add item</Button>
           </>

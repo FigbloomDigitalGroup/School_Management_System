@@ -37,6 +37,9 @@ import { SendInvoicesModal } from "./SendInvoicesModal";
 import { ArrearsCarryForwardModal, ArrearsImportModal } from "./SchoolOperations";
 import { MpesaConnectionStrip } from "./MpesaConnectionStrip";
 import { NO_REGULAR_FEES_NOTE, TOTALS_UNKNOWN_NOTE, audienceLine, cardBands, leftOutNote, splitTermItems, totalsHeading, type LeftOutGroup } from "./FeeItemsCardView";
+import { MenuButton, type MenuItem } from "../../components/ui/MenuButton";
+import { allReportEntries } from "../../components/report/allReportEntries";
+import { SETUP_PAGES, balancesEmptyState, financeReports, invoiceMenuGroups, splitMoney, type FeesMenuEntry, type InvoiceActionKey } from "./FeesPageView";
 
 const feesKey = (tenantId: string, ...parts: (string | number | null)[]) => [tenantId, "fees", ...parts].join(":");
 
@@ -170,38 +173,106 @@ export function Fees() {
   const money = (c: number) => formatMoney(c, tenant.country);
   const error = termQ.error ?? amounts.error;
 
+  // The header: three menus (set-up pages, the term's invoice actions, the finance reports) and the one thing done every day, Record a payment.
+  const base = `/s/${tenant.slug}`;
+  const asItem = <K extends string>(e: FeesMenuEntry<K>, onSelect: () => void): MenuItem => ({
+    key: e.key, label: e.label, hint: e.disabledReason ?? e.hint, disabled: e.disabledReason !== undefined, onSelect,
+  });
+  const invoiceAction: Record<InvoiceActionKey, () => void> = {
+    "bill": () => setBilling(true),
+    "missed": () => setAddingMissed(true),
+    "uniform-orders": () => navigate(`${base}/admin/uniform-orders`),
+    "take-off": () => setRemovingFee(true),
+    "put-back": () => setPuttingBackFee(true),
+    "carry-forward": () => setCarryForwardOpen(true),
+    "import-arrears": () => setImportArrearsOpen(true),
+    "send": () => setSendingInvoices(true),
+  };
+  const invoiceGroups = invoiceMenuGroups({
+    hasTerm: !!term, termLoading: termPending, termFailed: !!termQ.error, itemsReady: !!items.data, itemsFailed: !!items.error,
+    invoices: figures ? figures.invoices : null, owing: figures ? figures.owing : null,
+    administer: rights.data?.administer === true, maySend: maySend.data === true,
+  });
+  const pendingProofs = extras.data ? extras.data.pendingProofs.filter((r) => !reviewedIds.has(r.id)) : [];
+
+  /** The proofs parents sent that still wait for a decision (shown first on the page while there are any). */
+  const proofTable = () => (
+    <DataTable
+      title={`Payment proof awaiting review · ${pendingProofs.length.toLocaleString()}`}
+      columns={[
+        { key: "student", header: "Learner", width: "1.4fr", render: (r: PendingProof) => {
+          const inv = r.invoice;
+          return inv
+            ? <LearnerName name={r.studentName} sub={r.cls} hint={feesHint(r.studentName)} onOpen={() => setOpenInvoice({ id: inv.id, studentName: inv.studentName, cls: inv.cls })} />
+            : <Cell sub={r.cls}>{r.studentName}</Cell>;
+        } },
+        { key: "file", header: "Evidence", width: "1.6fr", render: (r: PendingProof) => {
+          const flags = proofFlags(r, { paybill: tenant.payment_paybill, till: tenant.payment_till });
+          const path = r.file_path;
+          return (
+            <div className="min-w-0">
+              {r.txn_code && (
+                <div className="truncate font-mono text-[12.5px]" title={r.sms_text ?? undefined}>
+                  {r.txn_code}
+                  {r.txn_amount_cents !== null && <span className="text-ink-faint"> · {formatMoney(r.txn_amount_cents, tenant.country)}</span>}
+                </div>
+              )}
+              {path && caps.proofFiles ? (
+                <button
+                  type="button"
+                  onClick={() => openProof(path)}
+                  className="block min-w-0 max-w-full truncate text-left text-[12.5px] font-medium text-forest hover:underline"
+                >
+                  {r.file_name}
+                </button>
+              ) : r.file_name ? (
+                <div className="truncate text-[12px] text-ink-muted">{r.file_name}</div>
+              ) : null}
+              {flags.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {flags.map((f) => <Badge key={f} tone="warn">{PAYMENT_SMS_FLAG_LABEL[f]}</Badge>)}
+                </div>
+              )}
+            </div>
+          );
+        } },
+        { key: "note", header: "Note", render: (r: PendingProof) => <Cell>{r.note ?? "—"}</Cell> },
+        { key: "when", header: "Uploaded", width: "0.8fr", render: (r: PendingProof) => (
+          <Mono>{new Date(r.uploaded_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</Mono>
+        ) },
+        { key: "actions", header: "", align: "right", width: "1.2fr", render: (r: PendingProof) => (
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setRejecting(r)}>Reject</Button>
+            <Button variant="accent" disabled={!r.invoice} onClick={() => r.invoice && setRecording({ invoice: r.invoice, proof: r })}>Confirm</Button>
+          </div>
+        ) },
+      ]}
+      rows={pendingProofs}
+      rowKey={(r) => r.id}
+      minWidth="820px"
+      empty={{ title: "Nothing to review", body: "Bank slips, pasted M-Pesa messages and other payment evidence parents send will appear here for confirmation." }}
+    />
+  );
+
   return (
     <>
       <PageHead
         eyebrow={term ? `Fees · ${term.name.toLowerCase()}` : "Fees"}
         title="Fee structure and collection"
-        blurb={"Published once at the start of term. Changing an amount later only affects invoices created after the change."}
+        blurb={"What this term billed, what has come in and who still owes. A learner's name opens their invoice."}
         actions={
           <>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure`)}>Fee structure</Button>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/optional-fees`)}>Optional fees</Button>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-prices`)}>Uniform prices</Button>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-orders`)}>Uniform orders</Button>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-report`)}>Uniform report</Button>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/activity-report`)}>Activities report</Button>
-            <Button onClick={() => setCarryForwardOpen(true)} disabled={!term}>Carry forward arrears</Button>
-            <Button onClick={() => setImportArrearsOpen(true)} disabled={!term}>Import arrears (CSV)</Button>
-            <Button onClick={() => setBilling(true)} disabled={!term || !items.data}>Bill learners</Button>
-            <Button onClick={() => setAddingMissed(true)} disabled={!term || !figures || figures.invoices === 0}>Add missed fees</Button>
-            {rights.data?.administer && (
-              <Button onClick={() => setRemovingFee(true)} disabled={!term || !figures || figures.invoices === 0}>Take a fee off</Button>
-            )}
-            {rights.data?.administer && (
-              <Button onClick={() => setPuttingBackFee(true)} disabled={!term || !figures || figures.invoices === 0}>Put a fee back</Button>
-            )}
-            {maySend.data === true && <Button onClick={() => setSendingInvoices(true)} disabled={!term || !figures || figures.owing === 0}>Send invoices to parents</Button>}
+            <MenuButton label="Set up" groups={[{ items: SETUP_PAGES.map((p) => asItem(p, () => navigate(`${base}/admin/${p.key}`))) }]} />
+            <MenuButton label="Invoices" width={304} groups={invoiceGroups.map((g) => ({ items: g.map((e) => asItem(e, invoiceAction[e.key])) }))} />
+            <MenuButton label="Reports" width={248} groups={[{ items: financeReports(allReportEntries).map((r) => ({ key: r.path, label: r.title, onSelect: () => navigate(`${base}/${r.path}`) })) }]} />
             {caps.invoiceSignatures && term && <SignTermInvoices key={`${term.id}:${reloadKey}`} termId={term.id} />}
             <Button variant="accent" onClick={() => setRecording({})} disabled={!term}>Record a payment</Button>
           </>
         }
       />
 
-      <div className="grid gap-5 px-7 py-6">
+      {/* one column the width of the page: a wide part (the search box) used to widen it past a phone's screen */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-7 py-6">
         {error && (
           <p className="flex items-center gap-1.5 rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">
             <span aria-hidden>✕</span>Could not load fees: {error.message}
@@ -220,6 +291,9 @@ export function Fees() {
         <MpesaConnectionStrip />
 
         <FeeWidgets figures={figures} loading={termPending || (!!termId && amounts.loading)} money={money} active={filter} onFilter={setFilter} />
+
+        {/* Parents are waiting on these, so they come before everything else; with none waiting a line at the end says so. */}
+        {pendingProofs.length > 0 && proofTable()}
 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
           <FeeItemsCard
@@ -241,25 +315,28 @@ export function Fees() {
             <DataTable
               title="Largest outstanding balances"
               filters={figures && figures.owing > 0 ? <Button onClick={() => setFilter("owing")}>All {figures.owing.toLocaleString()} owing →</Button> : undefined}
+              // Three columns, so the button fits beside the card's figures at 1280 px (it was cut off below 1920): what was billed and
+              // paid is in the learner's invoice, a click on the name away.
               columns={[
-                { key: "name", header: "Learner", width: "1.6fr", render: (r: OutstandingRow) => (
+                { key: "name", header: "Learner", width: "1.5fr", render: (r: OutstandingRow) => (
                   <LearnerName name={r.name} sub={r.cls} hint={feesHint(r.name)} onOpen={() => setOpenInvoice({ id: r.id, studentName: r.name, cls: r.cls })} />
                 ) },
-                { key: "billed", header: "Billed", align: "right", render: (r: OutstandingRow) => (
-                  <Cell sub={r.charges > 0 ? `incl. ${money(r.charges)} charges` : undefined}><Mono>{money(r.billed)}</Mono></Cell>
+                { key: "bal", header: "Balance", align: "right", width: "1.2fr", render: (r: OutstandingRow) => (
+                  <div className="min-w-0 text-right">
+                    <div className="truncate font-mono text-[12.5px] font-medium text-warn-ink">{money(r.billed - r.paid)}</div>
+                    <div className="mt-0.5 truncate text-[11px] text-ink-faint">{r.paid === 0 ? balanceStanding(r) : `${money(r.paid)} paid`}</div>
+                  </div>
                 ) },
-                { key: "paid", header: "Paid", align: "right", render: (r: OutstandingRow) => <Mono>{money(r.paid)}</Mono> },
-                { key: "bal", header: "Balance", align: "right", render: (r: OutstandingRow) => <span className="font-mono text-[12.5px] font-medium text-warn-ink">{money(r.billed - r.paid)}</span> },
-                { key: "st", header: "", align: "right", render: (r: OutstandingRow) => <Badge tone={r.paid === 0 ? "warn" : "muted"}>{balanceStanding(r)}</Badge> },
-                { key: "pay", header: "", align: "right", render: (r: OutstandingRow) => (
-                  <Button onClick={() => setRecording({ invoice: { id: r.id, studentName: r.name, cls: r.cls, balanceCents: r.billed - r.paid } })}>Record payment</Button>
+                { key: "pay", header: "", align: "right", width: "1.1fr", render: (r: OutstandingRow) => (
+                  <Button className="whitespace-nowrap" onClick={() => setRecording({ invoice: { id: r.id, studentName: r.name, cls: r.cls, balanceCents: r.billed - r.paid } })}
+                    aria-label={`Record payment for ${r.name}`}>Record payment</Button>
                 ) },
               ]}
               rows={largest.data ?? []}
               rowKey={(r) => r.id}
-              minWidth="780px"
+              minWidth="420px"
               pageSize={10}
-              empty={{ title: "Every balance is cleared", body: "Nothing outstanding this term. That is rare — worth telling the board." }}
+              empty={balancesEmptyState({ failed: !!(error ?? largest.error), hasTerm: !!term, invoices: figures ? figures.invoices : null })}
             />
           )}
         </div>
@@ -313,67 +390,16 @@ export function Fees() {
           </div>
         )}
 
-        <div className="">
-          {extras.loading || termPending ? (
-            <TableSkeleton rows={3} />
-          ) : (
-            <DataTable
-              title="Payment proof awaiting review"
-              columns={[
-                { key: "student", header: "Learner", width: "1.4fr", render: (r: PendingProof) => {
-                  const inv = r.invoice;
-                  return inv
-                    ? <LearnerName name={r.studentName} sub={r.cls} hint={feesHint(r.studentName)} onOpen={() => setOpenInvoice({ id: inv.id, studentName: inv.studentName, cls: inv.cls })} />
-                    : <Cell sub={r.cls}>{r.studentName}</Cell>;
-                } },
-                { key: "file", header: "Evidence", width: "1.6fr", render: (r: PendingProof) => {
-                  const flags = proofFlags(r, { paybill: tenant.payment_paybill, till: tenant.payment_till });
-                  const path = r.file_path;
-                  return (
-                    <div className="min-w-0">
-                      {r.txn_code && (
-                        <div className="truncate font-mono text-[12.5px]" title={r.sms_text ?? undefined}>
-                          {r.txn_code}
-                          {r.txn_amount_cents !== null && <span className="text-ink-faint"> · {formatMoney(r.txn_amount_cents, tenant.country)}</span>}
-                        </div>
-                      )}
-                      {path && caps.proofFiles ? (
-                        <button
-                          type="button"
-                          onClick={() => openProof(path)}
-                          className="block min-w-0 max-w-full truncate text-left text-[12.5px] font-medium text-forest hover:underline"
-                        >
-                          {r.file_name}
-                        </button>
-                      ) : r.file_name ? (
-                        <div className="truncate text-[12px] text-ink-muted">{r.file_name}</div>
-                      ) : null}
-                      {flags.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {flags.map((f) => <Badge key={f} tone="warn">{PAYMENT_SMS_FLAG_LABEL[f]}</Badge>)}
-                        </div>
-                      )}
-                    </div>
-                  );
-                } },
-                { key: "note", header: "Note", render: (r: PendingProof) => <Cell>{r.note ?? "—"}</Cell> },
-                { key: "when", header: "Uploaded", width: "0.8fr", render: (r: PendingProof) => (
-                  <Mono>{new Date(r.uploaded_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</Mono>
-                ) },
-                { key: "actions", header: "", align: "right", width: "1.2fr", render: (r: PendingProof) => (
-                  <div className="flex justify-end gap-2">
-                    <Button onClick={() => setRejecting(r)}>Reject</Button>
-                    <Button variant="accent" disabled={!r.invoice} onClick={() => r.invoice && setRecording({ invoice: r.invoice, proof: r })}>Confirm</Button>
-                  </div>
-                ) },
-              ]}
-              rows={extras.data!.pendingProofs.filter((r) => !reviewedIds.has(r.id))}
-              rowKey={(r) => r.id}
-              minWidth="820px"
-              empty={{ title: "Nothing to review", body: "Bank slips, pasted M-Pesa messages and other payment evidence parents send will appear here for confirmation." }}
-            />
+        {/* extras.data is null until it is read and when its read failed: the old table read extras.data!.pendingProofs
+            regardless, which throws */}
+        {extras.loading || termPending ? <TableSkeleton rows={3} />
+          : extras.error ? <SectionError what="load the payment proofs and overpayments" error={extras.error} onRetry={extras.retry} />
+          : extras.data && pendingProofs.length === 0 && (
+            <p className="rounded-lg border border-line bg-white px-4 py-3 text-[12.5px] leading-relaxed text-ink-muted">
+              <span className="font-semibold text-ink">No payment proof to review.</span>{" "}
+              Bank slips, pasted M-Pesa messages and other payment evidence parents send appear at the top of this page for you to confirm.
+            </p>
           )}
-        </div>
 
         {caps.invoiceSignatures && term && (
           <div className="">
@@ -461,6 +487,7 @@ export function Fees() {
           onClose={() => setOpenInvoice(null)}
           // the figures behind the window are read again, and the change is said in a toast as well as in the window
           onChanged={(message) => { refresh(); toast(message); }}
+          onRecordPayment={(payable) => { setOpenInvoice(null); setRecording({ invoice: payable }); }}
         />
       )}
 
@@ -553,6 +580,7 @@ function FeeWidgets({ figures, loading, money, active, onFilter }: {
   active: CollectionFilter; onFilter: (f: CollectionFilter) => void;
 }) {
   const card = (label: string, value: string, sub: string, filter: CollectionFilter | null, alarming = false) => {
+    const parts = splitMoney(value);
     const body = (
       <>
         <div className="flex items-center justify-between gap-2">
@@ -563,7 +591,11 @@ function FeeWidgets({ figures, loading, money, active, onFilter }: {
           <><Skeleton className="mt-2.5 h-6 w-20" /><Skeleton className="mt-2 h-2.5 w-28" /></>
         ) : (
           <>
-            <div className="mt-1.5 font-mono text-2xl tracking-tight" style={{ color: alarming ? "#D9550C" : undefined }}>{value}</div>
+            {/* the currency small and the figure on one line: "KSh" and "5,090,000" used to land on two lines */}
+            <div className="mt-1.5 flex min-w-0 items-baseline gap-1 whitespace-nowrap font-mono tracking-tight" style={{ color: alarming ? "#D9550C" : undefined }}>
+              {parts.unit && <span className="text-[13px]">{parts.unit}</span>}
+              <span className="truncate text-[22px] leading-tight 2xl:text-2xl">{parts.figure}</span>
+            </div>
             <div className="mt-0.5 text-[11.5px] text-ink-faint">{sub}</div>
           </>
         )}
@@ -580,14 +612,17 @@ function FeeWidgets({ figures, loading, money, active, onFilter }: {
   };
   const f = figures;
   return (
-    <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
-      {card("Billed this term", f ? money(f.billed) : "", f ? `${f.invoices.toLocaleString()} learners` : "", "all")}
-      {card("Collected", f ? money(f.collected) : "", f ? `${f.paid.toLocaleString()} fully paid` : "", "paid")}
-      {card("Outstanding", f ? money(f.outstanding) : "", f ? `${f.owing.toLocaleString()} owe · ${f.partPaid.toLocaleString()} part paid` : "", "owing", true)}
-      {card("% collected", f ? `${f.collectedPct}%` : "", f ? `${f.nothingPaid.toLocaleString()} have paid nothing` : "", null)}
-      {card("Overdue", f ? f.overdue.toLocaleString() : "", "past the due date, not cleared", "overdue", (f?.overdue ?? 0) > 0)}
+    <div className="grid gap-2">
+      {/* The bar sits under the grid, not in it: spanning every column, it kept an empty column at the end of the row of cards. */}
+      <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(176px, 1fr))" }}>
+        {card("Billed this term", f ? money(f.billed) : "", f ? `${f.invoices.toLocaleString()} learners` : "", "all")}
+        {card("Collected", f ? money(f.collected) : "", f ? `${f.paid.toLocaleString()} fully paid` : "", "paid")}
+        {card("Outstanding", f ? money(f.outstanding) : "", f ? `${f.owing.toLocaleString()} owe · ${f.partPaid.toLocaleString()} part paid` : "", "owing", true)}
+        {card("% collected", f ? `${f.collectedPct}%` : "", f ? `${f.nothingPaid.toLocaleString()} have paid nothing` : "", null)}
+        {card("Overdue", f ? f.overdue.toLocaleString() : "", "past the due date, not cleared", "overdue", (f?.overdue ?? 0) > 0)}
+      </div>
       {f && !loading && (
-        <div className="col-span-full -mt-1 h-2 overflow-hidden rounded-full bg-line-soft" role="img" aria-label={`${f.collectedPct}% of the term's fees collected`}>
+        <div className="h-2 overflow-hidden rounded-full bg-line-soft" role="img" aria-label={`${f.collectedPct}% of the term's fees collected`}>
           <div className="h-full rounded-full bg-[#1BAF7A]" style={{ width: `${Math.min(100, f.collectedPct)}%` }} />
         </div>
       )}
@@ -756,9 +791,9 @@ function CollectionTable({ tenantId, termId, filter, onFilter, cls, classPages, 
             </button>
           ))}
         </div>
-        <form onSubmit={(e) => { e.preventDefault(); onQuery(typed); }} className="flex gap-2">
+        <form onSubmit={(e) => { e.preventDefault(); onQuery(typed); }} className="flex w-full min-w-0 gap-2 sm:w-auto">
           <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={className ? `Learner in ${className}` : "Learner, admission no. or class"} aria-label="Search learners"
-            className="w-56 rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small outline-none" />
+            className="min-w-0 flex-1 rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small outline-none sm:w-56 sm:flex-none" />
           <Button type="submit">Search</Button>
           {q && <Button onClick={() => { setTyped(""); onQuery(""); }}>Clear</Button>}
         </form>
@@ -785,20 +820,27 @@ function CollectionTable({ tenantId, termId, filter, onFilter, cls, classPages, 
               { key: "billed", header: "Billed", align: "right", render: (r: CollectionRow) => <Cell sub={r.charges > 0 ? `incl. ${money(r.charges)} charges` : undefined}><Mono>{money(r.total)}</Mono></Cell> },
               { key: "paid", header: "Paid", align: "right", render: (r: CollectionRow) => <Mono>{money(r.paid)}</Mono> },
               { key: "bal", header: "Balance", align: "right", render: (r: CollectionRow) => r.total > r.paid ? <span className="font-mono text-[12.5px] font-medium text-warn-ink">{money(r.total - r.paid)}</span> : <span className="text-ink-faint">—</span> },
-              { key: "due", header: "Due", render: (r: CollectionRow) => <span className="text-[13px]">{r.dueOn ? formatShortDate(r.dueOn) : "—"}</span> },
-              { key: "st", header: "Status", render: STATUS_BADGE },
-              { key: "pay", header: "", align: "right", width: onSellUniform ? (onOpenInvoice ? "2.8fr" : "2.1fr") : undefined, render: (r: CollectionRow) => (
-                <span className="flex flex-wrap justify-end gap-2">
-                  {onOpenInvoice && <Button onClick={() => onOpenInvoice(r)} aria-label={`Open ${r.studentName}'s invoice`}>Invoice</Button>}
-                  {onPrintInvoice && <Button onClick={() => onPrintInvoice(r)} aria-label={`Print ${r.studentName}'s invoice`}>Print</Button>}
-                  {onSellUniform && <Button onClick={() => onSellUniform(r)}>Sell uniform</Button>}
-                  {r.status !== "paid" ? <Button onClick={() => onRecord(r)}>Record payment</Button> : null}
-                </span>
-              ) },
+              { key: "due", header: "Due", align: "right", width: "0.8fr", render: (r: CollectionRow) => <span className="whitespace-nowrap text-[13px]">{r.dueOn ? formatShortDate(r.dueOn) : "—"}</span> },
+              { key: "st", header: "Status", width: "1.15fr", render: STATUS_BADGE },
+              // One line per learner: Record payment while something is owed, and the invoice's other actions in a menu (the name opens the
+              // invoice too). Four buttons used to wrap onto two lines on every unpaid row.
+              { key: "pay", header: "", align: "right", width: "1.6fr", render: (r: CollectionRow) => {
+                const more: MenuItem[] = [
+                  ...(onOpenInvoice ? [{ key: "open", label: "Open invoice", hint: "Fees, charges, payments and changes", onSelect: () => onOpenInvoice(r) }] : []),
+                  ...(onPrintInvoice ? [{ key: "print", label: "Print invoice", onSelect: () => onPrintInvoice(r) }] : []),
+                  ...(onSellUniform ? [{ key: "uniform", label: "Sell uniform", hint: "Added to this invoice", onSelect: () => onSellUniform(r) }] : []),
+                ];
+                return (
+                  <span className="flex flex-nowrap items-center justify-end gap-2">
+                    {r.status !== "paid" && <Button className="whitespace-nowrap" onClick={() => onRecord(r)} aria-label={`Record payment for ${r.studentName}`}>Record payment</Button>}
+                    {more.length > 0 && <MenuButton small label="More" ariaLabel={`More for ${r.studentName}`} width={232} groups={[{ items: more }]} />}
+                  </span>
+                );
+              } },
             ]}
             rows={page.data?.rows ?? []}
             rowKey={(r) => r.id}
-            minWidth="960px"
+            minWidth="900px"
             pageSize={0}
             empty={q ? (className
               ? { title: `Nobody in ${className} matches`, body: "Try a learner's name or admission number, or look in every class.", action: <Button onClick={() => onClass(null)}>Search every class</Button> }

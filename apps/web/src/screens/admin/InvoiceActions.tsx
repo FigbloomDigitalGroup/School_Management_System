@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   apiAddInvoiceCharge, apiAddMissedFees, apiChangeInvoiceLineAmount, apiChangeInvoiceTotal, apiCreateFee, apiFetchInvoiceDetail, apiInvoiceRights,
   apiListFeeCategories, apiMaySendInvoices, apiSetInvoiceDueDate, apiVoidInvoice, formatMoney, formatShortDate, newIdempotencyKey, parseShillings, userMessage,
-  voidFeeCharge, type ApiFeeCategory,
+  voidFeeCharge, type ApiFeeCategory, type PayableInvoice,
 } from "@figbloom/shared";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -42,7 +42,7 @@ const invoiceKey = (tenantId: string, ...parts: string[]) => [tenantId, "fees", 
  *
  * Sending twice by accident is safe: one Idempotency-Key is kept for as long as a request is unchanged and is dropped once a change went through.
  */
-export function InvoiceModal({ invoice, termName, tenantId, country, onClose, onChanged }: {
+export function InvoiceModal({ invoice, termName, tenantId, country, onClose, onChanged, onRecordPayment }: {
   /** `admissionNo`, when the list knows it, goes with the learner to their fee statement. */
   invoice: { id: string; studentName: string; cls: string; admissionNo?: string | null };
   termName: string;
@@ -51,6 +51,11 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
   onClose: () => void;
   /** After any change: the Fees page behind reads its figures again and says the message. The window stays open. */
   onChanged: (message: string) => void;
+  /**
+   * Record a payment against this invoice, offered while it has a balance (the usual next step after looking a learner up). The page closes
+   * this window and opens its payment window on the invoice. Absent where the page has no payment window: the button is not shown.
+   */
+  onRecordPayment?: (invoice: PayableInvoice) => void;
 }) {
   const { tenant } = useTenantSession();
   const navigate = useNavigate();
@@ -322,6 +327,14 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
             </Button>
           )}
           <Button onClick={onClose}>Close</Button>
+          {inv && !voided && inv.balance_minor > 0 && onRecordPayment && (
+            <Button
+              variant="accent"
+              onClick={() => onRecordPayment({ id: inv.id, studentName: invoice.studentName, cls: invoice.cls, balanceCents: inv.balance_minor })}
+            >
+              Record payment
+            </Button>
+          )}
         </>
       }
     >
@@ -388,7 +401,7 @@ export function InvoiceModal({ invoice, termName, tenantId, country, onClose, on
                               />
                               <div className="flex justify-end gap-2">
                                 <Button type="button" onClick={() => setFeeEdit(null)} disabled={busy === "fee"}>Cancel</Button>
-                                <Button type="submit" variant="accent" disabled={busy !== null}>{busy === "fee" ? "Savingâ€¦" : "Save"}</Button>
+                                <Button type="submit" variant="accent" disabled={busy !== null}>{busy === "fee" ? "Saving…" : "Save"}</Button>
                               </div>
                             </form>
                           )}
