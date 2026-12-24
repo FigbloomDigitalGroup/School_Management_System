@@ -217,7 +217,11 @@ describe("Stage 9/10 RLS catalogue", () => {
     // stop and trip they ride, deleted when the learner is taken off the bus (DELETE /learner-transport/{learnerId}, audited as
     // transport.learner.unassigned), no money in it. Migration 060 had revoked its DELETE ("no hard-delete API yet"). It is listed here by the
     // change that adds that endpoint, as a NEW exception to the rule above: the owner's decision on it is recorded in that change's PR.
-    const DELETE_ALLOWED_TABLES = new Set(["activity_patrons", "activity_members", "finance_fee_choices", "learner_transport"]);
+    // finance_invoice_lines (migration 212) is not a link table: it is a fee billed on an invoice. The owner decided on 2026-12-24 that "Take a
+    // fee off" removes the fee from the invoice for good ("Delete it for good"), so the fee counts as never billed and Add missed fees can bill
+    // it again. DELETE is granted for that alone, under finance_invoice_line_delete_guard (a live invoice only, the total never below what is
+    // paid or charged); grants.matrix.test.ts carves it out too, and finance.feeRemoval.test.ts tests the guard.
+    const DELETE_ALLOWED_TABLES = new Set(["activity_patrons", "activity_members", "finance_fee_choices", "learner_transport", "finance_invoice_lines"]);
     const bad: string[] = [];
     for (const table of STAGE910_TABLES) {
       const policies = await ctx.pool.query<{

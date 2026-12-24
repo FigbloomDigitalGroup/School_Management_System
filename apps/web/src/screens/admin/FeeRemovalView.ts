@@ -159,11 +159,17 @@ export function takeOffButtonLabel(lines: number, totalMinor: number, saving: bo
   return `Take off ${plural(lines, "fee")} · ${money(totalMinor)}`;
 }
 
+/**
+ * The reason the run sends. The API still asks for one (3-300 characters), as it always has; since migration 212 a fee taken off is deleted
+ * from the invoice and nothing keeps the reason, so the window no longer asks the person for it (as Edit a fee asks none, owner decision).
+ */
+export const TAKE_OFF_REASON = "Taken off the invoice for good";
+
 /** The question asked before the run. */
 export function confirmWords(feeName: string, invoices: number, totalMinor: number, money: (minor: number) => string): { title: string; body: string } {
   return {
     title: `Take ${feeName} off ${plural(invoices, "invoice")}?`,
-    body: `${money(totalMinor)} comes off what families owe. Each invoice keeps the line, marked taken off.`,
+    body: `${money(totalMinor)} comes off what families owe. The fee is removed from each invoice for good: nothing of it stays on the invoice. To bill it again later, use Add missed fees.`,
   };
 }
 
@@ -203,7 +209,7 @@ export function removalNotes(
 ): string[] {
   const notes: string[] = [];
   if (!choice.optional) {
-    notes.push(`${choice.name} is still billed to every learner it is for. Mark it optional in Fee structure (and tick who takes it in Optional fees) or the next billing will charge it again.`);
+    notes.push(`${choice.name} is still billed to every learner it is for. Mark it optional in Fee structure (and tick who takes it in Optional fees), or Add missed fees will offer it again and the next billing will charge it again.`);
   } else if (preview.totals.can_remove_chose > 0) {
     notes.push(`${plural(preview.totals.can_remove_chose, "learner")} chose it: they are left unticked.`);
   }

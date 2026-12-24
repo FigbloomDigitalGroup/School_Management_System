@@ -13270,8 +13270,8 @@ paths:
         (optional, comma-separated, at most 100 fees of this school; another id is a 400), `lines` lists every line of those
         fees on the term's live invoices (at most 5,000, by year group and class, then learner; `lines_cut` says when there
         are more), each with its learner, the invoice's total, paid and charges, whether the learner chose the fee, and
-        `blocked`: null when it can be taken off now, `removed` when it is taken off now (with when and the reason; these
-        are the lines \"Put a fee back\", `POST .../finance/fee-restorations`, can put back), `paid` or
+        `blocked`: null when it can be taken off now, `removed` when it was taken off the old way (with when and the reason;
+        since migration 212 a fee taken off is deleted, so a live invoice has none of these), `paid` or
         `charges` when the invoice would then come to less than is paid or charged on it, `not_whole` when the amount is not
         whole shillings. `totals` adds up `lines`. Permissions: `resource.finance.read`."
       operationId: financeFeeRemovalPreview
@@ -13327,17 +13327,17 @@ paths:
       tags:
         - finance
       summary: Take fees off a term's invoices
-      description: "Takes the chosen fee lines (`line_ids`, from the preview, at most 5,000) off the term's invoices, with one
-        reason (3 to 300 characters) for all of them (migration 205). Invoice lines never change, so each line comes off as
-        one change of the invoice's total, written where every change of the total is (`finance_invoice_adjustments`):
-        `kind` `fee_removed`, `removed_line_id` naming the line, the total lowered by exactly the line's amount. The line
-        stays on the invoice, marked taken off (the invoice detail's `adjustments[].removed_line_id`). Every id must be a fee
-        line on an invoice of this term, else 400 and nothing is written. Each line is checked again under its invoice's
-        lock: a line taken off now (a line comes off at most once at a time; once put back, migration 210, it may come off
-        again), on an invoice voided meanwhile, or whose invoice would then come to less than is paid or charged on it, is
-        left on and listed in `skipped` with why. A second run takes off nothing more. What billing counts as billed does not change: a yearly fee taken off is not billed again later in the
-        year, and Add missed fees does not put a taken-off line back. One audit event, `finance.term.fees_removed` (the
-        reason is not copied into it). Permissions: `resource.finance.administer` (the right Change total needs)."
+      description: "Takes the chosen fee lines (`line_ids`, from the preview, at most 5,000) off the term's invoices for good
+        (migration 205; since migration 212, an owner decision, the line is deleted). Each line is deleted from its invoice
+        and the invoice's total drops by exactly its amount: the invoice, its PDF, the family's Fees screens and the reports
+        show the fee nowhere, and no change of the total is written. A reason (3 to 300 characters) is still required and
+        checked, and nothing keeps it. Every id must be a fee line on an invoice of this term, else 400 and nothing is
+        written (a line taken off already is no longer one). Each line is checked again under its invoice's lock: a line on
+        an invoice voided meanwhile, one taken off the old way before migration 212 (only on a voided invoice), or whose
+        invoice would then come to less than is paid or charged on it, is left on and listed in `skipped` with why. The
+        fee then counts as never billed: Add missed fees offers it again to every learner the billing rules give it to, and
+        a yearly fee is billed again by a later term of the year. One audit event, `finance.term.fees_removed` (no amount
+        and no reason in it). Permissions: `resource.finance.administer` (the right Change total needs)."
       operationId: financeRemoveFees
       security:
         - bearerAuth: []
@@ -13397,7 +13397,9 @@ paths:
         checked again under its invoice's lock: a line not taken off now (never taken off, or put back already: a removal is
         put back at most once) or on an invoice voided meanwhile is listed in `skipped` with why. A second run puts back
         nothing more. One audit event, `finance.term.fees_restored` (the reason is not copied into it). Permissions:
-        `resource.finance.administer` (the right taking a fee off needs)."
+        `resource.finance.administer` (the right taking a fee off needs). Since migration 212 a fee taken off is deleted
+        from its invoice and every fee taken off before was removed for good, so a live invoice has nothing to put back: a
+        line taken off since is not a line of the term any more (400). To bill such a fee again, use Add missed fees."
       operationId: financeRestoreFees
       security:
         - bearerAuth: []
@@ -40989,7 +40991,9 @@ components:
           description: "`discount` for a discount on the fees (migration 198); `fee_removed` for a fee taken off the invoice
             (migration 205, `removed_line_id` names the line); `fee_restored` for a fee put back (migration 210,
             `restores_adjustment_id` names the removal it reverses, `restored_line_id` its line); null for any other change of
-            the total."
+            the total. Since migration 212 a fee taken off is deleted from the invoice instead, and the `fee_removed` and
+            `fee_restored` changes of live invoices were removed with their taken-off lines: only a voided invoice may still
+            have them."
         discount_percent:
           type:
             - number

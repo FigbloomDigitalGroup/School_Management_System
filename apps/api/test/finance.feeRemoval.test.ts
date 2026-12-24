@@ -13,8 +13,9 @@ import { loadSpec, responseSchema, validate } from "./support/openapiConformance
 
 /**
  * "Take a fee off invoices" (migration 205): a fee that reached a term's invoices by mistake comes off the invoices it should not be on, in
- * one run, as one change of the total per line (`kind = 'fee_removed'`, naming the line). The school's mistake here is the one that asked
- * for it: Swimming was billed to every learner before it was marked optional.
+ * one run. Since migration 212 (owner decision, 24 Dec 2026: "Delete it for good") each line is deleted: nothing of the fee stays on the
+ * invoice, its total drops by the line's amount, and the fee counts as never billed, so Add missed fees and later billing bill it again where
+ * the rules give it. The school's mistake here is the one that asked for it: Swimming was billed to every learner before it was marked optional.
  */
 
 type Json = Record<string, any>;
@@ -33,7 +34,7 @@ describe("take a fee off a term's invoices", () => {
   const spec = loadSpec();
   const A = () => ids.tenantA;
   const owner = async <R extends pg.QueryResultRow = pg.QueryResultRow>(sql: string, params: unknown[] = []) => (await ctx.pool.query<R>(sql, params)).rows;
-  const asApp = <R>(tenant: string, fn: (tx: Tx) => Promise<R>) => withSystemTenantTransaction(ctx.runtimePool, { tenantId: tenant, userId: ids.adminA }, fn);
+  const asApp = <R>(tenant: string, fn: (tx: Tx) => Promise<R>, userId = ids.adminA) => withSystemTenantTransaction(ctx.runtimePool, { tenantId: tenant, userId }, fn);
   type Method = "GET" | "POST" | "PUT" | "PATCH";
   const api = (method: Method, path: string, payload?: unknown, token = admin, tenant = A()) =>
     ctx.app.inject({
@@ -60,18 +61,24 @@ describe("take a fee off a term's invoices", () => {
     (await owner<{ id: string }>(`SELECT id FROM finance_invoice_lines WHERE invoice_id = $1 AND name LIKE $2`, [invoiceId, `${name}%`]))[0]!.id;
   const detail = (invoiceId: string) => ok("GET", `/invoices/${invoiceId}`);
   const total = async (invoiceId: string) => ((await detail(invoiceId)).invoice as Json).total_minor as number;
+  const lineNames = async (invoiceId: string) => ((await detail(invoiceId)).lines as Json[]).map((l) => l.name as string).sort();
   const preview = async (termId: string, feeIds?: string[]) =>
     (await ok("GET", `/terms/${termId}/fee-removal-preview${feeIds ? `?fee_ids=${feeIds.join(",")}` : ""}`)).fee_removal_preview as Json;
   const remove = (body: Json, token = admin, tenant = A()) => api("POST", "/fee-removals", body, token, tenant);
-  const removals = (invoiceId: string) =>
-    owner<{ delta_minor: string; from_total_minor: string; to_total_minor: string; kind: string | null; removed_line_id: string | null; reason: string }>(
-      `SELECT delta_minor, from_total_minor, to_total_minor, kind, removed_line_id, reason FROM finance_invoice_adjustments WHERE invoice_id = $1 ORDER BY created_at, from_total_minor DESC, id`,
+  const missedPreview = async (termId: string, feeIds: string[]) => (await ok("GET", `/terms/${termId}/missed-fees-preview?fee_ids=${feeIds.join(",")}`)).missed_fees_preview as Json;
+  const missedRun = async (termId: string, feeIds: string[]) => (await ok("POST", "/missed-fees-runs", { term_id: termId, fee_ids: feeIds }, 201)).missed_fees_run as Json;
+  /** Every change of an invoice's total, of any kind: taking a fee off writes none since migration 212. */
+  const changes = (invoiceId: string) => owner<{ kind: string | null }>(`SELECT kind FROM finance_invoice_adjustments WHERE invoice_id = $1`, [invoiceId]);
+  const lineExists = async (lineId: string) => (await owner(`SELECT 1 FROM finance_invoice_lines WHERE id = $1`, [lineId])).length === 1;
+  const schoolLines = async () => (await owner<{ n: number }>(`SELECT count(*)::int AS n FROM finance_invoice_lines WHERE tenant_id = $1`, [A()]))[0]!.n;
+  const stored = async (invoiceId: string) =>
+    (await owner<{ lines_minor: string; adjustments_minor: string; total_minor: string; paid_minor: string }>(
+      `SELECT lines_minor, adjustments_minor, total_minor, paid_minor FROM finance_invoices WHERE id = $1`,
       [invoiceId],
-    );
-  const allRemovals = async () => (await owner<{ n: number }>(`SELECT count(*)::int AS n FROM finance_invoice_adjustments WHERE tenant_id = $1 AND kind = 'fee_removed'`, [A()]))[0]!.n;
+    ))[0]!;
 
   type School = Awaited<ReturnType<typeof school>>;
-  /** A fresh academic year with two terms (the first is current), a form-4 class, and three fees: School fees, Swimming (both terms) and a Trip (Term 1). */
+  /** A fresh academic year with two terms (the first is current), a form-4 class, and two fees: School fees and Swimming (both terms). */
   async function school() {
     seq++;
     const tag = `${seq}${randomUUID().slice(0, 4)}`;
@@ -83,8 +90,8 @@ describe("take a fee off a term's invoices", () => {
     const form4 = (await owner<{ id: string }>(`INSERT INTO classes (tenant_id, academic_year_id, name, form_level) VALUES ($1, $2, $3, 4) RETURNING id`, [A(), year, `FR${tag} G4`]))[0]!.id;
     await owner(`UPDATE academic_terms SET is_current = false WHERE tenant_id = $1 AND is_current`, [A()]);
     await owner(`UPDATE academic_terms SET is_current = true WHERE id = $1`, [t[0]]);
-    const fee = async (name: string, amounts: number[]) =>
-      (await ok("POST", "/fees", { name: `${name} ${tag}`, applies_to: "all", amounts: amounts.map((a, i) => ({ term_id: t[i], amount_minor: ksh(a) })) }, 201)).fee.id as string;
+    const fee = async (name: string, amounts: number[], extra: Json = {}) =>
+      (await ok("POST", "/fees", { name: `${name} ${tag}`, applies_to: "all", amounts: amounts.map((a, i) => ({ term_id: t[i], amount_minor: ksh(a) })), ...extra }, 201)).fee.id as string;
     const tuition = await fee("School fees", [12_500, 12_500]);
     const swim = await fee("Swimming", [2_000, 2_000]);
     return { year, t: t as [string, string], form4, tag, tuition, swim, fee };
@@ -128,7 +135,7 @@ describe("take a fee off a term's invoices", () => {
     expect(blockOf(ksh(2_000) + 50, inv)).toBe("not_whole");
   });
 
-  it("an optional fee billed to everyone: made optional, taken off the learners who did not choose it, and billed next term only to the one who did", async () => {
+  it("an optional fee billed to everyone: made optional, taken off for good from the learners who did not choose it, billed again by Add missed fees once one of them chooses it, and next term only to those who chose it", async () => {
     const s = await school();
     const [a, b, c] = [await learner(s, "a"), await learner(s, "b"), await learner(s, "c")];
     await bill(s.t[0]);
@@ -165,45 +172,86 @@ describe("take a fee off a term's invoices", () => {
     expect(res.json().fee_removal).toEqual({ invoices_changed: 2, lines_removed: 2, total_minor: ksh(4_000), paid_invoices_changed: 0, skipped: [] });
     expect([await total(ia), await total(ib), await total(ic)]).toEqual([FEES, ksh(12_500), ksh(12_500)]);
 
-    // the line stays on the invoice; the change that took it off names it
+    // gone for good: not among the invoice's lines, no change of the total about it, nothing left in the database; the totals add up from the lines
     const d = await detail(ib);
-    expect((d.lines as Json[]).map((l) => l.id)).toContain(lb);
-    expect(d.adjustments).toEqual([
-      expect.objectContaining({ kind: "fee_removed", removed_line_id: lb, delta_minor: -ksh(2_000), from_total_minor: FEES, to_total_minor: ksh(12_500), reason: "Swimming is optional", discount_percent: null }),
-    ]);
     conforms("GET", `${F}/invoices/{invoiceId}`, d);
-    // the family's own view (parent and learner Fees screens) no longer lists it; the total it shows is the lowered one
+    expect((d.lines as Json[]).map((l) => l.name)).toEqual([`School fees ${s.tag}`]);
+    expect(d.adjustments).toEqual([]);
+    expect(d.invoice).toMatchObject({ lines_minor: ksh(12_500), adjustments_minor: 0, total_minor: ksh(12_500) });
+    expect([await lineExists(lb), await lineExists(lc)]).toEqual([false, false]);
+    expect([await changes(ib), await changes(ic)]).toEqual([[], []]);
+    expect(await stored(ib)).toEqual({ lines_minor: String(ksh(12_500)), adjustments_minor: "0", total_minor: String(ksh(12_500)), paid_minor: "0" });
+    // the family's own view (parent and learner Fees screens) shows School fees only, and so does the invoice PDF
     const family = await asApp(A(), (tx) => childFees(tx, { tenantId: A(), learnerId: b }));
     expect(family[0]!.lines.map((l) => l.name)).toEqual([`School fees ${s.tag}`]);
-    expect(family[0]!).toMatchObject({ total_minor: ksh(12_500), lines_minor: FEES, adjustments_minor: -ksh(2_000) });
+    expect(family[0]!).toMatchObject({ total_minor: ksh(12_500), lines_minor: ksh(12_500), adjustments_minor: 0 });
     expect((await asApp(A(), (tx) => childFees(tx, { tenantId: A(), learnerId: a })))[0]!.lines).toHaveLength(2);
+    const { data } = await asApp(A(), (tx) => buildInvoicePdfForTenant(tx, { tenantId: A(), invoiceId: ib }));
+    const pdf = invoicePdfLines(data).join("\n");
+    expect(pdf).toContain(`School fees ${s.tag}`);
+    expect(pdf).not.toContain("Swimming");
+    expect(pdf).not.toMatch(/taken off/i);
 
-    // one audit event, the reason not copied into it
+    // one audit event: who took which fee off how many invoices; no amount and no reason in it
     const events = await owner<{ detail: Json }>(`SELECT detail FROM security_audit_events WHERE tenant_id = $1 AND event_type = 'finance.term.fees_removed' AND detail->>'termId' = $2`, [A(), s.t[0]]);
     expect(events).toHaveLength(1);
-    expect(events[0]!.detail).toMatchObject({ feeIds: [s.swim], invoicesChanged: 2, linesRemoved: 2, totalMinor: ksh(4_000), paidInvoicesChanged: 0, skipped: 0 });
+    expect(events[0]!.detail).toMatchObject({ feeIds: [s.swim], invoicesChanged: 2, linesRemoved: 2, paidInvoicesChanged: 0, skipped: 0 });
+    expect(events[0]!.detail).not.toHaveProperty("totalMinor");
     expect(JSON.stringify(events[0]!.detail)).not.toContain("optional");
 
-    // the preview says which are off, and a second run takes nothing off twice
+    // the preview lists only the line left; a line taken off is not a line of the term any more, so a second run of it is refused
     const after = await preview(s.t[0], [s.swim]);
-    expect((after.lines as Json[]).map((l) => [l.learner_id, l.blocked, l.removed_reason])).toEqual([[a, null, null], [b, "removed", "Swimming is optional"], [c, "removed", "Swimming is optional"]]);
-    expect((after.lines as Json[])[1]!.removed_at).toEqual(expect.any(String));
-    expect(after.totals).toEqual({ lines: 3, can_remove: 1, can_remove_minor: ksh(2_000), can_remove_chose: 1, blocked: 0, removed: 2 });
-    expect((after.fees as Json[]).find((f) => f.fee_id === s.swim)).toMatchObject({ lines: 3, removed: 2, chose: 1, total_minor: ksh(2_000) });
+    expect((after.lines as Json[]).map((l) => [l.learner_id, l.blocked, l.removed_reason])).toEqual([[a, null, null]]);
+    expect(after.totals).toEqual({ lines: 1, can_remove: 1, can_remove_minor: ksh(2_000), can_remove_chose: 1, blocked: 0, removed: 0 });
+    expect((after.fees as Json[]).find((f) => f.fee_id === s.swim)).toMatchObject({ lines: 1, removed: 0, chose: 1, total_minor: ksh(2_000) });
     const again = await remove({ term_id: s.t[0], line_ids: [lb], reason: "Swimming is optional" });
-    expect(again.statusCode, again.body).toBe(201);
-    expect(again.json().fee_removal).toMatchObject({ invoices_changed: 0, lines_removed: 0, total_minor: 0, skipped: [expect.objectContaining({ line_id: lb, invoice_id: ib, learner_id: b, why: "removed", amount_minor: ksh(2_000) })] });
-    expect(await removals(ib)).toHaveLength(1);
+    expect(again.statusCode, again.body).toBe(400);
     expect(await total(ib)).toBe(ksh(12_500));
 
-    // what the term billed per fee no longer counts the lines taken off
+    // what the term billed per fee counts only the line left
     const report = (await ok("GET", `/reports/fee-structure?term_id=${s.t[0]}`)).fee_structure_report as Json;
     expect((report.by_fee as Json[]).find((f) => f.fee_id === s.swim)).toMatchObject({ learners: 1, total_minor: ksh(2_000) });
     expect(report.total_minor).toBe(ksh(12_500) * 3 + ksh(2_000));
 
-    // Term 2: billed with Swimming optional, so only the learner who chose it pays it
+    // billed again: c takes Swimming after all. Add missed fees offers it to c only (b did not choose it) and puts it on c's invoice
+    await ok("PUT", `/fees/${s.swim}/choices`, { add: [c] });
+    const missed = await missedPreview(s.t[0], [s.swim]);
+    expect(missed).toMatchObject({ invoices: 1, lines: 1, total_minor: ksh(2_000) });
+    expect((missed.learners as Json[]).map((l) => l.learner_id)).toEqual([c]);
+    expect(await missedRun(s.t[0], [s.swim])).toMatchObject({ invoices_changed: 1, lines_added: 1, total_minor: ksh(2_000) });
+    expect([await total(ia), await total(ib), await total(ic)]).toEqual([FEES, ksh(12_500), FEES]);
+    expect(await lineNames(ic)).toEqual([`School fees ${s.tag}`, `Swimming ${s.tag}`]);
+    expect(await changes(ic)).toEqual([]);
+
+    // Term 2: billed with Swimming optional, so only the learners who chose it pay it
     await bill(s.t[1]);
-    expect([await total(await invoiceOf(s.t[1], a)), await total(await invoiceOf(s.t[1], b)), await total(await invoiceOf(s.t[1], c))]).toEqual([FEES, ksh(12_500), ksh(12_500)]);
+    expect([await total(await invoiceOf(s.t[1], a)), await total(await invoiceOf(s.t[1], b)), await total(await invoiceOf(s.t[1], c))]).toEqual([FEES, ksh(12_500), FEES]);
+  });
+
+  it("a fee every learner pays, taken off one, counts as never billed: Add missed fees offers it again, and a yearly fee is billed again next term", async () => {
+    const s = await school();
+    const diary = await s.fee("Diary", [500, 500], { frequency: "year" });
+    const [a, b] = [await learner(s, "a"), await learner(s, "b")];
+    await bill(s.t[0]);
+    const [ia, ib] = [await invoiceOf(s.t[0], a), await invoiceOf(s.t[0], b)];
+    const withDiary = FEES + ksh(500);
+    expect([await total(ia), await total(ib)]).toEqual([withDiary, withDiary]);
+    // School fees and the diary come off a's invoice (a bursary pupil, say)
+    const res = await remove({ term_id: s.t[0], line_ids: [await lineOf(ia, "School fees"), await lineOf(ia, "Diary")], reason: "Bursary" });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json().fee_removal).toMatchObject({ invoices_changed: 1, lines_removed: 2, total_minor: ksh(13_000), skipped: [] });
+    expect(await lineNames(ia)).toEqual([`Swimming ${s.tag}`]);
+    expect(await total(ia)).toBe(ksh(2_000));
+
+    // the office can bill them again: Add missed fees finds both missing on a's invoice, and on nobody else's
+    const missed = await missedPreview(s.t[0], [s.tuition, diary]);
+    expect(missed).toMatchObject({ invoices: 1, lines: 2, total_minor: ksh(13_000) });
+    expect((missed.learners as Json[]).map((l) => l.learner_id)).toEqual([a]);
+
+    // left as they are, Term 2 bills a the diary again (billed once a year, and a has no diary on any invoice of the year now) and b not
+    await bill(s.t[1]);
+    expect(await lineNames(await invoiceOf(s.t[1], a))).toEqual([`Diary ${s.tag}`, `School fees ${s.tag}`, `Swimming ${s.tag}`]);
+    expect(await lineNames(await invoiceOf(s.t[1], b))).toEqual([`School fees ${s.tag}`, `Swimming ${s.tag}`]);
   });
 
   it("a paid invoice keeps the fee when taking it off would leave the family overpaid; part paid is fine; charges count too", async () => {
@@ -230,9 +278,11 @@ describe("take a fee off a term's invoices", () => {
     expect((run.skipped as Json[]).map((x) => [x.learner_id, x.why]).sort()).toEqual([[charged, "charges"], [paid, "paid"]].sort());
     expect([await total(ip), await total(it2), await total(ich), await total(io)]).toEqual([FEES, ksh(12_500), ksh(14_000), ksh(12_500)]);
     expect(((await detail(it2)).invoice as Json).status).toBe("paid");
+    // the lines left on are still there; the two taken off are gone
+    expect(await Promise.all(lines.map(lineExists))).toEqual([true, false, true, false]);
   });
 
-  it("two fees off one invoice in one run, one change each, in order; a line on an invoice voided meanwhile is left", async () => {
+  it("two fees off one invoice in one run; a line on an invoice voided meanwhile is left", async () => {
     const s = await school();
     const trip = await s.fee("Trip", [1_000]);
     const [a, b] = [await learner(s, "a"), await learner(s, "b")];
@@ -251,15 +301,14 @@ describe("take a fee off a term's invoices", () => {
     expect(res.statusCode, res.body).toBe(201);
     expect(res.json().fee_removal).toMatchObject({ invoices_changed: 1, lines_removed: 2, total_minor: ksh(3_000), skipped: [expect.objectContaining({ invoice_id: ib, why: "voided" })] });
     expect(await total(ia)).toBe(ksh(12_500));
-    // one change per line, each from the total the one before left
-    const rows = (await removals(ia)).map((r) => [Number(r.from_total_minor), Number(r.to_total_minor), Number(r.delta_minor)]);
-    expect(rows).toEqual([[withTrip, withTrip - ksh(2_000), -ksh(2_000)], [withTrip - ksh(2_000), ksh(12_500), -ksh(1_000)]]);
-    // both share the run's time; the invoice lists them as that chain, not by chance
-    expect(((await detail(ia)).adjustments as Json[]).map((x) => [x.from_total_minor, x.to_total_minor])).toEqual([[withTrip, withTrip - ksh(2_000)], [withTrip - ksh(2_000), ksh(12_500)]]);
-    expect(await removals(ib)).toEqual([]);
+    expect(await lineNames(ia)).toEqual([`School fees ${s.tag}`]);
+    expect(await changes(ia)).toEqual([]);
+    // the voided invoice is final: its lines are all still there
+    expect(await lineExists(lines[2]!)).toBe(true);
+    expect((await owner<{ n: number }>(`SELECT count(*)::int AS n FROM finance_invoice_lines WHERE invoice_id = $1`, [ib]))[0]!.n).toBe(3);
   });
 
-  it("a discount is a share of the fees left on the invoice, and the invoice PDF says what was taken off", async () => {
+  it("a discount is a share of the fees left on the invoice, and the invoice PDF does not mention the fee taken off", async () => {
     const s = await school();
     const a = await learner(s, "a");
     await bill(s.t[0]);
@@ -274,19 +323,19 @@ describe("take a fee off a term's invoices", () => {
 
     const { data } = await asApp(A(), (tx) => buildInvoicePdfForTenant(tx, { tenantId: A(), invoiceId: ia }));
     const text = invoicePdfLines(data).join("\n");
-    expect(text).toMatch(new RegExp(`- Swimming ${s.tag}: .*2,000.* \\(taken off\\)`));
-    expect(text).toMatch(new RegExp(`\\* Taken off: Swimming ${s.tag} \\(Swimming is optional\\): -.*2,000`));
+    expect(text).not.toContain(`Swimming ${s.tag}`);
+    expect(text).not.toMatch(/taken off/i);
     expect(text).toMatch(/\* Discount, 10% of fees \(Sibling discount\): -.*1,250/);
   });
 
-  it("refusals: a short reason, no lines, a line that is not a fee line of this term, another school's fees; nothing is written", async () => {
+  it("refusals: a short reason, no lines, a line that is not a fee line of this term, another school's fees; nothing is changed", async () => {
     const s = await school();
     const a = await learner(s, "a");
     await bill(s.t[0]);
     await bill(s.t[1]);
     const line = await lineOf(await invoiceOf(s.t[0], a), "Swimming");
     const term2Line = await lineOf(await invoiceOf(s.t[1], a), "Swimming");
-    const before = await allRemovals();
+    const before = await schoolLines();
     const refused = async (body: Json, status = 400) => {
       const res = await remove(body);
       expect(res.statusCode, res.body).toBe(status);
@@ -297,7 +346,8 @@ describe("take a fee off a term's invoices", () => {
     await refused({ term_id: s.t[0], line_ids: [line, term2Line], reason: "Billed by mistake" }); // a Term 2 line in a Term 1 run
     await refused({ term_id: s.t[0], line_ids: [line], reason: "Billed by mistake", extra: 1 });
     await refused({ term_id: randomUUID(), line_ids: [line], reason: "Billed by mistake" }, 404);
-    expect(await allRemovals()).toBe(before);
+    expect(await schoolLines()).toBe(before);
+    expect([await lineExists(line), await lineExists(term2Line)]).toEqual([true, true]);
 
     expect((await api("GET", `/terms/${s.t[0]}/fee-removal-preview?fee_ids=${randomUUID()}`)).statusCode).toBe(400);
     expect((await api("GET", `/terms/${s.t[0]}/fee-removal-preview?fee_ids=not-a-uuid`)).statusCode).toBe(400);
@@ -322,9 +372,9 @@ describe("take a fee off a term's invoices", () => {
       } finally {
         await owner(`DELETE FROM staff_area_grants WHERE user_id = $1 AND area = 'fees'`, [ids.teacherA]);
       }
-      const inv = await invoiceOf(s.t[0], a);
-      expect(await removals(inv)).toEqual([]);
+      expect(await lineExists(line)).toBe(true);
       expect((await remove(body)).statusCode).toBe(201);
+      expect(await lineExists(line)).toBe(false);
     });
 
     it("a second school can neither see nor take off the first school's fees", async () => {
@@ -338,34 +388,75 @@ describe("take a fee off a term's invoices", () => {
       expect((await remove(body, adminB, A())).statusCode).toBe(403);
       expect((await api("GET", `/terms/${s.t[0]}/fee-removal-preview`, undefined, adminB, ids.tenantB)).statusCode).toBe(404);
       expect((await api("GET", `/terms/${s.t[0]}/fee-removal-preview`, undefined, adminB, A())).statusCode).toBe(403);
-      expect(await removals(inv)).toEqual([]);
+      expect(await lineExists(line)).toBe(true);
+      // and in the database, as the application inside school B, the line is out of reach
+      const res = await asApp(ids.tenantB, (tx) => tx.query(`DELETE FROM finance_invoice_lines WHERE id = $1`, [line]), ids.teacherB);
+      expect(res.rowCount).toBe(0);
+      expect(await lineExists(line)).toBe(true);
+      expect(await total(inv)).toBe(FEES);
     });
 
-    it("the database takes off exactly a line of the invoice, at most once, marked as such, and the record is unchangeable", async () => {
+    it("the database deletes a line only from a live invoice and never below what is paid or charged, checked line by line within one statement", async () => {
       const s = await school();
-      const [a, b] = [await learner(s, "a"), await learner(s, "b")];
+      await s.fee("Trip", [1_000]);
+      const [a, b, c] = [await learner(s, "a"), await learner(s, "b"), await learner(s, "c")];
       await bill(s.t[0]);
-      const [ia, ib] = [await invoiceOf(s.t[0], a), await invoiceOf(s.t[0], b)];
-      const line = await lineOf(ia, "Swimming");
-      const otherLine = await lineOf(ib, "Swimming");
-      const insert = (invoice: string, from: number, delta: number, kind: string | null, lineId: string | null) =>
-        asApp(A(), (tx) =>
-          tx.query(
-            `INSERT INTO finance_invoice_adjustments (tenant_id, invoice_id, from_total_minor, to_total_minor, delta_minor, reason, created_by, kind, removed_line_id)
-             VALUES ($1, $2, $3, $4, $5, 'Guard test', $6, $7, $8)`,
-            [A(), invoice, from, from + delta, delta, ids.adminA, kind, lineId],
-          ));
-      await expect(insert(ia, FEES, -ksh(1_000), "fee_removed", line)).rejects.toMatchObject({ code: "23514" }); // not the line's amount
-      await expect(insert(ia, FEES, -ksh(2_000), null, line)).rejects.toMatchObject({ code: "23514" }); // a line on a plain change
-      await expect(insert(ia, FEES, -ksh(2_000), "fee_removed", null)).rejects.toMatchObject({ code: "23514" }); // a removal naming no line
-      await expect(insert(ia, FEES, -ksh(2_000), "fee_removed", otherLine)).rejects.toMatchObject({ code: "23514" }); // another invoice's line
-      await expect(insert(ia, FEES, ksh(2_000), "fee_removed", line)).rejects.toMatchObject({ code: "23514" }); // raising the total
-      await expect(insert(ia, FEES, -ksh(2_000), "fee_removed", randomUUID())).rejects.toMatchObject({ code: "23514" }); // no such line
-      await insert(ia, FEES, -ksh(2_000), "fee_removed", line);
-      expect(await total(ia)).toBe(ksh(12_500));
-      await expect(insert(ia, ksh(12_500), -ksh(2_000), "fee_removed", line)).rejects.toMatchObject({ code: "23505" }); // the same line twice
-      await expect(asApp(A(), (tx) => tx.query(`UPDATE finance_invoice_adjustments SET removed_line_id = NULL WHERE invoice_id = $1`, [ia]))).rejects.toMatchObject({ code: "42501" });
-      await expect(asApp(A(), (tx) => tx.query(`DELETE FROM finance_invoice_adjustments WHERE invoice_id = $1`, [ia]))).rejects.toMatchObject({ code: "42501" });
+      const [ia, ib, ic] = [await invoiceOf(s.t[0], a), await invoiceOf(s.t[0], b), await invoiceOf(s.t[0], c)];
+      const withTrip = FEES + ksh(1_000); // 15,500
+      const run = (sql: string, params: unknown[]) => asApp(A(), (tx) => tx.query(sql, params));
+      const del = (lineIds: string[]) => run(`DELETE FROM finance_invoice_lines WHERE id = ANY($1::uuid[])`, [lineIds]);
+
+      // a line deleted by the application: the invoice's totals follow at once
+      expect((await del([await lineOf(ia, "Swimming")])).rowCount).toBe(1);
+      expect(await stored(ia)).toEqual({ lines_minor: String(ksh(13_500)), adjustments_minor: "0", total_minor: String(ksh(13_500)), paid_minor: "0" });
+
+      // 13,000 paid of 15,500: Swimming alone (13,500 left) or the Trip alone (14,500) may come off, both together (12,500) may not, even in
+      // one statement, and then neither comes off
+      await ok("POST", "/payments", { invoice_id: ib, amount_minor: ksh(13_000), method: "cash" }, 201);
+      const [swimB, tripB] = [await lineOf(ib, "Swimming"), await lineOf(ib, "Trip")];
+      await expect(del([swimB, tripB])).rejects.toMatchObject({ code: "23514" });
+      expect([await lineExists(swimB), await lineExists(tripB), await total(ib)]).toEqual([true, true, withTrip]);
+      await expect(del([await lineOf(ib, "School fees")])).rejects.toMatchObject({ code: "23514" }); // 3,000 left against 13,000 paid
+      expect((await del([swimB])).rowCount).toBe(1);
+      expect(await total(ib)).toBe(ksh(13_500));
+      await expect(del([tripB])).rejects.toMatchObject({ code: "23514" }); // 12,500 < 13,000
+
+      // a live charge is a floor too: an invoice never comes to less than its charges
+      await ok("POST", `/invoices/${ic}/charges`, { amount_minor: ksh(15_000), reason: "Lost library books" }); // 30,500
+      await ok("POST", `/invoices/${ic}/adjustments`, { expected_total_minor: withTrip + ksh(15_000), new_total_minor: ksh(16_000), reason: "Bursary" });
+      await expect(del([await lineOf(ic, "Swimming")])).rejects.toMatchObject({ code: "23514" }); // 14,000 < 15,000 charged
+      expect((await del([await lineOf(ic, "Trip")])).rowCount).toBe(1); // 15,000: exactly the charges
+      expect(await total(ic)).toBe(ksh(15_000));
+
+      // a voided invoice is final
+      const d = await learner(s, "d");
+      await bill(s.t[0]); // bills only d: the others have the term's invoice
+      const id = await invoiceOf(s.t[0], d);
+      await ok("POST", `/invoices/${id}/void`, { reason: "Billed in error" });
+      await expect(del([await lineOf(id, "Swimming")])).rejects.toMatchObject({ code: "23514" });
+
+      // the application can no longer take a fee off the old way (a change of the total naming the line); only the owner can write one
+      const e = await learner(s, "e");
+      await bill(s.t[0]);
+      const ie = await invoiceOf(s.t[0], e);
+      const swimE = await lineOf(ie, "Swimming");
+      const oldWay = `INSERT INTO finance_invoice_adjustments (tenant_id, invoice_id, from_total_minor, to_total_minor, delta_minor, reason, created_by, kind, removed_line_id)
+                      VALUES ($1, $2, $3, $4, $5, 'The old way', $6, 'fee_removed', $7)`;
+      const oldWayParams = [A(), ie, withTrip, withTrip - ksh(2_000), -ksh(2_000), ids.adminA, swimE];
+      await expect(run(oldWay, oldWayParams)).rejects.toMatchObject({ code: "23514" });
+      expect(await total(ie)).toBe(withTrip);
+      // a line such a change still names (a fee taken off the old way, before migration 212) cannot be deleted: the run leaves it
+      await owner(oldWay, oldWayParams);
+      await expect(del([swimE])).rejects.toMatchObject({ code: "23503" });
+      const res = await remove({ term_id: s.t[0], line_ids: [swimE], reason: "Swimming is optional" });
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json().fee_removal).toMatchObject({ lines_removed: 0, skipped: [expect.objectContaining({ line_id: swimE, why: "removed" })] });
+      expect(await total(ie)).toBe(withTrip - ksh(2_000));
+
+      // the application still can neither change nor delete a change of the total, nor rename a line
+      await expect(run(`DELETE FROM finance_invoice_adjustments WHERE invoice_id = $1`, [ie])).rejects.toMatchObject({ code: "42501" });
+      await expect(run(`UPDATE finance_invoice_adjustments SET removed_line_id = NULL WHERE invoice_id = $1`, [ie])).rejects.toMatchObject({ code: "42501" });
+      await expect(run(`UPDATE finance_invoice_lines SET name = 'x' WHERE invoice_id = $1`, [ie])).rejects.toMatchObject({ code: "42501" });
     });
   });
 });

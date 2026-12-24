@@ -101,7 +101,9 @@ const EXPECTED: Record<string, string[]> = {
   // Migration 190 (a band's price in one term): added, and its two prices changed or emptied (column-level UPDATE), never deleted.
   transport_fare_band_terms: ["INSERT", "SELECT"],
   finance_invoices: ["INSERT", "SELECT"],
-  finance_invoice_lines: ["INSERT", "SELECT"],
+  // Migration 212 (owner decision 24 Dec 2026, "Take a fee off" removes the fee from the invoice for good): a line may be deleted, under
+  // finance_invoice_line_delete_guard (invoice live, total never below paid or charges). The fee then counts as never billed.
+  finance_invoice_lines: ["DELETE", "INSERT", "SELECT"],
   finance_charges: ["INSERT", "SELECT"],
   // Migration 186 (uniform): a price list that is edited (column-level UPDATE below) and sales that are only ever voided. Nothing is deleted.
   finance_uniform_items: ["INSERT", "SELECT"],
@@ -574,14 +576,17 @@ describe("migration 009 grants and policies", () => {
         }
       }
     }
-    // neither runtime role may DELETE or TRUNCATE any finance table or jobs. ONE exception, decided in docs/handoffs/FEE-STRUCTURE-DESIGN.md (migration 183):
-    // finance_fee_choices is a plain opt-in list (which learner takes which optional fee), removed row by row when the choice is withdrawn; it holds no money
-    // and no invoice refers to it (a bill snapshots its own lines). Every other privilege listed here is still refused for it.
+    // neither runtime role may DELETE or TRUNCATE any finance table or jobs. TWO exceptions, both for the application role only:
+    // - finance_fee_choices (docs/handoffs/FEE-STRUCTURE-DESIGN.md, migration 183) is a plain opt-in list (which learner takes which optional fee), removed
+    //   row by row when the choice is withdrawn; it holds no money and no invoice refers to it (a bill snapshots its own lines).
+    // - finance_invoice_lines (migration 212, owner decision 24 Dec 2026): "Take a fee off" deletes the fee's line from the invoice, under
+    //   finance_invoice_line_delete_guard (invoice live, total never below paid or charges); the invoice's totals follow by trigger.
+    // Every other privilege listed here is still refused for both.
     const del = await ctx.pool.query(
       `SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants
         WHERE grantee IN ('figbloom_app', 'figbloom_worker') AND table_schema = 'public'
           AND (table_name LIKE 'finance\\_%' OR table_name = 'jobs') AND privilege_type IN ('DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER')
-          AND NOT (table_name = 'finance_fee_choices' AND privilege_type = 'DELETE' AND grantee = 'figbloom_app')`,
+          AND NOT (table_name IN ('finance_fee_choices', 'finance_invoice_lines') AND privilege_type = 'DELETE' AND grantee = 'figbloom_app')`,
     );
     expect(del.rows).toEqual([]);
   });

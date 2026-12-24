@@ -37,8 +37,10 @@ const invoiceKey = (tenantId: string, ...parts: string[]) => [tenantId, "fees", 
  * parents" (a person who may write to Fees, and not for a voided invoice) opens the send window over this one: e-mail, text and the rest, with what
  * really happened said afterwards. There is no
  * delete: a voided invoice stays on record, marked void with the reason, and the next Bill learners run bills the learner again. A fee taken off
- * the invoice (Fees page, "Take a fee off invoices") stays in the list of fees, struck through and marked "Taken off", and is not in the fees
- * figure the headings and the discount are worked out from; the change of the total that took it off is listed with the others.
+ * the invoice (Fees page, "Take a fee off invoices") is deleted from it for good since migration 212 (owner decision, 24 Dec 2026), so it is
+ * simply not listed. Only a voided invoice can still hold a fee taken off the old way (before migration 212): that one stays in the list of
+ * fees, struck through and marked "Taken off", is not in the fees figure the headings and the discount are worked out from, and the change of
+ * the total that took it off is listed with the others.
  *
  * Sending twice by accident is safe: one Idempotency-Key is kept for as long as a request is unchanged and is dropped once a change went through.
  */
