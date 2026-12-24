@@ -87,9 +87,9 @@ export function FeeStructure() {
         eyebrow={year ? `Fees · ${year.label}` : "Fees"}
         title="Fee structure"
         blurb="Your school's fee sheet: one row per fee, one column per term. Changing an amount only affects invoices written after the change."
+        back={{ to: `/s/${tenant.slug}/admin/fees`, label: "Fees" }}
         actions={
           <>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fees`)}>Back to Fees</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/optional-fees`)}>Optional fees</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure-report`)}>Billed per fee</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/transport-prices`)}>Transport prices</Button>

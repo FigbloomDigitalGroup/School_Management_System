@@ -134,7 +134,7 @@ export function OptionalFees() {
         eyebrow={year ? `Fees · ${year.label}` : "Fees"}
         title="Optional fees"
         blurb="Choose a class and an optional fee, then tick the learners who take it. The list shows only the fees charged to that class."
-        actions={<Button onClick={() => navigate(`/s/${tenant.slug}/admin/fee-structure`)}>Back to Fee structure</Button>}
+        back={{ to: `/s/${tenant.slug}/admin/fee-structure`, label: "Fee structure" }}
       />
 
       <div className="grid gap-4 px-7 py-6">

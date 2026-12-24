@@ -156,9 +156,9 @@ export function UniformOrders() {
         eyebrow="Fees"
         title="Uniform orders"
         blurb="Uniform chosen for a learner before it is billed."
+        back={{ to: `/s/${tenant.slug}/admin/fees`, label: "Fees" }}
         actions={
           <>
-            <Button onClick={() => navigate(`/s/${tenant.slug}/admin/fees`)}>Back to Fees</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-prices`)}>Uniform prices</Button>
             <Button onClick={() => navigate(`/s/${tenant.slug}/admin/uniform-report`)}>Uniform report</Button>
           </>

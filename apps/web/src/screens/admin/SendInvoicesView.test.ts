@@ -168,10 +168,12 @@ describe("when a send gets no clear answer", () => {
 describe("where the send window is opened from", () => {
   const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
-  it("the Fees page has a term-wide button, only for a person who may send, opening the window with the term's unpaid count", () => {
+  it("the Fees page's Invoices menu has a term-wide send, only for a person who may send, opening the window with the term's unpaid count", () => {
     const fees = read("./Fees.tsx");
     expect(fees).toContain("apiMaySendInvoices(tenant.id)");
-    expect(fees).toMatch(/maySend\.data === true && <Button onClick=\{\(\) => setSendingInvoices\(true\)\}.*>Send invoices to parents<\/Button>/);
+    // the menu lists "Send invoices to parents" only when maySend is true: FeesPageView.test.ts checks the list itself
+    expect(fees).toMatch(/maySend: maySend\.data === true/);
+    expect(fees).toMatch(/"send": \(\) => setSendingInvoices\(true\)/);
     expect(fees).toMatch(/<SendInvoicesModal open .*termId=\{term\.id\}.*invoiceCount=\{figures\.owing\}/);
   });
 

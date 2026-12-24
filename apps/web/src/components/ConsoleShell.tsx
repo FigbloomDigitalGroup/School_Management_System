@@ -866,7 +866,9 @@ export function PageHead({ eyebrow, title, blurb, actions, back }: {
           <h1 className="mt-1.5 text-h2 font-semibold tracking-tight">{title}</h1>
           {blurb && <p className="mt-1.5 max-w-[620px] text-[13px] leading-relaxed text-ink-muted">{blurb}</p>}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        {/* The buttons wrap onto a second line when they do not fit: kept on one line they ran past the window's edge and the whole
+            page scrolled sideways (the Fees page's last buttons were off screen even at 1440 px). */}
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           {actions}
           <AccessibilityButton />
         </div>

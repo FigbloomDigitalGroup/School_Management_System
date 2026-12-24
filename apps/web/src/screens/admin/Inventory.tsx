@@ -164,7 +164,7 @@ export function AdminInventory() {
         }
       />
 
-      <div className="grid gap-5 px-7 py-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-7 py-6">
         <StatRow stats={[
           { label: "Items", value: summary ? summary.items.toLocaleString() : "", sub: summary ? `${summary.copiesOwned.toLocaleString()} copies in all` : undefined, loading: !summary },
           { label: "Out now", value: summary ? summary.out.toLocaleString() : "", sub: "copies with people", loading: !summary },
@@ -182,11 +182,11 @@ export function AdminInventory() {
             ))}
           </div>
           {tab !== "stock" && (
-            <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); search(typed); }}>
+            <form className="flex w-full min-w-0 gap-2 sm:w-auto" onSubmit={(e) => { e.preventDefault(); search(typed); }}>
               <input value={typed} onChange={(e) => setTyped(e.target.value)}
                 placeholder={tab === "register" ? "Item, tag, location or category" : "Item, tag, name or admission number"}
                 aria-label="Search inventory"
-                className="w-64 rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small outline-none" />
+                className="min-w-0 flex-1 rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-small outline-none sm:w-64 sm:flex-none" />
               <Button type="submit">Search</Button>
               {q && <Button onClick={() => search("")}>Clear</Button>}
             </form>

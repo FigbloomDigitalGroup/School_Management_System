@@ -126,8 +126,9 @@ export function Announcements() {
           : "Send an in-app or push announcement to the whole school, a role, a year group, or a class."}
       />
 
-      <div className="grid gap-5 px-7 py-6" style={{ gridTemplateColumns: "minmax(0,1.4fr) minmax(0,1fr)" }}>
-        <div className="grid gap-4">
+      {/* the form and the panel beside it from 1024 px; one under the other on a narrower screen, where side by side they overlapped */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-7 py-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <div className="grid min-w-0 gap-4">
           <fieldset>
             <legend className="mb-2 text-small font-semibold">Who should get this?</legend>
             <div className="grid gap-2">
@@ -206,8 +207,8 @@ export function Announcements() {
           )}
         </div>
 
-        <aside className="grid content-start gap-4">
-          <fieldset className="rounded-xl border border-line p-4">
+        <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">
+          <fieldset className="min-w-0 rounded-xl border border-line p-4">
             <legend className="px-1 text-small font-semibold">How it goes out</legend>
             {channelOptions.map(({ key, label, note }) => (
               <label key={key} className="flex items-start gap-2.5 border-b border-line-soft py-2.5 last:border-0">
@@ -274,7 +275,7 @@ export function Announcements() {
           ) : data && data.recent.length > 0 && (
             <div className="rounded-xl border border-line p-4">
               <div className="font-mono text-micro tracking-[0.12em] text-ink-faint">RECENTLY SENT</div>
-              <ul className="mt-2.5 grid gap-2">
+              <ul className="mt-2.5 grid grid-cols-[minmax(0,1fr)] gap-2">
                 <PagedList items={data.recent} keyOf={(a) => a.id} pageSize={10} label="announcements" render={(a) => (
                   <li className="border-b border-line-soft pb-2 last:border-0 last:pb-0">
                     <div className="truncate text-[12.5px] font-medium">{a.subject}</div>

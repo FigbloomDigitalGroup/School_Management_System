@@ -73,7 +73,7 @@ export function AdminMedical() {
           : "Log and update sick bay visits. Allergies and conditions show on every learner you open."}
         actions={<Button variant="accent" onClick={() => setEditing("new")}>New visit</Button>}
       />
-      <div className="grid gap-5 px-7 py-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-7 py-6">
         {accessNotes.map((note) => (
           <p key={note} role="note" className="rounded-lg border border-line bg-page px-3 py-2.5 text-[12.5px] text-ink-muted">{note}</p>
         ))}
@@ -193,7 +193,7 @@ function GuardianPolicy({ tenantId }: { tenantId: string }) {
         Guardians get a notice in the app and on their phone, naming where their child went (never the complaint or your notes), and can see their child's visits and medication.
       </p>
       <select aria-label="When families are told" disabled={loading} value={value} onChange={(e) => void change(e.target.value as NotifyPolicy)}
-        className="mt-2 rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-[13px] outline-none">
+        className="mt-2 max-w-full rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 text-[13px] outline-none">
         {(Object.keys(NOTIFY_POLICY_LABEL) as NotifyPolicy[]).map((p) => <option key={p} value={p}>{NOTIFY_POLICY_LABEL[p]}</option>)}
       </select>
       {!caps.guardianNoticesEmitted && (

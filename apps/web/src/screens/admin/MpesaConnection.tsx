@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   EMPTY_MPESA_FORM, apiDisconnectMpesaConnection, apiGetMpesaConnection, apiSaveMpesaConnection, apiTestMpesaConnection, connectionErrorMessage,
   isConnectionForbidden, testOutcomeMessage, userMessage, validateMpesaForm,
@@ -25,7 +24,6 @@ export const mpesaConnectionKey = (tenantId: string) => `${tenantId}:mpesa-conne
  */
 export function MpesaConnection() {
   const toast = useToast();
-  const navigate = useNavigate();
   const { tenant } = useTenantSession();
   const key = mpesaConnectionKey(tenant.id);
   const connectionQ = useQuery(key, () => apiGetMpesaConnection(tenant.id), { staleTime: 0 });
@@ -116,7 +114,7 @@ export function MpesaConnection() {
         eyebrow="Fees · Online payments"
         title="Connect M-Pesa"
         blurb="Let parents pay fees with a prompt on their phone. The money goes straight to your school's own paybill; Figbloom never holds it."
-        actions={<Button onClick={() => navigate(`/s/${tenant.slug}/admin/fees`)}>← Back to fees</Button>}
+        back={{ to: `/s/${tenant.slug}/admin/fees`, label: "Fees" }}
       />
 
       {connectionQ.loading ? (
