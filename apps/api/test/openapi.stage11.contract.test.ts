@@ -271,13 +271,25 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     expect(missed.missed_fees_preview.lines).toBe(1);
     const added = await call("POST", `${F}/missed-fees-runs`, v, { term_id: term2, fee_ids: [lateFee] });
     expect(added.missed_fees_run.lines_added).toBe(1);
-    // take a fee off invoices (migration 205): the late fee comes off that invoice again (the void below still stands)
+    // take a fee off invoices (migration 205; since migration 212 the line is deleted): the late fee comes off that invoice for good (still
+    // unpaid, so the void below still stands)
     const removal = await call("GET", `${F}/terms/{termId}/fee-removal-preview`, { ...v, termId: term2 }, undefined, `?fee_ids=${lateFee}`);
     expect(removal.fee_removal_preview.totals.can_remove).toBe(1);
-    const removed = await call("POST", `${F}/fee-removals`, v, { term_id: term2, line_ids: [removal.fee_removal_preview.lines[0].line_id], reason: "Billed by mistake" });
+    const lateLine = removal.fee_removal_preview.lines[0] as { line_id: string; invoice_id: string };
+    const removed = await call("POST", `${F}/fee-removals`, v, { term_id: term2, line_ids: [lateLine.line_id], reason: "Billed by mistake" });
     expect(removed.fee_removal.lines_removed).toBe(1);
-    // put a fee back (migration 210): the late fee goes back on that invoice (still unpaid, so the void below still stands)
-    const restored = await call("POST", `${F}/fee-restorations`, v, { term_id: term2, line_ids: [removal.fee_removal_preview.lines[0].line_id], reason: "Billed after all" });
+    // put a fee back (migration 210): since migration 212 the API writes no removal to reverse, so the term's own fee is taken off the old way
+    // here, by the table's owner (as one taken off before the migration), and goes back on (the void below still stands)
+    const t2Line = (await ctx.pool.query<{ id: string; amount_minor: string; total_minor: string }>(
+      `SELECT l.id, l.amount_minor, i.total_minor FROM finance_invoice_lines l JOIN finance_invoices i ON i.id = l.invoice_id WHERE l.invoice_id = $1 AND l.name = 'T2 fee'`,
+      [lateLine.invoice_id],
+    )).rows[0]!;
+    await ctx.pool.query(
+      `INSERT INTO finance_invoice_adjustments (tenant_id, invoice_id, from_total_minor, to_total_minor, delta_minor, reason, created_by, kind, removed_line_id)
+       VALUES ($1, $2, $3, $4, $5, 'Billed by mistake', $6, 'fee_removed', $7)`,
+      [ids.tenantA, lateLine.invoice_id, Number(t2Line.total_minor), Number(t2Line.total_minor) - Number(t2Line.amount_minor), -Number(t2Line.amount_minor), ids.adminA, t2Line.id],
+    );
+    const restored = await call("POST", `${F}/fee-restorations`, v, { term_id: term2, line_ids: [t2Line.id], reason: "Billed after all" });
     expect(restored.fee_restoration.lines_restored).toBe(1);
     const unused = (await call("GET", `${F}/invoices`, v, undefined, `?termId=${term2}`)).invoices[0].id;
     await call("POST", `${F}/invoices/{invoiceId}/void`, { ...v, invoiceId: unused }, { reason: "Billed in error" });

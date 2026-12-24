@@ -74,7 +74,7 @@ export function MissedFeesModal({ term, tenantId, country, onClose, onDone }: {
       eyebrow="Fees"
       title={`Add missed fees for ${term.name}`}
       blurb="Adds fees that invoices already created for this term are missing: a fee added after billing, an activity joined, a bus route started or an optional fee chosen since. Tick the fees to add."
-      footNote="A fee added here cannot be taken off the invoice again. To correct one, change the total on that invoice. Today's prices are used."
+      footNote="A fee taken off with Take a fee off is offered here again, for the learners it is for. A fee added here can be taken off again the same way. Today's prices are used."
       width={760}
       actions={
         <>

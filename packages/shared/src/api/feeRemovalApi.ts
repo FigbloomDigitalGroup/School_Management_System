@@ -14,13 +14,16 @@ import type { components } from "./schema";
  *  - The run sends the lines the person ticked and a reason of 3 to 300 characters; no amount is sent, the API works every one out again under
  *    the invoices' locks and lists the lines it left on (`skipped`, with why). It needs the Fees area's administer permission
  *    (`resource.finance.administer`, as Change total does): school administrators, not the bursar. `apiInvoiceRights(...).administer` says
- *    whether the signed-in person holds it. A line already taken off is left and listed, so a second run of the same lines changes nothing.
- *  - The invoice keeps the line, marked taken off, and its total goes down by the line's amount. Nothing is voided or deleted.
+ *    whether the signed-in person holds it. A line taken off already is not on the invoice any more, so a second run of the same lines is
+ *    refused (400, said in words) and changes nothing.
+ *  - Since migration 212 (owner decision, 24 Dec 2026) the line is deleted: nothing of the fee stays on the invoice, its total goes down by
+ *    the line's amount, and the fee counts as never billed, so "Add missed fees" offers it again where the billing rules give it. The reason
+ *    the API still requires is kept nowhere.
  *  - A refused request is said in words (`feeRemovalRefusal`), so a screen can show `error.message` as it is.
  *
- * "Put a fee back" (migration 210) undoes it: the preview's lines with `blocked: "removed"` are the ones taken off now, and `apiRestoreFees`
- * puts the ticked ones back on, each raising its invoice's total by exactly what came off. Same permission, same reason rule; a line not taken
- * off now (or put back already) is left and listed (`skipped`, `not_removed`), and a line put back may be taken off again.
+ * "Put a fee back" (migration 210) undid a fee taken off before migration 212, when the line stayed on the invoice: `apiRestoreFees` put the
+ * ticked lines with `blocked: "removed"` back on. Migration 212 removed every fee taken off for good, so a live invoice has nothing left to
+ * put back; the call stays for the endpoint, and no screen uses it.
  */
 
 export type ApiFeeRemovalPreview = components["schemas"]["FinanceFeeRemovalPreview"];

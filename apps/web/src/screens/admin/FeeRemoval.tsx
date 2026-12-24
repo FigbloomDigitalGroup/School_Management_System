@@ -1,21 +1,23 @@
 import { useState } from "react";
-import { apiFetchFeeRemovalPreview, apiRemoveFees, formatMoney, invoiceReasonProblem, userMessage, type Term } from "@figbloom/shared";
+import { apiFetchFeeRemovalPreview, apiRemoveFees, formatMoney, userMessage, type Term } from "@figbloom/shared";
 import { Button } from "../../components/ui/Button";
 import { confirmDialog } from "../../components/ui/Confirm";
-import { TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { useAsync } from "../../lib/useAsync";
 import {
-  allTicks, choiceDetail, confirmWords, defaultTicks, doneMessage, feeChoices, lineRows, removalNotes, takeOffButtonLabel, tickedIds, tickedSummary, toggled,
+  TAKE_OFF_REASON, allTicks, choiceDetail, confirmWords, defaultTicks, doneMessage, feeChoices, lineRows, removalNotes, takeOffButtonLabel, tickedIds, tickedSummary, toggled,
 } from "./FeeRemovalView";
 
 /**
  * The Take a fee off window. A fee that should never have been on the term's invoices (most often an optional fee billed to every learner before
  * it was marked optional) is taken off in one run instead of one Change total per learner. This window asks the server for the fees on the
  * invoices (`GET .../fee-removal-preview`, which writes nothing), lets the school choose one, lists that fee's lines with who can come off,
- * and takes the ticked lines off (`POST .../fee-removals`) with a reason. Only a school administrator may, as with Change total. Nothing is
- * worked out in the browser beyond the ticks.
+ * and takes the ticked lines off (`POST .../fee-removals`). Only a school administrator may, as with Change total. Nothing is worked out in the
+ * browser beyond the ticks.
+ *
+ * Since migration 212 (owner decision, 24 Dec 2026) a fee taken off is deleted from the invoice for good: nothing of it stays there, and it
+ * counts as never billed, so Add missed fees can bill it again. No reason is asked for, since nothing would keep it (TAKE_OFF_REASON).
  */
 export function FeeRemovalModal({ term, tenantId, country, onClose, onDone }: {
   term: Term; tenantId: string; country: string;
@@ -34,7 +36,6 @@ export function FeeRemovalModal({ term, tenantId, country, onClose, onDone }: {
   );
   // null = what is ticked at first (everyone who did not choose the fee); the person's own ticks replace it
   const [ticks, setTicks] = useState<Set<string> | null>(null);
-  const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
 
@@ -59,15 +60,13 @@ export function FeeRemovalModal({ term, tenantId, country, onClose, onDone }: {
 
   async function takeOff() {
     if (!canTakeOff || !choice) return;
-    const bad = invoiceReasonProblem(reason, "the fee is being taken off");
-    if (bad) { setSaveError(bad); return; }
     const ask = confirmWords(choice.name, summary.invoices, summary.totalMinor, money);
     const sure = await confirmDialog({ title: ask.title, body: ask.body, confirmLabel: "Take off", danger: true });
     if (!sure) return;
     setSaving(true);
     setSaveError("");
     try {
-      const run = await apiRemoveFees({ termId: term.id, lineIds: ids, reason }, tenantId);
+      const run = await apiRemoveFees({ termId: term.id, lineIds: ids, reason: TAKE_OFF_REASON }, tenantId);
       onDone(doneMessage(run, choice.name, money));
     } catch (err) {
       // Nothing was saved: the run is one transaction. Read again, since the lines may have changed meanwhile.
@@ -87,7 +86,7 @@ export function FeeRemovalModal({ term, tenantId, country, onClose, onDone }: {
       onClose={onClose}
       eyebrow="Fees"
       title={`Take a fee off ${term.name}'s invoices`}
-      blurb="Use this when a fee was billed to learners by mistake, for example an optional fee billed to everyone. Choose the fee, tick the learners it comes off, and say why."
+      blurb="Use this when a fee was billed to learners by mistake, for example an optional fee billed to everyone. Choose the fee and tick the learners it comes off. The fee is removed from their invoices for good; Add missed fees can bill it again later."
       footNote="Families who have paid more than their invoice would come to keep the fee: settle those with a refund or credit."
       width={820}
       actions={
@@ -198,16 +197,6 @@ export function FeeRemovalModal({ term, tenantId, country, onClose, onDone }: {
                       </tbody>
                     </table>
                   </div>
-
-                  <TextField
-                    id="fee-removal-reason"
-                    label="Why is it being taken off?"
-                    maxLength={300}
-                    placeholder="e.g. Swimming is optional: billed by mistake"
-                    value={reason}
-                    disabled={saving}
-                    onChange={(e) => { setSaveError(""); setReason(e.target.value); }}
-                  />
                 </>
               )}
             </div>

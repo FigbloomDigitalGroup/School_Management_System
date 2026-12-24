@@ -208,11 +208,23 @@ describe("edit a fee on an invoice", () => {
     // another learner's invoice, with this invoice's line
     const other = await learner(s, "b");
     await bill(s.term);
-    await refused(await invoiceOf(s.term, other), tuition, { expected_amount_minor: ksh(12_500), amount_minor: ksh(11_000) }, 404);
+    const otherInv = await invoiceOf(s.term, other);
+    await refused(otherInv, tuition, { expected_amount_minor: ksh(12_500), amount_minor: ksh(11_000) }, 404);
 
-    // a fee taken off the invoice (migration 205) keeps the amount that came off
-    const off = await api("POST", "/fee-removals", { term_id: s.term, line_ids: [swim], reason: "Swimming is optional" });
+    // a fee taken off with Take a fee off is gone from the invoice (migration 212): there is nothing left to edit
+    const otherSwim = await lineOf(otherInv, "Swimming");
+    const off = await api("POST", "/fee-removals", { term_id: s.term, line_ids: [otherSwim], reason: "Swimming is optional" });
     expect(off.statusCode, off.body).toBe(201);
+    expect(off.json().fee_removal).toMatchObject({ lines_removed: 1 });
+    await refused(otherInv, otherSwim, { expected_amount_minor: ksh(2_000), amount_minor: ksh(1_000) }, 404);
+
+    // a fee taken off the old way (migration 205, before 212 deleted the line instead; a voided invoice may still have one; only the table's
+    // owner can write one now) keeps the amount that came off
+    await owner(
+      `INSERT INTO finance_invoice_adjustments (tenant_id, invoice_id, from_total_minor, to_total_minor, delta_minor, reason, created_by, kind, removed_line_id)
+       VALUES ($1, $2, $3, $4, $5, 'Swimming is optional', $6, 'fee_removed', $7)`,
+      [A(), inv, FEES, FEES - ksh(2_000), -ksh(2_000), ids.adminA, swim],
+    );
     await refused(inv, swim, { expected_amount_minor: ksh(2_000), amount_minor: ksh(1_000) }, 409, /taken off/);
 
     // a voided invoice is final
@@ -263,11 +275,10 @@ describe("edit a fee on an invoice", () => {
     it("the database lets the application change a line's amount only, under the guard, and the totals follow", async () => {
       const { inv, tuition, swim } = await billedInvoice();
       const run = (sql: string, params: unknown[]) => asApp(A(), (tx) => tx.query(sql, params));
-      // only amount_minor is granted
+      // of the columns, only amount_minor is granted (since migration 212 a whole line may also be deleted, under its own guard: finance.feeRemoval.test.ts)
       for (const col of ["name = 'x'", "fee_item_id = fee_item_id", "invoice_id = invoice_id", "category_name = 'x'", "missed_fees_run_id = NULL"]) {
         await expect(run(`UPDATE finance_invoice_lines SET ${col} WHERE id = $1`, [tuition])).rejects.toMatchObject({ code: "42501" });
       }
-      await expect(run(`DELETE FROM finance_invoice_lines WHERE id = $1`, [tuition])).rejects.toMatchObject({ code: "42501" });
       // the guard: whole shillings above zero, never below paid or charged
       await expect(run(`UPDATE finance_invoice_lines SET amount_minor = $2 WHERE id = $1`, [tuition, ksh(1_000) + 1])).rejects.toMatchObject({ code: "23514" });
       await expect(run(`UPDATE finance_invoice_lines SET amount_minor = 0 WHERE id = $1`, [tuition])).rejects.toMatchObject({ code: "23514" });
@@ -278,9 +289,10 @@ describe("edit a fee on an invoice", () => {
       await run(`UPDATE finance_invoice_lines SET amount_minor = $2 WHERE id = $1`, [tuition, ksh(2_000)]);
       expect(await invoice(inv)).toMatchObject({ lines_minor: ksh(4_000), charges_minor: ksh(1_000), total_minor: ksh(5_000), paid_minor: ksh(5_000), status: "paid" });
       expect(await amountOf(swim)).toBe(ksh(2_000));
-      // a fee taken off (on a fresh, unpaid invoice), then a direct edit of it, is refused by the database too
+      // a fee taken off the old way (on a fresh, unpaid invoice; only the table's owner can write one since migration 212), then a direct
+      // edit of it, is refused by the database too
       const fresh = await billedInvoice();
-      await run(
+      await owner(
         `INSERT INTO finance_invoice_adjustments (tenant_id, invoice_id, from_total_minor, to_total_minor, delta_minor, reason, created_by, kind, removed_line_id)
          VALUES ($1, $2, $3, $4, $5, 'Guard test', $6, 'fee_removed', $7)`,
         [A(), fresh.inv, FEES, FEES - ksh(2_000), -ksh(2_000), ids.adminA, fresh.swim],

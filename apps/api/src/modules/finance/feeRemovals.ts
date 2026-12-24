@@ -10,20 +10,24 @@ import { toMinor } from "./money.js";
  * every learner before it was marked optional. This takes the chosen fee lines off the invoices they are on, in one run, instead of one
  * "Change total" per learner.
  *
- * Invoice lines never change and are never deleted (migration 037), so a line is taken off the way every change of an invoice's total is made:
- * one append-only row in finance_invoice_adjustments per line, `kind = 'fee_removed'`, naming the line (`removed_line_id`) and lowering the
- * total by exactly its amount. The database holds that rule, takes a line off at most once, and keeps the old ones: the invoice is not voided,
- * the total it lowers is the total at that moment, and the new total is never below what is paid or charged. So a fee is never taken off where
- * the family has already paid more than the invoice would then come to: that learner is listed, not changed, and the office settles it.
+ * Since migration 212 (owner decision, 24 Dec 2026: "Delete it for good") a fee comes off by deleting its line: the invoice, its printout and
+ * PDF, the family's Fees screens and the reports show it nowhere, the total drops by exactly the line's amount, and nothing on the invoice says
+ * it was ever billed. The database guards the deletion: the invoice is locked and not voided, and the total without the line is never below
+ * what is paid or the live charges. So a fee is never taken off where the family has already paid more than the invoice would then come to:
+ * that learner is listed, not changed, and the office settles it.
  *
  * The preview writes nothing: every fee with a line on the term's live invoices, and for the fees asked, each such line with its learner, what
  * the invoice has paid and whether the learner chose the fee (an optional fee's choice). The run takes the lines the office ticked; it checks
  * each again under the invoices' locks and says which it left and why.
  *
- * Taking a line off does not change what billing thinks was billed: a yearly fee taken off in Term 1 is not billed again in Term 2, and "Add
- * missed fees" does not put a taken-off fee back on the same invoice (the line is still there). To charge it again, put it back
- * (restoreFeeLines, migration 210): one more change of the total, `kind = 'fee_restored'`, naming the removal it reverses and raising the total
- * by exactly what came off. A line is taken off while it has a removal no put-back names; once put back it may be taken off again.
+ * A fee taken off counts as never billed, so it can be billed again: "Add missed fees" offers it to every learner the billing rules give it to
+ * (an optional fee: those who chose it), a yearly fee is billed again by a later term of the year, and a one-off fee again.
+ *
+ * Before migration 212 a line came off as a row in finance_invoice_adjustments (`kind = 'fee_removed'`, naming the line) and stayed on the
+ * invoice; "Put a fee back" (restoreFeeLines, migration 210) reversed such a row with a `kind = 'fee_restored'` one. Migration 212 removed every
+ * such line and both kinds of row from the live invoices, and the database lets only the table's owner write a removal any more, so on a live
+ * invoice no line is taken off the old way and there is nothing to put back. The old reading (`lineNotTakenOffSql`, the preview's `removed`
+ * figures, the put-back) stays for the endpoints' answers and for voided invoices, which are final and kept exactly as they were.
  */
 
 /**
@@ -262,9 +266,13 @@ export interface FeeRemovalRunResult {
 }
 
 /**
- * Take the chosen lines off the term's invoices: one change of the total per line, marked `fee_removed`, with the office's reason. Every line
- * must be a fee line on an invoice of this term (else 400, nothing written). Each line is checked again once its invoice is locked; a line
- * already taken off, on an invoice voided meanwhile, or that would take the total below what is paid or charged, is left on and listed.
+ * Take the chosen lines off the term's invoices for good: each line is deleted (migration 212), and its invoice's total drops by exactly its
+ * amount. Every line must be a fee line on an invoice of this term (else 400, nothing written; a line taken off already is no longer one). Each
+ * line is checked again once its invoice is locked; a line on a voided invoice, one a removal of the old kind still names (before migration
+ * 212; only the table's owner can write one now), or one that would take the total below what is paid or charged, is left on and listed.
+ *
+ * `reason` is still asked for and checked (3-300 characters), as the endpoint has always asked; nothing keeps it, since nothing of the fee
+ * stays on the invoice.
  */
 export async function removeFeeLines(
   tx: Tx,
@@ -307,11 +315,10 @@ export async function removeFeeLines(
   );
   if (rows.rows.length !== lineIds.length) throw validationError("line_ids must be fee lines on this term's invoices");
 
-  // plan per invoice, in order, against the invoice's running total; the k-th line taken off each invoice goes in round k
+  // plan per invoice, in order, against the invoice's running total (the database checks each line the same way as it deletes it)
   const skipped: FeeRemovalRunResult["skipped"] = [];
-  const rounds: Array<{ invoice: string[]; line: string[]; from: number[]; to: number[] }> = [];
+  const planned: string[] = [];
   const running = new Map<string, number>();
-  const taken = new Map<string, number>(); // invoice -> lines planned
   const paidInvoices = new Set<string>();
   const feeIds = new Set<string>();
   let total = 0;
@@ -324,48 +331,40 @@ export async function removeFeeLines(
     const now = running.get(r.invoice_id) ?? toMinor(r.total_minor);
     const block = blockOf(amount, { total_minor: now, paid_minor: toMinor(r.paid_minor), charges_minor: toMinor(r.charges_minor) });
     if (block) { skip(block); continue; }
-    const k = taken.get(r.invoice_id) ?? 0;
-    const round = (rounds[k] ??= { invoice: [], line: [], from: [], to: [] });
-    round.invoice.push(r.invoice_id);
-    round.line.push(r.line_id);
-    round.from.push(now);
-    round.to.push(now - amount);
+    planned.push(r.line_id);
     running.set(r.invoice_id, now - amount);
-    taken.set(r.invoice_id, k + 1);
     if (toMinor(r.paid_minor) > 0) paidInvoices.add(r.invoice_id);
     feeIds.add(r.fee_id);
     total += amount;
   }
 
   let removed = 0;
-  for (const round of rounds) {
+  if (planned.length > 0) {
     try {
-      const res = await tx.query(
-        `INSERT INTO finance_invoice_adjustments (tenant_id, invoice_id, from_total_minor, to_total_minor, delta_minor, reason, created_by, kind, removed_line_id)
-         SELECT $1, x.invoice_id, x.from_total, x.to_total, x.to_total - x.from_total, $6, $7, 'fee_removed', x.line_id
-           FROM unnest($2::uuid[], $3::uuid[], $4::bigint[], $5::bigint[]) AS x (invoice_id, line_id, from_total, to_total)`,
-        [input.tenantId, round.invoice, round.line, round.from, round.to, reason, input.actorUserId],
-      );
-      removed += res.rowCount ?? 0;
+      const res = await tx.query(`DELETE FROM finance_invoice_lines WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [input.tenantId, planned]);
+      removed = res.rowCount ?? 0;
     } catch (err) {
-      // the invoices are locked and read after locking, so these mean another writer got past the locks: nothing is written
+      // the invoices are locked and read after locking, so these mean another writer got past the locks (23514: the guard; 23503: a change
+      // of the total names the line, which only a removal of the old kind does, and only the table's owner can write one now): nothing is written
       const code = pgCode(err);
-      if (code === "FB409" || code === "23514" || code === "23505") throw conflict("An invoice changed while the fees were being taken off. Nothing was changed: try again.");
+      if (code === "23514" || code === "23503") throw conflict("An invoice changed while the fees were being taken off. Nothing was changed: try again.");
       throw err;
     }
+    // every planned line was read under its invoice's lock in this transaction, so each is deleted; anything else is a fault, not a skip
+    if (removed !== planned.length) throw conflict("An invoice changed while the fees were being taken off. Nothing was changed: try again.");
   }
 
-  const changed = taken.size;
+  const changed = running.size;
   await recordSecurityEvent(tx, {
     eventType: "finance.term.fees_removed",
     actorUserId: input.actorUserId,
     tenantId: input.tenantId,
+    // who took which fees off how many invoices, and when; no amount, as for an edited fee (migration 209): nothing of the fee is kept
     detail: {
       termId: term.id,
       feeIds: [...feeIds].sort(),
       invoicesChanged: changed,
       linesRemoved: removed,
-      totalMinor: total,
       paidInvoicesChanged: paidInvoices.size,
       skipped: skipped.length,
     },
