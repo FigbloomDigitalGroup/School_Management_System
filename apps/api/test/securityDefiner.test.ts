@@ -513,6 +513,10 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "finance_adjustments_guard()": { secdef: false, grantees: [], why: "trigger; recorded 'from' must be the current total; new total covers paid and charges" },
   // Migration 209 (edit a fee on an invoice). Invoker trigger: RLS applies.
   "finance_invoice_line_amount_guard()": { secdef: false, grantees: [], why: "trigger; only a line's amount changes, whole shillings above zero, on a live invoice, not on a fee taken off, never leaving the total below paid or charged; locks the invoice" },
+  // Migration 212 (Take a fee off deletes the line). Invoker triggers: RLS applies.
+  "finance_invoice_line_delete_guard()": { secdef: false, grantees: [], why: "trigger; a line is deleted only from a live invoice, never leaving the total below paid or charged; locks the invoice" },
+  "finance_touch_invoice_after_delete()": { secdef: false, grantees: [], why: "trigger; a deleted line recomputes its invoice" },
+  "finance_adjustments_no_new_fee_removal()": { secdef: false, grantees: [], why: "trigger; only the table owner (a migration) may still write a removal of the old kind: a fee is taken off by deleting its line" },
   "finance_payments_guard()": { secdef: false, grantees: [], why: "trigger; balance ceiling under the invoice lock, immutable once settled, single pending-to-final step" },
   "finance_fee_items_guard()": { secdef: false, grantees: [], why: "trigger; a fee item cannot move; archive is one-way" },
   // Migration 183 (fee structure core). Invoker triggers: RLS applies.

@@ -29,7 +29,6 @@ import { FeeItemsEditor } from "./FeeItemsEditor";
 import { BillTermModal, RecordPaymentModal } from "./FeeCollection";
 import { MissedFeesModal } from "./MissedFees";
 import { FeeRemovalModal } from "./FeeRemoval";
-import { FeePutBackModal } from "./FeePutBack";
 import { SellUniformModal } from "./UniformSale";
 import { InvoiceModal } from "./InvoiceActions";
 import { PrintInvoiceModal } from "./InvoicePrint";
@@ -107,7 +106,6 @@ export function Fees() {
   const [billing, setBilling] = useState(false);
   const [addingMissed, setAddingMissed] = useState(false);
   const [removingFee, setRemovingFee] = useState(false);
-  const [puttingBackFee, setPuttingBackFee] = useState(false);
   const [sendingInvoices, setSendingInvoices] = useState(false);
   const [carryForwardOpen, setCarryForwardOpen] = useState(false);
   const [importArrearsOpen, setImportArrearsOpen] = useState(false);
@@ -127,7 +125,6 @@ export function Fees() {
     setBilling(false);
     setAddingMissed(false);
     setRemovingFee(false);
-    setPuttingBackFee(false);
     setRecording(null);
     refresh();
     toast(message);
@@ -183,7 +180,6 @@ export function Fees() {
     "missed": () => setAddingMissed(true),
     "uniform-orders": () => navigate(`${base}/admin/uniform-orders`),
     "take-off": () => setRemovingFee(true),
-    "put-back": () => setPuttingBackFee(true),
     "carry-forward": () => setCarryForwardOpen(true),
     "import-arrears": () => setImportArrearsOpen(true),
     "send": () => setSendingInvoices(true),
@@ -445,16 +441,6 @@ export function Fees() {
           tenantId={tenant.id}
           country={tenant.country}
           onClose={() => setRemovingFee(false)}
-          onDone={done}
-        />
-      )}
-
-      {puttingBackFee && term && (
-        <FeePutBackModal
-          term={term}
-          tenantId={tenant.id}
-          country={tenant.country}
-          onClose={() => setPuttingBackFee(false)}
           onDone={done}
         />
       )}

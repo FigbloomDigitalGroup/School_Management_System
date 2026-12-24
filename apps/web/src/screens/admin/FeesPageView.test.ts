@@ -9,14 +9,14 @@ describe("invoiceMenuGroups", () => {
   it("offers a school administrator every action, in four groups", () => {
     expect(keys(ready)).toEqual([
       ["bill", "missed", "uniform-orders"],
-      ["take-off", "put-back"],
+      ["take-off"],
       ["carry-forward", "import-arrears"],
       ["send"],
     ]);
     expect(invoiceMenuGroups(ready).flat().every((e) => e.disabledReason === undefined)).toBe(true);
   });
 
-  it("leaves out Take a fee off and Put a fee back for anyone but a school administrator, as the header did", () => {
+  it("leaves out Take a fee off for anyone but a school administrator, as the header did", () => {
     expect(keys({ ...ready, administer: false })).toEqual([["bill", "missed", "uniform-orders"], ["carry-forward", "import-arrears"], ["send"]]);
   });
 
@@ -26,7 +26,7 @@ describe("invoiceMenuGroups", () => {
 
   it("greys out what needs invoices until learners are billed, and says why", () => {
     const none = { ...ready, invoices: 0, owing: 0 };
-    for (const key of ["missed", "take-off", "put-back", "send"]) {
+    for (const key of ["missed", "take-off", "send"]) {
       expect(entry(none, key)?.disabledReason).toBe("No invoices this term yet: bill learners first");
     }
     expect(entry(none, "bill")?.disabledReason).toBeUndefined();

@@ -193,11 +193,14 @@ without a second planner:
 * lines carry `missed_fees_run_id`; the lines guard (migration 037, re-created in 195) still refuses ANY line on a voided invoice and a billing
   line on an invoice with payments, but accepts a missed-fees line there: the balance goes up, nothing paid moves
 * new comers charged a one-off fee have `new_admission` cleared, as billing does; audit `finance.term.missed_fees_added`
-* today's prices are used; a line added cannot be removed (lines have no DELETE grant): take it off with "Take a fee off" (below), give it
-  another amount with Edit (migration 209, below) or correct with Change total. Uniform orders
-  are not part of it. Invoices are not re-sent.
+* today's prices are used; a line added comes off again with "Take a fee off" (below; since migration 212 that deletes the line), takes
+  another amount with Edit (migration 209, below) or is corrected with Change total. A fee taken off since migration 212 counts as never
+  billed, so Add missed fees offers it again. Uniform orders are not part of it. Invoices are not re-sent.
 
 ## Take a fee off invoices (migration 205)
+
+Since migration 212 (below) a fee taken off is deleted from the invoice instead: this section is how it worked from 205 to 211, and how a
+voided invoice from that time still reads.
 
 The other way round: a fee reached invoices it should not be on (most often an optional fee billed to every learner before it was marked
 optional, or a fee aimed at the wrong year group). "Take a fee off" (Fees page, school administrators only) takes the chosen lines off in one
@@ -221,6 +224,9 @@ run instead of one Change total per learner:
   that raises; they share the transaction's time)
 
 ## Put a fee back (migration 210)
+
+Since migration 212 (below) there is nothing to put back (a fee taken off is deleted, and the migration removed the removals on live
+invoices), so the web app no longer offers it; the endpoint and its database rules stay. A fee taken off is billed again with Add missed fees.
 
 The undo of Take a fee off: a fee taken off should be billed after all. "Put a fee back" (Fees page, school administrators only) lists the
 fees with a line taken off now, and puts the ticked lines back in one run:
@@ -255,6 +261,30 @@ record: "Edit" next to the fee in the invoice window (school administrators only
   409 when the line's amount is not the one expected (someone edited it meanwhile), the invoice is voided or the fee was taken off
 * a discount already given keeps its shillings (a 10% discount is not worked out again from the new fees); a Change total keeps its recorded
   from and to. The fee itself (Fee structure) is not changed: the next term is billed at the structure's price
+
+## Take a fee off removes the fee for good (migration 212)
+
+Owner decision (24 Dec 2026). Asked "can we remove a taken off fee from the invoice totally and should be able to bill that fee that was
+taken off again if needed", with the choice "hide it, keep Put a fee back" or "delete it for good", the owner chose delete it for good.
+
+* the line itself is deleted: `GRANT DELETE ON finance_invoice_lines TO figbloom_app` (the second finance table the application may
+  delete from, after `finance_fee_choices`); nothing is written to `finance_invoice_adjustments`. The AFTER DELETE twin of the touch
+  trigger (`finance_touch_invoice_after_delete`) recomputes the invoice, so the invoice, PDF, print view, the family's Fees screens and
+  every report show the fee nowhere, and nothing on the invoice says it was billed. The security log keeps one `finance.term.fees_removed`
+  event per run with the term, the fees, the invoices and lines changed, how many paid invoices changed and how many lines were left; no
+  amount (as Edit a fee keeps none) and no reason
+* `finance_invoice_line_delete_guard` (BEFORE DELETE, invoker) holds it: the invoice is locked and not voided; the total without the line
+  is never below what is paid or below the live charges, worked out from the invoice's rows at that moment, so a statement deleting
+  several lines of one invoice is checked line by line. A line a removal of the old kind still names cannot be deleted (the 205 foreign
+  key, 23503); after the migration only a voided invoice can have one
+* the fee then counts as never billed: Add missed fees offers it again to the learners the billing rules give it to (an optional fee:
+  those who chose it); a yearly fee is billed again by a later term of the year, a one-off fee again. A fee for new comers only is NOT
+  offered again: billing cleared the learner's new-comer tick when it billed them (tick it again first)
+* `POST /finance/fee-removals` keeps its request and answer: `reason` is still required (3 to 300 characters) but kept nowhere; the web
+  app sends a fixed one and no longer asks. The preview is unchanged (`blocked: "removed"` can no longer occur on a live invoice)
+* the migration: on every live invoice with a removal or put-back, each line taken off now is deleted with every `fee_removed` and
+  `fee_restored` row of that invoice (a fee put back keeps its line); every total and paid figure is checked unchanged, or the migration
+  stops; voided invoices are left exactly as they are (a voided invoice is final)
 
 ## Slice 4: uniform (migration 186)
 

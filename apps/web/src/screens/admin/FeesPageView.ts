@@ -11,7 +11,7 @@ export interface FeesMenuEntry<K extends string = string> {
   disabledReason?: string;
 }
 
-export type InvoiceActionKey = "bill" | "missed" | "uniform-orders" | "take-off" | "put-back" | "carry-forward" | "import-arrears" | "send";
+export type InvoiceActionKey = "bill" | "missed" | "uniform-orders" | "take-off" | "carry-forward" | "import-arrears" | "send";
 
 export interface InvoiceMenuState {
   /** The school has a current term. */
@@ -28,7 +28,7 @@ export interface InvoiceMenuState {
   invoices: number | null;
   /** Invoices with something still owing, or null while they are being counted. */
   owing: number | null;
-  /** A school administrator: Take a fee off and Put a fee back lower what families owe, so only they are offered them (as Change total is). */
+  /** A school administrator: Take a fee off lowers what families owe, so only they are offered it (as Change total is). */
   administer: boolean;
   /** The API lets this person send invoices to parents (Fees write permission). */
   maySend: boolean;
@@ -51,8 +51,8 @@ export function invoiceMenuGroups(s: InvoiceMenuState): FeesMenuEntry<InvoiceAct
   ];
   const corrections: FeesMenuEntry<InvoiceActionKey>[] = s.administer
     ? [
+        // Put a fee back left with migration 212 (#660): a fee taken off is deleted for good, and Add missed fees bills it again
         { key: "take-off", label: "Take a fee off", hint: "A fee that was billed by mistake", disabledReason: noInvoices },
-        { key: "put-back", label: "Put a fee back", hint: "Bill again a fee that was taken off", disabledReason: noInvoices },
       ]
     : [];
   const arrears: FeesMenuEntry<InvoiceActionKey>[] = [

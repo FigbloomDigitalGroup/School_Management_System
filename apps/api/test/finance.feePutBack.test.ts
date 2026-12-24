@@ -11,9 +11,14 @@ import { createTestApp, type FixtureIds } from "./support.js";
 import { loadSpec, responseSchema, validate } from "./support/openapiConformance.js";
 
 /**
- * "Put a fee back" (migration 210): a fee taken off a term's invoices (migration 205) goes back on, in one run, as one more change of the
- * total per line (`kind = 'fee_restored'`, naming the removal it reverses). The school's case here: Swimming was taken off learners who
- * had not chosen it, and then the school decided it is billed to them after all.
+ * "Put a fee back" (migration 210): a fee taken off a term's invoices the old way (migration 205) goes back on, in one run, as one more
+ * change of the total per line (`kind = 'fee_restored'`, naming the removal it reverses). The school's case here: Swimming was taken off
+ * learners who had not chosen it, and then the school decided it is billed to them after all.
+ *
+ * Since migration 212 "Take a fee off" deletes the line instead (the owner's decision of 24 December 2026), so the API writes no more
+ * removals and the web app no longer offers Put a fee back: the fee is billed again with Add missed fees. Migration 212 removed the
+ * removals on live invoices; an invoice voided before it may still have some. The endpoint and the database rules stay, so these tests
+ * write the old removals themselves (`remove` below), as the application role, the way the API wrote them.
  */
 
 type Json = Record<string, any>;
@@ -61,10 +66,41 @@ describe("put a fee back on a term's invoices", () => {
   const total = async (invoiceId: string) => ((await detail(invoiceId)).invoice as Json).total_minor as number;
   const preview = async (termId: string, feeIds?: string[]) =>
     (await ok("GET", `/terms/${termId}/fee-removal-preview${feeIds ? `?fee_ids=${feeIds.join(",")}` : ""}`)).fee_removal_preview as Json;
+  /**
+   * Takes fee lines off the old way (before migration 212): per invoice, one change of the total per line, each from the total the one
+   * before left. Written as the table's owner, in one transaction: since migration 212 the application role may not write one.
+   */
   const remove = async (termId: string, lineIds: string[], reason = "Swimming is optional") => {
-    const res = await api("POST", "/fee-removals", { term_id: termId, line_ids: lineIds, reason });
-    expect(res.statusCode, res.body).toBe(201);
-    return res.json().fee_removal as Json;
+    const rows = await owner<{ id: string; invoice_id: string; amount_minor: string; total_minor: string }>(
+      `SELECT l.id, l.invoice_id, l.amount_minor, i.total_minor FROM finance_invoice_lines l JOIN finance_invoices i ON i.id = l.invoice_id
+        WHERE l.id = ANY($1::uuid[]) AND i.term_id = $2 AND i.voided_at IS NULL ORDER BY l.invoice_id, l.category_order, lower(l.name), l.id`,
+      [lineIds, termId],
+    );
+    expect(rows).toHaveLength(new Set(lineIds).size);
+    const running = new Map<string, number>();
+    let removed = 0;
+    const client = await ctx.pool.connect();
+    try {
+      await client.query("BEGIN");
+      for (const r of rows) {
+        const from = running.get(r.invoice_id) ?? Number(r.total_minor);
+        const amount = Number(r.amount_minor);
+        await client.query(
+          `INSERT INTO finance_invoice_adjustments (tenant_id, invoice_id, from_total_minor, to_total_minor, delta_minor, reason, created_by, kind, removed_line_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'fee_removed', $8)`,
+          [A(), r.invoice_id, from, from - amount, -amount, reason, ids.adminA, r.id],
+        );
+        running.set(r.invoice_id, from - amount);
+        removed += amount;
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+    return { invoices_changed: running.size, lines_removed: rows.length, total_minor: removed } as Json;
   };
   const restore = (body: Json, token = admin, tenant = A()) => api("POST", "/fee-restorations", body, token, tenant);
   const changes = (invoiceId: string) =>
@@ -192,6 +228,29 @@ describe("put a fee back on a term's invoices", () => {
     expect((await restore({ term_id: s.t[0], line_ids: [lb], reason: "Rejoined the club" })).statusCode).toBe(201);
     expect(await total(ib)).toBe(FEES);
     expect((await changes(ib)).map((x) => [x.kind, Number(x.delta_minor)])).toEqual([["fee_removed", -ksh(2_000)], ["fee_restored", ksh(2_000)], ["fee_removed", -ksh(2_000)], ["fee_restored", ksh(2_000)]]);
+  });
+
+  it("since migration 212 a fee taken off with Take a fee off is deleted: Put a fee back finds nothing to put back, and Add missed fees bills it again", async () => {
+    const s = await school();
+    const a = await learner(s, "a");
+    await bill(s.t[0]);
+    const ia = await invoiceOf(s.t[0], a);
+    const line = await lineOf(ia, "Swimming");
+    const off = await api("POST", "/fee-removals", { term_id: s.t[0], line_ids: [line], reason: "Swimming is optional" });
+    expect(off.statusCode, off.body).toBe(201);
+    expect(off.json().fee_removal).toMatchObject({ invoices_changed: 1, lines_removed: 1, total_minor: ksh(2_000) });
+    expect(await total(ia)).toBe(ksh(12_500));
+    expect(await changes(ia)).toEqual([]);
+
+    const before = await allPutBacks();
+    const back = await restore({ term_id: s.t[0], line_ids: [line], reason: "Billed after all" });
+    expect(back.statusCode, back.body).toBe(400); // the line is gone
+    expect(await allPutBacks()).toBe(before);
+    expect(await total(ia)).toBe(ksh(12_500));
+
+    expect((await ok("POST", "/missed-fees-runs", { term_id: s.t[0], fee_ids: [s.swim] }, 201)).missed_fees_run).toMatchObject({ invoices_changed: 1, lines_added: 1, total_minor: ksh(2_000) });
+    expect(await total(ia)).toBe(FEES);
+    expect(await changes(ia)).toEqual([]);
   });
 
   it("two fees back on one invoice in one run, in order; a paid invoice takes them back (its balance goes up); a voided invoice is left", async () => {
@@ -383,8 +442,14 @@ describe("put a fee back on a term's invoices", () => {
       await insert(ksh(12_000), ksh(2_000), "fee_restored", removal);
       expect(await total(ia)).toBe(ksh(14_000));
       await expect(insert(ksh(14_000), ksh(2_000), "fee_restored", removal)).rejects.toMatchObject({ code: "23505" }); // the same removal twice
-      // once put back, the line may come off again (once)
-      await insert(ksh(14_000), -ksh(2_000), "fee_removed", null, line);
+      // once put back, the line may come off again (once): the old way only by the table's owner since migration 212 (the application deletes
+      // the line instead)
+      await expect(insert(ksh(14_000), -ksh(2_000), "fee_removed", null, line)).rejects.toMatchObject({ code: "23514" });
+      await owner(
+        `INSERT INTO finance_invoice_adjustments (tenant_id, invoice_id, from_total_minor, to_total_minor, delta_minor, reason, created_by, kind, removed_line_id)
+         VALUES ($1, $2, $3, $4, $5, 'Guard test', $6, 'fee_removed', $7)`,
+        [A(), ia, ksh(14_000), ksh(12_000), -ksh(2_000), ids.adminA, line],
+      );
       await expect(insert(ksh(12_000), -ksh(2_000), "fee_removed", null, line)).rejects.toMatchObject({ code: "23505" });
       expect(await total(ia)).toBe(ksh(12_000));
       await expect(asApp(A(), (tx) => tx.query(`UPDATE finance_invoice_adjustments SET restores_adjustment_id = NULL WHERE invoice_id = $1`, [ia]))).rejects.toMatchObject({ code: "42501" });

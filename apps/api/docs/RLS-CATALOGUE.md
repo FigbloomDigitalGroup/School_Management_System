@@ -82,7 +82,7 @@ no mode GUC and no application-settable bypass.
 | `transport_fare_bands` | tenant | same | 184 | `finance.transport` |
 | `transport_fare_band_terms` | tenant | same | 190 | `finance.transport` |
 | `finance_invoices` | tenant; money columns derived by trigger, not writable | same (+ worker read) | 037 | `stage11.finance` |
-| `finance_invoice_lines` | tenant, append-only | same (+ worker read) | 037 | `stage11.finance` |
+| `finance_invoice_lines` | tenant; only a line's amount is edited (209, guarded); a line is deleted only by `figbloom_app`, from a live invoice, never leaving the total below paid or charged (212, guarded: "Take a fee off") | same (+ worker read) | 037, 209, 212 | `stage11.finance`, `finance.invoiceLineEdit`, `finance.feeRemoval` |
 | `finance_charges` | tenant; void-only, never deleted | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_uniform_items` | tenant; edited and deactivated, never deleted | same | 186 | `finance.uniform` |
 | `finance_uniform_sales` | tenant; void-only, never deleted; one sale per charge | same | 186 | `finance.uniform` |

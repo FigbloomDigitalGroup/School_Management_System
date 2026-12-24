@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ApiFeeRemovalFee, ApiFeeRemovalLine, ApiFeeRemovalPreview, ApiFeeRemovalRun } from "@figbloom/shared";
 import {
-  allTicks, choiceDetail, confirmWords, defaultTicks, doneMessage, feeChoices, lineRows, lineState, removalNotes, skippedSentence, takeOffButtonLabel,
+  TAKE_OFF_REASON, allTicks, choiceDetail, confirmWords, defaultTicks, doneMessage, feeChoices, lineRows, lineState, removalNotes, skippedSentence, takeOffButtonLabel,
   tickedIds, tickedSummary, toggled,
 } from "./FeeRemovalView";
 
@@ -144,12 +144,18 @@ describe("the words", () => {
     expect(takeOffButtonLabel(214, shillings(428_000), true, money)).toBe("Taking off…");
   });
 
-  it("asks before taking the fee off", () => {
+  it("asks before taking the fee off, saying it goes for good and how to bill it again (migration 212)", () => {
     expect(confirmWords("Swimming", 214, shillings(428_000), money)).toEqual({
       title: "Take Swimming off 214 invoices?",
-      body: "KSh 428,000 comes off what families owe. Each invoice keeps the line, marked taken off.",
+      body: "KSh 428,000 comes off what families owe. The fee is removed from each invoice for good: nothing of it stays on the invoice. To bill it again later, use Add missed fees.",
     });
     expect(confirmWords("Swimming", 1, shillings(2_000), money).title).toBe("Take Swimming off 1 invoice?");
+  });
+
+  it("sends a reason the API accepts (3 to 300 characters), since the window no longer asks for one", () => {
+    expect(TAKE_OFF_REASON.trim().length).toBeGreaterThanOrEqual(3);
+    expect(TAKE_OFF_REASON.length).toBeLessThanOrEqual(300);
+    expect(TAKE_OFF_REASON).toBe(TAKE_OFF_REASON.trim());
   });
 
   it("tells what the run did, and the lines it left on, grouped by why", () => {
@@ -169,7 +175,7 @@ describe("the words", () => {
 
   it("warns that a fee that is not optional is billed again, and says who chose an optional one", () => {
     expect(removalNotes({ name: "Swimming", optional: false }, preview())).toEqual([
-      "Swimming is still billed to every learner it is for. Mark it optional in Fee structure (and tick who takes it in Optional fees) or the next billing will charge it again.",
+      "Swimming is still billed to every learner it is for. Mark it optional in Fee structure (and tick who takes it in Optional fees), or Add missed fees will offer it again and the next billing will charge it again.",
     ]);
     expect(removalNotes({ name: "Swimming", optional: true }, preview())).toEqual(["1 learner chose it: they are left unticked."]);
     expect(removalNotes({ name: "Swimming", optional: true }, preview({ totals: { ...preview().totals, can_remove_chose: 12 } }))).toEqual(["12 learners chose it: they are left unticked."]);
