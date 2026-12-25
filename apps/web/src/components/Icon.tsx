@@ -14,11 +14,11 @@ export const GLYPH: Readonly<Record<string, string>> = {
   warn: "!", tick: "\u2713", search: "\u2315", close: "\u2715", signout: "\u23FB",
   text: "A", book: "▥", trophy: "★", box: "▣", help: "?", external: "↗",
   // One for each kind of page that used to borrow another's: invitations, approvals, behaviour, subjects, courses, exam papers, report
-  // cards, the Bloom study helper, the visitor log, the sick bay, buses, school reports, access, HR, the account and messages.
+  // cards, the Bloom study helper, the visitor log, the sick bay, buses, school reports, access, HR, the account, messages and expenses.
   invite: "\u2295", approve: "\u2611\uFE0E", behaviour: "\u2696\uFE0E", subjects: "\u2630", courses: "\u25A7",
   papers: "\u25AF", reportcard: "\u25A9", bloom: "\u273F", visitors: "\u21E5", medical: "\u271A",
   bus: "\u25B7", reports: "\u25EB", access: "\u26BF", hr: "\u265F\uFE0E", account: "\u263A\uFE0E",
-  messages: "\u2709\uFE0E",
+  messages: "\u2709\uFE0E", expenses: "\u00A4",
 };
 
 export function Icon({ name, size = 14 }: { name: string; size?: number }) {

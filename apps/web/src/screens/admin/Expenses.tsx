@@ -1,0 +1,66 @@
+import { useState } from "react";
+import { PageHead } from "../../components/ConsoleShell";
+import { Button } from "../../components/ui/Button";
+import { useAddressState } from "../../lib/addressState";
+import { ExpenseCategoriesPanel } from "./ExpenseCategoriesPanel";
+import { EntriesPanel } from "./ExpensesEntries";
+import { EXPENSES_TABS, WORDS, datesOnly, filtersFrom, paramsOf, tabFrom, type ExpensesTab, type ListFilters } from "./ExpensesView";
+
+interface Shown {
+  tab: ExpensesTab;
+  filters: ListFilters;
+}
+const readShown = (params: URLSearchParams): Shown => ({ tab: tabFrom(params), filters: filtersFrom(params) });
+const writeShown = (shown: Shown): URLSearchParams => paramsOf(shown.tab, shown.filters);
+
+/**
+ * Expenses (admin/expenses, API build, migration 213): what the school pays out (Spending), the money it receives that is not fees (Other income)
+ * and the categories expenses are filed under. For school administrators and holders of the Fees area; the API decides, and its refusal is
+ * shown as said. The tab and the filters are in the address, so a reload keeps them and another page can link to the entries behind a figure.
+ */
+export function Expenses() {
+  const [{ tab, filters }, show] = useAddressState(readShown, writeShown);
+  // the window for a new expense, a new entry or a new category: its button is up here, the window belongs to the tab
+  const [adding, setAdding] = useState(false);
+
+  function openTab(next: ExpensesTab) {
+    setAdding(false);
+    show({ tab: next, filters: datesOnly(filters) });
+  }
+
+  return (
+    <>
+      <PageHead
+        eyebrow="Finance"
+        title="Expenses"
+        blurb="What the school pays out, and the money it receives that is not fees."
+        actions={<Button variant="accent" onClick={() => setAdding(true)}>{tab === "categories" ? "Add category" : WORDS[tab].record}</Button>}
+      />
+
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-7 py-6">
+        <div role="tablist" aria-label="Expenses" className="inline-flex flex-wrap gap-1 justify-self-start rounded-lg border border-line bg-white p-1">
+          {EXPENSES_TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              id={`expenses-tab-${t.key}`}
+              aria-selected={tab === t.key}
+              aria-controls={`expenses-panel-${t.key}`}
+              onClick={() => openTab(t.key)}
+              className={`hit rounded-md px-3.5 py-1.5 text-small ${tab === t.key ? "bg-forest font-semibold text-white" : "text-ink hover:bg-sunken"}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div role="tabpanel" id={`expenses-panel-${tab}`} aria-labelledby={`expenses-tab-${tab}`}>
+          {tab === "categories"
+            ? <ExpenseCategoriesPanel adding={adding} onAddingDone={() => setAdding(false)} />
+            : <EntriesPanel key={tab} kind={tab} filters={filters} onFilters={(next) => show({ tab, filters: next })} recording={adding} onRecord={() => setAdding(true)} onRecordingDone={() => setAdding(false)} />}
+        </div>
+      </div>
+    </>
+  );
+}

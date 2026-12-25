@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { initBackend, resetBackend } from "../backend";
+import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } from "../testing/fakeApi";
+import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
+import { ApiError, userMessage } from "./errors";
+import {
+  MONEY_ENTRIES_PER_PAGE, apiCancelExpense, apiCancelOtherIncome, apiCreateExpenseCategory, apiExpensesPage, apiListExpenseCategories, apiOtherIncomePage, apiRecordExpense,
+  apiRecordOtherIncome, apiUpdateExpense, apiUpdateExpenseCategory, apiUpdateOtherIncome, cancelReasonProblem, expensesRefusalText,
+} from "./expensesApi";
+import { createMemoryTokenStore } from "./tokenStore";
+
+const T = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const CAT = "30000001-1111-4111-8111-111111111111";
+const EXP = "40000001-1111-4111-8111-111111111111";
+const INC = "50000001-1111-4111-8111-111111111111";
+const F = `/v1/tenants/${T}/finance`;
+
+const refused = (code: string, status: number, message: string): FakeReply => ({ status, body: { error: { code, message } } });
+const page = (next: string | null = null) => ({ limit: MONEY_ENTRIES_PER_PAGE, next_cursor: next });
+const totals = { count: 1, amount_minor: 125_050, voided_count: 0 };
+const said = { reference: null, note: null, created_at: "2026-12-12T09:00:00Z", recorded_by_name: "Grace Wanjiku", edited_at: null, edited_by_name: null, voided_at: null, voided_by_name: null, void_reason: null };
+const category = (o: Record<string, unknown> = {}) => ({ id: CAT, name: "Food", sort_order: 20, archived_at: null, ...o });
+const expense = (o: Record<string, unknown> = {}) => ({ id: EXP, spent_on: "2026-12-12", category_id: CAT, category_name: "Food", payee: "Kimathi Stores", amount_minor: 125_050, method: "mpesa", ...said, ...o });
+const income = (o: Record<string, unknown> = {}) => ({ id: INC, received_on: "2026-12-10", source: "Rotary Club", amount_minor: 5_000_000, method: "bank", ...said, ...o });
+
+let api: FakeApi;
+function boot(routes: Record<string, FakeRoute>) {
+  api = createFakeApi(routes);
+  vi.stubGlobal("fetch", api.fetch);
+  initBackend({ kind: "api", apiUrl: BASE });
+  resetApiClient();
+  setApiTokenStore(createMemoryTokenStore({ token: "tok", expiresAt: "2099-01-01T00:00:00Z", userId: "u1" }));
+  setApiActiveTenant(T);
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetApiClient();
+  resetBackend();
+});
+
+describe("the expense categories", () => {
+  it("lists all of them, or only those in use, or only the archived ones, in the order the API gives", async () => {
+    boot({ [`GET ${F}/expense-categories`]: { body: { expense_categories: [category(), category({ id: "x", name: "Rent" })] } } });
+    expect((await apiListExpenseCategories()).map((c) => c.name)).toEqual(["Food", "Rent"]);
+    await apiListExpenseCategories({ archived: false });
+    await apiListExpenseCategories({ archived: true });
+    expect(api.callsTo(`GET ${F}/expense-categories`).map((c) => c.query.get("archived"))).toEqual([null, "false", "true"]);
+  });
+
+  it("adds one with its name trimmed, and renames or archives one sending only what changes", async () => {
+    boot({ [`POST ${F}/expense-categories`]: { status: 201, body: { expense_category: category({ name: "Furniture" }) } }, [`PATCH ${F}/expense-categories/${CAT}`]: { body: { expense_category: category() } } });
+    expect((await apiCreateExpenseCategory("  Furniture ")).name).toBe("Furniture");
+    await apiUpdateExpenseCategory(CAT, { name: " Meals " });
+    await apiUpdateExpenseCategory(CAT, { archived: true });
+    expect(api.calls.map((c) => c.body)).toEqual([{ name: "Furniture" }, { name: "Meals" }, { archived: true }]);
+  });
+
+  it("says a name already taken in the API's own words", async () => {
+    boot({ [`POST ${F}/expense-categories`]: refused("conflict", 409, 'There is already a category called "Food"') });
+    await expect(apiCreateExpenseCategory("food")).rejects.toThrow('There is already a category called "Food"');
+  });
+});
+
+describe("the two lists", () => {
+  it("asks for a page of expenses with only the filters that are set, and gives the total of the whole filter and the next page's cursor", async () => {
+    boot({ [`GET ${F}/expenses`]: { body: { expenses: [expense()], totals, page: page("c2") } } });
+    const first = await apiExpensesPage();
+    expect(first).toEqual({ entries: [expense()], totals, nextCursor: "c2" });
+    await apiExpensesPage({ from: "2026-12-01", to: "2026-12-31", categoryId: CAT, method: "cash", search: "  kimathi ", cancelled: false }, { cursor: "c2", limit: 10 });
+    await apiExpensesPage({ search: "   ", cancelled: true }, { cursor: null });
+    expect(api.callsTo(`GET ${F}/expenses`).map((c) => Object.fromEntries(c.query))).toEqual([
+      { limit: String(MONEY_ENTRIES_PER_PAGE) },
+      { from: "2026-12-01", to: "2026-12-31", category_id: CAT, method: "cash", q: "kimathi", voided: "false", limit: "10", cursor: "c2" },
+      { voided: "true", limit: String(MONEY_ENTRIES_PER_PAGE) },
+    ]);
+  });
+
+  it("asks for other income the same way, without a category", async () => {
+    boot({ [`GET ${F}/other-income`]: { body: { other_income: [income()], totals, page: page() } } });
+    expect(await apiOtherIncomePage({ from: "2026-12-01", method: "bank" })).toEqual({ entries: [income()], totals, nextCursor: null });
+    expect(Object.fromEntries(api.calls[0]!.query)).toEqual({ from: "2026-12-01", method: "bank", limit: String(MONEY_ENTRIES_PER_PAGE) });
+  });
+
+  it("asks the school that is named, not the open one, when they differ", async () => {
+    boot({ [`GET /v1/tenants/${OTHER}/finance/expenses`]: { body: { expenses: [], totals, page: page() } } });
+    await apiExpensesPage({}, {}, OTHER);
+    expect(api.calls[0]!.headers["x-tenant-id"]).toBe(OTHER);
+  });
+});
+
+describe("one entry", () => {
+  const input = { spentOn: "2026-12-12", categoryId: CAT, amountCents: 125_050, payee: " Kimathi Stores ", method: "mpesa" as const, reference: " SLC1ABC234 ", note: "  " };
+
+  it("records an expense under the key it is given, with the text trimmed and a blank note as none", async () => {
+    boot({ [`POST ${F}/expenses`]: { status: 201, body: { expense: expense() } } });
+    expect((await apiRecordExpense(input, { idempotencyKey: "key-00000001" })).id).toBe(EXP);
+    expect(api.calls[0]!.headers["idempotency-key"]).toBe("key-00000001");
+    expect(api.calls[0]!.body).toEqual({ spent_on: "2026-12-12", category_id: CAT, amount_minor: 125_050, payee: "Kimathi Stores", method: "mpesa", reference: "SLC1ABC234", note: null });
+  });
+
+  it("makes a key of its own when none is given: a new one for every call", async () => {
+    boot({ [`POST ${F}/expenses`]: { status: 201, body: { expense: expense() } } });
+    await apiRecordExpense(input);
+    await apiRecordExpense(input);
+    const keys = api.calls.map((c) => c.headers["idempotency-key"]);
+    expect(keys.every((k) => typeof k === "string" && k.length >= 8)).toBe(true);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it("records other income, and leaves out a reference and note that were not given", async () => {
+    boot({ [`POST ${F}/other-income`]: { status: 201, body: { other_income_entry: income() } } });
+    expect((await apiRecordOtherIncome({ receivedOn: "2026-12-10", source: " Rotary Club", amountCents: 5_000_000, method: "bank" }, { idempotencyKey: "key-00000002" })).source).toBe("Rotary Club");
+    expect(api.calls[0]!.headers["idempotency-key"]).toBe("key-00000002");
+    expect(api.calls[0]!.body).toEqual({ received_on: "2026-12-10", source: "Rotary Club", amount_minor: 5_000_000, method: "bank" });
+  });
+
+  it("corrects an entry sending only the fields given; null empties the reference or the note", async () => {
+    boot({ [`PATCH ${F}/expenses/${EXP}`]: { body: { expense: expense() } }, [`PATCH ${F}/other-income/${INC}`]: { body: { other_income_entry: income() } } });
+    await apiUpdateExpense(EXP, { amountCents: 130_000, reference: null });
+    await apiUpdateExpense(EXP, { spentOn: "2026-12-11", categoryId: CAT, payee: "Kimathi ", method: "cash", note: " two bags " });
+    await apiUpdateOtherIncome(INC, { source: "Rotary Club of Thika", receivedOn: "2026-12-09" });
+    expect(api.calls.map((c) => c.body)).toEqual([
+      { amount_minor: 130_000, reference: null },
+      { spent_on: "2026-12-11", category_id: CAT, payee: "Kimathi", method: "cash", note: "two bags" },
+      { received_on: "2026-12-09", source: "Rotary Club of Thika" },
+    ]);
+    // a correction is safe to send twice, so it carries no key
+    expect(api.calls.some((c) => "idempotency-key" in c.headers)).toBe(false);
+  });
+
+  it("cancels an entry with the reason trimmed, and does not ask the API without a proper one", async () => {
+    boot({
+      [`POST ${F}/expenses/${EXP}/void`]: { body: { expense: expense({ voided_at: "2026-12-13T09:00:00Z", void_reason: "Recorded twice" }) } },
+      [`POST ${F}/other-income/${INC}/void`]: { body: { other_income_entry: income({ voided_at: "2026-12-13T09:00:00Z", void_reason: "Wrong school" }) } },
+    });
+    await expect(apiCancelExpense(EXP, " x ")).rejects.toThrow("at least 3 characters");
+    await expect(apiCancelOtherIncome(INC, "y".repeat(301))).rejects.toThrow("at most 300 characters");
+    expect(api.calls).toHaveLength(0);
+    expect((await apiCancelExpense(EXP, " Recorded twice ")).void_reason).toBe("Recorded twice");
+    expect((await apiCancelOtherIncome(INC, "Wrong school")).void_reason).toBe("Wrong school");
+    expect(api.calls.map((c) => c.body)).toEqual([{ reason: "Recorded twice" }, { reason: "Wrong school" }]);
+  });
+
+  it("counts the letters of a reason without the spaces around it", () => {
+    expect(cancelReasonProblem("   ab  ")).toMatch(/at least 3/);
+    expect(cancelReasonProblem(" abc ")).toBeNull();
+    expect(cancelReasonProblem("a".repeat(300))).toBeNull();
+  });
+});
+
+describe("a refusal in words", () => {
+  const err = (code: "forbidden" | "idempotency_key_reused" | "not_found" | "conflict" | "validation_error", message: string) => new ApiError({ status: 400, code, message });
+
+  it("tells someone without the right who to ask, for reading and for writing", async () => {
+    boot({ [`GET ${F}/expenses`]: refused("forbidden", 403, "Missing permission"), [`POST ${F}/expenses/${EXP}/void`]: refused("forbidden", 403, "Missing permission") });
+    await expect(apiExpensesPage()).rejects.toThrow("Ask someone who manages Fees");
+    await expect(apiCancelExpense(EXP, "Recorded twice")).rejects.toThrow("Ask someone who manages Fees");
+  });
+
+  it("says an entry sent again with something changed is already in, so nobody records it twice", async () => {
+    boot({ [`POST ${F}/expenses`]: refused("idempotency_key_reused", 422, "Idempotency-Key was already used for a different request") });
+    const failure = await apiRecordExpense({ spentOn: "2026-12-12", categoryId: CAT, amountCents: 100, payee: "Kimathi", method: "cash" }, { idempotencyKey: "key-00000003" }).catch((e: unknown) => e);
+    expect(userMessage(failure)).toContain("already recorded");
+    expect(userMessage(failure)).toContain("find it in the list");
+  });
+
+  it("says what is gone", () => {
+    expect(expensesRefusalText(err("not_found", "Expense category not found"))).toMatch(/^That category/);
+    expect(expensesRefusalText(err("not_found", "Expense not found"))).toMatch(/^That entry/);
+    expect(expensesRefusalText(err("not_found", "Other income entry not found"))).toMatch(/^That entry/);
+  });
+
+  it("leaves the API's own sentences, a dropped connection and anything else as they are", async () => {
+    expect(expensesRefusalText(err("validation_error", "The date cannot be in the future"))).toBeNull();
+    expect(expensesRefusalText(err("conflict", "This expense is already cancelled"))).toBeNull();
+    expect(expensesRefusalText(new Error("boom"))).toBeNull();
+    boot({ [`POST ${F}/expenses/${EXP}/void`]: refused("conflict", 409, "This expense is already cancelled"), [`GET ${F}/expenses`]: { networkError: true } });
+    await expect(apiCancelExpense(EXP, "Recorded twice")).rejects.toThrow("This expense is already cancelled");
+    expect(userMessage(await apiExpensesPage().catch((e: unknown) => e))).toContain("Can't reach the server");
+  });
+});

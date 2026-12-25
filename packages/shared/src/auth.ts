@@ -141,6 +141,8 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: "admin/performance", label: "Performance", icon: "chart", group: "Teaching & learning" },
     // The study helper is billed to families, and its page is the fees area's (ADMIN_PAGE_AREA): a bursar's pages stay together here.
     { to: "admin/fees", label: "Fees", icon: "receipt", group: "Finance" },
+    // What the school pays out, and money it receives that is not a fee. Its page is the fees area's too.
+    { to: "admin/expenses", label: "Expenses", icon: "expenses", group: "Finance" },
     { to: "admin/study-helper", label: "Bloom study helper", icon: "bloom", group: "Finance" },
     { to: "admin/announcements", label: "Announcements", icon: "megaphone", group: "Communication" },
     // The school's texts to parents: how many it has used and left this month, and the log. Full administrators only (ADMIN_PAGE_AREA).

@@ -29,7 +29,7 @@ export type AdminArea = (typeof ADMIN_AREAS)[number];
 /** What each area allows, in the words the office reads when giving it. */
 export const ADMIN_AREA_INFO: Record<AdminArea, { label: string; allows: string }> = {
   people: { label: "People", allows: "Learner, staff and parent records, admissions, bio data approvals, documents, sign-in accounts and passwords." },
-  fees: { label: "Fees", allows: "Invoices, payments and proofs, charges, M-Pesa, receipts and signing invoices." },
+  fees: { label: "Fees", allows: "Invoices, payments and proofs, charges, M-Pesa, receipts and signing invoices, and the school's expenses and other income." },
   academics: { label: "Academics", allows: "Classes, subjects, timetable, exams and marks, publishing results, report cards, performance, learning materials and online classes." },
   attendance: { label: "Attendance", allows: "See every class's register and correct it." },
   transport: { label: "Transport", allows: "Buses, routes and stops, trips, riders and bus alerts." },
@@ -159,7 +159,7 @@ export function phoneConsolesFor(role: Role, areas: readonly AdminArea[]): { tea
 /** Where each area's work is in the admin console, for the home page of someone holding only some areas. */
 export const ADMIN_AREA_PAGES: Record<AdminArea, { to: string; label: string }[]> = {
   people: [{ to: "admin/people", label: "Students & staff" }],
-  fees: [{ to: "admin/fees", label: "Fees" }],
+  fees: [{ to: "admin/fees", label: "Fees" }, { to: "admin/expenses", label: "Expenses" }],
   academics: [
     { to: "admin/classes", label: "Classes" }, { to: "admin/subjects", label: "Subjects" }, { to: "admin/courses", label: "Courses" },
     { to: "admin/exams", label: "Term exams" }, { to: "admin/papers", label: "Exam papers" }, { to: "admin/report-cards", label: "Report cards" },
@@ -196,6 +196,8 @@ export const ADMIN_PAGE_AREA: Record<string, AdminArea | "full" | null> = {
   "admin/report-cards": "academics",
   "admin/performance": "academics",
   "admin/fees": "fees",
+  // what the school pays out and receives besides fees (apps/api/docs/EXPENSES.md): the same people as Fees; the API decides again
+  "admin/expenses": "fees",
   // who has the study helper on and how much they use it (the bursar answers families about its charge)
   "admin/study-helper": "fees",
   "admin/announcements": "communication",
